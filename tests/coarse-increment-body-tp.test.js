@@ -8,6 +8,7 @@
 // stable across reconcileBodyTps().
 //
 // Disk safety: throwaway pairs under a disposable temp root removed in after().
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -17,7 +18,7 @@ const isolatedData = createIsolatedDataDir('cm-coarse-increment-tp-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
@@ -30,6 +31,7 @@ const { createPositionSizer } = require('../src/position-sizer');
 const { createInitialRegimePositionState, loadFundRegimeState } = require('../src/regime-state-store');
 const { createEngineClientOrderId } = require('../src/engine-client-order-id');
 const { prepareLimitOrder } = require('../src/adapters/normalize');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 
 const engines = [];
 const executors = [];
@@ -49,9 +51,13 @@ const nextPair = () => `__coarse_${process.pid}_${++pairSeq}__`;
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
+/** @returns {import('../src/celestial-hierarchy').CelestialBody} */
 const makeBody = ({ id = 'body-coarse-1', assetQty, avgPrice, costBasis = assetQty * avgPrice, buyOrderId = 'buy-coarse-1' }) => ({
   id,
   tier: 'satellite',
+  createdAt: 0,
+  lastMergedAt: 0,
+  mergeCount: 0,
   assetQty,
   avgPrice,
   costBasis,
@@ -64,7 +70,7 @@ const makeBody = ({ id = 'body-coarse-1', assetQty, avgPrice, costBasis = assetQ
 
 describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
   const makePlanner = ({ productDetails, config: configOver = {}, marketPrice = 10, priceIncrement = 0.01 }) => {
-    const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5, ...configOver };
+    const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5, ...configOver };
     const positionState = createInitialRegimePositionState();
     const positionSizer = createPositionSizer('coinbase', config);
     const api = createTpPlacement({
@@ -77,7 +83,10 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
         positionState,
         fillLedger: { annotateFillsByOrderIds: () => {} },
         positionSizer,
-        getOrderExecutor: () => ({ placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }) }),
+        getOrderExecutor: () => ({
+          placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
+          cancelBodyTpOrder: async () => { throw new Error('Unexpected TP cancellation'); },
+        }),
         getPriceIncrement: () => priceIncrement,
       },
       regimeDetector: { getMode: () => 'HARVEST' },
@@ -98,6 +107,7 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
     // At 1% ($10.10): raw sellQty ~50.65 floors to 50 -> 50 * 10.10 * 0.999 - 509 = -$4.505 < $0.01 -> rejected.
     const tight = makePlanner({ productDetails, config: { tpMinPercent: 1 } });
     const sizedAt1010 = tight.api.sizeBodyTpAt(body, 10.10);
+    assert.ok('sellQty' in sizedAt1010);
     assert.equal(sizedAt1010.sellQty, 50);
     assert.equal(sizedAt1010.holdbackQty, 0.9);
     const rejected = tight.api.planBodyTp(body);
@@ -107,7 +117,7 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
     // At 1.9% ($10.19): 50 * 10.19 * 0.999 - 509 = -$0.0095 < $0.01 -> bump loop raises TP% to $10.20 (+$0.49).
     const nearBreakeven = makePlanner({ productDetails, config: { tpMinPercent: 1.9 } });
     const bumped = nearBreakeven.api.planBodyTp(body);
-    assert.equal(bumped.skip, undefined);
+    assert.ok('sellQty' in bumped);
     assert.ok(Math.abs(bumped.tpPrice - 10.20) < 1e-9);
     assert.equal(bumped.sellQty, 50);
     assert.equal(bumped.holdbackQty, 0.9);
@@ -116,7 +126,7 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
     // At 2% ($10.20): 50 * 10.20 * 0.999 - 509 = +$0.49 >= $0.01 -> approved without bumping.
     const healthy = makePlanner({ productDetails, config: { tpMinPercent: 2 } });
     const plan = healthy.api.planBodyTp(body);
-    assert.equal(plan.skip, undefined);
+    assert.ok('sellQty' in plan);
     assert.ok(Math.abs(plan.tpPrice - 10.20) < 1e-9);
     assert.equal(plan.sellQty, 50);
     assert.equal(plan.holdbackQty, 0.9);
@@ -133,7 +143,7 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
     // At 2.65% ($102.65): 0.39 * 102.65 * 0.999 - 40 = -$0.0065 < $0.01 -> bumped to clear $0.01.
     const nearBreakeven = makePlanner({ productDetails, config: { tpMinPercent: 2.65 }, marketPrice: 100 });
     const bumped = nearBreakeven.api.planBodyTp(body);
-    assert.equal(bumped.skip, undefined);
+    assert.ok('sellQty' in bumped);
     assert.equal(bumped.sellQty, 0.39);
     assert.equal(bumped.holdbackQty, 0.01);
     assert.ok(bumped.tpPrice > 102.65);
@@ -146,6 +156,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
     const pair = nextPair();
     const product = { baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' };
     let onAcceptedPayload = null;
+    /** @type {import('./helpers/exchange-adapter-fixture').AdapterFixture} */
     const adapter = {
       name: 'coinbase',
       placeLimitSell: async (_productId, baseAmount, price, opts) => {
@@ -154,13 +165,13 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
           success: true,
           orderId: 'tp-floored-1',
           clientOrderId: opts.clientOrderId,
-          status: 'OPEN',
+          status: /** @type {const} */ ('OPEN'),
           baseSize: prepared.roundedAmount,
           limitPrice: prepared.roundedPrice,
         };
       },
     };
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
 
     const res = await exec.placeBodyTpOrder(50.65, 10.20, 'body-1', 10, {
@@ -178,7 +189,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
       success: true,
       orderId: 'tp-fallback-2',
       clientOrderId: opts.clientOrderId,
-      status: 'OPEN',
+      status: /** @type {const} */ ('OPEN'),
     });
     const fallback = await exec.placeBodyTpOrder(1.39, 101, 'body-2', 100);
     assert.equal(fallback.success, true);
@@ -203,14 +214,14 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
           success: true,
           orderId: 'tp-adapter-floored',
           clientOrderId: opts.clientOrderId,
-          status: 'OPEN',
+          status: /** @type {const} */ ('OPEN'),
           baseSize: prepared.roundedAmount,
           limitPrice: prepared.roundedPrice,
         };
       },
     };
     eng._test.setAdapter(adapter);
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
     eng._test.setOrderExecutor(exec);
 
@@ -230,7 +241,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
     // While productDetails is still unloaded, reconcileTick() must NOT treat the
     // adapter-floored assetOnOrder (50) as stale vs unfloored sizeBodyTpAt (50.40098039).
     const cancels = [];
-    adapter.getOrder = async () => ({ status: 'OPEN', filledSize: 0 });
+    adapter.getOrder = async () => ({ status: /** @type {const} */ ('OPEN'), filledSize: 0 });
     adapter.cancelOrder = async (id) => { cancels.push(id); return { success: true }; };
     await eng._test.reconcileTick();
     assert.deepEqual(cancels, [], 'reconcile must not churn a healthy TP while baseIncrement is unloaded');
@@ -261,7 +272,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
           success: true,
           orderId,
           clientOrderId: opts.clientOrderId,
-          status: 'OPEN',
+          status: /** @type {const} */ ('OPEN'),
           baseSize: prepared.roundedAmount,
           limitPrice: prepared.roundedPrice,
         };
@@ -276,7 +287,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
       }),
     };
     eng._test.setAdapter(adapter);
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
     eng._test.setOrderExecutor(exec);
 
@@ -317,7 +328,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
           success: true,
           orderId: 'tp-partial-cancel',
           clientOrderId: opts.clientOrderId,
-          status: 'OPEN',
+          status: /** @type {const} */ ('OPEN'),
           baseSize: prepared.roundedAmount,
           limitPrice: prepared.roundedPrice,
         };
@@ -332,7 +343,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
       }),
     };
     eng._test.setAdapter(adapter);
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
     eng._test.setOrderExecutor(exec);
 
@@ -359,6 +370,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
   it('propagates originalSize from ambiguous placement reconciliation and intent recovery into body.assetOnOrder', async () => {
     const pair = nextPair();
     let onAcceptedPayload = null;
+    /** @type {import('./helpers/exchange-adapter-fixture').AdapterFixture} */
     const adapter = {
       name: 'coinbase',
       placeLimitSell: async (_productId, _baseAmount, _price, opts) => {
@@ -368,7 +380,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
         orderId: 'tp-reconciled-50',
         productId: pair,
         side: 'SELL',
-        status: 'OPEN',
+        status: /** @type {const} */ ('OPEN'),
         filledSize: 0,
         filledValue: 0,
         averageFilledPrice: 0,
@@ -378,7 +390,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
         originalSize: 50,
       }),
     };
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
 
     const res = await exec.placeBodyTpOrder(50.65, 10.20, 'body-rec-1', 10, {
@@ -395,7 +407,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
       orderId: 'tp-reconciled-nosize',
       productId: pair,
       side: 'SELL',
-      status: 'OPEN',
+      status: /** @type {const} */ ('OPEN'),
       filledSize: 0,
       filledValue: 0,
       averageFilledPrice: 0,
@@ -434,7 +446,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
         success: true,
         orderId: `tp-quote-${cancelled.length + 1}`,
         clientOrderId: opts.clientOrderId,
-        status: 'OPEN',
+        status: /** @type {const} */ ('OPEN'),
         baseSize: baseAmount,
         limitPrice: 10,
       }),
@@ -442,7 +454,7 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
       getOrder: async () => getOrderOutcome(),
     };
     eng._test.setAdapter(adapter);
-    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
     executors.push(exec);
     eng._test.setOrderExecutor(exec);
 
@@ -539,7 +551,7 @@ describe('coarse baseIncrement 100% TP fill classification, holdback booking, an
             success: true,
             orderId: placedOrderId,
             clientOrderId: opts.clientOrderId,
-            status: 'OPEN',
+            status: /** @type {const} */ ('OPEN'),
             baseSize: prepared.roundedAmount,
             limitPrice: prepared.roundedPrice,
           };
@@ -548,15 +560,20 @@ describe('coarse baseIncrement 100% TP fill classification, holdback booking, an
           tradeId: `${placedOrderId}-t1`,
           orderId: placedOrderId,
           side: 'sell',
-          price: String(tc.expectedTpPrice),
-          size: String(tc.expectedSellQty),
-          totalCommission: String((tc.expectedSellQty * tc.expectedTpPrice * 0.001).toFixed(6)),
-          rebate: '0',
+          productId: pair,
+          price: tc.expectedTpPrice,
+          size: tc.expectedSellQty,
+          sizeInQuote: tc.expectedSellQty * tc.expectedTpPrice,
+          commission: Number((tc.expectedSellQty * tc.expectedTpPrice * 0.001).toFixed(6)),
+          totalCommission: Number((tc.expectedSellQty * tc.expectedTpPrice * 0.001).toFixed(6)),
+          netFee: Number((tc.expectedSellQty * tc.expectedTpPrice * 0.001).toFixed(6)),
+          rebate: 0,
+          liquidityIndicator: undefined,
           tradeTime: new Date().toISOString(),
         }] : []),
       };
       eng._test.setAdapter(adapter);
-      const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+      const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, exchangeAdapterFixture(adapter), pair, {}, pair);
       executors.push(exec);
       eng._test.setOrderExecutor(exec);
 
@@ -604,7 +621,7 @@ describe('coarse baseIncrement 100% TP fill classification, holdback booking, an
         orderId: orphanId,
         productId: pair,
         side: 'SELL',
-        status: 'OPEN',
+        status: /** @type {const} */ ('OPEN'),
         size: tc.expectedSellQty,
         originalSize: tc.expectedSellQty,
         price: tc.expectedTpPrice,
@@ -626,7 +643,7 @@ describe('coarse baseIncrement 100% TP fill classification, holdback booking, an
         getOpenOrders: async () => [orphanOrder],
         getAccountBalance: async () => ({ available: 0, hold: 0 }),
         getOrder: async (orderId) => (orderId === orphanId
-          ? { status: 'OPEN', filledSize: 0 }
+          ? { status: /** @type {const} */ ('OPEN'), filledSize: 0 }
           : { status: 'CANCELLED', filledSize: 0 }),
         getOrderFills: async () => [],
         getCandles: async () => [],

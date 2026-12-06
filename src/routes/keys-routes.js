@@ -73,7 +73,7 @@ const keysLogger = (exchange, route) => createContextLogger({
 });
 
 /**
- * @param {import('express').Express} app
+ * @param {import('./route-utils').RouteRegistrar} app
  * @param {{writeJSON: Function}} deps
  */
 module.exports = (app, deps) => {

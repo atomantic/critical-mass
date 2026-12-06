@@ -29,36 +29,54 @@ const make = (overrides = {}) => {
     withBackupFence: (fn) => { calls.push('withBackupFence'); return locks.withBackupFence(fn); },
   };
   const positionState = createInitialRegimePositionState();
+  /** @type {{
+   *   isRunning: boolean, adapter: Partial<import('../src/regime-operator-actions').OperatorAdapter>,
+   *   orderExecutor: Partial<import('../src/regime-operator-actions').OperatorExecutor>,
+   *   marketState: import('../src/types').MarketState, priceIncrement: number, cycleResetGeneration: number
+   * }} */
   const live = {
     isRunning: true,
-    adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }), getAccountBalance: async () => ({ available: '1000' }) },
+    adapter: { getOrder: async () => ({ filledSize: 0 }), getAccountBalance: async () => ({ available: '1000' }) },
     orderExecutor: {},
-    marketState: { lastPrice: 100 },
+    marketState: {
+      lastPrice: 100, bid: 99, ask: 101, spread: 2, atr1m: 0, atr5m: 0, realizedVol: 0,
+      volBaseline: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+      volume24h: 0, momentum: { magnitude: 0, direction: 'neutral' }, trades: [], lastUpdate: 0,
+    },
     priceIncrement: 0.01,
     cycleResetGeneration: 0,
   };
   const deps = {
     exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', baseCurrency: 'BTC',
-    fundLabel: 'coinbase/BTC-USD', config: { entryMode: 'ladder', maxUsdcDeployed: 500, baseSizeUsdc: 50 },
+    fundLabel: 'coinbase/BTC-USD', config: { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, entryMode: /** @type {const} */ ('ladder'), maxUsdcDeployed: 500, baseSizeUsdc: 50 },
     logger: noopLogger, callbacks: {},
     positionState,
     fillLedger: {}, riskManager: {}, ladderCalculator: {}, engineLocks,
-    pendingMergeTpOrders: new Map(), dustWaitLoggedQty: new Map(),
+    pendingMergeTpOrders: new Map(), orphanGate: undefined, dustWaitLoggedQty: new Map(), tpPlacementInFlight: new Set(),
     getIsRunning: () => live.isRunning,
-    getAdapter: () => live.adapter,
-    getOrderExecutor: () => live.orderExecutor,
+    getAdapter: () => ({
+      getOrder: (id) => live.adapter.getOrder?.(id) ?? assert.fail('unexpected order read'),
+      getAccountBalance: (currency) => live.adapter.getAccountBalance?.(currency) ?? assert.fail('unexpected balance read'),
+    }),
+    getOrderExecutor: () => ({
+      getPendingCounts: () => live.orderExecutor.getPendingCounts?.() ?? { entries: 0, ladderEntries: 0, bodies: 0, total: 0 },
+      getPendingLadderOrders: () => live.orderExecutor.getPendingLadderOrders?.() ?? [],
+      cancelBodyTpOrder: (bodyId, orderId) => live.orderExecutor.cancelBodyTpOrder?.(bodyId, orderId) ?? assert.fail('unexpected TP cancel'),
+      cancelAllLadderOrders: () => live.orderExecutor.cancelAllLadderOrders?.() ?? assert.fail('unexpected ladder cancel'),
+      placeLadderOrders: (levels, admission) => live.orderExecutor.placeLadderOrders?.(levels, admission) ?? assert.fail('unexpected ladder placement'),
+    }),
     getMarketState: () => live.marketState,
     getPriceIncrement: () => live.priceIncrement,
     getCycleResetGeneration: () => live.cycleResetGeneration,
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     captureEntryAdmission: () => () => true,
     getState: () => ({}), getStatus: () => ({}),
-    bookMergeTpCancelExecution: async () => 'booked', completeMergeSnapshot: () => {},
-    cancelBodyTpForReplace: async () => 'cancelled',
+    bookMergeTpCancelExecution: async () => /** @type {const} */ ('booked'), completeMergeSnapshot: () => {},
+    cancelBodyTpForReplace: async () => /** @type {const} */ ('cancelled'),
     placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true,
-    resetCycle: async () => {},
+    resetCycle: async () => ({}),
     getAllocatedCapital: () => 0,
-    buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0 }),
+    buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0, athDistance: 0 }),
     abandonLadderPlacedAcrossReset: async () => false,
     saveLiveState: () => { calls.push('saveLiveState'); },
     refreshRealizedFromCyclePairs: () => {},
@@ -143,7 +161,7 @@ describe('createOperatorActions (issue #1978)', () => {
     const strandedBody = (orderId, qty, price, recovery) => ({ ...body(orderId, qty, price), recovery });
     const rollUp = async (source, target) => {
       const { api, positionState, live } = make({ fillLedger: { annotateFillsByOrderId() {}, persist() {} } });
-      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true }) };
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
       positionState.celestialBodies = [source, target];
       const res = await api.manualMergeBody(source.id, { targetId: target.id });
       assert.equal(res.success, true, res.message);
@@ -151,7 +169,7 @@ describe('createOperatorActions (issue #1978)', () => {
     };
 
     it('a roll-up involving a stranded body keeps the result stranded at no more than the higher target', async () => {
-      const source = strandedBody('buy-1', 0.01, 100, { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
+      const source = strandedBody('buy-1', 0.01, 100, { source: /** @type {const} */ ('ema200h'), targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
       const target = strandedBody('buy-2', 0.01, 110, { source: 'ema50d', targetPrice: 66400, strandedAt: 5, updatedAt: 5 });
       const merged = await rollUp(source, target);
       const { updatedAt, ...rest } = merged.recovery;
@@ -160,7 +178,7 @@ describe('createOperatorActions (issue #1978)', () => {
     });
 
     it('a roll-up into a manual target stays manual with no recovery', async () => {
-      const source = strandedBody('buy-1', 0.01, 100, { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
+      const source = strandedBody('buy-1', 0.01, 100, { source: /** @type {const} */ ('ema200h'), targetPrice: 56500, strandedAt: 10, updatedAt: 10 });
       const target = { ...body('buy-2', 0.01, 110), manualTpPct: 12 };
       const merged = await rollUp(source, target);
       assert.equal(merged.manualTpPct, 12);
@@ -175,7 +193,7 @@ describe('createOperatorActions (issue #1978)', () => {
 
   it('extendBody marks a stranded body reshapePending and keeps its cap', async () => {
     const { api, positionState } = make();
-    const grown = { ...body('buy-1', 0.01, 100), recovery: { source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10 } };
+    const grown = { ...body('buy-1', 0.01, 100), recovery: { source: /** @type {const} */ ('ema200h'), targetPrice: 56500, strandedAt: 10, updatedAt: 10 } };
     positionState.celestialBodies = [grown];
     const res = await api.extendBody(grown.id, { assetQty: 0.03, costBasis: 3, avgPrice: 100 }, 'buy-9');
     assert.equal(res.success, true);
@@ -193,7 +211,7 @@ describe('createOperatorActions (issue #1978)', () => {
       },
     });
     live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
-    live.marketState = { lastPrice: 123 };
+    live.marketState = { ...live.marketState, lastPrice: 123 };
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
@@ -247,10 +265,10 @@ describe('Body take-profit edits', () => {
       get: () => assert.fail('invalid input reached body lookup'),
     });
 
-    for (const [edit, field] of [
+    for (const [edit, field] of /** @type {const} */ ([
       [api.setBodyTpPercent, 'tpPct'],
       [api.setBodyTpPrice, 'limitPrice'],
-    ]) {
+    ])) {
       for (const bodyId of [undefined, null, 123, {}, '   ']) {
         assert.deepEqual(await edit(bodyId, 120), { success: false, message: 'bodyId is required' });
       }
@@ -405,7 +423,7 @@ describe('Body take-profit edits', () => {
     const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => true });
     const target = {
       ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 120, assetOnOrder: 0.009,
-      recovery: { source: 'ema20d', targetPrice: 120, strandedAt: 1, updatedAt: 1 },
+      recovery: { source: /** @type {const} */ ('ema20d'), targetPrice: 120, strandedAt: 1, updatedAt: 1 },
     };
     positionState.celestialBodies = [target];
 
@@ -417,7 +435,7 @@ describe('Body take-profit edits', () => {
 
   it('setBodyTpPercent restores recovery when the placement fails', async () => {
     const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => false });
-    const recovery = { source: 'ema20d', targetPrice: 120, strandedAt: 1, updatedAt: 1 };
+    const recovery = { source: /** @type {const} */ ('ema20d'), targetPrice: 120, strandedAt: 1, updatedAt: 1 };
     const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 120, assetOnOrder: 0.009, recovery: { ...recovery } };
     positionState.celestialBodies = [target];
 

@@ -71,10 +71,10 @@ const contextFor = (lines, prefix) => {
 
 /**
  * Set up fs mocks so config-utils reads from virtual in-memory files.
- * @param {Object} opts
- * @param {Object|null} opts.base - Base config (null = file does not exist)
- * @param {Object|null} opts.user - User config (null = file does not exist)
- * @returns {{ written: () => Object|null }} accessor for data written by saveConfig
+ * @param {Object} [opts]
+ * @param {Object|null} [opts.base] - Base config (null = file does not exist)
+ * @param {Object|null} [opts.user] - User config (null = file does not exist)
+ * @returns {{ written: () => Object|null, writtenMode: () => number|undefined }} accessor for data written by saveConfig
  */
 const setupFsMocks = ({ base = null, user = null } = {}) => {
   let writtenData = null;
@@ -106,9 +106,7 @@ const setupFsMocks = ({ base = null, user = null } = {}) => {
     // atomic write reads back the operator's chosen mode under the mock.
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtimeCounter, mode: 0o100600 };
     if (filePath === USER_CONFIG_FILE && user !== null) return { mtimeMs: ++mtimeCounter, mode: 0o100600 };
-    const err = new Error(`ENOENT: no such file: ${filePath}`);
-    err.code = 'ENOENT';
-    throw err;
+    throw Object.assign(new Error(`ENOENT: no such file: ${filePath}`), { code: 'ENOENT' });
   });
 
   mock.method(fs, 'writeFileSync', (_filePath, data, opts) => {
@@ -154,7 +152,7 @@ const setupPublishedConfig = (t, { base, user = null, mode = 0o600 }) => {
   }
 
   const { existsSync, readFileSync, statSync } = realFs;
-  for (const method of ['writeFileSync', 'renameSync', 'mkdirSync']) {
+  for (const method of /** @type {const} */ (['writeFileSync', 'renameSync', 'mkdirSync'])) {
     mock.method(fs, method, realFs[method]);
   }
   mock.method(fs, 'existsSync', (target) => target === BASE_CONFIG_FILE || existsSync(target));
@@ -236,7 +234,7 @@ describe('normalizeToMultiExchange', () => {
 
     assert.equal(result.global.schedulerInterval, 10000);
     // schedulerInterval should NOT appear in exchange config
-    assert.equal(result.exchanges.coinbase.schedulerInterval, undefined);
+    assert.equal(Reflect.get(result.exchanges.coinbase, 'schedulerInterval'), undefined);
   });
 
   it('uses default schedulerInterval when not present in flat config', () => {
@@ -343,10 +341,10 @@ describe('validateRegimeConfig', () => {
 
   it('derives the default and validation bounds for a newly declared setting', () => {
     const { REGIME_FIELDS, deriveRegimeSchema } = require('../shared/regime-fields.mjs');
-    const field = {
+    const field = /** @type {const} */ ({
       key: 'testSpreadLimit', default: 5, type: 'number', min: 1, max: 10,
       editable: true, card: 'safetyTail', label: 'Spread limit', input: 'number',
-    };
+    });
     const { defaults, rules } = deriveRegimeSchema([...REGIME_FIELDS, field]);
     assert.equal(defaults.testSpreadLimit, 5);
     assert.deepStrictEqual(validateConfigUpdate(rules, { testSpreadLimit: 10 }), {
@@ -597,6 +595,8 @@ describe('loadRawConfig', () => {
         let corrupt = true;
         mock.method(fs, 'readFileSync', (target, encoding) => corrupt && target === file ? malformed : goodRead(target, encoding));
         assert.throws(() => loadRawConfig(), error => {
+          assert.ok(error instanceof Error);
+          assert.ok('code' in error);
           assert.equal(error.code, 'ERR_INVALID_JSON');
           assert.ok(error.message.includes(identifier));
           assert.ok(!JSON.stringify({ message: error.message, stack: error.stack, ...error }).includes('SECRET820'));
@@ -607,7 +607,7 @@ describe('loadRawConfig', () => {
         const good = loadRawConfig();
         corrupt = true;
         const output = [];
-        for (const channel of ['log', 'warn', 'error']) mock.method(console, channel, (...args) => output.push(args.join(' ')));
+        for (const channel of /** @type {const} */ (['log', 'warn', 'error'])) mock.method(console, channel, (...args) => output.push(args.join(' ')));
         assert.equal(loadRawConfig(), good);
         assert.equal(loadRawConfig(), good);
         assert.equal(output.length, 1);
@@ -623,7 +623,7 @@ describe('loadRawConfig', () => {
   it('distinguishes read failures without forwarding the original message or cause', () => {
     setupFsMocks({ base: {}, user: null });
     mock.method(fs, 'readFileSync', () => { throw Object.assign(new Error('SECRET820'), { code: 'EACCES' }); });
-    assert.throws(() => loadRawConfig(), error => error.code === 'EACCES' && !error.stack.includes('SECRET820') && !error.cause);
+    assert.throws(() => loadRawConfig(), error => error instanceof Error && 'code' in error && error.code === 'EACCES' && !error.stack.includes('SECRET820') && !error.cause);
   });
 });
 
@@ -713,8 +713,8 @@ describe('saveConfig', () => {
     } };
     const mocks = setupFsMocks({ user });
 
-    assert.equal(getRegimeConfig('coinbase', 'BTC-USDC').celestialEnabled, undefined);
-    assert.equal(getRegimeConfig('gemini', 'BTCUSD').celestialEnabled, undefined);
+    assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'celestialEnabled'), undefined);
+    assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'celestialEnabled'), undefined);
     saveConfig(loadConfig());
 
     assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
@@ -730,8 +730,8 @@ describe('saveConfig', () => {
     } };
     const mocks = setupFsMocks({ user });
 
-    assert.equal(getRegimeConfig('coinbase', 'BTC-USDC').tpUpdateThresholdPct, undefined);
-    assert.equal(getRegimeConfig('gemini', 'BTCUSD').tpUpdateThresholdPct, undefined);
+    assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'tpUpdateThresholdPct'), undefined);
+    assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'tpUpdateThresholdPct'), undefined);
     saveConfig(loadConfig());
 
     assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
@@ -773,7 +773,7 @@ describe('saveConfig', () => {
     assert.throws(
       () => configUtils.mutateConfig(() => {}),
       (err) => err instanceof Error && !(err instanceof SyntaxError) && /base config/i.test(err.message)
-        && err.code === 'ERR_INVALID_JSON' && !err.stack.includes('SECRET820') && !err.cause,
+        && 'code' in err && err.code === 'ERR_INVALID_JSON' && !err.stack.includes('SECRET820') && !err.cause,
     );
   });
 });
@@ -1015,7 +1015,7 @@ describe('addFund', () => {
   it('rejects a non-string productId', () => {
     const mocks = setupFsMocks({ base: baseConfig(), user: null });
     assert.throws(
-      () => addFund('coinbase', 'SOL-USDC', { productId: 12345 }),
+      () => Reflect.apply(addFund, undefined, ['coinbase', 'SOL-USDC', { productId: 12345 }]),
       /non-empty string/i,
     );
     assert.equal(mocks.written(), null, 'invalid fund must not be persisted');
@@ -1110,8 +1110,8 @@ describe('mutateConfig', () => {
       user: {},
     });
     writeBehindCache({ exchanges: { gemini: { pairs: { 'BTC-USD': { regime: { maxUsdcDeployed: 900 } } } } } });
-    updateRegimeConfig('gemini', 'BTC-USD', { minOrderUsd: 5 });
-    assert.deepEqual(files.user().exchanges.gemini.pairs['BTC-USD'].regime, { maxUsdcDeployed: 900, minOrderUsd: 5 });
+    updateRegimeConfig('gemini', 'BTC-USD', { minOrderSizeUsdc: 5 });
+    assert.deepEqual(files.user().exchanges.gemini.pairs['BTC-USD'].regime, { maxUsdcDeployed: 900, minOrderSizeUsdc: 5 });
 
     writeBehindCache({ ...files.user(), global: { a: 3 } });
     configUtils.removeFund('gemini', 'ETH-USD');
@@ -1224,7 +1224,7 @@ describe('getRegimeConfig', () => {
     };
     setupFsMocks({ base: baseConfig, user: null });
     const result = getRegimeConfig('coinbase');
-    assert.equal(result.enabled, REGIME_DEFAULTS.enabled);
+    assert.equal(Reflect.get(result, 'enabled'), undefined);
     assert.equal(result.atrPeriod, REGIME_DEFAULTS.atrPeriod);
     assert.equal(result.baseSizeUsdc, REGIME_DEFAULTS.baseSizeUsdc);
   });
@@ -1240,7 +1240,7 @@ describe('getRegimeConfig', () => {
     };
     setupFsMocks({ base: baseConfig, user: null });
     const result = getRegimeConfig('coinbase');
-    assert.equal(result.enabled, true);
+    assert.equal(Reflect.get(result, 'enabled'), true);
     assert.equal(result.baseSizeUsdc, 100);
     // Non-overridden defaults should still be present
     assert.equal(result.atrPeriod, REGIME_DEFAULTS.atrPeriod);
@@ -1303,7 +1303,7 @@ describe('updateRegimeConfig', () => {
 
     const after = getRegimeConfig('coinbase');
     assert.equal(after.baseSizeUsdc, 100, 'a failed save must not poison the in-process config cache');
-    assert.equal(after.enabled, false);
+    assert.equal(Reflect.get(after, 'enabled'), false);
   });
 
 });
@@ -1763,8 +1763,7 @@ describe('fund deletion', () => {
     const before = JSON.stringify(mocks.user());
     assert.throws(
       () => configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'ETH-USDC' }),
-      (err) => err.status === 400
-        && err.message === 'productId "ETH-USDC" (ETH) does not match fund coinbase/BTC-USDC (BTC); a fund\'s traded asset must match its pair',
+      { status: 400, message: 'productId "ETH-USDC" (ETH) does not match fund coinbase/BTC-USDC (BTC); a fund\'s traded asset must match its pair' },
     );
     assert.equal(JSON.stringify(mocks.user()), before, 'a refused save must not write');
     // A quote-only change on the same asset is still allowed.

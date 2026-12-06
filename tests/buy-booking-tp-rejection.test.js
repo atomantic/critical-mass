@@ -6,7 +6,7 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-buy-booking-tp-rejection');
 const configUtils = require('../src/config-utils');
 const originalUpdate = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 // Fault the TP sizing dependency so placeBodyTp itself rejects. Executor
 // transport errors are deliberately caught and returned as false by that step.
 const sizerModule = require('../src/position-sizer');

@@ -12,6 +12,7 @@
 // These tests drive the REAL Coinbase and Gemini adapters from raw exchange
 // payloads through the real helper, so a mapping regression on either exchange
 // fails here instead of stranding a live order in production.
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -60,7 +61,7 @@ afterEach(() => {
  * @param {{order: Object, openOrders?: Object[], hasNext?: boolean, cancelThrows?: boolean}} fixture
  */
 const coinbaseFixture = ({ order, openOrders = [], hasNext = false, cancelThrows = false }) => {
-  global.fetch = async (url, opts = {}) => {
+  global.fetch = fetchFixture(async (url, opts = {}) => {
     const { pathname } = new URL(url);
     if (pathname === '/api/v3/brokerage/orders/batch_cancel') {
       if (cancelThrows) throw Object.assign(new Error('socket disconnected'), { code: 'ECONNRESET' });
@@ -73,7 +74,7 @@ const coinbaseFixture = ({ order, openOrders = [], hasNext = false, cancelThrows
       return json({ order });
     }
     throw new Error(`unexpected coinbase endpoint ${pathname} (${opts.method || 'GET'})`);
-  };
+  });
   return createCoinbaseAdapter(coinbaseKeysPath);
 };
 
@@ -82,7 +83,7 @@ const coinbaseFixture = ({ order, openOrders = [], hasNext = false, cancelThrows
  * @param {{order: Object, openOrders?: Object[], cancelThrows?: boolean}} fixture
  */
 const geminiFixture = ({ order, openOrders = [], cancelThrows = false }) => {
-  global.fetch = async (url) => {
+  global.fetch = fetchFixture(async (url) => {
     const { pathname } = new URL(url);
     if (pathname === '/v1/order/cancel') {
       if (cancelThrows) throw Object.assign(new Error('socket disconnected'), { code: 'ECONNRESET' });
@@ -91,7 +92,7 @@ const geminiFixture = ({ order, openOrders = [], cancelThrows = false }) => {
     if (pathname === '/v1/order/status') return json(order);
     if (pathname === '/v1/orders') return json(openOrders);
     throw new Error(`unexpected gemini endpoint ${pathname}`);
-  };
+  });
   return createGeminiAdapter(geminiKeysPath);
 };
 
@@ -204,7 +205,7 @@ describe('#316 partial-sell freeze — Coinbase status normalization', () => {
       cancelThrows: true,
     }));
     assert.equal(result.cancelled, true);
-    assert.equal(result.error, undefined);
+    assert.equal(Reflect.get(result, 'error'), undefined);
   });
 
   it('retains tracking when the open-order snapshot is missing its continuation cursor', async () => {
@@ -222,6 +223,7 @@ describe('#316 partial-sell freeze — Coinbase status normalization', () => {
       cancelThrows: true,
     }));
     assert.equal(result.cancelled, false);
+    assert.ok('error' in result && result.error instanceof Error);
     assert.match(result.error.message, /socket disconnected/);
   });
 });
@@ -304,16 +306,16 @@ describe('#316 partial-sell freeze — Gemini status normalization', () => {
       cancelThrows: true,
     });
     assert.equal(result.cancelled, true);
-    assert.equal(result.error, undefined);
+    assert.equal(Reflect.get(result, 'error'), undefined);
   });
 
   it('retains tracking when the open-order lookup fails outright', async t => {
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const { pathname } = new URL(url);
       if (pathname === '/v1/order/cancel') return json({ is_cancelled: true });
       if (pathname === '/v1/order/status') return json(geminiOrder({ is_cancelled: true }));
       throw new Error('gemini /v1/orders unavailable');
-    };
+    });
     const clock = useVirtualClock(t);
     const result = await clock.run(freeze(createGeminiAdapter(geminiKeysPath)));
     assert.equal(result.cancelled, false);

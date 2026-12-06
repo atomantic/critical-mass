@@ -17,7 +17,9 @@ const setup = () => {
   const app = createFakeApp();
   registerSentinelRoutes(app, {
     sentinelService: {
+      getAlerts: () => [], dismissAlert: () => false, clearAlerts: () => 0,
       getStatus: () => ({}),
+      forcePoll: async () => {},
       applyConfig: () => {},
     },
     getSentinelConfig: () => ({ feeds: [] }),

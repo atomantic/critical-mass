@@ -77,9 +77,9 @@ describe('isGatewayOrigin', () => {
 describe('tailscaleIpv4s', () => {
   it('reads IPv4 Tailscale addresses off a net interface map', () => {
     assert.deepEqual(tailscaleIpv4s({
-      lo0: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
-      en0: [{ address: '192.168.1.14', family: 'IPv4', internal: false }],
-      utun4: [{ address: '100.83.147.46', family: 'IPv4', internal: false }],
+      lo0: [{ address: '127.0.0.1', family: /** @type {const} */ ('IPv4'), internal: true }],
+      en0: [{ address: '192.168.1.14', family: /** @type {const} */ ('IPv4'), internal: false }],
+      utun4: [{ address: '100.83.147.46', family: /** @type {const} */ ('IPv4'), internal: false }],
     }), ['100.83.147.46'])
   })
 })
@@ -136,10 +136,16 @@ describe('createCorsMiddleware', () => {
 })
 
 
+const boundPort = (server) => {
+  const address = server.address()
+  assert.ok(address && typeof address === 'object', 'expected a TCP listener')
+  return address.port
+}
+
 describe('bindGatewayListeners', () => {
   const http = require('node:http')
   const { bindGatewayListeners } = require('../../../src/gateway-listen')
-  const closeAll = (servers) => Promise.all(servers.map((s) => new Promise((resolve) => s.close(() => resolve()))))
+  const closeAll = (servers) => Promise.all(servers.map((s) => /** @type {Promise<void>} */ (new Promise((resolve) => s.close(() => resolve())))))
 
   it('resolves only once every host is listening and returns the extra servers', async () => {
     const primary = http.createServer()
@@ -154,15 +160,15 @@ describe('bindGatewayListeners', () => {
     assert.deepEqual(result, [])
     assert.deepEqual(extras, [])
     assert.equal(primary.listening, true)
-    assert.ok(primary.address().port > 0)
+    assert.ok(boundPort(primary) > 0)
     assert.deepEqual(logs, ['INFO Critical Mass listening on http://127.0.0.1:0'])
     await closeAll([primary])
   })
 
   it('rejects with the occupied host and port and leaves nothing bound', async () => {
     const owner = http.createServer()
-    await new Promise((resolve) => owner.listen(0, '127.0.0.1', resolve))
-    const port = owner.address().port
+    await new Promise((resolve) => owner.listen(0, '127.0.0.1', () => resolve(undefined)))
+    const port = boundPort(owner)
     const primary = http.createServer()
     let extra
     await assert.rejects(
@@ -171,7 +177,7 @@ describe('bindGatewayListeners', () => {
         createServer: () => { extra = http.createServer(); return extra },
         onExtra: (s) => assert.equal(s, extra),
       }),
-      (err) => err.code === 'EADDRINUSE' && err.host === '127.0.0.1' && err.port === port,
+      (err) => err instanceof Error && 'code' in err && 'host' in err && 'port' in err && err.code === 'EADDRINUSE' && err.host === '127.0.0.1' && err.port === port,
     )
     assert.equal(primary.listening, false)
     assert.equal(extra.listening, false)
@@ -181,15 +187,15 @@ describe('bindGatewayListeners', () => {
 
   it('closes a host that did bind when a later host fails', async () => {
     const primary = http.createServer()
-    await new Promise((resolve) => primary.listen(0, '127.0.0.1', resolve))
-    const port = primary.address().port
+    await new Promise((resolve) => primary.listen(0, '127.0.0.1', () => resolve(undefined)))
+    const port = boundPort(primary)
     await closeAll([primary])
     // Same loopback address twice: the first bind succeeds, the second collides with it.
     const first = http.createServer()
     const second = http.createServer()
     await assert.rejects(
       bindGatewayListeners({ hosts: ['127.0.0.1', '127.0.0.1'], port, server: first, createServer: () => second }),
-      (err) => err.code === 'EADDRINUSE',
+      { code: 'EADDRINUSE' },
     )
     assert.equal(first.listening, false, 'the successful bind is released on failure')
     assert.equal(second.listening, false)
@@ -197,28 +203,34 @@ describe('bindGatewayListeners', () => {
 })
 
 describe('watchTailscaleListeners', () => {
-  const { EventEmitter } = require('node:events')
+  const { createServer } = require('node:http')
   const { watchTailscaleListeners } = require('../../../src/gateway-listen')
   const { closeGatewayListeners } = require('../../../src/gateway-shutdown')
 
   // No real sockets or interfaces: a fake server that "listens" on the next tick.
-  const fakeServer = (failWith) => Object.assign(new EventEmitter(), {
-    listening: false,
-    host: null,
-    listen(_port, host) {
-      this.host = host
-      process.nextTick(() => {
-        if (failWith) return this.emit('error', Object.assign(new Error('bind failed'), { code: failWith }))
-        this.listening = true
-        this.emit('listening')
-      })
-    },
-    close(cb) { this.listening = false; cb() },
-    closeIdleConnections() {},
-  })
+  const fakeServer = (failWith) => {
+    const server = createServer()
+    let listening = false
+    Object.defineProperty(server, 'listening', { get: () => listening })
+    const fixture = Object.assign(server, {
+      host: null,
+      listen(_port, host) {
+        fixture.host = host
+        process.nextTick(() => {
+          if (failWith) return server.emit('error', Object.assign(new Error('bind failed'), { code: failWith }))
+          listening = true
+          server.emit('listening')
+        })
+        return server
+      },
+      close(cb) { listening = false; cb(); return server },
+      closeIdleConnections() {},
+    })
+    return fixture
+  }
   const netsWith = (...addresses) => ({
-    lo0: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
-    utun4: addresses.map((address) => ({ family: 'IPv4', internal: false, address })),
+    lo0: [{ family: /** @type {const} */ ('IPv4'), internal: true, address: '127.0.0.1' }],
+    utun4: addresses.map((address) => ({ family: /** @type {const} */ ('IPv4'), internal: false, address })),
   })
 
   it('binds an address that appears after the first scan once, and shutdown closes it', async () => {

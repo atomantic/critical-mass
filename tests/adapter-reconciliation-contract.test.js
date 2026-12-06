@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
@@ -53,7 +54,7 @@ const writeKeys = (exchange) => {
   return keysPath;
 };
 
-const cases = [
+const cases = /** @type {const} */ ([
   {
     name: 'coinbase',
     pair: 'ETH-USDC',
@@ -102,11 +103,11 @@ const cases = [
       timestamp: Date.parse('2026-08-23T00:00:00.000Z'), liquidityIndicator: 'MAKER',
     },
   },
-];
+]);
 
 const mockCryptocomTradeReads = (now, trades) => {
-  global.fetch = async (_url, options) => {
-    const { method } = JSON.parse(options.body);
+  global.fetch = fetchFixture(async (_url, options) => {
+    const { method } = parseFixtureJson(options.body);
     if (method === 'private/get-order-detail') {
       return jsonResponse({ code: 0, result: { order_info: {
         order_id: trades[0].order_id,
@@ -117,17 +118,17 @@ const mockCryptocomTradeReads = (now, trades) => {
     }
     assert.equal(method, 'private/get-trades');
     return jsonResponse({ code: 0, result: { data: trades } });
-  };
+  });
 };
 
 describe('adapter fill reconciliation contract (issue #252)', () => {
   for (const testCase of cases) {
     it(`${testCase.name} returns normalized fills and reports whether order fills are durable`, async () => {
       const calls = [];
-      global.fetch = async (url, options = {}) => {
+      global.fetch = fetchFixture(async (url, options = {}) => {
         calls.push({ url: String(url), options });
         return jsonResponse(testCase.response);
-      };
+      });
 
       const adapter = testCase.create(writeKeys(testCase.name));
       assert.equal(adapter.capabilities.durableOrderFills, testCase.name === 'coinbase');
@@ -155,9 +156,9 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     const [, geminiCase, cryptocomCase] = cases;
 
     const geminiTrade = { ...geminiCase.response[0], timestampms: 'invalid', timestamp: String(timestamp / 1000) };
-    global.fetch = async (url) => jsonResponse(String(url).endsWith('/v1/order/status')
+    global.fetch = fetchFixture(async (url) => jsonResponse(String(url).endsWith('/v1/order/status')
       ? { order_id: geminiTrade.order_id, symbol: 'ETHUSD', executed_amount: '0.2', timestampms: now - 2000 }
-      : [geminiTrade]);
+      : [geminiTrade]));
 
     const gemini = createGeminiAdapter(writeKeys('gemini'));
     const [geminiFill] = await clock.run(gemini.getOrderFills(geminiTrade.order_id));
@@ -198,11 +199,11 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
   it('coinbase stops reconciliation between pages when aborted', async () => {
     const controller = new AbortController();
     let calls = 0;
-    global.fetch = async () => {
+    global.fetch = fetchFixture(async () => {
       calls++;
       controller.abort();
       return jsonResponse({ fills: [], cursor: 'next', has_next: true });
-    };
+    });
 
     const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
     await assert.rejects(
@@ -215,10 +216,10 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
   it('coalesces equivalent Coinbase fills and rejects conflicts in both readers', async () => {
     const [coinbaseCase] = cases;
     const [trade] = coinbaseCase.response.fills;
-    let copy = { ...trade, size: '0.2', size_in_quote: false };
-    global.fetch = async (url) => jsonResponse(new URL(String(url)).searchParams.has('cursor')
+    let copy = { ...trade, commission: String(trade.commission), size: '0.2', size_in_quote: false };
+    global.fetch = fetchFixture(async (url) => jsonResponse(new URL(String(url)).searchParams.has('cursor')
       ? { fills: [copy], has_next: false }
-      : { fills: [trade], cursor: 'next', has_next: true });
+      : { fills: [trade], cursor: 'next', has_next: true }));
 
     const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
     const readers = [
@@ -240,14 +241,14 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     const clock = useVirtualClock(t);
     const controller = new AbortController();
     let calls = 0;
-    global.fetch = async () => {
+    global.fetch = fetchFixture(async () => {
       calls++;
       if (calls > 1) return jsonResponse([]);
       controller.abort();
       return jsonResponse(Array.from({ length: 500 }, (_, tid) => ({
         tid: String(tid), timestampms: clock.now(),
       })));
-    };
+    });
 
     const adapter = createGeminiAdapter(writeKeys('gemini'));
     await assert.rejects(
@@ -259,7 +260,7 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
 
   it('coinbase follows more than 50 cursors without silently truncating', async () => {
     let page = 0;
-    global.fetch = async () => {
+    global.fetch = fetchFixture(async () => {
       page++;
       return jsonResponse({
         fills: [{
@@ -269,7 +270,7 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
         cursor: page < 51 ? `cursor-${page}` : '',
         has_next: page < 51,
       });
-    };
+    });
 
     const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
     const fills = await adapter.getReconciliationFills('BTC-USDC', Date.now() - 1000);
@@ -285,26 +286,26 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     it(`coinbase reports the page cap as ${hasMore ? 'incomplete' : 'complete when history ends there'}`, async () => {
       const maxPages = 5;
       let calls = 0;
-      global.fetch = async () => {
+      global.fetch = fetchFixture(async () => {
         calls++;
         return jsonResponse({
           fills: calls === 1 ? cases[0].response.fills : [],
           cursor: `cursor-${calls}`,
           has_next: calls < maxPages || (calls === maxPages && hasMore),
         });
-      };
+      });
 
       const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
       const fills = await adapter.getReconciliationFills('ETH-USDC', Date.now() - 1000, { maxPages });
       assert.equal(calls, maxPages);
-      assert.deepEqual(fills, [cases[0].expected]);
       assert.equal(fills.incomplete, hasMore ? true : undefined);
+      assert.deepEqual(fills, [cases[0].expected]);
     });
   }
 
   it('coinbase accepts a page that claims more results without supplying a cursor', async () => {
     let calls = 0;
-    global.fetch = async () => {
+    global.fetch = fetchFixture(async () => {
       calls++;
       return jsonResponse({
         fills: [{
@@ -313,7 +314,7 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
         }],
         has_next: true,
       });
-    };
+    });
 
     const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
     const fills = await adapter.getReconciliationFills('BTC-USDC', Date.now() - 1000);
@@ -326,14 +327,14 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
 
   it('coinbase rejects a repeated cursor instead of returning incomplete fills', async () => {
     let page = 0;
-    global.fetch = async () => {
+    global.fetch = fetchFixture(async () => {
       page++;
       return jsonResponse({
         fills: [],
         cursor: 'stuck-cursor',
         has_next: true,
       });
-    };
+    });
 
     const adapter = createCoinbaseAdapter(writeKeys('coinbase'));
     await assert.rejects(
@@ -348,9 +349,9 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     // The adapter paces its scan requests with real timers; run them on virtual time.
     const clock = useVirtualClock(t, { now });
     let call = 0;
-    global.fetch = async (_url, options = {}) => {
+    global.fetch = fetchFixture(async (_url, options = {}) => {
       call++;
-      const body = JSON.parse(options.body);
+      const body = parseFixtureJson(options.body);
       const spanNs = BigInt(body.params.end_time) - BigInt(body.params.start_time);
       const hourNs = 60n * 60n * 1000n * 1_000_000n;
       const data = spanNs >= hourNs
@@ -361,7 +362,7 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
           create_time: now, taker_side: 'TAKER',
         }];
       return jsonResponse({ code: 0, result: { data } });
-    };
+    });
 
     const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
     const fills = await clock.run(adapter.getReconciliationFills('CRO-USDT', now - 2 * 60 * 60 * 1000));
@@ -411,7 +412,7 @@ describe('adapter order status contract', () => {
       const clock = useVirtualClock(t);
       const fixture = fixtures[name];
       let payload;
-      global.fetch = async () => jsonResponse(payload);
+      global.fetch = fetchFixture(async () => jsonResponse(payload));
       const adapter = create(writeKeys(name));
       adapter.getProductIncrements = async () => ({
         baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001',

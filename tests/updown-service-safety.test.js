@@ -18,7 +18,7 @@ const signalResult = (type) => ({
   confidence: type === 'BUY' ? 0.5 : 0,
   timestamp: Date.now(),
   timeframes: {},
-  trendFilter: { trendBias: 'neutral' },
+  trendFilter: { trendBias: /** @type {const} */ ('neutral') },
   volatility: { ratio: 1 },
   trendGate: { open: true },
 })
@@ -258,6 +258,9 @@ const CYCLE_START = Date.UTC(2026, 0, 1)
 
 // Observe public boundaries without exporting private cycle steps or replacing the book.
 // structuredClone retains undefined-valued fields and freezes each write at call time.
+/** @param {import('node:test').TestContext} t
+ * @param {{saved?: object|null, metrics?: {adaptiveWeights: Record<string, number>|null, byWindow: object}, failAt?: string}} [options]
+ */
 const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null, byWindow: {} }, failAt } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: CYCLE_START })
   const calls = []
@@ -398,7 +401,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(calls.find(c => c.name === 'updown:scorecard').payload, metrics)
     const common = {
       type: 'BUY', action: 'OPEN', score: 30, confidence: 0.5, noTradeZone: false, warningZone: null,
-      timeframes: {}, timestamp: ts, trendFilter: { trendBias: 'neutral' }, weeklyTrend: undefined,
+      timeframes: {}, timestamp: ts, trendFilter: { trendBias: /** @type {const} */ ('neutral') }, weeklyTrend: undefined,
       dailySMA: undefined, adxRegime: undefined, volatility: { ratio: 1 }, pivotPoints: undefined,
       horizonPrediction: undefined, trendGate: { open: true }, perp: book,
       source: 'composite', flushSetup: null,

@@ -31,11 +31,25 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
 
+/** @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore */
+/** @typedef {Pick<import('./types').OrderExecutor, 'capabilities'|'checkPendingOrderFills'|'getPendingOrdersList'|'restorePendingOrder'|'markSettled'|'removeBodyTracking'>} ReconcileExecutor */
+/**
+ * @typedef {Pick<EngineCore, 'exchange'|'productId'|'positionState'|'lookupOrNull'|
+ *   'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
+ *   logger: EngineCore['logger'],
+ *   fillLedger: Pick<EngineCore['fillLedger'], 'resumeBuyCorrections'|'resumeSellCorrections'>,
+ *   engineLocks: Pick<EngineCore['engineLocks'], 'withReconcileLock'>,
+ *   getAdapter: EngineCore['getAdapter'],
+ *   getOrderExecutor: () => ReconcileExecutor,
+ *   orphanGate?: Pick<EngineCore['orphanGate'], 'blocks'>
+ * }} ReconcileCore
+ */
+
 /**
  * @typedef {object} ReconcileLoopDeps
- * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {ReconcileCore} core
  * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedFills
+ * @property {{has: (id: string) => boolean}} recentlyProcessedFills
  * @property {Map<string, number>} incompleteFillRetries
  * @property {() => boolean} getIsRunning
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs

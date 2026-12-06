@@ -75,9 +75,9 @@ const isMaintenanceActive = () => activeLock !== null;
  * can still render. Lock-owning POST requests reach their handlers to report
  * contention with a structured 409.
  *
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {import('express').NextFunction} next
+ * @param {Pick<import('express').Request, 'method'|'path'>} req
+ * @param {{status: (code: number) => {json: (body: unknown) => unknown}}} res
+ * @param {() => void} next
  * @returns {void}
  */
 const maintenanceGuard = (req, res, next) => {

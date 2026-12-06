@@ -363,14 +363,14 @@ const deleteBackup = (filename) => {
  * Prune old backups to keep only maxBackups. Falls back to
  * `GLOBAL_DEFAULTS.backup.maxBackups` when `maxBackups` is not a positive
  * integer, so an invalid retain count can never delete every archive.
- * @param {number} maxBackups - Maximum number of backups to keep
+ * @param {unknown} maxBackups - Maximum number of backups to keep
  * @returns {Promise<{ pruned: number, remaining: number }>}
  */
 const pruneBackups = async (maxBackups) => {
   // A hand-edited config file (or a caller bypassing route validation) can
   // hand this a 0/null/-1/non-number. Falling back to the default retain
   // count keeps that from deleting every archive (#547).
-  const keep = Number.isInteger(maxBackups) && maxBackups >= 1 ? maxBackups : GLOBAL_DEFAULTS.backup.maxBackups;
+  const keep = typeof maxBackups === 'number' && Number.isInteger(maxBackups) && maxBackups >= 1 ? maxBackups : GLOBAL_DEFAULTS.backup.maxBackups;
   const backups = await listBackups({ deep: true }); // sorted newest-first
   let pruned = 0;
 

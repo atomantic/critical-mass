@@ -21,7 +21,7 @@ configUtils.getRegimeConfig = () => ({
   sizeAutoManaged: false,
   tpAutoManaged: false,
 });
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const websocketFeed = require('../src/websocket-feed');
 const originalCreateFeed = websocketFeed.createWebSocketFeed;
@@ -70,7 +70,7 @@ for (const side of ['buy', 'sell']) {
       const position = engine._getPositionState();
       const synthetic = ledger.ingestFill({ tradeId: 'synthetic-order', orderId: 'order', side, size: 1, price: 100, netFee: 0 }).fill;
       if (side === 'buy') {
-        const body = createNewBody({ totalSize: 1, costBasis: 100, avgPrice: 100 }, 'order');
+        const body = createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100 }, 'order');
         position.celestialBodies = [body];
         ledger.annotateFillsByOrderId('order', { bodyId: body.id, isBodyOwned: true });
       } else {

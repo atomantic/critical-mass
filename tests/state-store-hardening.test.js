@@ -205,7 +205,7 @@ describe('state store hardening (issue #108)', () => {
 
     assert.equal(typeof st.loadRegimeState, 'function');
     assert.equal(typeof st.saveRegimeState, 'function');
-    st.saveRegimeState({ activeCycleId: 'legacy-cycle' }, { mode: 'HARVEST' }, 'cb', null, null, 'DOGE-USD');
+    st.saveRegimeState({ ...st.createInitialRegimePositionState(), activeCycleId: 'legacy-cycle' }, st.createInitialRegimeState(), 'cb', null, null, 'DOGE-USD');
     assert.equal(st.loadRegimeState('cb', 'DOGE-USD').position.activeCycleId, 'legacy-cycle');
   });
 

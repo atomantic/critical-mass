@@ -91,7 +91,8 @@ describe('validateConfigUpdate', () => {
   it('keeps legacy schema-only keys separate and preserves unknown-key behavior', () => {
     const legacy = { targetMarkup: 0.1, minMarkup: 0.01, maxMarkup: 1, sizeMultiplier: 2 };
     assert.deepStrictEqual(Object.keys(LEGACY_PRESET_FIELD_RULES).sort(), Object.keys(legacy).sort());
-    assert.ok(Object.keys(legacy).every(key => !PRESET_KEYS.includes(key)));
+    const presetKeys = new Set(/** @type {readonly string[]} */ (PRESET_KEYS));
+    assert.ok(Object.keys(legacy).every(key => !presetKeys.has(key)));
     assert.deepStrictEqual(validateConfigUpdate(AGGRESSIVENESS_SCHEMA, { ...legacy, obsolete: 42 }),
       { value: legacy, errors: [] });
     for (const key of Object.keys(legacy)) {
@@ -204,12 +205,13 @@ describe('regime unknown-to-validated boundary (#495)', () => {
   });
 
   const timerMax = 2_147_483_647;
+  /** @type {Array<[string, number, number, boolean]>} */
   const boundedFields = [
     ['reconcileIntervalMs', 5_000, timerMax, true],
     ['fillDriftSweepMs', 60_000, timerMax, true],
     ['longTermUpdateIntervalMs', 60_000, timerMax, true],
     ...['staleDataMs', 'staleOrdersMs', 'maxLatencyMs', 'safeRecoveryMs', 'wsConnectGraceMs',
-      'spreadPauseMs', 'depthPauseMs', 'flashCooldownMs'].map(field => [field, 1, timerMax, true]),
+      'spreadPauseMs', 'depthPauseMs', 'flashCooldownMs'].map((field) => /** @type {[string, number, number, boolean]} */ ([field, 1, timerMax, true])),
     ['maxOpenOrders', 1, 1000, true],
     ['harvestScale', 0, 10, false],
     ['tpMult', 0.1, 10, false],
@@ -245,7 +247,7 @@ describe('regime unknown-to-validated boundary (#495)', () => {
 
   // The TP optimizer bounds meet only at 1, so equality is the only way to
   // violate that ordering while staying inside both individual bounds.
-  const crossFieldCases = [
+  const crossFieldCases = /** @type {const} */ ([
     ['tpMinPercent', 'tpMaxPercent', 8, 3, false],
     ['minIntervalMs', 'maxIntervalMs', 120_000, 60_000, true],
     ['tpAbsoluteMin', 'tpAbsoluteMax', 1, 1, false],
@@ -255,7 +257,7 @@ describe('regime unknown-to-validated boundary (#495)', () => {
     ['macroAccumulationThreshold', 'macroMarkupThreshold', 45, 40, false],
     ['autoAggressivenessMinMult', 'autoAggressivenessMaxMult', 2, 1, true],
     ['autoAggressivenessGovernorStart', 'autoAggressivenessGovernorEnd', 0.8, 0.5, false],
-  ];
+  ]);
   for (const [lower, upper, high, low, allowsEqual] of crossFieldCases) {
     it(`checks ${lower} against ${upper} in full and one-sided updates`, () => {
       const cases = [

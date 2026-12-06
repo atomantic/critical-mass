@@ -14,7 +14,12 @@ const setup = (options = {}) => {
   return {
     bars,
     setNow: (t) => { clock = t; },
-    /** Add a trade that arrives the moment it happened unless `arrival` says otherwise. */
+    /**
+     * Add a trade that arrives the moment it happened unless `arrival` says otherwise.
+     * @param {number} timestamp
+     * @param {number} price
+     * @param {{size?: number, side?: 'buy'|'sell', tradeId?: string, arrival?: number}} [options]
+     */
     add: (timestamp, price, { size = 1, side = 'buy', tradeId = String(nextId++), arrival = Math.max(clock, timestamp) } = {}) => {
       clock = arrival;
       return bars.addTrade({ tradeId, price, size, side, timestamp });

@@ -98,8 +98,8 @@ class FakeWebSocket extends EventTarget {
 const installFakeWebSocket = () => {
   const original = globalThis.WebSocket;
   FakeWebSocket.reset();
-  // @ts-ignore the fake is intentionally not a full DOM WebSocket
-  globalThis.WebSocket = FakeWebSocket;
+  // Replace the runtime constructor to exercise lifecycle methods on the fake.
+  Object.defineProperty(globalThis, 'WebSocket', { value: FakeWebSocket });
   return () => { globalThis.WebSocket = original; };
 };
 

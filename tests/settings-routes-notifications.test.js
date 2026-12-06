@@ -7,6 +7,7 @@
  * and leaving the stored config untouched, and must never let a masked
  * bot token round-trip overwrite the real stored token.
  */
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -57,9 +58,7 @@ const setupFsMocks = (base) => {
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === USER_CONFIG_FILE && writtenData !== null) return { mtimeMs: ++mtime };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
-    throw err;
+    throw Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
   });
   mock.method(fs, 'writeFileSync', (filePath, data) => {
     if (filePath === USER_CONFIG_FILE || String(filePath).startsWith(USER_CONFIG_FILE + '.')) {
@@ -84,11 +83,13 @@ describe('PUT /api/notifications/config', () => {
     configUtils._resetConfigCacheForTests();
   });
 
+  /** @param {object} [base] */
   const setup = (base = BASE_CONFIG) => {
     const fsMocks = setupFsMocks(base);
     let updateConfigCalls = 0;
     const app = createFakeApp();
     registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
       notifier: {
         updateConfig: () => { updateConfigCalls++; },
         sendTest: async () => ({ success: true }),
@@ -150,6 +151,7 @@ describe('PUT /api/notifications/config', () => {
     assert.equal(configUtils.getNotificationConfig().telegram.botToken, newToken);
   });
 
+  /** @type {Array<{label: string, body: object, field?: string}>} */
   const invalidCases = [
     { label: 'dailySummaryHour: non-numeric string', body: { dailySummaryHour: 'abc' } },
     { label: 'dailySummaryHour: above range', body: { dailySummaryHour: 24 } },
@@ -229,7 +231,7 @@ describe('PUT /api/notifications/config', () => {
 
   it('reads a hand-edited out-of-range value as its default and logs the field, not the token', async (t) => {
     const lines = [];
-    for (const channel of ['log', 'warn', 'error']) {
+    for (const channel of /** @type {const} */ (['log', 'warn', 'error'])) {
       t.mock.method(console, channel, (...args) => { lines.push(args.map(String).join(' ')); });
     }
     const badToken = `${SECRET_TOKEN}${'x'.repeat(200)}`;
@@ -277,10 +279,10 @@ describe('PUT /api/notifications/config', () => {
 
     const calls = [];
     const originalFetch = global.fetch;
-    global.fetch = async (url, options) => {
-      calls.push({ url, body: JSON.parse(options.body) });
+    global.fetch = fetchFixture(async (url, options) => {
+      calls.push({ url, body: parseFixtureJson(options.body) });
       return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
-    };
+    });
     t.after(() => { global.fetch = originalFetch; });
 
     const notifier = createNotifier();

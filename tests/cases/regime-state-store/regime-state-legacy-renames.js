@@ -67,7 +67,7 @@ describe('loadRegimeState legacy field renames (issue #1232)', () => {
 
     assert.equal(position.totalAsset, 1.5);
     assert.equal(position.realizedAssetPnL, 12.25);
-    assert.equal(position.maxAssetExposure, 3.5);
+    assert.equal(Reflect.get(position, 'maxAssetExposure'), 3.5);
     assert.equal(position.assetOnOrder, 0.75);
     assert.equal(position.cycleBuys, 4);
     for (const key of [old('total', 'BTC'), old('realizedBtc', 'PnL'), old('maxBtc', 'Exposure'), old('btcOn', 'Order'), 'ladderStep']) {

@@ -1,4 +1,6 @@
 // @ts-check
+const hierarchy = require('../src/celestial-hierarchy');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 //
 // Tests for the operator resetCycleBuys() action (issue #232).
 //
@@ -423,13 +425,13 @@ describe('#705 boot orphan-buy recovery skips timestamp-folded fills', () => {
     const noop = () => {};
     repairHistoricalFillAnnotations({
       fillLedger: ledger,
-      positionState: { celestialBodies: [] },
-      config: {},
-      logger: { info: noop, warn: noop },
+      positionState: require('../src/regime-state-store').createInitialRegimePositionState(),
+      config: REGIME_DEFAULTS,
+      logger: { info: noop, warn: noop, error: noop },
       baseCurrency: 'BTC',
       priceIncrement: 0.01,
       exchange: 'coinbase',
-      celestialHierarchy: { findMergeTarget: (_bodies, newBuy) => { offered.push(newBuy.buyOrderId); return null; } },
+      celestialHierarchy: { ...hierarchy, findMergeTarget: (_bodies, newBuy) => { offered.push(newBuy.buyOrderId); return null; } },
       calculateDynamicTpPercent: () => 1,
       roundPrice: (p) => p,
       roundAsset: (q) => q,

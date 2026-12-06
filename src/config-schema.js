@@ -247,7 +247,7 @@ const omitExcludedGlobals = (globalConfig) => {
  *
  * @param {Object|undefined} globalConfig - The config's `global` block
  * @param {Object|undefined} fundBlock - Raw per-pair block
- * @returns {ExchangeConfig} Effective fund settings
+ * @returns {ExchangeConfig & Partial<Pick<import('./types').GlobalConfig, 'schedulerInterval'|'simpleDcaEnabled'>>} Effective fund settings
  */
 const resolveFundConfig = (globalConfig, fundBlock) => ({
   ...DEFAULTS,
@@ -279,7 +279,7 @@ const resolveRegimeConfig = (fundBlock) => {
 
 /**
  * Mask a secret for display: first 6 chars + '...' + last 4 chars.
- * @param {string} [secret]
+ * @param {unknown} [secret]
  * @returns {string}
  */
 const maskSecret = (secret) => typeof secret === 'string' && secret

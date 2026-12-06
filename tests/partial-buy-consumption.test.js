@@ -26,7 +26,7 @@ const isolatedData = createIsolatedDataDir('cm-partial-buy-consumption-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // sync-fills destructures getAdapter at load; stub before anything requires it.
 const adapters = require('../src/adapters');

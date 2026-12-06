@@ -23,12 +23,12 @@ const fakeRes = () => {
 
 describe('engineError + ipcFailureResponse', () => {
   it('maps transport, timeout and untagged rejections to 503 with the "Engine unavailable:" prefix', () => {
-    for (const [err, kind] of [
+    for (const [err, kind] of /** @type {const} */ ([
       [coded('socket gone', IPC_ERROR_CODE.TRANSPORT), IPC_ERROR_CODE.TRANSPORT],
       [coded('deadline exceeded', IPC_ERROR_CODE.TIMEOUT), IPC_ERROR_CODE.TIMEOUT],
       [coded('plain rejection'), IPC_ERROR_CODE.TRANSPORT],
       [coded('weird', 'SOMETHING_ELSE'), IPC_ERROR_CODE.TRANSPORT],
-    ]) {
+    ])) {
       const result = engineError(err);
       assert.equal(result.success, false);
       assert.equal(result.error, `Engine unavailable: ${err.message}`);

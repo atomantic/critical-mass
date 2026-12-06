@@ -19,6 +19,7 @@
 //   6. rebuildLadder/cancelLadder refuse to sweep mid-fill/merge/reconcile.
 //
 // Disk safety: throwaway pairs under a disposable temp data root.
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -29,7 +30,7 @@ const isolatedData = createIsolatedDataDir('cm-ladder-cancel-cycle-boundary-test
 // BEFORE regime-engine is required (it destructures the function at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
@@ -395,6 +396,9 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
   /**
    * `balances` is the sequence getAccountBalance returns: [pre-cancel, post-cancel].
    * An Error entry models a failed fetch. `cancel` overrides the sweep result.
+   * @param {{balances: Array<number|Error>, maxUsdc: number,
+   *   rungs?: Array<{orderId: string, size: number, price: number}>,
+   *   cancel?: (eng: ReturnType<typeof makeEngine>) => ReturnType<import('../src/types').OrderExecutor['cancelAllLadderOrders']>}} options
    */
   const setupLadderEngine = ({ balances, maxUsdc, rungs = [], cancel }) => {
     let eng;
@@ -545,7 +549,7 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
       getPositions: async () => [],
     };
     eng._test.setAdapter(adapter);
-    const executor = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'ETH-USD', {
+    const executor = createOrderExecutor('coinbase', eng._getConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
       getRecordedSizeForOrder: (id) => eng.getFillLedger().getRecordedSizeForOrder(id),
       onFillDetected: (id, status) => {
         if (status.status === 'PARTIALLY_FILLED') {
@@ -686,11 +690,11 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
 });
 
 describe('rebuildLadder / cancelLadder refuse to sweep mid-mutation (#711)', () => {
-  for (const [label, setFlag] of [
+  for (const [label, setFlag] of /** @type {const} */ ([
     ['an in-flight fill', (eng, v) => eng._test.setFillInProgress(v ? 1 : 0)],
     ['a merge', (eng, v) => eng._test.setMergeInProgress(v)],
     ['a reconcile', (eng, v) => eng._test.setReconcileInProgress(v)],
-  ]) {
+  ])) {
     it(`during ${label}`, async () => {
       let sweeps = 0;
       const eng = makeEngine({

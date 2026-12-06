@@ -28,7 +28,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-terminal-catchup-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // regime-engine's connectWebSocket() calls a REAL createWebSocketFeed(...) —
 // stub it BEFORE requiring regime-engine (which destructures it at load) so

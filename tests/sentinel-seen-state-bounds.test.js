@@ -18,7 +18,7 @@ const makeItem = (guid, { source = 'test', matching = false } = {}) => ({
   pubDate: new Date().toISOString(),
 });
 
-const makeService = ({ items, saved = null, classifyByAI, aiEnabled = false }) => {
+const makeService = ({ items, saved = null, classifyByAI = undefined, aiEnabled = false }) => {
   const writes = [];
   const broadcasts = [];
   const service = createSentinelService({ to: () => ({ emit: (event, data) => broadcasts.push({ event, data }) }) }, {

@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -26,7 +27,7 @@ let originalFetch;
  */
 const installFetchMock = (handler) => {
   const calls = [];
-  global.fetch = async (url, opts) => {
+  global.fetch = fetchFixture(async (url, opts) => {
     const endpoint = new URL(url).pathname;
     const payloadB64 = opts.headers['X-GEMINI-PAYLOAD'];
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64').toString());
@@ -42,7 +43,7 @@ const installFetchMock = (handler) => {
     }
     const raw = typeof body === 'string' ? body : JSON.stringify(body);
     return { ok: true, status: 200, statusText: 'OK', text: async () => raw };
-  };
+  });
   return { calls };
 };
 
@@ -282,6 +283,8 @@ describe('gemini getOrderFills', () => {
     });
 
     await assert.rejects(adapter.getOrderFills('555'), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
       assert.match(err.message, /order-status lookup failed/);
       // The wrapped error must still carry the original HTTP status —
       // health-monitor's isAuthDeniedError reads err.status directly, and a
@@ -302,6 +305,8 @@ describe('gemini getOrderFills', () => {
     });
 
     await assert.rejects(adapter.getOrderFills('555'), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
       assert.equal(err.status, 401, 'status must survive the rethrow so isAuthDeniedError can classify it');
       assert.match(err.message, /order-status lookup failed/);
       return true;
@@ -323,11 +328,7 @@ describe('gemini getOrderFills', () => {
       throw new Error(`unexpected endpoint ${endpoint}`);
     });
 
-    await assert.rejects(clock.run(adapter.getOrderFills('555')), (err) => {
-      assert.match(err.message, /fills incomplete for 555: 0\.5 of 1\.5/);
-      assert.equal(err.incompleteFills, true);
-      return true;
-    });
+    await assert.rejects(clock.run(adapter.getOrderFills('555')), { message: /fills incomplete for 555: 0\.5 of 1\.5/, incompleteFills: true });
   });
 });
 
@@ -506,7 +507,7 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
     const waits = [];
     const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); }, random: () => 0 });
     const { calls } = installFetchMock(() => ({ __error: true, status: 429 }));
-    await assert.rejects(() => adapter.getAccountBalance('USD'), (err) => err.status === 429 && /429/.test(err.message));
+    await assert.rejects(() => adapter.getAccountBalance('USD'), { status: 429, message: /429/ });
     // 1 initial + 2 retries = 3 attempts total.
     assert.equal(calls.filter(c => c.endpoint === '/v1/balances').length, 3);
     assert.deepEqual(waits, [1000, 2000]);
@@ -524,7 +525,7 @@ describe('makeRestRequest 429 handling (issue #193)', () => {
     const { calls } = installFetchMock(() => ({ __error: true, status: 429 }));
     await assert.rejects(
       () => adapter.placeLimitSell('ETH-USD', 0.5, 2500),
-      (err) => err.status === 429
+      { status: 429 }
     );
     // Exactly one attempt: the requester excludes order/new from retry.
     assert.equal(calls.filter(c => c.endpoint === '/v1/order/new').length, 1);
@@ -622,7 +623,11 @@ describe('Gemini transport failures', () => {
     const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getAccountBalance('USD'), (err) => {
-      assert.equal(err.status, 'network');
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
+      assert.ok('endpoint' in err);
+      assert.ok(err instanceof Error && 'status' in err && 'endpoint' in err);
+        assert.equal(err.status, 'network');
       assert.equal(err.endpoint, 'POST /v1/balances');
       assert.ok(err.cause instanceof SyntaxError);
       return true;
@@ -648,11 +653,12 @@ describe('Gemini transport failures', () => {
     global.fetch = async () => { throw failure; };
     const adapter = createGeminiAdapter(keysPath, noSleep);
 
-    for (const [request, endpoint] of [
+    for (const [request, endpoint] of /** @type {const} */ ([
       [() => adapter.getAccountBalance('USD'), 'POST /v1/balances'],
       [() => adapter.getCurrentPrice('BTC-USD'), '/v1/pubticker/btcusd'],
-    ]) {
+    ])) {
       await clock.run(assert.rejects(request, (err) => {
+        assert.ok(err instanceof Error && 'status' in err && 'endpoint' in err);
         assert.equal(err.status, 'network');
         assert.equal(err.endpoint, endpoint);
         assert.equal(err.cause, failure);
@@ -766,12 +772,12 @@ describe('Gemini cancelOrder refusal contract (issue #2809)', () => {
     ];
 
     for (const c of cases) {
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: c.ok,
         status: c.status,
         statusText: c.statusText,
         text: async () => JSON.stringify(c.body),
-      });
+      }));
       const result = await clock.run(adapter.cancelOrder('555'));
       assert.deepEqual(result, { success: false }, `expected { success: false } for ${JSON.stringify(c.body)} (HTTP ${c.status})`);
     }
@@ -789,12 +795,12 @@ describe('Gemini cancelOrder refusal contract (issue #2809)', () => {
     ];
 
     for (const r of rejections) {
-      global.fetch = async () => ({
+      global.fetch = fetchFixture(async () => ({
         ok: r.ok,
         status: r.status,
         statusText: r.statusText,
         text: async () => JSON.stringify(r.body),
-      });
+      }));
       await assert.rejects(clock.run(adapter.cancelOrder('555')), r.match);
     }
 
@@ -819,7 +825,7 @@ describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWit
 
       await assert.rejects(
         clock.run(adapter.getOrderFills('555')),
-        (err) => err.incompleteFills === true && /invalid executed_amount/.test(err.message),
+        { incompleteFills: true, message: /invalid executed_amount/ },
       );
       assert.equal(mytradesCalls(calls).length, 0);
     }
@@ -852,7 +858,7 @@ describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWit
           fetchMatching: async () => { called = true; return []; },
           sleep: async () => {},
         }),
-        (err) => err.incompleteFills === true && /invalid executed quantity/.test(err.message),
+        { incompleteFills: true, message: /invalid executed quantity/ },
       );
       assert.equal(called, false);
     }
@@ -867,7 +873,7 @@ describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWit
         retries: 0,
         sleep: async () => {},
       }),
-      (err) => err.incompleteFills === true && /fills incomplete/.test(err.message),
+      { incompleteFills: true, message: /fills incomplete/ },
     );
   });
 });
@@ -986,7 +992,7 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     let tickerPrice = '50000';
     let tickerCalls = 0;
 
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') {
         return {
@@ -1020,7 +1026,7 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
         };
       }
       throw new Error(`unexpected endpoint ${endpoint}`);
-    };
+    });
 
     const [orderFill] = await clock.run(adapter.getOrderFills('701'));
     assert.ok(Math.abs(orderFill.netFee - 10) < 1e-12);
@@ -1043,7 +1049,7 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
       timestampms: createdMs + 1000,
     });
     const origFetch = global.fetch;
-    global.fetch = async (url, opts) => {
+    global.fetch = fetchFixture(async (url, opts) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') {
         return {
@@ -1055,7 +1061,7 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
         return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify([ethBtcTrade]) };
       }
       return origFetch(url, opts);
-    };
+    });
     const [inverseFill] = await clock.run(adapter.getOrderFills('710'));
     assert.ok(Math.abs(inverseFill.netFee - 0.0001) < 1e-12); // $5 / $50,000 = 0.0001 BTC
     global.fetch = origFetch;

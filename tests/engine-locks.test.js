@@ -75,7 +75,8 @@ describe('createEngineLocks — merge reentrancy', () => {
     locks._test.setFillInProgress(1);
     const second = await locks.withMergeLock(async () => ({ success: true, leaked: true }));
     assert.equal(second.success, false);
-    assert.equal(second.leaked, undefined);
+    assert.equal(Reflect.get(second, 'leaked'), undefined);
+    assert.ok('message' in second);
     assert.equal(second.message, locks.describeBusy('structure'));
     release();
     const firstResult = await first;
@@ -88,6 +89,7 @@ describe('createEngineLocks — merge reentrancy', () => {
     locks._test.setMergeInProgress(true);
     const result = await locks.withMergeLock(async () => ({ success: true, leaked: true }));
     assert.equal(result.success, false);
+    assert.ok('message' in result);
     assert.equal(result.message, locks.describeBusy('structure'));
   });
 });

@@ -107,10 +107,10 @@ describe('backup-service — createBackup cleanup when the manifest cannot be st
     fs.writeFileSync(path.join(dataDir, 'state.json'), '{}');
     fs.writeFileSync(baseConfigFile, '{}');
     const realWrite = fs.writeFileSync;
-    t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    t.mock.method(fs, 'writeFileSync', /** @type {(...args: Parameters<typeof realWrite>) => ReturnType<typeof realWrite>} */ ((file, ...rest) => {
       if (String(file).endsWith('backup-manifest.json')) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
       return realWrite(file, ...rest);
-    });
+    }));
 
     const result = await createBackup({ paths: { dataDir, baseConfigFile } });
     assert.equal(result.success, false);
@@ -591,7 +591,7 @@ describe('backup-service — restoreBackup preserves existing credentials', () =
     assert.equal(fs.readFileSync(liveCredentials.bootstrap, 'utf8'), 'live-bootstrap-secret');
     assert.equal(fs.readFileSync(liveCredentials.ipc, 'utf8'), 'live-ipc-secret');
     assert.equal(fs.readFileSync(liveCredentials.config, 'utf8'), '{"global":{"notifications":{"telegram":{"botToken":"live-telegram-token"}}}}');
-    for (const name of fs.readdirSync(sourceDir, { recursive: true }).filter((entry) => entry.endsWith('.tmp'))) {
+    for (const name of fs.readdirSync(sourceDir, { recursive: true, encoding: 'utf8' }).filter((entry) => entry.endsWith('.tmp'))) {
       const restoredArtifact = path.join(DATA_DIR, name);
       assert.equal(fs.existsSync(restoredArtifact), false, `restore must skip credential artifact ${name}`);
     }

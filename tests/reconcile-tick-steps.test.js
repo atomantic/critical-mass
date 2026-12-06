@@ -12,7 +12,7 @@ const isolatedData = createIsolatedDataDir('cm-reconcile-tick-steps-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createNewBody } = require('../src/celestial-hierarchy');

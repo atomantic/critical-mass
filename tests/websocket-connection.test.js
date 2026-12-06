@@ -141,8 +141,7 @@ describe('websocket-connection on a controlled socket', () => {
 
   it('refuses to start without a global WebSocket', () => {
     const original = globalThis.WebSocket;
-    // @ts-ignore simulating a runtime below the floor
-    globalThis.WebSocket = undefined;
+    Object.defineProperty(globalThis, 'WebSocket', { value: undefined });
     onCleanup(() => { globalThis.WebSocket = original; });
     assert.throws(() => connectWebSocket('ws://127.0.0.1:1'), /Node\.js 22 or newer/);
   });

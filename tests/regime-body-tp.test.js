@@ -6,8 +6,13 @@ const { floorToIncrement } = require('../src/shared-utils');
 const { isStrandedDustBody } = require('../src/regime-pure-helpers');
 const { loadWithFakes } = require('./helpers/module-fakes');
 
+/** @param {number} assetQty
+ * @param {string} [baseMinSize]
+ * @param {{baseIncrement?: string, avgPrice?: number, tpMinPercent?: number,
+ *   tpMaxPercent?: number, priceIncrement?: number, adapterBaseSize?: number}} [options]
+ */
 const makeHarness = (assetQty, baseMinSize = '0.29', { baseIncrement = '0.01', avgPrice = 100, tpMinPercent = 1, tpMaxPercent = 5, priceIncrement = 0.01, adapterBaseSize } = {}) => {
-  const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMinPercent, tpMaxPercent };
+  const config = { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, holdbackRatio: 0.5, feeRate: 0.001, tpMinPercent, tpMaxPercent };
   const body = {
     id: 'test-body', tier: 'satellite', assetQty, avgPrice,
     costBasis: assetQty * avgPrice, tpOrderId: null, sourceOrderIds: ['buy-1'],
@@ -100,7 +105,7 @@ describe('body TP minimum rounding agrees with dust classification', () => {
     assert.equal(h.body.assetOnOrder, 1.39);
     assert.equal(h.events[0].sellQty, 1.39);
     assert.equal(h.events[0].holdbackQty, 0.01);
-    assert.ok(Math.abs(floorToIncrement(h.calls[0][0], 0.01) - 1.39) < 1e-12);
+    assert.ok(Math.abs(floorToIncrement(Number(h.calls[0][0]), 0.01) - 1.39) < 1e-12);
   });
 
   it('rejects a TP when flooring sellQty to baseIncrement turns net P&L negative', async () => {

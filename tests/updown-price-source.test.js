@@ -35,12 +35,15 @@ const signalResult = (type) => ({
   confidence: type === 'BUY' ? 0.5 : 0,
   timestamp: Date.now(),
   timeframes: {},
-  trendFilter: { trendBias: 'neutral' },
+  trendFilter: { trendBias: /** @type {const} */ ('neutral') },
   volatility: { ratio: 1 },
   trendGate: { open: true },
 })
 
-/** A service whose engines read '1h' through the adapter they were built with. */
+/** A service whose engines read '1h' through the adapter they were built with.
+ * @param {import('node:test').TestContext} t
+ * @param {{source?: string, timers?: boolean, venueOpts?: Parameters<typeof venues>[0]}} [options]
+ */
 const harness = async (t, { source = 'coinbase', venueOpts, timers = true } = {}) => {
   if (timers) t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const v = venues(venueOpts)

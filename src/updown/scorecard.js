@@ -609,7 +609,7 @@ const predictionSummary = ({ ts, price, compositeDirection, signalType }) =>
  *   journal record is stamped with it, and hydration skips records from another venue. Defaults to 'coinbase'.
  * @param {() => boolean} [opts.isSubstituteLatest] - True while the newest 1m bar is a stand-in; flags predictions and perp fills
  * @param {(range: number) => number|undefined} [opts.getContractHalfSpread]
- * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: Function, resetHistory: () => void}}
+ * @returns {{recordPrediction: Function, recordPerpFill: Function, observePrice: (price: number, ts: number) => void, getMetrics: Function, start: Function, stop: () => void, resetHistory: () => void}}
  */
 const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, recentTicksFn = () => [], journalWriter, scorecardDir = SCORECARD_DIR, unlinkFile = unlink, retentionLogger = scorecardLogger, perpBook = null, appendSettleWaitMs = APPEND_SETTLE_WAIT_MS, priceSource = DEFAULT_PRICE_SOURCE, isSubstituteLatest = () => false }) => {
   const useDefaultWriter = !journalWriter

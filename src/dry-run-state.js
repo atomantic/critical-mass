@@ -42,6 +42,9 @@ const pendingStates = new Map();
  * @property {number} simulatedTotalBought - Total BTC bought
  * @property {number} simulatedTotalSold - Total BTC sold
  * @property {number} orderIdCounter - Order ID counter
+ * @property {number} [simulatedBodyRealizedPnL] - USD realized on closed bodies
+ * @property {number} [simulatedBodyRealizedBtcPnL] - Base currency realized on closed bodies
+ * @property {Array<{bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, costBasis?: number, bodyAssetQty?: number}>} [bodyTpOrders] - Persisted body take-profit tracking
  */
 
 /**

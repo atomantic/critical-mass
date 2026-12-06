@@ -100,7 +100,8 @@ const buildRemovedFundsReport = (dataDir, removed) => removed.map(({ exchange, p
  * @returns {Promise<{ success: boolean, filename?: string, legacy?: boolean, compatible?: boolean,
  *   manifestVersion?: number|null, snapshotVersion?: number|null,
  *   snapshotFieldRevision?: number|null, droppedFields?: Array<string>,
- *   createdAt?: string, funds?: Array<Object>, removedFunds?: Array<Object>, error?: string, code?: string}>}
+ *   createdAt?: string, funds?: Array<Object>, removedFunds?: Array<Object>, error?: string, code?: string}
+ *   & Partial<Awaited<ReturnType<typeof describeLayoutTranslation>>>>}
  */
 const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
   const paths = resolvePaths(pathOverrides);

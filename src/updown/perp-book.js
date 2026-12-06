@@ -55,7 +55,11 @@ const normalizeClosedTrade = (trade, pnlScale) => ({
  * @param {number} [initial.realizedPnl]
  * @param {Array<Object>} [initial.closedTrades]
  * @param {number} [initial.maxContracts]
- * @param {'BUY'|'SELL'|'HOLD'} [initial.lastSide]
+ * @param {string} [initial.lastSide]
+ * @param {boolean} [initial.open]
+ * @param {number} [initial.contractSizeBtc]
+ * @param {ReturnType<typeof emptyTotals>} [initial.totals]
+ * @param {boolean} [initial.hasLegacyRealizedPnl]
  * @param {{feePerContract?: number, slippageBps?: number}} [costs]
  */
 const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = {}) => {

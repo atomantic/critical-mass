@@ -19,7 +19,7 @@ const isolated = createIsolatedDataDir('cm-ladder-rebuild-safety');
 
 const configUtils = require('../src/config-utils');
 const origUpdateConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createOrderExecutor } = require('../src/order-executor');

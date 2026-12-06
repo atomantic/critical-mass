@@ -88,11 +88,32 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
   }
 };
 
+/** @typedef {ReturnType<typeof createSignalEngine>} SignalEngine */
+/** @typedef {ReturnType<SignalEngine['computeSignals']>} EngineSignal */
+/**
+ * @typedef {Pick<EngineSignal, 'type'|'score'|'confidence'|'timestamp'|'timeframes'>
+ *   & Partial<Omit<EngineSignal, 'volatility'|'trendFilter'|'trendGate'>>
+ *   & {volatility?: Pick<EngineSignal['volatility'], 'ratio'> & Partial<EngineSignal['volatility']>,
+ *      trendFilter?: Pick<EngineSignal['trendFilter'], 'trendBias'> & Partial<EngineSignal['trendFilter']>,
+ *      trendGate?: Pick<EngineSignal['trendGate'], 'open'> & Partial<EngineSignal['trendGate']>}} ServiceSignal
+ */
+/** @typedef {ReturnType<typeof createScorecard>} Scorecard */
+
+/**
+ * Strategy hooks used by the service. Older producers can omit flush state and
+ * optional signal telemetry without interrupting a tick.
+ * @typedef {Pick<SignalEngine, 'setStabilityState'|'setIndicatorWeights'>
+ *   & Partial<Pick<SignalEngine, 'setFlushSetupState'>>
+ *   & {getFlushSetupState?: () => Partial<ReturnType<SignalEngine['getFlushSetupState']>>}
+ *   & {getStabilityState: () => Partial<ReturnType<SignalEngine['getStabilityState']>>,
+ *      computeSignals: (...args: Parameters<SignalEngine['computeSignals']>) => ServiceSignal}} ServiceSignalEngine
+ */
+/** @typedef {Omit<Scorecard, 'observePrice'|'resetHistory'> & Partial<Pick<Scorecard, 'observePrice'|'resetHistory'>>} ServiceScorecard */
+
 /**
  * Create the UpDown service
  * @param {Object} io - realtime bus (src/realtime-bus.js)
  * @param {Object} deps
- * @param {Object} deps.exchangeIPCMap - Map of exchange IPC clients
  * @param {Function} deps.readJSON - Read JSON file
  * @param {Function} deps.writeJSON - Write JSON file
  * @param {string} deps.DATA_DIR - Data directory path
@@ -103,9 +124,9 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
- * @param {typeof createSignalEngine} [deps.createSignalEngine] - signal engine factory (tests)
  * @param {(range: number) => number|undefined} [deps.getContractHalfSpread] - app quote spread
- * @param {typeof createScorecard} [deps.createScorecard] - scorecard factory (tests)
+ * @param {(...args: Parameters<typeof createSignalEngine>) => ServiceSignalEngine} [deps.createSignalEngine] - signal engine factory (tests)
+ * @param {(...args: Parameters<typeof createScorecard>) => ServiceScorecard} [deps.createScorecard] - scorecard factory (tests)
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {

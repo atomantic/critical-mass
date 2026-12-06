@@ -35,7 +35,7 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     const service = makeService(files)
     t.after(() => service.stop())
     seed(service)
-    const [writer] = updownLifecycle(service, {}).writers()
+    const [writer] = updownLifecycle(service, { isMaintenanceActive: () => false, log: () => {}, track: task => task }).writers()
 
     await writer.pause()
     files['/tmp/updown-load-state-restore/updown-state.json'] = {
@@ -49,6 +49,7 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
 
   it('restores and clears the flush override, and the scorecard journals the live result', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 0, 1) })
+    /** @type {{flushSetup?: {armed: boolean}}} */
     let state = { flushSetup: { armed: true } }
     const flushStates = []
     let sample
@@ -66,7 +67,7 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
           setFlushSetupState: (next) => { flushStates[i] = next },
           setIndicatorWeights() {},
           computeSignals: () => ({ type: 'BUY', source: flushStates[i].armed ? 'flush-setup' : 'composite',
-            score: 30, trendGate: { open: false }, timestamp: Date.now() }),
+            score: 30, confidence: 0.5, timeframes: {}, trendGate: { open: false }, timestamp: Date.now() }),
         }
       },
       createScorecard: () => ({
@@ -98,10 +99,10 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     }
   })
 
-  for (const [name, restore] of [
+  for (const [name, restore] of /** @type {const} */ ([
     ['restored archive has no state file', (files, key) => { delete files[key] }],
     ['restored file lacks position, book and contract', (files, key) => { files[key] = { signalHistory: [] } }],
-  ]) {
+  ])) {
     it(`clears pre-restore state when the ${name}`, async () => {
       const files = {}
       const service = makeService(files)

@@ -38,7 +38,7 @@ const cancelPartialFillOrder = async (deps, orderId) => {
 
 /**
  * @typedef {object} FillHandlerDeps
- * @property {Omit<import('./regime-engine-context').RegimeEngineCore, 'orphanGate'> & {orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
+ * @property {Pick<import('./regime-engine-context').RegimeEngineCore, 'exchange'|'productId'|'baseCurrency'|'fundLabel'|'logger'|'positionState'|'fillLedger'|'getAdapter'|'getOrderExecutor'|'saveLiveState'> & {engineLocks: Pick<import('./regime-engine-context').RegimeEngineCore['engineLocks'], 'withFillGate'>, orphanGate?: Pick<import('./regime-engine-context').RegimeEngineCore['orphanGate'], 'blocks'>}} core
  * @property {typeof import('./fill-ledger').FillValidationError} FillValidationError
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {<T>(label: string, run: () => Promise<T>) => Promise<T>} fencedWrite

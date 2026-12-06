@@ -43,8 +43,25 @@ const {
 } = require('./ladder-admission');
 
 /**
+ * @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore
+ * @typedef {Pick<import('./types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingLadderOrders'>} OperatorExecutor
+ * @typedef {{
+ *   getOrder: (id: string) => Promise<{filledSize?: number}|null>,
+ *   getAccountBalance: (currency: string) => Promise<{available: number|string, total?: number|string, hold?: number|string}>
+ * }} OperatorAdapter
+ * @typedef {Pick<EngineCore, 'exchange'|'pair'|'productId'|'baseCurrency'|'fundLabel'|'logger'|
+ *   'positionState'|'fillLedger'|'engineLocks'|'pendingMergeTpOrders'|'getPriceIncrement'|
+ *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
+ *   config: EngineCore['config'],
+ *   orphanGate?: Pick<EngineCore['orphanGate'], 'blocks'|'describeFor'>,
+ *   getAdapter: () => OperatorAdapter,
+ *   getOrderExecutor: () => OperatorExecutor
+ * }} OperatorCore
+ */
+
+/**
  * @typedef {object} OperatorActionsDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {OperatorCore} core
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
  * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
  * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator

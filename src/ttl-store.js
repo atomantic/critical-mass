@@ -22,6 +22,9 @@ function createTtlStore(ttlMs) {
   };
 
   return {
+    /** @param {unknown} key
+     * @param {unknown} [value]
+     */
     add(key, value = true) {
       deleteEntry(key);
       entries.set(key, value);

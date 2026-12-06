@@ -19,11 +19,11 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
     const childProcess = require('child_process');
     const realExecFile = childProcess.execFile;
     const commands = [];
-    childProcess.execFile = (cmd, args, options, done) => {
+    Object.defineProperty(childProcess, 'execFile', { value: (cmd, args, options, done) => {
       const callback = typeof options === 'function' ? options : done;
       commands.push([cmd, ...args].join(' '));
       callback(null, args[0] === 'describe' ? '{"name": "critical-mass"}' : 'restarted', '');
-    };
+    } });
 
     try {
       // Clear cache and load routes with the stubbed exec
@@ -47,10 +47,10 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
     const childProcess = require('child_process');
     const realExecFile = childProcess.execFile;
     const seenOptions = [];
-    childProcess.execFile = (cmd, args, options, done) => {
+    Object.defineProperty(childProcess, 'execFile', { value: (cmd, args, options, done) => {
       seenOptions.push(options);
       done(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }), '', '');
-    };
+    } });
     try {
       delete require.cache[require.resolve('../src/routes/gateway-routes')];
       const registerGatewayRoutes = require('../src/routes/gateway-routes');
@@ -98,7 +98,7 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
     const realExecFile = childProcess.execFile;
     const oldEnv = process.env.PM2_PROCESS_NAME;
     let spawned = 0;
-    childProcess.execFile = () => { spawned++; };
+    Object.defineProperty(childProcess, 'execFile', { value: () => { spawned++; } });
     process.env.PM2_PROCESS_NAME = '--help';
     try {
       delete require.cache[require.resolve('../src/routes/gateway-routes')];

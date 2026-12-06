@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-merge-fill-test');
 // this integration suite isolated from the operator's shared fund config.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 const { createPositionSizer } = require('../src/position-sizer');
@@ -1309,11 +1309,11 @@ describe('ensureTakeProfitPlaced — yields while a merge, reconcile or fill is 
     assert.deepEqual(placedFor, ['race-tgt'], 'nothing is left without a TP');
   });
 
-  for (const [label, set] of [
+  for (const [label, set] of /** @type {const} */ ([
     ['merge', (eng, v) => eng._test.setMergeInProgress(v)],
     ['reconcile', (eng, v) => eng._test.setReconcileInProgress(v)],
     ['fill', (eng, v) => eng._test.setFillInProgress(v ? 1 : 0)],
-  ]) {
+  ])) {
     it(`skips while a ${label} is in progress and places the missing TP on the next tick after it ends`, async () => {
       const eng = makeEngine({
         bodies: [makeBody(`no-tp-${label}`, 50000, 0.01, null)],

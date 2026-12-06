@@ -77,7 +77,8 @@ const createInitialHealthState = () => ({
 /**
  * Create health monitor instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig & {productId?: string}} config - Configuration
+ * @param {Pick<RegimeStrategyConfig, 'staleDataMs'|'staleOrdersMs'|'maxRestErrors'|
+ *   'maxRateLimits'|'maxLatencyMs'|'safeRecoveryMs'> & {productId?: string, wsConnectGraceMs?: number}} config - Configuration
  * @param {Object} [callbacks] - Event callbacks
  * @param {Function} [callbacks.onSafeMode] - Called when entering SAFE mode
  * @param {(reason: string) => void} [callbacks.onAuthDenied] - Called when the exchange rejects authentication

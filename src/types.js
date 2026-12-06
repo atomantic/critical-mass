@@ -43,9 +43,8 @@
  */
 
 /**
- * @typedef {Object} GlobalConfig
- * @property {number} schedulerInterval - Scheduler interval in milliseconds
- * @property {boolean} [simpleDcaEnabled] - Whether simple DCA strategies (fixed/fibonacci) are enabled (default: false)
+ * Global settings preserve additional sections and fields from stored configs.
+ * @typedef {{schedulerInterval: number, simpleDcaEnabled?: boolean} & Record<string, unknown>} GlobalConfig
  */
 
 /**
@@ -603,7 +602,7 @@
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {{durableOrderFills: boolean}} [capabilities] - True when getOrderFills never ages fills out (Coinbase); false when fills are rebuilt from recent-trade windows (Gemini, Crypto.com)
- * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[]>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
+ * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[] & {incomplete?: boolean, coveredThrough?: number}>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
  * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
@@ -647,7 +646,7 @@
  * @property {() => Object} [getDryRunState] - Dry-run executor only
  * @property {() => void} [resetDryRunState] - Dry-run executor only
  * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
- * @property {(state: import('./dry-run-state').DryRunExecutorState) => void} [importState] - Dry-run executor only
+ * @property {(state: Partial<import('./dry-run-state').DryRunExecutorState>) => void} [importState] - Dry-run executor only
  * @property {(orderId: string) => boolean} [isBodyTpOrder] - Not contract-required: called by regime-placement-reconciler, not regime-engine
  * @property {{getBodyByTpOrderId: (tpOrderId: string) => Object|null}} [_test] - Test-only observability (issue #1611); no production caller
  */
@@ -733,6 +732,7 @@
 /**
  * Status of an engine-owned Manual Trades unaccounted-fills scan job.
  * @typedef {Object} UnaccountedFillsJobStatus
+ * @property {Object[]} [unaccountedOrders] - Unaccounted exchange orders in a completed scan
  * @property {boolean} success - False for a failed, cancelled or unknown job
  * @property {string} [jobId]
  * @property {'running'|'complete'|'failed'|'cancelled'} [status]

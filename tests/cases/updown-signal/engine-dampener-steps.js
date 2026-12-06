@@ -71,28 +71,28 @@ describe('applyConfluenceFilter (issue #361 extraction)', () => {
 
 describe('applyMacroTrendDampener (issue #361 extraction)', () => {
   it('applies the trend multiplier when only the 1h trend counter-signals', () => {
-    const trendFilter = { trendBias: 'bullish', multiplier: 0.8 };
-    const weeklyTrend = { weeklyBias: 'neutral', multiplier: 0.7 };
+    const trendFilter = /** @type {const} */ ({ trendBias: 'bullish', multiplier: 0.8 });
+    const weeklyTrend = /** @type {const} */ ({ weeklyBias: 'neutral', multiplier: 0.7 });
     assert.equal(applyMacroTrendDampener(-10, trendFilter, weeklyTrend), -10 * 0.8);
   });
 
   it('applies the weekly multiplier when only the weekly trend counter-signals', () => {
-    const trendFilter = { trendBias: 'neutral', multiplier: 0.8 };
-    const weeklyTrend = { weeklyBias: 'bearish', multiplier: 0.7 };
+    const trendFilter = /** @type {const} */ ({ trendBias: 'neutral', multiplier: 0.8 });
+    const weeklyTrend = /** @type {const} */ ({ weeklyBias: 'bearish', multiplier: 0.7 });
     assert.equal(applyMacroTrendDampener(10, trendFilter, weeklyTrend), 10 * 0.7);
   });
 
   it('applies only the stronger (lower) multiplier when both counter-signal, never both stacked', () => {
-    const trendFilter = { trendBias: 'bullish', multiplier: 0.8 };
-    const weeklyTrend = { weeklyBias: 'bullish', multiplier: 0.6 };
+    const trendFilter = /** @type {const} */ ({ trendBias: 'bullish', multiplier: 0.8 });
+    const weeklyTrend = /** @type {const} */ ({ weeklyBias: 'bullish', multiplier: 0.6 });
     const result = applyMacroTrendDampener(-10, trendFilter, weeklyTrend);
     assert.equal(result, -10 * 0.6);
     assert.notEqual(result, -10 * 0.8 * 0.6);
   });
 
   it('leaves the score untouched when neither trend counter-signals', () => {
-    const trendFilter = { trendBias: 'bullish', multiplier: 0.8 };
-    const weeklyTrend = { weeklyBias: 'bullish', multiplier: 0.6 };
+    const trendFilter = /** @type {const} */ ({ trendBias: 'bullish', multiplier: 0.8 });
+    const weeklyTrend = /** @type {const} */ ({ weeklyBias: 'bullish', multiplier: 0.6 });
     assert.equal(applyMacroTrendDampener(10, trendFilter, weeklyTrend), 10);
   });
 });

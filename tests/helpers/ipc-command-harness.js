@@ -48,7 +48,7 @@ const deferred = () => {
 /**
  * Frames the client wrote, parsed, excluding keep-alive pings (they accrue as
  * fake time advances).
- * @param {FakeWebSocket} sock
+ * @param {InstanceType<typeof FakeWebSocket>} sock
  */
 const commands = (sock) => sock.frames.filter((frame) => frame.type !== 'ping');
 

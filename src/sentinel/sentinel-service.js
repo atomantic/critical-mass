@@ -52,7 +52,7 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {string} deps.DATA_DIR - Data directory path
  * @param {() => import('../poll-monitor').MonitorConfig} deps.getSentinelConfig - Get sentinel config
  * @param {Function} [deps.fetchAllFeeds] - Feed fetcher override for tests
- * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} deps.providers - Shared AI provider store
+ * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} [deps.providers] - Shared AI provider store (optional for keyword-only operation)
  * @param {Function} [deps.classifyByAI] - AI classifier override for tests
  * @param {number} [deps.aiClassifyDeadlineMs] - Per-poll AI classification deadline override for tests
  */

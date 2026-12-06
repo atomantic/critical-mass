@@ -82,8 +82,9 @@ export const resolveActionLabel = (type, held = null) => {
  * using a virtual single-lot long/flat book. A BUY after OPEN (no CLOSE yet)
  * or a NO_TRADE_ZONE while long is HOLD: the book does not pyramid and stays
  * open through the no-trade zone.
- * @param {Array<{type?: string, action?: string, timestamp?: number, filled?: boolean}>} entries
- * @returns {Array<Object>} new array, original objects not mutated
+ * @template {{type?: string, action?: string, timestamp?: number, filled?: boolean}} Entry
+ * @param {Entry[]|null} entries
+ * @returns {Array<Omit<Entry, 'action'> & {action: string|undefined}>} new array, original objects not mutated
  */
 export const labelHistoryActions = (entries) => {
   if (!Array.isArray(entries) || entries.length === 0) return []

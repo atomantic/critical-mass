@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -54,13 +55,13 @@ afterEach(() => {
 
 describe('Coinbase getCurrentPrice', () => {
   it('returns a valid price', async () => {
-    global.fetch = async () => okJson({ price: '50000.5' });
+    global.fetch = fetchFixture(async () => okJson({ price: '50000.5' }));
     assert.equal(await coinbase.getCurrentPrice('BTC-USDC'), 50000.5);
   });
 
   for (const [label, body] of [['empty payload', {}], ['blank price', { price: '' }], ['zero price', { price: '0' }], ['negative price', { price: '-1' }], ['null payload', null]]) {
     it(`throws on ${label}`, async () => {
-      global.fetch = async () => okJson(body);
+      global.fetch = fetchFixture(async () => okJson(body));
       await assert.rejects(() => coinbase.getCurrentPrice('BTC-USDC'), { code: 'PRICE_UNAVAILABLE', message: /^Price temporarily unavailable from coinbase for BTC-USDC/ });
     });
   }
@@ -68,13 +69,13 @@ describe('Coinbase getCurrentPrice', () => {
 
 describe('Gemini getCurrentPrice', () => {
   it('returns a valid price', async () => {
-    global.fetch = async () => okJson({ last: '2500.25' });
+    global.fetch = fetchFixture(async () => okJson({ last: '2500.25' }));
     assert.equal(await gemini.getCurrentPrice('ETH-USD'), 2500.25);
   });
 
   for (const [label, body] of [['empty payload', {}], ['blank last', { last: '' }], ['zero last', { last: '0.00' }], ['non-numeric last', { last: 'n/a' }]]) {
     it(`throws on ${label}`, async () => {
-      global.fetch = async () => okJson(body);
+      global.fetch = fetchFixture(async () => okJson(body));
       await assert.rejects(() => gemini.getCurrentPrice('ETH-USD'), { code: 'PRICE_UNAVAILABLE', message: /^Price temporarily unavailable from gemini for ETH-USD/ });
     });
   }
@@ -84,15 +85,15 @@ describe('Crypto.com getCurrentPrice', () => {
   const tickers = (t) => okJson({ code: 0, result: { data: [{ i: 'BTC_USDT', ...t }] } });
 
   it('returns the last price, falling back to bid when blank', async () => {
-    global.fetch = async () => tickers({ a: '61000.5', b: '60000' });
+    global.fetch = fetchFixture(async () => tickers({ a: '61000.5', b: '60000' }));
     assert.equal(await cryptocom.getCurrentPrice('BTC-USDT'), 61000.5);
-    global.fetch = async () => tickers({ b: '60000' });
+    global.fetch = fetchFixture(async () => tickers({ b: '60000' }));
     assert.equal(await cryptocom.getCurrentPrice('BTC-USDT'), 60000);
   });
 
   for (const [label, t] of [['no price fields', {}], ['blank price fields', { a: '', b: '' }], ['zero price', { a: '0', b: '0' }]]) {
     it(`throws on ${label} instead of returning 0`, async () => {
-      global.fetch = async () => tickers(t);
+      global.fetch = fetchFixture(async () => tickers(t));
       await assert.rejects(() => cryptocom.getCurrentPrice('BTC-USDT'), { code: 'PRICE_UNAVAILABLE', message: /^Price temporarily unavailable from cryptocom for BTC-USDT/ });
     });
   }
@@ -136,7 +137,7 @@ describe('getProductIncrements shape and ticker independence', () => {
   for (const [name, spec] of Object.entries(adapters)) {
     it(`${name} returns exactly {baseIncrement, quoteIncrement, baseMinSize} and no longer defines getProductDetails`, async () => {
       const adapter = byName()[name];
-      global.fetch = spec.route();
+      global.fetch = fetchFixture(spec.route());
       assert.deepEqual(await adapter.getProductIncrements(spec.productId), spec.expected);
       assert.equal(adapter.getProductDetails, undefined);
     });

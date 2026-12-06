@@ -10,6 +10,7 @@ const { createPositionSizer } = require('../src/position-sizer');
 
 /** Standard config for most tests */
 const defaultConfig = () => ({
+  ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS,
   baseSizeUsdc: 100,
   maxUsdcDeployed: 5000,
   harvestScale: 0.5,

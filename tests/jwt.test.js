@@ -18,7 +18,7 @@ const IAT = 1700000000;
 const TTL = 2592000;
 const EXP = IAT + TTL;
 const SESSION_CLAIMS = { sub: 'operator', role: 'operator', iat: IAT };
-const SESSION_OPTIONS = { algorithm: 'HS256', audience: 'critical-mass', issuer: 'critical-mass', expiresIn: TTL };
+const SESSION_OPTIONS = { algorithm: /** @type {const} */ ('HS256'), audience: 'critical-mass', issuer: 'critical-mass', expiresIn: TTL };
 const VERIFY_OPTIONS = { audience: 'critical-mass', issuer: 'critical-mass' };
 const JSONWEBTOKEN_SESSION = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvcGVyYXRvciIsInJvbGUiOiJvcGVyYXRvciIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjoxNzAyNTkyMDAwLCJhdWQiOiJjcml0aWNhbC1tYXNzIiwiaXNzIjoiY3JpdGljYWwtbWFzcyJ9.VTM1Kkp025pB3pJ-M2nahaIVejVdFg7vS_sBGS46_jE';
 const SESSION_PAYLOAD = { sub: 'operator', role: 'operator', iat: IAT, exp: EXP, aud: 'critical-mass', iss: 'critical-mass' };
@@ -52,8 +52,9 @@ describe('signJwt HS256', () => {
 
   it('refuses the shapes jsonwebtoken refused: no key, unknown algorithm, exp collision', () => {
     assert.throws(() => signJwt(SESSION_CLAIMS, '', SESSION_OPTIONS), /key/);
-    assert.throws(() => signJwt(SESSION_CLAIMS, SECRET, { ...SESSION_OPTIONS, algorithm: 'none' }), /algorithm/);
-    assert.throws(() => signJwt(SESSION_CLAIMS, SECRET, { ...SESSION_OPTIONS, algorithm: 'HS512' }), /algorithm/);
+    for (const algorithm of ['none', 'HS512']) {
+      assert.throws(() => Reflect.apply(signJwt, undefined, [SESSION_CLAIMS, SECRET, { ...SESSION_OPTIONS, algorithm }]), /algorithm/);
+    }
     assert.throws(() => mintSession({ exp: EXP }), /exp/);
     assert.throws(() => mintSession({ iat: 'yesterday' }), /iat/);
   });
@@ -158,7 +159,7 @@ describe('signJwt ES256', () => {
   it('refuses keys jsonwebtoken refused for ES256: wrong curve, RSA, non-PEM', () => {
     const p384 = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
     const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
-    const options = { algorithm: 'ES256', header: { kid: KID, nonce: NONCE } };
+    const options = { algorithm: /** @type {const} */ ('ES256'), header: { kid: KID, nonce: NONCE } };
     assert.throws(() => signJwt(CLAIMS, p384.privateKey, options), /prime256v1/);
     assert.throws(() => signJwt(CLAIMS, rsa.privateKey, options), /prime256v1/);
     assert.throws(() => signJwt(CLAIMS, 'bm90LWEta2V5', options), /EC private key/);

@@ -1,6 +1,7 @@
 // @ts-check
 // Finding: three call sites string-matched post-only rejections with
 // different, case-sensitive patterns. They now share isPostOnlyRejection.
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { useVirtualClock } = require('./virtual-clock');
@@ -52,7 +53,7 @@ describe('isPostOnlyRejection', () => {
 describe('post-only rejection call paths', () => {
   describe('placeEntryBid post-only retry', () => {
     const entryConfig = (over = {}) => ({
-      entryOffsetBps: 10, entryMaxRetries: 3, orderStaleMs: 30000, cancelRateLimitMs: 0, maxOpenOrders: 20, ...over,
+      entryOffsetBps: 10, entryMaxRetries: 3, orderStaleMs: 30000, maxOpenOrders: 20, ...over,
     });
 
     it('retries after a post-only rejection with refreshed prices and succeeds on the second attempt', async (t) => {
@@ -69,7 +70,7 @@ describe('post-only rejection call paths', () => {
         getBidAsk: async () => { bidAskCalls++; return { bid: 99000, ask: 99010 }; },
         getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
       };
-      const exec = createOrderExecutor('coinbase', entryConfig(), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('coinbase', entryConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
       try {
         const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
         assert.equal(result.success, true);
@@ -92,7 +93,7 @@ describe('post-only rejection call paths', () => {
         placeLimitBuy: async () => { buyCalls++; return { success: false, errorMessage: 'POST_ONLY_REJ' }; },
         getBidAsk: async () => { bidAskCalls++; return { bid: 100000, ask: 100010 }; },
       };
-      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 2 }), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 2 }), exchangeAdapterFixture(adapter), 'BTC-USDC');
       const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
       assert.equal(result.success, false);
       assert.equal(result.errorMessage, 'POST_ONLY_REJ');
@@ -108,7 +109,7 @@ describe('post-only rejection call paths', () => {
         placeLimitBuy: async () => { buyCalls++; return { success: false, errorMessage: 'POST_ONLY_REJ' }; },
         getBidAsk: async () => { bidAskCalls++; return { bid: 100000, ask: 100010 }; },
       };
-      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 0 }), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 0 }), exchangeAdapterFixture(adapter), 'BTC-USDC');
       const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
       assert.equal(buyCalls, 1);
       assert.equal(bidAskCalls, 0);
@@ -125,7 +126,7 @@ describe('post-only rejection call paths', () => {
         getBidAsk: async () => { bidAskCalls++; return { bid: 100000, ask: 100010 }; },
         getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
       };
-      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 0 }), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('coinbase', entryConfig({ entryMaxRetries: 0 }), exchangeAdapterFixture(adapter), 'BTC-USDC');
       try {
         const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
         assert.equal(buyCalls, 1);
@@ -148,7 +149,7 @@ describe('post-only rejection call paths', () => {
         getBidAsk: async () => assert.fail('an executed order must not be retried'),
         getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
       };
-      const exec = createOrderExecutor('gemini', entryConfig(), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('gemini', entryConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
       try {
         const result = await clock.run(exec.placeEntryBid(1000, 100000, 100010));
         assert.equal(result.success, true);
@@ -166,7 +167,7 @@ describe('post-only rejection call paths', () => {
         placeLimitBuy: async () => { buyCalls++; return { success: false, errorMessage: 'insufficient funds' }; },
         getBidAsk: async () => { bidAskCalls++; return { bid: 100000, ask: 100010 }; },
       };
-      const exec = createOrderExecutor('coinbase', entryConfig(), adapter, 'BTC-USDC');
+      const exec = createOrderExecutor('coinbase', entryConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC');
       const result = await exec.placeEntryBid(1000, 100000, 100010);
       assert.equal(result.success, false);
       assert.equal(result.errorMessage, 'insufficient funds');

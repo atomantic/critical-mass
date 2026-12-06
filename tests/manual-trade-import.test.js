@@ -14,6 +14,7 @@
  * an OPEN position. That last rule is why the failure paths assert the ledger
  * is untouched rather than merely that the call reported failure.
  */
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -44,6 +45,8 @@ const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} })
  * (issue #1023), so by default missing orderId/productId are stamped onto
  * fills and order records default to a BTC-USDC buy. `stampIdentity: false`
  * returns the data exactly as given, for identity-verification tests.
+ * @param {{fillsByOrder?: Record<string, Error|object[]>, orders?: Record<string, object>,
+ *   placeResult?: Error|{success: boolean, orderId?: string, errorMessage?: string}, stampIdentity?: boolean}} [options]
  */
 const createFakeAdapter = ({ fillsByOrder = {}, orders = {}, placeResult, stampIdentity = true } = {}) => {
   const calls = { getOrderFills: [], placeLimitBuy: [], getOrder: [] };
@@ -108,6 +111,7 @@ describe('Manual Trade Import', () => {
       pair: PAIR,
       fillLedger,
       store,
+      adapter: createFakeAdapter(),
       fundConfig: { productId: 'BTC-USDC' },
       logger: silentLogger(),
       ...overrides,
@@ -149,10 +153,11 @@ describe('Manual Trade Import', () => {
     const sell = { sellOrderId: 'sell-1' };
     const buy = { buyOrderId: 'buy-1' };
     const pair = { ...sell, ...buy };
+    /** @type {Record<string, Array<[unknown, RegExp]>>} */
     const cases = {
       importSell: [
         ...[0, false, true, -1, NaN, Infinity, 'Infinity', '95000abc', [95000], {}, ' ']
-          .map(recoveryBuyPrice => [{ ...sell, recoveryBuyPrice }, /Invalid recoveryBuyPrice/]),
+          .map(recoveryBuyPrice => /** @type {[unknown, RegExp]} */ ([{ ...sell, recoveryBuyPrice }, /Invalid recoveryBuyPrice/])),
         [{ ...sell, recoveryBuyPrice: 95000, existingBuyOrderId: 'buy-1' }, /only one/],
         [{ ...sell, existingBuyOrderId: '  ' }, /existingBuyOrderId/],
         [{ ...sell, existingBuyOrderId: 123 }, /existingBuyOrderId/],
@@ -168,14 +173,16 @@ describe('Manual Trade Import', () => {
         [{ ...pair, sellOrderId: null }, /sellOrderId/],
       ],
     };
-    for (const [method, valid] of [['importSell', sell], ['importBuy', buy], ['importPair', pair]]) {
-      for (const [payload, error] of [
+    for (const [method, valid] of /** @type {const} */ ([['importSell', sell], ['importBuy', buy], ['importPair', pair]])) {
+      /** @type {Array<[unknown, RegExp]>} */
+      const invalidPayloads = [
         ...cases[method],
         [[], /plain object/],
         [null, /plain object/],
         [{ ...valid, note: { reason: 'rebalance' } }, /note/],
         [{ ...valid, note: 'a'.repeat(501) }, /note/],
-      ]) {
+      ];
+      for (const [payload, error] of invalidPayloads) {
         const result = await importer[method](payload);
         assert.equal(result.success, false);
         assert.match(result.error, error);
@@ -646,7 +653,7 @@ describe('Manual Trade Import', () => {
         fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
         const originalFetch = global.fetch;
         const calls = [];
-        global.fetch = async (url, options) => {
+        global.fetch = fetchFixture(async (url, options) => {
           const parsed = new URL(url);
           calls.push(parsed);
           assert.equal(options.method, 'GET', 'recovery must not submit a replacement buy');
@@ -654,7 +661,7 @@ describe('Manual Trade Import', () => {
           assert.equal(parsed.searchParams.get('product_ids'), PAIR);
           const body = page(parsed, calls);
           return { ok: true, status: 200, json: async () => body };
-        };
+        });
         try {
           await run(createCoinbaseAdapter(keysPath, { sleep: async () => {} }), calls);
         } finally {
@@ -695,13 +702,13 @@ describe('Manual Trade Import', () => {
         });
       });
 
-      const incompleteHistories = [
+      const incompleteHistories = /** @type {const} */ ([
         ['network failure', () => { throw new Error('socket disconnected'); }],
         ['repeated cursor', () => ({ orders: [], has_next: true, cursor: 'next' })],
         ['missing cursor', () => ({ orders: [], has_next: true })],
         ['malformed page', () => ({ has_next: false })],
         ['64-page exhaustion', (_url, calls) => ({ orders: [], has_next: true, cursor: `next-${calls.length}` })],
-      ];
+      ]);
       for (const [name, laterPage] of incompleteHistories) {
         it(`retains a cold recovery intent through Coinbase ${name} (#1731)`, async () => {
           const { adapter: placedAdapter } = createExchange();
@@ -1147,7 +1154,8 @@ describe('Manual Trade Import', () => {
       it('rejects a buy owned only by a persisted engine body', async () => {
         const { loadFundRegimeState, saveFundRegimeState } = require('../src/regime-state-store');
         const saved = loadFundRegimeState(EXCHANGE, PAIR);
-        saved.position.celestialBodies = [{ id: 'engine-body', sourceOrderIds: ['buy-1'], buyOrders: [], tpOrderId: null }];
+        const { createNewBody } = require('../src/celestial-hierarchy');
+        saved.position.celestialBodies = [{ ...createNewBody({ assetQty: 0, avgPrice: 0, costBasis: 0 }, 'buy-1'), id: 'engine-body', buyOrders: [] }];
         saveFundRegimeState(EXCHANGE, PAIR, saved);
 
         const result = await createImporter({ adapter: createFakeAdapter({ fillsByOrder: legs, orders }) })
@@ -1380,8 +1388,12 @@ describe('Manual Trade Import', () => {
 
     it('reports the live body and its resting order after acquiring the buy lock', async () => {
       const { saveFundRegimeState } = require('../src/regime-state-store');
+      const { createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime-state-store');
+      const { createNewBody } = require('../src/celestial-hierarchy');
+      const body = createNewBody({ assetQty: 0, avgPrice: 0, costBasis: 0 }, buyOrderId);
       saveFundRegimeState(EXCHANGE, PAIR, {
-        position: { celestialBodies: [{ id: 'merged-body', sourceOrderIds: [buyOrderId], tpOrderId: sellOrderId, tpPrice: 110000 }] },
+        position: { ...createInitialRegimePositionState(), celestialBodies: [{ ...body, id: 'merged-body', tpOrderId: sellOrderId, tpPrice: 110000 }] },
+        regime: createInitialRegimeState(),
       });
       let pending;
       await store.withBuyLock(buyOrderId, async () => {
@@ -1991,9 +2003,12 @@ describe('Manual Trade Import', () => {
 
     it('refuses a converted DCA buy before fetching fills or changing its body', async () => {
       const buyOrderId = 'buy-1';
-      const body = { id: 'converted-body', assetQty: 0.003, costBasis: 272.75, sourceOrderIds: [buyOrderId] };
-      const { saveFundRegimeState } = require('../src/regime-state-store');
-      saveFundRegimeState(EXCHANGE, PAIR, { position: { celestialBodies: [body] } });
+      const { createNewBody } = require('../src/celestial-hierarchy');
+      const body = { ...createNewBody({ assetQty: 0.003, costBasis: 272.75, avgPrice: 272.75 / 0.003 }, buyOrderId), id: 'converted-body' };
+      const { saveFundRegimeState, createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime-state-store');
+      saveFundRegimeState(EXCHANGE, PAIR, {
+        position: { ...createInitialRegimePositionState(), celestialBodies: [body] }, regime: createInitialRegimeState(),
+      });
       fillLedger.ingestFill({ tradeId: 'dca-convert-buy-buy-1', orderId: buyOrderId,
         side: 'buy', price: 272 / 0.003, size: 0.003, netFee: 0.75 });
       fillLedger.annotateFillsByOrderId(buyOrderId, { bodyId: body.id, isBodyOwned: true });
@@ -3529,6 +3544,7 @@ describe('Manual Trade Import', () => {
     });
 
     describe('product aliases per exchange', () => {
+      /** @type {Array<[string, string, string[], string[]]>} */
       const cases = [
         ['coinbase', 'BTC-USDC', ['BTC-USDC', 'btc-usdc', 'BTC_USDC'], ['BTC-USD', 'ETH-USDC']],
         ['cryptocom', 'BTC-USDC', ['BTC_USDC', 'btc_usdc'], ['BTC_USD', 'BTC_USDT']],

@@ -32,17 +32,22 @@ afterEach(async () => { while (cleanups.length) await cleanups.pop()(); });
 const listen = async (options = {}) => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1', ...options });
   await once(server, 'listening');
-  onCleanup(() => new Promise((resolve) => {
+  onCleanup(() => /** @type {Promise<void>} */ (new Promise((resolve) => {
     for (const client of server.clients) client.terminate();
     server.close(() => resolve());
-  }));
+  })));
   const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
   return { server, port, url: `ws://127.0.0.1:${port}` };
 };
 
-/** Build one client→server frame (masked unless told otherwise). */
+/**
+ * Build one client→server frame (masked unless told otherwise).
+ * @param {number} opcode
+ * @param {string|Buffer} [payload]
+ * @param {{fin?: boolean, mask?: boolean, rsv?: number}} [options]
+ */
 const frame = (opcode, payload = '', { fin = true, mask = true, rsv = 0 } = {}) => {
-  const body = Buffer.from(payload);
+  const body = typeof payload === 'string' ? Buffer.from(payload) : payload;
   const len = body.length;
   const lengthBytes = len < 126 ? [len] : len < 65536 ? [126, len >> 8, len & 0xff] : [127, ...(() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(len)); return b; })()];
   const head = [(fin ? 0x80 : 0) | (rsv << 4) | opcode, lengthBytes[0] | (mask ? 0x80 : 0), ...lengthBytes.slice(1)];
@@ -198,7 +203,7 @@ describe('ws-server opening handshake', () => {
 });
 
 describe('ws-server data frames', () => {
-  for (const [label, size] of [['7-bit', 125], ['16-bit minimum', 126], ['16-bit maximum', 65535], ['64-bit minimum', 65536], ['64-bit', 200000]]) {
+  for (const [label, size] of /** @type {const} */ ([['7-bit', 125], ['16-bit minimum', 126], ['16-bit maximum', 65535], ['64-bit minimum', 65536], ['64-bit', 200000]])) {
     it(`delivers a masked ${label} text frame of ${size} bytes verbatim`, async () => {
       const { port, connections } = await serverWithRecorder();
       const { socket } = await rawHandshake(port);

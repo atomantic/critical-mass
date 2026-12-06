@@ -467,7 +467,7 @@ describe('backup config portability — global settings (#2181)', () => {
         inBase ? { ...SOURCE_BASE, global: { ...SOURCE_BASE.global, updown: settings.updown } } : SOURCE_BASE,
         inBase ? {} : { global: { updown: settings.updown } },
       );
-      const { getUpDownConfig } = createUpDownSettings({ loadConfig: () => effectiveConfig(dest), mutateConfig: assert.fail });
+      const { getUpDownConfig } = createUpDownSettings({ loadConfig: () => effectiveConfig(dest), mutateConfig: () => assert.fail("unexpected configuration write") });
       assert.equal(getUpDownConfig().priceSource, 'cryptocom');
       transferArchive(source, dest, created.filename);
 
@@ -556,7 +556,7 @@ describe('backup config portability — global settings (#2181)', () => {
       assert.equal(restored.success, true, restored.error);
       const global = effectiveConfig(dest).global;
       const { getArbitrageConfig } = createArbitrageSettings({
-        loadConfig: () => ({ global }), mutateConfig: assert.fail, logger: { warn: () => {} },
+        loadConfig: () => ({ global }), mutateConfig: () => assert.fail("unexpected configuration write"), logger: { warn: () => {} },
       });
       assert.equal(global.simpleDcaEnabled ?? GLOBAL_DEFAULTS.simpleDcaEnabled, false);
       assert.equal(getArbitrageConfig().enabled, false);
@@ -616,9 +616,10 @@ describe('backup config portability — secrets (#430)', () => {
     assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
 
     const after = effectiveConfig(dest);
-    assert.equal(after.global.notifications.telegram.botToken, 'DEST-BOT-TOKEN');
-    assert.equal(after.global.notifications.telegram.chatId, 'dest-chat');
-    assert.equal(after.global.sentinel.aiClassification.apiKey, 'DEST-AI-KEY');
+    assert.partialDeepStrictEqual(after.global, {
+      notifications: { telegram: { botToken: 'DEST-BOT-TOKEN', chatId: 'dest-chat' } },
+      sentinel: { aiClassification: { apiKey: 'DEST-AI-KEY' } },
+    });
     // Non-secret globals still travel with the archive.
     assert.equal(after.global.schedulerInterval, 15000);
   });
@@ -750,12 +751,12 @@ describe('backup config portability — rejected archives (#430)', () => {
 });
 
 describe('backup config portability — inspectBackup pre-flight (#430)', () => {
-  for (const [name, manifest, error] of [
+  for (const [name, manifest, error] of /** @type {const} */ ([
     ['missing configuration', { manifestVersion: 1 }, /no valid configuration snapshot/],
     ['null configuration', { manifestVersion: 1, config: null }, /no valid configuration snapshot/],
     ['array configuration', { manifestVersion: 1, config: [] }, /no valid configuration snapshot/],
     ['null manifest', null, /malformed \(not an object\)/],
-  ]) {
+  ])) {
     it(`reports an archive with ${name} as incompatible`, async () => {
       const source = makeInstall('source', SOURCE_BASE);
       const created = await createBackup({ paths: source.paths });
@@ -1155,7 +1156,7 @@ describe('backup config portability — DCA consolidation settings (#1420)', () 
     assert.equal(archived.consolidateAfterOrders, 40);
     assert.equal(archived.consolidateInterval, 'weekly');
 
-    for (const [name, destBase] of [['plain', DEST_BASE], ['off', dcaBase({ consolidateAfterOrders: 0, consolidateInterval: 'never' })]]) {
+    for (const [name, destBase] of /** @type {const} */ ([['plain', DEST_BASE], ['off', dcaBase({ consolidateAfterOrders: 0, consolidateInterval: 'never' })]])) {
       const dest = makeInstall(`dest-${name}`, destBase);
       transferArchive(source, dest, created.filename);
       const restored = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });

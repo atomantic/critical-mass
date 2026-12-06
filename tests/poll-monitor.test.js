@@ -43,7 +43,7 @@ it('ignores a fenced poll and runs only the latest lifecycle request behind it',
   assert.equal(monitor.forcePoll(), current);
   await stale;
   assert.equal(calls, 1);
-  release.resolve();
+  release.resolve(undefined);
   await Promise.all([old, current]);
   assert.equal(calls, 2);
   assert.equal(oldWasCurrent, false);

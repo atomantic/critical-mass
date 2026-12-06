@@ -103,10 +103,18 @@ const saveCache = (exchange, productId, candles) => {
 
 /**
  * Deduplicate candles by timestamp (last row wins) and sort oldest-first.
- * @param {Candle[]} candles
- * @returns {Candle[]}
+ * @template {{timestamp: number}} T
+ * @param {Array<T|null|undefined>} candles
+ * @returns {T[]}
  */
-const dedupeAndSort = (candles) => upsertCandles([], candles.filter(c => c && c.timestamp));
+const dedupeAndSort = (candles) => {
+  /**
+   * @param {T|null|undefined} c
+   * @returns {c is T}
+   */
+  const hasTimestamp = (c) => Boolean(c?.timestamp);
+  return upsertCandles([], candles.filter(hasTimestamp));
+};
 
 /**
  * Fetch a daily-candle window from the adapter, paginating as needed.

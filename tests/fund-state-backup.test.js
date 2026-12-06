@@ -67,7 +67,7 @@ describe('hourly fund-state snapshots', () => {
     const first = listFundStateBackups({ paths, cached: true });
     const reads = [];
     const original = fs.readFileSync;
-    fs.readFileSync = (...args) => { reads.push(String(args[0])); return original(...args); };
+    Object.defineProperty(fs, 'readFileSync', { value: (...args) => { reads.push(String(args[0])); return Reflect.apply(original, fs, args); } });
     let second;
     try { second = listFundStateBackups({ paths, cached: true }); } finally { fs.readFileSync = original; }
     assert.deepEqual(second, first);
@@ -405,6 +405,7 @@ describe('hourly snapshot publication validates accounting payloads (#1811)', ()
     const snapshotsDir = path.dirname(fixture.snapshotDir);
     const before = fs.readdirSync(snapshotsDir).sort();
     const liveLedger = path.join(fixture.liveDir, 'fill-ledger.json');
+    /** @type {Array<[string, object, RegExp]>} */
     const cases = [
       ['non-array', { fills: [] }, /not an array/],
       ['newer format', ledgerOf('t1').map((row) => ({ ...row, formatVersion: 2 })), /newer build/],

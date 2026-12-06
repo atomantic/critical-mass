@@ -37,6 +37,9 @@ const { computeEntryBid } = require('./executor-order-math');
  * @property {'open' | 'filled' | 'cancelled'} status - Order status
  * @property {number|null} filledAt - Timestamp when filled
  * @property {number|null} fillPrice - Actual fill price
+ * @property {boolean} [isBody] - Fill booked against a body take-profit
+ * @property {number} [pnl] - Realized quote-currency amount on a sell
+ * @property {number} [holdbackAsset] - Retained base currency on a body sell
  */
 
 // Bound the retained filled-order history. Unbounded growth meant a long-lived
@@ -74,7 +77,8 @@ const getOrderIdCounter = () => orderIdCounter;
 /**
  * Create dry-run order executor instance
  * @param {string} exchange - Exchange name
- * @param {RegimeStrategyConfig} config - Configuration
+ * @param {Pick<RegimeStrategyConfig, 'entryOffsetBps'|'orderStaleMs'> &
+ *   Partial<Pick<RegimeStrategyConfig, 'holdbackRatio'|'feeRate'>>} config - Configuration
  * @param {Object} marketStateRef - Reference to market state (for simulating fills)
  * @param {{onBuyFill?: (orderId: string, assetQty: number, price: number, costBasis: number) => void, onSellFill?: (orderId: string, assetQty: number, price: number, proceeds: number, pnl: number) => void}|undefined} callbacks - Buy/sell fill callbacks
  * @param {string} productId - Trading pair

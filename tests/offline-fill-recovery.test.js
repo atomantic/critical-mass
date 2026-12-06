@@ -32,7 +32,7 @@ const path = require('path');
 // updateRegimeConfig at load time), mirroring the other engine-level suites.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { useVirtualClock } = require('./virtual-clock');
 const { createRegimeEngine } = require('../src/regime-engine');
@@ -113,6 +113,8 @@ const buyFill = (orderId, size, price) => [{
   tradeTime: new Date().toISOString(),
 }];
 
+/** @param {{bodies?: ReturnType<typeof makeBody>[], adapter?: Record<string, Function>,
+ *   executor?: Record<string, Function>}} [options] */
 const makeEngine = ({ bodies = [], adapter, executor } = {}) => {
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);

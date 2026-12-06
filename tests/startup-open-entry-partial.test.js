@@ -25,7 +25,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-open-entry-partial-test')
 // is required (it destructures updateRegimeConfig at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // Stub the real WebSocket feed so start() never opens a network connection.
 const websocketFeedModule = require('../src/websocket-feed');

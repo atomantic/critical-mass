@@ -45,7 +45,7 @@ describe('IPC channel classification for the maintenance gate', () => {
   });
 
   it('keeps every allowlisted channel in the IPC_CHANNELS table', () => {
-    const table = new Set(Object.values(IPC_CHANNELS));
+    const table = new Set(/** @type {string[]} */ (Object.values(IPC_CHANNELS)));
     for (const channel of MAINTENANCE_SAFE_CHANNELS) assert.ok(table.has(channel), `${channel} missing from IPC_CHANNELS`);
   });
 

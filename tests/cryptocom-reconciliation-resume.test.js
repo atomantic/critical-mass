@@ -10,7 +10,7 @@
  * responses on a virtual clock: pacing delays advance the clock instead of
  * sleeping, while every other timer (the request abort timeout) stays real.
  */
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -35,21 +35,20 @@ beforeEach(() => {
   Date.now = () => virtualNow;
   // Pacing (200ms) and retry (750ms × n) waits advance the virtual clock and
   // resolve on the next tick; the 30s request-abort timer stays real.
-  // @ts-ignore - test shim
-  global.setTimeout = (fn, ms = 0, ...args) => {
+  mock.method(global, 'setTimeout', (fn, ms = 0, ...args) => {
     if (ms > 0 && ms <= 5000) {
       virtualNow += ms;
       return originalSetTimeout(fn, 0, ...args);
     }
     return originalSetTimeout(fn, ms, ...args);
-  };
+  });
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdc-recon-resume-'));
 });
 
 afterEach(() => {
   global.fetch = originalFetch;
   Date.now = originalDateNow;
-  global.setTimeout = originalSetTimeout;
+  mock.restoreAll();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -262,7 +261,7 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
     });
     await assert.rejects(
       createAdapter().getReconciliationFills('CRO-USDT', NOW - 100 * DAY_MS),
-      err => err.status === 401,
+      { status: 401 },
     );
     assert.equal(requests.length, 67);
   });
@@ -271,7 +270,7 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
     installTrades((w) => Array.from({ length: 100 }, (_, i) => trade(`x-${w.startNs}-${i}`, NOW)));
     await assert.rejects(
       createAdapter().getReconciliationFills('CRO-USDT', NOW - 70 * DAY_MS),
-      err => err.incompleteFills === true && /saturated at 1ns/.test(err.message),
+      { incompleteFills: true, message: /saturated at 1ns/ },
     );
   });
 
@@ -283,7 +282,7 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
     });
     await assert.rejects(
       createAdapter().getReconciliationFills('CRO-USDT', NOW - 252 * DAY_MS, { signal: controller.signal }),
-      err => err.name === 'AbortError',
+      { name: 'AbortError' },
     );
     assert.equal(requests.length, 91);
   });

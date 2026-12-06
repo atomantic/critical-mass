@@ -27,7 +27,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-owned-entry-unbooked-test
 // is required (it destructures updateRegimeConfig at load).
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // Stub the real WebSocket feed so start() never opens a network connection.
 const websocketFeedModule = require('../src/websocket-feed');
@@ -95,7 +95,7 @@ const legacyBody = (qty, extra = {}) => ({
  * Write a pre-#671 fund to disk: the ledger rows, then regime-state.json with
  * the given bodies and the persisted pending entry.
  * @param {string} pair
- * @param {{ ledger: (seed: ReturnType<typeof createFillLedger>) => void, bodies: Object[], entry: Object }} spec
+ * @param {{ ledger: (seed: ReturnType<typeof createFillLedger>) => void, bodies: Object[], entry: Object, rung?: Object }} spec
  */
 const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
   const seed = createFillLedger(EXCHANGE, pair, pair, { quiet: true });
@@ -105,6 +105,7 @@ const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
   const totalAsset = bodies.reduce((sum, b) => sum + b.assetQty, 0);
   const totalCostBasis = bodies.reduce((sum, b) => sum + b.costBasis, 0);
   saveRegimeState({
+    ...require('../src/regime-state-store').createInitialRegimePositionState(),
     totalAsset,
     totalCostBasis,
     avgCostBasis: totalAsset > 0 ? totalCostBasis / totalAsset : 0,
@@ -224,7 +225,7 @@ const OPEN_ENTRY = {
  * @param {string} pair
  * @param {Object} [opts]
  */
-const writeSplitFund = (pair, { bodyExtra = {}, ledgerExtra = () => {}, t1Annotation = { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP } } = {}) => {
+const writeSplitFund = (pair, { bodyExtra = {}, ledgerExtra = (_seed) => {}, t1Annotation = { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP } } = {}) => {
   writePreFixFund(pair, {
     ledger: (seed) => {
       seed.ingestFill(T1, Date.now() - 60000);
@@ -709,7 +710,7 @@ describe('an unowned entry whose every row a closed body stamped (issue #772)', 
    * the pre-#671 restart ingested t2 (0.006) alone, and G's stamp covers
    * every row of the order. The live path shrank the entry for t1 only.
    */
-  const writeGoneFund = (pair, { ledgerExtra = () => {}, entryQty = 0.016, sales = (seed) => goneSale(seed) } = {}) => {
+  const writeGoneFund = (pair, { ledgerExtra = (_seed) => {}, entryQty = 0.016, sales = (seed) => goneSale(seed) } = {}) => {
     writePreFixFund(pair, {
       ledger: (seed) => {
         seed.ingestFill(T1, Date.now() - 60000);

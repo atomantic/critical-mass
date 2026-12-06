@@ -82,6 +82,14 @@ const splitRows = (bytes) => {
   return { cut, complete, rest, legacy: hasLegacyOutcome(complete) || hasLegacyOutcome(rest) };
 };
 
+/**
+ * @typedef {{stat: () => Promise<import('node:fs').Stats>, readFile: () => Promise<Buffer>,
+ *   read: (buffer: Buffer, offset: number, length: number, position: number) => Promise<{bytesRead: number}>,
+ *   close: () => Promise<void>}} JournalHandle
+ * @param {string} [directory]
+ * @param {{readdir: (directory: string) => Promise<string[]>, stat: (file: string) => Promise<import('node:fs').Stats>,
+ *   open: (file: string, flags: string) => Promise<JournalHandle>}} [storage]
+ */
 const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.promises) => {
   // The admin page re-polls this endpoint every 30 seconds and a day's journal is
   // ~10MB (measured 2026-12), so reads are async and the newest days are cached by

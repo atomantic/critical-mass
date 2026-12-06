@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-orphan-orders-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
@@ -81,6 +81,15 @@ const nextPair = () => `__orphan_${process.pid}_${++pairSeq}__`;
  * exchange-side and executor-side action, in order, on `events`.
  */
 const DEFAULT_PRODUCT = { baseMinSize: '0.00001', baseIncrement: '0.00000001', quoteIncrement: '0.01' };
+/**
+ * @param {string} pair
+ * @param {{openOrders?: () => object[], productDetails?: typeof DEFAULT_PRODUCT,
+ *   cancelOrder?: import('./helpers/exchange-adapter-fixture').AdapterFixture['cancelOrder'],
+ *   getOrder?: import('./helpers/exchange-adapter-fixture').AdapterFixture['getOrder'],
+ *   getOrderFills?: (id: string) => Promise<object[]>,
+ *   findOrderByClientOrderId?: import('./helpers/exchange-adapter-fixture').AdapterFixture['findOrderByClientOrderId'],
+ *   safeCancelOrder?: import('../src/types').OrderExecutor['safeCancelOrder']}} [options]
+ */
 const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrderFills, findOrderByClientOrderId, safeCancelOrder, productDetails = DEFAULT_PRODUCT } = {}) => {
   const events = [];
   const sequence = []; // cancels and adoptions, in order

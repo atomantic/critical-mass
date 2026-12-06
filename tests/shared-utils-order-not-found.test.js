@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -56,20 +57,22 @@ const cryptocomResponse = (ok, status, body) => ({
 
 describe('isOrderNotFoundError — Gemini adapter', () => {
   it('is true for a 400 with reason OrderNotFound', async () => {
-    global.fetch = async () => geminiErrorResponse(400, { reason: 'OrderNotFound' });
+    global.fetch = fetchFixture(async () => geminiErrorResponse(400, { reason: 'OrderNotFound' }));
     const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), true);
       return true;
     });
   });
 
   it('is true for a plain 404', async () => {
-    global.fetch = async () => geminiErrorResponse(404, {});
+    global.fetch = fetchFixture(async () => geminiErrorResponse(404, {}));
     const adapter = createGeminiAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), true);
       return true;
     });
@@ -78,40 +81,44 @@ describe('isOrderNotFoundError — Gemini adapter', () => {
 
 describe('isOrderNotFoundError — Crypto.com adapter', () => {
   it('is true for an HTTP-200 body carrying code 40401 (NOT_FOUND)', async () => {
-    global.fetch = async () => cryptocomResponse(true, 200, { code: 40401, message: 'NOT_FOUND' });
+    global.fetch = fetchFixture(async () => cryptocomResponse(true, 200, { code: 40401, message: 'NOT_FOUND' }));
     const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), true);
       return true;
     });
   });
 
   it('is true for an HTTP-400 body carrying code 316 (NO_ORDER)', async () => {
-    global.fetch = async () => cryptocomResponse(false, 400, { code: 316, message: 'NO_ORDER' });
+    global.fetch = fetchFixture(async () => cryptocomResponse(false, 400, { code: 316, message: 'NO_ORDER' }));
     const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), true);
       return true;
     });
   });
 
   it('returns false for a 500 (must not orphan live orders on a transient failure)', async () => {
-    global.fetch = async () => cryptocomResponse(false, 500, { code: 10001, message: 'INTERNAL_ERROR' });
+    global.fetch = fetchFixture(async () => cryptocomResponse(false, 500, { code: 10001, message: 'INTERNAL_ERROR' }));
     const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), false);
       return true;
     });
   });
 
   it('returns false for a 429 rate limit', async () => {
-    global.fetch = async () => cryptocomResponse(false, 429, { code: 42901, message: 'TOO_MANY_REQUESTS' });
+    global.fetch = fetchFixture(async () => cryptocomResponse(false, 429, { code: 42901, message: 'TOO_MANY_REQUESTS' }));
     const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), false);
       return true;
     });
@@ -122,6 +129,7 @@ describe('isOrderNotFoundError — Crypto.com adapter', () => {
     const adapter = createCryptocomAdapter(keysPath, noSleep);
 
     await assert.rejects(() => adapter.getOrder('x'), (err) => {
+      assert.ok(err instanceof Error);
       assert.equal(isOrderNotFoundError(err), false);
       return true;
     });

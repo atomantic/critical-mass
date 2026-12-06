@@ -11,8 +11,24 @@ const { createReconcileLoop } = require('../src/regime-reconcile');
 const { createEngineLocks } = require('../src/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime-state-store');
 
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
+const { createNewBody } = require('../src/celestial-hierarchy');
+
+/** @typedef {import('../src/regime-reconcile').ReconcileCore} ReconcileCore */
+/** @typedef {import('../src/regime-reconcile').ReconcileLoopDeps} ReconcileLoopDeps */
+/** @typedef {import('./helpers/exchange-adapter-fixture').AdapterFixture} AdapterFixture */
+/** @typedef {Partial<ReconcileCore & Omit<ReconcileLoopDeps, 'core'|'recentlyProcessedFills'>>} FixtureOverrides */
+
+/** @param {{id: string, tpOrderId: string} & Partial<import('../src/celestial-hierarchy').CelestialBody>} overrides */
+const bodyFixture = (overrides) => {
+  const assetQty = overrides.assetOnOrder ?? 1;
+  const avgPrice = overrides.tpPrice ?? 100;
+  return { ...createNewBody({ assetQty, avgPrice, costBasis: assetQty * avgPrice }, 'fixture-buy'), ...overrides };
+};
+
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
+/** @param {FixtureOverrides} [overrides] */
 const make = (overrides = {}) => {
   const calls = [];
   const locks = createEngineLocks({ logWarn() {} });
@@ -22,12 +38,14 @@ const make = (overrides = {}) => {
     withReconcileLock: (fn) => { calls.push('withReconcileLock'); return locks.withReconcileLock(fn); },
   };
   const positionState = createInitialRegimePositionState();
+  /** @type {{isRunning: boolean, adapter: AdapterFixture, orderExecutor: import('../src/regime-reconcile').ReconcileExecutor}} */
   const live = {
     isRunning: true,
     adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) },
     orderExecutor: {
+      removeBodyTracking: () => assert.fail('unexpected TP removal'),
       capabilities: { liveReconciliation: true },
-      checkPendingOrderFills: async () => { calls.push('checkPendingOrderFills'); return { polled: 0, filled: 0, cancelled: 0 }; },
+      checkPendingOrderFills: async () => { calls.push('checkPendingOrderFills'); return { polled: 0, filled: 0, cancelled: 0, statuses: new Map() }; },
       getPendingOrdersList: () => [],
       markSettled: (orderId) => { calls.push(['markSettled', orderId]); },
       restorePendingOrder: (orderId, spec) => { calls.push(['restorePendingOrder', orderId, spec]); },
@@ -42,17 +60,17 @@ const make = (overrides = {}) => {
     },
     healthMonitor: { recordOrderUpdate: () => { calls.push('recordOrderUpdate'); } },
     engineLocks,
-    sizeBodyTpAt: () => ({ sellQty: 1, holdbackQty: 0, fullQtyFallback: false }),
+    sizeBodyTpAt: /** @type {ReconcileLoopDeps['sizeBodyTpAt']} */ (() => ({ sellQty: 1, holdbackQty: 0, fullQtyFallback: false, incrementApplied: true })),
     recentlyProcessedFills: new Set(), incompleteFillRetries: new Map(),
     getIsRunning: () => live.isRunning,
-    getAdapter: () => live.adapter,
+    getAdapter: () => exchangeAdapterFixture(live.adapter),
     getOrderExecutor: () => live.orderExecutor,
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     restoredEntryStaleMs: () => 30000,
     stampKnownFilledSize: (orderId, size) => { calls.push(['stampKnownFilledSize', orderId, size]); },
     handleOrderFill: async (fillData) => { calls.push(['handleOrderFill', fillData.orderId]); },
-    knownTpCancelExecution: () => null, bookTpCancelExecution: async () => {},
-    cancelBodyTpForReplace: async () => 'cancelled', placeBodyTp: async () => true,
+    knownTpCancelExecution: () => null, bookTpCancelExecution: async () => /** @type {const} */ ('booked'),
+    cancelBodyTpForReplace: async () => /** @type {const} */ ('cancelled'), placeBodyTp: async () => true,
     reconcilePendingPlacements: async () => { calls.push('reconcilePendingPlacements'); },
     completeOwedCycleReset: async () => { calls.push('completeOwedCycleReset'); },
     saveLiveState: () => { calls.push('saveLiveState'); },
@@ -106,6 +124,7 @@ describe('createReconcileLoop (issue #1979)', () => {
     assert.equal(locks.getFlags().reconcileInProgress, true);
     releasePoll({ polled: 0, filled: 0, cancelled: 0 });
     const settled = await pass;
+    assert.ok(Array.isArray(settled));
     // Entry-fill poll and orphan sweep; no body TP is resting.
     assert.deepEqual(settled.map((r) => r.status), ['fulfilled', 'fulfilled']);
     await new Promise((resolve) => setImmediate(resolve));
@@ -122,6 +141,7 @@ describe('createReconcileLoop (issue #1979)', () => {
   it('a failed owed cycle reset does not stop the pass', async () => {
     const { api, calls } = make({ completeOwedCycleReset: async () => { throw new Error('reset boom'); } });
     const settled = await api.reconcileTick();
+    assert.ok(Array.isArray(settled));
     assert.equal(settled.length, 2);
     assert.ok(calls.includes('checkPendingOrderFills'));
   });
@@ -129,16 +149,17 @@ describe('createReconcileLoop (issue #1979)', () => {
   it('the steps read the swapped adapter and executor at call time', async () => {
     const { api, positionState, live } = make();
     const seen = [];
-    live.orderExecutor = { capabilities: {} };
+    live.orderExecutor = { ...live.orderExecutor, capabilities: { liveReconciliation: false } };
     assert.equal(api.reconcileEntryFills(), null);
     assert.equal(api.sweepOrphanedSavedOrders(), null);
     live.orderExecutor = {
+      ...live.orderExecutor,
       capabilities: { liveReconciliation: true },
-      checkPendingOrderFills: async () => { seen.push('swapped-executor'); return { polled: 1, filled: 0, cancelled: 0 }; },
+      checkPendingOrderFills: async () => { seen.push('swapped-executor'); return { polled: 1, filled: 0, cancelled: 0, statuses: new Map() }; },
     };
     await api.reconcileEntryFills();
     live.adapter = { getOrder: async (orderId) => { seen.push(['swapped-adapter', orderId]); return { status: 'OPEN', filledSize: 0 }; } };
-    positionState.celestialBodies = [{ id: 'body-1', tpOrderId: 'tp-body', tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 }];
+    positionState.celestialBodies = [bodyFixture({ id: 'body-1', tpOrderId: 'tp-body', tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 })];
     await Promise.all(api.reconcileBodyTps());
     assert.deepEqual(seen, ['swapped-executor', ['swapped-adapter', 'tp-body']]);
   });
@@ -195,21 +216,25 @@ describe('createReconcileLoop (issue #1979)', () => {
 
 describe('one status poll per body TP', () => {
   const { createOrderExecutor } = require('../src/order-executor');
+  /** @param {AdapterFixture} adapter
+   * @param {FixtureOverrides} [overrides]
+   */
   const trackedLoop = (adapter, overrides = {}) => {
     const fixture = make(overrides);
     const { live, positionState, calls } = fixture;
     live.adapter = adapter;
-    live.orderExecutor = createOrderExecutor('gemini', {}, adapter, 'BTC-USD', {
+    const executor = createOrderExecutor('gemini', { entryOffsetBps: 10, orderStaleMs: 30_000 }, exchangeAdapterFixture(adapter), 'BTC-USD', {
       isAttachedBodyTp: id => positionState.celestialBodies.some(body => body.tpOrderId === id),
       onFillDetected: (id) => calls.push(['executorFill', id]),
     });
+    live.orderExecutor = executor;
     const addBody = (id, tracked = true) => {
-      const body = { id, tpOrderId: `tp-${id}`, tier: 'ASTEROID', assetOnOrder: 1, tpPrice: 101 };
+      const body = bodyFixture({ id, tpOrderId: `tp-${id}`, tier: 'ASTEROID', assetOnOrder: 1, tpPrice: 101 });
       positionState.celestialBodies.push(body);
-      if (tracked) live.orderExecutor.restoreBodyTpOrder(id, body.tpOrderId, 1, 101);
+      if (tracked) executor.restoreBodyTpOrder(id, body.tpOrderId, 1, 101);
       return body;
     };
-    return { ...fixture, addBody };
+    return { ...fixture, addBody, executor };
   };
 
   it('reads each of three open TPs once, including one absent from executor tracking', async () => {
@@ -235,26 +260,27 @@ describe('one status poll per body TP', () => {
           if (status === 'not found') throw Object.assign(new Error('missing'), { orderNotFound: true });
           return { status, filledSize: 0 };
         },
-        getOpenOrders: () => { listingStarted.resolve(); return listing.promise; },
+        getOpenOrders: () => { listingStarted.resolve(undefined); return listing.promise; },
       };
-      const { api, live, addBody } = trackedLoop(adapter);
+      const { api, executor, addBody } = trackedLoop(adapter);
       const body = addBody('a');
       const tick = api.reconcileTick();
       await listingStarted.promise;
       assert.equal(body.tpOrderId, 'tp-a');
-      assert.equal(live.orderExecutor.getPendingCounts().bodies, 1);
+      assert.equal(executor.getPendingCounts().bodies, 1);
       listing.resolve([{ orderId: 'tp-a' }]);
       await tick;
-      assert.equal(live.orderExecutor.getPendingCounts().bodies, 1);
+      assert.equal(executor.getPendingCounts().bodies, 1);
       adapter.getOpenOrders = async () => [];
       await api.reconcileTick();
       assert.equal(body.tpOrderId, null);
-      assert.equal(live.orderExecutor.getPendingCounts().bodies, 0);
+      assert.equal(executor.getPendingCounts().bodies, 0);
       assert.deepEqual(reads, ['tp-a', 'tp-a']);
     });
   }
 
   it('retries a cancelled partial when the next status omits its previously reported size', async () => {
+    /** @type {import('./helpers/exchange-adapter-fixture').OrderEvidence} */
     let status = { status: 'CANCELLED', filledSize: 0.2 };
     const sizes = [];
     const { api, addBody } = trackedLoop({ getOrder: async () => status }, {
@@ -273,8 +299,8 @@ describe('one status poll per body TP', () => {
   it('settles a detached TP through the executor even when it detaches during the lookup', async () => {
     const read = Promise.withResolvers();
     const started = Promise.withResolvers();
-    const { api, calls, live, addBody } = trackedLoop({
-      getOrder: () => { started.resolve(); return read.promise; },
+    const { api, calls, executor, addBody } = trackedLoop({
+      getOrder: () => { started.resolve(undefined); return read.promise; },
     });
     const body = addBody('a');
     const tick = api.reconcileTick();
@@ -283,7 +309,7 @@ describe('one status poll per body TP', () => {
     read.resolve({ status: 'FILLED', filledSize: 1, side: 'sell' });
     await tick;
     assert.deepEqual(calls.filter(Array.isArray), [['executorFill', 'tp-a']]);
-    assert.equal(live.orderExecutor.getPendingCounts().bodies, 0);
+    assert.equal(executor.getPendingCounts().bodies, 0);
   });
 });
 
@@ -303,9 +329,9 @@ describe('take-profit absence checks', () => {
       it(`checks ${label} before clearing a body TP reported ${status}`, async () => {
         const placed = [];
         const { api, calls, live, positionState } = make({
-          placeBodyTp: async (body) => { placed.push(body.id); },
+          placeBodyTp: async (body) => { placed.push(body.id); return true; },
         });
-        const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
+        const body = bodyFixture({ id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 });
         const before = { ...body };
         positionState.celestialBodies = [body];
         live.orderExecutor.removeBodyTracking = (id) => { calls.push(['removeBodyTracking', id]); };
@@ -338,14 +364,14 @@ describe('take-profit absence checks', () => {
 
   it('preserves newer TP IDs when an older listing finishes', async () => {
     const { api, calls, live, positionState } = make();
-    const body = { id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 };
+    const body = bodyFixture({ id: 'body-1', tpOrderId: bodyId, tier: 'ASTEROID', tpPrice: 101, assetOnOrder: 0.01 });
     positionState.celestialBodies = [body];
     const { promise, resolve } = Promise.withResolvers();
     const { promise: listingStarted, resolve: startListing } = Promise.withResolvers();
     live.adapter = {
       getOrder: async (orderId) => { throw notFound(orderId); },
       getOpenOrders: () => {
-        startListing();
+        startListing(undefined);
         return promise;
       },
     };
@@ -362,9 +388,9 @@ describe('take-profit absence checks', () => {
 });
 
 describe('reconcileBodyTps repricing', () => {
-  for (const outcome of ['cancelled', 'booked', 'booking_failed', 'unresolved', 'filled']) {
+  for (const outcome of /** @type {const} */ (['cancelled', 'booked', 'booking_failed', 'unresolved', 'filled'])) {
     it(`persists the appropriate repricing state after a ${outcome} cancel`, async () => {
-      const body = { id: 'body-1', tpOrderId: 'old-tp', assetOnOrder: 1, needsTpReprice: true };
+      const body = bodyFixture({ id: 'body-1', tpOrderId: 'old-tp', assetOnOrder: 1, needsTpReprice: true });
       const { api, calls, positionState } = make({
         cancelBodyTpForReplace: async () => { calls.push('cancel'); return outcome; },
         saveLiveState: () => { calls.push(['save', body.needsTpReprice]); },
@@ -374,6 +400,7 @@ describe('reconcileBodyTps repricing', () => {
 
       await Promise.all(api.reconcileBodyTps());
 
+      /** @type {Array<string|[string, boolean]>} */
       const expectedCalls = ['cancel'];
       if (outcome === 'cancelled' || outcome === 'booked') expectedCalls.push(['save', false]);
       if (outcome === 'cancelled') expectedCalls.push(['place', false]);
@@ -384,7 +411,7 @@ describe('reconcileBodyTps repricing', () => {
 
   for (const status of ['CANCELLED', 'not found']) {
     it(`clears and persists the flag before replacing a TP that is ${status}`, async () => {
-      const body = { id: 'body-1', tpOrderId: 'old-tp', tpPrice: 100, assetOnOrder: 1, needsTpReprice: true };
+      const body = bodyFixture({ id: 'body-1', tpOrderId: 'old-tp', tpPrice: 100, assetOnOrder: 1, needsTpReprice: true });
       const { api, calls, live, positionState } = make({
         saveLiveState: () => { calls.push(['save', body.needsTpReprice]); },
         placeBodyTp: async () => { calls.push(['place', body.needsTpReprice]); return true; },
@@ -408,13 +435,12 @@ describe('reconcileBodyTps repricing', () => {
 describe('reconcile pass leaves the position anchor alone (issue #2572)', () => {
   it('a pass never rewrites the entry anchor, totals or cycleBuys from a ledger rebuild', async () => {
     const rebuilds = [];
-    const { api, positionState } = make({
-      fillLedger: {
-        resumeBuyCorrections() {}, resumeSellCorrections() {},
-        // A rebuild while bodies exist reports no entry anchor at all.
-        rebuildPositionFromFills: () => { rebuilds.push('rebuild'); return { totalAsset: 0, cycleBuys: 0, lastEntryTime: 0, lastEntryPrice: 0, anchorPrice: 0 }; },
-      },
-    });
+    const fillLedger = {
+      resumeBuyCorrections() {}, resumeSellCorrections() {},
+      // A rebuild while bodies exist reports no entry anchor at all.
+      rebuildPositionFromFills: () => { rebuilds.push('rebuild'); return { totalAsset: 0, cycleBuys: 0, lastEntryTime: 0, lastEntryPrice: 0, anchorPrice: 0 }; },
+    };
+    const { api, positionState } = make({ fillLedger });
     Object.assign(positionState, {
       totalAsset: 0.02, totalCostBasis: 1000, avgCostBasis: 50000, cycleBuys: 2,
       lastEntryTime: 1234, lastEntryPrice: 50000, anchorPrice: 49500,

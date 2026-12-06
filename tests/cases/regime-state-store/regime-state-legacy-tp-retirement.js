@@ -35,7 +35,7 @@ const corePosition = () => ({
 });
 
 describe('legacy take-profit retirement on load (#2576)', () => {
-  beforeEach((t) => {
+  beforeEach(/** @param {import('node:test').TestContext} t */ (t) => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'regime-state-legacy-tp-'));
     fundPaths.getExchangeDataDir = (exchange) => {
       const dir = path.join(/** @type {string} */ (tmpDir), exchange);
@@ -52,11 +52,11 @@ describe('legacy take-profit retirement on load (#2576)', () => {
     delete require.cache[regimeStateStorePath];
   });
 
-  for (const [label, load] of [
+  for (const [label, load] of /** @type {const} */ ([
     ['loadRegimeState', (st) => st.loadRegimeState('cb', 'BTC-USD')],
     ['loadRegimeStateSafe', (st) => st.loadRegimeStateSafe('cb', 'BTC-USD').state],
     ['loadFundRegimeStateReadOnly', (st) => st.loadFundRegimeStateReadOnly('cb', 'BTC-USD')],
-  ]) {
+  ])) {
     it(`${label}: a saved core TP becomes the migrated body's own tpOrderId`, () => {
       const st = freshModule();
       writeState(st, corePosition());

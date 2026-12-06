@@ -15,6 +15,7 @@ const {
   deriveCycleBuys, applyCycleBuysAutoReset, clearCycleBuysBaseline, remapCycleBuysBaseline,
 } = require('../src/cycle-buys-baseline');
 const { createFillLedger } = require('../src/fill-ledger');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/risk-manager');
 const { createEntryEvaluator } = require('../src/regime-entry');
 const { createEngineLocks } = require('../src/engine-locks');
@@ -77,7 +78,7 @@ describe('cycle-buys baseline helpers (#2487)', () => {
   it('applyCycleBuysAutoReset zeroes the counter and records the ledger count for the current cycle', () => {
     const ledger = freshLedger();
     addBuys(ledger, 7);
-    const pos = { cycleBuys: 7 };
+    const pos = { cycleBuys: 7, cycleBuysBaseline: null };
     applyCycleBuysAutoReset(pos, ledger);
     assert.equal(pos.cycleBuys, 0);
     assert.deepEqual(pos.cycleBuysBaseline, { cycleId: ledger.getCurrentCycleId(), count: 7 });
@@ -99,7 +100,8 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
   /** Run one reactive entry evaluation whose risk check signals the time-based auto-reset. */
   const runAutoResetEntry = async (positionState, fillLedger, riskManager) => {
     const config = {
-      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      ...REGIME_DEFAULTS,
+      entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 1_000_000, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
       maxCycleBuys: 100,
     };
@@ -112,7 +114,8 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
       },
       getAdapter: () => ({ getAccountBalance: async () => ({ available: 1000 }) }),
       getOrderExecutor: () => ({
-        getPendingCounts: () => ({ entries: 0, ladderEntries: 0, total: 0 }),
+        getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
+        placeLadderOrders: async () => assert.fail('unexpected ladder placement'),
         placeEntryBid: async () => ({ success: true, orderId: 'entry-1', price: 99.9, assetQty: 0.1 }),
       }),
       getPriceIncrement: () => 0.01,
@@ -122,14 +125,15 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
     };
     const live = { loggedEntryBlockKinds: new Set(), announcedCaps: new Set() };
     const api = createEntryEvaluator({
-      core, exchangeConfig: {}, fundEventData: { pair: 'BTC-USD' },
+      core, exchangeConfig: { minOrderSize: 0 }, fundEventData: { pair: 'BTC-USD' },
       healthMonitor: { canPlaceEntry: () => ({ allowed: true }) },
       tailEvents: { canPlaceEntry: () => ({ allowed: true }) },
       regimeDetector: { allowsEntries: () => true, getMode: () => 'HARVEST' },
       getMacroRegime: () => null,
       riskManager,
       ladderCalculator: { getSummary: () => 'summary' },
-      getMarketState: () => ({ lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null }),
+      getMarketState: () => ({ spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null }),
       getCycleResetGeneration: () => 0, getFlashCancelSweep: () => null,
       getLoggedEntryBlockKinds: () => live.loggedEntryBlockKinds,
       setLoggedEntryBlockKinds: (v) => { live.loggedEntryBlockKinds = v; },
@@ -139,7 +143,7 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
       blockingPlacementIntents: () => [],
       captureEntryAdmission: () => () => true, captureReactiveEntryAdmission: () => () => true,
       getAllocatedCapital: () => 0,
-      buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0 }),
+      buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0, athDistance: 0 }),
       abandonLadderPlacedAcrossReset: async () => false,
     });
     await api.evaluateEntryTrigger();
@@ -240,7 +244,7 @@ describe('cycle-buys baseline ends with the cycle (#2487)', () => {
   it('a stale baseline left from a closed cycle never applies to the next one', () => {
     const ledger = freshLedger();
     addBuys(ledger, 5);
-    const pos = { cycleBuys: 5 };
+    const pos = { cycleBuys: 5, cycleBuysBaseline: null };
     applyCycleBuysAutoReset(pos, ledger);
     ledger.startNewCycle();
     addBuys(ledger, 3);

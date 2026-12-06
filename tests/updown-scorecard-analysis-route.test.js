@@ -25,22 +25,21 @@ const loadRoute = (dir, updownService = {}, { afterStat = () => {} } = {}) => {
     readFileSync: () => { counts.syncReads++; throw new Error('sync read on event loop') },
     readdirSync: () => { counts.syncReads++; throw new Error('sync readdir on event loop') },
     existsSync: () => { counts.syncReads++; throw new Error('sync exists on event loop') },
-    readFile: (...args) => { counts.asyncReads++; return fs.promises.readFile(...args) },
-    stat: async (...args) => {
-      const stat = await fs.promises.stat(...args)
+    stat: async (file) => {
+      const stat = await fs.promises.stat(file)
       afterStat()
       return stat
     },
-    open: async (...args) => {
-      const handle = await fs.promises.open(...args)
+    open: async (file, flags) => {
+      const handle = await fs.promises.open(file, flags)
       let tail = false
       return {
         stat: () => handle.stat(),
-        readFile: (...readArgs) => { counts.asyncReads++; return handle.readFile(...readArgs) },
-        read: async (...readArgs) => {
+        readFile: () => { counts.asyncReads++; return handle.readFile() },
+        read: async (buffer, offset, length, position) => {
           if (!tail) counts.tailReads++
           tail = true
-          const result = await handle.read(...readArgs)
+          const result = await handle.read(buffer, offset, length, position)
           counts.tailBytes += result.bytesRead
           return result
         },
@@ -50,7 +49,19 @@ const loadRoute = (dir, updownService = {}, { afterStat = () => {} } = {}) => {
   }
   const handlers = new Map()
   const app = { get: (url, fn) => handlers.set(url, fn), post: () => {}, put: () => {}, delete: () => {} }
-  registerRoutes(app, { updownService, DATA_DIR: dir, readScorecardAnalysis: createScorecardJournalReader(path.join(dir, 'scorecard'), storage) })
+  const providers = {
+    list: () => ({ providers: [], activeProvider: null }),
+    get: () => null,
+    chat: async () => assert.fail('unexpected chat'),
+  }
+  const tradeLog = require('../src/updown/trade-log').createTradeLog({
+    path: path.join(dir, 'trades.json'), writeJSON: () => {},
+  })
+  const visionClient = require('../src/updown/vision-client').createVisionClient({ providers })
+  registerRoutes(app, {
+    updownService, DATA_DIR: dir, tradeLog, visionClient, providers,
+    readScorecardAnalysis: createScorecardJournalReader(path.join(dir, 'scorecard'), storage),
+  })
   const handler = handlers.get('/api/updown/scorecard-analysis')
   const call = async (query = { from: DATE, to: DATE }) => {
     let body

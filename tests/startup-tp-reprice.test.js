@@ -34,7 +34,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-tp-reprice-test');
 // regime-engine is required — it destructures updateRegimeConfig at load.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 // A fund's saved regime settings, overlaid per pair for the same reason:
 // no throwaway pair is written to the shared config.json. regime-engine

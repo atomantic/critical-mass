@@ -9,6 +9,7 @@ const { splitConcatenatedSymbol, normalizeCurrency } = require('../src/arbitrage
 const QUOTES = ['USD', 'USDT', 'USDC', 'CAD', 'EUR'];
 
 const market = (symbol, base, quote) => ({ symbol, base, quote });
+/** @returns {import('../src/arbitrage/book-math').Book} */
 const deep = (price, spread, size = 1000) => ({
   bids: [[price * (1 - spread), size]],
   asks: [[price * (1 + spread), size]],
@@ -25,6 +26,7 @@ const KRAKEN_MARKETS = [
   market('XETHZUSD', 'ETH', 'USD'),
 ];
 
+/** @returns {Record<string, import('../src/arbitrage/book-math').Book>} */
 const healthyBooks = () => ({
   XXBTZUSD: { bids: [[95_990, 2], [95_980, 5]], asks: [[96_010, 2], [96_020, 5]] },
   XXBTZCAD: { bids: [[134_380, 2], [134_370, 5]], asks: [[134_420, 2], [134_430, 5]] },
@@ -47,6 +49,7 @@ describe('book math', () => {
 
   it('walks asks when buying base and bids when selling it, with fees', () => {
     const m = market('BTC-USD', 'BTC', 'USD');
+    /** @type {import('../src/arbitrage/book-math').Book} */
     const book = { bids: [[100, 1], [90, 1]], asks: [[110, 1], [120, 1]] };
     // 170 USD buys 1 BTC at 110 then 0.5 at 120.
     assert.deepEqual(convertThroughBook(170, 'USD', m, book), { out: 1.5, spent: 170, exhausted: false });
@@ -157,6 +160,7 @@ describe('spread-aware pair edges (Gemini EUR/GBP readings)', () => {
     market('gusdgbp', 'GUSD', 'GBP'),
   ];
   const plan = planVenue({ markets, quoteCurrencies: [...QUOTES, 'GUSD', 'GBP'], parity: [['GUSD', 'USD']] });
+  /** @type {Record<string, import('../src/arbitrage/book-math').Book>} */
   const books = {
     btcusd: { bids: [[60_176.91, 2]], asks: [[60_176.92, 2]] },
     btcusdt: { bids: [[60_170, 2]], asks: [[60_180, 2]] },

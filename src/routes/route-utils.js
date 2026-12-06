@@ -125,20 +125,21 @@ const ipcFailureKind = (result) => result?.[IPC_FAILURE_KIND] ?? null;
 
 /**
  * HTTP status and body for a failed engine result (see contract above).
- * @param {{error?: string, statusCode?: number}} result - `engineError` output or an engine `{success:false}` reply
+ * @param {{success?: boolean, error?: string, statusCode?: unknown, message?: string}|null} result - `engineError` output or an engine `{success:false}` reply
  * @returns {{status: number, body: Object}}
  */
 const ipcFailureResponse = (result) => {
   const tagged = result?.[IPC_FAILURE_STATUS];
   if (tagged) return { status: tagged, body: result };
   const explicit = result?.statusCode;
-  return { status: Number.isInteger(explicit) && explicit >= 400 && explicit < 600 ? explicit : 400, body: result };
+  return { status: typeof explicit === 'number' && Number.isInteger(explicit) && explicit >= 400 && explicit < 600 ? explicit : 400, body: result };
 };
 
 /**
  * Send the response for a failed engine result.
- * @param {import('express').Response} res
- * @param {Object} result
+ * @template Reply
+ * @param {{status: (code: number) => {json: (body: unknown) => Reply}}} res
+ * @param {Parameters<typeof ipcFailureResponse>[0]} result
  */
 const sendIpcFailure = (res, result) => {
   const { status, body } = ipcFailureResponse(result);
@@ -217,9 +218,12 @@ const pagedEnvelope = (all, paging) => {
   return { success: true, items, total: all.length, limit: paging.limit, offset: paging.offset };
 };
 
-/** @typedef {Record<string, import('express').IRouterMatcher<any>>} MonitorRouteRegistrar */
+/** @typedef {<Route extends string>(path: Route, ...handlers: import('express').RequestHandler<import('express-serve-static-core').RouteParameters<Route>>[]) => unknown} RegisterRoute */
+/** @typedef {{get: RegisterRoute, put: RegisterRoute, post: RegisterRoute, delete: RegisterRoute, patch?: RegisterRoute}} RouteRegistrar */
+/** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
-/** @typedef {Pick<ReturnType<typeof import('../poll-monitor').createPollMonitor>, 'getStatus' | 'getAlerts' | 'forcePoll' | 'dismissAlert' | 'clearAlerts' | 'applyConfig'>} MonitorRouteService */
+/** @typedef {Pick<ReturnType<typeof import('../poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'clearAlerts'|'applyConfig'>
+ *   & {getStatus: () => object, getAlerts: (filter: Record<string, unknown>) => object[]}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.
  * @param {MonitorRouteRegistrar} app
@@ -227,10 +231,10 @@ const pagedEnvelope = (all, paging) => {
  * @param {MonitorRouteService} monitor
  * @param {object} options
  * @param {string} options.name
- * @param {() => {enabled?: boolean}} options.getConfig
+ * @param {() => ({enabled?: boolean} & Record<string, unknown>)} options.getConfig
  * @param {(value: object) => void} options.updateConfig
  * @param {(body: unknown, logger: ReturnType<typeof createContextLogger>) => MonitorConfigValidation | Promise<MonitorConfigValidation>} options.validateConfig
- * @param {(query: import('express').Request['query']) => object} options.getAlertFilter
+ * @param {(query: import('express').Request['query']) => Record<string, unknown>} options.getAlertFilter
  * @param {(status: any) => object} [options.getPollResponse]
  * @param {string} [options.disabledPollError]
  * @param {string} options.stateSaveError

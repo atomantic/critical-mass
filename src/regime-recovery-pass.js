@@ -38,9 +38,19 @@ const { fmtCurrency: fmtPrice } = require('./shared-utils');
 /** Backoff after a failed auto-collapse merge. */
 const COLLAPSE_RETRY_MS = 300_000;
 
+/** @typedef {import('./regime-engine-context').RegimeEngineCore} RegimeEngineCore */
+/** @typedef {Pick<RegimeEngineCore, 'exchange'|'pair'|'isDryRun'|'lookupOrNull'|'saveLiveState'|
+ *   'placeBodyTp'|'cancelBodyTpForReplace'> & {
+ *   config: Pick<RegimeEngineCore['config'], 'recoveryTargetsEnabled'|'recoveryStrandedPct'|'recoveryRetargetPct'> & Partial<Pick<RegimeEngineCore['config'], 'longTermBiasEnabled'>>,
+ *   logger: Pick<RegimeEngineCore['logger'], 'info'|'warn'>,
+ *   positionState: Pick<RegimeEngineCore['positionState'], 'celestialBodies'>,
+ *   engineLocks: Pick<RegimeEngineCore['engineLocks'], 'isMutatingPosition'|'withMergeLock'|'withReconcileLock'>,
+ *   orphanGate: Pick<RegimeEngineCore['orphanGate'], 'blocks'>,
+ *   getAdapter: () => {getOrder: (id: string) => Promise<Pick<import('./types').OrderDetails,'filledSize'>>}
+ * }} RecoveryPassCore */
 /**
  * @param {{
- *   core: import('./regime-engine-context').RegimeEngineCore,
+ *   core: RecoveryPassCore,
  *   planBodyTp: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp'],
  *   getMacroRegime: () => ({ getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels } | null),
  *   getMarketState: () => { lastPrice: number },

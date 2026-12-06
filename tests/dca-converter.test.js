@@ -150,24 +150,24 @@ describe('dca-converter fund routing (issue #414)', () => {
       return dir;
     };
     configUtils.getDefaultPair = () => DEFAULT_PAIR;
-    configUtils.getFundConfig = (_exchange, pair) => ({ productId: pair || DEFAULT_PAIR });
-    configUtils.getRegimeConfig = () => ({ maxUsdcDeployed: 500 });
+    configUtils.getFundConfig = (_exchange, pair) => ({ ...configUtils.DEFAULTS, productId: pair || DEFAULT_PAIR });
+    configUtils.getRegimeConfig = () => ({ ...configUtils.REGIME_DEFAULTS, maxUsdcDeployed: 500 });
     // Never touch the real config.json from a test. dca-converter's local
     // setFundEnabled (issue #689) forwards to configUtils.setFundEnabled when
     // it has a pair, and to the 2-arg configUtils.setExchangeEnabled alias
     // (default fund) when it doesn't — stub both to keep tracking calls.
     configUtils.setExchangeEnabled = (exchange, enabled) => {
       enabledCalls.push({ exchange, pair: undefined, enabled });
-      return {};
+      return { exchanges: {}, global: configUtils.GLOBAL_DEFAULTS };
     };
     configUtils.setFundEnabled = (exchange, pair, enabled) => {
       enabledCalls.push({ exchange, pair, enabled });
-      return {};
+      return { exchanges: {}, global: configUtils.GLOBAL_DEFAULTS };
     };
     configUtils.loadRawConfig = () => ({ totalAllocation: 0 });
     configUtils.updateRegimeConfig = (exchange, pair, updates) => {
       regimeConfigWrites.push({ exchange, pair, updates });
-      return {};
+      return { exchanges: {}, global: configUtils.GLOBAL_DEFAULTS };
     };
 
     // These modules destructure their collaborators at require time, so they
@@ -398,7 +398,7 @@ describe('dca-converter fund routing (issue #414)', () => {
         it(`${method} sizes the body from the unsold remainder and books the executed sell (${name})`, () => {
           seedState(scenario.build);
           const buyOrderId = readJson('state.json').orders.find(o => o.status !== 'consolidated').buyOrderId;
-          const sellOrderId = scenario.sellOrderId || `dca-partial-sell-${buyOrderId}`;
+          const sellOrderId = ('sellOrderId' in scenario && scenario.sellOrderId) || `dca-partial-sell-${buyOrderId}`;
 
           converter[method](EXCHANGE, DEFAULT_PAIR);
 
@@ -431,7 +431,7 @@ describe('dca-converter fund routing (issue #414)', () => {
           assert.equal(sell.bodyId, body.id);
           assert.equal(buy.bodyId, body.id);
           assert.deepEqual(buy.consumedBy, { [sellOrderId]: 4 });
-          if (scenario.linkedSell) assert.equal(buy.sellOrderId, scenario.linkedSell[mode]);
+          if ('linkedSell' in scenario && scenario.linkedSell) assert.equal(buy.sellOrderId, scenario.linkedSell[mode]);
         });
 
         it(`a replayed ${method} books the executed sell only once (${name})`, () => {
@@ -942,6 +942,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       assert.deepEqual(backup.listFundStateBackups({ paths }).map((s) => s.snapshotId), [preImport.snapshotId], 'nothing published or pruned');
 
       const preflight = backup.checkFundStateRestorePreconditions(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
+      assert.equal(preflight.ok, false);
       assert.equal(preflight.code, 'dca-import-pending');
       assert.equal(backup.restoreFundStateBackup(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths }).code, 'dca-import-pending');
       assert.deepEqual(withJournal(), mixed, 'journal and accounting byte-identical');
@@ -1080,7 +1081,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
     it('an aborted executeConversion restores the original enabled setting (enabled fund)', () => {
       seedFund(DEFAULT_PAIR, { orders: sampleOrders('y') });
-      configUtils.getFundConfig = (_exchange, pair) => ({ productId: pair || DEFAULT_PAIR, enabled: true });
+      configUtils.getFundConfig = (_exchange, pair) => ({ ...configUtils.DEFAULTS, productId: pair || DEFAULT_PAIR, enabled: true });
       configUtils.getRegimeConfig = () => { throw new Error('config unreadable'); };
       reloadConverter();
       const original = snapshot();
@@ -1091,7 +1092,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
     it('an aborted executeConversion never enables a fund that was disabled', () => {
       seedFund(DEFAULT_PAIR, { orders: sampleOrders('z') });
-      configUtils.getFundConfig = (_exchange, pair) => ({ productId: pair || DEFAULT_PAIR, enabled: false });
+      configUtils.getFundConfig = (_exchange, pair) => ({ ...configUtils.DEFAULTS, productId: pair || DEFAULT_PAIR, enabled: false });
       configUtils.getRegimeConfig = () => { throw new Error('config unreadable'); };
       reloadConverter();
       assert.throws(() => converter.executeConversion(EXCHANGE, DEFAULT_PAIR), /config unreadable/);
@@ -1100,7 +1101,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
     it('an executeConversion interrupted while publishing keeps the DCA engine disabled', () => {
       seedFund(DEFAULT_PAIR, { orders: sampleOrders('w') });
-      configUtils.getFundConfig = (_exchange, pair) => ({ productId: pair || DEFAULT_PAIR, enabled: true });
+      configUtils.getFundConfig = (_exchange, pair) => ({ ...configUtils.DEFAULTS, productId: pair || DEFAULT_PAIR, enabled: true });
       reloadConverter();
       const restore = failPublishOf('state.json');
       try {

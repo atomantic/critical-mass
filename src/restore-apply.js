@@ -734,7 +734,7 @@ const sweepOrphanStageDirs = ({ dataDir, referenced, logger }) => {
  * @param {string} [params.exchange] - Exchange of a starting engine, if any
  * @param {string} [params.dataDir] - Data directory
  * @param {{info: Function, warn: Function, error: Function}} [params.logger] - Context logger
- * @returns {{pending: boolean, recovered: boolean, blocked: boolean, error?: string, recovery?: Object}} Recovery outcome
+ * @returns {{pending: boolean, recovered: boolean, blocked: boolean, code?: string, error?: string, recovery?: Object}} Recovery outcome
  */
 const recoverIncompleteRestoreOwned = ({ dataDir, logger, exchange }) => {
   const read = readJournal(dataDir);
@@ -800,7 +800,7 @@ const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ow
  * @param {string} [params.exchange] - Engine whose files must be coherent before startup
  * @param {number} [params.ownershipWaitMs] - How long to wait for restore ownership
  * @param {(code: number) => any} [params.exit] - Process exit (injectable for tests)
- * @returns {{pending: boolean, recovered: boolean, blocked: boolean, error?: string, recovery?: Object}} Recovery outcome
+ * @returns {{pending: boolean, recovered: boolean, blocked: boolean, code?: string, error?: string, recovery?: Object}} Recovery outcome
  */
 const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, ownershipWaitMs, exchange, exit = process.exit }) => {
   const result = recoverIncompleteRestore({ dataDir, logger, ownershipWaitMs, exchange });

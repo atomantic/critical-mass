@@ -9,7 +9,7 @@
 const { inventoryLegacyDca, isSimpleDcaFlagSet } = require('../dca-deprecation');
 
 /**
- * @param {Pick<import('express').Express, 'get'>} app
+ * @param {Pick<import('./route-utils').RouteRegistrar, 'get'>} app
  * @param {{inventory?: typeof inventoryLegacyDca, flagSet?: typeof isSimpleDcaFlagSet}} [deps]
  */
 module.exports = (app, { inventory = inventoryLegacyDca, flagSet = isSimpleDcaFlagSet } = {}) => {

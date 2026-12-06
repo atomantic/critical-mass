@@ -35,7 +35,7 @@ const flushAsync = () => new Promise(resolve => setImmediate(resolve));
 // updateRegimeConfig at load time), mirroring the other engine-level suites.
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime-engine');
 
@@ -87,6 +87,7 @@ const sellFill = (orderId, size, price) => [{
   tradeTime: new Date().toISOString(),
 }];
 
+/** @param {{adapter?: object, executor?: object}} [options] */
 const makeEngine = ({ adapter, executor } = {}) => {
   const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
   eng._test.setRunning(true);

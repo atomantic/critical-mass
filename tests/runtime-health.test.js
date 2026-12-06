@@ -20,6 +20,11 @@ const makeIPC = (handler, connected = true) => {
   };
 };
 
+/**
+ * @param {Parameters<typeof buildRuntimeHealth>[0]['exchangeIPCMap']} ipcs
+ * @param {{funds?: {exchange: string, pair: string}[], enabled?: {exchange: string, pair: string}[],
+ *   updown?: Parameters<typeof summarizeUpDown>[0], sentinel?: Parameters<typeof summarizeSentinel>[0]}} [options]
+ */
 const run = (ipcs, { funds, enabled, updown, sentinel } = {}) => {
   const all = funds || [{ exchange: 'coinbase', pair: 'BTC-USDC' }];
   return buildRuntimeHealth({
@@ -148,8 +153,9 @@ describe('buildRuntimeHealth', () => {
         },
         fundKey: (e, p) => `${e}/${p}`, resolvePair: (_e, p) => p,
         regimeEngines: engines, saveRegimeRunningFlag: () => {},
-        logger: () => ({ error() {} }), isPaused: () => false,
-        setTimer: (callback) => { retry = callback; return { unref() {} }; }, clearTimer: () => {},
+        logger: () => ({ error() {} }), isPaused: () => null,
+        setTimer: (callback, delay) => { retry = callback; return setTimeout(() => {}, delay).unref(); },
+        clearTimer: clearTimeout,
       });
       await supervisor.autoResumeFund(exchange, pair);
       // Same envelope as the engine's regime:status handler: no engine

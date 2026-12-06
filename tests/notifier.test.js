@@ -8,6 +8,7 @@
  * No real network calls: `fetch` is stubbed throughout. No writes to the
  * repo's real data/ files: config is served from mocked `fs`.
  */
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -145,8 +146,7 @@ const setupFsMocks = (notifications) => {
   });
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === BASE_CONFIG_FILE) return { mtimeMs: 1 };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
+    const err = Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
     throw err;
   });
 };
@@ -360,10 +360,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   const stubFetch = (respond = async () => ({ ok: true, status: 200, statusText: 'OK', json: async () => ({}) })) => {
     originalFetch = global.fetch;
     const calls = [];
-    global.fetch = async (url, options) => {
-      calls.push({ url, body: JSON.parse(options.body) });
+    global.fetch = fetchFixture(async (url, options) => {
+      calls.push({ url, body: parseFixtureJson(options.body) });
       return respond();
-    };
+    });
     return calls;
   };
 
@@ -460,9 +460,9 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.equal(calls[0].body.chat_id, 'chat-1');
     assert.ok(calls[0].body.text.includes('Test notification'));
 
-    global.fetch = async () => ({
+    global.fetch = fetchFixture(async () => ({
       ok: false, status: 400, statusText: 'Bad Request', json: async () => ({ description: 'Bad Request: chat not found' }),
-    });
+    }));
     assert.deepEqual(await notifier.sendTest(), { success: false, error: 'Bad Request: chat not found' });
 
     global.fetch = async () => { throw new Error('socket hang up'); };
@@ -848,7 +848,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     t.mock.timers.enable({ apis: ['setTimeout'] });
     setupFsMocks(RUNNING_CONFIG);
     const completions = [];
-    const calls = stubFetch(() => new Promise((resolve) => completions.push(() => resolve({ ok: true, json: async () => ({}) }))));
+    const calls = stubFetch(() => new Promise((resolve) => completions.push(() => resolve(Response.json({})))));
     notifier = createNotifier();
     notifier.start();
     emit('buy_filled', 'a'.repeat(2500));
@@ -881,7 +881,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   it('stop() waits for an already sending test notification', async () => {
     setupFsMocks(RUNNING_CONFIG);
     let complete;
-    stubFetch(() => new Promise((resolve) => { complete = () => resolve({ ok: true, json: async () => ({}) }); }));
+    stubFetch(() => new Promise((resolve) => { complete = () => resolve(Response.json({})); }));
     notifier = createNotifier();
     await notifier.stop(); // Settings may have disabled it before the test send.
     const sending = notifier.sendTest();

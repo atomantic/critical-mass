@@ -26,7 +26,7 @@ const registerFeatureRoutes = (app, deps) => registerRoutes(app, {
 });
 
 const createFeature = (ctx, built) => {
-  const { io, candleCache, exchangeIPCMap, readJSON, writeJSON, DATA_DIR, providers, track, log } = ctx;
+  const { io, candleCache, readJSON, writeJSON, DATA_DIR, providers, track, log } = ctx;
   const btcFeedService = built.get('btc-feed').service;
   // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
   // BTC_USD trade volume; the other venue is the chart overlay, never a fallback. The
@@ -52,7 +52,7 @@ const createFeature = (ctx, built) => {
   });
   const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const updownService = createUpDownService(io, {
-    exchangeIPCMap, readJSON, writeJSON, DATA_DIR,
+    readJSON, writeJSON, DATA_DIR,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
     // An unreadable setting throws its reason, so UpDown can log and report why it holds.
     getPriceSource: () => {

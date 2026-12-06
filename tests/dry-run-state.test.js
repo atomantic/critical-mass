@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 
 const fundPaths = require('../src/fund-paths');
+const { createInitialRegimePositionState } = require('../src/regime-state-store');
 
 // Reset module state and keep all files inside a fixture directory.
 const setup = (t, now = 10_000) => {
@@ -37,10 +38,12 @@ const setup = (t, now = 10_000) => {
 
 const mkState = (tag) => ({
   isDryRun: true,
-  executor: {},
-  position: {},
+  executor: {
+    pendingOrders: [], filledOrders: [], simulatedRealizedPnL: 0, simulatedRealizedAssetPnL: 0,
+    simulatedTotalBought: 0, simulatedTotalSold: 0, orderIdCounter: 0,
+  },
+  position: { ...createInitialRegimePositionState(), activeCycleId: tag },
   savedAt: 0,
-  tag,
 });
 
 /** @returns {any} the persisted fund state, or undefined when the file is absent */
@@ -82,7 +85,7 @@ describe('dry-run-state per-fund location (#531)', () => {
     const file = fileFor('coinbase', 'BTC-USD');
     assert.equal(getStateFile('coinbase', 'BTC-USD'), file, 'the resolved path is the one written');
     assert.ok(fs.existsSync(file), `expected per-fund state at ${file}`);
-    assert.equal(readFund(file).tag, 'A');
+    assert.equal(readFund(file).position.activeCycleId, 'A');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 1, 'version envelope preserved');
   });
 
@@ -92,8 +95,8 @@ describe('dry-run-state per-fund location (#531)', () => {
     saveState('coinbase', mkState('btc'), 'BTC-USD');
     forceSave('coinbase', mkState('eth'), 'ETH-USD');
 
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).tag, 'btc');
-    assert.equal(readFund(fileFor('coinbase', 'ETH-USD')).tag, 'eth');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).position.activeCycleId, 'btc');
+    assert.equal(readFund(fileFor('coinbase', 'ETH-USD')).position.activeCycleId, 'eth');
   });
 
   it('loses no fund when two exchanges interleave saves (no cross-process merge)', (t) => {
@@ -111,10 +114,10 @@ describe('dry-run-state per-fund location (#531)', () => {
     saveState('coinbase', mkState('cb-3'), 'BTC-USD');   // debounce-queued
     t.mock.timers.tick(10_000);                          // debounce fires
 
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).tag, 'cb-3');
-    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).tag, 'gm-2');
-    assert.equal(loadState('coinbase', 'BTC-USD').tag, 'cb-3');
-    assert.equal(loadState('gemini', 'BTCUSD').tag, 'gm-2');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD')).position.activeCycleId, 'cb-3');
+    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).position.activeCycleId, 'gm-2');
+    assert.equal(loadState('coinbase', 'BTC-USD').position.activeCycleId, 'cb-3');
+    assert.equal(loadState('gemini', 'BTCUSD').position.activeCycleId, 'gm-2');
   });
 
   it('writes atomically and leaves no .tmp residue', (t) => {
@@ -170,7 +173,7 @@ describe('dry-run-state structured logging', () => {
     const quarantined = fs.readdirSync(path.dirname(stateFile)).filter(f => f.includes('.corrupt-'));
     assert.equal(quarantined.length, 1, 'corrupt payload kept for manual recovery');
     assert.ok(lines.some(line => line.startsWith('⚠️ [coinbase::BTC-USD] Dry-run state unreadable')));
-    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).tag, 'healthy', 'other funds are untouched');
+    assert.equal(readFund(fileFor('gemini', 'BTCUSD')).position.activeCycleId, 'healthy', 'other funds are untouched');
   });
 
   it('discards a snapshot with no usable savedAt rather than throwing on it', (t) => {
@@ -227,7 +230,7 @@ describe('dry-run-state saveState — immediate branch preserves queued funds (#
 
     assert.ok(readFund(fileFor('kraken', 'ETH-USD')), 'fund B should be persisted');
     // The regression: fund A's queued snapshot must NOT be discarded.
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.tag, 'A2', 'latest queued snapshot wins');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.position.activeCycleId, 'A2', 'latest queued snapshot wins');
   });
 
   it('cancels the pending debounce timer so it cannot later flush an empty map', (t) => {
@@ -265,7 +268,7 @@ describe('dry-run-state forceSave — preserves queued funds on shutdown (#159)'
     forceSave('kraken', mkState('B'), 'ETH-USD');       // shutdown path for fund B
 
     assert.ok(readFund(fileFor('kraken', 'ETH-USD')), 'force-saved fund B should be persisted');
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.tag, 'A2', 'fund A queued snapshot should survive force save');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.position.activeCycleId, 'A2', 'fund A queued snapshot should survive force save');
   });
 });
 
@@ -296,7 +299,7 @@ describe('dry-run-state clearState — fences debounced snapshots', () => {
     t.mock.timers.tick(5_000);
 
     assert.equal(readFund(fileFor('coinbase', 'BTC-USD')), undefined);
-    assert.equal(readFund(fileFor('gemini', 'ETH-USD')).tag, 'keep-me');
+    assert.equal(readFund(fileFor('gemini', 'ETH-USD')).position.activeCycleId, 'keep-me');
   });
 });
 
@@ -305,7 +308,7 @@ describe('dry-run-state debounced flush survives a write failure (#532)', () => 
     const durableWrite = require('../src/durable-write');
     const realWrite = durableWrite.atomicWriteSync;
     let diskFull = false;
-    t.mock.method(durableWrite, 'atomicWriteSync', (...args) => {
+    t.mock.method(durableWrite, 'atomicWriteSync', (/** @type {Parameters<typeof realWrite>} */ ...args) => {
       if (diskFull) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
       return realWrite(...args);
     });
@@ -320,11 +323,11 @@ describe('dry-run-state debounced flush survives a write failure (#532)', () => 
     assert.doesNotThrow(() => { lines = captureLogs(() => t.mock.timers.tick(5_000)); },
       'a timer-tick throw is an uncaughtException that exits every live fund in the process');
     assert.ok(lines.some(line => line.includes('Debounced dry-run state save failed: ENOSPC')));
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.tag, 'A');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.position.activeCycleId, 'A');
 
     diskFull = false;
     t.mock.timers.setTime(30_000);
     saveState('kraken', mkState('B'), 'ETH-USD');       // immediate branch flushes the queue
-    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.tag, 'A2', 'the failed snapshot is written once the disk recovers');
+    assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.position.activeCycleId, 'A2', 'the failed snapshot is written once the disk recovers');
   });
 });

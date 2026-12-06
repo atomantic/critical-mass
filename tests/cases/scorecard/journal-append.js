@@ -12,11 +12,11 @@ const { appendScorecardRecord } = require('../../../src/updown/scorecard-mainten
 const slowerFirst = (t) => {
   const original = fs.promises.appendFile;
   let calls = 0;
-  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+  t.mock.method(fs.promises, 'appendFile', /** @type {(...args: Parameters<typeof original>) => ReturnType<typeof original>} */ (async (...args) => {
     const delay = Math.max(0, 40 - calls++ * 5);
     await new Promise(resolve => setTimeout(resolve, delay));
     return original(...args);
-  });
+  }));
 };
 
 it('concurrent batched appends land as whole lines in call order, with no lock directory', async (t) => {
@@ -62,10 +62,10 @@ it('a restart hydrates an append that was still running when the scorecard stopp
   const { createScorecard } = require('../../../src/updown/scorecard');
   const directory = tempDir(t, 'scorecard-append-');
   const original = fs.promises.appendFile;
-  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+  t.mock.method(fs.promises, 'appendFile', /** @type {(...args: Parameters<typeof original>) => ReturnType<typeof original>} */ (async (...args) => {
     await new Promise(resolve => setTimeout(resolve, 100));
     return original(...args);
-  });
+  }));
   const scorecard = createScorecard({
     io: { to: () => ({ emit: () => {} }) },
     lastPriceFn: () => 100,
@@ -97,12 +97,12 @@ it('startup hydrates after a bounded wait when an append stalls', async (t) => {
   const original = fs.promises.appendFile;
   /** @type {Promise<unknown>[]} */
   const writes = [];
-  t.mock.method(fs.promises, 'appendFile', async (...args) => {
+  t.mock.method(fs.promises, 'appendFile', /** @type {(...args: Parameters<typeof original>) => ReturnType<typeof original>} */ (async (...args) => {
     await stalled;
     const write = original(...args);
     writes.push(write);
     return write;
-  });
+  }));
   scorecard = createScorecard({
     io: { to: () => ({ emit: () => {} }) },
     lastPriceFn: () => 100,

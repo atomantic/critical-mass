@@ -1,4 +1,6 @@
 // @ts-check
+const hierarchy = require('../src/celestial-hierarchy');
+const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 //
 // Characterization tests for repairHistoricalFillAnnotations (issue #1230).
 // Exercises the boot-time repair at the exported boundary with a real fill ledger.
@@ -37,12 +39,12 @@ const makeLedger = () => {
 const run = (ledger, positionState, logs = [], extraDeps = {}) => repairHistoricalFillAnnotations({
   fillLedger: ledger,
   positionState,
-  config: {},
-  logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m) },
+  config: REGIME_DEFAULTS,
+  logger: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
   baseCurrency: 'BTC',
   priceIncrement: 0.01,
   exchange: 'coinbase',
-  celestialHierarchy: { findMergeTarget: () => null },
+  celestialHierarchy: { ...hierarchy, findMergeTarget: () => null },
   calculateDynamicTpPercent: () => 1,
   roundPrice: (p) => p,
   roundAsset: (q) => Math.round(q * 1e8) / 1e8,

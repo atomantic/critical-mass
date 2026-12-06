@@ -149,7 +149,7 @@ const readStartTag = (s, from, maxAttributes, maxAttributeChars) => {
 
 /**
  * Parse a feed document. Never throws.
- * @param {string} xml - Untrusted feed body
+ * @param {unknown} xml - Untrusted feed body
  * @returns {{ root: FeedNode | null, unclosed: Set<FeedNode>, limitExceeded: FeedXmlLimit|null }}
  *   The first root element (null when there is none), elements still open when
  *   the document ended, and any resource limit that stopped parsing. Callers

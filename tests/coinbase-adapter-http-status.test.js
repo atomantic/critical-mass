@@ -4,6 +4,7 @@
 // then surface the final status; order POSTs are never retried (5xx is
 // ambiguous, 429 definite). A change to the retry policy must update these
 // deliberately.
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -42,7 +43,7 @@ afterEach(() => {
  */
 const installStatusMock = (status, statusText, body, headers = {}, only = () => true) => {
   const calls = [];
-  global.fetch = async (url) => {
+  global.fetch = fetchFixture(async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
     if (!only(parsed)) throw new Error(`unexpected endpoint ${parsed.pathname}`);
@@ -53,7 +54,7 @@ const installStatusMock = (status, statusText, body, headers = {}, only = () => 
       headers: { get: (name) => headers[name.toLowerCase()] ?? null },
       json: async () => body,
     };
-  };
+  });
   return { calls };
 };
 
@@ -67,10 +68,10 @@ const stubProductDetails = (adapter) => {
 };
 
 describe('coinbase HTTP 429 / 5xx handling on GET requests', () => {
-  for (const [status, statusText, message] of [
+  for (const [status, statusText, message] of /** @type {const} */ ([
     [429, 'Too Many Requests', 'rate limit exceeded'],
     [503, 'Service Unavailable', 'upstream unavailable'],
-  ]) {
+  ])) {
     it(`retries the GET twice on HTTP ${status}, then surfaces status/endpoint/message`, async () => {
       const delays = [];
       const adapter = createCoinbaseAdapter(keysPath, { sleep: async (ms) => { delays.push(ms); }, random: () => 0 });
@@ -79,10 +80,13 @@ describe('coinbase HTTP 429 / 5xx handling on GET requests', () => {
       await assert.rejects(
         () => adapter.getCurrentPrice('BTC-USDC'),
         (err) => {
+          assert.ok(err instanceof Error);
+          assert.ok('status' in err);
+          assert.ok('endpoint' in err);
           assert.equal(err.status, status);
           assert.equal(err.endpoint, 'GET /api/v3/brokerage/products/BTC-USDC');
           assert.equal(err.message, `Coinbase API ${status}: ${message}`);
-          assert.equal(err.unknownOutcome, undefined);
+          assert.equal(Reflect.get(err, 'unknownOutcome'), undefined);
           return true;
         },
       );
@@ -96,7 +100,7 @@ describe('coinbase HTTP 429 / 5xx handling on GET requests', () => {
     installStatusMock(503, 'Service Unavailable', {});
     await assert.rejects(
       () => adapter.getCurrentPrice('BTC-USDC'),
-      (err) => err.status === 503 && err.message === 'Coinbase API 503: Service Unavailable',
+      { status: 503, message: 'Coinbase API 503: Service Unavailable' },
     );
   });
 });
@@ -104,10 +108,10 @@ describe('coinbase HTTP 429 / 5xx handling on GET requests', () => {
 describe('coinbase HTTP 429 / 5xx handling on order POSTs', () => {
   const isOrders = (url) => url.pathname === '/api/v3/brokerage/orders';
 
-  for (const [label, place] of [
+  for (const [label, place] of /** @type {const} */ ([
     ['placeLimitBuy', (a) => a.placeLimitBuy('BTC-USDC', 0.001, 50000, { clientOrderId: 'coid-buy-1' })],
     ['placeLimitSell', (a) => a.placeLimitSell('BTC-USDC', 0.001, 50000, { clientOrderId: 'coid-sell-1' })],
-  ]) {
+  ])) {
     it(`${label}: 429 is a definite rejection (numeric status), attempted once`, async () => {
       const adapter = createCoinbaseAdapter(keysPath);
       stubProductDetails(adapter);
@@ -115,7 +119,7 @@ describe('coinbase HTTP 429 / 5xx handling on order POSTs', () => {
 
       await assert.rejects(
         () => place(adapter),
-        (err) => err.status === 429 && err.unknownOutcome === undefined && err.endpoint === 'POST /api/v3/brokerage/orders'
+        (err) => err instanceof Error && 'status' in err && 'endpoint' in err && err.status === 429 && ('unknownOutcome' in err ? err.unknownOutcome : undefined) === undefined && err.endpoint === 'POST /api/v3/brokerage/orders'
           && /Coinbase API 429: slow down/.test(err.message),
       );
       assert.equal(calls.length, 1, 'order POST attempted exactly once');
@@ -129,6 +133,10 @@ describe('coinbase HTTP 429 / 5xx handling on order POSTs', () => {
       await assert.rejects(
         () => place(adapter),
         (err) => {
+          assert.ok(err instanceof Error);
+          assert.ok('status' in err);
+          assert.ok('unknownOutcome' in err);
+          assert.ok('clientOrderId' in err && typeof err.clientOrderId === 'string');
           assert.equal(err.status, 'unknown');
           assert.equal(err.unknownOutcome, true);
           assert.match(err.clientOrderId, /^coid-(buy|sell)-1$/);
@@ -146,7 +154,7 @@ describe('coinbase HTTP 429 / 5xx handling on order POSTs', () => {
     const { calls } = installStatusMock(503, 'Service Unavailable', { message: 'down' });
     await assert.rejects(
       () => adapter.cancelOrder('ORDER-1'),
-      (err) => err.status === 503 && err.unknownOutcome === undefined && /batch_cancel/.test(err.endpoint),
+      (err) => err instanceof Error && 'status' in err && 'endpoint' in err && err.status === 503 && ('unknownOutcome' in err ? err.unknownOutcome : undefined) === undefined && typeof err.endpoint === 'string' && /batch_cancel/.test(err.endpoint),
     );
     assert.equal(calls.length, 1);
   });

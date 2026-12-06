@@ -3,6 +3,7 @@
 // restored fund still refuses to place against an order whose POST outcome was
 // never learned. Real intent storage and the real dispatch funnel are used; the
 // only thing mocked is where fund data lives.
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -56,7 +57,7 @@ const scope = { intent: { exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', s
 
 /** Leaves one unresolved intent on disk the way a real ambiguous POST does. */
 const leaveUnresolvedIntent = async () => {
-  await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => { throw unknownError('coid-1'); }, scope);
+  await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PAIR, async () => { throw unknownError('coid-1'); }, scope);
   const [intent] = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
   assert.equal(intent.status, placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED);
   return intent;
@@ -70,9 +71,9 @@ const snapshot = (now = '2026-10-27T00:00:00.000Z') => {
 
 const attemptPlacement = async () => {
   let submitted = 0;
-  const result = await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => {
+  const result = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PAIR, async () => {
     submitted++;
-    return { success: true, orderId: 'new-order' };
+    return { success: true, orderId: 'new-order', clientOrderId: 'new-client', status: 'OPEN', baseSize: 1, limitPrice: 100 };
   }, scope);
   return { submitted, result };
 };
@@ -136,7 +137,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     const original = await leaveUnresolvedIntent();
     const backup = snapshot();
     placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, original.id);
-    await placeWithUnknownReconcile(unreconcilableAdapter, PAIR, async () => { throw unknownError('coid-2'); }, scope);
+    await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PAIR, async () => { throw unknownError('coid-2'); }, scope);
     const newer = placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0];
 
     assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);

@@ -1,4 +1,5 @@
 // @ts-check
+const { fetchFixture } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -25,12 +26,12 @@ let originalFetch;
 
 const installFetchMock = (handler) => {
   const calls = [];
-  global.fetch = async (url, opts) => {
+  global.fetch = fetchFixture(async (url, opts) => {
     const parsed = new URL(url);
     calls.push(parsed);
     const body = handler(parsed, opts, calls); // may throw
     return { ok: true, status: 200, statusText: 'OK', json: async () => body };
-  };
+  });
   return { calls };
 };
 
@@ -65,7 +66,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
 
     await assert.rejects(
       () => adapter.placeLimitBuy('BTC-USDC', 1, 100),
-      (err) => err.status === 'unknown'
+      (err) => err instanceof Error && 'status' in err && 'unknownOutcome' in err && 'clientOrderId' in err && err.status === 'unknown'
         && err.unknownOutcome === true
         && typeof err.clientOrderId === 'string'
         && err.clientOrderId === sentClientOrderId
@@ -153,7 +154,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
     assert.equal(calls.length, 2);
   });
 
-  const incompletePages = [
+  const incompletePages = /** @type {const} */ ([
     ['network failure', () => { throw networkError(); }],
     ['repeated cursor', () => ({ orders: [], has_next: true, cursor: 'next' })],
     ['missing cursor', () => ({ orders: [], has_next: true })],
@@ -165,7 +166,7 @@ describe('coinbase unknown-outcome reconciliation (issue #226)', () => {
     ['missing continuation flag', () => ({ orders: [] })],
     ['invalid continuation flag', () => ({ orders: [], has_next: 'false' })],
     ['null page', () => null],
-  ];
+  ]);
   for (const [name, secondPage] of incompletePages) {
     it(`keeps a later-page ${name} inconclusive`, async () => {
       const adapter = createCoinbaseAdapter(keysPath, { sleep: async () => {} });
@@ -237,7 +238,7 @@ describe('Coinbase client order lookup evidence (issue #2317)', () => {
     return { place, calls };
   };
 
-  for (const [label, fields, diagnostic] of [
+  for (const [label, fields, diagnostic] of /** @type {const} */ ([
     ['missing order ID', { order_id: undefined, status: 'OPEN', filled_size: '0' }, 'order_id'],
     ['blank order ID', { order_id: ' ', status: 'OPEN', filled_size: '0' }, 'order_id'],
     ['missing fill size', {}, 'filled_size'],
@@ -251,7 +252,7 @@ describe('Coinbase client order lookup evidence (issue #2317)', () => {
     ['partially numeric fill size', { filled_size: '0.01oops' }, 'filled_size'],
     ['underflowing positive fill size', { filled_size: '1e-324' }, 'filled_size'],
     ['mismatched product', { product_id: 'ETH-USDC', filled_size: '0' }, 'product_id'],
-  ]) {
+  ])) {
     it(`keeps a placement pending after a match with ${label}`, async (t) => {
       const { place, calls } = setUpPlacement(t, { ...terminalOrder, ...fields });
       const result = await place();
@@ -282,7 +283,7 @@ describe('coinbase fill-drift reconciliation (issue #609)', () => {
   it('reports fills when Coinbase marks a page as continued without a cursor', async () => {
     const adapter = createCoinbaseAdapter(keysPath, { sleep: async () => {} });
     let calls = 0;
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       calls++;
       assert.equal(new URL(url).pathname, '/api/v3/brokerage/orders/historical/fills');
       return {
@@ -303,7 +304,7 @@ describe('coinbase fill-drift reconciliation (issue #609)', () => {
           }],
         }),
       };
-    };
+    });
 
     const fills = await adapter.getReconciliationFills('BTC-USDC', Date.parse('2026-09-19T00:00:00.000Z'));
 

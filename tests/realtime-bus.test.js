@@ -46,6 +46,8 @@ const closeServer = (server) => new Promise((resolve) => {
 /**
  * Start a bus on `count` HTTP listeners. With `auth: true` the real operator
  * check guards upgrades and the listeners serve the real sign-in routes.
+ * @param {import('node:test').TestContext} t
+ * @param {{count?: number, auth?: boolean} & NonNullable<Parameters<typeof createRealtimeBus>[0]>} [options]
  */
 const startBus = async (t, { count = 1, auth = false, ...options } = {}) => {
   const operatorAuth = auth ? createOperatorAuth({ authFile: tmpAuthFile(t), readJSON, writeJSON }) : null;
@@ -99,8 +101,8 @@ const upgradeStatus = (host, headers = {}, pathname = '/realtime') => new Promis
  * answers pings unless `pong: false`.
  */
 const connect = (t, host, { headers = {}, pong = true } = {}) => new Promise((resolve, reject) => {
-  // @ts-ignore Node's WebSocket accepts { headers }
-  const ws = new WebSocket(`ws://${host}/realtime`, { headers });
+  // Node's WebSocket constructor also accepts an options object with headers.
+  const ws = /** @type {WebSocket} */ (Reflect.construct(WebSocket, [`ws://${host}/realtime`, { headers }]));
   const client = { ws, frames: /** @type {any[]} */ ([]), id: null, closed: null };
   t.after(() => ws.close());
   ws.addEventListener('message', ({ data }) => {
@@ -457,7 +459,7 @@ describe('realtime bus: shutdown and revocation', () => {
     const { promise: started, resolve: start } = Promise.withResolvers();
     const { promise: verdict, resolve: authorize } = Promise.withResolvers();
     const { bus, hosts: [host] } = await startBus(t, {
-      authorize: () => { start(); return verdict; },
+      authorize: () => { start(undefined); return verdict; },
     });
 
     const pending = upgradeStatus(host);

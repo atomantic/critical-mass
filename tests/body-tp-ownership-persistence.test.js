@@ -15,7 +15,7 @@ const isolatedData = createIsolatedDataDir('cm-body-tp-ownership-test');
 
 const configUtils = require('../src/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => {};
+configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
@@ -47,7 +47,7 @@ describe('body TP ownership is durable before the placement intent is released',
     eng._test.setOrderExecutor({
       // Mirrors placeWithUnknownReconcile: the handoff runs after the exchange
       // accepts and before the intent clears; the call returns afterwards.
-      placeBodyTpOrder: async (size, price, bodyId, avgPrice, { onAccepted } = {}) => {
+      placeBodyTpOrder: async (size, price, bodyId, avgPrice, /** @type {{onAccepted?: (order: {orderId: string, clientOrderId: string}) => Promise<void>}} */ { onAccepted } = {}) => {
         assert.equal(typeof onAccepted, 'function', 'live placements hand the accepted order to its body');
         await onAccepted({ orderId: 'tp-accepted-1', clientOrderId: 'coid-1' });
         onDiskAtHandoff = savedBody();

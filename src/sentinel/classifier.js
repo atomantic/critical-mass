@@ -131,7 +131,7 @@ const hasAIQuota = (maxPerHour) => {
 
 /**
  * Classify an item using AI (optional, rate-limited)
- * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} providers
+ * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>|undefined} providers
  * @param {Object} item - Normalized feed item
  * @param {{ enabled: boolean, maxPerHour: number }} aiConfig - AI classification config
  * @param {AbortSignal} [deadlineSignal] - Shared poll deadline
@@ -145,7 +145,7 @@ const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
 
   let activeProvider;
   try {
-    activeProvider = await providers.resolveActive(deadlineSignal);
+    activeProvider = await providers?.resolveActive(deadlineSignal);
   } catch (error) {
     warnProviderConfig(error.message, deadlineSignal);
     return null;

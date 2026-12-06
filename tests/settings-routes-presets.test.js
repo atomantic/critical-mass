@@ -49,8 +49,7 @@ const setupFsMocks = (base) => {
   mock.method(fs, 'statSync', (filePath) => {
     if (filePath === USER_CONFIG_FILE && writtenData !== null) return { mtimeMs: ++mtime };
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtime };
-    const err = new Error(`ENOENT: ${filePath}`);
-    err.code = 'ENOENT';
+    const err = Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
     throw err;
   });
   mock.method(fs, 'writeFileSync', (filePath, data) => {
@@ -86,7 +85,7 @@ describe('aggressiveness preset save/read/apply contract', () => {
         return Promise.resolve({ success: true });
       } } },
     };
-    registerSettingsRoutes(app, deps);
+    registerSettingsRoutes(app, { ...deps, notifier: {}, rescheduleBackupTimer: () => {}, runBackup: () => assert.fail('unexpected backup') });
     registerRegimeRoutes(app, deps);
     registerExchangeRoutes(app, deps);
     return { app, calls };

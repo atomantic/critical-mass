@@ -2,6 +2,7 @@
 // Fixture-based tests for the Crypto.com adapter's response-mapping surface:
 // balances, open orders, candles, bid/ask, product details and error-code
 // translation. Mirrors the structure of gemini-adapter.test.js.
+const { fetchFixture, parseFixtureJson } = require('../../helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -35,8 +36,8 @@ afterEach(() => {
  */
 const mockReply = (body, shape = {}) => {
   const calls = [];
-  global.fetch = async (url, options) => {
-    calls.push({ url: String(url), body: options?.body ? JSON.parse(options.body) : null });
+  global.fetch = fetchFixture(async (url, options) => {
+    calls.push({ url: String(url), body: options?.body ? parseFixtureJson(options.body) : null });
     const status = shape.status ?? 200;
     return {
       ok: status >= 200 && status < 300,
@@ -44,7 +45,7 @@ const mockReply = (body, shape = {}) => {
       statusText: shape.statusText ?? 'OK',
       text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
     };
-  };
+  });
   return calls;
 };
 
@@ -176,8 +177,8 @@ describe('Crypto.com getOrderFills trade window', () => {
       traded_price: '100', traded_quantity: '1', create_time: updateTime,
     };
     const windows = [];
-    global.fetch = async (_url, options) => {
-      const { method, params } = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method, params } = parseFixtureJson(options.body);
       let result;
       if (method === 'private/get-order-detail') {
         result = { order_info: {
@@ -192,7 +193,7 @@ describe('Crypto.com getOrderFills trade window', () => {
         result = { data: start <= updateTime && updateTime <= end ? [trade] : [] };
       }
       return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
-    };
+    });
 
     const fills = await clock.run(adapter.getOrderFills('order-1'));
     assert.deepEqual(fills.map(fill => fill.tradeId), ['trade-1']);
@@ -252,12 +253,12 @@ describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
   });
 
   it('maps instrument tick sizes and falls back to defaults when absent', async () => {
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const u = String(url);
       assert.ok(u.includes('get-instruments'), 'increments never read the ticker');
       const text = { code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: 0.0001, price_tick_size: 0.5, min_quantity: 0.002 }, { symbol: 'ETH_USDT' }] } };
       return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(text) };
-    };
+    });
     const btc = await adapter.getProductIncrements('BTC-USDT');
     assert.deepEqual(btc, { baseIncrement: '0.0001', quoteIncrement: '0.5', baseMinSize: '0.002' });
     const eth = await adapter.getProductIncrements('ETH-USDT');
@@ -274,10 +275,15 @@ describe('Crypto.com error translation', () => {
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
       (err) => {
+        assert.ok(err instanceof Error);
+        assert.ok('code' in err);
+        assert.ok('endpoint' in err);
+        assert.ok('responseData' in err);
+        assert.ok('orderNotFound' in err);
         assert.equal(err.message, 'Crypto.com API error: UNAUTHORIZED (code: 10002)');
         assert.equal(err.code, 10002);
         assert.equal(err.endpoint, 'private/user-balance');
-        assert.equal(err.responseData.message, 'UNAUTHORIZED');
+        assert.deepEqual(err.responseData, { code: 10002, message: 'UNAUTHORIZED' });
         assert.equal(err.orderNotFound, false);
         return true;
       },
@@ -305,7 +311,7 @@ describe('Crypto.com error translation', () => {
   it('flags the not-found reject codes (316, 40401) as orderNotFound', async () => {
     for (const code of [316, 40401]) {
       mockReply({ code, message: 'NO_ORDER' });
-      await assert.rejects(() => adapter.getOpenOrders('BTC-USDT'), (err) => err.code === code && err.orderNotFound === true);
+      await assert.rejects(() => adapter.getOpenOrders('BTC-USDT'), (err) => err instanceof Error && 'code' in err && 'orderNotFound' in err && err.code === code && err.orderNotFound === true);
     }
   });
 
@@ -324,16 +330,10 @@ describe('Crypto.com error translation', () => {
     mockReply({ code: 40101, message: 'rate limited' }, { status: 429, statusText: 'Too Many Requests' });
     await assert.rejects(
       () => adapter.getAccountBalance('BTC'),
-      (err) => {
-        assert.equal(err.message, 'Crypto.com API 429: Too Many Requests (rate limited)');
-        assert.equal(err.status, 429);
-        assert.equal(err.code, 40101);
-        assert.equal(err.orderNotFound, false);
-        return true;
-      },
+      { message: 'Crypto.com API 429: Too Many Requests (rate limited)', status: 429, code: 40101, orderNotFound: false },
     );
     mockReply('not json', { status: 404, statusText: 'Not Found' });
-    await assert.rejects(() => adapter.getAccountBalance('BTC'), (err) => err.status === 404 && err.orderNotFound === true);
+    await assert.rejects(() => adapter.getAccountBalance('BTC'), { status: 404, orderNotFound: true });
   });
 });
 
@@ -341,11 +341,12 @@ describe('Crypto.com transport failures', () => {
   it('classifies undecodable private and public responses as network errors', async () => {
     mockReply('<html>Bad Gateway</html>');
 
-    for (const [request, endpoint] of [
+    for (const [request, endpoint] of /** @type {const} */ ([
       [() => adapter.getAccountBalance('USDT'), 'private/user-balance'],
       [() => adapter.getCurrentPrice('BTC-USDT'), 'public/get-tickers'],
-    ]) {
+    ])) {
       await assert.rejects(request, (err) => {
+        assert.ok(err instanceof Error && 'status' in err && 'endpoint' in err);
         assert.equal(err.status, 'network');
         assert.equal(err.endpoint, endpoint);
         assert.ok(err.cause instanceof SyntaxError);
@@ -371,11 +372,12 @@ describe('Crypto.com transport failures', () => {
     const failure = new TypeError('fetch failed', { cause });
     global.fetch = async () => { throw failure; };
 
-    for (const [request, endpoint] of [
+    for (const [request, endpoint] of /** @type {const} */ ([
       [() => adapter.getAccountBalance('USDT'), 'private/user-balance'],
       [() => adapter.getCurrentPrice('BTC-USDT'), 'public/get-tickers'],
-    ]) {
+    ])) {
       await assert.rejects(request, (err) => {
+        assert.ok(err instanceof Error && 'status' in err && 'endpoint' in err);
         assert.equal(err.status, 'network');
         assert.equal(err.endpoint, endpoint);
         assert.equal(err.cause, failure);

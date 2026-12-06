@@ -32,7 +32,11 @@ const priceSources = () => createPriceSources({
   },
 })
 
-/** A service over a real temp state file, with counted engine and scorecard calls. */
+/**
+ * A service over a real temp state file, with counted engine and scorecard calls.
+ * @param {import('node:test').TestContext} t
+ * @param {{setting?: string|Error|null, state?: object}} [options]
+ */
 const harness = (t, { setting = 'coinbase', state } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-stamp-'))

@@ -16,6 +16,7 @@
 //   3. Reject with `{ incompleteFills: true }` when the matched fill total
 //      falls short of the order's own filled quantity.
 // ---------------------------------------------------------------------------
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -38,10 +39,10 @@ const realSetTimeout = global.setTimeout;
 const installVirtualClock = () => {
   let virtualNow = realNow();
   Date.now = () => virtualNow;
-  global.setTimeout = (fn, ms = 0, ...args) => realSetTimeout(() => {
+  Object.defineProperty(global, 'setTimeout', { value: (fn, ms = 0, ...args) => realSetTimeout(() => {
     virtualNow += ms;
     fn(...args);
-  }, 0, ...args);
+  }, 0, ...args) });
 };
 
 beforeEach(() => {
@@ -97,8 +98,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
    * @param {boolean} [opts.orderDetailFails] - simulate a failed order-detail lookup
    */
   const installFetchMock = ({ trades = [oldTrade, recentTrade], orderDetailFails = false } = {}) => {
-    global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
       if (body.method === 'private/get-order-detail') {
         if (orderDetailFails) {
           return { ok: false, status: 500, statusText: 'Internal Server Error', text: async () => JSON.stringify({ message: 'boom' }) };
@@ -130,7 +131,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
         return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
       }
       throw new Error(`unexpected method ${body.method}`);
-    };
+    });
   };
 
   it('returns every fill for a GTC order resting well past the old 7-day lookback cap', async () => {
@@ -150,11 +151,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     installFetchMock({ trades: [recentTrade] });
     const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
 
-    await assert.rejects(adapter.getOrderFills(ORDER_ID), (err) => {
-      assert.match(err.message, /fills incomplete for ORDER-1: 500 of 1500/);
-      assert.equal(err.incompleteFills, true);
-      return true;
-    });
+    await assert.rejects(adapter.getOrderFills(ORDER_ID), { message: /fills incomplete for ORDER-1: 500 of 1500/, incompleteFills: true });
   });
 
   it('rejects instead of scanning a fallback window when the order-detail lookup fails, preserving the original status', async () => {
@@ -162,6 +159,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
 
     await assert.rejects(adapter.getOrderFills(ORDER_ID), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
       assert.match(err.message, /order-detail lookup failed/);
       // The wrapped error must still carry the original HTTP status —
       // health-monitor's isAuthDeniedError reads err.status directly, and a
@@ -172,16 +171,18 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
   });
 
   it('preserves a 401 order-detail lookup failure\'s status so auth denials are still detectable (issue #679)', async () => {
-    global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
       if (body.method === 'private/get-order-detail') {
         return { ok: false, status: 401, statusText: 'Unauthorized', text: async () => JSON.stringify({ message: 'invalid api key' }) };
       }
       throw new Error(`unexpected method ${body.method}`);
-    };
+    });
     const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
 
     await assert.rejects(adapter.getOrderFills(ORDER_ID), (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok('status' in err);
       assert.equal(err.status, 401, 'status must survive the rethrow so isAuthDeniedError can classify it');
       assert.match(err.message, /order-detail lookup failed/);
       return true;
@@ -199,8 +200,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
       create_time: now - 60_000, taker_side: 'TAKER',
     };
     let getTradesCalls = 0;
-    global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
       if (body.method === 'private/get-order-detail') {
         return {
           ok: true,
@@ -224,7 +225,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
         return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
       }
       throw new Error(`unexpected method ${body.method}`);
-    };
+    });
     const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
 
     const fills = await adapter.getOrderFills('FRESH-ORDER');
@@ -237,8 +238,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
   it('paces day-walk pages and accounts for both pacing and retry waits', async () => {
     const requestTimes = [];
     const created = Date.now() - 2 * 24 * 60 * 60 * 1000;
-    global.fetch = async (_url, options) => {
-      const { method } = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method } = parseFixtureJson(options.body);
       if (method === 'private/get-order-detail') return {
         ok: true, text: async () => JSON.stringify({ code: 0, result: { order_info: {
           order_id: ORDER_ID, instrument_name: 'BTC_USDT', create_time: created,
@@ -254,7 +255,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
         return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
       }
       throw new Error(`unexpected method ${method}`);
-    };
+    });
     const timing = { queuedMs: 0 };
     const fills = await restQueueTiming.run(timing, () => createCryptocomAdapter(writeKeys('cryptocom')).getOrderFills(ORDER_ID));
     assert.equal(fills.length, 1);
@@ -266,7 +267,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
 
     // The health wrapper uses the same async timing store. A fresh run
     // should record network work while subtracting the deliberate waits.
-    const monitor = createHealthMonitor('cryptocom', { maxLatencyMs: 500 });
+    const monitor = createHealthMonitor('cryptocom', { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, maxLatencyMs: 500 });
     const wrapped = instrumentAdapterForHealth(createCryptocomAdapter(writeKeys('cryptocom')), monitor);
     await wrapped.getOrderFills(ORDER_ID);
     assert.ok(monitor.getState().healthChecks.avgLatencyMs < 250);
@@ -275,8 +276,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
   it('fails closed when a long trade walk reaches its page budget', async () => {
     const created = Date.now() - 70 * 24 * 60 * 60 * 1000;
     let pages = 0;
-    global.fetch = async (_url, options) => {
-      const { method } = JSON.parse(options.body);
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method } = parseFixtureJson(options.body);
       if (method === 'private/get-order-detail') return {
         ok: true, text: async () => JSON.stringify({ code: 0, result: { order_info: {
           order_id: ORDER_ID, instrument_name: 'BTC_USDT', create_time: created,
@@ -288,9 +289,9 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
         return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data: [] } }) };
       }
       throw new Error(`unexpected method ${method}`);
-    };
+    });
     await assert.rejects(createCryptocomAdapter(writeKeys('cryptocom')).getOrderFills(ORDER_ID),
-      err => err.incompleteFills === true && /exceeded 64 pages/.test(err.message));
+      { incompleteFills: true, message: /exceeded 64 pages/ });
     assert.equal(pages, 64);
   });
 });
@@ -319,7 +320,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
    * @param {boolean} [opts.orderStatusFails] - simulate a failed order/status lookup
    */
   const installFetchMock = ({ trades = [oldTrade, recentTrade], orderStatusFails = false } = {}) => {
-    global.fetch = async (url, opts) => {
+    global.fetch = fetchFixture(async (url, opts) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') {
         if (orderStatusFails) {
@@ -334,7 +335,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
         return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(trades) };
       }
       throw new Error(`unexpected endpoint ${endpoint} (headers: ${JSON.stringify(opts.headers)})`);
-    };
+    });
   };
 
   it('returns every fill for an order whose trades span many days', async () => {
@@ -353,11 +354,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
     installFetchMock({ trades: [recentTrade] });
     const adapter = createGeminiAdapter(writeKeys('gemini'));
 
-    await assert.rejects(adapter.getOrderFills(ORDER_ID), (err) => {
-      assert.match(err.message, /fills incomplete for 777: 500 of 1500/);
-      assert.equal(err.incompleteFills, true);
-      return true;
-    });
+    await assert.rejects(adapter.getOrderFills(ORDER_ID), { message: /fills incomplete for 777: 500 of 1500/, incompleteFills: true });
   });
 
   it('rejects instead of scanning a fallback window when the order/status lookup fails', async () => {
@@ -370,7 +367,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
   it('retries the trade scan and succeeds once a lagging fill is indexed, instead of rejecting immediately (issue #679 follow-up)', async () => {
     const freshTrade = { tid: 9001, order_id: '888', symbol: 'ethusd', type: 'Sell', price: '2500.00', amount: '500', fee_amount: '2.5', timestampms: now - 60_000, is_maker: false };
     let mytradesCalls = 0;
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') {
         return {
@@ -386,7 +383,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
         return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(trades) };
       }
       throw new Error(`unexpected endpoint ${endpoint}`);
-    };
+    });
     const adapter = createGeminiAdapter(writeKeys('gemini'));
 
     const fills = await adapter.getOrderFills('888');
@@ -399,7 +396,7 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
   it('accounts for short-fill retry sleep in health timing', async () => {
     const freshTrade = { tid: 9002, order_id: '889', symbol: 'ethusd', type: 'Sell', price: '2', amount: '1', timestampms: Date.now() };
     let calls = 0;
-    global.fetch = async (url) => {
+    global.fetch = fetchFixture(async (url) => {
       const endpoint = new URL(url).pathname;
       if (endpoint === '/v1/order/status') return {
         ok: true, status: 200, text: async () => JSON.stringify({ order_id: '889', symbol: 'ETHUSD', timestampms: Date.now() - 60_000, executed_amount: '1' }),
@@ -410,14 +407,14 @@ describe('Gemini getOrderFills completeness (issue #679)', () => {
         ]),
       };
       throw new Error(`unexpected endpoint ${endpoint}`);
-    };
+    });
     const timing = { queuedMs: 0 };
     const fills = await restQueueTiming.run(timing, () => createGeminiAdapter(writeKeys('gemini')).getOrderFills('889'));
     assert.equal(fills.length, 1);
     assert.equal(fills[0].netFee, 0);
     assert.equal(calls, 2, 'a trade with no fee does not satisfy the fill scan');
     assert.ok(timing.queuedMs >= 700, 'retry sleep must be available for health latency exclusion');
-    const monitor = createHealthMonitor('gemini', { maxLatencyMs: 500 });
+    const monitor = createHealthMonitor('gemini', { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, maxLatencyMs: 500 });
     const wrapped = instrumentAdapterForHealth(createGeminiAdapter(writeKeys('gemini')), monitor);
     await wrapped.getOrderFills('889');
     assert.ok(monitor.getState().healthChecks.avgLatencyMs < 250);

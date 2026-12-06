@@ -68,7 +68,7 @@ describe('readRunningFlag', () => {
 describe('isPortListening', () => {
   it('detects a listening socket and reports a closed port as free', async () => {
     const server = net.createServer();
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
     const port = /** @type {import('net').AddressInfo} */ (server.address()).port;
 
     assert.equal(await isPortListening(port), true, 'an open port is detected');
@@ -104,7 +104,7 @@ describe('checkGatewayStopped', () => {
   it('refuses while the gateway port accepts loopback connections, under the deployed HOST forms', async () => {
     const saved = { PORT: process.env.PORT, HOST: process.env.HOST };
     const server = net.createServer();
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
     const port = /** @type {import('net').AddressInfo} */ (server.address()).port;
     try {
       process.env.PORT = String(port);
@@ -133,7 +133,7 @@ describe('claimGatewayListeners', () => {
   it('holds the gateway address so a starting gateway or a second CLI write cannot bind it, until released', async () => {
     const saved = process.env.PORT;
     const probe = net.createServer();
-    await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => probe.listen(0, '127.0.0.1', () => resolve(undefined)));
     const port = /** @type {import('net').AddressInfo} */ (probe.address()).port;
     await new Promise((resolve) => probe.close(resolve));
     try {

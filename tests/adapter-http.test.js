@@ -120,18 +120,18 @@ for (const exchange of balanceCases) {
       return adapter;
     };
 
-    for (const [scenario, first, delay] of [
+    for (const [scenario, first, delay] of /** @type {const} */ ([
       ['HTTP 429 with Retry-After even if the body stream fails', () => {
         const unreadable = new ReadableStream({ start(controller) { controller.error(new Error('socket reset')); } });
         return new Response(unreadable, { status: 429, headers: { 'Retry-After': '3' } });
       }, 3000],
       ['a transient network failure', () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }); }, 1000],
-    ]) {
+    ])) {
       it(`retries ${scenario} and reads the successful response`, async t => {
         const waits = [];
         const adapter = makeAdapter({ sleep: async ms => { waits.push(ms); }, random: () => 0 });
         const fetch = t.mock.method(global, 'fetch', async () => Response.json(exchange.empty));
-        fetch.mock.mockImplementationOnce(first);
+        fetch.mock.mockImplementationOnce(async () => first());
         assert.deepEqual(await adapter.getAccountBalance('BTC'), { available: 0, hold: 0, total: 0 });
         assert.deepEqual(waits, [delay]);
         assert.equal(fetch.mock.callCount(), 2);

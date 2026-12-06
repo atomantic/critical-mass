@@ -38,7 +38,7 @@ const { isPlainObject: isObject } = require('./value-guards');
  * Interpret a raw `regime:status` IPC reply (envelope
  * `{ success, running, status, error, startup }`) for one fund.
  * @param {*} reply
- * @returns {{status: string, mode: string|null, reason: string|null, isRunning: boolean, uptime: number|null, startup: object|null}}
+ * @returns {{status: string, mode: string|null, reason: string|null, isRunning: boolean, uptime: number|null, startup: {state: unknown, error: string|null, nextRetryAt: number|null}|null}}
  */
 const interpretFundReply = (reply) => {
   const bad = (reason, extra = {}) => ({ status: 'error', mode: null, reason, isRunning: false, uptime: null, startup: null, ...extra });
@@ -119,7 +119,7 @@ const buildRuntimeHealth = async ({
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
   const requiredKeys = new Set(getRequiredFunds().map((f) => `${f.exchange}/${f.pair}`));
   const engines = {};
-  /** @type {Record<string, Record<string, object>>} */
+  /** @type {Record<string, Record<string, ReturnType<typeof interpretFundReply> & {exchange: string, pair: string, required: boolean}>>} */
   const funds = {};
   /** names of services whose failure degrades the roll-up */
   const failures = [];
