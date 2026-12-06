@@ -32,7 +32,7 @@ const installFetchMock = (handlerOrFills) => {
   const calls = [];
   const handler = typeof handlerOrFills === 'function'
     ? handlerOrFills
-    : () => ({ fills: handlerOrFills });
+    : () => ({ fills: handlerOrFills, cursor: '' });
   global.fetch = async (url) => {
     const parsed = new URL(url);
     calls.push(parsed);
@@ -244,6 +244,9 @@ describe('coinbase getOrderFills pagination', () => {
     ['blank cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: '   ', has_next: true })],
     ['empty cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: '', has_next: true })],
     ['non-string cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: 12345, has_next: true })],
+    ['missing both has_next and cursor', () => ({ fills: [makeFill(1, 0.1)] })],
+    ['missing has_next with null cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: null })],
+    ['missing has_next with non-string cursor', () => ({ fills: [makeFill(1, 0.1)], cursor: 12345 })],
   ];
   for (const [name, badContinuation] of unfindableContinuations) {
     it(`rejects with incompleteFills when has_next is true without usable continuation (${name})`, async () => {
@@ -473,5 +476,78 @@ describe('coinbase getOrderFills size_in_quote handling (issue #148)', () => {
 
     assert.equal(fill.size, 0.2); // 400 / 2000
     assert.equal(fill.sizeInQuote, 400);
+  });
+});
+
+describe('coinbase fee and rebate normalization (#2841)', () => {
+  it('does not erase raw.commission when commission_detail_total.total_commission is "0" / "0.00" / empty / invalid', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    for (const totalCommission of ['0', '0.00', '', 'NaN']) {
+      installFetchMock([makeFill('fee-1', 0.01, {
+        commission: '0.45',
+        commission_detail_total: { total_commission: totalCommission, rebate: '0' },
+      })]);
+
+      const [fill] = await adapter.getOrderFills('ORDER-1');
+      assert.equal(fill.commission, 0.45);
+      assert.equal(fill.totalCommission, 0.45);
+      assert.equal(fill.rebate, 0);
+      assert.equal(fill.netFee, 0.45);
+
+      const [reconciled] = await adapter.getReconciliationFills('BTC-USDC', Date.parse('2026-06-23T00:00:00Z'));
+      assert.equal(reconciled.fee, 0.45);
+      assert.equal(reconciled.rebate, undefined);
+    }
+  });
+
+  it('nets rebates consistently across getOrderFills and getReconciliationFills', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const cases = [
+      {
+        name: 'partial rebate with non-zero total_commission',
+        raw: { commission: '0.10', commission_detail_total: { total_commission: '0.12', rebate: '0.04' } },
+        expectedTotalCommission: 0.12,
+        expectedRebate: 0.04,
+        expectedNetFee: 0.08,
+      },
+      {
+        name: 'full rebate when total_commission is zero placeholder',
+        raw: { commission: '0.10', commission_detail_total: { total_commission: '0', rebate: '0.10' } },
+        expectedTotalCommission: 0.10,
+        expectedRebate: 0.10,
+        expectedNetFee: 0,
+      },
+      {
+        name: 'pure maker rebate with zero commission',
+        raw: { commission: '0', commission_detail_total: { total_commission: '0', rebate: '0.02' } },
+        expectedTotalCommission: 0,
+        expectedRebate: 0.02,
+        expectedNetFee: -0.02,
+      },
+    ];
+
+    for (const c of cases) {
+      installFetchMock([makeFill('rebate-1', 0.01, c.raw)]);
+      const [orderFill] = await adapter.getOrderFills('ORDER-1');
+      const [reconciled] = await adapter.getReconciliationFills('BTC-USDC', Date.parse('2026-06-23T00:00:00Z'));
+
+      assert.ok(Math.abs(orderFill.totalCommission - c.expectedTotalCommission) < 1e-12, c.name);
+      assert.ok(Math.abs(orderFill.rebate - c.expectedRebate) < 1e-12, c.name);
+      assert.ok(Math.abs(orderFill.netFee - c.expectedNetFee) < 1e-12, c.name);
+      assert.ok(Math.abs(reconciled.fee - orderFill.netFee) < 1e-12, `${c.name}: reconciliation fee must match live netFee`);
+      assert.ok(Math.abs(reconciled.rebate - c.expectedRebate) < 1e-12, `${c.name}: reconciliation must preserve rebate`);
+    }
+  });
+
+  it('rejects a second page missing both has_next and cursor with incompleteFills', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock((url) => url.searchParams.has('cursor')
+      ? { fills: [makeFill(2, 0.2)] }
+      : { fills: [makeFill(1, 0.1)], cursor: 'PAGE2', has_next: true });
+
+    await assert.rejects(
+      () => adapter.getOrderFills('ORDER-1'),
+      (err) => err.incompleteFills === true && /missing continuation cursor/.test(err.message),
+    );
   });
 });

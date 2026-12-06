@@ -2,13 +2,25 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { toGeminiSymbol } = require('../src/adapters/gemini/symbol');
+const { toGeminiSymbol, splitGeminiSymbol } = require('../src/adapters/gemini/symbol');
 const { toCryptocomSymbol } = require('../src/adapters/cryptocom/symbol');
 
 describe('exchange symbol helpers', () => {
   it('maps standard product IDs to Gemini symbols, aliasing usdc to usd', () => {
     assert.equal(toGeminiSymbol('BTC-USDC'), 'btcusd');
     assert.equal(toGeminiSymbol('ETH-USD'), 'ethusd');
+  });
+
+  it('splits Gemini symbols and delimited product IDs into base and quote currencies', () => {
+    assert.deepEqual(splitGeminiSymbol('btcusd'), { base: 'BTC', quote: 'USD' });
+    assert.deepEqual(splitGeminiSymbol('ETHUSD'), { base: 'ETH', quote: 'USD' });
+    assert.deepEqual(splitGeminiSymbol('BTC-USDC'), { base: 'BTC', quote: 'USDC' });
+    assert.deepEqual(splitGeminiSymbol('btcusdc'), { base: 'BTC', quote: 'USDC' });
+    assert.deepEqual(splitGeminiSymbol('ethgusd'), { base: 'ETH', quote: 'GUSD' });
+    assert.deepEqual(splitGeminiSymbol('gusdusd'), { base: 'GUSD', quote: 'USD' });
+    assert.deepEqual(splitGeminiSymbol('ethbtc'), { base: 'ETH', quote: 'BTC' });
+    assert.deepEqual(splitGeminiSymbol('btceur'), { base: 'BTC', quote: 'EUR' });
+    assert.deepEqual(splitGeminiSymbol(''), { base: '', quote: 'USD' });
   });
 
   it('maps standard product IDs to Crypto.com instrument names', () => {

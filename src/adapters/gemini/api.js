@@ -3,7 +3,7 @@ const path = require('path');
 const { ORDER_STATUS } = require('../../order-status');
 const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
-const { toGeminiSymbol } = require('./symbol');
+const { toGeminiSymbol, splitGeminiSymbol } = require('./symbol');
 const {
   createBaseAdapter, defaultSleep,
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
@@ -79,6 +79,7 @@ const parseTrade = (raw, seenTrades) => {
   if (seenTrades && !tradeId) return null;
 
   const timestamp = getTimestampMs(raw);
+  const rawFeeCurrency = typeof raw.fee_currency === 'string' ? raw.fee_currency.trim() : '';
   return {
     tradeId,
     orderId: seenTrades ? String(raw.order_id || '') : raw.order_id?.toString(),
@@ -86,10 +87,10 @@ const parseTrade = (raw, seenTrades) => {
     side: seenTrades ? String(raw.type || '') : raw.type?.toUpperCase(),
     price: parseFloat(raw.price || 0),
     size: parseFloat(raw.amount || 0),
-    commission: parseFloat(raw.fee_amount || 0),
+    commission: finiteFloat(raw.fee_amount),
     tradeTime: seenTrades ? undefined : new Date(timestamp ?? Date.now()).toISOString(),
     timestamp: timestamp ?? 0,
-    feeCurrency: seenTrades ? raw.fee_currency || 'USD' : undefined,
+    feeCurrency: rawFeeCurrency ? rawFeeCurrency.toUpperCase() : undefined,
     liquidityIndicator: raw.is_maker ? 'MAKER' : 'TAKER',
   };
 };
@@ -223,50 +224,102 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   /**
    * Make public REST request (no auth)
    * @param {string} endpoint - API endpoint
+   * @param {AbortSignal} [signal]
    * @returns {Promise<any>} API response
    */
-  const readPublic = (endpoint) => publicRequest({ method: 'GET', path: endpoint, endpoint });
+  const readPublic = (endpoint, signal) => publicRequest({ method: 'GET', path: endpoint, endpoint, signal });
 
   /**
    * Get account balance for a specific currency
-   * @param {string} currency - Currency code (e.g., 'USD', 'BTC')
+   * @param {string} currency - Currency code (e.g., 'USD', 'BTC', 'USDC')
    * @returns {Promise<AccountBalance>}
    */
   adapter.getAccountBalance = async (currency) => {
-    // Map USDC to USD for Gemini
-    const geminiCurrency = currency.toUpperCase() === 'USDC' ? 'USD' : currency.toUpperCase();
+    const requested = currency.toUpperCase();
 
     const balances = await makeRestRequest('/v1/balances');
     if (!Array.isArray(balances)) {
       throw createNetworkError('Gemini API expected an array of balances', 'POST /v1/balances');
     }
 
-    const account = balances.find(b => b.currency.toUpperCase() === geminiCurrency);
+    const findCurrency = (code) =>
+      balances.find(b => typeof b?.currency === 'string' && b.currency.toUpperCase() === code);
+    // Respect an explicit USDC account entry on *-USDC pairs; fall back to USD
+    // only when no USDC account exists in the balance list.
+    const account = findCurrency(requested) || (requested === 'USDC' ? findCurrency('USD') : undefined);
 
     if (!account) {
       return { available: 0, hold: 0, total: 0 };
     }
 
-    const available = parseFloat(account.available || 0);
-    const total = parseFloat(account.amount || 0);
-    const hold = total - available;
+    const available = finiteFloat(account.available);
+    const total = finiteFloat(account.amount);
+    const hold = Math.max(0, total - available);
 
     return { available, hold, total };
   };
 
   /**
-   * Get current price for a product
-   * @param {string} productId - Product ID (e.g., 'BTC-USD' or 'BTCUSD')
-   * @returns {Promise<number>} Current price
+   * @param {string} symbol - Gemini lowercase symbol (e.g. 'btcusd')
+   * @param {string} productLabel - Human-readable product label for errors
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<number>}
    */
-  adapter.getCurrentPrice = async (productId) => {
-    const symbol = toGeminiSymbol(productId);
-    const ticker = await readPublic(`/v1/pubticker/${symbol}`);
+  const fetchTickerPrice = async (symbol, productLabel, signal) => {
+    const ticker = await readPublic(`/v1/pubticker/${symbol}`, signal);
     const price = parseFloat(ticker?.last);
     if (!Number.isFinite(price) || price <= 0) {
-      throw createPriceUnavailableError('gemini', productId, ticker?.last);
+      throw createPriceUnavailableError('gemini', productLabel, ticker?.last);
     }
     return price;
+  };
+
+  /**
+   * Get current price for a product
+   * @param {string} productId - Product ID (e.g., 'BTC-USD' or 'BTCUSD')
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<number>} Current price
+   */
+  const getCurrentPrice = (productId, signal) =>
+    fetchTickerPrice(toGeminiSymbol(productId), productId, signal);
+  adapter.getCurrentPrice = getCurrentPrice;
+
+  /**
+   * Convert non-quote trade fees into the pair's quote currency before either
+   * fill reader publishes them (mirrors Crypto.com's #2793 contract).
+   * Base-currency fees use the trade's own execution price; third-currency fees
+   * use a per-read market quote and fail closed with feePriceUnavailable when
+   * no usable conversion price is available.
+   * @param {import('../normalize').NormalizedTrade[]} trades
+   * @param {string|null} [fallbackProductId]
+   * @param {AbortSignal} [signal]
+   */
+  const priceTradeFees = async (trades, fallbackProductId, signal) => {
+    const rates = new Map();
+    for (const trade of trades) {
+      signal?.throwIfAborted();
+      const { base, quote } = splitGeminiSymbol(trade.productId || fallbackProductId || 'btcusd');
+      const feeCurrency = String(trade.feeCurrency || quote).trim().toUpperCase() || quote;
+      trade.feeCurrency = quote;
+      if (trade.commission === 0 || feeCurrency === quote) continue;
+
+      const market = `${feeCurrency}-${quote}`;
+      try {
+        if (feeCurrency !== base && !rates.has(market)) {
+          rates.set(market, await fetchTickerPrice(`${feeCurrency}${quote}`.toLowerCase(), market, signal));
+        }
+        const rate = feeCurrency === base ? trade.price : rates.get(market);
+        if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError('gemini', market, rate);
+        trade.commission *= rate;
+      } catch (cause) {
+        signal?.throwIfAborted();
+        throw Object.assign(new Error(`[gemini] fee price unavailable for ${market} on trade ${trade.tradeId}`, { cause }), {
+          incompleteFills: true,
+          feePriceUnavailable: true,
+        });
+      }
+    }
+    signal?.throwIfAborted();
   };
 
   /**
@@ -697,7 +750,15 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const symbol = typeof order.symbol === 'string' ? order.symbol.toLowerCase() : null;
     const createdMs = getTimestampMs(order);
     const sinceMs = createdMs > 0 ? createdMs - 60000 : Date.now() - 60 * 60 * 1000; // 60s pad, or last hour when order carries no timestamp
-    const executedAmount = parseFloat(order?.executed_amount || 0);
+    let executedAmount;
+    try {
+      executedAmount = parseStrictNonNegativeDecimal(order?.executed_amount);
+    } catch {
+      throw Object.assign(
+        new Error(`[gemini] getOrderFills: invalid executed_amount for ${orderId}: ${JSON.stringify(order?.executed_amount ?? null)}`),
+        { incompleteFills: true },
+      );
+    }
 
     // Step 2: paginate trades since order creation and filter by order.
     // Step 3: verify the matched fills actually account for everything the
@@ -713,11 +774,11 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     // BEFORE invoking its fill callback, and Gemini has no order-event
     // WebSocket to rediscover it afterward, so a reject here on a merely
     // transient gap can strand that fill with no automatic retry path.
-    return collectOrderFillsWithRetry({
+    const matching = await collectOrderFillsWithRetry({
       expected: executedAmount,
       label: '[gemini]',
       orderId,
-      sumOf: (fill) => Number(fill.size || 0),
+      sumOf: (trade) => trade.size,
       fetchMatching: async () => {
         const trades = await fetchTradesSince(symbol, sinceMs);
         return trades
@@ -727,9 +788,12 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
           .filter(({ fee_amount: fee }) =>
             (typeof fee === 'number' || (typeof fee === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(fee.trim())))
             && Number.isFinite(Number(fee)))
-          .map(raw => toOrderFill(parseTrade(raw)));
+          .map(raw => parseTrade(raw));
       },
     });
+
+    await priceTradeFees(matching, symbol);
+    return matching.map(toOrderFill);
   };
 
   /**
@@ -868,12 +932,12 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @returns {Promise<import('../../types').ReconciliationFill[]>}
    */
   adapter.getReconciliationFills = async (productId, startTimestampMs, { signal } = {}) => {
-    const trades = await fetchTradesSince(productId ? toGeminiSymbol(productId) : 'btcusd', startTimestampMs, { signal });
+    const normalizedSymbol = productId ? toGeminiSymbol(productId) : 'btcusd';
+    const trades = await fetchTradesSince(normalizedSymbol, startTimestampMs, { signal });
     const seenTrades = new Set();
-    const fills = trades.flatMap(raw => {
-      const trade = parseTrade(raw, seenTrades);
-      return trade ? [toReconciliationFill(trade)] : [];
-    });
+    const parsed = trades.map(raw => parseTrade(raw, seenTrades)).filter(Boolean);
+    await priceTradeFees(parsed, normalizedSymbol, signal);
+    const fills = parsed.map(toReconciliationFill);
     if (isIncomplete(trades)) markIncomplete(fills, INCOMPLETE_TRADE_HISTORY);
     return fills;
   };

@@ -7,6 +7,7 @@ const path = require('path');
 
 const { useVirtualClock } = require('./virtual-clock');
 const { createGeminiAdapter, createRestThrottle, isRetryableRateLimit } = require('../src/adapters/gemini/api');
+const { collectOrderFillsWithRetry } = require('../src/adapters/base-adapter');
 
 // ---------------------------------------------------------------------------
 // Test harness
@@ -83,7 +84,7 @@ describe('gemini getOrderFills', () => {
     const createdMs = Date.now() - 3 * 60 * 60 * 1000; // 3h-old order
     const { calls } = installFetchMock((endpoint) => {
       if (endpoint === '/v1/order/status') {
-        return { order_id: 555, symbol: 'ETHUSD', timestampms: createdMs };
+        return { order_id: 555, symbol: 'ETHUSD', timestampms: createdMs, executed_amount: '0.5' };
       }
       if (endpoint === '/v1/mytrades') {
         return [
@@ -136,7 +137,7 @@ describe('gemini getOrderFills', () => {
 
     const { calls } = installFetchMock((endpoint, payload) => {
       if (endpoint === '/v1/order/status') {
-        return { order_id: 777, symbol: 'BTCUSD', timestampms: createdMs };
+        return { order_id: 777, symbol: 'BTCUSD', timestampms: createdMs, executed_amount: '0.5' };
       }
       if (endpoint === '/v1/mytrades') {
         const sinceMs = payload.timestamp * 1000;
@@ -179,7 +180,7 @@ describe('gemini getOrderFills', () => {
     try {
       const { calls } = installFetchMock((endpoint) => {
         if (endpoint === '/v1/order/status') {
-          return { order_id: 777, symbol: 'BTCUSD', timestampms: createdMs };
+          return { order_id: 777, symbol: 'BTCUSD', timestampms: createdMs, executed_amount: '0.5' };
         }
         if (endpoint === '/v1/mytrades') {
           // 500 trades all at the same millisecond, including the target.
@@ -247,7 +248,7 @@ describe('gemini getOrderFills', () => {
     installFetchMock((endpoint) => {
       if (endpoint === '/v1/order/status') {
         // Raw JSON with unquoted big ints — the string-guard must preserve them
-        return `{"order_id":${bigOrderId},"symbol":"ETHUSD","timestampms":1750000000000}`;
+        return `{"order_id":${bigOrderId},"symbol":"ETHUSD","timestampms":1750000000000,"executed_amount":"0.5"}`;
       }
       if (endpoint === '/v1/mytrades') {
         return `[{"tid":${bigTid},"order_id":${bigOrderId},"symbol":"ethusd","type":"Sell","price":"2500.00","amount":"0.5","fee_amount":"1.25","timestampms":1750000001000,"is_maker":false}]`;
@@ -799,5 +800,236 @@ describe('Gemini cancelOrder refusal contract (issue #2809)', () => {
 
     global.fetch = async () => { throw new Error('ECONNRESET'); };
     await assert.rejects(clock.run(adapter.cancelOrder('555')), { status: 'network' });
+  });
+});
+
+describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWithRetry (#2841)', () => {
+  it('throws incompleteFills without scanning trades when executed_amount is missing or invalid', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    for (const executedAmount of [undefined, null, '', 'NaN', 'abc', '-0.5', '1e-400', false]) {
+      const { calls } = installFetchMock((endpoint) => {
+        if (endpoint === '/v1/order/status') {
+          const order = { order_id: 555, symbol: 'ETHUSD', timestampms: Date.now() - 60_000 };
+          if (executedAmount !== undefined) order.executed_amount = executedAmount;
+          return order;
+        }
+        throw new Error(`unexpected endpoint ${endpoint}`);
+      });
+
+      await assert.rejects(
+        clock.run(adapter.getOrderFills('555')),
+        (err) => err.incompleteFills === true && /invalid executed_amount/.test(err.message),
+      );
+      assert.equal(mytradesCalls(calls).length, 0);
+    }
+  });
+
+  it('returns [] cleanly when executed_amount is explicitly "0"', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: 555, symbol: 'ETHUSD', timestampms: Date.now() - 60_000, executed_amount: '0' };
+      }
+      if (endpoint === '/v1/mytrades') return [];
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const fills = await clock.run(adapter.getOrderFills('555'));
+    assert.deepEqual(fills, []);
+  });
+
+  it('collectOrderFillsWithRetry rejects non-finite or negative expected quantities and NaN fill sums', async () => {
+    for (const expected of [NaN, -1, Infinity, -Infinity]) {
+      let called = false;
+      await assert.rejects(
+        () => collectOrderFillsWithRetry({
+          expected,
+          label: '[test]',
+          orderId: '1',
+          sumOf: (x) => x.size,
+          fetchMatching: async () => { called = true; return []; },
+          sleep: async () => {},
+        }),
+        (err) => err.incompleteFills === true && /invalid executed quantity/.test(err.message),
+      );
+      assert.equal(called, false);
+    }
+
+    await assert.rejects(
+      () => collectOrderFillsWithRetry({
+        expected: 1,
+        label: '[test]',
+        orderId: '2',
+        sumOf: (x) => x.size,
+        fetchMatching: async () => [{ size: NaN }],
+        retries: 0,
+        sleep: async () => {},
+      }),
+      (err) => err.incompleteFills === true && /fills incomplete/.test(err.message),
+    );
+  });
+});
+
+describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () => {
+  it('converts base-currency fee_currency into quote currency in both getOrderFills and getReconciliationFills', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const createdMs = Date.now() - 60_000;
+    const btcFeeTrade = makeTrade({
+      tid: 2001,
+      order_id: 700,
+      symbol: 'btcusd',
+      type: 'Buy',
+      price: '60000.00',
+      amount: '0.1',
+      fee_amount: '0.0001',
+      fee_currency: 'BTC',
+      timestampms: createdMs + 1000,
+    });
+    installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: 700, symbol: 'BTCUSD', timestampms: createdMs, executed_amount: '0.1' };
+      }
+      if (endpoint === '/v1/mytrades') return [btcFeeTrade];
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const [orderFill] = await clock.run(adapter.getOrderFills('700'));
+    assert.ok(Math.abs(orderFill.commission - 6) < 1e-12);
+    assert.ok(Math.abs(orderFill.netFee - 6) < 1e-12);
+
+    const [reconciled] = await clock.run(adapter.getReconciliationFills('BTC-USD', createdMs));
+    assert.ok(Math.abs(reconciled.fee - 6) < 1e-12);
+    assert.equal(reconciled.feeCurrency, 'USD');
+  });
+
+  it('converts third-currency fees via ticker and fails closed with feePriceUnavailable when unavailable', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath, { sleep: async () => {} });
+    const createdMs = Date.now() - 60_000;
+    const thirdCurrencyTrade = makeTrade({
+      tid: 2002,
+      order_id: 701,
+      symbol: 'ethusd',
+      type: 'Buy',
+      price: '2500.00',
+      amount: '1',
+      fee_amount: '0.0002',
+      fee_currency: 'BTC',
+      timestampms: createdMs + 1000,
+    });
+    let tickerPrice = '50000';
+    let tickerCalls = 0;
+
+    global.fetch = async (url) => {
+      const endpoint = new URL(url).pathname;
+      if (endpoint === '/v1/order/status') {
+        return {
+          ok: true, status: 200, statusText: 'OK',
+          text: async () => JSON.stringify({ order_id: 701, symbol: 'ETHUSD', timestampms: createdMs, executed_amount: '1' }),
+        };
+      }
+      if (endpoint === '/v1/mytrades') {
+        return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify([thirdCurrencyTrade]) };
+      }
+      if (endpoint === '/v1/pubticker/btcusd') {
+        tickerCalls++;
+        if (tickerPrice === null) {
+          return {
+            ok: false, status: 404, statusText: 'Not Found',
+            json: async () => ({ reason: 'NotFound' }),
+            text: async () => JSON.stringify({ reason: 'NotFound' }),
+          };
+        }
+        return {
+          ok: true, status: 200, statusText: 'OK',
+          json: async () => ({ last: tickerPrice }),
+          text: async () => JSON.stringify({ last: tickerPrice }),
+        };
+      }
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    };
+
+    const [orderFill] = await clock.run(adapter.getOrderFills('701'));
+    assert.ok(Math.abs(orderFill.netFee - 10) < 1e-12);
+    assert.equal(tickerCalls, 1);
+
+    const [reconciled] = await clock.run(adapter.getReconciliationFills('ETH-USD', createdMs));
+    assert.ok(Math.abs(reconciled.fee - 10) < 1e-12);
+    assert.equal(reconciled.feeCurrency, 'USD');
+
+    // Unavailable conversion rate fails closed with incompleteFills + feePriceUnavailable.
+    tickerPrice = null;
+    await assert.rejects(
+      clock.run(adapter.getOrderFills('701')),
+      { incompleteFills: true, feePriceUnavailable: true },
+    );
+    await assert.rejects(
+      clock.run(adapter.getReconciliationFills('ETH-USD', createdMs)),
+      { incompleteFills: true, feePriceUnavailable: true },
+    );
+  });
+
+  it('fails closed with feePriceUnavailable when a base-currency fee has a non-positive trade price', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+    const createdMs = Date.now() - 60_000;
+    installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: 702, symbol: 'BTCUSD', timestampms: createdMs, executed_amount: '0.1' };
+      }
+      if (endpoint === '/v1/mytrades') {
+        return [makeTrade({
+          tid: 2003, order_id: 702, symbol: 'btcusd', price: '0', amount: '0.1',
+          fee_amount: '0.0001', fee_currency: 'BTC', timestampms: createdMs + 1000,
+        })];
+      }
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    await assert.rejects(
+      clock.run(adapter.getOrderFills('702')),
+      { incompleteFills: true, feePriceUnavailable: true },
+    );
+  });
+
+  it('respects explicit USDC balances and only falls back to USD when no USDC account entry exists', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+
+    // Explicit USDC entry takes precedence over USD (even when USDC is 0 and USD is funded).
+    installFetchMock(() => [
+      { currency: 'USD', available: '1000.00', amount: '1200.00' },
+      { currency: 'USDC', available: '250.50', amount: '300.50' },
+    ]);
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
+      available: 250.5, hold: 50, total: 300.5,
+    });
+
+    installFetchMock(() => [
+      { currency: 'USD', available: '1000.00', amount: '1000.00' },
+      { currency: 'USDC', available: '0', amount: '0' },
+    ]);
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
+      available: 0, hold: 0, total: 0,
+    });
+
+    // When no USDC entry exists, falls back to USD for legacy USD-backed pairs.
+    installFetchMock(() => [
+      { currency: 'USD', available: '800.00', amount: '900.00' },
+    ]);
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
+      available: 800, hold: 100, total: 900,
+    });
+
+    // Non-numeric balance fields never propagate NaN.
+    installFetchMock(() => [
+      { currency: 'USDC', available: 'NaN', amount: 'invalid' },
+    ]);
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
+      available: 0, hold: 0, total: 0,
+    });
   });
 });

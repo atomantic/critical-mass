@@ -660,6 +660,7 @@
  * @property {number} size - Base-asset quantity
  * @property {number} quoteAmount
  * @property {number} fee
+ * @property {number} [rebate]
  * @property {string} feeCurrency
  * @property {number} timestamp - Milliseconds since epoch
  * @property {'MAKER'|'TAKER'|string} liquidityIndicator
