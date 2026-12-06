@@ -390,6 +390,43 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
     assert.equal(pos.pendingEntryOrders.length, 0, 'an empty cancel with no known partial is still purged immediately');
   });
 
+  it('purges a genuinely empty cancelled ladder rung from pendingLadderOrders immediately (issue #2810)', () => {
+    const eng = makeEngine({ getOrderFills: async () => [], getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }) });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    pos.pendingLadderOrders = [
+      { orderId: 'l-cancel-0', price: 2000, assetQty: 0.5, sizeUsdc: 1000, ladderIndex: 0, placedAt: Date.now() },
+      { orderId: 'l-keep-1', price: 1900, assetQty: 0.5, sizeUsdc: 950, ladderIndex: 1, placedAt: Date.now() },
+    ];
+
+    eng._test.handleEntryCancelled('l-cancel-0', { filledSize: 0 });
+
+    assert.deepEqual(
+      pos.pendingLadderOrders.map(o => o.orderId),
+      ['l-keep-1'],
+      'an empty cancel on a ladder_entry must remove only that rung from pendingLadderOrders immediately'
+    );
+  });
+
+  it('keeps a ladder rung carrying knownFilledSize > 0 on an empty-looking re-cancel (issue #2810)', () => {
+    const orderId = 'l-known-partial';
+    const eng = makeEngine({ getOrderFills: async () => [], getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }) });
+    const pos = eng._getPositionState();
+    pos.ladderActive = true;
+    pos.pendingLadderOrders = [
+      { orderId, price: 2000, assetQty: 1.5, sizeUsdc: 3000, ladderIndex: 0, placedAt: Date.now(), knownFilledSize: 0.4 },
+    ];
+
+    eng._test.handleEntryCancelled(orderId, { filledSize: 0 });
+
+    assert.equal(
+      pos.pendingLadderOrders.length,
+      1,
+      'a ladder rung with a known partial must not be purged by an empty-looking re-cancel'
+    );
+    assert.equal(pos.pendingLadderOrders[0].orderId, orderId);
+  });
+
   it('purges a saved entry that turns out to be an empty (unfilled) cancel, with nothing to book', async () => {
     const orderId = 'e3';
     const adapter = {
