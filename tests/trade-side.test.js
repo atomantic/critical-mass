@@ -1,8 +1,9 @@
 // @ts-check
 /**
  * Every feed's onTrade.side is the TAKER (aggressor) side. Coinbase sends the
- * maker's side, so its feed inverts it; Gemini and Crypto.com already send the
- * taker's. Consumers (trade-window -> tradeImbalance -> regime momentum, the 1s
+ * maker's side, so its feed inverts it. Gemini's trade stream sends the
+ * buyer-is-maker flag, which the feed turns into the taker side. Crypto.com
+ * already sends the taker's. Consumers (trade-window -> tradeImbalance -> regime momentum, the 1s
  * chart) rely on one convention.
  */
 const { describe, it, after } = require('node:test');
@@ -74,10 +75,10 @@ describe('feeds that already send the taker side', () => {
     assert.deepEqual(trades.map((trade) => trade.side), ['buy', 'sell']);
   });
 
-  it('Gemini is unchanged, standalone and embedded', (t) => {
+  it('Gemini converts the buyer-is-maker flag into the taker side', (t) => {
     const { socket, trades } = open(t, 'gemini', 'BTCUSD');
-    socket.receive(JSON.stringify({ type: 'trade', symbol: 'BTCUSD', tid: 1, price: '100', quantity: '1', side: 'buy' }));
-    socket.receive(JSON.stringify({ type: 'l2_updates', symbol: 'BTCUSD', changes: [], trades: [{ tid: 2, price: '100', quantity: '1', side: 'sell' }] }));
+    socket.receive(JSON.stringify({ s: 'btcusd', t: 1, p: '100', q: '1', m: false }));
+    socket.receive(JSON.stringify({ s: 'btcusd', t: 2, p: '100', q: '1', m: true }));
     assert.deepEqual(trades.map((trade) => trade.side), ['buy', 'sell']);
   });
 });

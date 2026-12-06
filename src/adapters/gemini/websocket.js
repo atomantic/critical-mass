@@ -2,16 +2,19 @@
 /**
  * Gemini Exchange WebSocket Feed
  *
- * Connects to Gemini's v2 WebSocket for real-time market data.
- * Subscribes to L2 book updates (best bid/ask) and trades, then
- * normalises them into the standard ticker/trade interface used by
- * the rest of the codebase.
+ * Public market data on Gemini's current WebSocket (wss://ws.gemini.com):
+ * `{symbol}@bookTicker` for the best bid/ask and `{symbol}@trade` for prints.
+ * The legacy v2 full-book feed (wss://api.gemini.com/v2/marketdata, `l2`)
+ * pushed hundreds of level updates a second. Gemini closes a client that
+ * falls behind that firehose, which was flapping this socket and the fund's
+ * safe mode. Pricing only needs the top of book, which bookTicker sends whole
+ * on every message, so a removed level cannot stick the way the old local
+ * book did (issue #144).
  *
- * API docs: https://docs.gemini.com/websocket/market-data/v2/about
- * - Endpoint: wss://api.gemini.com/v2/marketdata
- * - Subscribe via JSON: { type: "subscribe", subscriptions: [{ name: "l2", symbols: [...] }] }
- * - Messages: l2_updates (changes + trades), trade
- * - No auth needed for public market data
+ * API docs: https://developer.gemini.com/websocket/streams
+ * - Subscribe: { id, method: "subscribe", params: ["ethusd@bookTicker", "ethusd@trade"] }
+ * - bookTicker: { s, b, B, a, A, c?, C? } — no `e` field
+ * - trade: { s, t, p, q, m } — `m` true means the buyer is the maker
  */
 
 const { createWebSocketLifecycle, tagFrameError } = require('../../websocket-lifecycle');
@@ -19,7 +22,18 @@ const { safeJsonParse } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { toGeminiSymbol } = require('./symbol');
 
-const GEMINI_WS_URL = 'wss://api.gemini.com/v2/marketdata';
+const GEMINI_WS_URL = 'wss://ws.gemini.com';
+
+/**
+ * A finite price, or 0 when the field is missing or not a price.
+ * @param {unknown} value
+ * @returns {number}
+ */
+const priceOf = (value) => {
+  if (typeof value !== 'number' && typeof value !== 'string') return 0;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
 
 /**
  * Create Gemini WebSocket feed
@@ -29,136 +43,108 @@ const GEMINI_WS_URL = 'wss://api.gemini.com/v2/marketdata';
  */
 const createGeminiWebSocketFeed = (exchange, config) => {
   const logger = createContextLogger({ exchange, pair: config.productId });
-  const symbol = toGeminiSymbol(config.productId).toUpperCase();
+  const symbol = toGeminiSymbol(config.productId).toLowerCase();
 
-  // Track best bid/ask from L2 updates.
-  // The full book is maintained per side (price -> qty) from the `changes`
-  // stream so that a qty=0 removal at the current best is applied as a
-  // deletion and the best is recomputed from what remains (issue #144).
-  // Without the book, bestBid/bestAsk only ever ratcheted one-directionally
-  // (up for bid, down for ask) and produced a stale, crossed book.
   let bestBid = 0;
   let bestAsk = 0;
   let lastPrice = 0;
-  const bidLevels = new Map(); // price -> qty
-  const askLevels = new Map(); // price -> qty
+  /** Last top-of-book we actually emitted, so a size-only update stays quiet. */
+  let emittedBid = 0;
+  let emittedAsk = 0;
+  let emittedPrice = 0;
 
   const subscribe = (ws) => {
-    const sub = {
-      type: 'subscribe',
-      subscriptions: [
-        { name: 'l2', symbols: [symbol] },
-      ],
-    };
-
-    ws.send(JSON.stringify(sub));
-    logger.info(`📡 [${exchange}] Subscribed to l2 for ${symbol}`, {
-      channel: 'l2',
+    ws.send(JSON.stringify({
+      id: 'market',
+      method: 'subscribe',
+      params: [`${symbol}@bookTicker`, `${symbol}@trade`],
+    }));
+    logger.info(`📡 [${exchange}] Subscribed to bookTicker and trade for ${symbol}`, {
+      channel: 'bookTicker',
       symbol,
     });
   };
 
-  /**
-   * Handle incoming Gemini v2 WebSocket messages.
-   *
-   * Message types:
-   * - l2_updates: { type, symbol, changes: [[side,price,qty],...], trades?: [...] }
-   * - trade:      { type, symbol, price, quantity, side, tid, timestamp }
-   */
-  const handleMessage = (data) => {
-    const message = safeJsonParse(data);
-    if (!message || typeof message !== 'object') return;
-
-    const { type } = message;
-
-    try {
-      if (type === 'l2_updates') {
-        handleL2Updates(message);
-      } else if (type === 'trade') {
-        handleTradeMessage(message);
-      }
-    } catch (error) {
-      throw tagFrameError(error, type);
-    }
-    // Subscription acks and other types are silently ignored
+  const resetBook = () => {
+    bestBid = 0;
+    bestAsk = 0;
+    lastPrice = 0;
+    emittedBid = 0;
+    emittedAsk = 0;
+    emittedPrice = 0;
   };
 
   /**
-   * Recompute best bid (highest bid price) and best ask (lowest ask price)
-   * from the live book maps. Iterates rather than spreading into Math.max/min
-   * to stay safe on deep books (argument-count limits). An empty side recomputes
-   * to 0 — a truthful "no level here" — and `emitTicker` then withholds the
-   * ticker until the side refills, so neither a stale held best nor a 0 reaches
-   * downstream pricing.
-   */
-  const recomputeBest = () => {
-    let hb = 0;
-    for (const p of bidLevels.keys()) if (p > hb) hb = p;
-    bestBid = hb;
-    let la = 0;
-    for (const p of askLevels.keys()) if (la === 0 || p < la) la = p;
-    bestAsk = la;
-  };
-
-  /**
-   * Emit a ticker only when the book has a valid, uncrossed top-of-book
-   * (both sides present, bid <= ask). A missing side (best === 0) or a crossed
-   * book would feed bad prices into order pricing — notably a 0 bid divides to
-   * Infinity in entry sizing (assetQty = sizeUsdc / bid), and a crossed book is
-   * exactly the corruption this fix removes — so withhold the update until the
-   * book is whole again. For a liquid market that gap is momentary.
+   * Emit a ticker only for a real, uncrossed top of book, and only when the
+   * bid, ask, or last price changed. A missing side or a crossed book would
+   * feed bad prices into order pricing — a 0 bid divides to Infinity in entry
+   * sizing — so withhold the update until the quote is whole again.
    */
   const emitTicker = () => {
     if (!config.onTicker) return;
     if (!(bestBid > 0) || !(bestAsk > 0) || bestBid > bestAsk) return;
+    const price = lastPrice || bestBid;
+    if (bestBid === emittedBid && bestAsk === emittedAsk && price === emittedPrice) return;
+    emittedBid = bestBid;
+    emittedAsk = bestAsk;
+    emittedPrice = price;
     config.onTicker({
-      price: lastPrice || bestBid,
+      price,
       bid: bestBid,
       ask: bestAsk,
-      volume24h: 0, // Not available from L2 stream
+      volume24h: 0, // bookTicker has no 24h volume
       timestamp: Date.now(),
     });
   };
 
   /**
-   * Process L2 book updates and embedded trades.
-   * Update best bid/ask from changes, then emit ticker.
+   * @param {Record<string, any>} message
    */
-  const handleL2Updates = (message) => {
-    const changes = Array.isArray(message.changes) ? message.changes : [];
+  const forThisSymbol = (message) => {
+    if (typeof message.s !== 'string' || !message.s) return true;
+    return message.s.toLowerCase() === symbol;
+  };
 
-    for (const change of changes) {
-      if (!Array.isArray(change)) continue;
-      const [side, price, qty] = change;
-      const p = parseFloat(price);
-      const q = parseFloat(qty);
-      if (!(p > 0)) continue;
-      const levels = side === 'buy' ? bidLevels : side === 'sell' ? askLevels : null;
-      if (!levels) continue;
-      // qty>0 sets/updates the level; qty=0 removes it (Gemini deletion).
-      if (q > 0) levels.set(p, q);
-      else levels.delete(p);
-    }
+  const sendPing = (ws) => {
+    ws.send(JSON.stringify({ id: 'ping', method: 'ping', params: {} }));
+  };
 
-    // Recompute the best from the live book: highest remaining bid, lowest
-    // remaining ask. A removal at the prior best now drops the best to the
-    // next level instead of leaving a stale, crossed value.
-    recomputeBest();
+  /**
+   * bookTicker carries the current best bid and ask on every message.
+   * Replace both sides unconditionally so a missing/zero side clears the
+   * prior price instead of emitting a stale quote with the opposite side.
+   * @param {Record<string, any>} message
+   */
+  const handleBookTicker = (message) => {
+    bestBid = priceOf(message.b);
+    bestAsk = priceOf(message.a);
+    const last = priceOf(message.c);
+    if (last > 0) lastPrice = last;
+    emitTicker();
+  };
 
-    // Process embedded trades (present in snapshot and some updates)
-    const trades = Array.isArray(message.trades) ? message.trades : [];
-    for (const trade of trades) {
-      if (!trade || typeof trade !== 'object') continue;
-      const tradePrice = parseFloat(trade.price);
-      if (tradePrice > 0) lastPrice = tradePrice;
+  /**
+   * Trade prints. `m` is the buyer-is-maker flag, so the taker side is the
+   * opposite. The legacy v2 frame sent the taker side in `side` directly.
+   * @param {Record<string, any>} message
+   */
+  const handleTrade = (message) => {
+    const tradePrice = priceOf(message.p ?? message.price);
+    if (tradePrice > 0) lastPrice = tradePrice;
 
-      if (config.onTrade) {
+    if (config.onTrade && tradePrice > 0) {
+      const takerSide = typeof message.m === 'boolean'
+        ? (message.m ? 'sell' : 'buy')
+        : (typeof message.side === 'string' ? message.side.toLowerCase() : '');
+      const tradeSize = priceOf(message.q ?? message.quantity);
+      if (tradeSize > 0 && (takerSide === 'buy' || takerSide === 'sell')) {
+        const tradeId = message.t ?? message.tid;
         config.onTrade({
-          tradeId: String(trade.tid),
+          tradeId: tradeId == null ? '' : String(tradeId),
           price: tradePrice,
-          size: parseFloat(trade.quantity),
-          side: (trade.side || '').toLowerCase(),
-          timestamp: trade.timestamp || Date.now(),
+          size: tradeSize,
+          side: takerSide,
+          timestamp: Date.now(),
         });
       }
     }
@@ -167,37 +153,43 @@ const createGeminiWebSocketFeed = (exchange, config) => {
   };
 
   /**
-   * Handle standalone trade messages (outside l2_updates)
+   * @param {string} data
    */
-  const handleTradeMessage = (message) => {
-    const tradePrice = parseFloat(message.price);
-    if (tradePrice > 0) lastPrice = tradePrice;
+  const handleMessage = (data) => {
+    const message = safeJsonParse(data);
+    if (!message || typeof message !== 'object') return;
+    const frame = /** @type {Record<string, any>} */ (message);
 
-    if (config.onTrade) {
-      config.onTrade({
-        tradeId: String(message.tid),
-        price: tradePrice,
-        size: parseFloat(message.quantity),
-        side: (message.side || '').toLowerCase(),
-        timestamp: message.timestamp || Date.now(),
-      });
+    // Subscribe/ping acks and request errors are not market data.
+    if (frame.id != null && (frame.status != null || frame.error)) {
+      if (frame.error || frame.status !== 200) {
+        const reason = frame.error?.msg || frame.error?.message || `status ${frame.status}`;
+        logger.warn(`⚠️ [${exchange}] Gemini WebSocket request rejected: ${reason}`, {
+          id: frame.id,
+          status: frame.status,
+          error: reason,
+        });
+      }
+      return;
     }
+    if (!forThisSymbol(frame)) return;
 
-    // Emit ticker update with latest trade price (gated on a valid book).
-    emitTicker();
+    const isBookTicker = frame.b != null || frame.a != null;
+    try {
+      // bookTicker carries bid/ask and no event name. A trade carries a price
+      // and either the maker flag or the legacy taker side.
+      if (isBookTicker) handleBookTicker(frame);
+      else if (frame.p != null || frame.price != null) handleTrade(frame);
+    } catch (error) {
+      throw tagFrameError(error, isBookTicker ? 'bookTicker' : 'trade');
+    }
   };
 
   return createWebSocketLifecycle({
     url: GEMINI_WS_URL, exchange, logger, config, subscribe, handleMessage,
     name: 'Gemini WebSocket',
-    onOpen: () => {
-      // Reconnect starts a fresh full book snapshot and trade price.
-      bidLevels.clear();
-      askLevels.clear();
-      bestBid = 0;
-      bestAsk = 0;
-      lastPrice = 0;
-    },
+    onOpen: resetBook,
+    onHeartbeat: sendPing,
   });
 };
 

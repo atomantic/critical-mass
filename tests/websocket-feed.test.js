@@ -212,7 +212,7 @@ describe('coinbase ticker bid/ask guard (#1336)', () => {
 
 const VARIANTS = [
   { exchange: 'coinbase', openDelayMs: 0, connectMessage: '🔌 [coinbase] Connecting to WebSocket...', heartbeat: '{"channel":"heartbeats","client_id":"","timestamp":"2026-10-19T00:00:00Z","sequence_num":1,"events":[{"current_time":"2026-10-19 00:00:00","heartbeat_counter":1}]}' },
-  { exchange: 'gemini', openDelayMs: 0, connectMessage: '🔌 [gemini] Connecting to Gemini WebSocket...', heartbeat: '{"type":"heartbeat","timestamp":1}' },
+  { exchange: 'gemini', openDelayMs: 0, connectMessage: '🔌 [gemini] Connecting to Gemini WebSocket...', heartbeat: '{"id":"ping","status":200,"result":{}}' },
   { exchange: 'cryptocom', openDelayMs: 1000, connectMessage: '🔌 [cryptocom] Connecting to Crypto.com WebSocket...', heartbeat: '{"id":7,"method":"public/heartbeat","code":0}' }, // 1s post-connect delay before subscribe/heartbeat
 ];
 
@@ -330,6 +330,7 @@ for (const variant of VARIANTS) {
 
       t.mock.timers.tick(HEARTBEAT);
       t.mock.timers.tick(HEARTBEAT);
+      const sentBeforeStale = replacement.sent.length;
       // The retired socket is detached: anything it still reports is stale.
       sock.readyState = FakeWebSocket.OPEN;
       sock.open();
@@ -339,7 +340,8 @@ for (const variant of VARIANTS) {
       assert.equal(events.errors, 0);
       assert.equal(events.disconnects, 1);
       assert.equal(events.connects, 2);
-      assert.equal(replacement.sent.length, subscriptions);
+      assert.equal(replacement.sent.length, sentBeforeStale);
+      assert.equal(replacement.frames.filter(frame => frame.method !== 'ping').length, subscriptions);
       assert.equal(feed.isActive(), true);
       t.mock.timers.tick(HEARTBEAT);
       assert.equal(replacement.closeCalls.length, 1, 'old socket traffic cannot reset the replacement watchdog');
