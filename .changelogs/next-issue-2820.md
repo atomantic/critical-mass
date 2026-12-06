@@ -1,0 +1,1 @@
+- Arbitrage alerts now require closely timed order books and select a profitable size that meets your minimum. The monitor omits prices and returns for quotes it cannot fill, and restored alerts respect the configured close threshold.

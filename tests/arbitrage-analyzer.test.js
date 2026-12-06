@@ -111,6 +111,22 @@ describe('analyzeVenue', () => {
     assert.ok(top.largestProfitableUsd >= top.best.notionalUsd);
   });
 
+  it('leaves exhausted quotes unpriced while sizing a smaller executable loop', () => {
+    const books = healthyBooks();
+    books.XXBTZCAD = deep(67_200, 0.0001, 0.004);
+    const analysis = analyzeVenue({ venue: 'kraken', plan, books, notionalUsd: 1000 });
+    const cad = analysis.pairs.find((p) => p.symbol === 'XXBTZCAD');
+    assert.equal(cad.buyPrice, null);
+    assert.equal(cad.sellPrice, null);
+    assert.equal(cad.edgeBps, null);
+    assert.equal(cad.depthLimited, true);
+    const route = analysis.routes.find((r) => r.buy === 'XXBTZCAD' && r.sell === 'XXBTZUSD');
+    assert.deepEqual(route.atNotional, { notionalUsd: 1000, netBps: null, profitUsd: null, exhausted: true });
+    assert.equal(route.grossBps, null);
+    assert.equal(route.best.notionalUsd, 100);
+    assert.ok(route.best.profitUsd > 0);
+  });
+
   it('falls back to reference FX for a quote with no on-venue conversion, marked non-executable', () => {
     const markets = [market('BTC-USD', 'BTC', 'USD'), market('BTC-CAD', 'BTC', 'CAD')];
     const fxPlan = planVenue({ markets, quoteCurrencies: QUOTES });
