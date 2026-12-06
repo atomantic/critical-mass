@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 
 const { resolveDepositedCapital } = require('../src/deposited-capital');
 const { calculateApyMetrics } = require('../src/apy-calculator');
-const { resolveDrawdownCapitalBase } = require('../src/risk-manager');
+const { resolveDrawdownCapitalBase, computeFundEquity } = require('../src/risk-manager');
 const configUtils = require('../src/config-utils');
 
 const DAY = 86_400_000;
@@ -79,5 +79,33 @@ describe('updateConfig keeps config.depositedCapital in step (#2517)', () => {
     dry.updateConfig({ maxUsdcDeployed: 8000 });
     assert.equal(dry._getPositionState().depositedCapital, 8000);
     assert.deepEqual(writes, []);
+  });
+
+  it('auto-derived principal excludes credited realizedPnL when maxUsdcDeployed is edited (#2837)', (t) => {
+    const writes = [];
+    t.mock.method(configUtils, 'updateRegimeConfig', (_e, _p, updates) => { writes.push(updates); return {}; });
+    const enginePath = require.resolve('../src/regime-engine');
+    delete require.cache[enginePath];
+    const { createRegimeEngine: freshCreate } = require('../src/regime-engine');
+    t.after(() => { delete require.cache[enginePath]; });
+
+    // Principal $1000 + $500 realized profit -> maxUsdcDeployed = $1500, depositedCapital = 0 (auto-derive).
+    const live = freshCreate('coinbase', 'ZZZ-USDC', {}, {});
+    Object.assign(live._getConfig(), { dryRun: false, maxUsdcDeployed: 1500, depositedCapital: 0 });
+    t.after(() => live._test.clearTimers());
+    const ledger = live.getFillLedger();
+    ledger.ingestFill({ tradeId: 't-sell-2837', orderId: 'o-sell-2837', side: 'sell', price: '1500', size: '1', fee: '0' }, null, { skipPersist: true });
+    ledger.annotateFillsByOrderId('o-sell-2837', { bodyPnl: 500, bodyHoldbackAsset: 0 });
+    Object.assign(live._getPositionState(), { depositedCapital: 0, originalCapital: 0, realizedPnL: 500 });
+
+    // Operator deposits +$500 (maxUsdcDeployed 1500 -> 2000): principal must become $1500, not $2000.
+    live.updateConfig({ maxUsdcDeployed: 2000 });
+    assert.equal(live._getPositionState().depositedCapital, 1500);
+    assert.equal(live._getConfig().depositedCapital, 1500);
+    assert.deepEqual(writes, [{ depositedCapital: 1500 }]);
+    assert.deepEqual(computeFundEquity(live._getPositionState(), live._getConfig(), 100), {
+      capitalBase: 1500,
+      equity: 2000,
+    });
   });
 });
