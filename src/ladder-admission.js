@@ -300,11 +300,7 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
   const hasRemaining = remainingTracked > 0 || nextPending.length > 0;
   const retainedCount = Math.max(remainingTracked, nextPending.length);
 
-  if (uncancelledCount === 0) {
-    // No live resting rungs remain on the exchange — clear ladderActive even
-    // when an already-filled cancel-time rung (or knownFilledSize row) stays in
-    // pendingLadderOrders for polling/startup catch-up, so switching to reactive
-    // mode or draining cannot get stuck with ladderActive=true (#2812).
+  if (!hasRemaining) {
     positionState.ladderActive = false;
     positionState.ladderPlacedAt = null;
     positionState.ladderLowerBound = 0;
