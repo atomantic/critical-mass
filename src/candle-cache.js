@@ -208,6 +208,10 @@ const createCandleCache = ({
   const lastTradeAt = new Map();
   /** @type {Map<string, number>} */
   const tradeVolumeSinceBaseline = new Map();
+  /** @type {Set<string>} */
+  const oweFallback = new Set();
+  /** Timestamp immediately after the last 1m REST fetch per exchange; trades older than this are already in REST volume. @type {Map<string, number>} */
+  const seeded1mAsOf = new Map();
 
   // Per-exchange set of directly-fetched timeframes that came back with candles, so a retry
   // only re-fetches the ones still empty (issue #1381).
@@ -247,6 +251,7 @@ const createCandleCache = ({
     if (!onlyTimeframes) {
       lastVolume24h.delete(exchange);
       tradeVolumeSinceBaseline.delete(exchange);
+      oweFallback.delete(exchange);
     }
     let totalSeeded = 0;
 
@@ -260,17 +265,22 @@ const createCandleCache = ({
     for (const { tf, hours, coinbaseGranularity } of SEED_TIMEFRAMES) {
       if (onlyTimeframes && !onlyTimeframes.has(tf)) continue;
       const candles = await fetchCoinbaseCandles(tf, hours, coinbaseGranularity);
-      if (candles.length > 0) fetched.push({ tf, candles });
+      const fetchedAt = Date.now();
+      if (candles.length > 0) fetched.push({ tf, candles, fetchedAt });
     }
 
     const now = Date.now();
-    for (const { tf, candles } of fetched) {
+    for (const { tf, candles, fetchedAt } of fetched) {
       // Directly-fetched seeds include the in-progress 1m bucket's partial volume, so mark
       // them boundaryInclusive to net out the later 1m roll-up (issue #145).
-      agg.seedCandles(tf, candles, now, { boundaryInclusive: true });
+      agg.seedCandles(tf, candles, now, {
+        boundaryInclusive: true,
+        ...(tf === '1m' ? { seededAsOf: fetchedAt } : {}),
+      });
       totalSeeded += candles.length;
       // An invalidate() mid-fetch orphaned this aggregator; don't credit the new generation.
       if (gen === generation) {
+        if (tf === '1m') seeded1mAsOf.set(exchange, fetchedAt);
         let done = seededTimeframes.get(exchange);
         if (!done) seededTimeframes.set(exchange, done = new Set());
         done.add(tf);
@@ -406,19 +416,26 @@ const createCandleCache = ({
     const qty = Number.isFinite(volume) && volume >= 0 ? volume : 0;
     const agg = getOrCreate(exchange);
     const prevTrade = lastTradeAt.get(exchange);
-    // Entering trade-stream mode (first trade or resuming after an outage): drop any
-    // pre-stream 24h baseline so a later fallback cannot diff against a stale total.
-    if (prevTrade === undefined || timestamp - prevTrade > TRADE_STREAM_ACTIVE_MS) {
+    if (prevTrade === undefined) {
+      // Entering trade-stream mode for the first time: drop any pre-stream 24h baseline
+      // so a later fallback cannot diff against a stale pre-stream total.
       lastVolume24h.delete(exchange);
       tradeVolumeSinceBaseline.delete(exchange);
+    } else if (timestamp - prevTrade > TRADE_STREAM_ACTIVE_MS) {
+      // Resuming after a trade-stream gap: keep the pre-gap baseline and let the next
+      // processTick recover any unbooked volume traded during the outage.
+      oweFallback.add(exchange);
     }
     if (prevTrade === undefined || timestamp > prevTrade) {
       lastTradeAt.set(exchange, timestamp);
     }
+    // Trades older than the 1m REST seed fetch are already included in REST volume.
+    const asOf = seeded1mAsOf.get(exchange);
+    const effectiveQty = (asOf !== undefined && timestamp < asOf) ? 0 : qty;
     if (lastVolume24h.has(exchange)) {
-      tradeVolumeSinceBaseline.set(exchange, (tradeVolumeSinceBaseline.get(exchange) || 0) + qty);
+      tradeVolumeSinceBaseline.set(exchange, (tradeVolumeSinceBaseline.get(exchange) || 0) + effectiveQty);
     }
-    agg.processTick(price, timestamp, qty);
+    agg.processTick(price, timestamp, effectiveQty);
   };
 
   /**
@@ -426,7 +443,8 @@ const createCandleCache = ({
    * `volume24h` is the exchange's rolling 24-hour volume; the aggregator is fed the
    * incremental delta since the previous tick, not the raw 24h total (issue #161).
    * Skipped while a live trade stream (`processTrade`) is actively feeding the exchange,
-   * while still refreshing the 24h baseline for seamless outage fallback.
+   * advancing the 24h baseline only by volume actually booked via `processTrade` so an
+   * outage fallback recovers any missed volume without double-counting.
    * @param {string} exchange
    * @param {number} price
    * @param {number} timestamp
@@ -434,13 +452,23 @@ const createCandleCache = ({
    */
   const processTick = (exchange, price, timestamp, volume24h = 0) => {
     const lastTrade = lastTradeAt.get(exchange);
-    if (lastTrade !== undefined && timestamp - lastTrade <= TRADE_STREAM_ACTIVE_MS) {
+    const streamActive = lastTrade !== undefined && timestamp - lastTrade <= TRADE_STREAM_ACTIVE_MS;
+    if (streamActive && !oweFallback.has(exchange)) {
       if (volume24h > 0) {
-        lastVolume24h.set(exchange, volume24h);
-        tradeVolumeSinceBaseline.set(exchange, 0);
+        const prev = lastVolume24h.get(exchange);
+        const counted = tradeVolumeSinceBaseline.get(exchange) || 0;
+        if (prev === undefined || volume24h < prev) {
+          lastVolume24h.set(exchange, volume24h);
+          tradeVolumeSinceBaseline.set(exchange, 0);
+        } else {
+          const booked = Math.min(volume24h - prev, counted);
+          lastVolume24h.set(exchange, prev + booked);
+          tradeVolumeSinceBaseline.set(exchange, counted - booked);
+        }
       }
       return;
     }
+    oweFallback.delete(exchange);
     const agg = getOrCreate(exchange);
     const prev = lastVolume24h.get(exchange);
     const alreadyCounted = tradeVolumeSinceBaseline.get(exchange) || 0;
@@ -518,6 +546,8 @@ const createCandleCache = ({
     lastVolume24h.clear();
     lastTradeAt.clear();
     tradeVolumeSinceBaseline.clear();
+    oweFallback.clear();
+    seeded1mAsOf.clear();
     seededTimeframes.clear();
     cacheLogger('all').info(`ℹ️ Candle cache invalidated: dropped ${cleared} aggregator(s), reseeding`, {
       action: 'invalidate',

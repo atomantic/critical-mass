@@ -56,7 +56,7 @@ const newCandle = (price, timestamp, volume = 0) => ({
 
 /**
  * Create a candle aggregator instance
- * @returns {{processTick: (price: number, timestamp: number, volume?: number) => string[], pushMinute: (candle: {timestamp: number, open: number, high: number, low: number, close: number, volume: number}) => string[], getCandles: (timeframe: string) => Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, seedCandles: (timeframe: string, candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, now?: number, opts?: {boundaryInclusive?: boolean}) => void, getCurrentCandle: (timeframe: string) => {open: number, high: number, low: number, close: number, volume: number, timestamp: number} | null}}
+ * @returns {{processTick: (price: number, timestamp: number, volume?: number) => string[], pushMinute: (candle: {timestamp: number, open: number, high: number, low: number, close: number, volume: number}) => string[], getCandles: (timeframe: string) => Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, seedCandles: (timeframe: string, candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, now?: number, opts?: {boundaryInclusive?: boolean, seededAsOf?: number}) => void, getCurrentCandle: (timeframe: string) => {open: number, high: number, low: number, close: number, volume: number, timestamp: number} | null}}
  */
 const createCandleAggregator = () => {
   /** @type {Record<string, Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>>} */
@@ -315,12 +315,13 @@ const createCandleAggregator = () => {
    * @param {string} timeframe - Timeframe key
    * @param {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>} candles - Oldest first
    * @param {number} [now=Date.now()] - Current time, used to detect the in-progress bucket
-   * @param {{boundaryInclusive?: boolean}} [opts] - `boundaryInclusive: true` marks a
+   * @param {{boundaryInclusive?: boolean, seededAsOf?: number}} [opts] - `boundaryInclusive: true` marks a
    *   directly-fetched seed whose in-progress higher-timeframe candle already includes the
    *   live 1m boundary bucket's partial volume (see the deduction below). Derived seeds —
-   *   built from already-completed candles — must leave this false.
+   *   built from already-completed candles — must leave this false. `seededAsOf` records
+   *   when a 1m REST seed was fetched so older late trades do not overwrite the REST close.
    */
-  const seedCandles = (timeframe, candles, now = Date.now(), { boundaryInclusive = false } = {}) => {
+  const seedCandles = (timeframe, candles, now = Date.now(), { boundaryInclusive = false, seededAsOf } = {}) => {
     if (!TIMEFRAMES[timeframe] || !candles?.length) return;
     const { maxCandles, intervalMs } = TIMEFRAMES[timeframe];
     const seeded = candles.slice(-maxCandles);
@@ -364,7 +365,7 @@ const createCandleAggregator = () => {
         current[timeframe] = promoted;
         if (timeframe === '1m') {
           cur1mOpenTs = promoted.timestamp;
-          cur1mCloseTs = promoted.timestamp;
+          cur1mCloseTs = Number.isFinite(seededAsOf) ? /** @type {number} */ (seededAsOf) : promoted.timestamp;
         }
       } else if (existing.timestamp === promoted.timestamp) {
         // Same in-progress bucket built by ticks during the non-blocking seed: keep the

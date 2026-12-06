@@ -88,17 +88,68 @@ describe('candle-cache live trade-stream volume via processTrade (#2819)', () =>
   it('preserves 24h baseline during active trade stream so outage fallback captures outage volume without double-counting (#2819)', () => {
     const cache = createCandleCache();
     cache.processTrade('coinbase', 100, T0, 2);
-    // Suppressed ticker during active stream refreshes 24h baseline (5000) without feeding price 999.
+    // Suppressed ticker during active stream establishes 24h baseline (5000) without feeding price 999.
     cache.processTick('coinbase', 999, T0 + 10_000, 5000);
     // Another real trade adds 3 BTC after the baseline snapshot.
     cache.processTrade('coinbase', 101, T0 + 15_000, 3);
-    // 31s after last trade: trade stream stalled; exchange volume24h grew by 23 (3 already counted + 20 during outage).
+    // Trade stream stalls at T0 + 15s, while regime-status tickers keep arriving inside the 30s window.
+    // Baseline must advance ONLY by the 3 BTC actually booked (5000 -> 5003), never swallowing unbooked outage volume.
+    cache.processTick('coinbase', 998, T0 + 25_000, 5013);
+    cache.processTick('coinbase', 997, T0 + 35_000, 5019);
+    // 31s after last trade: fallback fires and recovers all 20 BTC traded during the outage (5023 - 5003).
     cache.processTick('coinbase', 105, T0 + 46_000, 5023);
     cache.processTick('coinbase', 107, T0 + 60_000, 5025); // finalize T0 minute
 
     const [candle] = cache.getCandles('coinbase', '1m');
-    assert.equal(candle.high, 105, 'ignored 999 tick while trade stream was active');
+    assert.equal(candle.high, 105, 'ignored suppressed ticks while trade stream was active');
     assert.equal(candle.volume, 25, '2 + 3 from trades + 20 outage delta (no lost outage volume, no double-count)');
+  });
+
+  it('recovers outage volume on the next ticker even if trades resume right after a >30s stall (#2819)', () => {
+    const cache = createCandleCache();
+    cache.processTrade('coinbase', 100, T0, 2);
+    cache.processTick('coinbase', 100, T0 + 5_000, 5000);
+    cache.processTrade('coinbase', 101, T0 + 10_000, 3);
+    // Stalls for 35s while 15 BTC trade off-stream (volume24h 5000 -> 5003 -> 5018).
+    cache.processTick('coinbase', 102, T0 + 25_000, 5010);
+    // Trade stream resumes with 1 BTC BEFORE the post-gap ticker arrives.
+    cache.processTrade('coinbase', 104, T0 + 45_000, 1);
+    cache.processTick('coinbase', 104, T0 + 46_000, 5019); // 3 + 15 missed + 1 resumed = 19 over 5000
+    cache.processTrade('coinbase', 105, T0 + 60_000, 1); // finalize T0 minute
+
+    const [candle] = cache.getCandles('coinbase', '1m');
+    assert.equal(candle.volume, 21, '2 + 3 + 1 from trades + 15 missed during stall');
+  });
+
+  it('does not double-count late trades older than the 1m REST seed fetch (#2819)', async (t) => {
+    const bucketStart = Math.floor(T0 / 60_000) * 60_000;
+    const fetchNow = bucketStart + 20_000;
+    t.mock.timers.enable({ apis: ['Date'], now: fetchNow });
+    const origFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = origFetch; });
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      const is1m = u.includes('granularity=60');
+      // Coinbase format: [timestampSec, low, high, open, close, volume]
+      const body = is1m ? [[bucketStart / 1000, 99, 102, 100, 101, 10]] : [];
+      return /** @type {any} */ ({ ok: true, status: 200, json: async () => body });
+    };
+
+    const cache = createCandleCache({ maxRetries: 1, retryIntervalMs: 1 });
+    t.after(() => cache.stop());
+    await cache.seedAll();
+
+    // Late trade from 5s BEFORE the 1m REST fetch: already in REST volume (10), must add 0 and not overwrite close 101.
+    cache.processTrade('coinbase', 98, fetchNow - 5_000, 4);
+    // Fresh trade AFTER the 1m REST fetch: adds its real volume (2.5) and updates close to 103.
+    cache.processTrade('coinbase', 103, fetchNow + 5_000, 2.5);
+    cache.processTrade('coinbase', 104, bucketStart + 60_000, 1); // finalize bucketStart
+
+    const [candle] = cache.getCandles('coinbase', '1m');
+    assert.equal(candle.timestamp, bucketStart);
+    assert.equal(candle.low, 98, 'price extreme still observed');
+    assert.equal(candle.close, 103);
+    assert.equal(candle.volume, 12.5, 'seed 10 + fresh 2.5 only (late 4 not double-counted)');
   });
 
   it('does not diff against a stale pre-stream 24h baseline when no ticker arrived during the trade stream (#2819)', () => {
