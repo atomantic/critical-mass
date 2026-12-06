@@ -115,8 +115,8 @@ const createNewBody = (newBuy, buyOrderId) => {
   // to newBuy.totalValue — undefined on a {costBasis}-shaped arg — yielding
   // `undefined + 0 = NaN` that would poison the new body's costBasis/avgPrice.
   const assetQty = newBuy.assetQty ?? newBuy.totalSize;
-  const { totalValue, totalFees = 0 } = newBuy;
-  const costBasis = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + totalFees);
+  const { totalValue, totalFees } = newBuy;
+  const costBasis = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + (totalFees || 0));
   if (assetQty == null || costBasis == null) throw new Error('A body buy requires an asset quantity and cost basis');
   return {
     id: generateBodyId(buyOrderId),
@@ -245,8 +245,8 @@ const mergeIntoBody = (target, newBuy, maxUsdcDeployed, buyOrderId, logger = cel
   // yielding `undefined + 0 = NaN` that poisons the body's costBasis/avgPrice
   // (issue #191). assetQty gets the same treatment for symmetry.
   const newBtcQty = newBuy.assetQty ?? newBuy.totalSize;
-  const { totalValue, totalFees = 0 } = newBuy;
-  const newCost = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + totalFees);
+  const { totalValue, totalFees } = newBuy;
+  const newCost = newBuy.costBasis ?? (totalValue == null ? undefined : totalValue + (totalFees || 0));
   if (newBtcQty == null || newCost == null) throw new Error('A body buy requires an asset quantity and cost basis');
   const orderId = buyOrderId || newBuy.buyOrderId;
 

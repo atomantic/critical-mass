@@ -171,7 +171,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
       w.write('regime-state.json', 1);
       const finishWriter = await w.pendingWriter();
       const pendingBackup = w.invoke(requestPath);
-      await nextTurn();
+      await Promise.race([w.drainEntered, pendingBackup.then(() => assert.fail('backup settled before reaching the drain'))]);
       assert.equal(w.copies(), 0, 'no archive may be created before admitted writes finish');
       assert.equal(getPendingWrites().length, 1, 'the backup request must not register itself as a writer it drains');
       finishWriter();

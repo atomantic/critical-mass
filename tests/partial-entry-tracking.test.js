@@ -486,9 +486,10 @@ describe('ledger drift ownership classification', () => {
       return { clientOrderId: ownTag() };
     });
     // Newest first: the 20 failing orders sort ahead of the 5 older, healthy ones.
+    const newest = Date.now();
     stubbedExchangeFills = [
-      ...Array.from({ length: 20 }, (_, i) => missingFill(`new-${i}`)),
-      ...Array.from({ length: 5 }, (_, i) => missingFill(`old-${i}`)),
+      ...Array.from({ length: 20 }, (_, i) => ({ ...missingFill(`new-${i}`), timestamp: newest - i })),
+      ...Array.from({ length: 5 }, (_, i) => ({ ...missingFill(`old-${i}`), timestamp: newest - 20 - i })),
     ];
 
     await eng._test.sweepLedgerDrift();
