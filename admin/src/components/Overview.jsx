@@ -1,12 +1,10 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
-// Fund cards use a static SVG miniature: no WebGL context, no Three.js chunk on `/`.
-import CelestialMiniature from './celestial/CelestialMiniature'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
 import { formatUsd, formatQuote, formatPrice, formatAsset } from '../utils/format.mjs'
 import Button from './ui/Button'
-import { memo, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
+import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
@@ -23,6 +21,8 @@ const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'de
 const STATUS_REFRESH_INTERVAL_MS = 1000
 const TICK_BATCH_MS = 1000
 
+// Three.js loads only when a fund card with celestial bodies renders.
+const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 
 const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
   if (lifecycle === 'closed') {
@@ -545,8 +545,15 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       </div>
 
       {card.celestial?.bodies?.length > 0 && (
-        <div className="mb-3">
-          <CelestialMiniature celestial={card.celestial} />
+        // The card is a link; only the motion toggle inside takes pointer events.
+        <div className="pointer-events-none mb-3">
+          <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
+            <CelestialVisualization
+              celestial={card.celestial}
+              maxUsdcDeployed={card.maxUsdcDeployed}
+              baseCurrency={card.baseCurrency}
+            />
+          </Suspense>
         </div>
       )}
 

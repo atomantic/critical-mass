@@ -4,7 +4,6 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
 import useReducedMotion from '../hooks/useReducedMotion'
-import { TierGlyph } from './celestial/CelestialMiniature'
 import BloomEffect from './celestial/BloomEffect'
 import OrbitControlsLite from './celestial/OrbitControlsLite'
 import CelestialScene from './celestial/CelestialScene'
@@ -97,13 +96,39 @@ const SingleBodyScene = ({ body, controlsRef, paused }) => {
   )
 }
 
-// Body Types cards use a static SVG glyph so the page holds one WebGL context
-// (the showcase canvas); Safari caps live contexts at 8.
-const TierPreview = ({ tier }) => (
-  <div className="h-48 flex items-center justify-center" style={{ background: CANVAS_BG }}>
-    <TierGlyph tier={tier} size={140} />
-  </div>
-)
+const TIER_CARD_CAMERA = { position: TIER_CAMERA, fov: 40, near: 0.01, far: 50 }
+const TIER_CARD_GL = { antialias: false, alpha: false, powerPreference: 'low-power' }
+const TIER_CARD_DPR = [1, 1]
+
+/**
+ * A Body Types card's own rotating body. The canvas is created the first time
+ * the card is seen, renders frames only while it is on screen in a visible tab,
+ * and stays still under reduced motion.
+ */
+const TierPreview = ({ tier, body }) => {
+  const boxRef = useRef(null)
+  const { active, everInView } = useCanvasActive(boxRef)
+  const reducedMotion = useReducedMotion()
+  const paused = reducedMotion || !active
+
+  return (
+    <div ref={boxRef} role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-48" style={{ background: CANVAS_BG }}>
+      {everInView && (
+        <Canvas
+          dpr={TIER_CARD_DPR}
+          camera={TIER_CARD_CAMERA}
+          frameloop={paused ? 'demand' : 'always'}
+          gl={TIER_CARD_GL}
+          onCreated={({ gl }) => gl.setClearColor(CANVAS_BG)}
+        >
+          <Suspense fallback={null}>
+            <SingleBodyScene body={body} paused={paused} />
+          </Suspense>
+        </Canvas>
+      )}
+    </div>
+  )
+}
 
 const Systems = () => {
   const [{ view, revision }, setSelection] = useState({ view: 'perspective', revision: 0 })
@@ -180,7 +205,7 @@ const Systems = () => {
 
             return (
               <div key={tier} className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden" style={{ borderTop: `2px solid ${TIER_COLORS[tier]}` }}>
-                <TierPreview tier={tier} />
+                <TierPreview tier={tier} body={body} />
                 <div className="p-3 space-y-1">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
