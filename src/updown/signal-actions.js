@@ -14,6 +14,7 @@ const {
   resolveAction,
   resolveActionLabel,
   labelHistoryActions,
+  compactHistoryActions,
 } = require('../../shared/signal-actions.mjs')
 
 module.exports = {
@@ -26,4 +27,5 @@ module.exports = {
   resolveAction,
   resolveActionLabel,
   labelHistoryActions,
+  compactHistoryActions,
 }
