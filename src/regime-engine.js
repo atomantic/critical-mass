@@ -983,6 +983,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   );
 
   const autoCloseDrainedFund = () => {
+    // Do not auto-close a draining fund while uncancelled buy orders still
+    // sit live on the exchange (e.g. startup's drain cancel sweep failed on a
+    // rung); keep the engine running so polling/reconcile/retry can finish.
+    if (positionState.lifecycle === LIFECYCLE.DRAINING && hasPendingBuyOrders()) {
+      logger.warn(`⚠️ [${exchange}] Draining fund still has resting buy orders — deferring auto-close until cleared`);
+      return false;
+    }
     // Auto-close: if fund is draining but position is fully empty after recovery,
     // transition to closed immediately instead of running an empty engine.
     if (closeDrainedEmptyPosition(positionState)) {
@@ -1086,6 +1093,15 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       if (blocked) return blocked;
     } else {
       restoreStartupDryRunState();
+    }
+
+    // If the fund restarted while DRAINING (e.g. a crash/stop interrupted
+    // close()'s cancel sweep, or a rung failed to cancel before shutdown),
+    // cancel any restored resting entry/ladder buy orders before auto-closing
+    // or resuming the drain (#2810). TP sell orders remain untouched.
+    if (positionState.lifecycle === LIFECYCLE.DRAINING && hasPendingBuyOrders()) {
+      logger.info(`🧹 [${exchange}] Draining fund restarted with resting buy orders — cancelling entries and ladder rungs`);
+      await runCloseBuyCancelSweep();
     }
 
     // Hydrate before the feed connects or any entry evaluation can run.
@@ -2620,99 +2636,174 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Cancel resting ladder buy orders during close() under the ladder lock
-   * (#2810). Serialising on withLadderLock ensures any in-flight ladder
-   * placement or rebuild finishes before we sweep (entry admission is already
-   * closed, so it will halt and we cancel any rungs it already placed).
-   * Retains any rungs the executor failed to cancel, rungs that filled during
-   * cancel, or rungs with an unbooked known partial so nothing is silently
-   * dropped.
+   * True when the fund still has any resting reactive entry or ladder buy
+   * order tracked by either the executor or positionState.
+   * @returns {boolean}
+   */
+  const hasPendingBuyOrders = () => {
+    const counts = orderExecutor.getPendingCounts();
+    return counts.entries > 0
+      || counts.ladderEntries > 0
+      || (positionState.pendingEntryOrders?.length || 0) > 0
+      || (positionState.pendingLadderOrders?.length || 0) > 0
+      || positionState.ladderActive === true;
+  };
+
+  /**
+   * Locked body of the drain/close ladder cancel sweep (#2810). Callers MUST
+   * already hold the ladder lock (via `cancelLadderForClose` or an active
+   * placement's `abandonLadderPlacedDuringDrain`). Retains any rungs the
+   * executor failed to cancel, rungs that filled during cancel, or rungs with
+   * an unbooked known partial so nothing is silently dropped.
+   * @returns {Promise<void>}
+   */
+  const sweepLadderOrdersForDrain = async () => {
+    const executorLadderOrders = orderExecutor.getPendingLadderOrders
+      ? orderExecutor.getPendingLadderOrders()
+      : [];
+    const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
+      || executorLadderOrders.length > 0;
+    if (!positionState.ladderActive && !hasTrackedLadder) return;
+
+    const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
+    let result = null;
+    let cancelError = null;
+    try {
+      result = orderExecutor.cancelAllLadderOrders
+        ? await orderExecutor.cancelAllLadderOrders()
+        : { cancelled: 0, remainingTracked: 0 };
+    } catch (err) {
+      cancelError = err;
+    }
+
+    const remainingOrders = orderExecutor.getPendingLadderOrders
+      ? orderExecutor.getPendingLadderOrders()
+      : [];
+    const remainingIds = new Set(remainingOrders.map(o => o.orderId));
+    const cancelled = result?.cancelled || 0;
+    const partialFills = result?.partialFills || 0;
+    const remainingTracked = result
+      ? (result.remainingTracked ?? remainingOrders.length)
+      : remainingOrders.length;
+
+    // Retain any rung still tracked by the executor (cancel failed or filled
+    // during cancel), any rung carrying an unbooked known partial fill, and
+    // any saved rung the executor wasn't tracking (never attempted by this
+    // sweep — left for reconcile's orphan sweep).
+    if (positionState.pendingLadderOrders?.length > 0) {
+      positionState.pendingLadderOrders = isDryRun
+        ? positionState.pendingLadderOrders.filter(o => remainingIds.has(o.orderId))
+        : positionState.pendingLadderOrders.filter(
+            (o) => remainingIds.has(o.orderId) || (o.knownFilledSize || 0) > 0 || !attemptedIds.has(o.orderId)
+          );
+    }
+
+    const hasRemaining = remainingTracked > 0 || (positionState.pendingLadderOrders?.length || 0) > 0;
+    if (!hasRemaining) {
+      positionState.ladderActive = false;
+      positionState.ladderPlacedAt = null;
+      positionState.ladderLowerBound = 0;
+    }
+
+    const unbookedFillIds = new Set((result?.unbookedFills || []).map(u => u.orderId));
+    if (cancelled > 0 || unbookedFillIds.size > 0) {
+      logger.info(
+        `🧹 [${exchange}] Cancelled ${cancelled} ladder order(s) during close`
+        + `${partialFills > 0 ? ` (${partialFills} partially filled during cancel)` : ''}`
+        + `${unbookedFillIds.size > 0 ? ` (${unbookedFillIds.size} filled during cancel — awaiting polling)` : ''}`,
+        { cancelled, partialFills, remainingTracked, unbookedFills: unbookedFillIds.size }
+      );
+    }
+
+    if (cancelError) {
+      logger.warn(
+        `⚠️ [${exchange}] Failed to cancel ladder orders during close: ${cancelError.message}`
+        + `${remainingOrders.length > 0 ? ` (${remainingOrders.length} rung(s) retained in pendingLadderOrders)` : ''}`,
+        { error: cancelError.message, remainingTracked, orderIds: remainingOrders.map(o => o.orderId) }
+      );
+    } else {
+      const failedOrderIds = remainingOrders
+        .map(o => o.orderId)
+        .filter(id => !unbookedFillIds.has(id));
+      const failedCount = Math.max(failedOrderIds.length, Math.max(0, remainingTracked - unbookedFillIds.size));
+      if (failedCount > 0) {
+        logger.warn(
+          `⚠️ [${exchange}] ${failedCount} ladder order(s) failed to cancel during close — retaining in pendingLadderOrders`,
+          { remainingTracked, failedCount, orderIds: failedOrderIds }
+        );
+      }
+    }
+
+    if (!isDryRun) {
+      saveLiveStateGuarded('close-ladder-cancel');
+    }
+  };
+
+  /**
+   * Cancel resting ladder buy orders during close()/startup-drain under the
+   * ladder lock (#2810). Uses `onTimeout: 'refuse'` and retries until the lock
+   * is free so this sweep never runs concurrently alongside an in-flight
+   * `placeLadderOrders` holder; exits if the engine stops meanwhile (startup
+   * recovery sweeps any restored bids on restart).
    * @returns {Promise<void>}
    */
   const cancelLadderForClose = async () => {
-    await engineLocks.withLadderLock(async () => {
-      const executorLadderOrders = orderExecutor.getPendingLadderOrders
-        ? orderExecutor.getPendingLadderOrders()
-        : [];
-      const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
-        || executorLadderOrders.length > 0;
-      if (!positionState.ladderActive && !hasTrackedLadder) return;
+    const stopsAtStart = stopGeneration;
+    for (;;) {
+      let ran = false;
+      await engineLocks.withLadderLock(async () => {
+        ran = true;
+        await sweepLadderOrdersForDrain();
+      }, {
+        onTimeout: 'refuse',
+        label: 'Fund close',
+        exchange,
+      });
+      if (ran) return;
+      if (stopGeneration !== stopsAtStart) return;
+      logger.warn(`⚠️ [${exchange}] Fund close waiting for in-flight ladder sweep to finish before cancelling ladder orders`);
+    }
+  };
 
-      const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
-      let result = null;
-      let cancelError = null;
-      try {
-        result = orderExecutor.cancelAllLadderOrders
-          ? await orderExecutor.cancelAllLadderOrders()
-          : { cancelled: 0, remainingTracked: 0 };
-      } catch (err) {
-        cancelError = err;
-      }
+  /**
+   * Sweep both resting reactive entry bids and resting ladder buy orders while
+   * draining, leaving TP sell orders untouched.
+   * @returns {Promise<void>}
+   */
+  const runCloseBuyCancelSweep = async () => {
+    await Promise.all([
+      orderExecutor.cancelAllEntries()
+        .then((cancelled) => {
+          if (isDryRun && positionState.pendingEntryOrders?.length > 0) {
+            positionState.pendingEntryOrders = [];
+          } else if (!isDryRun && cancelled > 0) {
+            saveLiveStateGuarded('close-entry-cancel');
+          }
+        })
+        .catch((err) => {
+          logger.warn(`⚠️ [${exchange}] Failed to cancel entries during close: ${err.message}`, { error: err.message });
+        }),
+      cancelLadderForClose().catch((err) => {
+        logger.warn(`⚠️ [${exchange}] Failed to cancel ladder orders during close: ${err.message}`, { error: err.message });
+      }),
+    ]);
+  };
 
-      const remainingOrders = orderExecutor.getPendingLadderOrders
-        ? orderExecutor.getPendingLadderOrders()
-        : [];
-      const remainingIds = new Set(remainingOrders.map(o => o.orderId));
-      const cancelled = result?.cancelled || 0;
-      const partialFills = result?.partialFills || 0;
-      const remainingTracked = result
-        ? (result.remainingTracked ?? remainingOrders.length)
-        : remainingOrders.length;
-
-      // Retain any rung still tracked by the executor (cancel failed or filled
-      // during cancel), any rung carrying an unbooked known partial fill, and
-      // any saved rung the executor wasn't tracking (never attempted by this
-      // sweep — left for reconcile's orphan sweep).
-      if (positionState.pendingLadderOrders?.length > 0) {
-        positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(
-          (o) => remainingIds.has(o.orderId) || (o.knownFilledSize || 0) > 0 || !attemptedIds.has(o.orderId)
-        );
-      }
-
-      const hasRemaining = remainingTracked > 0 || (positionState.pendingLadderOrders?.length || 0) > 0;
-      if (!hasRemaining) {
-        positionState.ladderActive = false;
-        positionState.ladderPlacedAt = null;
-        positionState.ladderLowerBound = 0;
-      }
-
-      const unbookedFillIds = new Set((result?.unbookedFills || []).map(u => u.orderId));
-      if (cancelled > 0 || unbookedFillIds.size > 0) {
-        logger.info(
-          `🧹 [${exchange}] Cancelled ${cancelled} ladder order(s) during close`
-          + `${partialFills > 0 ? ` (${partialFills} partially filled during cancel)` : ''}`
-          + `${unbookedFillIds.size > 0 ? ` (${unbookedFillIds.size} filled during cancel — awaiting polling)` : ''}`,
-          { cancelled, partialFills, remainingTracked, unbookedFills: unbookedFillIds.size }
-        );
-      }
-
-      if (cancelError) {
-        logger.warn(
-          `⚠️ [${exchange}] Failed to cancel ladder orders during close: ${cancelError.message}`
-          + `${remainingOrders.length > 0 ? ` (${remainingOrders.length} rung(s) retained in pendingLadderOrders)` : ''}`,
-          { error: cancelError.message, remainingTracked, orderIds: remainingOrders.map(o => o.orderId) }
-        );
-      } else {
-        const failedOrderIds = remainingOrders
-          .map(o => o.orderId)
-          .filter(id => !unbookedFillIds.has(id));
-        const failedCount = Math.max(failedOrderIds.length, Math.max(0, remainingTracked - unbookedFillIds.size));
-        if (failedCount > 0) {
-          logger.warn(
-            `⚠️ [${exchange}] ${failedCount} ladder order(s) failed to cancel during close — retaining in pendingLadderOrders`,
-            { remainingTracked, failedCount, orderIds: failedOrderIds }
-          );
-        }
-      }
-
-      if (!isDryRun) {
-        saveLiveStateGuarded('close-ladder-cancel');
-      }
-    }, {
-      onTimeout: 'proceed',
-      label: 'Fund close',
-      exchange,
-    });
+  /**
+   * Launch (or coalesce onto) the fenced background close() buy-cancel sweep.
+   * @returns {Promise<void>}
+   */
+  const startCloseCancelSweep = () => {
+    if (closeCancelSweep) return closeCancelSweep;
+    const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, runCloseBuyCancelSweep)
+      .catch((err) => {
+        logger.warn(`⚠️ [${exchange}] Close order cancellation failed: ${err.message}`, { error: err.message });
+      })
+      .finally(() => {
+        if (closeCancelSweep === sweep) closeCancelSweep = null;
+      });
+    closeCancelSweep = sweep;
+    return sweep;
   };
 
   /**
@@ -2729,6 +2820,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       return { success: false, error: 'Fund is already closed' };
     }
     if (positionState.lifecycle === LIFECYCLE.DRAINING) {
+      // If resting entry or ladder buy orders remain (e.g., a prior cancel
+      // attempt failed or was interrupted), re-run the buy-cancel sweep so
+      // calling close() again can clear them (#2810).
+      if (hasPendingBuyOrders()) {
+        invalidateEntryAdmission();
+        startCloseCancelSweep();
+      }
       return { success: false, error: 'Fund is already draining' };
     }
     positionState.lifecycle = LIFECYCLE.DRAINING;
@@ -2741,21 +2839,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     // Cancel pending reactive entries and resting ladder buy orders so the
     // order book doesn't keep live bids while draining. TP orders are NOT
     // touched — they're what drains the cycle.
-    const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, async () => {
-      await Promise.all([
-        orderExecutor.cancelAllEntries().catch((err) => {
-          logger.warn(`⚠️ [${exchange}] Failed to cancel entries during close: ${err.message}`, { error: err.message });
-        }),
-        cancelLadderForClose().catch((err) => {
-          logger.warn(`⚠️ [${exchange}] Failed to cancel ladder orders during close: ${err.message}`, { error: err.message });
-        }),
-      ]);
-    }).catch((err) => {
-      logger.warn(`⚠️ [${exchange}] Close order cancellation failed: ${err.message}`, { error: err.message });
-    }).finally(() => {
-      if (closeCancelSweep === sweep) closeCancelSweep = null;
-    });
-    closeCancelSweep = sweep;
+    startCloseCancelSweep();
     logger.info(`🚦 [${exchange}] Fund draining${reason ? ` (${reason})` : ''} — new entries blocked, awaiting TP fill`);
     tradeEvents.emitTradeEvent('fund_draining', exchange, `Fund draining${reason ? `: ${reason}` : ''}`, {
       ...fundEventData,
@@ -2996,6 +3080,33 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     return true;
   };
 
+  /**
+   * If the fund left ACTIVE (e.g. close() transitioned it to DRAINING or
+   * CLOSED) while placeLadderOrders was in flight, cancel any rungs that
+   * already went out and do not mark the ladder active (unless a rung fails to
+   * cancel, in which case it stays tracked in pendingLadderOrders).
+   * Callers already hold the ladder lock (#2810).
+   * @param {Array<any>} placedOrders - result.orders returned by placeLadderOrders
+   * @param {string} label - log label
+   * @returns {Promise<boolean>} true when the fund is no longer ACTIVE and placement was abandoned
+   */
+  const abandonLadderPlacedDuringDrain = async (placedOrders, label) => {
+    if (!positionState.lifecycle || positionState.lifecycle === LIFECYCLE.ACTIVE) return false;
+    if (placedOrders && placedOrders.length > 0) {
+      logger.warn(`⚠️ [${exchange}] ${label}: fund became ${positionState.lifecycle} while ladder was being placed — cancelling ${placedOrders.length} newly placed rung(s)`);
+      const existing = positionState.pendingLadderOrders || [];
+      const existingIds = new Set(existing.map(o => o.orderId));
+      positionState.pendingLadderOrders = [
+        ...existing,
+        ...placedOrders.filter(o => !existingIds.has(o.orderId)),
+      ];
+      await sweepLadderOrdersForDrain();
+    } else if (!isDryRun) {
+      saveLiveStateGuarded('abandon-ladder-drain');
+    }
+    return true;
+  };
+
   // Entry evaluation (regime-entry): the mode-aware trigger, the reactive and
   // ladder entry paths and executeEntry. handleTicker still decides when an
   // evaluation runs and wraps it in the backup fence; the entry and ladder
@@ -3020,7 +3131,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getLowBalancePauseLogged: () => lowBalancePauseLogged,
     setLowBalancePauseLogged: (v) => { lowBalancePauseLogged = v; },
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
-    getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
+    getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
   });
 
   // Operator-triggered actions (position update/recalc, roll-up / Collapse All,
@@ -3044,7 +3155,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     captureEntryAdmission, getState, getStatus,
     bookMergeTpCancelExecution, completeMergeSnapshot,
     placeBodyTpWithRetry,
-    resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
+    resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
   });

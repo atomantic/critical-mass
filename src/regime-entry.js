@@ -83,6 +83,7 @@ const CAP_ALERT_LABELS = {
  * @property {() => number} getAllocatedCapital
  * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
  * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
+ * @property {(placedOrders: Array<any>, label: string) => Promise<boolean>} [abandonLadderPlacedDuringDrain]
  */
 
 /**
@@ -105,6 +106,7 @@ const createEntryEvaluator = ({
   blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
   // Ladder helpers shared with the operator's ladder rebuild
   getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
+  abandonLadderPlacedDuringDrain = async () => false,
   // State persistence (regime-state-persistence)
 }) => {
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
@@ -332,6 +334,7 @@ const createEntryEvaluator = ({
         const generationAtPlace = getCycleResetGeneration();
         const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
         if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder placement')) return;
+        if (await abandonLadderPlacedDuringDrain(result.orders, 'Ladder placement')) return;
         // Admission closed before any rung went out: nothing to track. Rungs
         // that DID go out are recorded below like any ladder, so their fills
         // and cancels reconcile normally.
