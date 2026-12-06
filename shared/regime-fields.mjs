@@ -555,6 +555,11 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     card: 'orderExecution', input: 'duration', editable: true, label: 'Fill Drift Sweep',
     hint: 'How often to check exchange history for fills missing from the local ledger (0 = disabled; minimum {minSeconds}s when enabled)',
   },
+  {
+    key: 'outsideAccountActivity', default: false, type: 'boolean',
+    card: 'orderExecution', input: 'toggle', editable: true, label: 'Outside Account Activity',
+    hint: 'This exchange account also trades or holds {baseCurrency} outside this fund. The fill drift sweep stops reporting those orders and skips the account balance check. Missing fills from this fund\'s own orders still warn.',
+  },
 
   // Safety and tail events
   {

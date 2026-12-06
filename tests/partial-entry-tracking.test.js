@@ -426,6 +426,21 @@ describe('ledger drift ownership classification', () => {
     assert.ok(infos.some(message => message.includes('foreign activity expected')), 'the info line is kept');
   });
 
+  it('stays quiet about foreign orders on an account with outside activity, but still warns on own', async (t) => {
+    const { warns, infos } = captureLogs(t);
+    const eng = makeSweepEngine(async (id) => ({ clientOrderId: id === 'own-order' ? ownTag() : null }));
+    eng.updateConfig({ outsideAccountActivity: true });
+    stubbedExchangeFills = [missingFill('manual-trade'), missingFill('own-order')];
+
+    await eng._test.sweepLedgerDrift();
+
+    const drift = eng._test.getFillDrift();
+    assert.equal(drift.orders, 2, 'the account-wide totals are still published');
+    assert.equal(drift.own.orders, 1);
+    assert.ok(warns.some(message => message.includes('own order')), 'own missed fills still warn');
+    assert.equal(infos.filter(message => message.includes('foreign activity expected')).length, 0);
+  });
+
   it('does not count an order dismissed in Manual Trades', async () => {
     const lookups = [];
     const eng = makeSweepEngine(
@@ -580,6 +595,25 @@ describe('position coverage check', () => {
     assert.equal(cov.reserves, 0.5);
     assert.ok(Math.abs(cov.unmodelled - 1.15) < 1e-8, `untracked asset, got ${cov.unmodelled}`);
     assert.equal(eng.getStatus().positionCoverage.unmodelled, cov.unmodelled, 'surfaced on engine state');
+  });
+
+  it('skips the account balance on a fund with outside account activity', async (t) => {
+    const infos = [];
+    t.mock.method(console, 'log', (...args) => infos.push(args.join(' ')));
+    stubbedExchangeFills = [];
+    const eng = coverageEngine(1.9, [{ id: 'b1', tier: 'satellite', assetQty: 0.25, costBasis: 600, avgPrice: 2400 }]);
+    let balanceReads = 0;
+    eng._test.setAdapter({ getOrderFills: async () => [], getAccountBalance: async () => { balanceReads++; return { total: 1.9 }; } });
+    eng.updateConfig({ outsideAccountActivity: true });
+
+    await eng._test.sweepLedgerDrift();
+
+    const cov = eng._test.getPositionCoverage();
+    assert.equal(cov.skipped, 'outside account activity');
+    assert.equal(cov.onExchange, undefined);
+    assert.ok(cov.ledger, 'the ledger-only coverage is still published');
+    assert.equal(balanceReads, 0, 'the account balance is not read');
+    assert.equal(infos.filter(message => message.includes('Position coverage gap')).length, 0);
   });
 
   it('reports no gap when bodies plus reserves cover the balance', async () => {

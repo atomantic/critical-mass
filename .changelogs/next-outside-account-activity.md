@@ -1,0 +1,1 @@
+- Added an **Outside Account Activity** setting to a fund's Order Execution card. Turn it on when the exchange account also trades or holds the fund's asset outside Critical Mass. The fill drift sweep then stops logging those outside orders and skips the account balance coverage check. Missing fills from the fund's own orders still raise a warning.
