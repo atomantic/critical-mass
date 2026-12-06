@@ -348,7 +348,15 @@ const readSeconds = (dir, days) => {
       if (!line.trim()) continue
       try {
         const row = JSON.parse(line)
-        if (Number.isFinite(row?.t)) rows.set(row.t, row)
+        if (Number.isFinite(row?.t)) {
+          const prev = rows.get(row.t)
+          rows.set(row.t, prev ? {
+            t: row.t,
+            coinbase: row.coinbase ?? prev.coinbase,
+            index: row.index ?? prev.index,
+            btcUsd: row.btcUsd ?? prev.btcUsd,
+          } : row)
+        }
       } catch { /* a torn line costs that second only */ }
     }
   }

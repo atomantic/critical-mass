@@ -258,6 +258,28 @@ describe('research-app-price-source', () => {
     assert.equal(report.fetchErrors, 0);
   });
 
+  it('merges duplicate rows for the same second instead of wiping earlier venues', async () => {
+    const t = T0 + 17_000;
+    writeData({
+      orders: [order([
+        { side: 'buy', qty: 1, btc: 90035, amount: 500, time: iso(t) },
+        { side: 'sell', qty: 1, btc: 89965, amount: 500, time: iso(t) },
+      ])],
+      seconds: [
+        { t, coinbase: 90015, index: 90000, btcUsd: null },
+        { t, coinbase: null, index: null, btcUsd: 89988 },
+      ],
+    });
+    const { report } = await research();
+    assert.equal(report.second.index.n, 2);
+    assert.equal(report.second.index.midBias, 0);
+    assert.equal(report.second.coinbase.n, 2);
+    assert.equal(report.second.coinbase.midBias, -15);
+    assert.equal(report.second.btcUsd.n, 2);
+    assert.equal(report.second.btcUsd.midBias, 12);
+    assert.equal(report.fetchErrors, 0);
+  });
+
   it('--since drops earlier fills', async () => {
     writeData(indexFixture(4));
     const { report } = await research({ argv: ['--json', '--since', '2026-12-02'] });
