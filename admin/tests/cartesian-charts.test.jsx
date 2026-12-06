@@ -234,7 +234,7 @@ describe('ScorecardAnalysis charts', () => {
     mockApi([scorecardRoute(7)], async () => Response.json(analysis))
     const { container } = render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
     await screen.findByText('Perp Directional Accuracy Over Time')
-    expect(screen.getByText('3 scored windows')).toBeInTheDocument()
+    expect(screen.queryByText('3 scored windows')).not.toBeNull()
     await waitFor(() => expect(container.querySelectorAll('svg.cartesian-chart')).toHaveLength(3))
 
     const names = ['Perp Directional Accuracy Over Time', 'Indicator Accuracy Trends', 'Weight Evolution']
