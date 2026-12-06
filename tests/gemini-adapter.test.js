@@ -940,6 +940,32 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     assert.equal(paxgUsdFill.netFee, 1.25);
     const [paxgBaseFill] = await clock.run(adapter.getOrderFills('704'));
     assert.ok(Math.abs(paxgBaseFill.netFee - 2.5) < 1e-12);
+
+    // GUSD quote pairs (e.g. BTCGUSD) keep GUSD fees in quote units without a ticker lookup.
+    const btcGusdFeeTrade = makeTrade({
+      tid: 2006,
+      order_id: 705,
+      symbol: 'btcgusd',
+      type: 'Buy',
+      price: '60000.00',
+      amount: '0.1',
+      fee_amount: '3.00',
+      fee_currency: 'GUSD',
+      timestampms: createdMs + 1000,
+    });
+    installFetchMock((endpoint) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: 705, symbol: 'BTCGUSD', timestampms: createdMs, executed_amount: '0.1' };
+      }
+      if (endpoint === '/v1/mytrades') return [btcGusdFeeTrade];
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const [btcGusdFill] = await clock.run(adapter.getOrderFills('705'));
+    assert.equal(btcGusdFill.netFee, 3);
+    const [btcGusdReconciled] = await clock.run(adapter.getReconciliationFills('BTC-GUSD', createdMs));
+    assert.equal(btcGusdReconciled.fee, 3);
+    assert.equal(btcGusdReconciled.feeCurrency, 'GUSD');
   });
 
   it('converts third-currency fees via ticker and fails closed with feePriceUnavailable when unavailable', async (t) => {
