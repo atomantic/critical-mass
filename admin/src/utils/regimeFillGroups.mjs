@@ -1,4 +1,4 @@
-import { compareCycleIds, pairCycleFills, buyPairKey, sellPairKey } from '../../../shared/cycle-pairing.mjs'
+import { compareCycleIds, pairCycleFills, buyPairKey, sellPairKey, baseFeeCashflow } from '../../../shared/cycle-pairing.mjs'
 
 export function compareCycleGroupsByRecency(a, b) {
   const maxTsA = Number.isFinite(a.maxTs) ? a.maxTs : 0
@@ -66,7 +66,31 @@ export function deriveRegimeFillGroups(filteredFills) {
   const orphanCandidates = Array.from(aggBuys.values())
     .filter(b => !claimedBuyKeys.has(b.pairKey))
     .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-  return { sellGroups, orphanCandidates, ...summarizeRegimeFillGroups(sellGroups) }
+  return { sellGroups, orphanCandidates, ...applyBaseFees(summarizeRegimeFillGroups(sellGroups), filteredFills) }
+}
+
+// Base-asset fees are not holdback. They still reduce the reserves the
+// Position card shows, so the same cashflow comes off the cycle that paid
+// it and the grand total stays the sum of those cycles.
+function applyBaseFees(summary, fills) {
+  const extra = new Map()
+  for (const fill of fills) {
+    const fee = baseFeeCashflow(fill)
+    if (!fee) continue
+    const cycleId = fill.cycleId || 'unknown'
+    extra.set(cycleId, (extra.get(cycleId) || 0) + fee)
+  }
+  if (extra.size === 0) return summary
+  for (const entry of summary.cycleGroups) {
+    const fee = extra.get(entry.cycleId)
+    if (!fee) continue
+    entry.totalHoldback += fee
+    extra.delete(entry.cycleId)
+  }
+  let totalHoldback = 0
+  for (const entry of summary.cycleGroups) totalHoldback += entry.totalHoldback
+  for (const fee of extra.values()) totalHoldback += fee
+  return { ...summary, totalHoldback }
 }
 
 function summarizeRegimeFillGroups(sellGroups) {

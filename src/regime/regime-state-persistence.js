@@ -192,6 +192,8 @@ const createEngineStatePersistence = ({
    *
    *   realizedPnL      = Σ per-sell bodyPnl (sell proceeds − prorated cost)
    *   realizedAssetPnL = Σ bodyHoldbackAsset − Σ bodyReservesSoldAsset
+   *                      + base-asset fee cashflow (negative when the
+   *                      exchange took the fee in the base asset)
    *
    * Held-back asset (reserves) is treated as zero-cost: the cost of the
    * un-sold portion is charged to no sell and is implicitly written off. This

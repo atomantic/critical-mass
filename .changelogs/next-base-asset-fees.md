@@ -1,0 +1,1 @@
+- A trading fee paid in the fund's own asset, such as the CRO fee on early Crypto.com buys, now comes out of reserves, so the position matches the coins the exchange still holds.
