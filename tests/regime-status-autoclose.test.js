@@ -13,8 +13,14 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
     assert.equal(position.lifecycleClosedCycle, 7);
   });
 
-  it('leaves a draining position with bodies or asset untouched', () => {
-    for (const extra of [{ celestialBodies: [{}] }, { totalAsset: 0.5 }]) {
+  it('leaves a draining position with bodies, asset, or resting buys untouched', () => {
+    for (const extra of [
+      { celestialBodies: [{}] },
+      { totalAsset: 0.5 },
+      { pendingEntryOrders: [{ orderId: 'e-1' }] },
+      { pendingLadderOrders: [{ orderId: 'l-1' }] },
+      { ladderActive: true },
+    ]) {
       const position = { lifecycle: LIFECYCLE.DRAINING, ...extra };
       assert.equal(closeDrainedEmptyPosition(position), false);
       assert.equal(position.lifecycle, LIFECYCLE.DRAINING);
@@ -76,10 +82,13 @@ describe('regime:status runtime behavior', () => {
     assert.deepEqual(emitted, [['regime:closed', { exchange: 'coinbase', pair: 'BTC-USD', isDryRun: false }]]);
   });
 
-  it('does not write stopped non-empty or active funds', async () => {
+  it('does not write stopped non-empty, resting-buy, or active funds', async () => {
     for (const position of [
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0.5, celestialBodies: [] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [{}] },
+      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingEntryOrders: [{ orderId: 'e-1' }] },
+      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingLadderOrders: [{ orderId: 'l-1' }] },
+      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], ladderActive: true },
       { lifecycle: LIFECYCLE.ACTIVE, totalAsset: 0, celestialBodies: [] },
     ]) {
       const { read, writes, emitted } = makeStatusHandler({ state: { position } });

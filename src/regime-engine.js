@@ -2659,12 +2659,36 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * @returns {Promise<void>}
    */
   const sweepLadderOrdersForDrain = async () => {
-    const executorLadderOrders = orderExecutor.getPendingLadderOrders
+    let executorLadderOrders = orderExecutor.getPendingLadderOrders
       ? orderExecutor.getPendingLadderOrders()
       : [];
     const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
       || executorLadderOrders.length > 0;
     if (!positionState.ladderActive && !hasTrackedLadder) return;
+
+    // Ensure every saved ladder rung without an already-known partial fill is
+    // tracked by the executor before sweeping (e.g. if a previous restart
+    // loaded pendingLadderOrders with ladderActive=false and skipped restore).
+    if (!isDryRun && orderExecutor.restorePendingOrder && positionState.pendingLadderOrders?.length > 0) {
+      const trackedIds = new Set(executorLadderOrders.map(o => o.orderId));
+      let restored = false;
+      for (const saved of positionState.pendingLadderOrders) {
+        if (!saved?.orderId || trackedIds.has(saved.orderId) || (saved.knownFilledSize || 0) > 0) continue;
+        orderExecutor.restorePendingOrder(saved.orderId, {
+          type: 'ladder_entry',
+          price: saved.price,
+          size: saved.assetQty ?? (saved.price > 0 ? (saved.sizeUsdc || 0) / saved.price : 0),
+          sizeUsdc: saved.sizeUsdc,
+          ladderIndex: saved.ladderIndex,
+          placedAt: saved.placedAt || Date.now(),
+        });
+        trackedIds.add(saved.orderId);
+        restored = true;
+      }
+      if (restored && orderExecutor.getPendingLadderOrders) {
+        executorLadderOrders = orderExecutor.getPendingLadderOrders();
+      }
+    }
 
     const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
     let result = null;
@@ -2704,6 +2728,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       positionState.ladderActive = false;
       positionState.ladderPlacedAt = null;
       positionState.ladderLowerBound = 0;
+    } else {
+      // Keep ladderActive true whenever any rung remains tracked so a restart
+      // runs restoreStartupLadderOrders and re-adopts/cancels it (#2810).
+      positionState.ladderActive = true;
     }
 
     const unbookedFillIds = new Set((result?.unbookedFills || []).map(u => u.orderId));
