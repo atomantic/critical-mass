@@ -1,0 +1,3 @@
+- Fixed manual ladder rebuilds deadlocking when active resting ladder orders hold most or all of the account's quote balance by always re-reading post-cancel available quote without clamping to the pre-cancel snapshot.
+- Enforced `maxCycleBuys`, `maxAssetExposure`, `maxOpenOrders`, and macro regime entry pauses consistently across both automatic ladder entries and manual ladder rebuilds.
+- Retained and persisted any uncancelled ladder orders in tracking after partial cancel failures during ladder rebuild, ladder cancel, and cycle reset, refusing to place a replacement ladder on top of live uncancelled rungs.

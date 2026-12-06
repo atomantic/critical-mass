@@ -34,6 +34,12 @@ const { fmtCurrency: fmtPrice } = require('./shared-utils');
 const { snapshotBody } = require('./regime-pure-helpers');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
+const {
+  allowsMacroLadderEntries,
+  checkLadderCycleAndMacro,
+  planAdmittedLadder,
+  syncLadderStateAfterCancel,
+} = require('./ladder-admission');
 
 /**
  * @typedef {object} OperatorActionsDeps
@@ -41,6 +47,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
  * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
  * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
+ * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>|null} [getMacroRegime]
  * @property {Map<string, number>} dustWaitLoggedQty
  * @property {Set<string>} tpPlacementInFlight
  * @property {() => boolean} getIsRunning
@@ -74,6 +81,7 @@ const createOperatorActions = ({
   },
   callbacks,
   riskManager, ladderCalculator,
+  getMacroRegime = () => null,
   dustWaitLoggedQty, tpPlacementInFlight,
   getIsRunning, getMarketState, getCycleResetGeneration,
   captureEntryAdmission, getState, getStatus,
@@ -743,7 +751,13 @@ const createOperatorActions = ({
     if (positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE) {
       return { success: false, message: `Fund is ${positionState.lifecycle} — new entries are blocked` };
     }
-    const isAdmitted = captureEntryAdmission();
+    const allowsMacroEntries = () => allowsMacroLadderEntries(getMacroRegime);
+    const isFundAdmitted = captureEntryAdmission();
+    const isAdmitted = () => isFundAdmitted() && allowsMacroEntries();
+    // Enforce macro regime entry pause identically to evaluateLadderEntry (#2812).
+    if (!allowsMacroEntries()) {
+      return { success: false, message: 'Macro regime has paused new entries (size multiplier is 0)' };
+    }
     // A manual rebuild places fresh buy rungs — the drawdown pause (#693)
     // applies; the operator clears it explicitly via Resume first.
     if (riskManager.getState().isDrawdownPaused) {
@@ -757,116 +771,226 @@ const createOperatorActions = ({
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
+    const minOrderSize = config.baseSizeUsdc || 50;
     const allocatedCapital = getAllocatedCapital();
-    let remainingBudget = config.maxUsdcDeployed - allocatedCapital;
+    const capRemaining = config.maxUsdcDeployed - allocatedCapital;
+    if (capRemaining < minOrderSize) {
+      return {
+        success: false,
+        message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} maxUsdcDeployed.`,
+      };
+    }
+    if (config.maxAssetExposure > 0 && (positionState.totalAsset || 0) >= config.maxAssetExposure) {
+      return {
+        success: false,
+        message: `Asset exposure cap reached (${positionState.totalAsset}/${config.maxAssetExposure}) — cannot rebuild ladder`,
+      };
+    }
+
+    // Refuse before cancelling any active ladder when maxCycleBuys is already exhausted.
+    const preCancelGate = checkLadderCycleAndMacro({
+      exchange, config, positionState, riskManager, fillLedger, logger, allowsMacroEntries,
+    });
+    if (!preCancelGate.allowed) {
+      return { success: false, message: preCancelGate.message };
+    }
+
+    const executorLadderOrders = typeof getOrderExecutor().getPendingLadderOrders === 'function'
+      ? getOrderExecutor().getPendingLadderOrders()
+      : [];
+    const hasExistingLadder = Boolean(
+      positionState.ladderActive
+      || (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
+      || executorLadderOrders.length > 0
+    );
+
     const quoteCurrency = getQuoteCurrency(productId);
-    const quoteBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
-    if (!quoteBalance) {
+    const preCancelBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+    if (!preCancelBalance) {
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
-    const availableQuote = parseFloat(String(quoteBalance.available)) || 0;
-    if (availableQuote < remainingBudget) {
-      remainingBudget = availableQuote;
-    }
-    if (remainingBudget < (config.baseSizeUsdc || 50)) {
-      const budgetRemaining = (config.maxUsdcDeployed - allocatedCapital).toFixed(2);
-      return { success: false, message: `Exchange ${quoteCurrency} balance ($${availableQuote.toFixed(2)}) below min order size ($${config.baseSizeUsdc || 50}). Budget says $${budgetRemaining} available but only $${availableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+    const preCancelAvailableQuote = parseFloat(String(preCancelBalance.available)) || 0;
+    if (!hasExistingLadder) {
+      const preCancelBudget = Math.min(capRemaining, preCancelAvailableQuote);
+      if (preCancelBudget < minOrderSize) {
+        const budgetRemaining = capRemaining.toFixed(2);
+        return { success: false, message: `Exchange ${quoteCurrency} balance ($${preCancelAvailableQuote.toFixed(2)}) below min order size ($${minOrderSize}). Budget says $${budgetRemaining} available but only $${preCancelAvailableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+      }
+    } else {
+      // Resting ladder limit buys hold quote on Coinbase, Gemini, and Crypto.com,
+      // so `available` can legitimately be $0 before cancel (#2812). Only refuse
+      // pre-cancel when the exchange explicitly reports total (available + hold)
+      // below the minimum order size.
+      const parsedTotal = preCancelBalance.total != null ? parseFloat(String(preCancelBalance.total)) : NaN;
+      const parsedHold = preCancelBalance.hold != null ? parseFloat(String(preCancelBalance.hold)) : NaN;
+      const maxPreCancelQuote = Number.isFinite(parsedTotal)
+        ? Math.max(preCancelAvailableQuote, parsedTotal, Number.isFinite(parsedHold) ? preCancelAvailableQuote + parsedHold : 0)
+        : null;
+      if (maxPreCancelQuote !== null && maxPreCancelQuote < minOrderSize) {
+        return { success: false, message: `Exchange ${quoteCurrency} balance ($${maxPreCancelQuote.toFixed(2)} total, $${preCancelAvailableQuote.toFixed(2)} available) below min order size ($${minOrderSize}). Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+      }
     }
 
-    logger.info(`🔄 [${exchange}] Manual ladder rebuild requested, budget=$${remainingBudget.toFixed(2)} (allocated=$${allocatedCapital.toFixed(2)})`);
-
-    // Re-check after the balance await above: don't size a ladder against a
-    // position a fill that started meanwhile is still mutating (issue #711).
+    // Re-check admission and position mutation after the balance await above:
+    // don't sweep or size a ladder against a fund that closed/paused or a
+    // position a fill that started meanwhile is still mutating (issues #711, #1009).
     // A fill that starts AFTER this point and closes the cycle no longer
     // races the sweep: its resetCycle queues on the ladder lock this rebuild
     // holds, then cancels the ladder placed below (#766).
+    if (!isAdmitted()) {
+      return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before ladder rebuild' };
+    }
     if (engineLocks.isMutatingPosition()) {
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
     if (settingsChanged()) return { success: false, message: changedMessage };
 
+    logger.info(`🔄 [${exchange}] Manual ladder rebuild requested, capRemaining=$${capRemaining.toFixed(2)} (allocated=$${allocatedCapital.toFixed(2)}, preCancelAvailable=$${preCancelAvailableQuote.toFixed(2)})`);
+
     // Cancel existing ladder orders
     const hadLadder = positionState.ladderActive;
     let midCancelSpend = 0;
     let partialFillReservations = [];
     let unbookedFills = [];
-    if (positionState.ladderActive) {
-      const cancelResult = await getOrderExecutor().cancelAllLadderOrders();
+    let cancelResult = null;
+    if (hasExistingLadder) {
+      try {
+        cancelResult = await getOrderExecutor().cancelAllLadderOrders();
+      } catch (err) {
+        syncLadderStateAfterCancel(positionState, getOrderExecutor(), null);
+        saveLiveState();
+        throw err;
+      }
       // The cost estimate covers newly recorded partial tranches for the
-      // balance clamp. The reservation details let the deployed-cap check
+      // balance fallback. The reservation details let the deployed-cap check
       // below distinguish a booked body from a poll callback still in flight.
-      midCancelSpend = Number(cancelResult.partialFillsCost) || 0;
-      partialFillReservations = Array.isArray(cancelResult.partialFillReservations) ? cancelResult.partialFillReservations : [];
-      unbookedFills = Array.isArray(cancelResult.unbookedFills) ? cancelResult.unbookedFills : [];
+      midCancelSpend = Number(cancelResult?.partialFillsCost) || 0;
+      partialFillReservations = Array.isArray(cancelResult?.partialFillReservations) ? cancelResult.partialFillReservations : [];
+      unbookedFills = Array.isArray(cancelResult?.unbookedFills) ? cancelResult.unbookedFills : [];
       const filledDuringCancel = midCancelSpend + unbookedFills.reduce((sum, u) => sum + (Number(u.cost) || 0), 0);
       const spendNote = filledDuringCancel > 0 ? ` ($${filledDuringCancel.toFixed(2)} filled during the cancel)` : '';
-      logger.info(`🧹 [${exchange}] Cancelled ${cancelResult.cancelled} existing ladder orders${spendNote}`);
+      logger.info(`🧹 [${exchange}] Cancelled ${cancelResult?.cancelled || 0} existing ladder orders${spendNote}`);
     }
 
-    // Reset ladder state
-    positionState.ladderActive = false;
-    positionState.ladderPlacedAt = null;
-    positionState.ladderLowerBound = 0;
-    positionState.pendingLadderOrders = [];
+    // Sync ladder state from executor tracking instead of unconditionally
+    // clearing it (#2812): any rung that failed to cancel stays persisted in
+    // pendingLadderOrders and blocks placing a replacement ladder on top.
+    const cancelSync = syncLadderStateAfterCancel(positionState, getOrderExecutor(), cancelResult);
+    if (cancelSync.uncancelledCount > 0) {
+      logger.warn(
+        `⚠️ [${exchange}] Ladder rebuild aborted: ${cancelSync.uncancelledCount} existing ladder order(s) failed to cancel and remain tracked — refusing to place a replacement ladder`,
+        {
+          remainingTracked: cancelSync.remainingTracked,
+          uncancelledCount: cancelSync.uncancelledCount,
+          orderIds: cancelSync.uncancelledOrders.map((o) => o.orderId),
+        }
+      );
+      saveLiveState();
+      return {
+        success: false,
+        message: `Failed to cancel ${cancelSync.uncancelledCount} existing ladder order(s) — retained in tracking and refused to place a replacement ladder to avoid over-commitment. Retry rebuildLadder once the exchange clears them.`,
+      };
+    }
 
-    // A rung can partially fill in the race window before the cancel above
-    // took, and that fill is now booked into a body synchronously as part of
-    // cancelAllLadderOrders (issue #674) — re-derive the budget from the
-    // CURRENT state before sizing the new ladder, so a fill discovered
-    // mid-cancel isn't missing from the math.
-    //
-    // Cash: the clamp must not size rungs against quote those fills spent
-    // (issue #711). Where filling happened, re-read the balance: on exchanges
-    // that hold quote for resting orders the fill was paid from the hold, so
-    // the pre-cancel snapshot already excludes it and subtracting again would
-    // wrongly starve the rebuild; elsewhere the fresh read reflects the spend.
-    // Capped at the pre-cancel snapshot so a rebuild with a fill sizes the
-    // same as one without (released holds are not newly counted). If the
-    // re-read fails, fall back to subtracting the spend (conservative).
+    // Always re-read available quote after cancelling an existing ladder so
+    // quote released from resting-order holds is visible without clamping down
+    // to the pre-cancel snapshot (#2812). Fall back conservatively if the
+    // post-cancel read fails.
     const cancelTimeSpend = midCancelSpend + unbookedFills.reduce((sum, u) => sum + (Number(u.cost) || 0), 0);
-    let postCancelQuote = availableQuote;
-    if (cancelTimeSpend > 0) {
+    let postCancelQuote = preCancelAvailableQuote;
+    if (hasExistingLadder) {
       const freshBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
-      postCancelQuote = freshBalance
-        ? Math.min(availableQuote, parseFloat(String(freshBalance.available)) || 0)
-        : Math.max(0, availableQuote - cancelTimeSpend);
+      if (freshBalance) {
+        postCancelQuote = parseFloat(String(freshBalance.available)) || 0;
+      } else if (cancelTimeSpend > 0) {
+        postCancelQuote = Math.max(0, preCancelAvailableQuote - cancelTimeSpend);
+      } else if (preCancelAvailableQuote >= minOrderSize) {
+        postCancelQuote = preCancelAvailableQuote;
+      } else {
+        saveLiveState();
+        return {
+          success: false,
+          message: 'Could not fetch post-cancel account balance — the old ladder was cancelled but not rebuilt; call rebuildLadder again.',
+        };
+      }
     }
-    // Deployed cap: derived after that await, so a fill committed during it
-    // is counted and the new ladder can't push deployed capital past
-    // maxUsdcDeployed. Partial and fully-filled rungs both reserve only the
-    // size the persisted ledger still lacks; any recorded tranche is already
-    // represented in a body's costBasis or was sold and its capital returned.
-    // A polled partial may still be waiting on its fire-and-forget booking
-    // callback when the cancel sweep returns. Reserve that tranche just like a
-    // completely-filled rung, re-reading the ledger now so a callback that
-    // finished during the sweep is not counted twice. Do not await those
-    // callbacks here: a TP-close booking can be queued on the ladder lock this
-    // rebuild owns.
-    const unbookedSpend = [...unbookedFills, ...partialFillReservations].reduce((sum, u) => {
-      const unbookedSize = Math.max(0, (Number(u.filledSize) || 0) - fillLedger.getRecordedSizeForOrder(u.orderId));
-      return sum + unbookedSize * (Number(u.unitCost) || 0);
-    }, 0);
+
+    if (!isAdmitted()) {
+      if (hasExistingLadder) saveLiveState();
+      return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
+    }
+
+    // Deployed cap & risk reservations: derived after the post-cancel balance
+    // await, so a fill committed during it is counted and the new ladder can't
+    // push deployed capital, asset exposure, or cycle buys past their limits.
+    // Partial and fully-filled rungs both reserve only the size the persisted
+    // ledger still lacks; any recorded tranche is already represented in a
+    // body's costBasis or was sold and its capital returned.
+    const reservationsByOrderId = new Map();
+    for (const entry of [...unbookedFills, ...partialFillReservations]) {
+      if (!entry?.orderId) continue;
+      const prev = reservationsByOrderId.get(entry.orderId);
+      if (!prev || (Number(entry.filledSize) || 0) > (Number(prev.filledSize) || 0)) {
+        reservationsByOrderId.set(entry.orderId, entry);
+      }
+    }
+    let unbookedSpend = 0;
+    let unbookedAsset = 0;
+    let unbookedBuyCount = 0;
+    for (const u of reservationsByOrderId.values()) {
+      const recordedSize = typeof fillLedger?.getRecordedSizeForOrder === 'function'
+        ? fillLedger.getRecordedSizeForOrder(u.orderId)
+        : 0;
+      const filledSize = Number(u.filledSize) || 0;
+      const unbookedSize = Math.max(0, filledSize - recordedSize);
+      if (unbookedSize > 0) {
+        unbookedSpend += unbookedSize * (Number(u.unitCost) || 0);
+        unbookedAsset += unbookedSize;
+        if (recordedSize === 0) unbookedBuyCount += 1;
+      }
+    }
     const postCancelAllocated = getAllocatedCapital() + unbookedSpend;
-    remainingBudget = Math.min(config.maxUsdcDeployed - postCancelAllocated, postCancelQuote);
-    if (remainingBudget < (config.baseSizeUsdc || 50)) {
-      return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel ($${remainingBudget.toFixed(2)} left — $${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap, $${postCancelQuote.toFixed(2)} ${quoteCurrency} available). The old ladder was cancelled but not rebuilt — call rebuildLadder again if appropriate.` };
+    const remainingBudget = Math.min(config.maxUsdcDeployed - postCancelAllocated, postCancelQuote);
+    if (remainingBudget < minOrderSize) {
+      if (hasExistingLadder) saveLiveState();
+      if (cancelTimeSpend > 0) {
+        return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel ($${remainingBudget.toFixed(2)} left — $${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap, $${postCancelQuote.toFixed(2)} ${quoteCurrency} available). The old ladder was cancelled but not rebuilt — call rebuildLadder again if appropriate.` };
+      }
+      return { success: false, message: `Exchange ${quoteCurrency} balance ($${postCancelQuote.toFixed(2)}) below min order size ($${minOrderSize}) after cancelling the old ladder ($${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap). Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
     }
-    if (postCancelAllocated !== allocatedCapital || postCancelQuote !== availableQuote) {
-      logger.info(`🔄 [${exchange}] Re-derived ladder budget after a cancel-time fill: $${remainingBudget.toFixed(2)} (allocated=$${postCancelAllocated.toFixed(2)}, was $${allocatedCapital.toFixed(2)}; available ${quoteCurrency}=$${postCancelQuote.toFixed(2)}, was $${availableQuote.toFixed(2)})`);
+    if (postCancelAllocated !== allocatedCapital || postCancelQuote !== preCancelAvailableQuote) {
+      logger.info(`🔄 [${exchange}] Re-derived ladder budget after cancel: $${remainingBudget.toFixed(2)} (allocated=$${postCancelAllocated.toFixed(2)}, was $${allocatedCapital.toFixed(2)}; available ${quoteCurrency}=$${postCancelQuote.toFixed(2)}, was $${preCancelAvailableQuote.toFixed(2)})`);
     }
 
     if (settingsChanged()) {
-      saveLiveState();
+      if (hasExistingLadder) saveLiveState();
       return { success: false, message: hadLadder ? `The old ladder was cancelled. ${changedMessage}` : changedMessage };
     }
 
-    // Build new ladder
-    const ladder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement(), postCancelAllocated);
-
-    if (ladder.levels.length === 0) {
-      return { success: false, message: 'Ladder build produced 0 levels — price may be at or below floor' };
+    // Build and admit new ladder through the exact same risk-cap planner as evaluateLadderEntry (#2812)
+    const plan = planAdmittedLadder({
+      exchange,
+      config,
+      positionState,
+      marketState: getMarketState(),
+      priceIncrement: getPriceIncrement(),
+      remainingBudget,
+      allocatedCapital: postCancelAllocated,
+      unbookedBuyCount,
+      unbookedAsset,
+      riskManager,
+      fillLedger,
+      orderExecutor: getOrderExecutor(),
+      logger,
+      buildLadderFromMarket,
+      allowsMacroEntries,
+    });
+    if (!plan.admitted) {
+      if (hasExistingLadder) saveLiveState();
+      return { success: false, message: plan.message };
     }
+    const { ladder } = plan;
 
     logger.info(`📊 [${exchange}] Rebuilding ladder: ${ladderCalculator.getSummary(ladder)}`);
 
@@ -881,14 +1005,20 @@ const createOperatorActions = ({
     }
     if (result.notAdmitted && result.orders.length === 0) {
       saveLiveState();
-      return { success: false, message: 'The engine stopped or the fund started draining before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
+      return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
     }
+
+    // Retain any cancel-time filled rung still awaiting polling alongside the new rungs.
+    const placedIds = new Set(result.orders.map((o) => o.orderId));
+    const retainedUnbooked = (positionState.pendingLadderOrders || []).filter(
+      (o) => cancelSync.unbookedFillIds.has(o.orderId) && !placedIds.has(o.orderId)
+    );
 
     // Update position state
     positionState.ladderActive = true;
     positionState.ladderPlacedAt = Date.now();
     positionState.ladderLowerBound = ladder.lowerBound;
-    positionState.pendingLadderOrders = result.orders;
+    positionState.pendingLadderOrders = [...retainedUnbooked, ...result.orders];
 
     const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(getMarketState().lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
     logger.info(`📊 [${exchange}] ${msg}`);
@@ -929,19 +1059,46 @@ const createOperatorActions = ({
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
-    const hadLadder = positionState.ladderActive;
+    const executorLadderOrders = typeof getOrderExecutor().getPendingLadderOrders === 'function'
+      ? getOrderExecutor().getPendingLadderOrders()
+      : [];
+    const hadLadder = Boolean(
+      positionState.ladderActive
+      || (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
+      || executorLadderOrders.length > 0
+    );
     let cancelled = 0;
+    let cancelResult = null;
 
     if (hadLadder) {
-      const result = await getOrderExecutor().cancelAllLadderOrders();
-      cancelled = result.cancelled;
+      try {
+        cancelResult = await getOrderExecutor().cancelAllLadderOrders();
+      } catch (err) {
+        syncLadderStateAfterCancel(positionState, getOrderExecutor(), null);
+        saveLiveState();
+        throw err;
+      }
+      cancelled = cancelResult?.cancelled || 0;
       logger.info(`🧹 [${exchange}] Cancelled ${cancelled} ladder orders`);
     }
 
-    positionState.ladderActive = false;
-    positionState.ladderPlacedAt = null;
-    positionState.ladderLowerBound = 0;
-    positionState.pendingLadderOrders = [];
+    const cancelSync = syncLadderStateAfterCancel(positionState, getOrderExecutor(), cancelResult);
+    if (cancelSync.uncancelledCount > 0) {
+      logger.warn(
+        `⚠️ [${exchange}] Ladder cancel left ${cancelSync.uncancelledCount} uncancelled order(s) — retaining in pendingLadderOrders and keeping ${config.entryMode} mode`,
+        {
+          cancelled,
+          remainingTracked: cancelSync.remainingTracked,
+          uncancelledCount: cancelSync.uncancelledCount,
+          orderIds: cancelSync.uncancelledOrders.map((o) => o.orderId),
+        }
+      );
+      saveLiveState();
+      return {
+        success: false,
+        message: `Cancelled ${cancelled} ladder orders, but ${cancelSync.uncancelledCount} order(s) failed to cancel and remain tracked — retry cancelLadder`,
+      };
+    }
 
     // Switch config to reactive
     config.entryMode = 'reactive';
@@ -949,8 +1106,9 @@ const createOperatorActions = ({
 
     saveLiveState();
 
+    const unbookedNote = cancelSync.unbookedCount > 0 ? ` (${cancelSync.unbookedCount} filled during cancel — awaiting booking)` : '';
     const msg = hadLadder
-      ? `Cancelled ${cancelled} ladder orders, switched to reactive mode`
+      ? `Cancelled ${cancelled} ladder orders${unbookedNote}, switched to reactive mode`
       : 'No active ladder — switched to reactive mode';
     logger.info(`🔄 [${exchange}] ${msg}`);
     return { success: true, message: msg };

@@ -39,7 +39,7 @@ const { applyCycleBuysAutoReset } = require('./cycle-buys-baseline');
 const { tradeEvents } = require('./trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('./shared-utils');
 const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
-const { trimLadderToLimits } = require('./ladder-calculator');
+const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
   getLadderAutoSwitch, resolveEffectiveEntryMode,
@@ -253,16 +253,13 @@ const createEntryEvaluator = ({
 
       // Cycle-buys cap, as in reactive mode: each rung that fills is a cycle
       // buy, so the ladder may not plan more rungs than the cap leaves room for.
-      const cycleCheck = riskManager.checkCycleBuysLimit(positionState.cycleBuys);
-      if (cycleCheck.shouldReset) {
-        logger.info(`🔄 [${exchange}] Cycle buys auto-reset triggered, resetting buys ${positionState.cycleBuys} -> 0`);
-        applyCycleBuysAutoReset(positionState, fillLedger);
-      }
-      if (!cycleCheck.allowed) {
-        reportEntryRiskCheck(cycleCheck);
+      const preflight = checkLadderCycleAndMacro({
+        exchange, config, positionState, riskManager, fillLedger, logger, allowsMacroEntries,
+      });
+      if (!preflight.allowed) {
+        if (preflight.riskCheck) reportEntryRiskCheck(preflight.riskCheck);
         return;
       }
-      const remainingRungs = Math.max(0, config.maxCycleBuys - positionState.cycleBuys);
 
       // Calculate remaining budget, capped at actual available balance
       let remainingBudget = config.maxUsdcDeployed - getAllocatedCapital();
@@ -292,38 +289,30 @@ const createEntryEvaluator = ({
       }
 
       const placeLadder = async () => {
-        // Build ladder first to determine actual level count (may be fewer than config due to min-size filtering)
-        const builtLadder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement());
-        // Keep only the rungs the cycle-buys and asset-exposure caps still allow
-        const ladder = trimLadderToLimits(builtLadder, {
-          maxRungs: remainingRungs,
-          fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset, cumulativeAsset).allowed,
+        const plan = planAdmittedLadder({
+          exchange,
+          config,
+          positionState,
+          marketState: getMarketState(),
+          priceIncrement: getPriceIncrement(),
+          remainingBudget,
+          riskManager,
+          fillLedger,
+          orderExecutor: getOrderExecutor(),
+          logger,
+          buildLadderFromMarket,
+          allowsMacroEntries,
+          preCheckedCycle: true,
         });
-        if (ladder.levels.length < builtLadder.levels.length) {
-          logger.info(`✂️ [${exchange}] Ladder trimmed ${builtLadder.levels.length} -> ${ladder.levels.length} rungs (maxCycleBuys=${config.maxCycleBuys}, cycleBuys=${positionState.cycleBuys}, maxAssetExposure=${config.maxAssetExposure || 'off'})`);
-        }
-        if (ladder.levels.length === 0 && builtLadder.levels.length > 0) {
-          // Nothing fits under the asset cap (the cycle-buys room was checked above)
-          reportEntryRiskCheck(riskManager.checkAssetCap(positionState.totalAsset, builtLadder.levels[0].assetQty));
-          return;
-        }
-
-        if (ladder.levels.length === 0) {
-          if (!getBudgetExhaustedWarningLogged()) {
+        if (!plan.admitted) {
+          if (plan.riskCheck) reportEntryRiskCheck(plan.riskCheck);
+          else if (plan.reason === 'empty_ladder' && !getBudgetExhaustedWarningLogged()) {
             logger.info(`ℹ️ [${exchange}] Ladder build produced 0 levels for budget $${remainingBudget.toFixed(2)}`);
             setBudgetExhaustedWarningLogged(true);
           }
           return;
         }
-
-        // Check order limit using actual built level count
-        const pendingCounts = getOrderExecutor().getPendingCounts();
-        const requiredSlots = ladder.levels.length + 1; // +1 for TP order
-
-        if (pendingCounts.total + requiredSlots > config.maxOpenOrders) {
-          logger.warn(`⚠️ [${exchange}] Insufficient order slots for ladder: need ${requiredSlots}, max=${config.maxOpenOrders}, current=${pendingCounts.total}`);
-          return;
-        }
+        const { ladder } = plan;
 
         // Every ladder-level cap passed (the cycle-buys check above, the asset cap here)
         reportEntryRiskCheck({ allowed: true, reason: null });
@@ -429,7 +418,7 @@ const createEntryEvaluator = ({
     logger.info(`⏸️ [${exchange}] Insufficient funds — pausing entries for ${cooldownMs / 1000}s`);
   };
 
-  const allowsMacroEntries = () => (getMacroRegime()?.getMultipliers().sizeMult ?? 1) > 0;
+  const allowsMacroEntries = () => allowsMacroLadderEntries(getMacroRegime);
 
   /**
    * Execute entry
