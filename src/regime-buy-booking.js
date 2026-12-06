@@ -408,7 +408,7 @@ const createBuyBooking = ({
       // Defense-in-depth: verify TP covers updated body size after merge
       if (body.tpOrderId && body.assetOnOrder > 0 && body.tpPrice > 0) {
         const sized = sizeBodyTpAt(body, body.tpPrice);
-        if (!('dust' in sized) && Math.abs(sized.sellQty - body.assetOnOrder) > 0.00000001) {
+        if (!('dust' in sized) && sized.sellQty > 0 && sized.incrementApplied !== false && Math.abs(sized.sellQty - body.assetOnOrder) > 0.00000001) {
           logger.warn(`⚠️ [${exchange}] Stale TP detected for body ${body.id.slice(-8)}: onOrder=${body.assetOnOrder}, expected=${sized.sellQty} — cancelling for re-place`);
           if (!orphanGate.blocks(body.id) && await cancelBodyTpForReplace(body, 'Post-merge stale-size') === 'cancelled') {
             await placeBodyTp(body);

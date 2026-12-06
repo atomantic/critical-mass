@@ -226,6 +226,77 @@ describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking 
     assert.equal(body.assetOnOrder, 50, 'in-memory body.assetOnOrder reflects adapter baseSize');
     const persisted = loadFundRegimeState('coinbase', pair)?.position?.celestialBodies?.find((b) => b.id === 'b-adapter');
     assert.equal(persisted?.assetOnOrder, 50, 'persisted body.assetOnOrder reflects adapter baseSize');
+
+    // While productDetails is still unloaded, reconcileTick() must NOT treat the
+    // adapter-floored assetOnOrder (50) as stale vs unfloored sizeBodyTpAt (50.40098039).
+    const cancels = [];
+    adapter.getOrder = async () => ({ status: 'OPEN', filledSize: 0 });
+    adapter.cancelOrder = async (id) => { cancels.push(id); return { success: true }; };
+    await eng._test.reconcileTick();
+    assert.deepEqual(cancels, [], 'reconcile must not churn a healthy TP while baseIncrement is unloaded');
+    assert.equal(body.tpOrderId, 'tp-adapter-floored');
+    assert.equal(body.assetOnOrder, 50);
+  });
+
+  it('cancels an accepted TP when unloaded increments cause adapter flooring to break the $0.01 P&L floor, and does not thrash', async () => {
+    const pair = nextPair();
+    const product = { baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' };
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    // At 1% ($10.10): unfloored 50.65 clears $0.01 (+$2.03), but adapter-floored 50 loses -$4.505.
+    eng.updateConfig({ tpMinPercent: 1, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+    eng._test.setRunning(true);
+    eng._test.setProductDetails(null);
+
+    const placed = [];
+    const cancelled = [];
+    const adapter = {
+      name: 'coinbase',
+      getOpenOrders: async () => [],
+      placeLimitSell: async (_productId, baseAmount, price, opts) => {
+        const prepared = prepareLimitOrder(product, baseAmount, price);
+        const orderId = `tp-underwater-${placed.length + 1}`;
+        placed.push({ orderId, baseAmount, roundedAmount: prepared.roundedAmount });
+        return {
+          success: true,
+          orderId,
+          clientOrderId: opts.clientOrderId,
+          status: 'OPEN',
+          baseSize: prepared.roundedAmount,
+          limitPrice: prepared.roundedPrice,
+        };
+      },
+      cancelOrder: async (orderId) => {
+        cancelled.push(orderId);
+        return { success: true };
+      },
+      getOrder: async (orderId) => ({
+        status: cancelled.includes(orderId) ? 'CANCELLED' : 'OPEN',
+        filledSize: 0,
+      }),
+    };
+    eng._test.setAdapter(adapter);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, cancelRateLimitMs: 0 }, adapter, pair, {}, pair);
+    executors.push(exec);
+    eng._test.setOrderExecutor(exec);
+
+    const pos = eng._getPositionState();
+    const body = makeBody({ id: 'b-underwater', assetQty: 50.9, avgPrice: 10, costBasis: 509 });
+    pos.celestialBodies = [body];
+    pos.totalAsset = 50.9;
+    pos.totalCostBasis = 509;
+
+    await eng._test.placeTakeProfitOrder();
+    assert.equal(placed.length, 1);
+    assert.deepEqual(cancelled, ['tp-underwater-1'], 'underwater adapter-floored TP is cancelled immediately');
+    assert.equal(body.tpOrderId, null, 'body does not keep the cancelled underwater TP');
+    assert.equal(body.assetOnOrder, 0);
+    const persisted = loadFundRegimeState('coinbase', pair)?.position?.celestialBodies?.find((b) => b.id === 'b-underwater');
+    assert.equal(persisted?.tpOrderId, null, 'disk state reflects the cancelled TP');
+
+    // A second placement pass before productDetails loads must not place/cancel thrash.
+    await eng._test.placeTakeProfitOrder();
+    assert.equal(placed.length, 1, 'no repeat place/cancel churn while baseIncrement stays unloaded');
   });
 });
 

@@ -84,6 +84,7 @@ const createTpPlacement = ({
   saveLiveStateGuarded,
 }) => {
   const negativePnlLoggedPrice = new WeakMap(); // body -> last rejected TP price; no persisted state
+  const flooredNegativePnlKey = new WeakMap(); // body -> last (tpPrice:assetQty:costBasis) cancelled after adapter flooring broke the $0.01 floor while baseIncrement was unloaded
   const gateLoggedFor = new Map(); // bodyId -> gate description last logged by placeBodyTp
 
   /**
@@ -115,7 +116,7 @@ const createTpPlacement = ({
    * when even the floored full body is below the minimum.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {number} tpPrice - TP price
-   * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean, belowMinSellQty?: number, baseMinSize?: number}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
+   * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean, incrementApplied: boolean, belowMinSellQty?: number, baseMinSize?: number}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
   const sizeBodyTpAt = (body, tpPrice) => {
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
@@ -149,6 +150,7 @@ const createTpPlacement = ({
           sellQty: fallbackSellQty,
           holdbackQty: roundAsset(body.assetQty - fallbackSellQty),
           fullQtyFallback: true,
+          incrementApplied: hasBaseIncrement,
           belowMinSellQty: checkQty,
           baseMinSize: effectiveMinSize,
         };
@@ -160,10 +162,11 @@ const createTpPlacement = ({
         sellQty: flooredSellQty,
         holdbackQty: roundAsset(body.assetQty - flooredSellQty),
         fullQtyFallback: false,
+        incrementApplied: true,
       };
     }
 
-    return { sellQty: raw.sellQty, holdbackQty: raw.holdbackQty, fullQtyFallback: false };
+    return { sellQty: raw.sellQty, holdbackQty: raw.holdbackQty, fullQtyFallback: false, incrementApplied: false };
   };
 
   /**
@@ -397,6 +400,14 @@ const createTpPlacement = ({
       return false;
     }
     const { tpPrice, sellQty, holdbackQty, tierCfg } = plan;
+    const parsedBaseIncrement = parseFloat(getProductDetails()?.baseIncrement);
+    const hasLoadedBaseIncrement = Number.isFinite(parsedBaseIncrement) && parsedBaseIncrement > 0;
+    const flooredCacheKey = `${tpPrice}:${body.assetQty}:${body.costBasis}`;
+    if (!hasLoadedBaseIncrement && flooredNegativePnlKey.get(body) === flooredCacheKey) {
+      return false;
+    }
+    if (hasLoadedBaseIncrement) flooredNegativePnlKey.delete(body);
+
     if (plan.fullQtyFallback) {
       logger.info(`📏 [${exchange}] Body ${body.id.slice(-8)} sellQty ${plan.fullQtyFallback.sellQty} below exchange min ${plan.fullQtyFallback.baseMinSize}, selling full qty ${plan.fullQtyFallback.fullQty} (${holdbackQty > 0 ? `holdback=${holdbackQty}` : 'no holdback'})`);
     }
@@ -408,9 +419,14 @@ const createTpPlacement = ({
     // so startup placed a second sell beside the untracked original.
     // A body merged away or closed while the POST was in flight must never
     // take the order: it would be a TP for asset another body (or nobody) owns.
+    const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE;
     const resolvePlacedSize = (baseSize) => (
       Number.isFinite(baseSize) && baseSize > 0 ? roundAsset(baseSize) : sellQty
     );
+    const hadRecovery = 'recovery' in body;
+    const prevRecovery = body.recovery;
+    const hadManualTpPct = 'manualTpPct' in body;
+    const prevManualTpPct = body.manualTpPct;
     const isAttached = () => (positionState.celestialBodies || []).includes(body);
     const adoptTpOrder = (orderId, placedSize = sellQty) => {
       body.tpOrderId = orderId;
@@ -472,7 +488,43 @@ const createTpPlacement = ({
 
     if (result.success) {
       const placedQty = resolvePlacedSize(result.baseSize);
-      const actualHoldbackQty = roundAsset(body.assetQty - placedQty);
+      const estAcceptedPnl = placedQty * tpPrice * (1 - feeRatePerSide) - body.costBasis;
+      // When productDetails.baseIncrement was unloaded during planning, the adapter
+      // may floor sellQty down far enough to break the $0.01 cash-recovery floor.
+      // onAccepted already persisted ownership (crash-safe); cancel cleanly if
+      // unexecuted, otherwise retain ownership so reconcile/polling books any fill.
+      if (placedQty < sellQty && estAcceptedPnl < 0.01) {
+        logger.warn(
+          `🚫 [${exchange}] Body ${body.id.slice(-8)} accepted TP ${result.orderId.slice(0, 8)} floored to ${placedQty} ${baseCurrency} yields $${estAcceptedPnl.toFixed(4)} < $0.01 — cancelling to prevent negative P&L`,
+          { bodyId: body.id, orderId: result.orderId, plannedQty: sellQty, placedQty, tpPrice, estAcceptedPnl }
+        );
+        const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, result.orderId)
+          .catch(err => ({ cancelled: false, filled: false, filledSize: 0, error: err.message }));
+        if (cancelResult.cancelled && !(cancelResult.filledSize > 0)) {
+          if (body.tpOrderId === result.orderId) {
+            body.tpOrderId = null;
+            body.tpPrice = 0;
+            body.assetOnOrder = 0;
+            if (hadRecovery) body.recovery = prevRecovery;
+            else delete body.recovery;
+            if (plan.recovery) {
+              if (hadManualTpPct) body.manualTpPct = prevManualTpPct;
+              else delete body.manualTpPct;
+            }
+            celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+            if (!isDryRun) saveLiveStateGuarded('body-tp-floored-negative-pnl');
+          }
+          if (!hasLoadedBaseIncrement) flooredNegativePnlKey.set(body, flooredCacheKey);
+          return false;
+        }
+        if (!isAttached()) return false;
+        logger.warn(
+          `⚠️ [${exchange}] Body ${body.id.slice(-8)} underwater TP ${result.orderId.slice(0, 8)} cancel was not clean (cancelled=${!!cancelResult.cancelled}, filled=${!!cancelResult.filled}, filledSize=${cancelResult.filledSize || 0}) — retaining ownership for fill booking/reconcile`,
+          { bodyId: body.id, orderId: result.orderId, placedQty, tpPrice }
+        );
+      }
+
+      const actualHoldbackQty = Math.max(0, roundAsset(body.assetQty - placedQty));
       adoptTpOrder(result.orderId, placedQty);
       linkBodyBuysToTp(body, result.orderId);
 
