@@ -56,6 +56,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @property {() => number} getAllocatedCapital
  * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
  * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
+ * @property {(placedOrders: Array<any>, label: string) => Promise<boolean>} [abandonLadderPlacedDuringDrain]
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['refreshRealizedFromCyclePairs']} refreshRealizedFromCyclePairs
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['syncActiveCycleIdAfterRecalc']} syncActiveCycleIdAfterRecalc
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['resyncLiveCycleCountersAfterRecalc']} resyncLiveCycleCountersAfterRecalc
@@ -81,6 +82,7 @@ const createOperatorActions = ({
   placeBodyTpWithRetry,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
+  abandonLadderPlacedDuringDrain = async () => false,
   // State persistence (regime-state-persistence)
   refreshRealizedFromCyclePairs,
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
@@ -857,6 +859,9 @@ const createOperatorActions = ({
     const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
     if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder rebuild')) {
       return { success: false, message: 'A cycle reset ran while the new ladder was being placed, so it was cancelled — rebuild again if appropriate.' };
+    }
+    if (await abandonLadderPlacedDuringDrain(result.orders, 'Ladder rebuild')) {
+      return { success: false, message: 'The fund started draining while the new ladder was being placed — the newly placed rungs were cancelled.' };
     }
     if (result.notAdmitted && result.orders.length === 0) {
       saveLiveState();
