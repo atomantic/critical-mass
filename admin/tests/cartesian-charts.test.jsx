@@ -182,7 +182,7 @@ describe('BTCPriceChart', () => {
 describe('ScorecardAnalysis charts', () => {
   it('names the heatmap table and exposes its headers and sample counts', async () => {
     const analysis = {
-      summary: { predictions: 10, outcomes: 4, perpDirectionalOutcomes: 3, perpDirectionalAccuracy: 55 },
+      summary: { predictions: 10, outcomes: 4 },
       catalog: { indicators: [{ key: 'rsi', label: 'RSI' }], timeframes: ['1m', '5m', '15m'] },
       heatmap: { rsi: {
         '1m': { correct: 2, total: 3, accuracy: 66.7 },
@@ -214,7 +214,7 @@ describe('ScorecardAnalysis charts', () => {
   it('draws accuracy ticks, the 50% coin-flip line and hovered tooltips', async () => {
     stubBox(600, 192)
     const analysis = {
-      summary: { predictions: 10, outcomes: 4 },
+      summary: { predictions: 10, outcomes: 4, perpDirectionalOutcomes: 3, perpDirectionalAccuracy: 55 },
       catalog: { indicators: [{ key: 'rsi', label: 'RSI' }, { key: 'macd', label: 'MACD' }], timeframes: ['1m'] },
       perpAccuracyOverTime: [
         { hour: '2026-10-18T09', accuracy: 40 },

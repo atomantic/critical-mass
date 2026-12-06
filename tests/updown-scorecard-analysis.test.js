@@ -140,7 +140,7 @@ describe('shared outcome interpretation', () => {
     assert.equal(analysis.contractAnalysis, null)
     assert.equal(analysis.perpAnalysis, null)
     assert.deepEqual(analysis.summary, {
-      accuracy: null, perpDirectionalAccuracy: null, predictions: 0, outcomes: 0,
+      accuracy: null, perpDirectionalAccuracy: null, perpDirectionalOutcomes: 0, predictions: 0, outcomes: 0,
       bestIndicator: null, worstIndicator: null, bestTimeframe: null, bestWindow: null,
       perpRealizedPnl: null, perpWinRate: null, perpRounds: 0,
     })
