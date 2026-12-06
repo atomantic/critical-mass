@@ -1,8 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import gatewayListen from '../src/gateway-listen.js'
 
-const { isLoopbackHost } = gatewayListen
+const isLoopbackPeer = (addr) => {
+  const host = String(addr || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]
+  if (!host) return false
+  const mapped = host.startsWith('::ffff:') ? host.slice(7) : host
+  return mapped === '::1' || mapped === 'localhost' || mapped.startsWith('127.')
+}
 
 // Default ports matching ecosystem.config.cjs
 const UI_PORT = parseInt(process.env.VITE_PORT || '5571')
@@ -26,7 +30,7 @@ export default defineConfig({
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq, req) => {
             const peer = req.socket?.remoteAddress || ''
-            if (!isLoopbackHost(peer)) {
+            if (!isLoopbackPeer(peer)) {
               proxyReq.setHeader('x-forwarded-for', peer || 'unknown')
             }
           })
