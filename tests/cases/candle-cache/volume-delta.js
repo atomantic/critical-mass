@@ -121,6 +121,34 @@ describe('candle-cache live trade-stream volume via processTrade (#2819)', () =>
     assert.equal(candle.volume, 21, '2 + 3 + 1 from trades + 15 missed during stall');
   });
 
+  it('settles sub-30s trade-stream gaps (>10s) and persistent ticker excess before a 24h rolloff without disturbing OHLC (#2819)', () => {
+    // Case A: sub-30s reconnect gap (15s) resumes trades before 30s timeout.
+    const cacheA = createCandleCache();
+    cacheA.processTrade('coinbase', 100, T0, 2);
+    cacheA.processTick('coinbase', 999, T0 + 2_000, 5000);
+    cacheA.processTrade('coinbase', 101, T0 + 5_000, 3);
+    // 15s reconnect gap (>10s, <30s): 8 BTC trade off-stream; trade resumes at T0 + 20s with 1 BTC.
+    cacheA.processTrade('coinbase', 102, T0 + 20_000, 1);
+    cacheA.processTick('coinbase', 998, T0 + 21_000, 5012); // 3 + 8 missed + 1 resumed = 12 over 5000
+    cacheA.processTrade('coinbase', 103, T0 + 60_000, 1); // finalize T0 minute
+    const [candleA] = cacheA.getCandles('coinbase', '1m');
+    assert.equal(candleA.high, 102, 'settling gap must not inject ticker price 998 into OHLC');
+    assert.equal(candleA.volume, 14, '2 + 3 + 1 from trades + 8 from 15s reconnect gap');
+
+    // Case B: persistent unbooked excess (>10s) settles BEFORE a subsequent 24h rolloff shrinks volume24h.
+    const cacheB = createCandleCache();
+    cacheB.processTrade('coinbase', 100, T0, 2);
+    cacheB.processTick('coinbase', 100, T0 + 2_000, 5000);
+    // Unbooked +8 BTC appears at T0 + 5s and persists past 10s at T0 + 16s, then 24h rolloff drops volume24h at T0 + 18s.
+    cacheB.processTick('coinbase', 999, T0 + 5_000, 5008);
+    cacheB.processTick('coinbase', 999, T0 + 16_000, 5008);
+    cacheB.processTick('coinbase', 999, T0 + 18_000, 4800);
+    cacheB.processTrade('coinbase', 101, T0 + 60_000, 1); // finalize T0 minute
+    const [candleB] = cacheB.getCandles('coinbase', '1m');
+    assert.equal(candleB.high, 100, 'settling persistent excess keeps trade close without injecting ticker 999');
+    assert.equal(candleB.volume, 10, '2 from trade + 8 settled before 24h rolloff');
+  });
+
   it('does not double-count late trades older than the 1m REST seed fetch (#2819)', async (t) => {
     const bucketStart = Math.floor(T0 / 60_000) * 60_000;
     const fetchNow = bucketStart + 20_000;
