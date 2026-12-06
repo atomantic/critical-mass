@@ -1,7 +1,7 @@
 // @ts-check
 
 const { createSentinelService } = require('./sentinel-service');
-const { getSentinelConfig, updateSentinelConfig } = require('../config-utils');
+const { getSentinelConfig, updateSentinelConfigAsync } = require('../config-utils');
 const { monitorLifecycle } = require('../monitor-feature');
 const registerRoutes = require('../routes/sentinel-routes');
 
@@ -23,7 +23,7 @@ const createFeature = ({ io, readJSON, writeJSON, DATA_DIR, providers }) => {
   return {
     name: 'sentinel',
     room: 'sentinel',
-    routes: (app) => registerRoutes(app, { sentinelService: service, getSentinelConfig, updateSentinelConfig }),
+    routes: (app) => registerRoutes(app, { sentinelService: service, getSentinelConfig, updateSentinelConfig: updateSentinelConfigAsync }),
     ...monitorLifecycle('Sentinel', service),
     health: () => summarizeSentinel(service.getStatus()),
   };

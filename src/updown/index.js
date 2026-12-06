@@ -1,7 +1,7 @@
 // @ts-check
 const path = require('node:path');
 const { createContextLogger } = require('../logger');
-const { getUpDownConfig, setUpDownPriceSource, getDefaultPair } = require('../config-utils');
+const { getUpDownConfig, setUpDownPriceSourceAsync, getDefaultPair } = require('../config-utils');
 const { isMaintenanceActive } = require('../restore-maintenance');
 const { createBtcTickListener } = require('../btc-tick-filter');
 const { createTradeLog } = require('./trade-log');
@@ -60,7 +60,7 @@ const createFeature = (ctx, built) => {
       if (error) throw new Error(error);
       return priceSource;
     },
-    setPriceSource: setUpDownPriceSource,
+    setPriceSource: setUpDownPriceSourceAsync,
     isMaintenanceActive,
     getContractHalfSpread: getUpDipHalfSpread,
     // Built below; read when a reset is requested.

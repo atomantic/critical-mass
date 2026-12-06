@@ -48,7 +48,7 @@ const validateConfig = (body, logger) => {
 
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app
- * @param {{sentinelService: import('./route-utils').MonitorRouteService, getSentinelConfig: () => ({enabled?: boolean} & Record<string, unknown>), updateSentinelConfig: (value: object) => void}} deps
+ * @param {{sentinelService: import('./route-utils').MonitorRouteService, getSentinelConfig: () => ({enabled?: boolean} & Record<string, unknown>), updateSentinelConfig: (value: object) => unknown}} deps
  */
 module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfig }) => {
   registerMonitorRoutes(app, '/api/sentinel', sentinelService, {

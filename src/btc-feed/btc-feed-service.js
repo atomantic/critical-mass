@@ -38,7 +38,7 @@ const PRUNE_INTERVAL_MS = 86_400_000;
 
 /**
  * @param {{to: (room: string) => {emit: (event: string, payload: any) => void}}} io - realtime bus
- * @param {{DATA_DIR: string, now?: () => number, createTradeFeed?: Function, createIndexClient?: Function, createTradeClient?: Function, createIndexHistory?: Function, createSecondRecorder?: Function, logger?: any}} deps
+ * @param {{DATA_DIR: string, now?: () => number, createTradeFeed?: Function, createIndexClient?: Function, createTradeClient?: Function, createIndexHistory?: Function, createSecondRecorder?: Function, recordSeconds?: boolean, logger?: any}} deps
  */
 const createBtcFeedService = (io, {
   DATA_DIR,
@@ -48,6 +48,7 @@ const createBtcFeedService = (io, {
   createTradeClient = tradeClient.createTradeClient,
   createIndexHistory = indexHistory.createIndexHistory,
   createSecondRecorder = secondRecorder.createSecondRecorder,
+  recordSeconds = true,
   logger = createContextLogger({ module: 'btc-feed' }),
 }) => {
   const bars = createSecondBars({ now });
@@ -247,6 +248,7 @@ const createBtcFeedService = (io, {
   const openSeconds = new Map();
   /** @param {'coinbase' | 'index' | 'btcUsd'} source */
   const noteAccepted = (source, value) => {
+    if (!recordSeconds) return;
     const t = Math.floor(now() / SECOND_MS) * SECOND_MS;
     const slot = openSeconds.get(t) ?? { t, coinbase: null, index: null, btcUsd: null };
     slot[source] = value;
@@ -255,6 +257,7 @@ const createBtcFeedService = (io, {
 
   /** Write every second that is fully past (or all open seconds on stop), oldest first; the timer may fire late without moving a value. */
   const flushSeconds = (flushAll = false) => {
+    if (!recordSeconds) return;
     const at = now();
     for (const slot of [...openSeconds.values()].sort((x, y) => x.t - y.t)) {
       if (!flushAll && slot.t + SECOND_MS > at) break;
@@ -268,6 +271,7 @@ const createBtcFeedService = (io, {
   };
 
   const prune = () => {
+    if (!recordSeconds) return;
     seconds.prune().catch((err) => logger.warn(`⚠️ [btc-feed] Second record prune failed: ${err.message}`, { error: err.message }));
   };
 
@@ -278,8 +282,10 @@ const createBtcFeedService = (io, {
     timers = [
       setInterval(emitChanges, EMIT_INTERVAL_MS),
       setInterval(() => { for (const source of sources) source.check(); }, WATCHDOG_INTERVAL_MS),
-      setInterval(() => flushSeconds(), SECOND_MS),
-      setInterval(prune, PRUNE_INTERVAL_MS),
+      ...(recordSeconds ? [
+        setInterval(() => flushSeconds(), SECOND_MS),
+        setInterval(prune, PRUNE_INTERVAL_MS),
+      ] : []),
     ];
     prune();
     for (const timer of timers) timer.unref?.();
@@ -291,7 +297,10 @@ const createBtcFeedService = (io, {
     for (const timer of timers) clearInterval(timer);
     timers = [];
     for (const source of sources) source.close();
-    flushSeconds(true);
+    if (recordSeconds) {
+      flushSeconds(true);
+      seconds.flush?.();
+    }
   };
 
   /** @param {number} seconds */

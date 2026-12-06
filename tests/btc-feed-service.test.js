@@ -42,6 +42,7 @@ const setup = (t, over = {}) => {
     },
     createSecondRecorder: () => ({
       record: (row) => secondRows.push(row),
+      flush: async () => { secondCalls.push('flush'); },
       pause: async () => { secondCalls.push('pause'); },
       resume: () => { secondCalls.push('resume'); },
       prune: async () => { secondCalls.push('prune'); return 0; },
@@ -721,6 +722,32 @@ describe('BTC feed lifecycle', () => {
     assert.deepEqual(recorded, [{ t: T0 + 3000, coinbase: null, index: 51, btcUsd: null }]);
     assert.equal(logs.warn.length, 1);
     assert.match(logs.warn[0], /disk full/);
+  });
+
+  it('flushes buffered second recorder writes on stop', (t) => {
+    const { service, secondCalls } = setup(t);
+    service.start();
+    secondCalls.length = 0;
+    service.stop();
+    assert.deepEqual(secondCalls, ['flush']);
+  });
+
+  it('skips second-bar recording and pruning when recordSeconds is false', (t) => {
+    const { service, trades, indexes, tradeClients, secondRows, secondCalls, trade, index, cryptoTrade, tick } = setup(t, {
+      deps: { recordSeconds: false },
+    });
+    service.start();
+    trades[0].callbacks.onConnect();
+    indexes[0].callbacks.onConnect();
+    tradeClients[0].callbacks.onConnect();
+    tick(1500);
+    trade(trades[0], { price: 100.5, timestamp: Date.now() });
+    index(indexes[0], 99, Date.now());
+    cryptoTrade(tradeClients[0], { price: 98, timestamp: Date.now() });
+    tick(2000);
+    service.stop();
+    assert.deepEqual(secondRows, []);
+    assert.deepEqual(secondCalls, []);
   });
 
   it('opens nothing before start', (t) => {

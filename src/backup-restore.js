@@ -11,7 +11,7 @@
 const fs = require('fs');
 const { isDeepStrictEqual } = require('node:util');
 const path = require('path');
-const { applyStagedFiles, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
+const { applyStagedFiles, applyStagedFilesAsync, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('./legacy-namespace-migration');
 const { RUNNING_FLAG } = require('./engine-liveness');
 const {
@@ -515,32 +515,63 @@ const stageRestore = async (filename, options = {}) => {
   }
 };
 
-/** Commit the validated staging tree under the existing rollback journal. */
-const applyStaged = (handle) => {
-  const { tempDir, live, absent, filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
+const prepareStagedApply = (handle) => {
+  const { tempDir, live, absent, filename, logger, restoredConfig, legacy, discard } = handle;
   const { dataDir } = live;
-  let handedOff = false;
-  try {
-    const checked = checkLiveDestination(live);
-    const refusal = checked.ok === false ? checked : handle.checkConfig();
-    if (refusal) {
-      discard();
-      return { success: false, code: refusal.code, error: refusal.error };
-    }
-    stageMergedPlacementIntents(tempDir, dataDir);
-    handedOff = true;
-    const applied = applyStagedFiles({
+  const checked = checkLiveDestination(live);
+  const refusal = checked.ok === false ? checked : handle.checkConfig();
+  if (refusal) {
+    discard();
+    return { refusal: { success: false, code: refusal.code, error: refusal.error } };
+  }
+  stageMergedPlacementIntents(tempDir, dataDir);
+  return {
+    applyParams: {
       dataDir, stageDir: tempDir, filename, logger, absent,
       skip: (name, isRoot, rel) => isRestoreSkippedPath(name, isRoot, rel, { legacy, restoresConfig: Boolean(restoredConfig) }),
-    });
+    },
+  };
+};
+
+const handleStagedApplyError = (handle, handedOff, error) => {
+  const { live, filename, logger, discard } = handle;
+  const journaled = handedOff && fs.existsSync(path.join(live.dataDir, JOURNAL_FILENAME));
+  if (!journaled) discard();
+  logger.error(`❌ 💾 Restore failed while preparing ${filename}: ${error.message}`, { action: 'restore-stage', filename, error: error.message });
+  return {
+    success: false, code: 'staging-failed', ...(journaled && { rolledBack: false }),
+    error: `Restore failed while preparing the archive: ${error.message}. ${journaled ? 'The rollback journal will recover the data directory on next start.' : 'No files were changed.'}`,
+  };
+};
+
+/** Commit the validated staging tree under the existing rollback journal. */
+const applyStaged = (handle) => {
+  const { filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
+  let handedOff = false;
+  try {
+    const prepared = prepareStagedApply(handle);
+    if ('refusal' in prepared) return prepared.refusal;
+    handedOff = true;
+    const applied = applyStagedFiles(prepared.applyParams);
     return finishRestore({ applied, filename, logger, restoredConfig, legacy, droppedFields, cleanStage: discard });
   } catch (error) {
-    const journaled = handedOff && fs.existsSync(path.join(dataDir, JOURNAL_FILENAME));
-    if (!journaled) discard();
-    logger.error(`❌ 💾 Restore failed while preparing ${filename}: ${error.message}`, { action: 'restore-stage', filename, error: error.message });
-    return { success: false, code: 'staging-failed', ...(journaled && { rolledBack: false }),
-      error: `Restore failed while preparing the archive: ${error.message}. ${journaled ? 'The rollback journal will recover the data directory on next start.' : 'No files were changed.'}` };
+    return handleStagedApplyError(handle, handedOff, error);
   }
 };
 
-module.exports = { inspectBackup, stageRestore, applyStaged };
+/** Async counterpart of `applyStaged` that acquires restore ownership without blocking the event loop. */
+const applyStagedAsync = async (handle) => {
+  const { filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
+  let handedOff = false;
+  try {
+    const prepared = prepareStagedApply(handle);
+    if ('refusal' in prepared) return prepared.refusal;
+    handedOff = true;
+    const applied = await applyStagedFilesAsync(prepared.applyParams);
+    return finishRestore({ applied, filename, logger, restoredConfig, legacy, droppedFields, cleanStage: discard });
+  } catch (error) {
+    return handleStagedApplyError(handle, handedOff, error);
+  }
+};
+
+module.exports = { inspectBackup, stageRestore, applyStaged, applyStagedAsync };

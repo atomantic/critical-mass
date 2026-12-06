@@ -87,6 +87,36 @@ const saveState = (state, exchange = 'coinbase', pair) => {
 };
 
 /**
+ * Last-known `_saveVersion` per resolved `regime-state.json` path, paired with
+ * the file's stat signature (mtimeNs + ctimeNs + size + ino). Avoids reading
+ * and parsing the entire state file on every save when nothing external
+ * modified it, while still re-reading and enforcing monotonic versions if
+ * another process or operator wrote to the file.
+ * @type {Map<string, {signature: string, version: number}>}
+ */
+const knownSaveVersion = new Map();
+const MAX_KNOWN_SAVE_VERSIONS = 256;
+
+/**
+ * Record the known on-disk `_saveVersion` for `file` under `signature`.
+ * @param {string} file
+ * @param {string|null} signature
+ * @param {number} version
+ */
+const rememberSaveVersion = (file, signature, version) => {
+  if (signature === null) {
+    knownSaveVersion.delete(file);
+    return;
+  }
+  knownSaveVersion.delete(file);
+  if (knownSaveVersion.size >= MAX_KNOWN_SAVE_VERSIONS) {
+    const oldest = knownSaveVersion.keys().next().value;
+    if (oldest !== undefined) knownSaveVersion.delete(oldest);
+  }
+  knownSaveVersion.set(file, { signature, version });
+};
+
+/**
  * Load a regime bundle using the supplied defaults and migrations.
  * @param {string} exchange
  * @param {string|undefined} pair
@@ -102,6 +132,7 @@ const loadRegimeState = (exchange, pair, {
   const logger = createContextLogger({ exchange, pair });
 
   if (!(fileExists ?? fs.existsSync(stateFile))) {
+    knownSaveVersion.delete(stateFile);
     return {
       position: createInitialRegimePositionState(),
       regime: createInitialRegimeState(),
@@ -110,7 +141,11 @@ const loadRegimeState = (exchange, pair, {
     };
   }
 
+  // Stat BEFORE reading: a write landing between the two leaves the recorded
+  // signature older than disk, so the next save re-reads rather than skipping.
+  const signature = statSignature(stateFile);
   const data = readStateObject(stateFile, 'regime-state');
+  rememberSaveVersion(stateFile, signature, data.position?._saveVersion || 0);
   const legacyMissingDeposited = data.position?.depositedCapital == null;
   migrateLegacyPositionFields(data);
 
@@ -144,17 +179,26 @@ const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = 
   fs.mkdirSync(dir, { recursive: true });
 
   let diskVersion = 0;
-  if (fs.existsSync(stateFile)) {
-    try {
-      diskVersion = readStateObject(stateFile, 'regime-state').position?._saveVersion || 0;
-    } catch (err) {
-      const quarantinePath = quarantineFile(stateFile, logger);
-      if (!quarantinePath) {
-        throw new Error(`Cannot save regime state: unreadable file at ${stateFile} could not be quarantined. Repair the file or quarantine permissions, then retry.`, { cause: err });
+  if (!fs.existsSync(stateFile)) {
+    knownSaveVersion.delete(stateFile);
+  } else {
+    const signature = statSignature(stateFile);
+    const cached = knownSaveVersion.get(stateFile);
+    if (signature !== null && cached && cached.signature === signature) {
+      diskVersion = cached.version;
+    } else {
+      try {
+        diskVersion = readStateObject(stateFile, 'regime-state').position?._saveVersion || 0;
+      } catch (err) {
+        knownSaveVersion.delete(stateFile);
+        const quarantinePath = quarantineFile(stateFile, logger);
+        if (!quarantinePath) {
+          throw new Error(`Cannot save regime state: unreadable file at ${stateFile} could not be quarantined. Repair the file or quarantine permissions, then retry.`, { cause: err });
+        }
+        logger.warn(`⚠️ Regime state unreadable — quarantined to ${path.basename(quarantinePath)} before overwrite`, {
+          stateFile, quarantinePath, error: err.message,
+        });
       }
-      logger.warn(`⚠️ Regime state unreadable — quarantined to ${path.basename(quarantinePath)} before overwrite`, {
-        stateFile, quarantinePath, error: err.message,
-      });
     }
   }
 
@@ -170,6 +214,7 @@ const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = 
   atomicWriteSync(stateFile, JSON.stringify(stateData, null, 2));
   readOnlyRegimeCache.delete(stateFile);
   position._saveVersion = nextVersion;
+  rememberSaveVersion(stateFile, statSignature(stateFile), nextVersion);
 };
 
 // ---------------------------------------------------------------------------

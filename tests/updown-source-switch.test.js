@@ -179,6 +179,30 @@ describe('archiveAndReset', () => {
     const { archiveDir } = await archiveAndReset({ from: 'coinbase', to: 'cryptocom', DATA_DIR, state: sections, scorecardDir, now: T0 })
     assert.equal(fs.statSync(path.join(archiveDir, 'scorecard', '2025-12-31.jsonl')).ino, inode)
   })
+
+  it('streams scorecard jsonl files via createReadStream instead of buffering with readFileSync', async t => {
+    const DATA_DIR = tempDir(t)
+    const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
+    seedScorecard(scorecardDir, [
+      prediction('p1', 'up'),
+      prediction('p2', 'down'),
+      outcome('p1', '1m', true),
+      outcome('p1', 'contract', null, { contractOutcome: 'win' }),
+    ])
+    const realReadFileSync = fs.readFileSync
+    const readStreamSpy = t.mock.method(fs, 'createReadStream')
+    t.mock.method(fs, 'readFileSync', /** @type {typeof fs.readFileSync} */ ((file, options) => {
+      if (String(file).endsWith('.jsonl')) assert.fail(`unexpected sync read of ${file}`)
+      return realReadFileSync(file, options)
+    }))
+
+    const { summary } = await archiveAndReset({ from: 'coinbase', to: 'cryptocom', DATA_DIR, state: sections, scorecardDir, now: T0 })
+
+    assert.equal(readStreamSpy.mock.callCount(), 1)
+    assert.equal(summary.predictions, 1)
+    assert.equal(summary.outcomes, 2)
+    assert.deepEqual(summary.hitRate, { '1m': 100, '5m': null, '15m': null, '1h': null })
+  })
 })
 
 describe('scorecard.resetHistory', () => {

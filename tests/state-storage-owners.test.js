@@ -103,6 +103,34 @@ describe('state storage owners', () => {
     assert.equal(state.position._saveVersion, 21);
   });
 
+  it('skips redundant disk read+parse on saveRegimeState when regime-state.json was not modified externally', () => {
+    const file = storage.getRegimeStateFile(EXCHANGE, PAIR);
+    const state = regimeStateStore.loadFundRegimeState(EXCHANGE, PAIR);
+    storage.saveRegimeState(state.position, state.regime, EXCHANGE, null, null, PAIR);
+    assert.equal(state.position._saveVersion, 1);
+
+    const realReadFileSync = fs.readFileSync;
+    let stateReads = 0;
+    mock.method(fs, 'readFileSync', (...args) => {
+      if (String(args[0]) === file) stateReads++;
+      return realReadFileSync(...args);
+    });
+
+    state.position.realizedPnL = 42;
+    storage.saveRegimeState(state.position, state.regime, EXCHANGE, null, null, PAIR);
+    assert.equal(state.position._saveVersion, 2);
+    assert.equal(stateReads, 0, 'saveRegimeState should not re-read regime-state.json when its stat signature is unchanged');
+
+    // External modification changes stat signature -> must re-read and honor external _saveVersion.
+    const disk = JSON.parse(realReadFileSync(file, 'utf8'));
+    disk.position._saveVersion = 50;
+    fs.writeFileSync(file, JSON.stringify(disk));
+
+    storage.saveRegimeState(state.position, state.regime, EXCHANGE, null, null, PAIR);
+    assert.equal(state.position._saveVersion, 51);
+    assert.equal(stateReads, 1, 'external modification must trigger one disk read to preserve monotonic _saveVersion');
+  });
+
   it('shares retained intent IDs and process identity through the single placement-intent store', () => {
     const intent = intents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR });
     assert.equal(intents.isBlockingPlacementIntent(intent), false);

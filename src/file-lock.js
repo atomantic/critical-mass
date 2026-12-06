@@ -24,6 +24,8 @@ const { randomUUID } = require('crypto');
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms) => Atomics.wait(sleeper, 0, 0, ms);
+/** @param {number} ms @returns {Promise<void>} */
+const sleepAsync = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isOccupied = (error) => ['EEXIST', 'ENOTEMPTY'].includes(error.code);
 const OWNER_IDENTITY = /^([1-9]\d*)-[0-9a-f-]{36}$/;
 const EMPTY_LOCK_GRACE_MS = 10_000;
@@ -149,6 +151,7 @@ const readLockOwner = (lockPath) => {
 
 /**
  * @typedef {{waitMs: number, pollMs: number, now?: () => number, sleep?: (ms: number) => void}} WaitOptions
+ * @typedef {{waitMs: number, pollMs: number, maxPollMs?: number, now?: () => number, sleep?: (ms: number) => Promise<void>}} AsyncWaitOptions
  */
 
 /** @template T @param {() => T|null} acquire @param {WaitOptions} options @returns {T|null} */
@@ -164,11 +167,40 @@ const waitForLock = (acquire, { waitMs, pollMs, now = Date.now, sleep = sleepSyn
 };
 
 /**
+ * Poll asynchronously with bounded exponential backoff so contended callers
+ * yield to the event loop instead of freezing it with `Atomics.wait()`.
+ * @template T
+ * @param {() => T|null|Promise<T|null>} acquire
+ * @param {AsyncWaitOptions} options
+ * @returns {Promise<T|null>}
+ */
+const waitForLockAsync = async (acquire, { waitMs, pollMs, maxPollMs = Math.max(pollMs, 100), now = Date.now, sleep = sleepAsync }) => {
+  const deadline = now() + Math.max(0, waitMs);
+  let delay = pollMs;
+  for (;;) {
+    const lock = await acquire();
+    if (lock !== null) return lock;
+    const remaining = deadline - now();
+    if (remaining <= 0) return null;
+    await sleep(Math.min(remaining, delay));
+    delay = Math.min(maxPollMs, delay * 2);
+  }
+};
+
+/**
  * Take a lock, polling synchronously until `waitMs` elapses.
  * @param {string} lockPath
  * @param {LockOptions & WaitOptions} options
  */
 const acquireLock = (lockPath, options) => waitForLock(() => tryLock(lockPath, options), options);
+
+/**
+ * Take a lock asynchronously using non-blocking setTimeout backoff until `waitMs` elapses.
+ * @param {string} lockPath
+ * @param {LockOptions & AsyncWaitOptions} options
+ * @returns {Promise<(() => void)|null>}
+ */
+const acquireLockAsync = (lockPath, options) => waitForLockAsync(() => tryLock(lockPath, options), options);
 
 /** Remove abandoned writer locks only when the entire stack is stopped.
  * @param {string} dataDir
@@ -198,5 +230,5 @@ const sweepLocksAtColdStart = (dataDir) => {
 };
 
 module.exports = {
-  EMPTY_LOCK_GRACE_MS, isDeadPid, tryLock, acquireLock, readLockOwner, waitForLock, sweepLocksAtColdStart,
+  EMPTY_LOCK_GRACE_MS, isDeadPid, tryLock, acquireLock, acquireLockAsync, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
 };

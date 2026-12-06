@@ -3,7 +3,7 @@
  * Settings Routes: Aggressiveness Presets, Notifications, Backups
  */
 
-const { getNotificationConfig, updateNotificationConfig, getAggressivenessPresets, updateAggressivenessPresets, getBackupConfig, updateBackupConfig, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config-utils');
+const { getNotificationConfig, updateNotificationConfigAsync, getAggressivenessPresets, updateAggressivenessPresetsAsync, getBackupConfig, updateBackupConfigAsync, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config-utils');
 const {
   snapshotBackup,
   finalizeBackup,
@@ -12,8 +12,8 @@ const {
   listFundStateBackups,
   deleteBackup,
   pruneBackups,
-  applyStaged,
-  restoreFundStateBackup,
+  applyStagedAsync,
+  restoreFundStateBackupAsync,
   stageRestore,
   checkFundStateRestorePreconditions,
   inspectBackup,
@@ -52,7 +52,7 @@ module.exports = (app, deps) => {
   // Not pruned here: the next scheduled backup applies the retention count.
   const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup({ includeTelemetry: true }));
   const stageArchive = deps.stageRestore || stageRestore;
-  const applyArchive = deps.applyStaged || applyStaged;
+  const applyArchive = deps.applyStaged || applyStagedAsync;
 
   const getGatewayWriters = deps.getGatewayWriters ?? (() => []);
 
@@ -63,12 +63,12 @@ module.exports = (app, deps) => {
     res.json({ success: true, presets });
   });
 
-  app.put('/api/presets/aggressiveness', (req, res) => {
+  app.put('/api/presets/aggressiveness', asyncRoute(async (req, res) => {
     const { value: updates, errors } = validateConfigUpdate(PRESETS_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
     try {
-      updateAggressivenessPresets(updates);
+      await updateAggressivenessPresetsAsync(updates);
     } catch (err) {
       if (!(err instanceof PresetValidationError)) throw err;
       return sendValidationErrors(res, err.errors);
@@ -79,7 +79,7 @@ module.exports = (app, deps) => {
     });
     const presets = getAggressivenessPresets();
     res.json({ success: true, presets });
-  });
+  }));
 
   // ============ Notifications ============
 
@@ -104,7 +104,7 @@ module.exports = (app, deps) => {
     res.json(notificationConfigResponse());
   });
 
-  app.put('/api/notifications/config', (req, res) => {
+  app.put('/api/notifications/config', asyncRoute(async (req, res) => {
     const { value: updates, errors } = validateConfigUpdate(NOTIFICATION_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
@@ -115,10 +115,10 @@ module.exports = (app, deps) => {
     // is preserved instead of being overwritten with the mask.
     if (isMaskedSecret(updates.telegram?.botToken)) delete updates.telegram.botToken;
 
-    updateNotificationConfig(updates);
+    await updateNotificationConfigAsync(updates);
     notifier.updateConfig();
     res.json({ success: true, config: notificationConfigResponse() });
-  });
+  }));
 
   app.post('/api/notifications/test', (req, res, next) => {
     const draft = req.body?.telegram;
@@ -148,11 +148,11 @@ module.exports = (app, deps) => {
     res.json({ success: true, backups, fundStateBackups, config, schedulerStatus: getBackupSchedulerStatus?.() ?? null });
   }));
 
-  app.put('/api/backups/config', (req, res) => {
+  app.put('/api/backups/config', asyncRoute(async (req, res) => {
     const { value: updates, errors } = validateConfigUpdate(BACKUP_CONFIG_SCHEMA, req.body, { unknown: 'error' });
     if (errors.length > 0) return sendValidationErrors(res, errors);
 
-    updateBackupConfig(updates);
+    await updateBackupConfigAsync(updates);
     rescheduleBackupTimer();
     settingsLogger('/api/backups/config').info(`ℹ️ 💾 Backup config updated: enabled=${updates.enabled !== undefined ? updates.enabled : 'unchanged'}`, {
       action: 'update-backup-config',
@@ -160,7 +160,7 @@ module.exports = (app, deps) => {
     });
     const config = getBackupConfig();
     res.json({ success: true, config });
-  });
+  }));
 
   app.post('/api/backups', asyncRoute(async (req, res) => {
     const logger = settingsLogger('/api/backups');
@@ -245,7 +245,7 @@ module.exports = (app, deps) => {
       restoredFund: { exchange, pair },
       // Refuse a missing or malformed snapshot before any engine is stopped (#1384).
       preflight: () => checkFundStateRestorePreconditions(snapshotId, exchange, pair, { acceptMissingPlacementIntents }),
-      restore: () => restoreFundStateBackup(snapshotId, exchange, pair, { logger, acceptMissingPlacementIntents }),
+      restore: () => restoreFundStateBackupAsync(snapshotId, exchange, pair, { logger, acceptMissingPlacementIntents }),
       gatewayWriters: getGatewayWriters(),
       drainPendingWrites,
       createRecoveryPoint,

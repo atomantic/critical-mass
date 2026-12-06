@@ -12,7 +12,7 @@ const path = require('path');
 const { fsyncDir } = require('./fsync-dir');
 const { fsyncFile } = require('./durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('./persisted-payload-validation');
-const { applyStagedFiles, STAGE_PREFIX } = require('./restore-apply');
+const { applyStagedFiles, applyStagedFilesAsync, STAGE_PREFIX } = require('./restore-apply');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('./config-utils');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('./dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('./placement-intent-document');
@@ -626,25 +626,22 @@ const stageMergedPlacementIntents = (stageDir, dataDir) => {
 };
 
 /**
- * Restore one fund from a rolling state snapshot through the same durable
- * transactional applier used by full archives.
+ * Stage and validate a single-fund snapshot prior to transactional apply.
  * @param {string} snapshotId
  * @param {string} exchange
  * @param {string} pair
- * @param {FundStateRestoreOptions & {logger?: Object}} [options]
- * @returns {{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}}
+ * @param {FundStateRestoreOptions} options
  */
-const restoreFundStateBackup = (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
+const stageFundStateRestore = (snapshotId, exchange, pair, options) => {
   const prepared = prepareFundStateRestore(snapshotId, exchange, pair, options);
   if (!prepared.ok) {
     const { error, code } = prepared;
-    return code === undefined ? { success: false, error } : { success: false, error, code };
+    return { ok: /** @type {const} */ (false), response: code === undefined ? { success: false, error } : { success: false, error, code } };
   }
   const { paths, resolved } = prepared;
   const { snapshotDir } = resolved;
 
   const stageDir = fs.mkdtempSync(path.join(paths.dataDir, STAGE_PREFIX));
-  let absent;
   try {
     for (const name of resolved.files) {
       const source = path.join(snapshotDir, exchange, pair, name);
@@ -667,20 +664,58 @@ const restoreFundStateBackup = (snapshotId, exchange, pair, { logger = SILENT_LO
     // The source may have changed since preflight: re-check what will be applied.
     const compatible = checkPersistedPayloads(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
     if (!compatible.ok) throw new Error(compatible.error);
-    absent = planAbsentFundState(stageDir, [{ exchange, pair }]);
+    const absent = planAbsentFundState(stageDir, [{ exchange, pair }]);
+    return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
   } catch (error) {
     fs.rmSync(stageDir, { recursive: true, force: true });
-    return { success: false, error: `Fund-state restore staging failed: ${error.message}` };
+    return { ok: /** @type {const} */ (false), response: { success: false, error: `Fund-state restore staging failed: ${error.message}` } };
   }
+};
 
-  const applied = applyStagedFiles({ dataDir: paths.dataDir, stageDir, filename: `${snapshotId}/${exchange}/${pair}`, logger,
-    absent,
-  });
+const finalizeFundStateRestore = (applied, { snapshotId, exchange, pair, stageDir, resolved }) => {
   if (!applied.success && applied.rolledBack !== false) fs.rmSync(stageDir, { recursive: true, force: true });
   if (applied.success && resolved.manifest.placementIntentsCaptured !== true) {
     return { ...applied, warnings: [`Snapshot ${snapshotId} predates placement-intent capture: any unresolved order POST on ${exchange}/${pair} is NOT recovered. Check the exchange for open or duplicate orders before restarting this fund.`] };
   }
   return applied;
+};
+
+/**
+ * Restore one fund from a rolling state snapshot through the same durable
+ * transactional applier used by full archives.
+ * @param {string} snapshotId
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {FundStateRestoreOptions & {logger?: Object}} [options]
+ * @returns {{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}}
+ */
+const restoreFundStateBackup = (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
+  const staged = stageFundStateRestore(snapshotId, exchange, pair, options);
+  if (!staged.ok) return staged.response;
+  const { paths, resolved, stageDir, absent } = staged;
+  const applied = applyStagedFiles({
+    dataDir: paths.dataDir, stageDir, filename: `${snapshotId}/${exchange}/${pair}`, logger, absent,
+  });
+  return finalizeFundStateRestore(applied, { snapshotId, exchange, pair, stageDir, resolved });
+};
+
+/**
+ * Async counterpart of `restoreFundStateBackup` that acquires restore ownership
+ * without blocking the Node.js event loop.
+ * @param {string} snapshotId
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {FundStateRestoreOptions & {logger?: Object}} [options]
+ * @returns {Promise<{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}>}
+ */
+const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
+  const staged = stageFundStateRestore(snapshotId, exchange, pair, options);
+  if (!staged.ok) return staged.response;
+  const { paths, resolved, stageDir, absent } = staged;
+  const applied = await applyStagedFilesAsync({
+    dataDir: paths.dataDir, stageDir, filename: `${snapshotId}/${exchange}/${pair}`, logger, absent,
+  });
+  return finalizeFundStateRestore(applied, { snapshotId, exchange, pair, stageDir, resolved });
 };
 
 module.exports = {
@@ -701,4 +736,5 @@ module.exports = {
   checkFundStateRestorePreconditions,
   stageMergedPlacementIntents,
   restoreFundStateBackup,
+  restoreFundStateBackupAsync,
 };

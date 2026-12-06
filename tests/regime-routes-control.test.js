@@ -887,7 +887,7 @@ describe('placement intent discard respects engine ownership', () => {
   afterEach(() => mock.restoreAll());
 
   const setup = (ipc, removed = true) => {
-    const discard = mock.method(placementIntents, 'resolvePlacementIntent', () => removed);
+    const discard = mock.method(placementIntents, 'resolvePlacementIntentAsync', async () => removed);
     const register = requireFreshRoutes();
     setupFsMocks(BASE_CONFIG);
     const app = createFakeApp();

@@ -48,10 +48,10 @@ const warningKey = (path, value) => `${path}:${createHash('sha256').update(Strin
 /**
  * @template {Record<string, any>} T
  * @param {SectionDeclaration & { defaults: T }} declaration
- * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, logger: SectionLogger }} deps
- * @returns {{ get: () => T, update: (updates: Record<string, any>) => any }}
+ * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, mutateConfigAsync?: (mutator: (config: any) => void) => Promise<any>, logger: SectionLogger }} deps
+ * @returns {{ get: () => T, update: (updates: Record<string, any>) => any, updateAsync: (updates: Record<string, any>) => Promise<any> }}
  */
-const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, logger }) => {
+const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, mutateConfigAsync, logger }) => {
   const warned = new Set();
 
   /**
@@ -159,12 +159,20 @@ const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, lo
   const get = () => /** @type {T} */ (resolve(defaults, schema, loadConfig().global?.[key], ''));
 
   /** @param {Record<string, any>} updates */
-  const update = (updates) => mutateConfig((config) => {
+  const applyUpdates = (updates) => (config) => {
     config.global = config.global || {};
     config.global[key] = merge(config.global[key], updates, schema);
-  });
+  };
 
-  return { get, update };
+  /** @param {Record<string, any>} updates */
+  const update = (updates) => mutateConfig(applyUpdates(updates));
+
+  /** @param {Record<string, any>} updates */
+  const updateAsync = (updates) => (mutateConfigAsync
+    ? mutateConfigAsync(applyUpdates(updates))
+    : Promise.resolve().then(() => mutateConfig(applyUpdates(updates))));
+
+  return { get, update, updateAsync };
 };
 
 module.exports = { createSection };

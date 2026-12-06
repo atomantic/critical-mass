@@ -7,8 +7,13 @@ const feedWriters = (service) => [
   { name: 'BTC second recorder', pause: () => service.pauseSeconds(), resume: () => service.resumeSeconds() },
 ];
 
+const isSecondRecordingEnabled = () => {
+  const raw = process.env.BTC_FEED_RECORD_SECONDS?.trim().toLowerCase();
+  return raw !== '0' && raw !== 'false';
+};
+
 const createFeature = ({ io, DATA_DIR }) => {
-  const service = createBtcFeedService(io, { DATA_DIR });
+  const service = createBtcFeedService(io, { DATA_DIR, recordSeconds: isSecondRecordingEnabled() });
   return {
     name: 'btc-feed', room: 'btc-feed', feedsConsumers: true, service,
     routes: (app) => registerRoutes(app, { btcFeedService: service }),

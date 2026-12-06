@@ -232,7 +232,7 @@ const pagedEnvelope = (all, paging) => {
  * @param {object} options
  * @param {string} options.name
  * @param {() => ({enabled?: boolean} & Record<string, unknown>)} options.getConfig
- * @param {(value: object) => void} options.updateConfig
+ * @param {(value: object) => unknown} options.updateConfig
  * @param {(body: unknown, logger: ReturnType<typeof createContextLogger>) => MonitorConfigValidation | Promise<MonitorConfigValidation>} options.validateConfig
  * @param {(query: import('express').Request['query']) => Record<string, unknown>} options.getAlertFilter
  * @param {(status: any) => object} [options.getPollResponse]
@@ -280,7 +280,7 @@ const registerMonitorRoutes = (app, prefix, monitor, {
     if ('error' in validation) return res.status(400).json({ success: false, error: validation.error });
 
     const { value } = validation;
-    updateConfig(value);
+    await updateConfig(value);
     try {
       monitor.applyConfig();
     } catch (err) {

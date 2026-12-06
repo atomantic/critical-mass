@@ -4,11 +4,11 @@ const { isCancelledStatus, hasOrderExecution } = require('./order-status');
 const { sleep } = require('./shared-utils');
 const {
   getBlockingPlacementIntents,
-  recordPlacementIntent,
-  updatePlacementIntent,
-  markPlacementIntentUnresolved,
+  recordPlacementIntentAsync,
+  updatePlacementIntentAsync,
+  markPlacementIntentUnresolvedAsync,
   retainPlacementIntentInProcess,
-  resolvePlacementIntent,
+  resolvePlacementIntentAsync,
   deferPlacementIntentRemoval,
 } = require('./placement-intent-storage');
 
@@ -126,7 +126,7 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
 const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
 
 /**
- * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntent>[0]|null,
+ * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentAsync>[0]|null,
  *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
  */
 
@@ -215,7 +215,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   let intent = null;
   if (intentScope) {
     try {
-      intent = recordPlacementIntent({ ...intentScope, productId });
+      intent = await recordPlacementIntentAsync({ ...intentScope, productId });
     } catch (err) {
       logger.error(`🚫 Placement not submitted — could not persist the placement intent: ${err.message}`, {
         action: intentScope.action ?? null,
@@ -226,8 +226,8 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   }
 
   /** Drop the intent — the outcome is now definitively known. */
-  const clearIntent = () => {
-    if (intent) resolvePlacementIntent(exchange, pair, intent.id);
+  const clearIntent = async () => {
+    if (intent) await resolvePlacementIntentAsync(exchange, pair, intent.id);
   };
 
   /**
@@ -242,9 +242,9 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * with no client order id for automatic reconciliation to look up.
    * @param {string} context - Human label for what just happened, for the log line
    */
-  const safeClearIntent = (context) => {
+  const safeClearIntent = async (context) => {
     try {
-      clearIntent();
+      await clearIntent();
     } catch (clearErr) {
       if (intent) deferPlacementIntentRemoval(exchange, pair, intent.id);
       logger.error(`⚠️ Placement outcome resolved (${context}) but clearing its placement intent failed (${clearErr.message}) — removal will be retried automatically`, {
@@ -262,15 +262,15 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * caller does with the flag.
    * @param {string|undefined} clientOrderId - Id the placement carried, if known
    * @param {string} reason - Why the outcome could not be resolved
-   * @returns {PlacementPending} Pending result
+   * @returns {Promise<PlacementPending>} Pending result
    */
-  const holdIntentPending = (clientOrderId, reason) => {
+  const holdIntentPending = async (clientOrderId, reason) => {
     if (intent) {
       // Retain in-process first so the intent keeps blocking this process even
       // when the disk write below fails (ENOSPC, EROFS, lock timeout).
       retainPlacementIntentInProcess(intent.id);
       try {
-        markPlacementIntentUnresolved(exchange, pair, intent.id, { clientOrderId: clientOrderId ?? null, reason });
+        await markPlacementIntentUnresolvedAsync(exchange, pair, intent.id, { clientOrderId: clientOrderId ?? null, reason });
       } catch (markErr) {
         logger.error(`⚠️ Could not mark placement intent ${intent.id} unresolved (${markErr.message}) — it stays blocking in this process`, {
           intentId: intent.id,
@@ -296,7 +296,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     const acceptedBaseSize = Number.isFinite(accepted.baseSize) && accepted.baseSize > 0 ? accepted.baseSize : undefined;
     if (intent?.dcaSellCoverage) {
       try {
-        updatePlacementIntent(exchange, pair, intent.id, { orderId: accepted.orderId, clientOrderId });
+        await updatePlacementIntentAsync(exchange, pair, intent.id, { orderId: accepted.orderId, clientOrderId });
       } catch (err) {
         // The pre-dispatch client id still survives. Let a successful owner
         // save take over even if writing the accepted id failed.
@@ -314,7 +314,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
         if (intent) {
           retainPlacementIntentInProcess(intent.id);
           try {
-            markPlacementIntentUnresolved(exchange, pair, intent.id, {
+            await markPlacementIntentUnresolvedAsync(exchange, pair, intent.id, {
               clientOrderId,
               orderId: accepted.orderId,
               ...(acceptedBaseSize === undefined ? {} : { baseSize: acceptedBaseSize }),
@@ -346,13 +346,13 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
         };
       }
     }
-    safeClearIntent(context);
+    await safeClearIntent(context);
     return accepted;
   };
 
   const dispatchedAt = Date.now();
   /** @type {PlacementAttempt} */
-  const placement = await placeFn().catch((err) => {
+  const placement = await placeFn().catch(async (err) => {
     // Only the ambiguous order-POST outcome is reconcilable; anything else
     // (validation errors, hard network failure on non-order POSTs) propagates.
     // Those are definitive — the exchange never took the order — so the intent
@@ -360,7 +360,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     if (err?.status === 'unknown' || err?.unknownOutcome === true) {
       return { __unknownError: err };
     }
-    safeClearIntent('definitive rejection');
+    await safeClearIntent('definitive rejection');
     throw err;
   });
 
@@ -374,7 +374,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     if (placement?.success && placement.orderId) {
       return handOffAccepted(placement, 'accepted');
     }
-    safeClearIntent('cleanly rejected');
+    await safeClearIntent('cleanly rejected');
     // Without strictNullChecks a falsy `__unknownError` check cannot drop the
     // wrapper from PlacementAttempt, so state what this branch guarantees.
     return /** @type {PlacedOrder & NotPending} */ (placement);
@@ -455,7 +455,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   // a terminally-failed order is a DEFINITIVE outcome — the exchange never
   // holds a live order for this id, so the intent is cleared and the caller may
   // re-place on its next cycle.
-  safeClearIntent('reconciled — not found live, safe to re-place');
+  await safeClearIntent('reconciled — not found live, safe to re-place');
   logger.warn(`❌ Unknown placement not found live on exchange (client_order_id ${clientOrderId}, status ${found?.status ?? 'absent'}) — treating as failed, safe to re-place next cycle`, {
     clientOrderId,
     status: found?.status ?? 'absent',

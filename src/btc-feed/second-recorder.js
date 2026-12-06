@@ -3,8 +3,10 @@
  * Append-only per-second record of the latest Coinbase, Crypto.com index and
  * Crypto.com BTC_USD prices, one JSONL file per UTC day. It exists so the
  * operator's app fills and quotes can later be matched to the second against
- * each venue. A second where no source ticked is not written; a failed append
- * costs that line only.
+ * each venue. Lines are buffered in memory and flushed in batched appends every
+ * `flushIntervalMs` (default 15s) plus on explicit `flush()` / shutdown instead
+ * of opening and closing the file every second. A second where no source ticked
+ * is not written; a failed append costs that batch only.
  */
 
 const fs = require('fs');
@@ -13,12 +15,13 @@ const { createLineAppender } = require('./append-line');
 
 const DAY_MS = 86_400_000;
 const MAX_QUEUED = 3600;
+const DEFAULT_FLUSH_INTERVAL_MS = 15_000;
 const FILE_RE = /^seconds-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 const defaultAppend = createLineAppender('btc-second-recorder');
 
 /**
- * @param {{dir: string, logger: {warn: Function}, append?: (file: string, line: string) => Promise<any>, unlink?: (file: string) => Promise<any>, now?: () => number, retentionDays?: number}} deps
+ * @param {{dir: string, logger: {warn: Function}, append?: (file: string, lines: string) => Promise<any>, unlink?: (file: string) => Promise<any>, now?: () => number, retentionDays?: number, flushIntervalMs?: number}} deps
  */
 const createSecondRecorder = ({
   dir,
@@ -27,19 +30,30 @@ const createSecondRecorder = ({
   unlink = (file) => fs.promises.unlink(file),
   now = Date.now,
   retentionDays = 30,
+  flushIntervalMs = DEFAULT_FLUSH_INTERVAL_MS,
 }) => {
   /** @type {{file: string, line: string}[]} */
   const queue = [];
   let paused = false;
   let dropped = 0;
+  let drainCount = 0;
   /** @type {Promise<void> | null} */
   let writing = null;
+  /** @type {NodeJS.Timeout | null} */
+  let flushTimer = null;
 
-  const write = async ({ file, line }) => {
+  const clearFlushTimer = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
+
+  const write = async (file, payload, count) => {
     try {
-      await append(file, line);
+      await append(file, payload);
     } catch (err) {
-      logger.warn(`⚠️ 📊 BTC second record append failed: ${err.message}`, { action: 'btc-second-append', error: err.message });
+      logger.warn(`⚠️ 📊 BTC second record append failed: ${err.message}`, { action: 'btc-second-append', error: err.message, lines: count });
     }
   };
 
@@ -50,12 +64,36 @@ const createSecondRecorder = ({
     dropped = 0;
   };
 
+  const scheduleFlush = () => {
+    if (paused || writing || flushTimer !== null || !queue.length) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      pump();
+    }, flushIntervalMs);
+    flushTimer.unref?.();
+  };
+
   const pump = () => {
     if (paused || writing) return;
     if (!queue.length) return reportDropped();
-    writing = write(/** @type {{file: string, line: string}} */ (queue.shift())).then(() => {
+    clearFlushTimer();
+    const first = queue[0];
+    let end = 1;
+    while (end < queue.length && queue[end].file === first.file) end++;
+    const items = queue.splice(0, end);
+    const payload = items.map((item) => item.line).join('');
+    writing = write(first.file, payload, items.length).then(() => {
       writing = null;
-      pump();
+      if (!queue.length) {
+        reportDropped();
+        return;
+      }
+      if (paused) return;
+      if (drainCount > 0 || flushIntervalMs <= 0 || queue[0].file !== first.file) {
+        pump();
+      } else {
+        scheduleFlush();
+      }
     });
   };
 
@@ -70,18 +108,36 @@ const createSecondRecorder = ({
       queue.shift();
       if (!dropped++) logger.warn(`⚠️ 📊 BTC second record queue is full (${MAX_QUEUED}): dropping oldest lines until it drains`, { action: 'btc-second-overflow-start' });
     }
-    pump();
+    if (flushIntervalMs <= 0) pump();
+    else scheduleFlush();
+  };
+
+  /** Flush all currently buffered lines to disk immediately (e.g. on shutdown). */
+  const flush = async () => {
+    clearFlushTimer();
+    if (paused) {
+      await writing;
+      return;
+    }
+    drainCount++;
+    try {
+      pump();
+      while (writing) await writing;
+    } finally {
+      drainCount--;
+    }
   };
 
   /** Stop appending; resolves once no append is in flight. Lines are held. */
   const pause = async () => {
     paused = true;
+    clearFlushTimer();
     await writing;
   };
 
   const resume = () => {
     paused = false;
-    pump();
+    if (queue.length) pump();
   };
 
   /** Delete second files older than the retention window; index files are never touched. @returns {Promise<number>} files deleted */
@@ -108,7 +164,7 @@ const createSecondRecorder = ({
     return deleted;
   };
 
-  return { record, pause, resume, prune };
+  return { record, flush, pause, resume, prune };
 };
 
-module.exports = { createSecondRecorder };
+module.exports = { createSecondRecorder, DEFAULT_FLUSH_INTERVAL_MS };

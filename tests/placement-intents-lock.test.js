@@ -86,4 +86,35 @@ describe('placement intents cross-process lock', () => {
 
     assert.throws(() => placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'x' }), /still held/);
   });
+
+  it('recordPlacementIntentAsync and resolvePlacementIntentAsync wait without blocking the event loop', async () => {
+    const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
+    const lock = `${file}.lock`;
+    const { tryLock } = require('../src/file-lock');
+    const release = tryLock(lock);
+    assert.ok(release);
+
+    let timerFired = false;
+    setTimeout(() => {
+      timerFired = true;
+      release();
+    }, 15);
+
+    const intent = await placementIntents.recordPlacementIntentAsync({ exchange: EXCHANGE, pair: PAIR, action: 'async-test' });
+    assert.equal(timerFired, true, 'timer must run while recordPlacementIntentAsync waits for the lock');
+    assert.equal(placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0].id, intent.id);
+
+    const release2 = tryLock(lock);
+    assert.ok(release2);
+    let timerFired2 = false;
+    setTimeout(() => {
+      timerFired2 = true;
+      release2();
+    }, 15);
+
+    const removed = await placementIntents.resolvePlacementIntentAsync(EXCHANGE, PAIR, intent.id);
+    assert.equal(timerFired2, true, 'timer must run while resolvePlacementIntentAsync waits for the lock');
+    assert.equal(removed?.id, intent.id);
+    assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), []);
+  });
 });
