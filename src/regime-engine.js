@@ -2992,12 +2992,23 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * @param {Object} updates - Config updates
    */
   const updateConfig = (updates) => {
-    // Direct depositedCapital edit - sync to position state
-    if (updates.depositedCapital !== undefined && updates.depositedCapital !== config.depositedCapital) {
-      positionState.depositedCapital = updates.depositedCapital > 0 ? roundUSDC(updates.depositedCapital) : 0;
-      logger.info(`💵 [${exchange}] Deposited capital set to $${updates.depositedCapital > 0 ? updates.depositedCapital.toFixed(2) : 'auto-derive'}`);
-      if (!isDryRun) saveLiveState();
-      else saveDryRunState();
+    // Direct depositedCapital edit - sync to position state (including explicit
+    // 0 resets when config.depositedCapital was already 0 while positionState
+    // held an initialized deposit or stale originalCapital, #2838).
+    if (updates.depositedCapital !== undefined) {
+      const raw = Number(updates.depositedCapital);
+      if (Number.isFinite(raw) && raw >= 0) {
+        const nextDeposited = raw > 0 ? roundUSDC(raw) : 0;
+        if (nextDeposited !== config.depositedCapital
+          || nextDeposited !== positionState.depositedCapital
+          || (nextDeposited === 0 && Number(positionState.originalCapital) > 0)) {
+          positionState.depositedCapital = nextDeposited;
+          positionState.originalCapital = 0;
+          logger.info(`💵 [${exchange}] Deposited capital set to ${nextDeposited > 0 ? `$${nextDeposited.toFixed(2)}` : 'auto-derive'}`);
+          if (!isDryRun) saveLiveState();
+          else saveDryRunState();
+        }
+      }
     }
     // Track manual capital additions (user deposits, not profits)
     // Skip auto-adjust when depositedCapital was explicitly provided (already handled above)
@@ -3005,8 +3016,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const capitalChange = updates.maxUsdcDeployed - config.maxUsdcDeployed;
       if (capitalChange !== 0) {
         const prevDeposited = resolveDrawdownCapitalBase(positionState, config);
-        // Withdrawals floor at 0
+        // Withdrawals floor at 0; clear legacy originalCapital so a withdrawal
+        // to $0 stays in house-money mode instead of reverting to it (#2838).
         positionState.depositedCapital = roundUSDC(Math.max(0, prevDeposited + capitalChange));
+        positionState.originalCapital = 0;
         if (capitalChange > 0) {
           logger.info(`💵 [${exchange}] Capital deposit: +$${capitalChange.toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
         } else {

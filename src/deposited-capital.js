@@ -6,7 +6,10 @@
  *
  * Order: engine-tracked positionState.depositedCapital (kept current by
  * updateConfig deposits/withdrawals and DCA conversions) > config.depositedCapital
- * (fund-creation seed / explicit operator override) > legacy originalCapital.
+ * (fund-creation seed / explicit operator override) > legacy originalCapital
+ * (only when neither position nor config explicitly records depositedCapital,
+ * so explicit 0 for auto-derive or principal withdrawn down to $0 is never
+ * hijacked by stale originalCapital).
  * Returns 0 when nothing explicit is tracked; each caller applies its own
  * last-resort fallback (APY: Math.max(0, maxUsdcDeployed − realizedPnL),
  * drawdown: maxUsdcDeployed − realizedPnL).
@@ -18,7 +21,11 @@
 const resolveDepositedCapital = (positionState, config) => {
   if (Number(positionState?.depositedCapital) > 0) return Number(positionState?.depositedCapital);
   if (Number(config?.depositedCapital) > 0) return Number(config?.depositedCapital);
-  if (Number(positionState?.originalCapital) > 0) return Number(positionState?.originalCapital);
+  if (positionState?.depositedCapital == null
+    && config?.depositedCapital == null
+    && Number(positionState?.originalCapital) > 0) {
+    return Number(positionState?.originalCapital);
+  }
   return 0;
 };
 

@@ -181,7 +181,16 @@ const migrateLegacyPositionFields = (data) => {
 };
 
 /** Apply domain migrations to a loaded regime position, without writing. */
-const migrateRegimePosition = (position, { exchange, pair, stateFile, logger }) => {
+const migrateRegimePosition = (position, { exchange, pair, stateFile, logger, legacyMissingDeposited = false }) => {
+  // Legacy states predating depositedCapital stored principal in originalCapital.
+  // Carry it into depositedCapital only when no explicit config.depositedCapital
+  // overrides it, so an explicit 0 on modern states stays distinct from missing (#2838).
+  if (legacyMissingDeposited && Number(position.originalCapital) > 0) {
+    const configDeposited = Number(require('./config-utils').getRegimeConfig(exchange, pair)?.depositedCapital);
+    if (!(configDeposited > 0)) {
+      position.depositedCapital = Number(position.originalCapital);
+    }
+  }
   // Fold legacy satellite* counters into celestialState (one-time migration)
   if (position.satellitesCompleted || position.satelliteRealizedPnL || position.satelliteRealizedBtcPnL) {
     const cs = position.celestialState || createInitialCelestialState();

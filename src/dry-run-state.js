@@ -152,6 +152,7 @@ const readFundStateFile = (stateFile, key, logger) => {
 const writeFundStateFile = (exchange, pair, state = null) => {
   const stateFile = path.join(getFundDataDir(exchange, pair), STATE_FILENAME);
   atomicWriteSync(stateFile, serializeFundState(state));
+  peekCache.delete(stateFile);
   return stateFile;
 };
 

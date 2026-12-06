@@ -111,11 +111,12 @@ const loadRegimeState = (exchange, pair, {
   }
 
   const data = readStateObject(stateFile, 'regime-state');
+  const legacyMissingDeposited = data.position?.depositedCapital == null;
   migrateLegacyPositionFields(data);
 
   const position = { ...createInitialRegimePositionState(), ...data.position };
 
-  migrateRegimePosition(position, { exchange, pair, stateFile, logger });
+  migrateRegimePosition(position, { exchange, pair, stateFile, logger, legacyMissingDeposited });
 
   return {
     position,
@@ -167,6 +168,7 @@ const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = 
   }
 
   atomicWriteSync(stateFile, JSON.stringify(stateData, null, 2));
+  readOnlyRegimeCache.delete(stateFile);
   position._saveVersion = nextVersion;
 };
 
