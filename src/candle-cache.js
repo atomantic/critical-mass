@@ -171,6 +171,7 @@ const seedDerivedTimeframes = (agg, now = Date.now()) => {
  * @returns {{
  *   processTick: (exchange: string, price: number, timestamp: number, volume?: number) => void,
  *   getCandles: (exchange: string, tf: string) => Array,
+ *   getCurrentCandle: (exchange: string, tf: string) => {open: number, high: number, low: number, close: number, volume: number, timestamp: number} | null,
  *   isSeeded: (exchange: string) => boolean,
  *   seedAll: () => Promise<void>,
  *   invalidate: (options?: {reseed?: boolean}) => Promise<void>,
@@ -410,6 +411,17 @@ const createCandleCache = ({
   };
 
   /**
+   * Get the current in-progress candle for a specific timeframe
+   * @param {string} exchange
+   * @param {string} tf
+   * @returns {{open: number, high: number, low: number, close: number, volume: number, timestamp: number} | null}
+   */
+  const getCurrentCandle = (exchange, tf) => {
+    const agg = aggregators.get(exchange);
+    return agg ? agg.getCurrentCandle(tf) : null;
+  };
+
+  /**
    * Whether every directly-fetched timeframe has been seeded for an exchange.
    * Live ticks alone cannot rebuild long history (the 1h trend filter needs
    * ~200 candles), so consumers that act on signals must wait for this.
@@ -454,7 +466,7 @@ const createCandleCache = ({
     return reseed ? seedAll() : Promise.resolve();
   };
 
-  return { processTick, getCandles, isSeeded, seedAll, invalidate, stop };
+  return { processTick, getCandles, getCurrentCandle, isSeeded, seedAll, invalidate, stop };
 };
 
 module.exports = { createCandleCache, seedDerivedTimeframes, aggregateCandles };

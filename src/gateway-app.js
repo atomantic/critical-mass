@@ -243,7 +243,7 @@ const createGateway = () => {
     getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),
     getBackupSchedulerStatus: () => backupScheduler.getStatus(),
   });
-  require('./routes/exchange-routes')(routes, sharedDeps);
+  require('./routes/exchange-routes')(routes, { ...sharedDeps, candleCache });
   require('./routes/regime-routes')(routes, sharedDeps);
   require('./routes/keys-routes')(routes, sharedDeps);
   require('./routes/legacy-dca-routes')(routes);

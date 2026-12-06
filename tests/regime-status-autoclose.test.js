@@ -85,7 +85,7 @@ describe('regime:status runtime behavior', () => {
   it('does not write stopped non-empty, resting-buy, or active funds', async () => {
     for (const position of [
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0.5, celestialBodies: [] },
-      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [{}] },
+      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [{ id: 'b-1', tier: 'moon' }] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingEntryOrders: [{ orderId: 'e-1' }] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingLadderOrders: [{ orderId: 'l-1' }] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], ladderActive: true },

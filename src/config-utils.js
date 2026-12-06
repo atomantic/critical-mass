@@ -169,6 +169,22 @@ const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => {
 /** Load a fresh deep clone for callers to edit without affecting the shared cache. */
 const loadConfig = () => configReader.loadConfig({ onReloadFailed: reportReloadFailure });
 
+/** Internal read-only view of the cached, deeply-frozen normalized config (no clone). */
+const loadConfigReadOnly = () => configReader.loadConfigReadOnly({ onReloadFailed: reportReloadFailure });
+
+/**
+ * Read-only view of an exchange block's pair map. Nested blocks return
+ * `block.pairs` directly without cloning every fund entry; legacy flat blocks
+ * fall back to `normalizeExchangeBlock`.
+ * @param {Record<string, any> | undefined} block
+ * @returns {Record<string, any>}
+ */
+const getExchangePairs = (block) => {
+  if (!block || typeof block !== 'object') return {};
+  if (block.pairs && typeof block.pairs === 'object') return block.pairs;
+  return normalizeExchangeBlock(block).pairs || {};
+};
+
 /**
  * Read-modify-write the configuration under the config write lock.
  *
@@ -218,11 +234,11 @@ const mutateConfig = (mutator) => withConfigWriteLock(pathsModule.DATA_DIR, () =
  * @returns {Array<{exchange: string, pair: string}>}
  */
 const getConfiguredFunds = () => {
-  const config = loadConfig();
+  const config = loadConfigReadOnly();
   const funds = [];
   for (const [exchange, block] of Object.entries(config.exchanges || {})) {
-    const normalized = normalizeExchangeBlock(block);
-    for (const pair of Object.keys(normalized.pairs || {})) {
+    const pairs = getExchangePairs(block);
+    for (const pair of Object.keys(pairs)) {
       funds.push({ exchange, pair });
     }
   }
@@ -235,11 +251,10 @@ const getConfiguredFunds = () => {
  * @returns {string[]} List of pair names
  */
 const getFundsForExchange = (exchange) => {
-  const config = loadConfig();
+  const config = loadConfigReadOnly();
   const block = config.exchanges?.[exchange];
   if (!block) return [];
-  const normalized = normalizeExchangeBlock(block);
-  return Object.keys(normalized.pairs || {});
+  return Object.keys(getExchangePairs(block));
 };
 
 /**
@@ -307,11 +322,10 @@ const requireFundPair = (exchange, pair) => {
  * @returns {ExchangeConfig & Partial<Pick<GlobalConfig, 'schedulerInterval'|'simpleDcaEnabled'>>} Fund configuration with defaults applied
  */
 const getFundConfig = (exchange, pair) => {
-  const config = loadConfig();
-  const block = config.exchanges?.[exchange] || {};
-  const normalized = normalizeExchangeBlock(block);
-  const resolvedPair = pair || Object.keys(normalized.pairs || {})[0];
-  const fundBlock = normalized.pairs?.[resolvedPair] || {};
+  const config = loadConfigReadOnly();
+  const pairs = getExchangePairs(config.exchanges?.[exchange]);
+  const resolvedPair = pair || Object.keys(pairs)[0];
+  const fundBlock = pairs[resolvedPair] || {};
 
   return normalizeIntervalConfig(resolveFundConfig(config.global, fundBlock));
 };
@@ -325,8 +339,14 @@ const getFundConfig = (exchange, pair) => {
  * @returns {boolean}
  */
 const isDryRunFund = (exchange, pair) => {
-  const block = normalizeExchangeBlock(loadConfig().exchanges?.[exchange] || {});
-  return Boolean(block.pairs?.[pair]) && getFundConfig(exchange, pair).dryRun === true;
+  const config = loadConfigReadOnly();
+  const pairs = getExchangePairs(config.exchanges?.[exchange]);
+  const fundBlock = pairs[pair];
+  if (!fundBlock) return false;
+  if (Object.hasOwn(fundBlock, 'dryRun')) return fundBlock.dryRun === true;
+  const globalBlock = /** @type {Record<string, unknown> | undefined} */ (config.global);
+  if (globalBlock && Object.hasOwn(globalBlock, 'dryRun')) return globalBlock.dryRun === true;
+  return DEFAULTS.dryRun === true;
 };
 
 /**
@@ -347,11 +367,11 @@ const getExchangeConfig = (exchange) => getFundConfig(exchange);
  * @returns {Array<{exchange: string, pair: string}>}
  */
 const getRequiredFunds = () => {
-  const config = loadConfig();
+  const config = loadConfigReadOnly();
   const funds = [];
   for (const [exchange, block] of Object.entries(config.exchanges || {})) {
-    const normalized = normalizeExchangeBlock(block);
-    for (const pair of Object.keys(normalized.pairs || {})) {
+    const pairs = getExchangePairs(block);
+    for (const pair of Object.keys(pairs)) {
       if (shouldAutoResumeRegime(exchange, pair)) {
         funds.push({ exchange, pair });
       }
@@ -365,7 +385,7 @@ const getRequiredFunds = () => {
  * @returns {string[]} List of exchange names
  */
 const getConfiguredExchanges = () => {
-  const config = loadConfig();
+  const config = loadConfigReadOnly();
   return Object.keys(config.exchanges || {});
 };
 
@@ -597,7 +617,7 @@ const setExchangeEnabled = (exchange, enabled) => updateExchangeConfig(exchange,
  * @returns {GlobalConfig & typeof GLOBAL_DEFAULTS} Global configuration
  */
 const getGlobalConfig = () => {
-  const config = loadConfig();
+  const config = loadConfigReadOnly();
   return {
     ...GLOBAL_DEFAULTS,
     ...config.global,
@@ -613,11 +633,10 @@ const getGlobalConfig = () => {
  * @returns {RegimeStrategyConfig} Regime configuration with defaults applied
  */
 const getRegimeConfig = (exchange, pair) => {
-  const config = loadConfig();
-  const block = config.exchanges?.[exchange] || {};
-  const normalized = normalizeExchangeBlock(block);
-  const resolvedPair = pair || Object.keys(normalized.pairs || {})[0];
-  return resolveRegimeConfig(normalized.pairs?.[resolvedPair]);
+  const config = loadConfigReadOnly();
+  const pairs = getExchangePairs(config.exchanges?.[exchange]);
+  const resolvedPair = pair || Object.keys(pairs)[0];
+  return resolveRegimeConfig(pairs[resolvedPair]);
 };
 
 /**
@@ -645,20 +664,25 @@ const updateRegimeConfig = (exchange, pair, updates) => {
   }));
 };
 
-// Settings share fund writes' lock and fresh read through mutateConfig.
+// Settings share fund writes' lock and fresh read through mutateConfig,
+// while reads use the cached read-only view without cloning the whole config.
 const { getNotificationConfig, updateNotificationConfig } = createNotificationSettings({
-  loadConfig, mutateConfig, logger: configLogger,
+  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
 });
 const { getAggressivenessPresets, updateAggressivenessPresets } = createAggressivenessSettings({
-  loadConfig, mutateConfig, configLogger, validateRegimeConfig,
+  loadConfig: loadConfigReadOnly, mutateConfig, configLogger, validateRegimeConfig,
 });
-const { getBackupConfig, updateBackupConfig } = createBackupSettings({ loadConfig, mutateConfig, logger: configLogger });
+const { getBackupConfig, updateBackupConfig } = createBackupSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
+});
 const { getSentinelConfig, updateSentinelConfig } = createSentinelSettings({
-  loadConfig, mutateConfig, logger: configLogger,
+  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
 });
-const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({ loadConfig, mutateConfig });
+const { getUpDownConfig, setUpDownPriceSource } = createUpDownSettings({
+  loadConfig: loadConfigReadOnly, mutateConfig,
+});
 const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({
-  loadConfig, mutateConfig, logger: configLogger,
+  loadConfig: loadConfigReadOnly, mutateConfig, logger: configLogger,
 });
 
 /**

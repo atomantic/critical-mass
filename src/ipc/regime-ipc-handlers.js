@@ -126,6 +126,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         regime: serviceStatus?.regime || null,
         getOrderStatus: marketService?.getOrderStatus,
         mode: 'STOPPED',
+        regimeState: savedState,
+        dryRun,
       });
 
       return { success: true, exchange, pair: resolvedPair, running: false, status, startup };

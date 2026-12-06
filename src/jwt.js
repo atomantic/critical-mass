@@ -26,12 +26,26 @@ const SIGNERS = {
   ES256: (input, key) => crypto.sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }),
 };
 
-const toEs256Key = (pem) => {
+/**
+ * Parse and validate a P-256 EC private key for ES256 signing.
+ * Accepts an already-parsed `KeyObject` directly to avoid repeated PEM/ASN.1
+ * parsing on hot signing paths.
+ * @param {string | Buffer | import('crypto').KeyObject} pemOrKey
+ * @returns {import('crypto').KeyObject}
+ */
+const toEs256Key = (pemOrKey) => {
   let key;
-  try {
-    key = crypto.createPrivateKey(pem);
-  } catch (err) {
-    throw new Error(`ES256 requires a PEM EC private key: ${err.message}`);
+  if (pemOrKey instanceof crypto.KeyObject) {
+    if (pemOrKey.type !== 'private') {
+      throw new Error('ES256 requires a PEM EC private key: expected a private key');
+    }
+    key = pemOrKey;
+  } else {
+    try {
+      key = crypto.createPrivateKey(pemOrKey);
+    } catch (err) {
+      throw new Error(`ES256 requires a PEM EC private key: ${err.message}`);
+    }
   }
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== P256_CURVE) {
     throw new Error(`ES256 requires a ${P256_CURVE} (P-256) EC private key`);
@@ -116,4 +130,4 @@ const verifyHs256Jwt = (token, secret, { audience, issuer, now = nowSeconds() } 
   return payload;
 };
 
-module.exports = { signJwt, verifyHs256Jwt };
+module.exports = { signJwt, verifyHs256Jwt, toEs256Key };

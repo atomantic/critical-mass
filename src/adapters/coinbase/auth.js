@@ -36,11 +36,37 @@ const preparePrivateKey = (rawKey) => {
 };
 
 /**
+ * Single-slot cache for the parsed P-256 KeyObject of the active Coinbase
+ * private key. Refreshes automatically when `apiSecret` changes (key rotation).
+ * @type {{ rawSecret: string | null, keyObject: import('crypto').KeyObject | null }}
+ */
+let cachedEs256Key = { rawSecret: null, keyObject: null };
+
+/**
+ * Resolve a Coinbase ES256 signing key into a validated `KeyObject`, reusing
+ * the parsed key when `apiSecret` is unchanged.
+ * @param {string | import('crypto').KeyObject} apiSecret
+ * @returns {import('crypto').KeyObject}
+ */
+const resolveSigningKey = (apiSecret) => {
+  if (apiSecret instanceof crypto.KeyObject) return apiSecret;
+  if (typeof apiSecret === 'string' && apiSecret === cachedEs256Key.rawSecret && cachedEs256Key.keyObject) {
+    return cachedEs256Key.keyObject;
+  }
+  const pemKey = preparePrivateKey(apiSecret);
+  const keyObject = jwt.toEs256Key(pemKey);
+  if (typeof apiSecret === 'string') {
+    cachedEs256Key = { rawSecret: apiSecret, keyObject };
+  }
+  return keyObject;
+};
+
+/**
  * Generate JWT token for Coinbase Advanced Trade authentication.
  * REST requests pass a method and path, which add the `uri` claim; the
  * WebSocket user channel omits both and gets a token without `uri`.
  * @param {string} apiKey - Coinbase API key
- * @param {string} apiSecret - Coinbase API secret (PEM or base64 format)
+ * @param {string | import('crypto').KeyObject} apiSecret - Coinbase API secret (PEM, base64, or parsed KeyObject)
  * @param {string} [requestMethod] - HTTP method (GET, POST, etc.)
  * @param {string} [requestPath] - API endpoint path
  * @returns {string} JWT token
@@ -53,8 +79,7 @@ const generateJWT = (apiKey, apiSecret, requestMethod, requestPath) => {
     claims.uri = `${requestMethod} api.coinbase.com${requestPath.split('?')[0]}`;
   }
 
-  // Prepare the key
-  const pemKey = preparePrivateKey(apiSecret);
+  const signingKey = resolveSigningKey(apiSecret);
 
   const token = jwt.signJwt(
     {
@@ -64,7 +89,7 @@ const generateJWT = (apiKey, apiSecret, requestMethod, requestPath) => {
       sub: apiKey,
       ...claims,
     },
-    pemKey,
+    signingKey,
     {
       algorithm,
       header: {
