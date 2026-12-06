@@ -16,8 +16,10 @@ describe('exchange symbol helpers', () => {
     assert.deepEqual(splitGeminiSymbol('ETHUSD'), { base: 'ETH', quote: 'USD' });
     assert.deepEqual(splitGeminiSymbol('BTC-USDC'), { base: 'BTC', quote: 'USDC' });
     assert.deepEqual(splitGeminiSymbol('btcusdc'), { base: 'BTC', quote: 'USDC' });
-    assert.deepEqual(splitGeminiSymbol('ethgusd'), { base: 'ETH', quote: 'GUSD' });
+    assert.deepEqual(splitGeminiSymbol('paxgusd'), { base: 'PAXG', quote: 'USD' });
+    assert.deepEqual(splitGeminiSymbol('omgusd'), { base: 'OMG', quote: 'USD' });
     assert.deepEqual(splitGeminiSymbol('gusdusd'), { base: 'GUSD', quote: 'USD' });
+    assert.deepEqual(splitGeminiSymbol('BTC-GUSD'), { base: 'BTC', quote: 'GUSD' });
     assert.deepEqual(splitGeminiSymbol('ethbtc'), { base: 'ETH', quote: 'BTC' });
     assert.deepEqual(splitGeminiSymbol('btceur'), { base: 'BTC', quote: 'EUR' });
     assert.deepEqual(splitGeminiSymbol(''), { base: '', quote: 'USD' });
