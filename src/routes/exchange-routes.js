@@ -111,6 +111,9 @@ const readCachedCandles = (candleCache, exchange, productId, granularity, limitP
 
   const inWindow = combined.filter((c) => c.timestamp >= startMs && c.timestamp <= nowMs);
   if (inWindow.length < Math.max(1, limitParam - 1)) return null;
+  for (let i = 1; i < inWindow.length; i++) {
+    if (inWindow[i].timestamp - inWindow[i - 1].timestamp !== intervalMs) return null;
+  }
   return inWindow;
 };
 

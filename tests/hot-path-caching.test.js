@@ -143,6 +143,17 @@ describe('hot-path config caching (#2825)', () => {
     fs.renameSync(tmpReplace, userConfigFile);
     assert.equal(fs.statSync(userConfigFile).size, before.size);
     assert.equal(configUtils.getRegimeConfig('coinbase', 'BTC-USDC').maxUsdcDeployed, 3500);
+
+    // Same-size in-place rewrite with preserved mtime still invalidates via ctime change.
+    const beforeInPlace = fs.statSync(userConfigFile);
+    const sameSizeInPlace = completeConfig();
+    sameSizeInPlace.exchanges.coinbase.pairs['BTC-USDC'].dryRun = false;
+    sameSizeInPlace.exchanges.coinbase.pairs['BTC-USDC'].regime.maxUsdcDeployed = 4500;
+    fs.writeFileSync(userConfigFile, JSON.stringify(sameSizeInPlace, null, 2));
+    fs.utimesSync(userConfigFile, beforeInPlace.atime, beforeInPlace.mtime);
+    assert.equal(fs.statSync(userConfigFile).size, beforeInPlace.size);
+    assert.equal(fs.statSync(userConfigFile).ino, beforeInPlace.ino);
+    assert.equal(configUtils.getRegimeConfig('coinbase', 'BTC-USDC').maxUsdcDeployed, 4500);
   });
 });
 
@@ -587,7 +598,13 @@ describe('GET /api/:exchange/candles candleCache integration (#2825)', () => {
     assert.equal(res.status, 200);
     assert.equal(getCandles.mock.callCount(), 4);
 
-    // 5. Real createCandleCache exposes getCurrentCandle.
+    // 5. Non-contiguous cached candles (1-minute gap inside window) -> must hit adapter.
+    candlesToReturn = freshCandles.filter((_, idx) => idx !== 50);
+    res = await fetch(`${baseUrl}/api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60`);
+    assert.equal(res.status, 200);
+    assert.equal(getCandles.mock.callCount(), 5);
+
+    // 6. Real createCandleCache exposes getCurrentCandle.
     const realCache = createCandleCache();
     assert.equal(typeof realCache.getCurrentCandle, 'function');
     realCache.processTick('coinbase', 100000, currentBucket + 5000, 100);
