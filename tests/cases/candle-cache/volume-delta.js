@@ -63,3 +63,50 @@ describe('candle-cache feeds incremental volume, not the rolling 24h total (issu
     assert.equal(vol(cache, 'gemini'), 0, 'no usable ticker volume -> 0, not corruption');
   });
 });
+
+describe('candle-cache live trade-stream volume via processTrade (#2819)', () => {
+  const T0 = 1_700_000_040_000;
+
+  it('accumulates exact per-trade volume and ignores rolling-24h ticker rolloffs while trade stream is active', () => {
+    const cache = createCandleCache();
+    cache.processTrade('coinbase', 100, T0, 1.5);
+    // Simulate a rolling-24h ticker tick whose volume24h SHRANK as a large prior minute rolled off.
+    cache.processTick('coinbase', 100, T0 + 500, 5000);
+    cache.processTick('coinbase', 101, T0 + 1000, 4200);
+    cache.processTrade('coinbase', 102, T0 + 2000, 2.25);
+    cache.processTrade('coinbase', 103, T0 + 60_000, 0.5); // finalize T0 minute
+
+    const [candle] = cache.getCandles('coinbase', '1m');
+    assert.equal(candle.timestamp, T0);
+    assert.equal(candle.open, 100);
+    assert.equal(candle.high, 102);
+    assert.equal(candle.low, 100);
+    assert.equal(candle.close, 102);
+    assert.equal(candle.volume, 3.75, 'exact trade-stream volume preserved despite shrinking volume24h');
+  });
+
+  it('falls back to processTick deltas only after the trade stream has been silent for >30s', () => {
+    const cache = createCandleCache();
+    cache.processTrade('coinbase', 100, T0, 2);
+    // 10s later: trade stream still active -> processTick ignored.
+    cache.processTick('coinbase', 999, T0 + 10_000, 5000);
+    // 31s after last trade: trade stream stale -> processTick establishes baseline cleanly.
+    cache.processTick('coinbase', 105, T0 + 31_000, 5000);
+    cache.processTick('coinbase', 106, T0 + 32_000, 5012);
+    cache.processTick('coinbase', 107, T0 + 60_000, 5015); // finalize T0 minute
+
+    const [candle] = cache.getCandles('coinbase', '1m');
+    assert.equal(candle.high, 106, 'ignored 999 tick while trade stream was active');
+    assert.equal(candle.volume, 14, '2 from trades + 12 from fallback delta after 30s silence');
+  });
+
+  it('clears trade-stream tracking on invalidate', async () => {
+    const cache = createCandleCache();
+    cache.processTrade('coinbase', 100, T0, 5);
+    await cache.invalidate({ reseed: false });
+    cache.processTick('coinbase', 200, T0 + 1000, 1000);
+    cache.processTick('coinbase', 201, T0 + 2000, 1007);
+    cache.processTick('coinbase', 202, T0 + 60_000, 1007);
+    assert.equal(cache.getCandles('coinbase', '1m')[0].volume, 7);
+  });
+});

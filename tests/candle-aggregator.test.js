@@ -340,4 +340,15 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     assert.equal(week.close, 122);
     assert.equal(week.volume, 5);
   });
+
+  it('processTick ignores out-of-order late ticks from an already-finalized minute (#2819)', () => {
+    const agg = createCandleAggregator();
+    agg.processTick(100, 60_000, 2);
+    agg.processTick(105, 120_000, 3); // finalizes 60_000, opens current['1m'] @ 120_000
+    // Late trade from 60_000 arrives after 120_000 opened: must not rewind current['1m'].
+    assert.deepEqual(agg.processTick(99, 119_900, 5), []);
+    assert.equal(agg.getCurrentCandle('1m').timestamp, 120_000);
+    assert.equal(agg.getCurrentCandle('1m').volume, 3);
+    assert.deepEqual(agg.getCandles('1m').map(c => [c.timestamp, c.volume]), [[60_000, 2]]);
+  });
 });

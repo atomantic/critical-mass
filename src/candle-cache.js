@@ -170,6 +170,7 @@ const seedDerivedTimeframes = (agg, now = Date.now()) => {
  * @param {{maxRetries?: number, retryIntervalMs?: number, backgroundInitialMs?: number, backgroundMaxMs?: number}} [options] - Retry tuning (tests inject small values)
  * @returns {{
  *   processTick: (exchange: string, price: number, timestamp: number, volume?: number) => void,
+ *   processTrade: (exchange: string, price: number, timestamp: number, volume?: number) => void,
  *   getCandles: (exchange: string, tf: string) => Array,
  *   getCurrentCandle: (exchange: string, tf: string) => {open: number, high: number, low: number, close: number, volume: number, timestamp: number} | null,
  *   isSeeded: (exchange: string) => boolean,
@@ -196,6 +197,12 @@ const createCandleCache = ({
   // transient parse glitch) contributes 0 and never overwrites a good baseline. (issue #161)
   /** @type {Map<string, number>} */
   const lastVolume24h = new Map();
+  // While a live trade stream feeds real per-trade volume via processTrade(),
+  // suppress rolling-24h volume deltas from processTick() for that exchange so
+  // live candles keep exact trade volume and never drop to 0 on 24h window rolloff.
+  const TRADE_STREAM_ACTIVE_MS = 30_000;
+  /** @type {Map<string, number>} */
+  const lastTradeAt = new Map();
 
   // Per-exchange set of directly-fetched timeframes that came back with candles, so a retry
   // only re-fetches the ones still empty (issue #1381).
@@ -378,15 +385,41 @@ const createCandleCache = ({
   };
 
   /**
+   * Process a live individual trade with exact incremental trade volume.
+   * Preferred over rolling-24h ticker deltas (`processTick`), which record 0
+   * whenever a high-volume minute rolls off the 24h window.
+   * @param {string} exchange
+   * @param {number} price
+   * @param {number} timestamp
+   * @param {number} [volume=0] - Individual trade volume (base asset)
+   */
+  const processTrade = (exchange, price, timestamp, volume = 0) => {
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp)) return;
+    const qty = Number.isFinite(volume) && volume >= 0 ? volume : 0;
+    const agg = getOrCreate(exchange);
+    const prevTrade = lastTradeAt.get(exchange);
+    if (prevTrade === undefined || timestamp > prevTrade) {
+      lastTradeAt.set(exchange, timestamp);
+    }
+    lastVolume24h.delete(exchange);
+    agg.processTick(price, timestamp, qty);
+  };
+
+  /**
    * Process a live price tick for an exchange.
    * `volume24h` is the exchange's rolling 24-hour volume; the aggregator is fed the
    * incremental delta since the previous tick, not the raw 24h total (issue #161).
+   * Skipped while a live trade stream (`processTrade`) is actively feeding the exchange.
    * @param {string} exchange
    * @param {number} price
    * @param {number} timestamp
    * @param {number} [volume24h=0] rolling 24-hour volume from the ticker
    */
   const processTick = (exchange, price, timestamp, volume24h = 0) => {
+    const lastTrade = lastTradeAt.get(exchange);
+    if (lastTrade !== undefined && timestamp - lastTrade <= TRADE_STREAM_ACTIVE_MS) {
+      return;
+    }
     const agg = getOrCreate(exchange);
     const prev = lastVolume24h.get(exchange);
     // A non-positive reading means "no usable ticker volume this tick" — a parse glitch,
@@ -458,6 +491,7 @@ const createCandleCache = ({
     stop();
     aggregators.clear();
     lastVolume24h.clear();
+    lastTradeAt.clear();
     seededTimeframes.clear();
     cacheLogger('all').info(`ℹ️ Candle cache invalidated: dropped ${cleared} aggregator(s), reseeding`, {
       action: 'invalidate',
@@ -466,7 +500,7 @@ const createCandleCache = ({
     return reseed ? seedAll() : Promise.resolve();
   };
 
-  return { processTick, getCandles, getCurrentCandle, isSeeded, seedAll, invalidate, stop };
+  return { processTick, processTrade, getCandles, getCurrentCandle, isSeeded, seedAll, invalidate, stop };
 };
 
 module.exports = { createCandleCache, seedDerivedTimeframes, aggregateCandles };

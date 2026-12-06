@@ -169,11 +169,56 @@ describe('stabilizeSignal — SELL/EXIT persistence (not 5s flicker)', () => {
     assert.equal(step('NEUTRAL', 0, zoned.state, T0 + 5_000).type, 'NEUTRAL');
   });
 
-  it('publishes STRONG_BUY and STRONG_SELL immediately', () => {
-    const buy = step('STRONG_BUY', 32, createStabilityState(), T0);
-    assert.equal(buy.type, 'STRONG_BUY');
+  it('publishes STRONG_SELL immediately while requiring MIN_ENTER_MS for STRONG_BUY from flat (#2819)', () => {
     const sell = step('STRONG_SELL', -35, createStabilityState(), T0);
     assert.equal(sell.type, 'STRONG_SELL');
+
+    // A single 5s STRONG_BUY spike from flat must not bypass MIN_ENTER_MS.
+    const spike = step('STRONG_BUY', 32, createStabilityState(), T0);
+    assert.equal(spike.type, 'NEUTRAL');
+    assert.equal(spike.state.pendingType, 'BUY');
+    const faded = step('NEUTRAL', 10, spike.state, T0 + 5_000);
+    assert.equal(faded.type, 'NEUTRAL');
+    assert.equal(faded.state.pendingType, null);
+
+    // Persisting across MIN_ENTER_MS (even mixing BUY and STRONG_BUY) confirms STRONG_BUY.
+    const s1 = step('STRONG_BUY', 35, createStabilityState(), T0);
+    const s2 = step('BUY', 22, s1.state, T0 + MIN_ENTER_MS - 1);
+    assert.equal(s2.type, 'NEUTRAL');
+    const confirmed = step('STRONG_BUY', 34, s2.state, T0 + MIN_ENTER_MS);
+    assert.equal(confirmed.type, 'STRONG_BUY');
+
+    // Already-confirmed BUY upgrades to STRONG_BUY immediately.
+    const buyState = { publishedType: 'BUY', publishedAt: T0, pendingType: null, pendingSince: 0 };
+    const upgraded = step('STRONG_BUY', 34, buyState, T0 + 5_000);
+    assert.equal(upgraded.type, 'STRONG_BUY');
+
+    // STRONG_BUY from SELL or NO_TRADE_ZONE also requires MIN_ENTER_MS.
+    const sellState = { publishedType: 'SELL', publishedAt: T0, pendingType: null, pendingSince: 0 };
+    assert.equal(step('STRONG_BUY', 35, sellState, T0 + 5_000).type, 'SELL');
+    const ntzState = { publishedType: 'NO_TRADE_ZONE', publishedAt: T0, pendingType: null, pendingSince: 0 };
+    assert.equal(step('STRONG_BUY', 35, ntzState, T0 + 5_000).type, 'NO_TRADE_ZONE');
+  });
+
+  it('exits BUY immediately without lingering 60s when trendGate closes (#2819)', () => {
+    const buyState = { publishedType: 'BUY', publishedAt: T0, pendingType: null, pendingSince: 0 };
+    // Score is still >= EXIT_BUY_SCORE (18 >= 12), but applyUpOnlyGate turned BUY -> NEUTRAL
+    // because trendGate closed: must exit immediately instead of waiting MIN_ENTER_MS.
+    const closed = stabilizeSignal(
+      { rawType: 'NEUTRAL', score: 18, now: T0 + 5_000, trendGateOpen: false },
+      buyState,
+    );
+    assert.equal(closed.type, 'NEUTRAL');
+    assert.equal(closed.state.publishedType, 'NEUTRAL');
+    assert.equal(closed.state.pendingType, null);
+
+    // Same when publishedType is STRONG_BUY.
+    const strongBuyState = { publishedType: 'STRONG_BUY', publishedAt: T0, pendingType: null, pendingSince: 0 };
+    const closedStrong = stabilizeSignal(
+      { rawType: 'NEUTRAL', score: 34, now: T0 + 5_000, trendGateOpen: false },
+      strongBuyState,
+    );
+    assert.equal(closedStrong.type, 'NEUTRAL');
   });
 
   it('from a held BUY, a persisted SELL becomes EXIT-eligible SELL', () => {
@@ -286,6 +331,53 @@ describe('createSignalEngine stability snapshot survives a restart', () => {
       engine.getStabilityState(),
     );
     assert.equal(out.type, 'BUY');
+  });
+
+  it('exits an already-published BUY on the first tick after trendGate closes (#2819)', () => {
+    const { createSignalEngine } = require('../../../src/updown/signal-engine');
+    const makeCandles = (n, start, step, tfMs) => {
+      const out = [];
+      let p = start;
+      for (let i = 0; i < n; i++) {
+        p += step;
+        out.push({ open: p, high: p + 10, low: p - 10, close: p, volume: 100, timestamp: i * tfMs });
+      }
+      return out;
+    };
+    // 1h EMA bullish, but 15m/1h MACD+OBV bearish closes trendGate while 1m/3m/5m oversold dips keep score >= 12.
+    const hourly = [
+      ...makeCandles(195, 50_000, 120, 3_600_000),
+      ...makeCandles(25, 73_400, -100, 3_600_000).map((c, i) => ({ ...c, timestamp: (195 + i) * 3_600_000 })),
+    ];
+    const fifteen = makeCandles(80, 72_000, -15, 900_000);
+    const dip = (tfMs) => [
+      ...makeCandles(40, 70_000, 10, tfMs),
+      ...makeCandles(15, 70_400, -120, tfMs).map((c, i) => ({ ...c, timestamp: (40 + i) * tfMs })),
+    ];
+    let now = T0;
+    const engine = createSignalEngine({
+      getCandles: (tf) => {
+        if (tf === '1h') return hourly;
+        if (tf === '15m') return fifteen;
+        if (tf === '5m') return dip(300_000);
+        if (tf === '3m') return dip(180_000);
+        if (tf === '1m') return dip(60_000);
+        return [];
+      },
+    }, { now: () => now });
+    engine.setStabilityState({ publishedType: 'BUY', publishedAt: T0 - 120_000, pendingType: null, pendingSince: 0 });
+    const result = engine.computeSignals();
+    assert.equal(result.trendGate.open, false);
+    assert.ok(result.score >= EXIT_BUY_SCORE, `expected score >= ${EXIT_BUY_SCORE}, got ${result.score}`);
+    assert.equal(result.type, 'NEUTRAL', 'closed trendGate must exit BUY immediately even when score >= EXIT_BUY_SCORE');
+
+    // Also verify immediate exit from BUY when trendGate is closed and rawType is SELL (pending SELL from NEUTRAL).
+    const sellOut = stabilizeSignal(
+      { rawType: 'SELL', score: -20, now: T0 + 5_000, trendGateOpen: false },
+      { publishedType: 'BUY', publishedAt: T0 - 120_000, pendingType: null, pendingSince: 0 },
+    );
+    assert.equal(sellOut.type, 'NEUTRAL');
+    assert.equal(sellOut.state.pendingType, 'SELL');
   });
 });
 

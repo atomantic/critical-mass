@@ -2,7 +2,44 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolveNoTradeZoneType } = require('../../../src/updown/signal-engine');
+const { resolveNoTradeZoneType, scoreVWAP } = require('../../../src/updown/signal-engine');
+
+describe('scoreVWAP continuity across ±2 ATR (#2819)', () => {
+  const scoreAt = (distance, bias) => scoreVWAP(100 + distance * 10, 100, 10, bias);
+
+  it('is continuous across distance = ±2 and 0 in bullish, bearish, and neutral bias', () => {
+    for (const bias of ['bullish', 'bearish', 'neutral']) {
+      assert.ok(Object.is(scoreAt(0, bias), 0), `${bias}: distance 0 must be +0`);
+      for (let d = -3; d <= 3; d += 0.02) {
+        const a = scoreAt(d, bias);
+        const b = scoreAt(d + 0.02, bias);
+        assert.ok(
+          Math.abs(b - a) <= 2,
+          `${bias}: discontinuity between ${d.toFixed(2)} (${a}) and ${(d + 0.02).toFixed(2)} (${b})`,
+        );
+      }
+    }
+    // Verify exact boundary caps and asymmetric trend/counter-trend slopes.
+    assert.equal(scoreAt(-2.01, 'bullish'), 70);
+    assert.equal(scoreAt(-1.99, 'bullish'), 70);
+    assert.equal(scoreAt(-1, 'bullish'), 35);
+    assert.equal(scoreAt(1, 'bullish'), -10);
+    assert.equal(scoreAt(1.99, 'bullish'), -20);
+    assert.equal(scoreAt(2.01, 'bullish'), -20);
+
+    assert.equal(scoreAt(-2.01, 'bearish'), 20);
+    assert.equal(scoreAt(-1.99, 'bearish'), 20);
+    assert.equal(scoreAt(-1, 'bearish'), 10);
+    assert.equal(scoreAt(1, 'bearish'), -35);
+    assert.equal(scoreAt(1.99, 'bearish'), -70);
+    assert.equal(scoreAt(2.01, 'bearish'), -70);
+
+    assert.equal(scoreAt(-2.01, 'neutral'), 70);
+    assert.equal(scoreAt(-1.99, 'neutral'), 70);
+    assert.equal(scoreAt(1.99, 'neutral'), -70);
+    assert.equal(scoreAt(2.01, 'neutral'), -70);
+  });
+});
 
 // issue #108 — NO_TRADE_ZONE must suppress entries near expiry but still
 // surface an EXIT signal for a held position so the operator can avoid riding

@@ -3,6 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { findSwings, detectDivergence, detectMACDDivergence } = require('../src/updown/divergence');
+const { calculateRSISeries } = require('../src/updown/indicators');
 
 // Build a 20-bar series: `base` everywhere, with explicit overrides at given indices.
 /** @param {number} base @param {Record<number, number>} overrides @param {number} [len=20] */
@@ -120,6 +121,29 @@ describe('detectDivergence (price vs RSI)', () => {
     assert.ok(Number.isFinite(result.strength));
     assert.ok(Math.abs(result.strength - 25 / 105) < 1e-9, `strength ${result.strength}`);
   });
+
+  it('ignores zero-padded and null RSI warmup bars (0..13) (#2819)', () => {
+    // 25-bar series where bars 0..13 are RSI warmup (either 0-padded or null from calculateRSISeries).
+    // Even if prices have peaks at 10 and 19 and RSI has a fake swing at 10/14 against warmup 0s,
+    // warmup indices must never trigger a divergence.
+    const closes = series(100, { 10: 105, 19: 110 }, 25);
+    const zeroPaddedRsi = new Array(25).fill(50);
+    for (let i = 0; i < 14; i++) zeroPaddedRsi[i] = 0;
+    zeroPaddedRsi[14] = 70;
+    zeroPaddedRsi[19] = 60;
+    assert.deepEqual(detectDivergence(closes, zeroPaddedRsi, 20), { type: 'none', strength: 0 });
+
+    const nullPaddedRsi = new Array(25).fill(50);
+    for (let i = 0; i < 14; i++) nullPaddedRsi[i] = null;
+    nullPaddedRsi[14] = 70;
+    nullPaddedRsi[19] = 60;
+    assert.deepEqual(detectDivergence(closes, nullPaddedRsi, 20), { type: 'none', strength: 0 });
+
+    // Real calculateRSISeries output on 20 bars has only 6 warmed-up bars (14..19) — never enough for swings.
+    const shortCloses = Array.from({ length: 20 }, (_, i) => 100 + Math.sin(i) * 5 + i * 0.2);
+    const shortRsi = calculateRSISeries(shortCloses, 14);
+    assert.deepEqual(detectDivergence(shortCloses, shortRsi, 20), { type: 'none', strength: 0 });
+  });
 });
 
 describe('detectMACDDivergence (price vs histogram)', () => {
@@ -146,5 +170,15 @@ describe('detectMACDDivergence (price vs histogram)', () => {
   it('returns none on insufficient or missing data', () => {
     assert.deepEqual(detectMACDDivergence(series(100, {}, 10), series(50, {}, 10)), { type: 'none', strength: 0 });
     assert.deepEqual(detectMACDDivergence(null, null), { type: 'none', strength: 0 });
+  });
+
+  it('normalizes by histogram scale instead of Math.abs(i1.value) so near-zero pivots do not saturate (#2819)', () => {
+    // Histogram window spans [-50, +50] (scale = 100), while the two aligned peaks are tiny near 0:
+    // i1 = 0.01 @5, i2 = -0.05 @14 (move = 0.06, 0.06% of scale). Dividing by |i1| = 0.01 blew up to 1.0.
+    const closes = series(100, { 5: 100.5, 14: 101 });
+    const hist = series(-1, { 0: -50, 1: 50, 5: 0.01, 14: -0.05 });
+    const result = detectMACDDivergence(closes, hist);
+    assert.equal(result.type, 'bearish');
+    assert.ok(result.strength > 0 && result.strength < 0.1, `expected tiny proportional strength, got ${result.strength}`);
   });
 });

@@ -1,7 +1,14 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { createUpDownService, isFreshPrice, PRICE_STALE_MS } = require('../src/updown/updown-service')
+const {
+  createUpDownService,
+  isFreshPrice,
+  computeTickMomentum,
+  PRICE_STALE_MS,
+  TICK_SHORT_WINDOW_MS,
+  TICK_LONG_WINDOW_MS,
+} = require('../src/updown/updown-service')
 const { createPriceSources } = require('../src/updown/price-source')
 
 const io = { to: () => ({ emit: () => {} }) }
@@ -309,9 +316,14 @@ const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null
   })
   await service.start()
   t.after(() => { failAt = undefined; service.stop() })
+  /** @param {Record<string, any>} [result] @param {Array<number | {price: number, offsetMs: number}>} [prices] */
   const cycle = (result = {}, prices = [100]) => {
     next = result
-    prices.forEach((price, index) => service.handlePriceTick(price, Date.now() + index * 100, 'coinbase'))
+    prices.forEach((entry, index) => {
+      const price = typeof entry === 'number' ? entry : entry.price
+      const ts = typeof entry === 'number' ? Date.now() + index * 100 : Date.now() + entry.offsetMs
+      service.handlePriceTick(price, ts, 'coinbase')
+    })
     calls.length = 0 // tick emissions precede the signal cycle
     t.mock.timers.tick(5_000)
     return calls
@@ -352,8 +364,19 @@ describe('UpDown cycle momentum characterization', () => {
     { name: 'no-trade zone remains excluded without a held exit', input: { type: 'NO_TRADE_ZONE', score: 14.5, noTradeZone: true }, prices: [100, 101, 102], score: 15, type: 'NO_TRADE_ZONE' },
     { name: 'post-zone NO_TRADE_ZONE bridge is not downgraded to NEUTRAL by live ticks', input: { type: 'NO_TRADE_ZONE', score: 14.5, noTradeZone: false }, prices: [100, 101, 102], score: 15, type: 'NO_TRADE_ZONE' },
     { name: 'maximum engine confidence is preserved', input: { type: 'STRONG_BUY', score: 60, confidence: 1 }, prices: [100, 101, 102], score: 75, type: 'STRONG_BUY' },
-    // Long window rises while the last ten prices fall: magnitude > 0, direction neutral.
-    { name: 'neutral direction preserves confidence without boosting', input: { type: 'BUY', score: 25, confidence: 0.77 }, prices: [100, 120, 119, 118, 117, 116, 115, 114, 113, 112, 111], score: 25, type: 'BUY' },
+    // Long 30s window rises (100 -> 111) while short 10s window falls (120 -> 111): magnitude > 0, direction neutral.
+    {
+      name: 'neutral direction preserves confidence without boosting',
+      input: { type: 'BUY', score: 25, confidence: 0.77 },
+      prices: [
+        { price: 100, offsetMs: -15_000 },
+        { price: 120, offsetMs: -2_000 },
+        { price: 115, offsetMs: -1_000 },
+        { price: 111, offsetMs: 0 },
+      ],
+      score: 25,
+      type: 'BUY',
+    },
   ]
   for (const scenario of cases) {
     it(scenario.name, async t => {
@@ -617,6 +640,70 @@ describe('UpDown reload replaces in-memory state', () => {
     const last = writes.at(-1)
     assert.equal(last.position, null)
     assert.equal(last.perpBook.lots.length, 0)
+  })
+})
+
+describe('computeTickMomentum fixed time windows (#2819)', () => {
+  const T0 = Date.UTC(2026, 0, 1)
+
+  it('produces identical momentum across 1/s and 20/s tick rates over the same 10s/30s trajectory', () => {
+    const priceAt = (sec) => 100_000 + sec * 10 // +$10/s steady climb
+    const build = (stepMs) => {
+      const ticks = []
+      for (let ms = 0; ms <= TICK_LONG_WINDOW_MS; ms += stepMs) {
+        ticks.push({ price: priceAt(ms / 1000), timestamp: T0 + ms })
+      }
+      return ticks
+    }
+    const slow = computeTickMomentum(build(1_000), T0 + TICK_LONG_WINDOW_MS)
+    const fast = computeTickMomentum(build(50), T0 + TICK_LONG_WINDOW_MS)
+    assert.deepEqual(fast, slow)
+    assert.equal(slow.direction, 'up')
+    assert.equal(slow.velocity, 10)
+    // Short window (10s): 100_200 -> 100_300 (+100 / 100_200 * 10_000 ≈ 9.98 bps)
+    assert.equal(slow.magnitude, 9.98)
+  })
+
+  it('returns neutral/0 when the tick buffer is stale or short window has fewer than 2 ticks', () => {
+    const staleTicks = [
+      { price: 100, timestamp: T0 },
+      { price: 101, timestamp: T0 + 1_000 },
+      { price: 102, timestamp: T0 + 2_000 },
+    ]
+    assert.deepEqual(
+      computeTickMomentum(staleTicks, T0 + 2_000 + TICK_SHORT_WINDOW_MS + 1),
+      { direction: 'neutral', magnitude: 0, velocity: 0 },
+    )
+    // Only 1 tick inside the last 10s -> cannot measure 10s momentum.
+    const sparse = [
+      { price: 100, timestamp: T0 },
+      { price: 101, timestamp: T0 + 5_000 },
+      { price: 105, timestamp: T0 + 20_000 },
+    ]
+    assert.deepEqual(
+      computeTickMomentum(sparse, T0 + 20_000),
+      { direction: 'neutral', magnitude: 0, velocity: 0 },
+    )
+  })
+
+  it('retains a full 30s long window even under high tick rates (>60 ticks)', async (t) => {
+    const { service, calls } = await cycleHarness(t)
+    // Feed 100 ticks over 25s: rise from 100 -> 120 in the first 15s, then fall 120 -> 110 in the last 10s.
+    // Under the old 60-tick cap, ticks from t=0..10s would be evicted and the long window would turn 'down'.
+    const start = Date.now()
+    for (let i = 0; i < 100; i++) {
+      const ts = start + i * 250
+      const price = i < 60 ? 100 + (i / 59) * 20 : 120 - ((i - 60) / 39) * 10
+      service.handlePriceTick(price, ts, 'coinbase')
+    }
+    t.mock.timers.tick(25_000)
+    calls.length = 0
+    service.handlePriceTick(110, Date.now(), 'coinbase')
+    const tick = calls.find(c => c.name === 'updown:tick')?.payload
+    assert.ok(tick, 'emitted updown:tick')
+    // Long window (30s) is UP (100 -> 110), short window (10s) is DOWN (120 -> 110) => neutral.
+    assert.equal(tick.tickMomentum.direction, 'neutral')
+    assert.ok(tick.tickMomentum.magnitude > 0)
   })
 })
 

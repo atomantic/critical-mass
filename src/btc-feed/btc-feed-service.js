@@ -63,6 +63,8 @@ const createBtcFeedService = (io, {
   const indexSubscribers = new Set();
   /** @type {Set<(trade: {price: number, qty: number, side: 'buy'|'sell', timestamp: number, id: string}) => void>} */
   const tradeSubscribers = new Set();
+  /** @type {Set<(trade: {tradeId: string, price: number, size: number, side: 'buy'|'sell', timestamp: number}) => void>} */
+  const coinbaseTradeSubscribers = new Set();
   let lastTradePrice;
   let lastTradeAt = null;
   /** Exchange time of the newest trade seen: a frame can list trades newest first, so later rows can be older. */
@@ -133,6 +135,13 @@ const createBtcFeedService = (io, {
     if (result === 'accepted') {
       acceptedSinceConnect = true;
       noteAccepted('coinbase', bars.getLastPrice());
+      for (const notify of coinbaseTradeSubscribers) {
+        try {
+          notify(trade);
+        } catch (err) {
+          logger.warn(`⚠️ [btc-feed] Coinbase trade subscriber failed: ${err.message}`, { error: err.message });
+        }
+      }
       return;
     }
     if (acceptedSinceConnect || now() - connectedAt < SNAPSHOT_GRACE_MS || ++droppedSinceConnect !== DROPPED_WARN_COUNT) return;
@@ -318,6 +327,12 @@ const createBtcFeedService = (io, {
     return () => { tradeSubscribers.delete(fn); };
   };
 
+  /** Accepted Coinbase BTC-USD trades as they arrive (deduplicated & validated by second-bars). @returns {() => void} unsubscribe */
+  const subscribeCoinbaseTrades = (fn) => {
+    coinbaseTradeSubscribers.add(fn);
+    return () => { coinbaseTradeSubscribers.delete(fn); };
+  };
+
   /** True only if trades were flowing (first trade seen after connect, no disconnect or stall) for the whole minute starting at `minuteStart`. */
   const getTradeCoverage = (minuteStart) => {
     const end = minuteStart + 60_000;
@@ -343,7 +358,7 @@ const createBtcFeedService = (io, {
     return { low: Math.min(...seconds.map((b) => b.low)), high: Math.max(...seconds.map((b) => b.high)), complete: seconds.length === 60 };
   };
 
-  return { start, stop, getStatus, getWindow, subscribeIndex, subscribeTrades, getTradeCoverage, getLatest, getCoinbaseMinute, pauseHistory: () => history.pause(), resumeHistory: () => history.resume(), pauseSeconds: () => seconds.pause(), resumeSeconds: () => seconds.resume() };
+  return { start, stop, getStatus, getWindow, subscribeIndex, subscribeTrades, subscribeCoinbaseTrades, getTradeCoverage, getLatest, getCoinbaseMinute, pauseHistory: () => history.pause(), resumeHistory: () => history.resume(), pauseSeconds: () => seconds.pause(), resumeSeconds: () => seconds.resume() };
 };
 
 module.exports = { createBtcFeedService };

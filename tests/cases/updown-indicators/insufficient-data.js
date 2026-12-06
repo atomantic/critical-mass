@@ -37,9 +37,10 @@ describe('calculateRSI insufficient-data sentinel (issue #212B)', () => {
 });
 
 describe('calculateRSISeries flat-series guard (issue #212A)', () => {
-  it('reports 50 (not 100) at the index where the window first warms up flat', () => {
+  it('reports 50 (not 100) at the index where the window first warms up flat and nulls warmup bars (#2819)', () => {
     const flat = new Array(20).fill(100);
     const series = calculateRSISeries(flat, 14);
+    for (let i = 0; i < 14; i++) assert.equal(series[i], null, `warmup index ${i} must be null`);
     assert.equal(series[14], 50);
   });
 
