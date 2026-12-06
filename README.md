@@ -9,9 +9,9 @@ Multi-exchange crypto accumulation engine with adaptive regime detection and cel
 > **Disclaimer:** This software trades real money on cryptocurrency exchanges. Use at your own risk. The authors are not responsible for any financial losses. Always start with dry-run mode and small allocations to verify behavior before committing real capital.
 
 <!-- portos-launch-video:start -->
-[![Watch launch video](docs/assets/launch-video-poster.jpg)](docs/assets/launch-video.mp4)
+https://github.com/user-attachments/assets/3fefb540-2bed-4eca-b3e9-1191af08ecc1
 
-[Watch or download the launch video (MP4)](docs/assets/launch-video.mp4)
+[Download the launch video (MP4)](docs/assets/launch-video.mp4)
 <!-- portos-launch-video:end -->
 
 <p align="center">
