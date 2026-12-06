@@ -380,7 +380,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    *   tracked cost basis is the body's own cost prorated to the TP size (fees
    *   counted once — body.avgPrice already bakes in fees for merged bodies) and
    *   the holdback is body.assetQty - sellQty.
-   * @returns {Promise<{success: boolean, orderId?: string, errorMessage?: string}>}
+   * @returns {Promise<{success: boolean, orderId?: string, baseSize?: number, errorMessage?: string}>}
    */
   const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, avgBuyPrice, { bodyAssetQty, bodyCostBasis } = {}) => {
     const roundedPrice = roundPrice(tpPrice, priceIncrement);
@@ -425,7 +425,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       `🧪 [${exchange}] [DRY-RUN] Body TP placed: ${roundedQty} ${baseCurrency} @ ${fmtPrice(roundedPrice)} (body=${bodyId.slice(-8)})`,
       { orderId, bodyId, orderType: 'body_tp', side: 'sell', assetQty: roundedQty, price: roundedPrice, costBasis }
     );
-    return { success: true, orderId };
+    return { success: true, orderId, baseSize: roundedQty };
   };
 
   /**

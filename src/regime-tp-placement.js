@@ -109,29 +109,61 @@ const createTpPlacement = ({
 
   /**
    * The sell quantity a body's TP carries at a given price: the position
-   * sizer's holdback split for the body's tier, or the full body (no
-   * holdback) when the holdback would push the sell below the exchange
-   * minimum. Null when even the full body is below the minimum (dust).
+   * sizer's holdback split for the body's tier floored to `baseIncrement` when
+   * product details are loaded, or the floored full body when the holdback
+   * would push the sell below the exchange minimum. Returns `{ dust: true, ... }`
+   * when even the floored full body is below the minimum.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {number} tpPrice - TP price
-   * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
+   * @returns {{sellQty: number, holdbackQty: number, fullQtyFallback: boolean, belowMinSellQty?: number, baseMinSize?: number}|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
   const sizeBodyTpAt = (body, tpPrice) => {
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
-    const { sellQty, holdbackQty } = positionSizer.calculateTakeProfitSize(
+    const raw = positionSizer.calculateTakeProfitSize(
       body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
     );
-    if (getProductDetails()?.baseMinSize) {
-      const baseMinSize = parseFloat(getProductDetails().baseMinSize);
-      const baseIncrement = parseFloat(getProductDetails().baseIncrement) || 0.00000001;
-      if (floorToIncrement(sellQty, baseIncrement) < baseMinSize) {
+    const productDetails = getProductDetails();
+    const parsedIncrement = parseFloat(productDetails?.baseIncrement);
+    const hasBaseIncrement = Number.isFinite(parsedIncrement) && parsedIncrement > 0;
+    const baseIncrement = hasBaseIncrement ? parsedIncrement : 0.00000001;
+    const parsedMinSize = parseFloat(productDetails?.baseMinSize);
+    const hasBaseMinSize = Number.isFinite(parsedMinSize) && parsedMinSize > 0;
+    const effectiveMinSize = hasBaseMinSize ? parsedMinSize : (hasBaseIncrement ? parsedIncrement : 0);
+
+    const flooredSellQty = hasBaseIncrement
+      ? Math.max(0, roundAsset(floorToIncrement(raw.sellQty, parsedIncrement)))
+      : raw.sellQty;
+
+    if (effectiveMinSize > 0) {
+      const checkQty = hasBaseIncrement
+        ? flooredSellQty
+        : Math.max(0, roundAsset(floorToIncrement(raw.sellQty, baseIncrement)));
+      if (checkQty < effectiveMinSize) {
         const fullQty = roundAsset(body.assetQty);
-        const roundedFullQty = floorToIncrement(fullQty, baseIncrement);
-        if (roundedFullQty < baseMinSize) return { dust: true, fullQty, roundedFullQty, baseMinSize };
-        return { sellQty: fullQty, holdbackQty: 0, fullQtyFallback: true };
+        const roundedFullQty = Math.max(0, roundAsset(floorToIncrement(fullQty, baseIncrement)));
+        if (roundedFullQty < effectiveMinSize) {
+          return { dust: true, fullQty, roundedFullQty, baseMinSize: effectiveMinSize };
+        }
+        const fallbackSellQty = hasBaseIncrement ? roundedFullQty : fullQty;
+        return {
+          sellQty: fallbackSellQty,
+          holdbackQty: roundAsset(body.assetQty - fallbackSellQty),
+          fullQtyFallback: true,
+          belowMinSellQty: checkQty,
+          baseMinSize: effectiveMinSize,
+        };
       }
     }
-    return { sellQty, holdbackQty, fullQtyFallback: false };
+
+    if (hasBaseIncrement) {
+      return {
+        sellQty: flooredSellQty,
+        holdbackQty: roundAsset(body.assetQty - flooredSellQty),
+        fullQtyFallback: false,
+      };
+    }
+
+    return { sellQty: raw.sellQty, holdbackQty: raw.holdbackQty, fullQtyFallback: false };
   };
 
   /**
@@ -226,46 +258,53 @@ const createTpPlacement = ({
     // Guard: never place a TP at or below the body's avg price (would realize a loss)
     if (tpPrice <= body.avgPrice) return { skip: 'at_or_below_avg', tpPrice };
 
-    // Calculate sell qty with tier-specific holdback
-    let { sellQty, holdbackQty } = positionSizer.calculateTakeProfitSize(
-      body.assetQty,
-      body.avgPrice,
-      tpPrice,
-      tierCfg.holdbackScale
-    );
+    // Calculate sell qty with tier-specific holdback, floored to baseIncrement
+    // (and checked against exchange minimum order size) so P&L validation runs
+    // on the actual quantity the exchange will accept.
+    let sized = sizeBodyTpAt(body, tpPrice);
+    if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
 
     // Post-hoc P&L validation: simulate the fill and bump TP% if rounding
     // still causes negative USDC P&L or insufficient holdback
     for (let bump = 0; bump < 10; bump++) {
-      const estSellProceeds = sellQty * tpPrice * (1 - feeRatePerSide);
+      const estSellProceeds = sized.sellQty * tpPrice * (1 - feeRatePerSide);
       const estPnl = estSellProceeds - body.costBasis;
-      if (estPnl >= 0.01 && holdbackQty >= 0.00000001) break;
+      if (estPnl >= 0.01 && (sized.fullQtyFallback || sized.holdbackQty >= 0.00000001)) break;
       finalTpPct += 0.01;
       tpPrice = roundPrice(body.avgPrice * (1 + finalTpPct / 100), getPriceIncrement());
-      ({ sellQty, holdbackQty } = positionSizer.calculateTakeProfitSize(
-        body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
-      ));
+      sized = sizeBodyTpAt(body, tpPrice);
+      if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
     }
+
+    const { sellQty, holdbackQty } = sized;
+    if (sellQty <= 0) return { skip: 'zero_sell_qty', tpPrice };
 
     // Final guard: skip if estimated P&L is still negative (e.g. effectiveMax too low)
     const finalEstProceeds = sellQty * tpPrice * (1 - feeRatePerSide);
     const finalEstPnl = finalEstProceeds - body.costBasis;
-    if (finalEstPnl < 0.01) return { skip: 'negative_pnl', tpPrice, finalTpPct, finalEstPnl };
+    if (finalEstPnl < 0.01) {
+      if (sized.fullQtyFallback) {
+        return { skip: 'full_qty_negative_pnl', tpPrice, fullQty: sellQty, fullPnl: finalEstPnl };
+      }
+      return { skip: 'negative_pnl', tpPrice, finalTpPct, finalEstPnl };
+    }
 
-    if (sellQty <= 0) return { skip: 'zero_sell_qty', tpPrice };
-
-    // Pre-check sell qty against exchange minimum order size to avoid failed placements.
-    // If holdback pushes qty below minimum, sell the full body (zero holdback).
-    // If even the full body is below minimum, skip — it needs more buys to consolidate.
-    const sized = sizeBodyTpAt(body, tpPrice);
-    if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
     // Only a recovery-priced plan has the key, so every other plan is unchanged.
     const recoveryField = recoveryTarget ? { recovery: recoveryTarget.recovery } : {};
     if (sized.fullQtyFallback) {
-      const fullQty = sized.sellQty;
-      const fullPnl = fullQty * tpPrice * (1 - feeRatePerSide) - body.costBasis;
-      if (fullPnl < 0.01) return { skip: 'full_qty_negative_pnl', tpPrice, fullQty, fullPnl };
-      return { tpPrice, sellQty: fullQty, holdbackQty: 0, finalTpPct, tierCfg, fullQtyFallback: { sellQty, fullQty, baseMinSize: parseFloat(getProductDetails().baseMinSize) }, ...recoveryField };
+      return {
+        tpPrice,
+        sellQty,
+        holdbackQty,
+        finalTpPct,
+        tierCfg,
+        fullQtyFallback: {
+          sellQty: sized.belowMinSellQty ?? sellQty,
+          fullQty: sellQty,
+          baseMinSize: sized.baseMinSize,
+        },
+        ...recoveryField,
+      };
     }
 
     return { tpPrice, sellQty, holdbackQty, finalTpPct, tierCfg, fullQtyFallback: null, ...recoveryField };
@@ -359,7 +398,7 @@ const createTpPlacement = ({
     }
     const { tpPrice, sellQty, holdbackQty, tierCfg } = plan;
     if (plan.fullQtyFallback) {
-      logger.info(`📏 [${exchange}] Body ${body.id.slice(-8)} sellQty ${plan.fullQtyFallback.sellQty} below exchange min ${plan.fullQtyFallback.baseMinSize}, selling full qty ${plan.fullQtyFallback.fullQty} (no holdback)`);
+      logger.info(`📏 [${exchange}] Body ${body.id.slice(-8)} sellQty ${plan.fullQtyFallback.sellQty} below exchange min ${plan.fullQtyFallback.baseMinSize}, selling full qty ${plan.fullQtyFallback.fullQty} (${holdbackQty > 0 ? `holdback=${holdbackQty}` : 'no holdback'})`);
     }
 
     // The body owns its TP from the moment the exchange accepts it. Live mode
@@ -369,11 +408,14 @@ const createTpPlacement = ({
     // so startup placed a second sell beside the untracked original.
     // A body merged away or closed while the POST was in flight must never
     // take the order: it would be a TP for asset another body (or nobody) owns.
+    const resolvePlacedSize = (baseSize) => (
+      Number.isFinite(baseSize) && baseSize > 0 ? roundAsset(baseSize) : sellQty
+    );
     const isAttached = () => (positionState.celestialBodies || []).includes(body);
-    const adoptTpOrder = (orderId) => {
+    const adoptTpOrder = (orderId, placedSize = sellQty) => {
       body.tpOrderId = orderId;
       body.tpPrice = tpPrice;
-      body.assetOnOrder = sellQty;
+      body.assetOnOrder = placedSize;
       // A recovery-priced TP saves its target with the order the exchange accepted.
       // A manual target set while this placement was in flight wins. If the
       // setting was turned off meanwhile, its hand-back has already run, so
@@ -409,9 +451,9 @@ const createTpPlacement = ({
         // Guarded: the order is already resting, so a failed save must not
         // turn it into a pending placement the executor stops tracking; the
         // failure counts toward the health monitor's persistence limit instead.
-        onAccepted: isDryRun ? null : ({ orderId }) => {
+        onAccepted: isDryRun ? null : ({ orderId, baseSize }) => {
           if (!isAttached()) return;
-          adoptTpOrder(orderId);
+          adoptTpOrder(orderId, resolvePlacedSize(baseSize));
           saveLiveStateGuarded('body-tp-placed');
         },
       });
@@ -429,20 +471,22 @@ const createTpPlacement = ({
     }
 
     if (result.success) {
-      adoptTpOrder(result.orderId);
+      const placedQty = resolvePlacedSize(result.baseSize);
+      const actualHoldbackQty = roundAsset(body.assetQty - placedQty);
+      adoptTpOrder(result.orderId, placedQty);
       linkBodyBuysToTp(body, result.orderId);
 
-      logger.info(`${tierCfg.emoji} [${exchange}] Body TP placed (${body.tier}): ${sellQty} ${baseCurrency} @ ${fmtPrice(tpPrice)} (holdback=${holdbackQty.toFixed(6)} ${baseCurrency}, body=${body.id.slice(-8)})`);
+      logger.info(`${tierCfg.emoji} [${exchange}] Body TP placed (${body.tier}): ${placedQty} ${baseCurrency} @ ${fmtPrice(tpPrice)} (holdback=${actualHoldbackQty.toFixed(6)} ${baseCurrency}, body=${body.id.slice(-8)})`);
 
-      tradeEvents.emitTradeEvent('body_tp_placed', exchange, `${tierCfg.emoji} ${sellQty} ${baseCurrency} @ ${fmtPrice(tpPrice)}`, {
+      tradeEvents.emitTradeEvent('body_tp_placed', exchange, `${tierCfg.emoji} ${placedQty} ${baseCurrency} @ ${fmtPrice(tpPrice)}`, {
         bodyId: body.id,
         bodyTier: body.tier,
         assetQty: body.assetQty,
         costBasis: body.costBasis,
         avgPrice: body.avgPrice,
         tpPrice,
-        sellQty,
-        holdbackQty,
+        sellQty: placedQty,
+        holdbackQty: actualHoldbackQty,
       });
 
       return true;

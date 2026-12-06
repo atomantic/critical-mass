@@ -1,0 +1,427 @@
+// @ts-check
+//
+// Issue #2811: coarse baseIncrement markets (e.g. 1 or 0.01) must floor body
+// TP quantities inside sizeBodyTpAt(), validate planBodyTp()'s $0.01 P&L floor
+// against the floored quantity, propagate adapter baseSize into
+// body.assetOnOrder, classify 100% fills as full (booking holdback and
+// incrementing cycle/body completion counters), and keep adopted orphan TPs
+// stable across reconcileBodyTps().
+//
+// Disk safety: throwaway pairs under a disposable temp root removed in after().
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+
+const { createIsolatedDataDir } = require('./test-data-dir');
+const isolatedData = createIsolatedDataDir('cm-coarse-increment-tp-test');
+
+const configUtils = require('../src/config-utils');
+const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
+configUtils.updateRegimeConfig = () => {};
+
+const websocketFeedModule = require('../src/websocket-feed');
+const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
+websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
+
+const { createRegimeEngine } = require('../src/regime-engine');
+const { createOrderExecutor } = require('../src/order-executor');
+const { createTpPlacement } = require('../src/regime-tp-placement');
+const { createPositionSizer } = require('../src/position-sizer');
+const { createInitialRegimePositionState, loadFundRegimeState } = require('../src/regime-state-store');
+const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { prepareLimitOrder } = require('../src/adapters/normalize');
+
+const engines = [];
+const executors = [];
+after(async () => {
+  for (const eng of engines) {
+    await eng.stop().catch(() => {});
+    eng._test.clearTimers();
+  }
+  for (const exec of executors) exec.clearTimers();
+  configUtils.updateRegimeConfig = originalUpdateRegimeConfig;
+  websocketFeedModule.createWebSocketFeed = originalCreateWebSocketFeed;
+  isolatedData.cleanup();
+});
+
+let pairSeq = 0;
+const nextPair = () => `__coarse_${process.pid}_${++pairSeq}__`;
+
+const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
+
+const makeBody = ({ id = 'body-coarse-1', assetQty, avgPrice, costBasis = assetQty * avgPrice, buyOrderId = 'buy-coarse-1' }) => ({
+  id,
+  tier: 'satellite',
+  assetQty,
+  avgPrice,
+  costBasis,
+  tpOrderId: null,
+  tpPrice: 0,
+  assetOnOrder: 0,
+  sourceOrderIds: [buyOrderId],
+  buyOrders: [{ orderId: buyOrderId, price: avgPrice, assetQty, sizeUsdc: costBasis }],
+});
+
+describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
+  const makePlanner = ({ productDetails, config: configOver = {}, marketPrice = 10, priceIncrement = 0.01 }) => {
+    const config = { holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5, ...configOver };
+    const positionState = createInitialRegimePositionState();
+    const positionSizer = createPositionSizer('coinbase', config);
+    const api = createTpPlacement({
+      core: {
+        exchange: 'coinbase',
+        baseCurrency: 'TOKEN',
+        isDryRun: false,
+        config,
+        logger: noopLogger,
+        positionState,
+        fillLedger: { annotateFillsByOrderIds: () => {} },
+        positionSizer,
+        getOrderExecutor: () => ({ placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }) }),
+        getPriceIncrement: () => priceIncrement,
+      },
+      regimeDetector: { getMode: () => 'HARVEST' },
+      getMacroRegime: () => null,
+      tpPlacementInFlight: new Set(),
+      dustWaitLoggedQty: new Map(),
+      getMarketState: () => ({ recentSwing: 0, lastPrice: marketPrice }),
+      getProductDetails: () => productDetails,
+      saveLiveStateGuarded: () => true,
+    });
+    return { api, config, positionState };
+  };
+
+  it('floors sellQty to baseIncrement=1 and rejects negative P&L at 1%, bumps TP% when near break-even, and approves at 2%', () => {
+    const productDetails = { baseMinSize: '1', baseIncrement: '1', quoteIncrement: '0.01' };
+    const body = makeBody({ assetQty: 50.9, avgPrice: 10, costBasis: 509 });
+
+    // At 1% ($10.10): raw sellQty ~50.65 floors to 50 -> 50 * 10.10 * 0.999 - 509 = -$4.505 < $0.01 -> rejected.
+    const tight = makePlanner({ productDetails, config: { tpMinPercent: 1 } });
+    const sizedAt1010 = tight.api.sizeBodyTpAt(body, 10.10);
+    assert.equal(sizedAt1010.sellQty, 50);
+    assert.equal(sizedAt1010.holdbackQty, 0.9);
+    const rejected = tight.api.planBodyTp(body);
+    assert.equal(rejected.skip, 'negative_pnl');
+    assert.ok(rejected.finalEstPnl < 0.01);
+
+    // At 1.9% ($10.19): 50 * 10.19 * 0.999 - 509 = -$0.0095 < $0.01 -> bump loop raises TP% to $10.20 (+$0.49).
+    const nearBreakeven = makePlanner({ productDetails, config: { tpMinPercent: 1.9 } });
+    const bumped = nearBreakeven.api.planBodyTp(body);
+    assert.equal(bumped.skip, undefined);
+    assert.ok(Math.abs(bumped.tpPrice - 10.20) < 1e-9);
+    assert.equal(bumped.sellQty, 50);
+    assert.equal(bumped.holdbackQty, 0.9);
+    assert.ok(bumped.sellQty * bumped.tpPrice * (1 - 0.001) - body.costBasis >= 0.01);
+
+    // At 2% ($10.20): 50 * 10.20 * 0.999 - 509 = +$0.49 >= $0.01 -> approved without bumping.
+    const healthy = makePlanner({ productDetails, config: { tpMinPercent: 2 } });
+    const plan = healthy.api.planBodyTp(body);
+    assert.equal(plan.skip, undefined);
+    assert.ok(Math.abs(plan.tpPrice - 10.20) < 1e-9);
+    assert.equal(plan.sellQty, 50);
+    assert.equal(plan.holdbackQty, 0.9);
+  });
+
+  it('floors sellQty to baseIncrement=0.01 and rejects or bumps TP% when floored proceeds are below $0.01', () => {
+    const productDetails = { baseMinSize: '0.29', baseIncrement: '0.01', quoteIncrement: '0.01' };
+    const body = makeBody({ assetQty: 0.4, avgPrice: 100, costBasis: 40 });
+
+    // At 1% ($101): 0.39 * 101 * 0.999 - 40 = -$0.649 < $0.01 -> rejected.
+    const tight = makePlanner({ productDetails, config: { tpMinPercent: 1 }, marketPrice: 100 });
+    assert.equal(tight.api.planBodyTp(body).skip, 'negative_pnl');
+
+    // At 2.65% ($102.65): 0.39 * 102.65 * 0.999 - 40 = -$0.0065 < $0.01 -> bumped to clear $0.01.
+    const nearBreakeven = makePlanner({ productDetails, config: { tpMinPercent: 2.65 }, marketPrice: 100 });
+    const bumped = nearBreakeven.api.planBodyTp(body);
+    assert.equal(bumped.skip, undefined);
+    assert.equal(bumped.sellQty, 0.39);
+    assert.equal(bumped.holdbackQty, 0.01);
+    assert.ok(bumped.tpPrice > 102.65);
+    assert.ok(bumped.sellQty * bumped.tpPrice * (1 - 0.001) - body.costBasis >= 0.01);
+  });
+});
+
+describe('placeBodyTpOrder() propagates adapter baseSize into executor tracking and body.assetOnOrder (#2811)', () => {
+  it('returns and tracks the adapter-floored baseSize and falls back to roundedQty when absent', async () => {
+    const pair = nextPair();
+    const product = { baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' };
+    let onAcceptedPayload = null;
+    const adapter = {
+      name: 'coinbase',
+      placeLimitSell: async (_productId, baseAmount, price, opts) => {
+        const prepared = prepareLimitOrder(product, baseAmount, price);
+        return {
+          success: true,
+          orderId: 'tp-floored-1',
+          clientOrderId: opts.clientOrderId,
+          status: 'OPEN',
+          baseSize: prepared.roundedAmount,
+          limitPrice: prepared.roundedPrice,
+        };
+      },
+    };
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    executors.push(exec);
+
+    const res = await exec.placeBodyTpOrder(50.65, 10.20, 'body-1', 10, {
+      onAccepted: (accepted) => { onAcceptedPayload = accepted; },
+    });
+    assert.equal(res.success, true);
+    assert.equal(res.orderId, 'tp-floored-1');
+    assert.equal(res.baseSize, 50);
+    assert.equal(onAcceptedPayload?.baseSize, 50);
+    const pending = exec.getPendingOrdersList().find((o) => o.orderId === 'tp-floored-1');
+    assert.equal(pending?.size, 50);
+
+    // Fallback when an adapter omits baseSize (e.g. reconciled unknown placement).
+    adapter.placeLimitSell = async (_productId, _baseAmount, _price, opts) => ({
+      success: true,
+      orderId: 'tp-fallback-2',
+      clientOrderId: opts.clientOrderId,
+      status: 'OPEN',
+    });
+    const fallback = await exec.placeBodyTpOrder(1.39, 101, 'body-2', 100);
+    assert.equal(fallback.success, true);
+    assert.equal(fallback.baseSize, 1.39);
+  });
+
+  it('persists adapter baseSize to body.assetOnOrder during onAccepted even when productDetails is not yet loaded', async () => {
+    const pair = nextPair();
+    const product = { baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' };
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    eng.updateConfig({ tpMinPercent: 2, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+    eng._test.setRunning(true);
+    // Simulate productDetails still null on the engine while the adapter floors to baseIncrement=1.
+    eng._test.setProductDetails(null);
+    const adapter = {
+      name: 'coinbase',
+      getOpenOrders: async () => [],
+      placeLimitSell: async (_productId, baseAmount, price, opts) => {
+        const prepared = prepareLimitOrder(product, baseAmount, price);
+        return {
+          success: true,
+          orderId: 'tp-adapter-floored',
+          clientOrderId: opts.clientOrderId,
+          status: 'OPEN',
+          baseSize: prepared.roundedAmount,
+          limitPrice: prepared.roundedPrice,
+        };
+      },
+    };
+    eng._test.setAdapter(adapter);
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+    executors.push(exec);
+    eng._test.setOrderExecutor(exec);
+
+    const pos = eng._getPositionState();
+    const body = makeBody({ id: 'b-adapter', assetQty: 50.9, avgPrice: 10, costBasis: 509 });
+    pos.celestialBodies = [body];
+    pos.totalAsset = 50.9;
+    pos.totalCostBasis = 509;
+
+    await eng._test.placeTakeProfitOrder();
+
+    assert.equal(body.tpOrderId, 'tp-adapter-floored');
+    assert.equal(body.assetOnOrder, 50, 'in-memory body.assetOnOrder reflects adapter baseSize');
+    const persisted = loadFundRegimeState('coinbase', pair)?.position?.celestialBodies?.find((b) => b.id === 'b-adapter');
+    assert.equal(persisted?.assetOnOrder, 50, 'persisted body.assetOnOrder reflects adapter baseSize');
+  });
+});
+
+describe('coarse baseIncrement 100% TP fill classification, holdback booking, and orphan reconcile (#2811)', () => {
+  const cases = [
+    {
+      label: 'baseIncrement=1 (50.9 assetQty -> placed 50, holdback 0.9)',
+      productDetails: { baseMinSize: '1', baseIncrement: '1', quoteIncrement: '0.01' },
+      assetQty: 50.9,
+      avgPrice: 10,
+      tpMinPercent: 2,
+      expectedSellQty: 50,
+      expectedHoldback: 0.9,
+      expectedTpPrice: 10.20,
+    },
+    {
+      label: 'baseIncrement=0.01 (1.4 assetQty -> placed 1.39, holdback 0.01)',
+      productDetails: { baseMinSize: '0.29', baseIncrement: '0.01', quoteIncrement: '0.01' },
+      assetQty: 1.4,
+      avgPrice: 100,
+      tpMinPercent: 1,
+      expectedSellQty: 1.39,
+      expectedHoldback: 0.01,
+      expectedTpPrice: 101,
+    },
+  ];
+
+  for (const tc of cases) {
+    it(`${tc.label}: 100% fill classifies as full fill, books retained holdback, and increments cyclesCompleted/bodiesCompleted`, async () => {
+      const pair = nextPair();
+      const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+      engines.push(eng);
+      eng.updateConfig({ tpMinPercent: tc.tpMinPercent, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+      eng._test.setRunning(true);
+      eng._test.setProductDetails(tc.productDetails);
+
+      const placedOrderId = `tp-full-${pairSeq}`;
+      const adapter = {
+        name: 'coinbase',
+        getOpenOrders: async () => [],
+        placeLimitSell: async (_productId, baseAmount, price, opts) => {
+          const prepared = prepareLimitOrder(tc.productDetails, baseAmount, price);
+          return {
+            success: true,
+            orderId: placedOrderId,
+            clientOrderId: opts.clientOrderId,
+            status: 'OPEN',
+            baseSize: prepared.roundedAmount,
+            limitPrice: prepared.roundedPrice,
+          };
+        },
+        getOrderFills: async (orderId) => (orderId === placedOrderId ? [{
+          tradeId: `${placedOrderId}-t1`,
+          orderId: placedOrderId,
+          side: 'sell',
+          price: String(tc.expectedTpPrice),
+          size: String(tc.expectedSellQty),
+          totalCommission: String((tc.expectedSellQty * tc.expectedTpPrice * 0.001).toFixed(6)),
+          rebate: '0',
+          tradeTime: new Date().toISOString(),
+        }] : []),
+      };
+      eng._test.setAdapter(adapter);
+      const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000 }, adapter, pair, {}, pair);
+      executors.push(exec);
+      eng._test.setOrderExecutor(exec);
+
+      const pos = eng._getPositionState();
+      const body = makeBody({ id: `b-fill-${pairSeq}`, assetQty: tc.assetQty, avgPrice: tc.avgPrice, buyOrderId: `buy-${pairSeq}` });
+      pos.celestialBodies = [body];
+      pos.totalAsset = tc.assetQty;
+      pos.totalCostBasis = body.costBasis;
+      eng.getFillLedger().ingestFill({
+        tradeId: `trade-buy-${pairSeq}`,
+        orderId: `buy-${pairSeq}`,
+        side: 'buy',
+        price: String(tc.avgPrice),
+        size: String(tc.assetQty),
+      }, { skipPersist: true });
+
+      await eng._test.placeTakeProfitOrder();
+      assert.equal(body.tpOrderId, placedOrderId);
+      assert.ok(Math.abs(body.tpPrice - tc.expectedTpPrice) < 1e-9);
+      assert.equal(body.assetOnOrder, tc.expectedSellQty);
+
+      await eng._test.handleOrderFill({
+        orderId: placedOrderId,
+        side: 'sell',
+        isPartialFill: false,
+      });
+
+      assert.equal(pos.celestialBodies.length, 0, '100% fill closes the body instead of leaving unsellable dust');
+      assert.equal(pos.cyclesCompleted, 1, 'cyclesCompleted increments on full fill');
+      assert.equal(pos.celestialState.bodiesCompleted, 1, 'bodiesCompleted increments on full fill');
+      assert.ok(
+        Math.abs(pos.realizedAssetPnL - tc.expectedHoldback) < 1e-8,
+        `expected realizedAssetPnL ${tc.expectedHoldback}, got ${pos.realizedAssetPnL}`
+      );
+      const sellRows = eng.getFillLedger().getFillsForOrder(placedOrderId);
+      assert.equal(sellRows.length, 1);
+      assert.notEqual(sellRows[0].partialFill, true, 'must not be tagged as a partial fill');
+      assert.ok(Math.abs(sellRows[0].bodyHoldbackAsset - tc.expectedHoldback) < 1e-8);
+    });
+
+    it(`${tc.label}: adopted orphan TP is NOT cancelled or replaced on subsequent reconcileTick()`, async () => {
+      const pair = nextPair();
+      const orphanId = crypto.randomUUID();
+      const orphanOrder = {
+        orderId: orphanId,
+        productId: pair,
+        side: 'SELL',
+        status: 'OPEN',
+        size: tc.expectedSellQty,
+        originalSize: tc.expectedSellQty,
+        price: tc.expectedTpPrice,
+        filledSize: 0,
+        createdTime: '2026-11-21T07:53:41Z',
+        clientOrderId: createEngineClientOrderId('coinbase', pair),
+      };
+
+      const cancelCalls = [];
+      const placeCalls = [];
+      const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+      engines.push(eng);
+      eng.updateConfig({ tpMinPercent: tc.tpMinPercent, tpMaxPercent: 5, holdbackRatio: 0.5, feeRate: 0.001 });
+
+      const adapter = {
+        name: 'coinbase',
+        getProductIncrements: async () => tc.productDetails,
+        getCurrentPrice: async () => tc.avgPrice,
+        getOpenOrders: async () => [orphanOrder],
+        getAccountBalance: async () => ({ available: 0, hold: 0 }),
+        getOrder: async (orderId) => (orderId === orphanId
+          ? { status: 'OPEN', filledSize: 0 }
+          : { status: 'CANCELLED', filledSize: 0 }),
+        getOrderFills: async () => [],
+        getCandles: async () => [],
+        cancelOrder: async (orderId) => {
+          cancelCalls.push(orderId);
+          return { success: true };
+        },
+        loadCredentials: () => ({ apiKey: 'test', apiSecret: 'test' }),
+      };
+      eng._test.setAdapter(adapter);
+      eng._test.setOrderExecutor({
+        capabilities: { liveReconciliation: true },
+        safeCancelOrder: async (orderId) => { cancelCalls.push(orderId); return { cancelled: true, filled: false, filledSize: 0 }; },
+        getPendingOrdersList: () => [],
+        getPendingEntries: () => new Map(),
+        isBodyTpOrder: () => false,
+        setPriceIncrement: () => {},
+        getPendingCounts: () => ({ total: 0 }),
+        getOrderPlacedAt: () => null,
+        isLadderOrder: () => false,
+        restorePendingOrder: () => {},
+        markSettled: () => {},
+        checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
+        handleOrderFill: () => {},
+        restoreBodyTpOrder: () => {},
+        cancelBodyTpOrder: async (_bodyId, orderId) => { cancelCalls.push(orderId); return { cancelled: true, filled: false, filledSize: 0 }; },
+        placeBodyTpOrder: async (size, price, bodyId) => {
+          placeCalls.push([bodyId, size, price]);
+          return { success: true, orderId: 'tp-replaced', baseSize: size };
+        },
+        removeBodyTracking: () => {},
+        exportState: () => ({}),
+        cancelAllEntries: async () => {},
+        cancelAllLadderOrders: async () => {},
+        handleOrderCancel: () => {},
+      });
+
+      const body = makeBody({ id: `b-orphan-${pairSeq}`, assetQty: tc.assetQty, avgPrice: tc.avgPrice, buyOrderId: `buy-o-${pairSeq}` });
+      eng._getPositionState().celestialBodies = [body];
+      eng.getFillLedger().ingestFill({
+        tradeId: `trade-o-${pairSeq}`,
+        orderId: `buy-o-${pairSeq}`,
+        side: 'buy',
+        price: String(tc.avgPrice),
+        size: String(tc.assetQty),
+      }, { skipPersist: true });
+
+      const startRes = await eng.start();
+      assert.equal(startRes.success, true, `start() must succeed: ${startRes.error}`);
+      const [liveBody] = eng._getPositionState().celestialBodies;
+      assert.equal(liveBody.tpOrderId, orphanId, 'startup adopts the coarse-increment orphan TP');
+      assert.equal(liveBody.assetOnOrder, tc.expectedSellQty);
+      assert.deepEqual(cancelCalls, []);
+      assert.deepEqual(placeCalls, []);
+
+      // Run a full reconcile tick — must keep the adopted orphan TP untouched.
+      await eng._test.reconcileTick();
+
+      assert.equal(liveBody.tpOrderId, orphanId, 'reconcileTick must not replace healthy adopted orphan TP');
+      assert.equal(liveBody.assetOnOrder, tc.expectedSellQty);
+      assert.deepEqual(cancelCalls, [], 'no cancel triggered by baseIncrement rounding');
+      assert.deepEqual(placeCalls, [], 'no replacement TP placed');
+    });
+  }
+});

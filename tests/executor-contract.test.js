@@ -348,7 +348,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
     eng._test.setRunning(true);
     eng._test.setProductDetails({
       baseMinSize: '0.0001',
-      baseIncrement: '0.0001',
+      baseIncrement: '0.00000001',
       quoteIncrement: '0.01',
       priceIncrement: '0.01',
     });

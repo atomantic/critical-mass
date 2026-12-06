@@ -27,7 +27,7 @@ const { backfillEngineStart: _backfillEngineStart } = require('./apy-calculator'
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('./order-status');
 const { isIncomplete } = require('./adapters/base-adapter');
-const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, floorToIncrement } = require('./shared-utils');
+const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('./orphan-sell-rectifier');
@@ -902,11 +902,11 @@ const createStartupRecovery = ({
   };
 
   /**
-   * The quantity the engine would submit for a body's TP at `price` — the
-   * executor's roundAsset, then the adapter's floor to the base increment —
-   * or null when the body would not be given a TP there (dust, at or below
-   * cost, or under the $0.01 net-P&L floor placeBodyTp enforces). An orphan
-   * is adopted only into a body it could have been placed for.
+   * The quantity the engine would submit for a body's TP at `price` — using
+   * the same `baseIncrement`-floored `sizeBodyTpAt()` helper as placement and
+   * reconcile — or null when the body would not be given a TP there (dust, at
+   * or below cost, or under the $0.01 net-P&L floor placeBodyTp enforces). An
+   * orphan is adopted only into a body it could have been placed for.
    * @param {Object} body
    * @param {number} price
    * @returns {number|null}
@@ -914,10 +914,10 @@ const createStartupRecovery = ({
   const adoptableTpSellQtyAt = (body, price) => {
     if (!(price > body.avgPrice)) return null;
     const sized = sizeBodyTpAt(body, price);
-    if ('dust' in sized) return null;
+    if ('dust' in sized || !(sized.sellQty > 0)) return null;
     const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE;
     if (sized.sellQty * price * (1 - feeRatePerSide) - body.costBasis < 0.01) return null;
-    return floorToIncrement(roundAsset(sized.sellQty), parseFloat(getProductDetails()?.baseIncrement) || 0);
+    return sized.sellQty;
   };
 
   /** The price a body's TP would be placed at now, or null when none would be. */
