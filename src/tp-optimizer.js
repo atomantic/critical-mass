@@ -96,12 +96,12 @@ const getBucketIndex = (value, rangeMax) => {
 /**
  * Restore compressed history onto the current range. A bucket no longer has
  * exact samples, so use its midpoint when it must move to a different grid.
- * @param {HistogramBucket[]} source
+ * @param {HistogramBucket[] | undefined} source
  * @param {number} rangeMax
  */
 const restoreHistogram = (source, rangeMax) => {
   const target = createEmptyHistogram(rangeMax);
-  if (source?.length !== BUCKET_COUNT) return target;
+  if (!source || source.length !== BUCKET_COUNT) return target;
   if (source.every((bucket, i) => bucket.min === target[i].min && bucket.max === target[i].max)) {
     return source.map(bucket => ({ ...bucket }));
   }
