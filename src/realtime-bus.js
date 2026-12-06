@@ -127,6 +127,7 @@ const createRealtimeBus = ({
     const prev = lastRegimeState.get(key);
     if (!force && prev && prev.isRunning === state.isRunning && prev.isDryRun === state.isDryRun && prev.lifecycle === state.lifecycle && Boolean(prev.engineDown) === Boolean(state.engineDown)) return;
     lastRegimeState.set(key, state);
+    if (sockets.size === 0) return;
     const text = eventFrame('regime:state', state);
     for (const socket of sockets.values()) sendRaw(socket, text);
   };
@@ -154,6 +155,7 @@ const createRealtimeBus = ({
 
   /** @param {string} exchange @param {string} pair */
   const announceRegimeChanged = (exchange, pair) => {
+    if (sockets.size === 0) return;
     const text = eventFrame('regime:changed', { exchange, pair });
     for (const socket of sockets.values()) sendRaw(socket, text);
   };
@@ -269,7 +271,10 @@ const createRealtimeBus = ({
         if (!handlers.has(event)) handlers.set(event, new Set());
         handlers.get(event)?.add(handler);
       },
-      emit: (event, payload) => send(eventFrame(event, payload)),
+      emit: (event, payload) => {
+        if (!connected) return;
+        send(eventFrame(event, payload));
+      },
       join: (room) => {
         if (!connected) return;
         joined.add(room);
@@ -399,7 +404,6 @@ const createRealtimeBus = ({
     },
     /** @param {string} event @param {unknown} [payload] */
     emit: (event, payload) => {
-      const text = eventFrame(event, payload);
       if (event === 'regime:status') {
         announceRegimeState(payload);
         announceRegimeData(payload);
@@ -418,14 +422,19 @@ const createRealtimeBus = ({
           announceRegimeChanged(exchange, pair);
         }
       }
+      if (sockets.size === 0) return;
+      const isRegimeStatus = event === 'regime:status';
+      let statusRoom = null;
+      if (isRegimeStatus) {
+        const data = /** @type {{exchange?: string, pair?: string} | null} */ (payload);
+        statusRoom = typeof data?.exchange === 'string' && typeof data?.pair === 'string'
+          ? `regime:status:${encodeURIComponent(data.exchange)}:${encodeURIComponent(data.pair)}`
+          : null;
+      }
+      let text = null;
       for (const socket of sockets.values()) {
-        if (event === 'regime:status') {
-          const data = /** @type {{exchange?: string, pair?: string} | null} */ (payload);
-          const room = typeof data?.exchange === 'string' && typeof data?.pair === 'string'
-            ? `regime:status:${encodeURIComponent(data.exchange)}:${encodeURIComponent(data.pair)}`
-            : null;
-          if (!socket.rooms.has('regime:status:all') && !(room && socket.rooms.has(room))) continue;
-        }
+        if (isRegimeStatus && !socket.rooms.has('regime:status:all') && !(statusRoom && socket.rooms.has(statusRoom))) continue;
+        if (text === null) text = eventFrame(event, payload);
         sendRaw(socket, text);
       }
     },
@@ -434,7 +443,7 @@ const createRealtimeBus = ({
       /** @param {string} event @param {unknown} [payload] */
       emit: (event, payload) => {
         const set = members.get(room);
-        if (!set) return;
+        if (!set || set.size === 0) return;
         const text = eventFrame(event, payload);
         for (const socket of set) sendRaw(socket, text);
       },

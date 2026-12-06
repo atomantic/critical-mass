@@ -22,9 +22,29 @@ const validateStandardExchangeKeys = (keys) => {
 };
 
 /**
+ * Stat signature for a keys file, or null when missing.
+ * Combines mtimeMs, size, ctimeMs, and ino so both atomic replacements and
+ * same-size in-place edits invalidate cached credentials.
+ * @param {string} keysPath
+ * @returns {string | null}
+ */
+const statKeyFile = (keysPath) => {
+  let st;
+  try {
+    st = fs.statSync(keysPath);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+  return `${st.mtimeMs}:${st.size ?? 0}:${st.ctimeMs ?? 0}:${st.ino ?? 0}`;
+};
+
+/**
  * Build the `hasValidKeys` / `loadCredentials` pair for an adapter that reads
  * a single keys file. Only ever consults `keysPath` (no legacy fallback; see
- * issue #688 in the Coinbase adapter).
+ * issue #688 in the Coinbase adapter). Caches the parsed credentials keyed by
+ * the file's stat signature so private REST calls do not re-read/parse disk on
+ * every request; missing and unreadable/corrupt files are never cached.
  * @param {object} opts
  * @param {string} opts.keysPath - Keys file to read
  * @param {string} opts.label - Exchange display name used in error messages
@@ -33,35 +53,62 @@ const validateStandardExchangeKeys = (keys) => {
  * @param {string} opts.requiredMessage - Error message when pick yields a missing credential
  */
 const createKeyFileLoader = ({ keysPath, label, validate, pick, requiredMessage }) => {
-  const readKeys = () => JSON.parse(fs.readFileSync(keysPath, 'utf8'));
+  /** @type {{ signature: string, valid: boolean, apiKey: string | undefined, apiSecret: string | undefined } | null} */
+  let cached = null;
+
+  const loadCachedEntry = () => {
+    // Stat BEFORE reading so a concurrent write leaves the cached signature
+    // older than the content rather than pinning stale keys under a fresh stat.
+    let signature;
+    try {
+      signature = statKeyFile(keysPath);
+    } catch (err) {
+      cached = null;
+      throw err;
+    }
+    if (signature === null) {
+      cached = null;
+      return null;
+    }
+    if (cached && cached.signature === signature) return cached;
+
+    cached = null;
+    const keys = JSON.parse(fs.readFileSync(keysPath, 'utf8'));
+    const picked = keys && typeof keys === 'object' ? pick(keys) : null;
+    const entry = {
+      signature,
+      valid: Boolean(validate(keys)),
+      apiKey: picked?.apiKey,
+      apiSecret: picked?.apiSecret,
+    };
+    cached = entry;
+    return entry;
+  };
 
   const hasValidKeys = () => {
-    if (!fs.existsSync(keysPath)) return false;
     try {
-      return validate(readKeys());
+      const entry = loadCachedEntry();
+      return entry ? entry.valid : false;
     } catch {
       return false;
     }
   };
 
   const loadCredentials = () => {
-    if (!fs.existsSync(keysPath)) {
-      throw new Error(`API keys not configured. Please add your ${label} API keys.`);
-    }
-
-    let keys;
+    let entry;
     try {
-      keys = readKeys();
+      entry = loadCachedEntry();
     } catch {
       throw new Error('Failed to parse API keys file: corrupted or invalid JSON');
     }
-    const { apiKey, apiSecret } = pick(keys);
-
-    if (!apiKey || !apiSecret) {
+    if (!entry) {
+      throw new Error(`API keys not configured. Please add your ${label} API keys.`);
+    }
+    if (!entry.apiKey || !entry.apiSecret) {
       throw new Error(requiredMessage);
     }
 
-    return { apiKey, apiSecret };
+    return { apiKey: entry.apiKey, apiSecret: entry.apiSecret };
   };
 
   return { hasValidKeys, loadCredentials };

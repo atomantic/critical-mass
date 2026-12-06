@@ -17,6 +17,8 @@ const {
   removeFund,
   checkFundProduct,
   getFundStateConflict,
+  getBaseCurrency,
+  getQuoteCurrency,
 } = require('../config-utils');
 const { createContextLogger } = require('../logger');
 const { shouldAutoResumeRegime } = require('../shared-utils');
@@ -58,11 +60,66 @@ const exchangeLogger = (exchange, pair, route) => createContextLogger({
 });
 
 /**
+ * Candle granularity spec for GET /api/:exchange/candles.
+ * Maps API granularity names to seconds per bucket and candleCache timeframe keys.
+ */
+const GRANULARITY_SPEC = {
+  ONE_MINUTE: { seconds: 60, tf: '1m' },
+  FIVE_MINUTE: { seconds: 300, tf: '5m' },
+  FIFTEEN_MINUTE: { seconds: 900, tf: '15m' },
+  ONE_HOUR: { seconds: 3600, tf: '1h' },
+  ONE_DAY: { seconds: 86400, tf: '1d' },
+};
+
+/**
+ * Serve candles from the shared Coinbase BTC-USD(C) candleCache when the cache
+ * covers the requested window with fresh candles; return null to fall back to
+ * the exchange REST adapter.
+ * @param {{getCandles?: (exchange: string, tf: string) => any[], getCurrentCandle?: (exchange: string, tf: string) => any} | undefined} candleCache
+ * @param {string} exchange
+ * @param {string} productId
+ * @param {keyof typeof GRANULARITY_SPEC} granularity
+ * @param {number} limitParam
+ * @param {number} nowMs
+ * @returns {any[] | null}
+ */
+const readCachedCandles = (candleCache, exchange, productId, granularity, limitParam, nowMs) => {
+  if (!candleCache || typeof candleCache.getCandles !== 'function') return null;
+  if (exchange !== 'coinbase') return null;
+  const quote = getQuoteCurrency(productId);
+  if (getBaseCurrency(productId) !== 'BTC' || (quote !== 'USD' && quote !== 'USDC')) return null;
+
+  const { seconds, tf } = GRANULARITY_SPEC[granularity];
+  const intervalMs = seconds * 1000;
+  const completed = candleCache.getCandles(exchange, tf);
+  if (!Array.isArray(completed) || completed.length === 0) return null;
+
+  const current = typeof candleCache.getCurrentCandle === 'function'
+    ? candleCache.getCurrentCandle(exchange, tf)
+    : null;
+  const combined = current && current.timestamp > completed[completed.length - 1].timestamp
+    ? [...completed, current]
+    : completed;
+
+  const latest = combined[combined.length - 1];
+  if (nowMs - latest.timestamp > 2 * intervalMs) return null;
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const startMs = (nowSec - limitParam * seconds) * 1000;
+  const oldestRequiredMs = Math.floor(startMs / intervalMs) * intervalMs + intervalMs;
+  if (combined[0].timestamp > oldestRequiredMs) return null;
+
+  const inWindow = combined.filter((c) => c.timestamp >= startMs && c.timestamp <= nowMs);
+  if (inWindow.length < Math.max(1, limitParam - 1)) return null;
+  return inWindow;
+};
+
+/**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{exchangeIPCMap: Object}} deps
+ * @param {{exchangeIPCMap: Object, candleCache?: Object}} deps
  */
 module.exports = (app, deps) => {
-  const { exchangeIPCMap } = deps;
+  const { exchangeIPCMap, candleCache } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
   const getEngineDown = (exchange) => {
     const ipc = exchangeIPCMap?.[exchange];
@@ -341,17 +398,12 @@ module.exports = (app, deps) => {
   app.get('/api/:exchange/candles', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
 
-    const granularitySeconds = {
-      'ONE_MINUTE': 60, 'FIVE_MINUTE': 300, 'FIFTEEN_MINUTE': 900,
-      'ONE_HOUR': 3600, 'ONE_DAY': 86400,
-    };
-
     const granularity = req.query.granularity || 'ONE_MINUTE';
     const limitParam = req.query.limit ? parseInt(String(req.query.limit), 10) : 60;
 
     // Validate granularity against valid keys
-    if (typeof granularity !== 'string' || !Object.hasOwn(granularitySeconds, granularity)) {
-      return res.status(400).json({ success: false, error: `granularity must be one of: ${Object.keys(granularitySeconds).join(', ')}` });
+    if (typeof granularity !== 'string' || !Object.hasOwn(GRANULARITY_SPEC, granularity)) {
+      return res.status(400).json({ success: false, error: `granularity must be one of: ${Object.keys(GRANULARITY_SPEC).join(', ')}` });
     }
 
     // Validate limit is a positive integer within sane bounds
@@ -360,12 +412,25 @@ module.exports = (app, deps) => {
     }
 
     const config = getFundConfig(exchange, pair);
+    const productId = config.productId;
+    const nowMs = Date.now();
+    const cached = readCachedCandles(
+      candleCache,
+      exchange,
+      productId,
+      /** @type {keyof typeof GRANULARITY_SPEC} */ (granularity),
+      limitParam,
+      nowMs,
+    );
+    if (cached) {
+      return res.json({ success: true, candles: cached });
+    }
+
     const { getAdapter } = require('../adapters');
     const adapter = getAdapter(exchange);
 
-    const productId = config.productId;
-    const now = Math.floor(Date.now() / 1000);
-    const seconds = granularitySeconds[granularity];
+    const now = Math.floor(nowMs / 1000);
+    const seconds = GRANULARITY_SPEC[granularity].seconds;
     const start = now - (limitParam * seconds);
 
     // The adapter throws on failure (never returns an `{ error }` shape), so

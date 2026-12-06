@@ -32,8 +32,29 @@ const LEGACY_BASE_SNAPSHOT_FILENAME = 'config-base.snapshot.json';
 /** @param {string} userConfigFile */
 const legacySnapshotFileFor = (userConfigFile) => path.join(path.dirname(userConfigFile), LEGACY_BASE_SNAPSHOT_FILENAME);
 
-const _statMtimeMs = (file) => {
-  try { return fs.statSync(file).mtimeMs; } catch { return 0; }
+const _statSig = (file) => {
+  try {
+    const st = fs.statSync(file);
+    return `${st.mtimeMs}:${st.size ?? 0}`;
+  } catch {
+    return '0:0';
+  }
+};
+
+/**
+ * Recursively freeze objects and arrays so the shared read-only config cache
+ * cannot be mutated accidentally by internal accessors.
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+const deepFreeze = (value) => {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value)) {
+    if (child && typeof child === 'object') deepFreeze(child);
+  }
+  return value;
 };
 
 /**
@@ -100,14 +121,22 @@ const readStoredConfig = ({ userConfigFile, baseConfigFile }) => {
   return { config: materializeLegacyConfig(base, stored ?? {}), source: stored || snapshot ? 'legacy' : 'seed' };
 };
 
-// In-process cache for the stored config. Invalidated when the mtime of any
-// file it may be read from changes, so external edits (e.g. from another
-// process) are picked up automatically. This eliminates O(N) disk reads
-// when a single request fans out across many funds.
+// In-process cache for the stored config and its deeply-frozen normalized view.
+// Invalidated when the stat signature (mtimeMs/size/ctimeMs/ino) of any file it
+// was read from changes, so external edits (e.g. from another process) are
+// picked up automatically. Once a complete config (configFormat === 2) is
+// loaded, only data/config.json is statted on cache checks — legacy root
+// config.json and config-base.snapshot.json are skipped.
 /** @type {Record<string, any> | null} */
 let _configCache = null;
+/** @type {import('./types').MultiExchangeConfig | null} */
+let _normalizedCache = null;
 /** @type {string|null} */
 let _configCacheKey = null;
+/** @type {'complete' | 'legacy' | 'seed' | 'empty' | null} */
+let _configCacheSource = null;
+/** @type {string|null} */
+let _configCacheUserFile = null;
 // Throttle the "reload failed" warning to once per failure episode. Because
 // _configCacheKey is intentionally left stale on failure (to force a retry every
 // call), a persistently-broken config would otherwise re-warn on every tick
@@ -118,21 +147,24 @@ let _configReloadFailedLogged = false;
 /**
  * Drop the in-process config cache so the next read comes from disk.
  *
- * Normally the mtime-keyed cache self-invalidates, but a backup restore
+ * Normally the stat-keyed cache self-invalidates, but a backup restore
  * rewrites `config.json` wholesale and must not depend on filesystem timestamp
  * resolution to be observed — the gateway would keep serving (and re-saving)
  * the pre-restore config (issue #429).
  */
 const invalidateConfigCache = () => {
   _configCache = null;
+  _normalizedCache = null;
   _configCacheKey = null;
+  _configCacheSource = null;
+  _configCacheUserFile = null;
   _configReloadFailedLogged = false;
 };
 
 /**
  * Test-only alias for `invalidateConfigCache`. Tests that mock
  * `fs.existsSync`/`fs.readFileSync` should call this between cases since
- * the cache key is based on `fs.statSync` mtime (which the tests don't
+ * the cache key is based on `fs.statSync` (which the tests don't
  * mock, so the cache would otherwise stick across cases).
  */
 const _resetConfigCacheForTests = invalidateConfigCache;
@@ -144,10 +176,25 @@ const _resetConfigCacheForTests = invalidateConfigCache;
  * @returns {Record<string, any>} Raw configuration object
  */
 const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
-  const paths = { userConfigFile: getUserConfigFile(), baseConfigFile: resolveBaseConfigFile() };
-  const cacheKey = [paths.userConfigFile, paths.baseConfigFile, legacySnapshotFileFor(paths.userConfigFile)]
-    .map((file) => `${file}|${_statMtimeMs(file)}`).join('|');
-  if (!fresh && _configCache && _configCacheKey === cacheKey) {
+  const userConfigFile = getUserConfigFile();
+  const completeKey = `${userConfigFile}|${_statSig(userConfigFile)}`;
+  if (
+    !fresh &&
+    _configCache &&
+    _configCacheSource === 'complete' &&
+    _configCacheUserFile === userConfigFile &&
+    _configCacheKey === completeKey
+  ) {
+    return _configCache;
+  }
+
+  const paths = { userConfigFile, baseConfigFile: resolveBaseConfigFile() };
+  const legacyKey = [
+    completeKey,
+    `${paths.baseConfigFile}|${_statSig(paths.baseConfigFile)}`,
+    `${legacySnapshotFileFor(userConfigFile)}|${_statSig(legacySnapshotFileFor(userConfigFile))}`,
+  ].join('|');
+  if (!fresh && _configCache && _configCacheSource !== 'complete' && _configCacheKey === legacyKey) {
     return _configCache;
   }
   // Guard the read: loadRawConfig runs inside setInterval/setTimeout callbacks
@@ -159,8 +206,9 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
   // cache yet) rethrows so the operator repairs before the engine boots on the
   // wrong config — mirroring fill-ledger.js's cold-start contract (#185).
   let config;
+  let source;
   try {
-    ({ config } = readStoredConfig(paths));
+    ({ config, source } = readStoredConfig(paths));
   } catch (diagnostic) {
     if (!fresh && _configCache) {
       // Leave _configCacheKey stale so the next call retries the read and picks
@@ -176,10 +224,27 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
     }
     throw diagnostic;
   }
+  const frozenRaw = deepFreeze(config);
+  const frozenNormalized = deepFreeze(normalizeToMultiExchange(frozenRaw));
   _configReloadFailedLogged = false; // clean load — re-arm the failure warning
-  _configCache = config;
-  _configCacheKey = cacheKey;
-  return config;
+  _configCache = frozenRaw;
+  _normalizedCache = frozenNormalized;
+  _configCacheSource = source;
+  _configCacheUserFile = userConfigFile;
+  _configCacheKey = source === 'complete' ? completeKey : legacyKey;
+  return frozenRaw;
+};
+
+/**
+ * Get the deeply-frozen normalized config without cloning. Callers MUST NOT
+ * mutate the returned object; use `loadConfig()` when a mutable copy is needed.
+ * @param {ReadOptions} [options]
+ * @returns {import('./types').MultiExchangeConfig}
+ */
+const loadConfigReadOnly = (options) => {
+  const raw = loadRawConfig(options);
+  if (_normalizedCache && raw === _configCache) return _normalizedCache;
+  return deepFreeze(normalizeToMultiExchange(raw));
 };
 
 /**
@@ -189,14 +254,20 @@ const loadRawConfig = ({ fresh = false, onReloadFailed } = {}) => {
  */
 const loadConfig = (options) => {
   const previous = _configCache;
+  const previousNormalized = _normalizedCache;
   const previousKey = _configCacheKey;
+  const previousSource = _configCacheSource;
+  const previousUserFile = _configCacheUserFile;
   const previousWarning = _configReloadFailedLogged;
   try {
-    return structuredClone(normalizeToMultiExchange(loadRawConfig(options)));
+    return structuredClone(loadConfigReadOnly(options));
   } catch (error) {
     if (options?.fresh) {
       _configCache = previous;
+      _normalizedCache = previousNormalized;
       _configCacheKey = previousKey;
+      _configCacheSource = previousSource;
+      _configCacheUserFile = previousUserFile;
       _configReloadFailedLogged = previousWarning;
     }
     throw error;
@@ -212,7 +283,7 @@ const loadConfig = (options) => {
  * @returns {string|null} Default pair name, or null if exchange has no funds
  */
 const getDefaultPair = (exchange, onReloadFailed) => {
-  const config = normalizeToMultiExchange(loadRawConfig({ onReloadFailed }));
+  const config = loadConfigReadOnly({ onReloadFailed });
   const block = config.exchanges?.[exchange];
   if (!block) return null;
   if (block.pairs && typeof block.pairs === 'object') {
@@ -231,6 +302,7 @@ module.exports = {
   invalidateConfigCache,
   _resetConfigCacheForTests,
   loadRawConfig,
+  loadConfigReadOnly,
   loadConfig,
   getDefaultPair,
 };

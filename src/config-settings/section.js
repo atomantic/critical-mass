@@ -102,9 +102,9 @@ const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, lo
     }
     if (rule.maxLength !== undefined && kept.length > rule.maxLength) {
       warnOnce(path, `must contain at most ${rule.maxLength} entries`, value, `keeping the first ${rule.maxLength}`);
-      return kept.slice(0, rule.maxLength);
+      return kept.slice(0, rule.maxLength).map(copy);
     }
-    return kept;
+    return kept.map(copy);
   };
 
   /**
@@ -134,7 +134,7 @@ const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, lo
       }
       const reason = present && rule ? ruleError(rule, value) : null;
       if (reason) warnOnce(path, reason, value);
-      result[name] = present && !reason ? value : copy(base);
+      result[name] = present && !reason ? copy(value) : copy(base);
     }
     return result;
   };

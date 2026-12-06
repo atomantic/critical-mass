@@ -59,15 +59,89 @@ const getPlacementIntentsFile = (exchange = 'coinbase', pair) =>
   path.join(resolveFundDataDir(exchange, pair), PLACEMENT_INTENTS_FILENAME);
 
 /**
+ * Per-file stat-keyed cache for `placement-intents.json` so periodic stopped-fund
+ * status ticks (`describePlacementIntents`) do not re-read and re-parse disk
+ * every second when the file is unchanged. Read-modify-write mutations under
+ * `withPlacementIntentsLock` always read fresh from disk and invalidate this cache.
+ * @type {Map<string, {signature: string, intents: Array<Object>}>}
+ */
+const placementIntentsCache = new Map();
+
+/**
+ * Stat signature for a placement intents file, or null when missing.
+ * Combines mtimeMs, size, ctimeMs, and ino so both atomic replacements and
+ * same-size in-place rewrites invalidate the cache.
+ * @param {string} file
+ * @returns {string | null}
+ */
+const statPlacementIntents = (file) => {
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+  return `${st.mtimeMs}:${st.size ?? 0}:${st.ctimeMs ?? 0}:${st.ino ?? 0}`;
+};
+
+/**
+ * Uncached disk read used inside the placement-intents write lock so
+ * read-modify-write never relies on a cached snapshot.
+ * @param {string} file
+ * @returns {Array<Object>}
+ */
+const loadPlacementIntentsFresh = (file) => {
+  if (!fs.existsSync(file)) return [];
+  return parsePlacementIntentsDocument(fs.readFileSync(file, 'utf8'), file);
+};
+
+/**
+ * Drop cached placement intents (for a single fund when `exchange` is provided,
+ * or all funds when omitted).
+ * @param {string} [exchange]
+ * @param {string} [pair]
+ * @returns {void}
+ */
+const invalidatePlacementIntentsCache = (exchange, pair) => {
+  if (exchange === undefined) {
+    placementIntentsCache.clear();
+    return;
+  }
+  placementIntentsCache.delete(getPlacementIntentsFile(exchange, pair));
+};
+
+/**
  * Read every persisted placement intent for a fund.
+ * Reuses the parsed list while the file's stat signature is unchanged; missing
+ * and unreadable/corrupt files are never cached.
  * @param {string} [exchange] - Exchange name
  * @param {string} [pair] - Pair name
  * @returns {Array<Object>} Persisted intents (empty when the file does not exist)
  */
 const loadPlacementIntents = (exchange = 'coinbase', pair) => {
   const file = getPlacementIntentsFile(exchange, pair);
-  if (!fs.existsSync(file)) return [];
-  return parsePlacementIntentsDocument(fs.readFileSync(file, 'utf8'), file);
+  // Stat BEFORE reading: a write landing between stat and read leaves the
+  // cached signature older than the content so the next read refreshes.
+  let signature;
+  try {
+    signature = statPlacementIntents(file);
+  } catch (err) {
+    placementIntentsCache.delete(file);
+    throw err;
+  }
+  if (signature === null) {
+    placementIntentsCache.delete(file);
+    return [];
+  }
+  const cached = placementIntentsCache.get(file);
+  if (cached && cached.signature === signature) {
+    return cached.intents.length === 0 ? [] : structuredClone(cached.intents);
+  }
+  placementIntentsCache.delete(file);
+  const intents = parsePlacementIntentsDocument(fs.readFileSync(file, 'utf8'), file);
+  placementIntentsCache.set(file, { signature, intents });
+  return intents.length === 0 ? [] : structuredClone(intents);
 };
 
 /**
@@ -80,7 +154,9 @@ const loadPlacementIntents = (exchange = 'coinbase', pair) => {
 const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
   const file = getPlacementIntentsFile(exchange, pair);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  placementIntentsCache.delete(file);
   atomicWriteSync(file, JSON.stringify({ version: 1, intents }, null, 2));
+  placementIntentsCache.delete(file);
 };
 
 // The intents file is shared by the gateway and engine processes, and each
@@ -132,8 +208,9 @@ const recordPlacementIntent = (descriptor) => {
     updatedAt: now,
   };
 
-  withPlacementIntentsLock(getPlacementIntentsFile(exchange, pair), () => {
-    savePlacementIntents([...loadPlacementIntents(exchange, pair), intent], exchange, pair);
+  const file = getPlacementIntentsFile(exchange, pair);
+  withPlacementIntentsLock(file, () => {
+    savePlacementIntents([...loadPlacementIntentsFresh(file), intent], exchange, pair);
   });
   return intent;
 };
@@ -146,9 +223,10 @@ const recordPlacementIntent = (descriptor) => {
  * @param {Object} patch - Fields to merge
  * @returns {Object|null} Updated intent, or null when it no longer exists
  */
-const updatePlacementIntent = (exchange, pair, intentId, patch) =>
-  withPlacementIntentsLock(getPlacementIntentsFile(exchange, pair), () => {
-    const intents = loadPlacementIntents(exchange, pair);
+const updatePlacementIntent = (exchange, pair, intentId, patch) => {
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLock(file, () => {
+    const intents = loadPlacementIntentsFresh(file);
     const index = intents.findIndex(i => i?.id === intentId);
     if (index === -1) return null;
 
@@ -156,6 +234,7 @@ const updatePlacementIntent = (exchange, pair, intentId, patch) =>
     savePlacementIntents(updated, exchange, pair);
     return updated[index];
   });
+};
 
 /**
  * Mark a dispatched intent as unresolved — the outcome was ambiguous and
@@ -210,9 +289,10 @@ const retainPlacementIntentInProcess = (intentId) => {
  * @param {string} intentId - Intent id
  * @returns {Object|null} The removed intent, or null if it was already resolved
  */
-const resolvePlacementIntent = (exchange, pair, intentId) =>
-  withPlacementIntentsLock(getPlacementIntentsFile(exchange, pair), () => {
-    const intents = loadPlacementIntents(exchange, pair);
+const resolvePlacementIntent = (exchange, pair, intentId) => {
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLock(file, () => {
+    const intents = loadPlacementIntentsFresh(file);
     const removed = intents.find(i => i?.id === intentId);
     if (!removed) return null;
 
@@ -220,6 +300,7 @@ const resolvePlacementIntent = (exchange, pair, intentId) =>
     retainedIntentIds.delete(intentId);
     return removed;
   });
+};
 
 /**
  * Intents whose outcome this process knows is definitive (accepted and handed
@@ -363,6 +444,7 @@ module.exports = {
   PLACEMENT_INTENT_STATUS,
   PROCESS_INSTANCE_ID,
   loadPlacementIntents,
+  invalidatePlacementIntentsCache,
   savePlacementIntents,
   recordPlacementIntent,
   updatePlacementIntent,
