@@ -74,7 +74,8 @@ const createSecondRecorder = ({
   };
 
   const pump = () => {
-    if (paused || writing) return;
+    if (writing) return;
+    if (paused && drainCount === 0) return;
     if (!queue.length) return reportDropped();
     clearFlushTimer();
     const first = queue[0];
@@ -88,7 +89,7 @@ const createSecondRecorder = ({
         reportDropped();
         return;
       }
-      if (paused) return;
+      if (paused && drainCount === 0) return;
       if (drainCount > 0 || flushIntervalMs <= 0 || queue[0].file !== first.file) {
         pump();
       } else {
@@ -112,13 +113,8 @@ const createSecondRecorder = ({
     else scheduleFlush();
   };
 
-  /** Flush all currently buffered lines to disk immediately (e.g. on shutdown). */
-  const flush = async () => {
+  const drain = async () => {
     clearFlushTimer();
-    if (paused) {
-      await writing;
-      return;
-    }
     drainCount++;
     try {
       pump();
@@ -128,11 +124,24 @@ const createSecondRecorder = ({
     }
   };
 
-  /** Stop appending; resolves once no append is in flight. Lines are held. */
-  const pause = async () => {
-    paused = true;
+  /** Flush all currently buffered lines to disk immediately (e.g. on shutdown). */
+  const flush = async () => {
     clearFlushTimer();
-    await writing;
+    if (paused) {
+      await writing;
+      return;
+    }
+    await drain();
+  };
+
+  /** Flush pre-pause buffered lines and stop appending; resolves once idle. Later lines are held until resume(). */
+  const pause = async () => {
+    if (paused) {
+      await writing;
+      return;
+    }
+    paused = true;
+    await drain();
   };
 
   const resume = () => {
