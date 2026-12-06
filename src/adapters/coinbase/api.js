@@ -516,6 +516,12 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       throw new Error('Coinbase client order lookup inconclusive: invalid filled_size');
     }
 
+    const rawBaseSize = match.order_configuration?.limit_limit_gtc?.base_size
+      ?? match.order_configuration?.limit_limit_gtd?.base_size
+      ?? match.order_configuration?.limit_limit_fok?.base_size
+      ?? match.order_configuration?.market_market_ioc?.base_size;
+    const originalSize = parseFloat(rawBaseSize);
+
     return {
       orderId: match.order_id,
       productId: match.product_id,
@@ -528,6 +534,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       totalFees: parseFloat(match.total_fees || 0),
       createdTime: match.created_time,
       clientOrderId: match.client_order_id || null,
+      ...(Number.isFinite(originalSize) && originalSize > 0 ? { originalSize } : {}),
     };
   };
 

@@ -43,6 +43,7 @@ const {
  * @property {string} clientOrderId - Client order id the placement carried
  * @property {undefined} [errorMessage] - Never set on an adopted order
  * @property {undefined} [filledSize] - Not known from the reconcile lookup
+ * @property {number} [baseSize] - Original base quantity placed on the exchange, when reported
  */
 
 /**
@@ -285,13 +286,14 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
    * Hand an accepted order to its owner, then release the dispatch intent.
    * A handoff failure keeps the intent blocking and reports the placement as
    * pending — the exchange accepted it, so it is never a rejection.
-   * @template {{orderId: string, clientOrderId?: string|null, success?: boolean, reconciled?: boolean}} T
+   * @template {{orderId: string, clientOrderId?: string|null, baseSize?: number, success?: boolean, reconciled?: boolean}} T
    * @param {T} accepted - Accepted placement
    * @param {string} context - Human label for the clear, for the log line
    * @returns {Promise<T|PlacementPending>} The accepted placement, or a pending result
    */
   const handOffAccepted = async (accepted, context) => {
     const clientOrderId = accepted.clientOrderId || intent?.clientOrderId || null;
+    const acceptedBaseSize = Number.isFinite(accepted.baseSize) && accepted.baseSize > 0 ? accepted.baseSize : undefined;
     if (intent?.dcaSellCoverage) {
       try {
         updatePlacementIntent(exchange, pair, intent.id, { orderId: accepted.orderId, clientOrderId });
@@ -315,6 +317,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
             markPlacementIntentUnresolved(exchange, pair, intent.id, {
               clientOrderId,
               orderId: accepted.orderId,
+              ...(acceptedBaseSize === undefined ? {} : { baseSize: acceptedBaseSize }),
               reason,
             });
           } catch (markErr) {
@@ -428,7 +431,16 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     // intent (after the owner's handoff) is what makes adoption exactly-once:
     // the row is gone, so no later recovery pass or operator action can adopt
     // the same order twice.
-    const adopted = await handOffAccepted({ orderId: found.orderId, clientOrderId, success: true, reconciled: true }, 'reconciled adoption');
+    const foundBaseSize = Number.isFinite(found.originalSize) && found.originalSize > 0
+      ? found.originalSize
+      : undefined;
+    const adopted = await handOffAccepted({
+      orderId: found.orderId,
+      clientOrderId,
+      success: true,
+      reconciled: true,
+      ...(foundBaseSize === undefined ? {} : { baseSize: foundBaseSize }),
+    }, 'reconciled adoption');
     if (!adopted.success) return adopted;
     logger.info(`ℹ️ ✅ Reconciled unknown placement — adopting exchange order ${found.orderId} (status ${found.status})`, {
       orderId: found.orderId,

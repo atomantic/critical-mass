@@ -576,6 +576,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   const normalizeOrderDetail = (order, fallbackId) => {
     const filledQuantity = parseFloat(order.cumulative_quantity ?? order.filled_quantity ?? 0);
     const originalQuantity = parseFloat(order.quantity || order.order_value || 0);
+    const rawOriginalSize = parseFloat(order.quantity);
     const avgPrice = parseFloat(order.avg_price || order.filled_price || 0);
     const filledValue = parseFloat(order.cumulative_value || 0) || filledQuantity * avgPrice;
 
@@ -596,6 +597,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
         ? new Date(order.create_time).toISOString()
         : new Date().toISOString(),
       clientOrderId: order.client_oid || null,
+      ...(Number.isFinite(rawOriginalSize) && rawOriginalSize > 0 ? { originalSize: rawOriginalSize } : {}),
     };
   };
 

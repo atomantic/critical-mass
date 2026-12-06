@@ -153,10 +153,15 @@ const createPlacementReconciler = ({
     const body = (positionState.celestialBodies || []).find(b => b.id === intent.bodyId);
     if (!body) return { success: false, error: 'No position owner exists for this placement; the intent remains unresolved' };
     if (body.tpOrderId && body.tpOrderId !== found.orderId) return { success: false, error: 'The position already owns another TP; reconcile the exchange orders before adopting this placement' };
+    const resolvedSize = (Number.isFinite(found?.originalSize) && found.originalSize > 0 ? found.originalSize : null)
+      ?? (Number.isFinite(intent?.baseSize) && intent.baseSize > 0 ? intent.baseSize : null)
+      ?? (body.tpOrderId === found.orderId && Number.isFinite(body.assetOnOrder) && body.assetOnOrder > 0 ? body.assetOnOrder : null)
+      ?? intent.size
+      ?? 0;
     const adopted = getOrderExecutor().adoptPlacement(found, intent);
     body.tpOrderId = found.orderId;
     body.tpPrice = intent.price ?? 0;
-    body.assetOnOrder = intent.size ?? 0;
+    body.assetOnOrder = resolvedSize;
     celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
     const sourceIds = placementBodySourceIds(body);
     fillLedger.annotateFillsByOrderIds(sourceIds, {
