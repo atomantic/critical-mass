@@ -7,7 +7,7 @@ import { renderFundConfig } from './fixtures/renderFundConfig'
 import { mockApi } from './fixtures/vitestApi'
 
 const require = createRequire(import.meta.url)
-const { createPositionSizer } = require('../../src/position-sizer')
+const { createPositionSizer } = require('../../src/regime/position-sizer')
 
 it('explains profit allocation with an example matching the production sizer', async () => {
   mockApi(['GET /api/presets/aggressiveness'], async () => Response.json({}))

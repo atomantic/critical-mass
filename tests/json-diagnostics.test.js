@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { jsonReadError } = require('../src/json-diagnostics');
+const { jsonReadError } = require('../src/storage/json-diagnostics');
 
 describe('jsonReadError', () => {
   it('reports native JSON line and column without retaining parser content', () => {

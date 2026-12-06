@@ -5,9 +5,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { getRegimeStateFile, loadFundRegimeState, saveFundRegimeState } = require('../../../src/regime-state-store');
+const { getRegimeStateFile, loadFundRegimeState, saveFundRegimeState } = require('../../../src/regime/regime-state-store');
 
-const { createEngineStatePersistence, RELOADABLE_STATE_FIELDS } = require('../../../src/regime-state-persistence');
+const { createEngineStatePersistence, RELOADABLE_STATE_FIELDS } = require('../../../src/regime/regime-state-persistence');
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 

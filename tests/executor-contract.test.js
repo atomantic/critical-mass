@@ -10,16 +10,16 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-executor-contract-test');
 
 // Neutralize updateRegimeConfig before requiring regime-engine to avoid writing data/config.json
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const logger = require('../src/logger');
-const { REQUIRED_EXECUTOR_METHODS, validateExecutor } = require('../src/executor-contract');
+const { REQUIRED_EXECUTOR_METHODS, validateExecutor } = require('../src/engine/executor-contract');
 const { REQUIRED_METHODS } = require('../src/adapters/base-adapter');
-const { createOrderExecutor } = require('../src/order-executor');
-const { createDryRunExecutor } = require('../src/dry-run-executor');
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 // A SENTINEL pair, never a real one. Constructing an executor/engine for a pair
 // writes per-fund state, so the suite binds it to a disposable temp root. This
@@ -296,7 +296,7 @@ describe('Required methods stay live-called (issue #678)', () => {
   // extracted sub-modules (src/regime-*.js) reach the executor through a
   // `getOrderExecutor()` accessor; startup recovery (issue #1601) is the only
   // caller of the restore* methods, so they count as engine calls too.
-  const srcDir = path.join(__dirname, '..', 'src');
+  const srcDir = path.join(__dirname, '..', 'src', 'regime');
   const regimeEngineSource = fs.readdirSync(srcDir)
     .filter(name => /^regime-.*\.js$/.test(name))
     .map(name => fs.readFileSync(path.join(srcDir, name), 'utf8'))

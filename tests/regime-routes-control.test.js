@@ -18,15 +18,15 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
-const regimeStatusModule = require('../src/regime-status');
-const placementIntents = require('../src/placement-intent-storage');
+const configUtils = require('../src/config/config-utils');
+const regimeStatusModule = require('../src/regime/regime-status');
+const placementIntents = require('../src/storage/placement-intent-storage');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const ROUTES_PATH = require.resolve('../src/routes/regime-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 // Fund in nested form (mirrors live config); mirrors regime-routes-config.test.js.
@@ -527,7 +527,7 @@ describe('POST /api/:exchange/regime/convert-dca import admission and deadlines'
     const { deferred } = require('./helpers/deferred');
     const { setImmediate: nextTurn } = require('node:timers/promises');
     const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
-    const dcaConverter = require('../src/dca-converter');
+    const dcaConverter = require('../src/dca-legacy/dca-converter');
     const fenceEntered = deferred();
     const finishFence = deferred();
     const handlers = new Map();
@@ -1201,7 +1201,7 @@ describe('GET /regime/preview-ladder', () => {
 });
 
 describe('long-running engine commands carry an IPC deadline the operation fits in', () => {
-  afterEach(() => { mock.restoreAll(); configUtils._resetConfigCacheForTests(); delete require.cache[ROUTES_PATH]; });  const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../src/engine-locks');
+  afterEach(() => { mock.restoreAll(); configUtils._resetConfigCacheForTests(); delete require.cache[ROUTES_PATH]; });  const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../src/engine/engine-locks');
   const { DEFAULT_TIMEOUT } = require('../src/ipc/ipc-protocol');
 
   // A deadline the engine outlives makes the gateway report "Engine

@@ -1,5 +1,5 @@
 // @ts-check
-const { stopProducers } = require('../gateway-features');
+const { stopProducers } = require('../gateway/gateway-features');
 
 const updownLifecycle = (service, { track, log, isMaintenanceActive }) => ({
   start() {

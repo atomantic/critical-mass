@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 
 const {
   ingestNewFillsForOrder, INGEST_RETRY_REASON, settleCancelledOrder, createTimerTracker, createOrderMailbox, ORDER_CONSUMER_CONCURRENCY, createMarketDataService,
-} = require('../src/market-data-service');
-const { createHealthMonitor, instrumentAdapterForHealth, isRateLimitError } = require('../src/health-monitor');
-const { getPendingWrites } = require('../src/pending-writes');
+} = require('../src/engine/market-data-service');
+const { createHealthMonitor, instrumentAdapterForHealth, isRateLimitError } = require('../src/engine/health-monitor');
+const { getPendingWrites } = require('../src/storage/pending-writes');
 const { deferred } = require('./helpers/deferred');
 
 // ---------------------------------------------------------------------------
@@ -142,7 +142,7 @@ describe('ingestNewFillsForOrder', () => {
   });
 
   it('skips a malformed fill, keeps valid siblings, and does not advance the watermark past the gap (#875)', async () => {
-    const { FillValidationError } = require('../src/fill-ledger');
+    const { FillValidationError } = require('../src/ledger/fill-ledger');
     const realIngest = ledger.ingestFill;
     ledger.ingestFill = (fill, ...rest) => {
       if (fill.tradeId === 'bad') throw new FillValidationError('price must be a finite positive number', fill);
@@ -2313,7 +2313,7 @@ describe('service.start() cold-start fill-ledger corruption', () => {
   const fs = require('fs');
   const path = require('path');
   const os = require('os');
-  const fundPaths = require('../src/fund-paths');
+  const fundPaths = require('../src/config/fund-paths');
   const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
   let tmpDir;
 
@@ -2370,7 +2370,7 @@ describe('service.start() cold-start fill-ledger corruption', () => {
 //     vol EMA with a ~$100k price) with config omitted, and the code read
 //     metrics.vwapDistance — a key calculateAllMetrics never returns.
 describe('updateMetrics + regime classification (issue #102)', () => {
-  const { createRegimeDetector } = require('../src/regime-detector');
+  const { createRegimeDetector } = require('../src/regime/regime-detector');
 
   /**
    * Build a bare Candle[] array the way all three adapters return them
@@ -2624,8 +2624,8 @@ describe('stopped-fund status stream with an unreadable regime-state.json', () =
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
-  const fundPaths = require('../src/fund-paths');
-  const regimeStateStore = require('../src/regime-state-store');
+  const fundPaths = require('../src/config/fund-paths');
+  const regimeStateStore = require('../src/regime/regime-state-store');
   const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
   /** @type {string|null} */
   let tmpDir = null;
@@ -2910,13 +2910,13 @@ describe('createMarketDataService: health monitor wiring (issue #228)', () => {
 // These tests drive that interleaving by gating the adapter's getCandles call
 // (the last await inside start()).
 describe('startMarketDataService stop-during-start cancellation (issue #415)', () => {
-  const MDS_PATH = require.resolve('../src/market-data-service');
+  const MDS_PATH = require.resolve('../src/engine/market-data-service');
   const STUBBED = {
     adapters: require.resolve('../src/adapters'),
     wsFeed: require.resolve('../src/websocket-feed'),
-    fillLedger: require.resolve('../src/fill-ledger'),
-    regimeStateStore: require.resolve('../src/regime-state-store'),
-    health: require.resolve('../src/health-monitor'),
+    fillLedger: require.resolve('../src/ledger/fill-ledger'),
+    regimeStateStore: require.resolve('../src/regime/regime-state-store'),
+    health: require.resolve('../src/engine/health-monitor'),
   };
 
   const EXCHANGE = 'test-mds-415';
@@ -2979,7 +2979,7 @@ describe('startMarketDataService stop-during-start cancellation (issue #415)', (
     pendingStarts = [];
 
     const realAdapters = require('../src/adapters');
-    const realHealth = require('../src/health-monitor');
+    const realHealth = require('../src/engine/health-monitor');
 
     /** @param {string} p @param {any} exports */
     const stub = (p, exports) => {
@@ -3008,7 +3008,7 @@ describe('startMarketDataService stop-during-start cancellation (issue #415)', (
     stub(STUBBED.regimeStateStore, { evictFundRegimeStateReadOnly: () => {}, loadFundRegimeState: () => ({ position: { celestialBodies: [] } }) });
 
     delete require.cache[MDS_PATH];
-    mds = require('../src/market-data-service');
+    mds = require('../src/engine/market-data-service');
   });
 
   afterEach(async () => {
@@ -3130,13 +3130,13 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
-  const fundPaths = require('../src/fund-paths');
-  const MDS_PATH = require.resolve('../src/market-data-service');
+  const fundPaths = require('../src/config/fund-paths');
+  const MDS_PATH = require.resolve('../src/engine/market-data-service');
   const STUBBED = {
     adapters: require.resolve('../src/adapters'),
     wsFeed: require.resolve('../src/websocket-feed'),
-    regimeStateStore: require.resolve('../src/regime-state-store'),
-    health: require.resolve('../src/health-monitor'),
+    regimeStateStore: require.resolve('../src/regime/regime-state-store'),
+    health: require.resolve('../src/engine/health-monitor'),
   };
   const EXCHANGE = 'test-mds-1008';
   const TP = 'tp-gap';
@@ -3159,7 +3159,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
     const promise = new Promise((resolve) => { open = /** @type {any} */ (resolve); });
     return { promise, open };
   };
-  const openLedger = () => require('../src/fill-ledger').createFillLedger(EXCHANGE, 'BTC-USDC', undefined, { quiet: true });
+  const openLedger = () => require('../src/ledger/fill-ledger').createFillLedger(EXCHANGE, 'BTC-USDC', undefined, { quiet: true });
   const tradeIdsOnDisk = () => openLedger().getAllFills().map((f) => f.tradeId).sort();
   const filled = { orderId: TP, status: 'FILLED', filledSize: 1, averageFilledPrice: 110, totalFees: 0.1, completionPercentage: 100 };
   const tpFill = { tradeId: 'G1', orderId: TP, side: 'sell', price: 110, size: 1, totalCommission: 0.1 };
@@ -3183,7 +3183,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
       getOrderFills: async () => [],
     };
     const realAdapters = require('../src/adapters');
-    const realHealth = require('../src/health-monitor');
+    const realHealth = require('../src/engine/health-monitor');
     /** @param {string} p @param {any} exports */
     const stub = (p, exports) => { require.cache[p] = /** @type {any} */ ({ id: p, filename: p, loaded: true, exports }); };
     stub(STUBBED.adapters, { ...realAdapters, isSupported: () => true, getAdapter: () => adapter });
@@ -3196,7 +3196,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
       position: { celestialBodies: [{ id: 'body-1', tpOrderId: TP, tpPrice: 110, assetOnOrder: 1 }] },
     }) });
     delete require.cache[MDS_PATH];
-    mds = require('../src/market-data-service');
+    mds = require('../src/engine/market-data-service');
   });
 
   afterEach(async () => {
@@ -3226,7 +3226,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
   it('anchors the ledger on the persisted active cycle instead of the finished one with holdback', async () => {
     // cycle-1 closed with holdback (sells < buys) — load()'s guess picks it.
     openLedger().ingestFill({ tradeId: 'S0', orderId: 'sell-0', side: 'sell', price: 110, size: 0.9, totalCommission: 0.1 });
-    const state = require('../src/regime-state-store');
+    const state = require('../src/regime/regime-state-store');
     require.cache[STUBBED.regimeStateStore].exports = { ...state, loadFundRegimeState: () => ({
       position: {
         activeCycleId: 'cycle-2',
@@ -3235,7 +3235,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
       },
     }) };
     delete require.cache[MDS_PATH];
-    mds = require('../src/market-data-service');
+    mds = require('../src/engine/market-data-service');
     adapter.getOrderFills = async () => [tpFill];
 
     assert.equal((await mds.startMarketDataService(EXCHANGE)).success, true);
@@ -3428,9 +3428,9 @@ describe('passive trade flow cursor (issue #1735)', () => {
 // stopped-fund order tracker and registry moved to their own files.
 describe('market-data-service module split (issue #1975)', () => {
   it('re-exports the moved helpers as the same functions', () => {
-    const mds = require('../src/market-data-service');
-    const mailbox = require('../src/order-mailbox');
-    const tracker = require('../src/stopped-fund-order-tracker');
+    const mds = require('../src/engine/market-data-service');
+    const mailbox = require('../src/engine/order-mailbox');
+    const tracker = require('../src/engine/stopped-fund-order-tracker');
     assert.equal(mds.createTimerTracker, mailbox.createTimerTracker);
     assert.equal(mds.createOrderMailbox, mailbox.createOrderMailbox);
     assert.equal(mds.ORDER_CONSUMER_CONCURRENCY, mailbox.ORDER_CONSUMER_CONCURRENCY);
@@ -3452,7 +3452,7 @@ describe('market-data-service module split (issue #1975)', () => {
   });
 
   it('each registry owns its own services and uses the collaborators it was given', async () => {
-    const { createMarketDataRegistry } = require('../src/market-data-registry');
+    const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
     /** @type {Array<any>} */
     const built = [];
     /** @param {(exchange: string) => boolean} isSupported */

@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { normalizeIntervalConfig: normalizeConfig } = require('../src/config-utils');
+const { normalizeIntervalConfig: normalizeConfig } = require('../src/config/config-utils');
 
 // ============================================================================
 // normalizeConfig

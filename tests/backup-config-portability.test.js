@@ -15,12 +15,12 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { createBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup-service');
+const { createBackup, inspectBackup, MANIFEST_FILENAME } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
-const { GLOBAL_DEFAULTS } = require('../src/config-schema');
-const { readStoredConfig } = require('../src/config-reader');
-const { createUpDownSettings } = require('../src/config-settings/updown');
-const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
+const { GLOBAL_DEFAULTS } = require('../src/config/config-schema');
+const { readStoredConfig } = require('../src/config/config-reader');
+const { createUpDownSettings } = require('../src/config/settings/updown');
+const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('../src/config/settings/arbitrage');
 const {
   buildConfigSnapshot,
   validateConfigSnapshot,
@@ -29,14 +29,14 @@ const {
   SNAPSHOT_FUND_KEYS,
   SNAPSHOT_REGIME_KEYS,
   SNAPSHOT_GLOBAL_KEYS,
-} = require('../src/config-snapshot');
+} = require('../src/config/config-snapshot');
 const {
   normalizeToMultiExchange,
   normalizeExchangeBlock,
   REGIME_DEFAULTS,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   GLOBAL_SECRET_KEYS,
-} = require('../src/config-utils');
+} = require('../src/config/config-utils');
 
 /** A source install whose ONLY fund lives in the machine-local base config. */
 const SOURCE_BASE = {
@@ -164,7 +164,7 @@ describe('placement-intent ownership portability (#1793)', () => {
     ]) writeJson(path.join(source.dataDir, rel, 'keep.json'), { keep: true });
     return source;
   };
-  const readIntentsAt = (dest, callback) => require('../src/fund-paths').withFundDataDirOverride(
+  const readIntentsAt = (dest, callback) => require('../src/config/fund-paths').withFundDataDirOverride(
     'coinbase', 'ETH-USDC', path.join(dest.dataDir, fundPath), callback,
   );
 
@@ -186,7 +186,7 @@ describe('placement-intent ownership portability (#1793)', () => {
     const dest = makeInstall('dest', DEST_BASE);
     transferArchive(source, dest, created.filename);
     assert.equal((await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true })).success, true);
-    const storage = require('../src/placement-intent-storage');
+    const storage = require('../src/storage/placement-intent-storage');
     readIntentsAt(dest, () => {
       assert.deepEqual(storage.loadPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
       storage.recordPlacementIntent({ exchange: 'coinbase', pair: 'ETH-USDC', side: 'buy' });
@@ -222,7 +222,7 @@ describe('placement-intent ownership portability (#1793)', () => {
       assert.equal(fs.existsSync(path.dirname(ownerFile)), hasDestinationOwner);
       if (hasDestinationOwner) assert.deepEqual(JSON.parse(fs.readFileSync(ownerFile, 'utf8')), destinationOwner);
       else readIntentsAt(dest, () => {
-        const storage = require('../src/placement-intent-storage');
+        const storage = require('../src/storage/placement-intent-storage');
         storage.recordPlacementIntent({ exchange: 'coinbase', pair: 'ETH-USDC', side: 'buy' });
         assert.deepEqual(storage.getBlockingPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
       });
@@ -234,8 +234,8 @@ describe('placement-intent ownership portability (#1793)', () => {
 
 describe('backup config portability — manifest round-trip (#430)', () => {
   it('never archives or restores a legacy base snapshot or the config lock', async () => {
-    const { CONFIG_LOCK_DIR } = require('../src/config-utils');
-    const { LEGACY_BASE_SNAPSHOT_FILENAME } = require('../src/config-reader');
+    const { CONFIG_LOCK_DIR } = require('../src/config/config-utils');
+    const { LEGACY_BASE_SNAPSHOT_FILENAME } = require('../src/config/config-reader');
     const source = makeInstall('source', SOURCE_BASE);
     writeJson(path.join(source.dataDir, LEGACY_BASE_SNAPSHOT_FILENAME), { ...SOURCE_BASE, secret: 'never-archive-this' });
     fs.mkdirSync(path.join(source.dataDir, CONFIG_LOCK_DIR));
@@ -509,8 +509,8 @@ describe('backup config portability — global settings (#2181)', () => {
 
     // Read from and write to the restored fixture through the regular config
     // facade. Redirect only reads of the checkout's base to the fixture file.
-    const paths = require('../src/paths');
-    const config = require('../src/config-utils');
+    const paths = require('../src/config/paths');
+    const config = require('../src/config/config-utils');
     const dataDir = paths.DATA_DIR;
     const baseFile = config.resolveBaseConfigFile();
     const read = fs.readFileSync;

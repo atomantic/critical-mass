@@ -8,7 +8,7 @@
  * dependency: the route validates the HTTP request and shapes the response.
  */
 
-const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../ai-security');
+const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../gateway/ai-security');
 const { parseFiniteNumber } = require('../shared-utils');
 
 const ALLOWED_EXTRACTED_KEYS = new Set([

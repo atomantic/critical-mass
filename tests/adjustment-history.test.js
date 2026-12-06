@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAdjustmentHistory } = require('../src/adjustment-history');
+const { createAdjustmentHistory } = require('../src/ledger/adjustment-history');
 
 test('push caps at max, dropping oldest', () => {
   const h = createAdjustmentHistory();

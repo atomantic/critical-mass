@@ -1,6 +1,6 @@
 require('./src/runtime-env').loadRuntimeEnv();
 
-const exchanges = require('./src/exchanges');
+const exchanges = require('./src/config/exchanges');
 
 /** @type {{API: number, UI: number} & Partial<Record<`${string}_IPC`, number>>} */
 const PORTS = {
@@ -10,7 +10,7 @@ const PORTS = {
 };
 
 // PM2 SIGTERM->SIGKILL grace for exchange engines. Must stay above the engines'
-// in-process force-exit watchdog (SHUTDOWN_WATCHDOG_MS in src/engine-main.js)
+// in-process force-exit watchdog (SHUTDOWN_WATCHDOG_MS in src/engine/engine-main.js)
 // and below the Docker stop_grace_period. PM2's 1600ms default would SIGKILL mid-save.
 const ENGINE_KILL_TIMEOUT_MS = 25000;
 
@@ -20,7 +20,7 @@ const ENGINE_KILL_TIMEOUT_MS = 25000;
 const MAX_MEMORY_RESTART = "4G";
 
 // Exit status of a permanent startup refusal (EXIT_STARTUP_REFUSED in
-// src/layout-preflight.js). PM2 leaves such a process stopped instead of
+// src/config/layout-preflight.js). PM2 leaves such a process stopped instead of
 // restarting it into the same refusal every restart_delay.
 const STARTUP_REFUSED_EXIT_CODE = 78;
 

@@ -106,8 +106,8 @@ describe('Vite dev server host allowlist and local auth proxy', () => {
   let prevApiPort
 
   beforeAll(async () => {
-    const { createOperatorAuth } = require('../../src/operator-auth')
-    const { createRealtimeBus } = require('../../src/realtime-bus')
+    const { createOperatorAuth } = require('../../src/gateway/operator-auth')
+    const { createRealtimeBus } = require('../../src/gateway/realtime-bus')
     const { readJSON, writeJSON } = require('../../src/shared-utils')
 
     authFile = path.join(os.tmpdir(), `vite-dev-auth-${process.pid}-${Date.now()}.json`)
@@ -215,7 +215,7 @@ describe('Vite dev server host allowlist and local auth proxy', () => {
   it('stamps x-forwarded-for on /api proxy requests from non-loopback peers while leaving loopback peers untouched', async () => {
     const { EventEmitter } = await import('node:events')
     const { default: viteConfig } = await import('../vite.config.js')
-    const { isLoopbackRequest } = require('../../src/operator-auth')
+    const { isLoopbackRequest } = require('../../src/gateway/operator-auth')
     const proxy = new EventEmitter()
     viteConfig.server.proxy['/api'].configure(proxy)
 

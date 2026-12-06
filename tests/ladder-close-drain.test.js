@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-ladder-close-drain');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const oldUpdate = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -23,19 +23,19 @@ const feedModule = require('../src/websocket-feed');
 const oldFeed = feedModule.createWebSocketFeed;
 feedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const dryRunState = require('../src/dry-run-state');
+const dryRunState = require('../src/engine/dry-run-state');
 const oldForceSave = dryRunState.forceSave;
 dryRunState.forceSave = () => {};
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createOrderExecutor } = require('../src/order-executor');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
 const {
   LIFECYCLE,
   createInitialRegimePositionState,
   createInitialRegimeState,
   loadRegimeState,
   saveFundRegimeState,
-} = require('../src/regime-state-store');
+} = require('../src/regime/regime-state-store');
 
 const engines = [];
 const executors = [];

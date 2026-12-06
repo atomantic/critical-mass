@@ -23,8 +23,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
-const coverage = require('../src/fill-ledger-synthetic-coverage');
+const fundPaths = require('../src/config/fund-paths');
+const coverage = require('../src/ledger/fill-ledger-synthetic-coverage');
 
 const EXPECTED_TRANSCRIPT_DIGEST = 'c54f55756ad36fff12b48002a348dd682bf6cf67138ddc7d42cfaabf2140401f';
 
@@ -59,7 +59,7 @@ const synthetic = (tradeId, orderId, side, size, price, extra = {}) =>
  */
 const runTranscript = () => {
   const transcript = [];
-  const { createFillLedger, getFillLedgerPath } = require('../src/fill-ledger');
+  const { createFillLedger, getFillLedgerPath } = require('../src/ledger/fill-ledger');
   const open = (name) => {
     const ledger = createFillLedger(name);
     const handled = [];

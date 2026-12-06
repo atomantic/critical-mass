@@ -23,11 +23,11 @@ const os = require('os');
 const crypto = require('crypto');
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 
-const fundPaths = require('../src/fund-paths');
+const fundPaths = require('../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
-const fillLedgerPath = require.resolve('../src/fill-ledger');
-const { STATUS, recoveryClientOrderId } = require('../src/manual-trades');
+const fillLedgerPath = require.resolve('../src/ledger/fill-ledger');
+const { STATUS, recoveryClientOrderId } = require('../src/ledger/manual-trades');
 
 const EXCHANGE = 'test-exchange';
 const PAIR = 'BTC-USDC';
@@ -105,7 +105,7 @@ describe('Manual Trade Import', () => {
 
   /** Build an importer over the shared tmpdir-backed ledger + store. */
   const createImporter = (overrides = {}) => {
-    const { createManualTradeImporter } = require('../src/manual-trade-import');
+    const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     return createManualTradeImporter({
       exchange: EXCHANGE,
       pair: PAIR,
@@ -127,7 +127,7 @@ describe('Manual Trade Import', () => {
     };
 
     delete require.cache[fillLedgerPath];
-    const { createFillLedger } = require('../src/fill-ledger');
+    const { createFillLedger } = require('../src/ledger/fill-ledger');
     fillLedger = createFillLedger(EXCHANGE, 'BTC-USDC', PAIR);
     fillLedger.load();
     // Open a live cycle so the `cycleId === null` assertions below actually
@@ -135,7 +135,7 @@ describe('Manual Trade Import', () => {
     // stamped with the live cycle (issue #108).
     fillLedger.startNewCycle();
 
-    const { createManualTradeStore } = require('../src/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trades');
     store = createManualTradeStore(EXCHANGE, PAIR);
     store.load();
   });
@@ -323,7 +323,7 @@ describe('Manual Trade Import', () => {
     assert.match(refused.error, /size/);
     // Validation runs before ANY row is ingested, so the first valid row is not
     // half-applied: coverage is untouched, in memory and on disk.
-    const { createFillLedger } = require('../src/fill-ledger');
+    const { createFillLedger } = require('../src/ledger/fill-ledger');
     const restored = createFillLedger(EXCHANGE, 'BTC-USDC', PAIR);
     assert.deepEqual(restored.getAllFills(), fillLedger.getAllFills());
     assert.deepEqual(restored.getFillsForOrder('terminal').map(row => row.tradeId),
@@ -581,7 +581,7 @@ describe('Manual Trade Import', () => {
 
       /** A fresh store loaded from disk — what the engine sees after a restart. */
       const reloadStore = () => {
-        const { createManualTradeStore } = require('../src/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trades');
         const reloaded = createManualTradeStore(EXCHANGE, PAIR);
         reloaded.load();
         return reloaded;
@@ -1152,9 +1152,9 @@ describe('Manual Trade Import', () => {
       });
 
       it('rejects a buy owned only by a persisted engine body', async () => {
-        const { loadFundRegimeState, saveFundRegimeState } = require('../src/regime-state-store');
+        const { loadFundRegimeState, saveFundRegimeState } = require('../src/regime/regime-state-store');
         const saved = loadFundRegimeState(EXCHANGE, PAIR);
-        const { createNewBody } = require('../src/celestial-hierarchy');
+        const { createNewBody } = require('../src/regime/celestial-hierarchy');
         saved.position.celestialBodies = [{ ...createNewBody({ assetQty: 0, avgPrice: 0, costBasis: 0 }, 'buy-1'), id: 'engine-body', buyOrders: [] }];
         saveFundRegimeState(EXCHANGE, PAIR, saved);
 
@@ -1236,7 +1236,7 @@ describe('Manual Trade Import', () => {
         // Simulate a crash after the ledger persisted but before the store
         // did: the ledger keeps buy-1 -> sell-1, manual-trades.json is gone.
         fs.rmSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'manual-trades.json'));
-        const { createManualTradeStore } = require('../src/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trades');
         store = createManualTradeStore(EXCHANGE, PAIR);
         store.load();
 
@@ -1387,9 +1387,9 @@ describe('Manual Trade Import', () => {
     };
 
     it('reports the live body and its resting order after acquiring the buy lock', async () => {
-      const { saveFundRegimeState } = require('../src/regime-state-store');
-      const { createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime-state-store');
-      const { createNewBody } = require('../src/celestial-hierarchy');
+      const { saveFundRegimeState } = require('../src/regime/regime-state-store');
+      const { createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime/regime-state-store');
+      const { createNewBody } = require('../src/regime/celestial-hierarchy');
       const body = createNewBody({ assetQty: 0, avgPrice: 0, costBasis: 0 }, buyOrderId);
       saveFundRegimeState(EXCHANGE, PAIR, {
         position: { ...createInitialRegimePositionState(), celestialBodies: [{ ...body, id: 'merged-body', tpOrderId: sellOrderId, tpPrice: 110000 }] },
@@ -1469,7 +1469,7 @@ describe('Manual Trade Import', () => {
 
     /** Reload the store from disk, as a gateway/engine restart would. */
     const reloadStore = () => {
-      const { createManualTradeStore } = require('../src/manual-trades');
+      const { createManualTradeStore } = require('../src/ledger/manual-trades');
       store = createManualTradeStore(EXCHANGE, PAIR);
       store.load();
       return store;
@@ -2003,9 +2003,9 @@ describe('Manual Trade Import', () => {
 
     it('refuses a converted DCA buy before fetching fills or changing its body', async () => {
       const buyOrderId = 'buy-1';
-      const { createNewBody } = require('../src/celestial-hierarchy');
+      const { createNewBody } = require('../src/regime/celestial-hierarchy');
       const body = { ...createNewBody({ assetQty: 0.003, costBasis: 272.75, avgPrice: 272.75 / 0.003 }, buyOrderId), id: 'converted-body' };
-      const { saveFundRegimeState, createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime-state-store');
+      const { saveFundRegimeState, createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime/regime-state-store');
       saveFundRegimeState(EXCHANGE, PAIR, {
         position: { ...createInitialRegimePositionState(), celestialBodies: [body] }, regime: createInitialRegimeState(),
       });
@@ -2871,10 +2871,10 @@ describe('Manual Trade Import', () => {
 
       /** Discard every in-memory handle and reload ledger + store from disk. */
       const coldReload = () => {
-        const { createFillLedger } = require('../src/fill-ledger');
+        const { createFillLedger } = require('../src/ledger/fill-ledger');
         fillLedger = createFillLedger(EXCHANGE, 'BTC-USDC', PAIR);
         fillLedger.load();
-        const { createManualTradeStore } = require('../src/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trades');
         store = createManualTradeStore(EXCHANGE, PAIR);
         store.load();
       };
@@ -2899,7 +2899,7 @@ describe('Manual Trade Import', () => {
 
       /** Remove every body from regime-state.json, keeping aggregates consistent. */
       const dropSavedBodies = () => {
-        const { syncPositionState } = require('../src/celestial-hierarchy');
+        const { syncPositionState } = require('../src/regime/celestial-hierarchy');
         const stateFile = path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json');
         const state = readRegimeStateFile();
         state.position.celestialBodies = [];

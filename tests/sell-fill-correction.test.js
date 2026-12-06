@@ -5,9 +5,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
-const configUtils = require('../src/config-utils');
-const regimeStateStore = require('../src/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
+const configUtils = require('../src/config/config-utils');
+const regimeStateStore = require('../src/regime/regime-state-store');
 
 const EXCHANGE = 'sell-correction-test';
 const PAIR = 'BTC-USDC';
@@ -22,8 +22,8 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7,
   `expected ${expected}, got ${actual}`);
 
 const createLedger = () => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  return require('../src/fill-ledger').createFillLedger(EXCHANGE, PAIR, PAIR);
+  delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+  return require('../src/ledger/fill-ledger').createFillLedger(EXCHANGE, PAIR, PAIR);
 };
 
 const correctedFill = (tradeId, price, netFee) => ({
@@ -129,8 +129,8 @@ describe('terminal sell economic reconciliation (#837)', () => {
 
   it('reconciles a manual sell import through the persisted accounting handler', async () => {
     const ledger = seedBookedSell();
-    const { createManualTradeStore } = require('../src/manual-trades');
-    const { createManualTradeImporter } = require('../src/manual-trade-import');
+    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore(EXCHANGE, PAIR);
     const importer = createManualTradeImporter({ exchange: EXCHANGE, pair: PAIR, fundConfig: { productId: PAIR }, store,
       fillLedger: ledger,

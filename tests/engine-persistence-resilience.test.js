@@ -43,9 +43,9 @@ const {
   isPersistenceOnlySafeReason,
   MAX_CONSECUTIVE_PERSISTENCE_FAILURES,
   PERSISTENCE_FAILED_PREFIX,
-} = require('../src/health-monitor');
-const { loadRegimeStateSafe } = require('../src/regime-state-store');
-const { createFaultReporter, registerProcessGuards } = require('../src/process-guard');
+} = require('../src/engine/health-monitor');
+const { loadRegimeStateSafe } = require('../src/regime/regime-state-store');
+const { createFaultReporter, registerProcessGuards } = require('../src/engine/process-guard');
 const { tradeEvents } = require('../src/trade-events');
 
 const TEST_PAIR = '__test532__';
@@ -206,7 +206,7 @@ describe('loadRegimeStateSafe surfaces the repair message instead of throwing', 
 // regime engine — background persistence + SIGUSR1 + boot
 // ============================================================================
 describe('regime engine survives persistence failures', () => {
-  const { createRegimeEngine } = require('../src/regime-engine');
+  const { createRegimeEngine } = require('../src/regime/regime-engine');
 
   /** @type {any} */
   let engine;

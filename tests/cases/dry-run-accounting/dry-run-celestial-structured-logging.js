@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { createDryRunExecutor } = require('../../../src/dry-run-executor');
-const { mergeIntoBody, mergeBodies, checkPromotions } = require('../../../src/celestial-hierarchy');
+const { createDryRunExecutor } = require('../../../src/engine/dry-run-executor');
+const { mergeIntoBody, mergeBodies, checkPromotions } = require('../../../src/regime/celestial-hierarchy');
 
 const createCapturingLogger = () => {
   const events = [];
@@ -145,7 +145,7 @@ describe('dry-run and celestial lifecycle structured logging (#253)', () => {
   });
 
   it('leaves no direct console calls in the migrated modules', () => {
-    for (const relativePath of ['src/dry-run-executor.js', 'src/celestial-hierarchy.js']) {
+    for (const relativePath of ['src/engine/dry-run-executor.js', 'src/regime/celestial-hierarchy.js']) {
       const source = fs.readFileSync(path.join(TEST_DIR, '..', relativePath), 'utf8');
       assert.doesNotMatch(source, /console\.(log|warn|error|info|debug)\(/, relativePath);
       assert.match(source, /createContextLogger/, relativePath);

@@ -161,7 +161,7 @@
 // Order Types
 // ============================================================================
 
-/** @typedef {import('./order-status').ExchangeOrderStatus} ExchangeOrderStatus */
+/** @typedef {import('./engine/order-status').ExchangeOrderStatus} ExchangeOrderStatus */
 
 /**
  * @typedef {Object} LimitSellResult
@@ -360,9 +360,9 @@
  * @property {string|null} scalingDisabledReason - Reason scaling is disabled
  * @property {MacroRegimeState|null} [macroRegime] - Macro regime state for persistence
  * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number, staleMs?: number, knownFilledSize?: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
- * @property {import('./celestial-hierarchy').CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
- * @property {import('./celestial-hierarchy').CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
- * @property {import('./celestial-hierarchy').CelestialState} [celestialState] - Aggregate celestial tracking
+ * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
+ * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
+ * @property {import('./regime/celestial-hierarchy').CelestialState} [celestialState] - Aggregate celestial tracking
  * @property {boolean} [ladderActive] - Whether ladder mode is active
  * @property {number|null} [ladderPlacedAt] - Timestamp when ladder was placed
  * @property {number|null} [engineStartTime] - Timestamp of the first engine start with capital
@@ -373,7 +373,7 @@
  * @property {string[]} [announcedCaps]
  * @property {number} [lastHourlySummaryEventAt]
  * @property {string[]} [appliedSellCorrections]
- * @property {{orders: Record<string, import('./orphan-gate').GateEntry>}} [orphanGate] - Persisted orphan orders held for reconciliation
+ * @property {{orders: Record<string, import('./storage/orphan-gate').GateEntry>}} [orphanGate] - Persisted orphan orders held for reconciliation
  * @property {number} [_saveVersion] - Version acknowledged after a committed state write
  * @property {'active'|'draining'|'closed'} [lifecycle]
  * @property {number|null} [lifecycleChangedAt]
@@ -624,7 +624,7 @@
  * @property {(orderId: string) => void} markSettled
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number}) => Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string}>} placeBodyTpOrder
- * @property {(bodyId: string, tpOrderId?: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
+ * @property {(bodyId: string, tpOrderId?: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime/regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
  * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders
@@ -641,12 +641,12 @@
  * @property {true} [isDryRun] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkTpFills] - Dry-run executor only
  * @property {(currentPrice: number) => void} [checkEntryFills] - Dry-run executor only
- * @property {() => import('./dry-run-executor').SimulatedOrder[]} [getFilledOrders] - Dry-run executor only
+ * @property {() => import('./engine/dry-run-executor').SimulatedOrder[]} [getFilledOrders] - Dry-run executor only
  * @property {() => Object} [getSimulatedPnL] - Dry-run executor only
  * @property {() => Object} [getDryRunState] - Dry-run executor only
  * @property {() => void} [resetDryRunState] - Dry-run executor only
- * @property {() => import('./dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
- * @property {(state: Partial<import('./dry-run-state').DryRunExecutorState>) => void} [importState] - Dry-run executor only
+ * @property {() => import('./engine/dry-run-state').DryRunExecutorState} [exportState] - Dry-run executor only
+ * @property {(state: Partial<import('./engine/dry-run-state').DryRunExecutorState>) => void} [importState] - Dry-run executor only
  * @property {(orderId: string) => boolean} [isBodyTpOrder] - Not contract-required: called by regime-placement-reconciler, not regime-engine
  * @property {{getBodyByTpOrderId: (tpOrderId: string) => Object|null}} [_test] - Test-only observability (issue #1611); no production caller
  */

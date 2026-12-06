@@ -12,8 +12,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createSizeOptimizer } = require('../src/size-optimizer');
-const { roundUSDC } = require('../src/volatility-utils');
+const { createSizeOptimizer } = require('../src/regime/size-optimizer');
+const { roundUSDC } = require('../src/regime/volatility-utils');
 
 // ============================================================================
 // Helpers
@@ -303,7 +303,7 @@ describe('size-optimizer exportState / importState round trip', () => {
   });
 });
 
-const { REGIME_DEFAULTS } = require('../src/config-utils');
+const { REGIME_DEFAULTS } = require('../src/config/config-utils');
 
 /** Production recordCycle output for three completed cycles (issue #867 repros). */
 const optimizerOutput = (overrides, availableBalance) => {
@@ -315,7 +315,7 @@ const optimizerOutput = (overrides, availableBalance) => {
   }
   return adj;
 };
-const { validateRegimeConfig } = require('../src/config-validator');
+const { validateRegimeConfig } = require('../src/config/config-validator');
 
 describe('size-optimizer output round-trips through the shared save contract (#867)', () => {
   const repro1 = { baseSizeUsdc: 1000, sizeAbsoluteMaxBase: 2000, maxUsdcDeployed: 10000, maxCycleBuys: 10 };

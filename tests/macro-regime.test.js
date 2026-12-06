@@ -10,9 +10,9 @@ const {
   scoreEMAConvergence,
   classifyMacroMode,
   createMacroRegime,
-} = require('../src/macro-regime');
-const { calculateEMA } = require('../src/volatility-utils');
-const { validateRegimeConfig } = require('../src/config-validator');
+} = require('../src/regime/macro-regime');
+const { calculateEMA } = require('../src/regime/volatility-utils');
+const { validateRegimeConfig } = require('../src/config/config-validator');
 
 // ============================================================================
 // Helpers

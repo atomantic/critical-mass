@@ -8,7 +8,7 @@ const { createServer } = require('node:net');
 const { once } = require('node:events');
 const { main, checkPort } = require('../scripts/pm2-stack');
 const { upgrade } = require('../scripts/upgrade');
-const { DATA_DIR } = require('../src/paths');
+const { DATA_DIR } = require('../src/config/paths');
 
 const repo = path.resolve(__dirname, '..');
 const commands = require('../package.json').scripts;
@@ -91,7 +91,7 @@ async function run(action = 'start', scenario = '', initial = names) {
 async function runReal(t, command = 'start', scenario = '', initial = names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm2-stack-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/exchanges.js', 'src/file-lock.js', 'src/paths.js']) {
+  for (const file of ['scripts/pm2-stack.js', 'ecosystem.config.cjs', 'src/runtime-env.js', 'src/config/exchanges.js', 'src/storage/file-lock.js', 'src/config/paths.js']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(root, file));
   }
@@ -144,7 +144,7 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
     try {
       await Promise.all(fixtures.map(server => once(server, 'listening')));
       const replacements = Object.fromEntries(Object.values(PORTS).map((port, i) => [port, fixtures[i].address().port]));
-      for (const file of ['ecosystem.config.cjs', 'src/exchanges.js']) {
+      for (const file of ['ecosystem.config.cjs', 'src/config/exchanges.js']) {
         const fixture = path.join(root, file);
         fs.writeFileSync(fixture, fs.readFileSync(fixture, 'utf8').replace(/\b557[0-4]\b/g, port => replacements[port]));
       }

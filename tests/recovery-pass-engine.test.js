@@ -15,14 +15,14 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-recovery-pass-test');
 
 // Keep the suite away from the operator's shared fund config.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createPositionSizer } = require('../src/position-sizer');
-const { getTierConfig } = require('../src/celestial-hierarchy');
-const { loadFundRegimeState } = require('../src/regime-state-store');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createPositionSizer } = require('../src/regime/position-sizer');
+const { getTierConfig } = require('../src/regime/celestial-hierarchy');
+const { loadFundRegimeState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 
 const TEST_PAIR = '__test_recovery_pass__';

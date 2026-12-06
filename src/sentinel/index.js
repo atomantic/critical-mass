@@ -1,8 +1,8 @@
 // @ts-check
 
 const { createSentinelService } = require('./sentinel-service');
-const { getSentinelConfig, updateSentinelConfigAsync } = require('../config-utils');
-const { monitorLifecycle } = require('../monitor-feature');
+const { getSentinelConfig, updateSentinelConfigAsync } = require('../config/config-utils');
+const { monitorLifecycle } = require('../gateway/monitor-feature');
 const registerRoutes = require('../routes/sentinel-routes');
 
 const summarizeSentinel = (s) => ({
@@ -17,7 +17,7 @@ const summarizeSentinel = (s) => ({
   lastSuccessfulFetchAt: s.lastSuccessfulFetchAt,
 });
 
-/** @returns {import('../gateway-features').GatewayFeature} */
+/** @returns {import('../gateway/gateway-features').GatewayFeature} */
 const createFeature = ({ io, readJSON, writeJSON, DATA_DIR, providers }) => {
   const service = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, providers, getSentinelConfig });
   return {

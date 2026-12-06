@@ -9,7 +9,7 @@
  * redaction marker.
  */
 
-const { redactSecrets } = require('../ai-security');
+const { redactSecrets } = require('../gateway/ai-security');
 const { asyncRoute } = require('./route-utils');
 
 /**

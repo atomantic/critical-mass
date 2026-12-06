@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEngineLocks, FILL_WAIT_MS, FILL_POLL_MS, LADDER_WAIT_MS, LADDER_POLL_MS, BUSY_LADDER } = require('../src/engine-locks');
+const { createEngineLocks, FILL_WAIT_MS, FILL_POLL_MS, LADDER_WAIT_MS, LADDER_POLL_MS, BUSY_LADDER } = require('../src/engine/engine-locks');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 

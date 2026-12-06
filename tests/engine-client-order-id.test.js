@@ -11,7 +11,7 @@ const {
   isEngineClientOrderId,
   engineFundCode,
   ENGINE_CLIENT_ORDER_ID_MAX_LENGTH,
-} = require('../src/engine-client-order-id');
+} = require('../src/engine/engine-client-order-id');
 
 // Same derivation as the former Simple DCA order manager's createDcaClientOrderId and
 // manual-trades' recoveryClientOrderId, reproduced so the test does not

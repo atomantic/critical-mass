@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyResetSupersession, selectCarryForwardBuys } = require('../src/regime-cycle-reset');
+const { classifyResetSupersession, selectCarryForwardBuys } = require('../src/regime/regime-cycle-reset');
 
 const context = (overrides = {}) => ({
   requestedCycleId: 'cycle-a', baselineTurnoverGeneration: 3,

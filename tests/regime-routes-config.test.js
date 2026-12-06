@@ -12,11 +12,11 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const registerRegimeRoutes = require('../src/routes/regime-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 // Fund in nested form with dryRun enabled at the fund level (mirrors live config).

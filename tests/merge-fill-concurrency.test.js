@@ -21,12 +21,12 @@ const isolatedData = createIsolatedDataDir('cm-merge-fill-test');
 
 // The merge-snapshot fill path credits realized P&L through config.json. Keep
 // this integration suite isolated from the operator's shared fund config.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createPositionSizer } = require('../src/position-sizer');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createPositionSizer } = require('../src/regime/position-sizer');
 
 const TEST_PAIR = '__test196__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);
@@ -431,7 +431,7 @@ describe('#196 manualMergeBody — lock acquisition', () => {
         }],
       },
     });
-    const celestialHierarchy = require('../src/celestial-hierarchy');
+    const celestialHierarchy = require('../src/regime/celestial-hierarchy');
     const originalMergeBodies = celestialHierarchy.mergeBodies;
     let sawRegistered = false;
     celestialHierarchy.mergeBodies = () => {
@@ -1181,7 +1181,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
 
 describe('#718 merge-snapshot complete fill during a roll-up cancel', () => {
   it('removes the whole snapshot body so bodies + reserves match the ledger net position', async () => {
-    const celestialHierarchy = require('../src/celestial-hierarchy');
+    const celestialHierarchy = require('../src/regime/celestial-hierarchy');
     const PAIR = '__test718__';
     const raw = (side, orderId, tradeId, size, price) => ({
       tradeId, orderId, side, price: String(price), size: String(size),
@@ -1492,7 +1492,7 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
     });
     // Size the held TP as reconcile expects, so the pass only checks it.
     const held = eng._getPositionState().celestialBodies[0];
-    const holdbackScale = require('../src/celestial-hierarchy').getTierConfig(held.tier).holdbackScale;
+    const holdbackScale = require('../src/regime/celestial-hierarchy').getTierConfig(held.tier).holdbackScale;
     held.assetOnOrder = createPositionSizer('coinbase', eng._getConfig())
       .calculateTakeProfitSize(held.assetQty, held.avgPrice, held.tpPrice, holdbackScale).sellQty;
 

@@ -16,19 +16,19 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 
-const pathsModule = require('../src/paths');
-const fundPaths = require('../src/fund-paths');
-const configReader = require('../src/config-reader');
-const configUtils = require('../src/config-utils');
-const placementIntents = require('../src/placement-intent-storage');
-const { createRealtimeBus } = require('../src/realtime-bus');
+const pathsModule = require('../src/config/paths');
+const fundPaths = require('../src/config/fund-paths');
+const configReader = require('../src/config/config-reader');
+const configUtils = require('../src/config/config-utils');
+const placementIntents = require('../src/storage/placement-intent-storage');
+const { createRealtimeBus } = require('../src/gateway/realtime-bus');
 const { createKeyFileLoader, validateStandardExchangeKeys } = require('../src/adapters/key-validation');
 const { generateJWT, getAuthHeaders } = require('../src/adapters/coinbase/auth');
 const jwt = require('../src/jwt');
-const { createCandleCache } = require('../src/candle-cache');
+const { createCandleCache } = require('../src/storage/candle-cache');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = require('../src/regime-state-store');
+const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 
 const completeConfig = (overrides = {}) => ({
   configFormat: 2,

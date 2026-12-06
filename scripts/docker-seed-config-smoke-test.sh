@@ -43,7 +43,7 @@ docker run --rm --network none --entrypoint sh "$IMAGE" -c \
 
 # 2. Empty data: packaged loader yields the three seeded funds, disabled + dry-run.
 run -e '
-const c = require("/app/src/config-utils");
+const c = require("/app/src/config/config-utils");
 const funds = c.getConfiguredFunds();
 const ex = [...new Set(funds.map((f) => f.exchange))].sort().join(",");
 if (ex !== "coinbase,cryptocom,gemini") throw new Error("unexpected exchanges: " + ex);
@@ -58,7 +58,7 @@ for (const k of ["coinbase", "gemini", "cryptocom"]) {
 run -e '
 const fs = require("fs");
 fs.writeFileSync("/app/data/config.json", JSON.stringify({ exchanges: { gemini: { dryRun: false } } }));
-const c = require("/app/src/config-utils");
+const c = require("/app/src/config/config-utils");
 c.initializeConfig();
 if (JSON.parse(fs.readFileSync("/app/data/config.json", "utf8")).configFormat !== 2) throw new Error("data/config.json not upgraded");
 const cfg = c.loadConfig();

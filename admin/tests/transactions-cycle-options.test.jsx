@@ -21,7 +21,7 @@ const advanceSearch = async (ms = 300) => {
 const useSearchClock = () => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
 
 const require = createRequire(import.meta.url)
-const { createTransactionsReadView } = require('../../src/transactions-regime-query.js')
+const { createTransactionsReadView } = require('../../src/ledger/transactions-regime-query.js')
 const response = (body, status = 200) => jsonReply(body, status)
 afterEach(() => { vi.useRealTimers() })
 

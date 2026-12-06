@@ -7,7 +7,7 @@ const net = require('node:net');
 const { createIPCServer } = require('../src/ipc/ipc-server');
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { getIpcSecret, ipcSecretMatches, resetIpcSecretCache, IPC_SECRET_HEADER } = require('../src/ipc/ipc-secret');
-const { scrubSecretText } = require('../src/ai-security');
+const { scrubSecretText } = require('../src/gateway/ai-security');
 
 const freePort = () => new Promise((resolve) => {
   const s = net.createServer();

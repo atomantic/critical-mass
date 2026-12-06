@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const backup = require('../../src/backup-service');
+const backup = require('../../src/backup/backup-service');
 const { restoreBackup } = require('./restore-backup');
-const fundPaths = require('../../src/fund-paths');
-const dryRun = require('../../src/dry-run-state');
+const fundPaths = require('../../src/config/fund-paths');
+const dryRun = require('../../src/engine/dry-run-state');
 
 /**
  * closed-trades.json is retired (#2777): a copy on disk at backup time is not
@@ -34,7 +34,7 @@ const exerciseFundRestoreGeneration = async (t, format) => {
   assert.equal(saved.success, true, JSON.stringify(saved));
 
   t.mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(dataDir, exchange));
-  t.mock.method(require('../../src/config-utils'), 'getDefaultPair', () => 'BTC-USDC');
+  t.mock.method(require('../../src/config/config-utils'), 'getDefaultPair', () => 'BTC-USDC');
   write(path.join(fund, 'fill-ledger.json'), [{ orderId: 'later-sell' }]);
   write(path.join(fund, 'closed-trades.json'), [{ sellOrderId: 'later-sell', pnl: 25 }]);
   write(path.join(fund, 'manual-trades.json'), { trades: [{ buyOrderId: 'later-manual' }] });

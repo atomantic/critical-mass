@@ -36,7 +36,7 @@ const path = require('path');
 const { UP_DIP_PARAMS, computeUpDipFeatures, decideUpDip, markPosition, pickContract } = require('./up-dip-setup');
 const { settlementProceeds } = require('./app-order-history');
 const { entryCost, exitProceeds, effectiveHalfSpread } = require('./app-pricing');
-const { atomicWriteSync } = require('../durable-write');
+const { atomicWriteSync } = require('../storage/durable-write');
 
 const MINUTE_MS = 60_000;
 // Stay well within the 180-minute buffer so a restart can replay uncheckpointed bars.

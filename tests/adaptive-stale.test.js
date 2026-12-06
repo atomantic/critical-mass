@@ -2,8 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { computeAdaptiveStaleMs } = require('../src/volatility-utils');
-const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config-utils');
+const { computeAdaptiveStaleMs } = require('../src/regime/volatility-utils');
+const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/config-utils');
 
 // BTC-USDC reference: price 63000, ATR ≈ 6bps → atr = 63000 * 0.0006
 const PRICE = 63000;

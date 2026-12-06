@@ -10,17 +10,17 @@
 const { validateConfigUpdate } = require('../schema-validate');
 const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { buildClientConfig } = require('./config-update');
-const { resolvePlacementIntentAsync } = require('../placement-intent-storage');
-const { buildStoppedRegimeStatus } = require('../regime-status');
+const { resolvePlacementIntentAsync } = require('../storage/placement-intent-storage');
+const { buildStoppedRegimeStatus } = require('../regime/regime-status');
 const { createContextLogger } = require('../logger');
 const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
-const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
-const { parseFillsQuery, parseAggregateQuery } = require('../transactions-regime-query');
+const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
+const { parseFillsQuery, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const {
   createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
-const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine-locks');
+const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine/engine-locks');
 
 /**
  * IPC deadlines for commands whose engine-side work is a sequence of exchange

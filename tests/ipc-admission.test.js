@@ -3,7 +3,7 @@ const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { IPC_CHANNELS: C, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy, MSG_TYPE, createMessage } = require('../src/ipc/ipc-protocol');
-const { getPendingWrites } = require('../src/pending-writes');
+const { getPendingWrites } = require('../src/storage/pending-writes');
 const { ipcFailureResponse } = require('../src/routes/route-utils');
 const { startEngineIpc, until, deferred, trackTimers, restoreTimers, installFakeWebSocket, FakeWebSocket, commands } = require('./helpers/ipc-command-harness');
 
@@ -45,9 +45,9 @@ describe('bounded IPC admission', () => {
   });
 
   it('caps a 400-preview deferred-exchange burst and reserves control capacity', async () => {
-    const config = require('../src/config-utils');
+    const config = require('../src/config/config-utils');
     mock.method(config, 'updateRegimeConfig', () => {});
-    const { createRegimeEngine } = require('../src/regime-engine');
+    const { createRegimeEngine } = require('../src/regime/regime-engine');
     const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
     const { fundKey } = require('../src/shared-utils');
     const fund = createRegimeEngine('gemini', 'BTC-USD', { dryRun: true, productId: 'BTC-USD' }, {});

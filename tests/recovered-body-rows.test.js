@@ -11,15 +11,15 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { planBodyGrowthFromRecoveredBuyRows } = require('../src/regime-fill-annotations');
-const { createFillLedger } = require('../src/fill-ledger');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { planBodyGrowthFromRecoveredBuyRows } = require('../src/regime/regime-fill-annotations');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
 
 const PAIRS = [];
 const engines = [];
 after(() => {
   for (const eng of engines) eng._test.clearTimers();
-  for (const pair of PAIRS) fs.rmSync(path.join(require('../src/paths').DATA_DIR, 'coinbase', pair), { recursive: true, force: true });
+  for (const pair of PAIRS) fs.rmSync(path.join(require('../src/config/paths').DATA_DIR, 'coinbase', pair), { recursive: true, force: true });
 });
 
 const T0 = Date.parse('2026-01-01T00:00:00.000Z');

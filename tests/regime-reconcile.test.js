@@ -7,19 +7,19 @@
 // orphan-sweep, body-TP and startup suites that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createReconcileLoop } = require('../src/regime-reconcile');
-const { createEngineLocks } = require('../src/engine-locks');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
+const { createReconcileLoop } = require('../src/regime/regime-reconcile');
+const { createEngineLocks } = require('../src/engine/engine-locks');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 
 const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
-const { createNewBody } = require('../src/celestial-hierarchy');
+const { createNewBody } = require('../src/regime/celestial-hierarchy');
 
-/** @typedef {import('../src/regime-reconcile').ReconcileContext} ReconcileContext */
-/** @typedef {import('../src/regime-reconcile').ReconcileLoopDeps} ReconcileLoopDeps */
+/** @typedef {import('../src/regime/regime-reconcile').ReconcileContext} ReconcileContext */
+/** @typedef {import('../src/regime/regime-reconcile').ReconcileLoopDeps} ReconcileLoopDeps */
 /** @typedef {import('./helpers/exchange-adapter-fixture').AdapterFixture} AdapterFixture */
 /** @typedef {Partial<Omit<ReconcileContext, 'recentlyProcessedFills'> & Omit<ReconcileLoopDeps, 'ctx'> & {recentlyProcessedFills: Set<string>}>} FixtureOverrides */
 
-/** @param {{id: string, tpOrderId: string} & Partial<import('../src/celestial-hierarchy').CelestialBody>} overrides */
+/** @param {{id: string, tpOrderId: string} & Partial<import('../src/regime/celestial-hierarchy').CelestialBody>} overrides */
 const bodyFixture = (overrides) => {
   const assetQty = overrides.assetOnOrder ?? 1;
   const avgPrice = overrides.tpPrice ?? 100;
@@ -38,7 +38,7 @@ const make = (overrides = {}) => {
     withReconcileLock: (fn) => { calls.push('withReconcileLock'); return locks.withReconcileLock(fn); },
   };
   const positionState = createInitialRegimePositionState();
-  /** @type {{isRunning: boolean, adapter: AdapterFixture, orderExecutor: import('../src/regime-reconcile').ReconcileExecutor}} */
+  /** @type {{isRunning: boolean, adapter: AdapterFixture, orderExecutor: import('../src/regime/regime-reconcile').ReconcileExecutor}} */
   const live = {
     isRunning: true,
     adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) },
@@ -218,7 +218,7 @@ describe('createReconcileLoop (issue #1979)', () => {
 });
 
 describe('one status poll per body TP', () => {
-  const { createOrderExecutor } = require('../src/order-executor');
+  const { createOrderExecutor } = require('../src/engine/order-executor');
   /** @param {AdapterFixture} adapter
    * @param {FixtureOverrides} [overrides]
    */

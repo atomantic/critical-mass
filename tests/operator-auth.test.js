@@ -17,10 +17,10 @@ const {
   MAX_PASSWORD_BYTES,
   requestOriginMatches,
   SESSION_TTL_SECONDS,
-} = require('../src/operator-auth');
+} = require('../src/gateway/operator-auth');
 const { signJwt } = require('../src/jwt');
 const { readJSON, writeJSON } = require('../src/shared-utils');
-const { createCorsMiddleware, isLoopbackHost } = require('../src/gateway-listen');
+const { createCorsMiddleware, isLoopbackHost } = require('../src/gateway/gateway-listen');
 
 const PASSWORD = 'gateway-password-1';
 const NEW_PASSWORD = 'gateway-password-2';
@@ -1260,9 +1260,9 @@ const socketEvent = (socket, name) => new Promise((resolve) => {
 });
 
 const withSocketGateway = async (run, { failPersistence = false } = {}) => {
-  const { createRealtimeBus } = require('../src/realtime-bus');
+  const { createRealtimeBus } = require('../src/gateway/realtime-bus');
   const { EventEmitter } = require('node:events');
-  const { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream } = require('../src/log-stream-manager');
+  const { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream } = require('../src/gateway/log-stream-manager');
   const authFile = tmpAuthFile();
   seedPassword(authFile);
   const app = express();

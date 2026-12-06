@@ -14,10 +14,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const fundPaths = require('../src/fund-paths');
-const migration = require('../src/migration');
-const paths = require('../src/paths');
-const { getDefaultPair, invalidateConfigCache } = require('../src/config-utils');
+const fundPaths = require('../src/config/fund-paths');
+const migration = require('../src/config/migration');
+const paths = require('../src/config/paths');
+const { getDefaultPair, invalidateConfigCache } = require('../src/config/config-utils');
 
 const PATH_HELPERS = [
   'getExchangeDataDir',
@@ -133,7 +133,7 @@ describe('fund-paths getExchangeDataDir seam (issue #1973)', () => {
 describe('fund-paths ownership (issue #1973)', () => {
   it('migration.js no longer exports any fund path helper', () => {
     for (const name of PATH_HELPERS) {
-      assert.equal(name in migration, false, `migration must not re-export ${name}; import it from src/fund-paths`);
+      assert.equal(name in migration, false, `migration must not re-export ${name}; import it from src/config/fund-paths`);
     }
   });
 
@@ -159,8 +159,8 @@ describe('fund-paths ownership (issue #1973)', () => {
     const offending = new RegExp(
       `(?:\\bmigration\\w*\\s*\\.\\s*(?:${helpers})\\b)` +
       `|(?:method\\(\\s*migration\\w*\\s*,\\s*['"](?:${helpers})['"])` +
-      `|(?:src/migration['"]\\s*\\)\\s*\\.\\s*(?:${helpers})\\b)` +
-      `|(?:\\{[^}]*\\b(?:${helpers})\\b[^}]*\\}\\s*=\\s*require\\([^)]*src/migration['"]\\))`,
+      `|(?:src/config/migration['"]\\s*\\)\\s*\\.\\s*(?:${helpers})\\b)` +
+      `|(?:\\{[^}]*\\b(?:${helpers})\\b[^}]*\\}\\s*=\\s*require\\([^)]*src/config/migration['"]\\))`,
     );
     const offenders = [];
     for (const file of files) {
@@ -169,6 +169,6 @@ describe('fund-paths ownership (issue #1973)', () => {
         if (offending.test(line)) offenders.push(`${path.relative(testsDir, file)}:${index + 1}: ${line.trim()}`);
       });
     }
-    assert.deepEqual(offenders, [], 'patch/import fund path helpers on src/fund-paths, not src/migration');
+    assert.deepEqual(offenders, [], 'patch/import fund path helpers on src/config/fund-paths, not src/config/migration');
   });
 });

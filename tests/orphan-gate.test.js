@@ -3,7 +3,7 @@
 // an entry blocks to its own candidate bodies, and lets it heal itself.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createOrphanGate, ESCALATION_INTERVAL_MS, CANCEL_RETRY_EVERY_RECHECKS } = require('../src/orphan-gate');
+const { createOrphanGate, ESCALATION_INTERVAL_MS, CANCEL_RETRY_EVERY_RECHECKS } = require('../src/storage/orphan-gate');
 
 const notFound = () => Object.assign(new Error('order o-gone not found'), { orderNotFound: true });
 /** A complete open-orders listing. */

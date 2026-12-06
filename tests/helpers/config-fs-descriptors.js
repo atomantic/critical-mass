@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { afterEach, mock } = require('node:test');
-const { CONFIG_LOCK_DIR } = require('../../src/config-utils');
+const { CONFIG_LOCK_DIR } = require('../../src/config/config-utils');
 
 // Capture real operations before the pathname-based config fixtures install
 // their virtual reads/writes. Durable writes still exercise real descriptors,

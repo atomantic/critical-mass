@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const { MAINTENANCE_SAFE_CHANNELS } = require('../src/engine-maintenance');
+const { MAINTENANCE_SAFE_CHANNELS } = require('../src/engine/engine-maintenance');
 
 /** Channels that mutate engine state/orders and are refused while a window is open. */
 const MUTATING_CHANNELS = new Set([
@@ -28,10 +28,10 @@ const MUTATING_CHANNELS = new Set([
 const ROOT = path.join(__dirname, '..');
 const REGISTRATION_FILES = [
   'src/ipc/regime-ipc-handlers.js',
-  'src/engine-lifecycle-handlers.js',
-  'src/engine-recalculate-handler.js',
-  'src/engine-backup-window.js',
-  'src/engine-main.js',
+  'src/engine/engine-lifecycle-handlers.js',
+  'src/engine/engine-recalculate-handler.js',
+  'src/engine/engine-backup-window.js',
+  'src/engine/engine-main.js',
 ];
 
 describe('IPC channel classification for the maintenance gate', () => {

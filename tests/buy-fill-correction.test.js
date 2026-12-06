@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const fundPaths = require('../src/fund-paths');
-const configUtils = require('../src/config-utils');
-const regimeStateStore = require('../src/regime-state-store');
-const { createNewBody } = require('../src/celestial-hierarchy');
-const { projectBuyCorrection } = require('../src/buy-fill-correction');
+const fundPaths = require('../src/config/fund-paths');
+const configUtils = require('../src/config/config-utils');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const { createNewBody } = require('../src/regime/celestial-hierarchy');
+const { projectBuyCorrection } = require('../src/ledger/buy-fill-correction');
 const originalDir = fundPaths.getExchangeDataDir;
 const originalConfig = configUtils.getRegimeConfig;
 const originalUpdate = configUtils.updateRegimeConfig;
@@ -18,8 +18,8 @@ const PAIR = 'BTC-USDC';
 let root;
 let config;
 const createLedger = () => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  return require('../src/fill-ledger').createFillLedger(EXCHANGE, PAIR, PAIR);
+  delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+  return require('../src/ledger/fill-ledger').createFillLedger(EXCHANGE, PAIR, PAIR);
 };
 const real = (tradeId, size, price, fee = 0) => ({ tradeId, orderId: 'buy', productId: PAIR, side: 'buy', size, price, netFee: fee });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} != ${expected}`);
@@ -217,7 +217,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
   });
 
   it('preserves capital idempotency metadata through configuration snapshot restoration', () => {
-    const { buildConfigSnapshot, validateConfigSnapshot, restoreConfigFromSnapshot } = require('../src/config-snapshot');
+    const { buildConfigSnapshot, validateConfigSnapshot, restoreConfigFromSnapshot } = require('../src/config/config-snapshot');
     const source = { exchanges: { coinbase: { pairs: { [PAIR]: { productId: PAIR,
       regime: { maxUsdcDeployed: 998, appliedBuyCorrections: ['actual'], buyCorrectionCapitalRemainder: 0.003 } } } } } };
     const snapshot = buildConfigSnapshot(source);
@@ -228,7 +228,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     assert.deepEqual(regime.appliedBuyCorrections, ['actual']);
     near(regime.buyCorrectionCapitalRemainder, 0.003);
     config = { ...config, ...regime };
-    const { applyBuyCorrectionCapital } = require('../src/buy-fill-correction');
+    const { applyBuyCorrectionCapital } = require('../src/ledger/buy-fill-correction');
     applyBuyCorrectionCapital(EXCHANGE, PAIR, { id: 'actual', sells: [{ costDelta: 4, capitalCreditFraction: 0.5 }] });
     near(config.maxUsdcDeployed, 998);
   });
@@ -262,8 +262,8 @@ describe('terminal buy economic reconciliation (#836)', () => {
 
   it('manual retries refresh corrected totals without injecting or growing another body', async () => {
     const { ledger } = seed();
-    const { createManualTradeStore } = require('../src/manual-trades');
-    const { createManualTradeImporter } = require('../src/manual-trade-import');
+    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore(EXCHANGE, PAIR);
     const trade = store.addManualBuy({ buyOrderId: 'buy', buySize: 1, buyPrice: 100, buyQuoteAmount: 100 });
     store.markTpPlaced(trade.id, 'body');
@@ -282,7 +282,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
 
   it('reconciles live ingress and replaces a flagged TP only after a confirmed cancellation', async () => {
     seed();
-    const { createRegimeEngine } = require('../src/regime-engine');
+    const { createRegimeEngine } = require('../src/regime/regime-engine');
     const engine = createRegimeEngine(EXCHANGE, PAIR, { productId: PAIR, dryRun: false }, {});
     Object.assign(engine._getPositionState(), position());
     engine._test.setRunning(true);

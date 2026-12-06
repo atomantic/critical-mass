@@ -3,8 +3,8 @@
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { createServer } = require('node:net');
-const exchanges = require('../src/exchanges');
-const { sweepLocksAtColdStart } = require('../src/file-lock');
+const exchanges = require('../src/config/exchanges');
+const { sweepLocksAtColdStart } = require('../src/storage/file-lock');
 
 const ROOT = path.resolve(__dirname, '..');
 const GATEWAY = 'critical-mass';
@@ -110,7 +110,7 @@ async function main(action = 'start', { run = spawnSync, ports, probe = checkPor
     throw new Error('Invalid Critical Mass production port; no processes were stopped.');
   }
 
-  const dataDir = action === 'start' ? require('../src/paths').resolveDataDir() : null;
+  const dataDir = action === 'start' ? require('../src/config/paths').resolveDataDir() : null;
   const stopped = stopAll();
   if (action === 'stop') return;
   for (const port of requiredPorts) await probe(port);

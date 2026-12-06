@@ -10,7 +10,7 @@ const { createContextLogger } = require('../logger');
 const { parsePaging, pagedEnvelope, sendValidationErrors } = require('./route-utils');
 const { readLastArchive } = require('../updown/source-switch');
 const { validateConfigUpdate } = require('../schema-validate');
-const { UPDOWN_CONFIG_SCHEMA } = require('../config-settings/updown');
+const { UPDOWN_CONFIG_SCHEMA } = require('../config/settings/updown');
 const { stripImageMetadata } = require('../updown/image-metadata');
 const { parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision-client');
 const {

@@ -27,13 +27,13 @@ const path = require('path');
 // Keep config-utils' user override seam outside the checkout too. Per-fund
 // state is redirected to tempRoot below; this root covers the mocked
 // data/config.json path used for fund discovery and persistence.
-const pathsModule = require('../src/paths');
+const pathsModule = require('../src/config/paths');
 const originalDataDir = pathsModule.DATA_DIR;
 const configDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'exchange-routes-config-'));
 pathsModule.DATA_DIR = configDataDir;
-const configUtils = require('../src/config-utils');
-const regimeStateStore = require('../src/regime-state-store');
-const fundPaths = require('../src/fund-paths');
+const configUtils = require('../src/config/config-utils');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
 const adapters = require('../src/adapters');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 const { createFakeApp, invoke } = require('./helpers/route-harness');

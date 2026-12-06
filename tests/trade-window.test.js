@@ -1,11 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { createTradeWindow } = require('../src/trade-window');
+const { createTradeWindow } = require('../src/regime/trade-window');
 const { createMessage, MSG_TYPE, serialize } = require('../src/ipc/ipc-protocol');
 
 // Exercise the actual engine callback without creating a fund or a live engine.
-const source = fs.readFileSync(require.resolve('../src/regime-engine'), 'utf8');
+const source = fs.readFileSync(require.resolve('../src/regime/regime-engine'), 'utf8');
 const start = source.indexOf('  const handleTrade = (data) => {');
 const callback = source.slice(start, source.indexOf('\n  };', start) + 5);
 const setupStart = source.indexOf('  const tradeWindow = createTradeWindow(');

@@ -1,11 +1,11 @@
 // @ts-check
 
 const { createArbitrageService } = require('./arbitrage-service');
-const { getArbitrageConfig, updateArbitrageConfigAsync } = require('../config-utils');
-const { monitorLifecycle } = require('../monitor-feature');
+const { getArbitrageConfig, updateArbitrageConfigAsync } = require('../config/config-utils');
+const { monitorLifecycle } = require('../gateway/monitor-feature');
 const registerRoutes = require('../routes/arbitrage-routes');
 
-/** @returns {import('../gateway-features').GatewayFeature} */
+/** @returns {import('../gateway/gateway-features').GatewayFeature} */
 const createFeature = ({ io, readJSON, writeJSON, DATA_DIR }) => {
   const service = createArbitrageService(io, { readJSON, writeJSON, DATA_DIR, getArbitrageConfig });
   return {

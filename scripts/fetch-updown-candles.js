@@ -10,7 +10,7 @@
  */
 const fs = require('fs')
 const path = require('path')
-const { DATA_DIR } = require('../src/paths')
+const { DATA_DIR } = require('../src/config/paths')
 
 const MINUTE_MS = 60_000
 const BATCH = 300

@@ -11,7 +11,7 @@ const {
   findInvalidManualTradesReason,
   findInvalidCorrectiveBuysReason,
   validatePersistedPayload,
-} = require('../src/persisted-payload-validation');
+} = require('../src/storage/persisted-payload-validation');
 
 const row = (overrides = {}) => ({ tradeId: 't1', side: 'buy', size: 1, price: 10, quoteAmount: 10, netFee: 0, timestamp: 1, ...overrides });
 

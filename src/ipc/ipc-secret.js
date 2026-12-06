@@ -77,7 +77,7 @@ const ensureSecretFile = (file) => {
 const getIpcSecret = ({ env = process.env, dataDir } = {}) => {
   const fromEnv = (env[IPC_SECRET_ENV] || '').trim();
   if (fromEnv) return fromEnv;
-  const dir = dataDir ?? require('../paths').DATA_DIR;
+  const dir = dataDir ?? require('../config/paths').DATA_DIR;
   const file = path.join(dir, IPC_SECRET_FILE);
   const cached = cache.get(file);
   if (cached) return cached;

@@ -16,12 +16,12 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const { BACKUPS_DIR } = require('../src/backup-common');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const { BACKUPS_DIR } = require('../src/backup/backup-common');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
 const BASE_CONFIG = {
   exchanges: { coinbase: { productId: 'BTC-USDC' } },

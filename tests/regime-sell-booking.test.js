@@ -23,9 +23,9 @@ const {
   isSellBookedAsBody,
   planTerminalFillGap,
   buildSyntheticGapFill,
-} = require('../src/regime-sell-booking');
-const { splitTpHoldback } = require('../src/regime-pure-helpers');
-const { roundAsset, roundUSDC } = require('../src/volatility-utils');
+} = require('../src/regime/regime-sell-booking');
+const { splitTpHoldback } = require('../src/regime/regime-pure-helpers');
+const { roundAsset, roundUSDC } = require('../src/regime/volatility-utils');
 
 // The body-tp-cancel-execution fixture: 0.01 asset for $500, TP placed for
 // half of it (the other half is designed holdback).

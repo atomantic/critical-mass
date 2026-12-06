@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { upsertCandles } = require('../src/long-term-candle-store');
+const { upsertCandles } = require('../src/storage/long-term-candle-store');
 
 describe('upsertCandles', () => {
   it('replaces whole rows, sorts, and leaves both input arrays and rows unchanged', () => {

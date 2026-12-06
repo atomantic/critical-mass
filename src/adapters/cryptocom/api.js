@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
+const { ORDER_STATUS, normalizeOrderStatus } = require('../../engine/order-status');
 const crypto = require('crypto');
 const { createAuthenticatedRequest } = require('./auth');
 const { toCryptocomSymbol } = require('./symbol');
@@ -16,9 +16,9 @@ const { createNetworkError, createPublicRequester, createExchangeRequester, crea
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
-const { DATA_DIR } = require('../../paths');
+const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
-const { isAuthDeniedError } = require('../../health-monitor');
+const { isAuthDeniedError } = require('../../engine/health-monitor');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance

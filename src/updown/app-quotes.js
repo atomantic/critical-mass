@@ -13,7 +13,7 @@ const fs = require('fs');
 const { expiryMs, maxPayoutForRange } = require('./app-order-history');
 const { nextExpiryMs } = require('./up-dip-setup');
 const { parseFiniteNumber } = require('./vision-client');
-const { quarantineIfUnreadable } = require('../state-file-quarantine');
+const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
 const { round2 } = require('../value-guards');
 
 const HOUR_MS = 3_600_000;

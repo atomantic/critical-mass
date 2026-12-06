@@ -13,8 +13,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
-const { planCycleRecalculation } = require('../src/fill-ledger-recalc');
+const fundPaths = require('../src/config/fund-paths');
+const { planCycleRecalculation } = require('../src/ledger/fill-ledger-recalc');
 
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 /** @type {string} */
@@ -84,7 +84,7 @@ const loadLedger = (fills) => openLedger(seedLedgerFile(fills).exchange);
  * @returns {{exchange: string, file: string}}
  */
 const seedLedgerFile = (fills) => {
-  const { getFillLedgerPath } = require('../src/fill-ledger');
+  const { getFillLedgerPath } = require('../src/ledger/fill-ledger');
   const exchange = `recalc-${++ledgerSeq}`;
   const file = getFillLedgerPath(exchange, PAIR);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -94,8 +94,8 @@ const seedLedgerFile = (fills) => {
 
 /** @param {string} exchange @returns {any} */
 const openLedger = (exchange) => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  const { createFillLedger } = require('../src/fill-ledger');
+  delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+  const { createFillLedger } = require('../src/ledger/fill-ledger');
   return createFillLedger(exchange, PAIR, PAIR, { quiet: true });
 };
 
@@ -233,7 +233,7 @@ describe('fill-ledger-recalc (issue #1335)', () => {
 // header and Filled Orders, so body-owned cycles no longer read "0 buys, $0.00".
 describe('Recalculate Completed Cycles rows (issue #2603)', () => {
   const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
-  const { registerEngineRecalculateHandler } = require('../src/engine-recalculate-handler');
+  const { registerEngineRecalculateHandler } = require('../src/engine/engine-recalculate-handler');
   const { fundKey, readBooleanFlag } = require('../src/shared-utils');
 
   const body = (bodyId, extra = {}) => ({ isBodyOwned: true, bodyId, bodyTier: 'small', ...extra });

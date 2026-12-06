@@ -1,7 +1,7 @@
 const { before, describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { validateRegimeConfig } = require('../../../src/config-validator')
-const { REGIME_DEFAULTS } = require('../../../src/config-utils')
+const { validateRegimeConfig } = require('../../../src/config/config-validator')
+const { REGIME_DEFAULTS } = require('../../../src/config/config-utils')
 let CONFIG_FIELD_LABELS, humanizeConfigError, describeConfigSaveError
 before(async () => {
   ;({ CONFIG_FIELD_LABELS, humanizeConfigError, describeConfigSaveError } = await import('../../../admin/src/utils/configSaveError.mjs'))

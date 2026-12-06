@@ -6,14 +6,14 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
-const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/regime-preset-contract');
+const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/config/regime-preset-contract');
 const registerRegimeRoutes = require('../src/routes/regime-routes');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
 // Fund in nested form with dryRun enabled at the fund level (mirrors live config).
 const BASE_CONFIG = {

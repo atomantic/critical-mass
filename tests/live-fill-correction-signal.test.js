@@ -5,11 +5,11 @@ const { it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-live-correction-signal');
-const paths = require('../src/paths');
+const paths = require('../src/config/paths');
 const originalDataDir = paths.DATA_DIR;
 paths.DATA_DIR = isolated.root;
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalGetConfig = configUtils.getRegimeConfig;
 const originalUpdateConfig = configUtils.updateRegimeConfig;
 configUtils.getRegimeConfig = () => ({
@@ -26,9 +26,9 @@ configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const websocketFeed = require('../src/websocket-feed');
 const originalCreateFeed = websocketFeed.createWebSocketFeed;
 websocketFeed.createWebSocketFeed = () => ({ connect() {}, disconnect() {} });
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createNewBody } = require('../src/celestial-hierarchy');
-const regimeStateStore = require('../src/regime-state-store');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createNewBody } = require('../src/regime/celestial-hierarchy');
+const regimeStateStore = require('../src/regime/regime-state-store');
 
 after(() => {
   websocketFeed.createWebSocketFeed = originalCreateFeed;

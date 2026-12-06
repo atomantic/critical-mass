@@ -27,10 +27,10 @@ const DCA_KEYS = ['enabled', 'intervalsToSpread', 'daysToSpread', 'intervalType'
 const readJson = (relative) => JSON.parse(fs.readFileSync(path.join(process.env.CRITICAL_MASS_DATA_DIR, relative), 'utf8'));
 
 const inspect = async () => {
-  const { getConfiguredFunds, getFundConfig } = require('../../src/config-utils');
-  const { inventoryLegacyDca, reportDcaDeprecation } = require('../../src/dca-deprecation');
-  const { previewConversion } = require('../../src/dca-converter');
-  const { inspectLegacyLayout } = require('../../src/layout-preflight');
+  const { getConfiguredFunds, getFundConfig } = require('../../src/config/config-utils');
+  const { inventoryLegacyDca, reportDcaDeprecation } = require('../../src/dca-legacy/dca-deprecation');
+  const { previewConversion } = require('../../src/dca-legacy/dca-converter');
+  const { inspectLegacyLayout } = require('../../src/config/layout-preflight');
   const app = createFakeApp();
   require('../../src/routes/exchange-routes')(app, { exchangeIPCMap: {} });
   require('../../src/routes/legacy-dca-routes')(app);
@@ -75,7 +75,7 @@ const inspect = async () => {
 };
 
 const convertGemini = () => {
-  const { executeConversion } = require('../../src/dca-converter');
+  const { executeConversion } = require('../../src/dca-legacy/dca-converter');
   try {
     executeConversion('gemini', 'ETHUSD');
     return { refused: false };
@@ -85,8 +85,8 @@ const convertGemini = () => {
 };
 
 const convertCoinbase = () => {
-  const { executeConversion } = require('../../src/dca-converter');
-  const { inventoryLegacyDca } = require('../../src/dca-deprecation');
+  const { executeConversion } = require('../../src/dca-legacy/dca-converter');
+  const { inventoryLegacyDca } = require('../../src/dca-legacy/dca-deprecation');
   const { summary } = executeConversion('coinbase', 'BTC-USDC');
   const state = readJson('coinbase/BTC-USDC/state.json');
   const regime = readJson('coinbase/BTC-USDC/regime-state.json');
@@ -114,7 +114,7 @@ const REMOVED_FUND_ROUTES = [
 const gatewayStart = async () => {
   const http = require('node:http');
   const { createTestGateway, featureFakes } = require('./gateway-features');
-  const { getPendingWrites } = require('../../src/pending-writes');
+  const { getPendingWrites } = require('../../src/storage/pending-writes');
   const logs = [];
   const capture = (level, message) => { logs.push({ level, message: String(message) }); };
   const inert = { start() {}, stop() {}, getStatus: () => ({ running: false }), isRunning: () => false };
@@ -129,21 +129,21 @@ const gatewayStart = async () => {
       btcFeedService: inert, cryptocomCandles: inert, upDipPaper: inert, upDipShadow: inert,
     }),
     logger: (actual) => ({ ...actual, log: capture }),
-    'dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: (options = {}) => actual.reportDcaDeprecation({ ...options, log: capture }) }),
-    'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (options) => ({
+    'dca-legacy/dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: (options = {}) => actual.reportDcaDeprecation({ ...options, log: capture }) }),
+    'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (options) => ({
       ...actual.createOperatorAuth(options), requireAuth: (_req, _res, next) => next(),
     }) }),
-    'gateway-listen': (actual) => ({
+    'gateway/gateway-listen': (actual) => ({
       ...actual,
       resolveListenHosts: () => ['127.0.0.1'],
       bindGatewayListeners: async () => [],
       watchTailscaleListeners: () => ({ scan: async () => {}, stop() {} }),
     }),
-    notifier: (actual) => ({ ...actual, createNotifier: () => ({ start() {}, stop() {}, flush() {} }) }),
+    'gateway/notifier': (actual) => ({ ...actual, createNotifier: () => ({ start() {}, stop() {}, flush() {} }) }),
     'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: () => ({ connect() {}, disconnect() {}, isConnected: () => false }) }),
-    'candle-cache': (actual) => ({ ...actual, createCandleCache: () => ({ seedAll() {}, stop() {} }) }),
-    'log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start() {}, stop: async () => {} }) }),
-    'backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({ reschedule() {}, stop() {}, getStatus: () => ({}) }) }),
+    'storage/candle-cache': (actual) => ({ ...actual, createCandleCache: () => ({ seedAll() {}, stop() {} }) }),
+    'gateway/log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start() {}, stop: async () => {} }) }),
+    'backup/backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({ reschedule() {}, stop() {}, getStatus: () => ({}) }) }),
   });
 
   logs.length = 0;

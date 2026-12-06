@@ -15,8 +15,8 @@ const fs = require('fs');
 const path = require('path');
 
 const catalog = require('../shared/notification-events.mjs');
-const { NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA } = require('../src/config-settings/notification');
-const { CRITICAL_EVENTS, resolveNotificationEventKey } = require('../src/notifier');
+const { NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA } = require('../src/config/settings/notification');
+const { CRITICAL_EVENTS, resolveNotificationEventKey } = require('../src/gateway/notifier');
 
 const ROOT = path.join(__dirname, '..');
 const SCAN_TARGETS = ['src', 'server.js', 'engines'];
@@ -75,7 +75,7 @@ describe('notification event catalog matches the emitters (issue #2619)', () => 
   const sources = backendSources();
 
   it('scans the backend sources', () => {
-    assert.ok(sources.some(({ file }) => file === 'src/regime-engine.js'));
+    assert.ok(sources.some(({ file }) => file === 'src/regime/regime-engine.js'));
     assert.ok(sources.some(({ file }) => file === 'src/trade-events.js'));
   });
 

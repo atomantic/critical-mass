@@ -6,7 +6,7 @@
  * inert `global.simpleDcaEnabled` flag is still set to true.
  */
 
-const { inventoryLegacyDca, isSimpleDcaFlagSet } = require('../dca-deprecation');
+const { inventoryLegacyDca, isSimpleDcaFlagSet } = require('../dca-legacy/dca-deprecation');
 
 /**
  * @param {Pick<import('./route-utils').RouteRegistrar, 'get'>} app

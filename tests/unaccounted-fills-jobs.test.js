@@ -7,7 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createUnaccountedFillsJobs } = require('../src/unaccounted-fills-jobs');
+const { createUnaccountedFillsJobs } = require('../src/ledger/unaccounted-fills-jobs');
 
 /** A runner whose completion the test controls. */
 const controllable = () => {

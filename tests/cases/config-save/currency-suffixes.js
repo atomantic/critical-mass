@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const backend = require('../../../src/config-utils');
+const backend = require('../../../src/config/config-utils');
 
 // Exercise the exported pure UI helpers without loading React or mounting the app.
 const adminHelpers = import('../../../admin/src/utils/productId.mjs');

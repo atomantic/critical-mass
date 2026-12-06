@@ -1,7 +1,7 @@
 // @ts-check
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createBookingStore } = require('../src/fill-ledger-booking');
+const { createBookingStore } = require('../src/ledger/fill-ledger-booking');
 
 test('a late sell row stays unbooked until its tranche commits, and credit is persisted before return', () => {
   const first = { tradeId: 'sell-1', orderId: 'tp-1', side: 'sell', size: 0.002, timestamp: 1 };

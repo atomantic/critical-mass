@@ -7,8 +7,8 @@ import { renderFundConfig } from './fixtures/renderFundConfig'
 import { mockApi } from './fixtures/vitestApi'
 
 const require = createRequire(import.meta.url)
-const { REGIME_DEFAULTS } = require('../../src/config-utils')
-const { validateAndSanitizeRegimeConfig } = require('../../src/config-validator')
+const { REGIME_DEFAULTS } = require('../../src/config/config-utils')
+const { validateAndSanitizeRegimeConfig } = require('../../src/config/config-validator')
 
 const setup = regime => {
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))

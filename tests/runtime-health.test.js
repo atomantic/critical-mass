@@ -1,10 +1,10 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildRuntimeHealth, createRuntimeHealthMonitor, interpretFundReply } = require('../src/runtime-health');
+const { buildRuntimeHealth, createRuntimeHealthMonitor, interpretFundReply } = require('../src/gateway/runtime-health');
 const { summarizeUpDown } = require('../src/updown/health');
 const { summarizeSentinel } = require('../src/sentinel');
-const { createFundStartSupervisor } = require('../src/fund-start-supervisor');
+const { createFundStartSupervisor } = require('../src/engine/fund-start-supervisor');
 
 const envelope = (mode, extra = {}, running = true) => ({
   success: true, exchange: 'coinbase', pair: 'BTC-USDC', running,
@@ -226,9 +226,9 @@ describe('buildRuntimeHealth', () => {
     const fs = require('node:fs');
     const os = require('node:os');
     const path = require('node:path');
-    const pathsModule = require('../src/paths');
-    const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config-schema');
-    const reloaded = ['../src/fund-paths', '../src/shared-utils', '../src/config-utils'].map((m) => require.resolve(m));
+    const pathsModule = require('../src/config/paths');
+    const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config/config-schema');
+    const reloaded = ['../src/config/fund-paths', '../src/shared-utils', '../src/config/config-utils'].map((m) => require.resolve(m));
     const originalDataDir = pathsModule.DATA_DIR;
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-health-required-'));
     try {
@@ -236,7 +236,7 @@ describe('buildRuntimeHealth', () => {
       // flag resolve under this test's own data directory.
       pathsModule.DATA_DIR = dataDir;
       for (const mod of reloaded) delete require.cache[mod];
-      const configUtils = require('../src/config-utils');
+      const configUtils = require('../src/config/config-utils');
       const { saveRegimeRunningFlag } = require('../src/shared-utils');
       fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
         [CONFIG_FORMAT_KEY]: CONFIG_FORMAT_VERSION,

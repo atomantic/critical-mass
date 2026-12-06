@@ -3,16 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { apps, PORTS } = require('../ecosystem.config.cjs');
-const exchanges = require('../src/exchanges');
-const { SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
-const { FILL_DRAIN_MS } = require('../src/engine-locks');
+const exchanges = require('../src/config/exchanges');
+const { SHUTDOWN_TIMEOUT_MS } = require('../src/gateway/gateway-shutdown');
+const { FILL_DRAIN_MS } = require('../src/engine/engine-locks');
 const {
   DEFAULT_IPC_DRAIN_TIMEOUT_MS, DEFAULT_PROCESS_DRAIN_TIMEOUT_MS,
   DEFAULT_START_JOIN_TIMEOUT_MS, DEFAULT_SHUTDOWN_WATCHDOG_MS,
-} = require('../src/engine-shutdown');
+} = require('../src/engine/engine-shutdown');
 
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-const { SHUTDOWN_WATCHDOG_MS: watchdogMs } = require('../src/engine-main');
+const { SHUTDOWN_WATCHDOG_MS: watchdogMs } = require('../src/engine/engine-main');
 const compose = read('docker-compose.yml');
 const graceMs = (() => {
   const m = /stop_grace_period:\s*(\d+)(s|m)/.exec(compose);

@@ -9,15 +9,15 @@
 // that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTpPlacement } = require('../src/regime-tp-placement');
-const { createPositionSizer } = require('../src/position-sizer');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
-const celestialHierarchy = require('../src/celestial-hierarchy');
-const { roundPrice } = require('../src/volatility-utils');
+const { createTpPlacement } = require('../src/regime/regime-tp-placement');
+const { createPositionSizer } = require('../src/regime/position-sizer');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
+const { roundPrice } = require('../src/regime/volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('../src/timing-constants');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 
-/** @typedef {import('../src/regime-tp-placement').TpPlacementExecutor} TpPlacementExecutor */
+/** @typedef {import('../src/regime/regime-tp-placement').TpPlacementExecutor} TpPlacementExecutor */
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
@@ -32,7 +32,7 @@ const make = (overrides = {}) => {
   const positionSizer = createPositionSizer('coinbase', config);
   /** @type {{orderExecutor: TpPlacementExecutor, marketState: {recentSwing: number, lastPrice: number},
    *   priceIncrement: number, productDetails: Pick<import('../src/types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null,
-   *   macroRegime: {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('../src/recovery-targets').RecoveryLevels}|null}} */
+   *   macroRegime: {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('../src/regime/recovery-targets').RecoveryLevels}|null}} */
   const live = {
     orderExecutor: {
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
@@ -369,7 +369,7 @@ describe('a body detached while its TP placement was in flight (review round 1)'
   }
 
   it('round 5: an unresolved cancel adds a zero-candidate gate entry, so the cancel is retried and the order released automatically', async () => {
-    const { createOrphanGate } = require('../src/orphan-gate');
+    const { createOrphanGate } = require('../src/storage/orphan-gate');
     const gate = {};
     const saves = [];
     const { api, positionState, live } = make({
@@ -400,7 +400,7 @@ describe('a body detached while its TP placement was in flight (review round 1)'
   });
 
   it('round 5: a clean cancel adds no gate entry', async () => {
-    const { createOrphanGate } = require('../src/orphan-gate');
+    const { createOrphanGate } = require('../src/storage/orphan-gate');
     const gate = {};
     const { api, positionState, live } = make({ orphanGate: gate });
     Object.assign(gate, createOrphanGate({ positionState, logger: noopLogger, exchange: 'coinbase', productId: 'BTC-USDC', baseCurrency: 'BTC' }));
@@ -419,15 +419,15 @@ describe('a body detached while its TP placement was in flight (review round 1)'
 describe('recovery targets in planBodyTp', () => {
   const LEVELS = { ema200h: 103, ema20d: 104, ema50d: 120, asOf: 1 };
   // A neutral macro TP multiplier, as with no macro: calculateDynamicTpPercent reads it.
-  /** @param {Omit<import('../src/recovery-targets').RecoveryLevels, 'asOf'> & {asOf?: number}} [levels] */
+  /** @param {Omit<import('../src/regime/recovery-targets').RecoveryLevels, 'asOf'> & {asOf?: number}} [levels] */
   const withLevels = (levels = LEVELS) => ({ macroRegime: { getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => ({ asOf: 1, ...levels }) } });
-  /** @param {Partial<import('../src/celestial-hierarchy').CelestialBody>} [over] */
+  /** @param {Partial<import('../src/regime/celestial-hierarchy').CelestialBody>} [over] */
   const body = (over = {}) => ({
     ...celestialHierarchy.createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy-r'),
     id: 'body-r', buyOrders: [], sourceOrderIds: [], ...over,
   });
-  /** @param {Partial<import('../src/recovery-targets').RecoveryState>} [over]
-   * @returns {import('../src/recovery-targets').RecoveryState}
+  /** @param {Partial<import('../src/regime/recovery-targets').RecoveryState>} [over]
+   * @returns {import('../src/regime/recovery-targets').RecoveryState}
    */
   const rec = (over = {}) => ({ source: 'ema20d', targetPrice: 112, strandedAt: 1, updatedAt: 1, ...over });
   const on = (h) => { h.config.recoveryTargetsEnabled = true; h.config.recoveryStrandedPct = 10; h.live.marketState.lastPrice = 85; return h; };

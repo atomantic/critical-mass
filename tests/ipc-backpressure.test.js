@@ -8,7 +8,7 @@ const { createIPCServer, MAX_PENDING_BYTES, MAX_HELD_EVENTS } = require('../src/
 const { createMessage, MSG_TYPE, IPC_SECRET_HEADER } = require('../src/ipc/ipc-protocol');
 const { forwardTradeEvents } = require('../src/ipc/realtime-proxy');
 const { createIPCClient } = require('../src/ipc/ipc-client');
-const { createTradeWindow } = require('../src/trade-window');
+const { createTradeWindow } = require('../src/regime/trade-window');
 const { EventEmitter } = require('node:events');
 const { getFreePort, until } = require('./helpers/ipc-command-harness');
 

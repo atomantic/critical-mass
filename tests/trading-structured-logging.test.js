@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
+const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
 
 // ---------------------------------------------------------------------------
 // #253 — core trading modules log through the canonical context logger, so
@@ -52,7 +52,7 @@ const unknownError = (clientOrderId = 'coid-abc') =>
 describe('core trading module structured logging', () => {
   it('keeps core trading modules on the canonical context logger', () => {
     for (const relativePath of [
-      '../src/engine-main.js',
+      '../src/engine/engine-main.js',
     ]) {
       const source = fs.readFileSync(path.join(__dirname, relativePath), 'utf8');
       assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);

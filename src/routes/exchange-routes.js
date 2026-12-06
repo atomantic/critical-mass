@@ -4,9 +4,9 @@
  */
 
 const fs = require('fs');
-const dcaLegacyState = require('../dca-legacy-state');
-const dryRunState = require('../dry-run-state');
-const regimeStateStore = require('../regime-state-store');
+const dcaLegacyState = require('../dca-legacy/dca-legacy-state');
+const dryRunState = require('../engine/dry-run-state');
+const regimeStateStore = require('../regime/regime-state-store');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const {
   getFundConfig,
@@ -19,13 +19,13 @@ const {
   getFundStateConflict,
   getBaseCurrency,
   getQuoteCurrency,
-} = require('../config-utils');
+} = require('../config/config-utils');
 const { createContextLogger } = require('../logger');
 const { shouldAutoResumeRegime } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate } = require('../schema-validate');
-const { validateAndSanitizeRegimeConfig } = require('../config-validator');
-const { EXCHANGE_CONFIG_SCHEMA } = require('../config-settings/exchange');
+const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../config/settings/exchange');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
 const { asyncRoute, fundRoute, createIPCResolver, sendValidationErrors } = require('./route-utils');
 

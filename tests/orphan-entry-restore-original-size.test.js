@@ -30,7 +30,7 @@ const isolatedData = createIsolatedDataDir('cm-orphan-entry-restore-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -41,7 +41,7 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 const engines = [];
 after(async () => {
@@ -61,7 +61,7 @@ const FILLED_SIZE = 0.25;
 const REMAINING_SIZE = ORIGINAL_SIZE - FILLED_SIZE;
 const PRICE = 2000;
 
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
 const makeAdapter = (over = {}) => ({
   getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),

@@ -2,8 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCandleAggregator } = require('../../../src/candle-aggregator');
-const { seedDerivedTimeframes } = require('../../../src/candle-cache');
+const { createCandleAggregator } = require('../../../src/storage/candle-aggregator');
+const { seedDerivedTimeframes } = require('../../../src/storage/candle-cache');
 
 // issue #145 — when startup seeding happens during an open higher-tf bucket, the
 // in-progress source bucket is held in `current` (out of getCandles). Derivation must

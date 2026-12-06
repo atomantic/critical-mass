@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { gunzipSync } = require('node:zlib');
-const { createLogRotator, getPm2LogPaths } = require('../src/log-rotator');
+const { createLogRotator, getPm2LogPaths } = require('../src/gateway/log-rotator');
 const { apps } = require('../ecosystem.config.cjs');
 
 async function fixture(t) {

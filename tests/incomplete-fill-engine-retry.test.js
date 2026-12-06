@@ -29,12 +29,12 @@ const isolatedData = createIsolatedDataDir('cm-incomplete-fill-retry-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { normalizeOrderStatusToFillData } = require('../src/regime-pure-helpers');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { normalizeOrderStatusToFillData } = require('../src/regime/regime-pure-helpers');
 
 const TEST_PAIR = '__testincompletefillretry__';
 
@@ -159,8 +159,8 @@ describe('terminal fallback identity reconciliation (#807, #835)', () => {
     assert.equal(getBody().assetQty, 0.03);
     assert.equal(tpCount, tpCountAfterGrowth, 'replaying the same real identity is a no-op');
 
-    const { createManualTradeStore } = require('../src/manual-trades');
-    const { createManualTradeImporter } = require('../src/manual-trade-import');
+    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore('coinbase', TEST_PAIR);
     const importer = createManualTradeImporter({ exchange: 'coinbase', pair: TEST_PAIR, fundConfig: { productId: TEST_PAIR },
       adapter, fillLedger: eng.getFillLedger(), store,

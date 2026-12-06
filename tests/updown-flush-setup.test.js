@@ -10,7 +10,7 @@ const {
 } = require('../src/updown/flush-setup')
 const { createSignalEngine } = require('../src/updown/signal-engine')
 const { createScorecard } = require('../src/updown/scorecard')
-const { drainPendingWrites } = require('../src/pending-writes')
+const { drainPendingWrites } = require('../src/storage/pending-writes')
 
 const MIN = 60_000
 const DAY = 86_400_000

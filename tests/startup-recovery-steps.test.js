@@ -9,7 +9,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-recovery-steps-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -20,7 +20,7 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 const engines = [];
 after(async () => {
@@ -88,7 +88,7 @@ const { tradeEvents } = require('../src/trade-events');
 const savedRow = (orderId, extra = {}) => ({
   orderId, price: 2000, assetQty: 0.01, sizeUsdc: 20, placedAt: Date.now() - 60000, ...extra,
 });
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 const openRow = (orderId, filledSize = 0, clientOrderId = undefined) => ({
   ...savedRow(orderId), ...(clientOrderId ? { clientOrderId } : {}), side: 'BUY', status: 'OPEN', size: 0.01 - filledSize,
   originalSize: 0.01, filledSize, filledValue: filledSize * 2000, averageFilledPrice: 2000,
@@ -299,7 +299,7 @@ describe('startup recovery step boundaries (#1006)', () => {
 // phases reprice or place orders. A failed price read stops at that public
 // dependency boundary and must leave the durable saved position untouched.
 describe('startup recovered position reconciliation', () => {
-  const { saveRegimeState } = require('../src/regime-state-store');
+  const { saveRegimeState } = require('../src/regime/regime-state-store');
 
   it('starts successfully and warns once when stored settings disabled celestial bodies', async (t) => {
     const warnings = t.mock.method(console, 'warn', () => {});

@@ -2,7 +2,7 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createRegimeDetector, createInitialRegimeState } = require('../src/regime-detector');
+const { createRegimeDetector, createInitialRegimeState } = require('../src/regime/regime-detector');
 
 // ============================================================================
 // Helper: default config matching typical production values

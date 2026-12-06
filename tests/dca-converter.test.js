@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { categorizeOrders } = require('../src/dca-converter');
+const { categorizeOrders } = require('../src/dca-legacy/dca-converter');
 
 // issue #106 follow-up — a DCA→regime conversion must not silently drop
 // 'awaiting_sell' / 'sell_failed' rows. Those represent a REAL filled buy whose
@@ -52,13 +52,13 @@ describe('categorizeOrders (issue #106 follow-up)', () => {
 //   2. previewConversion/executeConversion/mergeToRegime took only `exchange`,
 //      so converting a non-default fund rewrote the DEFAULT fund's ledger.
 describe('dca-converter fund routing (issue #414)', () => {
-  const DCA_CONVERTER = require.resolve('../src/dca-converter');
-  const DCA_STATE = require.resolve('../src/dca-legacy-state');
-  const REGIME_STATE_STORE = require.resolve('../src/regime-state-store');
-  const FILL_LEDGER = require.resolve('../src/fill-ledger');
+  const DCA_CONVERTER = require.resolve('../src/dca-legacy/dca-converter');
+  const DCA_STATE = require.resolve('../src/dca-legacy/dca-legacy-state');
+  const REGIME_STATE_STORE = require.resolve('../src/regime/regime-state-store');
+  const FILL_LEDGER = require.resolve('../src/ledger/fill-ledger');
 
-  const fundPaths = require('../src/fund-paths');
-  const configUtils = require('../src/config-utils');
+  const fundPaths = require('../src/config/fund-paths');
+  const configUtils = require('../src/config/config-utils');
 
   const EXCHANGE = 'coinbase';
   const DEFAULT_PAIR = 'BTC-USDC';
@@ -72,7 +72,7 @@ describe('dca-converter fund routing (issue #414)', () => {
   let regimeConfigWrites;
   /** @type {Object} */
   let originals;
-  /** @type {typeof import('../src/dca-converter')} */
+  /** @type {typeof import('../src/dca-legacy/dca-converter')} */
   let converter;
 
   const fundDir = (pair) => path.join(tmpDir, EXCHANGE, pair);
@@ -173,7 +173,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     // These modules destructure their collaborators at require time, so they
     // must be re-required AFTER the stubs are installed.
     for (const mod of [DCA_STATE, REGIME_STATE_STORE, FILL_LEDGER, DCA_CONVERTER]) delete require.cache[mod];
-    converter = require('../src/dca-converter');
+    converter = require('../src/dca-legacy/dca-converter');
   });
 
   afterEach(() => {
@@ -378,7 +378,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     const readJson = (file) => JSON.parse(fs.readFileSync(path.join(fundDir(DEFAULT_PAIR), file), 'utf8'));
     const freshPairs = () => {
       delete require.cache[FILL_LEDGER];
-      return require('../src/fill-ledger')
+      return require('../src/ledger/fill-ledger')
         .createFillLedger(EXCHANGE, DEFAULT_PAIR, DEFAULT_PAIR, { quiet: true })
         .computeRealizedFromCyclePairs();
     };
@@ -557,7 +557,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       // computeRealizedFromCyclePairs (the P&L source of truth) must pair the
       // completed trade instead of leaving its sell unpaired.
       delete require.cache[FILL_LEDGER];
-      const { createFillLedger } = require('../src/fill-ledger');
+      const { createFillLedger } = require('../src/ledger/fill-ledger');
       const freshLedger = createFillLedger(EXCHANGE, DEFAULT_PAIR, DEFAULT_PAIR, { quiet: true });
       const pairs = freshLedger.computeRealizedFromCyclePairs();
       assert.equal(pairs.realizedPnL, 12.8);
@@ -772,7 +772,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       // own destructured reference binds to the stub (mirrors this file's
       // own "destructured at require time" re-require pattern above).
       delete require.cache[REGIME_STATE_STORE];
-      const regimeStateStore = require('../src/regime-state-store');
+      const regimeStateStore = require('../src/regime/regime-state-store');
       const originalSaveFundRegimeState = regimeStateStore.saveFundRegimeState;
       const calls = [];
       regimeStateStore.saveFundRegimeState = (exchange, pair, state) => {
@@ -784,7 +784,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       try {
         delete require.cache[FILL_LEDGER];
         delete require.cache[DCA_CONVERTER];
-        freshConverter = require('../src/dca-converter');
+        freshConverter = require('../src/dca-legacy/dca-converter');
 
         const result = freshConverter.mergeToRegime(EXCHANGE, DEFAULT_PAIR);
         assert.equal(result.success, true);
@@ -809,7 +809,7 @@ describe('dca-converter fund routing (issue #414)', () => {
   // duplicate body and attributed the DCA allocation again. The import is now
   // one recoverable transaction (src/dca-conversion-transaction.js).
   describe('DCA imports are recoverable and idempotent (issue #860)', () => {
-    const txn = require('../src/dca-conversion-transaction');
+    const txn = require('../src/dca-legacy/dca-conversion-transaction');
     const FILES = ['fill-ledger.json', 'regime-state.json', 'state.json'];
 
     const pendingOrder = {
@@ -879,7 +879,7 @@ describe('dca-converter fund routing (issue #414)', () => {
      * destructured at require time). */
     const reloadConverter = () => {
       for (const mod of [DCA_STATE, REGIME_STATE_STORE, FILL_LEDGER, DCA_CONVERTER]) delete require.cache[mod];
-      converter = require('../src/dca-converter');
+      converter = require('../src/dca-legacy/dca-converter');
     };
 
     it('reproduction: a failed source-state write is recovered, and retries add no body or capital', () => {
@@ -914,7 +914,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     // #1809 — restoring a snapshot under a retained publishing journal let the
     // next fund start roll the superseded import forward over the restore.
     it('a publishing journal blocks snapshots and restores until recovery; then the older snapshot stays restored (#1809)', () => {
-      const backup = require('../src/backup-service');
+      const backup = require('../src/backup/backup-service');
       seedIssueFund();
       const baseConfigFile = path.join(tmpDir, 'base-config.json');
       fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: { [EXCHANGE]: { pairs: { [DEFAULT_PAIR]: {} } } } }));

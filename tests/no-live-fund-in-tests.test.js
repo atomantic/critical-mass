@@ -25,7 +25,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { getConfiguredFunds } = require('../src/config-utils');
+const { getConfiguredFunds } = require('../src/config/config-utils');
 
 const TESTS_DIR = __dirname;
 

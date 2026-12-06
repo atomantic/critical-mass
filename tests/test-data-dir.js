@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
+const fundPaths = require('../src/config/fund-paths');
 
 /**
  * @param {string} prefix

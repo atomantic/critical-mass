@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-chart-cadence');
-const { getChartDataBuffer, shutdownAllBuffers, resumeAllBuffers, removeAllChartDataBuffers } = require('../src/chart-data-buffer');
+const { getChartDataBuffer, shutdownAllBuffers, resumeAllBuffers, removeAllChartDataBuffers } = require('../src/storage/chart-data-buffer');
 
 it('keeps chart array identities and writes at most twelve times per hour', (t) => {
   const now = Date.now();

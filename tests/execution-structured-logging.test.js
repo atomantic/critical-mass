@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createOrderExecutor } = require('../src/order-executor');
+const { createOrderExecutor } = require('../src/engine/order-executor');
 
 const contextFor = (lines, prefix) => {
   const line = lines.find(candidate => candidate.startsWith(prefix));
@@ -16,7 +16,7 @@ const contextFor = (lines, prefix) => {
 describe('execution lifecycle structured logging', () => {
   it('keeps order and WebSocket lifecycle modules off direct console calls', () => {
     for (const relativePath of [
-      '../src/order-executor.js',
+      '../src/engine/order-executor.js',
       '../src/adapters/coinbase/websocket.js',
       '../src/adapters/gemini/websocket.js',
       '../src/adapters/cryptocom/websocket.js',

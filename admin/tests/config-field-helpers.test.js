@@ -5,7 +5,7 @@ import { fieldValue } from '../src/utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../src/utils/configSavePayload.mjs'
 
 // Moved from tests/config-editor-write-gate.test.js (#868, #1983).
-const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config-utils')
+const { REGIME_DEFAULTS } = createRequire(import.meta.url)('../../src/config/config-utils')
 
 describe('regime field helpers', () => {
   it('fieldValue shows a saved 0 or false as saved and an absent field as the shared default', () => {

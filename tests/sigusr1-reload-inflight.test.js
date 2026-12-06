@@ -21,7 +21,7 @@ const isolatedData = createIsolatedDataDir('cm-sigusr1-reload-inflight-test');
 
 // The size optimizer persists per-pair into the SHARED data/config.json.
 // Neutralize BEFORE regime-engine is required (it destructures at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -29,9 +29,9 @@ const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
 adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const celestialHierarchy = require('../src/celestial-hierarchy');
-const { getFillLedgerPath } = require('../src/fill-ledger');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
+const { getFillLedgerPath } = require('../src/ledger/fill-ledger');
 const { tradeEvents } = require('../src/trade-events');
 
 let pairSeq = 0;

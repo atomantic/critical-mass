@@ -2,7 +2,7 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { calculateApyMetrics, decomposeReturns, initializeApyTracking, backfillEngineStart, valueHeldPosition } = require('../src/apy-calculator');
+const { calculateApyMetrics, decomposeReturns, initializeApyTracking, backfillEngineStart, valueHeldPosition } = require('../src/ledger/apy-calculator');
 
 // Helpers
 const MS_PER_HOUR = 60 * 60 * 1000;

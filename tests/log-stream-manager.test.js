@@ -5,7 +5,7 @@ const {
   createLogStreamRegistry,
   registerLogStreamHandlers,
   disconnectLogStream,
-} = require('../src/log-stream-manager');
+} = require('../src/gateway/log-stream-manager');
 
 /**
  * Minimal stand-in for a child_process ChildProcess: an EventEmitter with
@@ -379,7 +379,7 @@ describe('createLogStreamRegistry stopAll', () => {
   });
 
   it('lets the real registry run through createGatewayShutdown to a clean exit', async () => {
-    const { createGatewayShutdown } = require('../src/gateway-shutdown');
+    const { createGatewayShutdown } = require('../src/gateway/gateway-shutdown');
     const registry = createLogStreamRegistry();
     const child = createFakeChild();
     registry.start('s1', 'p1', child);

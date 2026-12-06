@@ -33,14 +33,14 @@ const flushAsync = () => new Promise(resolve => setImmediate(resolve));
 // The size optimizer persists per-pair into the SHARED data/config.json;
 // neutralize the write before regime-engine is required (it destructures
 // updateRegimeConfig at load time), mirroring the other engine-level suites.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 const TEST_PAIR = '__test694__';
-const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 
 const engines = [];
 after(() => {

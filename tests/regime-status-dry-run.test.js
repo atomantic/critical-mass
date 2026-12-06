@@ -11,11 +11,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const fundPaths = require('../src/fund-paths');
-const regimeStateStore = require('../src/regime-state-store');
-const fillLedgerModule = require('../src/fill-ledger');
-const configUtils = require('../src/config-utils');
-const dryRunState = require('../src/dry-run-state');
+const fundPaths = require('../src/config/fund-paths');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const fillLedgerModule = require('../src/ledger/fill-ledger');
+const configUtils = require('../src/config/config-utils');
+const dryRunState = require('../src/engine/dry-run-state');
 
 const calls = { liveState: 0, cachedLedger: 0, freshLedger: 0 };
 const originals = {
@@ -31,9 +31,9 @@ fillLedgerModule.getCachedFillLedger = (...args) => { calls.cachedLedger++; retu
 fillLedgerModule.createFillLedger = (...args) => { calls.freshLedger++; return originals.createFillLedger(...args); };
 configUtils.isDryRunFund = () => fundDryRun;
 
-const statusPath = require.resolve('../src/regime-status');
+const statusPath = require.resolve('../src/regime/regime-status');
 delete require.cache[statusPath];
-const { buildStoppedRegimeStatus } = require('../src/regime-status');
+const { buildStoppedRegimeStatus } = require('../src/regime/regime-status');
 
 describe('buildStoppedRegimeStatus — dry-run fund (#2648)', () => {
   /** @type {string|null} */

@@ -28,9 +28,9 @@ const flushAsync = () => new Promise(resolve => setImmediate(resolve));
 // updateRegimeConfig at load time), mirroring the other engine-level suites.
 // getConfiguredFunds is stubbed the same way — regime-engine.js destructures
 // it at require-time, so the stub must be installed before the first
-// `require('../src/regime-engine')` in this process for the destructured
+// `require('../src/regime/regime-engine')` in this process for the destructured
 // reference to see it (node --test runs each file in its own process).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 const originalGetConfiguredFunds = configUtils.getConfiguredFunds;
 const originalLoadConfig = configUtils.loadConfig;
@@ -68,11 +68,11 @@ configUtils.loadConfig = () => {
   return { exchanges, global: { schedulerInterval: 30_000 } };
 };
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 // Dash-shaped so getQuoteCurrency splits it as a real pair would ('-USDC' -> 'USDC').
 const TEST_PAIR = '__TEST694FS__-USDC';
-const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 
 const engines = [];
 after(() => {

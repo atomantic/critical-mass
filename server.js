@@ -1,10 +1,10 @@
 require('./src/runtime-env').loadRuntimeEnv();
 
 const { createContextLogger } = require('./src/logger');
-const { guardCurrentLayout } = require('./src/layout-preflight');
-const { guardIncompleteRestore } = require('./src/restore-apply');
-const { initializeConfig } = require('./src/config-utils');
-const { registerProcessGuards } = require('./src/process-guard');
+const { guardCurrentLayout } = require('./src/config/layout-preflight');
+const { guardIncompleteRestore } = require('./src/backup/restore-apply');
+const { initializeConfig } = require('./src/config/config-utils');
+const { registerProcessGuards } = require('./src/engine/process-guard');
 
 // A backup restore that a crash interrupted leaves data/ as a mix of
 // archive-era and current-era files. Finish its rollback BEFORE anything reads
@@ -16,9 +16,9 @@ guardIncompleteRestore({ processLabel: 'gateway', logger: createContextLogger({ 
 guardCurrentLayout({ processLabel: 'gateway', logger: createContextLogger({ module: 'server' }) });
 initializeConfig();
 
-// The gateway body lives in src/gateway-app.js; constructing it starts
+// The gateway body lives in src/gateway/gateway-app.js; constructing it starts
 // nothing, and start() binds every listener before any service starts.
-const gateway = require('./src/gateway-app').createGateway();
+const gateway = require('./src/gateway/gateway-app').createGateway();
 gateway.start();
 
 // ============ Graceful Shutdown ============

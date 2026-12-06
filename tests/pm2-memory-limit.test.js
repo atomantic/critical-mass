@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { apps } = require('../ecosystem.config.cjs');
-const { EXIT_STARTUP_REFUSED } = require('../src/layout-preflight');
+const { EXIT_STARTUP_REFUSED } = require('../src/config/layout-preflight');
 
 const UNITS = { K: 1024, M: 1024 ** 2, G: 1024 ** 3 };
 const toBytes = (value) => {

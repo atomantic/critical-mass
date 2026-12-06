@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { seedCompletedCandles, TF_MS } = require('../src/updown/replay-candles')
+const { seedCompletedCandles, TF_MS } = require('../src/updown/offline/replay-candles')
 
 describe('UpDown replay integrity', () => {
   it('shares the completed-candle boundary across historical replay tools', () => {

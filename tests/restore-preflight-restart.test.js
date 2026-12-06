@@ -21,10 +21,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { restoreBackup } = require('./helpers/restore-backup');
-const { performRestore } = require('../src/restore-coordinator');
-const maintenance = require('../src/restore-maintenance');
+const { performRestore } = require('../src/backup/restore-coordinator');
+const maintenance = require('../src/backup/restore-maintenance');
 const { ledgerOf } = require('./helpers/ledger-fixture');
-const { buildConfigSnapshot } = require('../src/config-snapshot');
+const { buildConfigSnapshot } = require('../src/config/config-snapshot');
 const {
   createBackup,
   createFundStateBackup,
@@ -34,7 +34,7 @@ const {
   checkFundStateRestorePreconditions,
   restoreFundStateBackup,
   MANIFEST_FILENAME,
-} = require('../src/backup-service');
+} = require('../src/backup/backup-service');
 
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -298,7 +298,7 @@ describe('restoring one fund', () => {
   const restoredFund = { exchange: 'coinbase', pair: 'ETH-USDC' };
 
   it('restores the selected fund, closes only its window and restarts its running siblings under the lock', async () => {
-    const { DATA_DIR } = require('../src/paths');
+    const { DATA_DIR } = require('../src/config/paths');
     const registerSettingsRoutes = require('../src/routes/settings-routes');
     const fundDir = path.join(DATA_DIR, 'coinbase', 'ETH-USDC');
     fs.mkdirSync(fundDir, { recursive: true });
@@ -584,7 +584,7 @@ describe('full restore stages and validates before quiescence', () => {
   // over (or strand) the restored generation; an archive carrying a journal
   // was taken mid-import. Both refuse before maintenance or stop-all.
   describe('pending DCA imports (#1809)', () => {
-    const { JOURNAL_FILENAME } = require('../src/dca-conversion-transaction');
+    const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
     const fundDir = (install) => path.join(install.dataDir, 'coinbase', 'ETH-USDC');
     const seedAccounting = (install) => {
       writeJson(path.join(fundDir(install), 'fill-ledger.json'), ledgerOf('saved'));
@@ -1092,7 +1092,7 @@ describe('full restore stages and validates before quiescence', () => {
   });
 
   for (const [code, change] of /** @type {const} */ ([
-    ['dca-import-pending', (install) => writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', require('../src/dca-conversion-transaction').JOURNAL_FILENAME), {})],
+    ['dca-import-pending', (install) => writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', require('../src/dca-legacy/dca-conversion-transaction').JOURNAL_FILENAME), {})],
     ['fund-removal-unacknowledged', (install) => writeJson(path.join(install.dataDir, 'config.json'), DEST_BASE)],
     ['destination-config-changed', (install) => writeJson(path.join(install.dataDir, 'config.json'), {global: {logLevel: 'debug'}})],
   ])) {

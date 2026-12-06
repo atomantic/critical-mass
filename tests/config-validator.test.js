@@ -2,13 +2,13 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { sanitizeRegimeConfig } = require('../src/config-validator');
+const { sanitizeRegimeConfig } = require('../src/config/config-validator');
 const { validateConfigUpdate } = require('../src/schema-validate');
-const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config-settings/exchange');
-const { PRESETS_CONFIG_SCHEMA } = require('../src/config-settings/aggressiveness');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config/settings/exchange');
+const { PRESETS_CONFIG_SCHEMA } = require('../src/config/settings/aggressiveness');
 const AGGRESSIVENESS_SCHEMA = PRESETS_CONFIG_SCHEMA.moderate.fields;
 
-const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('../src/regime-preset-contract');
+const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('../src/config/regime-preset-contract');
 
 describe('validateConfigUpdate', () => {
   it('returns empty value and error for non-object input', () => {
@@ -130,9 +130,9 @@ describe('sanitizeRegimeConfig', () => {
 });
 
 describe('regime unknown-to-validated boundary (#495)', () => {
-  const { REGIME_DEFAULTS } = require('../src/config-schema');
-  const { validateRegimeConfig } = require('../src/config-validator');
-  const { validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+  const { REGIME_DEFAULTS } = require('../src/config/config-schema');
+  const { validateRegimeConfig } = require('../src/config/config-validator');
+  const { validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
 
   for (const [key, defaultValue] of Object.entries(REGIME_DEFAULTS)) {
     const invalid = typeof defaultValue === 'number'
@@ -315,7 +315,7 @@ describe('regime unknown-to-validated boundary (#495)', () => {
 });
 
 describe('shared sizing contract (#867)', () => {
-  const { validateRegimeConfig } = require('../src/config-validator');
+  const { validateRegimeConfig } = require('../src/config/config-validator');
 
   it('accepts base sizes up to 2000 and caps >= 0', () => {
     for (const update of [{ baseSizeUsdc: 1 }, { baseSizeUsdc: 1250 }, { baseSizeUsdc: 2000 }, { maxUsdcDeployed: 0 }, { maxUsdcDeployed: 900 }]) {
@@ -334,8 +334,8 @@ describe('shared sizing contract (#867)', () => {
 });
 
 describe('recovery targets settings', () => {
-  const { REGIME_DEFAULTS } = require('../src/config-schema');
-  const { validateRegimeConfig, validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+  const { REGIME_DEFAULTS } = require('../src/config/config-schema');
+  const { validateRegimeConfig, validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
 
   it('defaults to off with a 10% stranded threshold and a 1.5% step', () => {
     assert.equal(REGIME_DEFAULTS.recoveryTargetsEnabled, false);

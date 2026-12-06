@@ -1,9 +1,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEngineShutdown } = require('../src/engine-shutdown');
+const { createEngineShutdown } = require('../src/engine/engine-shutdown');
 const { createIPCServer } = require('../src/ipc/ipc-server');
 const { createIPCClient } = require('../src/ipc/ipc-client');
-const { trackPendingWrite, drainPendingWrites } = require('../src/pending-writes');
+const { trackPendingWrite, drainPendingWrites } = require('../src/storage/pending-writes');
 const { deferred } = require('./helpers/deferred');
 
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));

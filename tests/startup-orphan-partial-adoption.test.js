@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-startup-orphan-partial-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -26,9 +26,9 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { getAdapter } = require('../src/adapters');
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
 const engines = [];
 after(async () => {

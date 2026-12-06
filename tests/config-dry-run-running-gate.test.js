@@ -15,10 +15,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const pathsModule = require('../src/paths');
-const fundPaths = require('../src/fund-paths');
-const { invalidateConfigCache } = require('../src/config-utils');
-const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config-schema');
+const pathsModule = require('../src/config/paths');
+const fundPaths = require('../src/config/fund-paths');
+const { invalidateConfigCache } = require('../src/config/config-utils');
+const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config/config-schema');
 const { saveRegimeRunningFlag, shouldAutoResumeRegime } = require('../src/shared-utils');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 const { createFakeApp, invoke } = require('./helpers/route-harness');

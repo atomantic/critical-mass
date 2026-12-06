@@ -7,11 +7,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { ORDER_STATUS, normalizeOrderStatus, isOpenStatus, isTerminalStatus } = require('../src/order-status');
+const { ORDER_STATUS, normalizeOrderStatus, isOpenStatus, isTerminalStatus } = require('../src/engine/order-status');
 const { useVirtualClock } = require('./virtual-clock');
 const { createCoinbaseAdapter, RECONCILIATION_MAX_PAGES } = require('../src/adapters/coinbase/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
-const { retryBudgetsFor } = require('../src/stopped-fund-order-tracker');
+const { retryBudgetsFor } = require('../src/engine/stopped-fund-order-tracker');
 const { validateAdapter } = require('../src/adapters/base-adapter');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 

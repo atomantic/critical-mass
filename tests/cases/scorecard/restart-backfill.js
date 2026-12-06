@@ -164,7 +164,7 @@ describe('leftover maintenance lock from an older build', () => {
   const os = require('os');
   const path = require('path');
   const { createScorecard } = require('../../../src/updown/scorecard');
-  const { sweepLocksAtColdStart } = require('../../../src/file-lock');
+  const { sweepLocksAtColdStart } = require('../../../src/storage/file-lock');
 
   it('hydrates history with no wait and no warning, and the next cold start removes it', async (t) => {
     const dataDir = tempDir(t, 'scorecard-leftover-lock-');

@@ -6,16 +6,16 @@ const {
   expectedRecoveryLevels, hasLevels, isStranded, pickFromScratch, trackTarget, isWithinStep, isRetargetStep,
   planRecoveryTp, decideRecoveryAction, reshapeRecovery, markReshaped, pickCollapseGroup,
   handBackRecoveryBodies, computeDailyRecoveryEmas,
-} = require('../src/recovery-targets');
-const { calculateEMA } = require('../src/volatility-utils');
+} = require('../src/regime/recovery-targets');
+const { calculateEMA } = require('../src/regime/volatility-utils');
 
 /** @param {number} a @param {number} b */
 const approx = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 
 const LEVELS = { ema200h: 56500, ema20d: 58700, ema50d: 66400, asOf: 1 };
 const ALL = /** @type {const} */ (['ema200h', 'ema20d', 'ema50d']);
-/** @param {Partial<import('../src/recovery-targets').RecoveryState>} [over]
- * @returns {import('../src/recovery-targets').RecoveryState}
+/** @param {Partial<import('../src/regime/recovery-targets').RecoveryState>} [over]
+ * @returns {import('../src/regime/recovery-targets').RecoveryState}
  */
 const rec = (over = {}) => ({ source: 'ema200h', targetPrice: 56500, strandedAt: 10, updatedAt: 10, ...over });
 

@@ -12,19 +12,19 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const fundPaths = require('../src/fund-paths');
-const configUtils = require('../src/config-utils');
-const dryRunState = require('../src/dry-run-state');
-const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = require('../src/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
+const configUtils = require('../src/config/config-utils');
+const dryRunState = require('../src/engine/dry-run-state');
+const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 let fundDryRun = true;
 configUtils.isDryRunFund = () => fundDryRun;
 
-for (const modulePath of ['../src/engine-lifecycle-handlers', '../src/ipc/regime-ipc-handlers']) {
+for (const modulePath of ['../src/engine/engine-lifecycle-handlers', '../src/ipc/regime-ipc-handlers']) {
   delete require.cache[require.resolve(modulePath)];
 }
-const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
+const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 

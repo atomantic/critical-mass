@@ -7,11 +7,11 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
-const { createEngineStatePersistence } = require('../src/regime-state-persistence');
-const { createDryRunExecutor } = require('../src/dry-run-executor');
-const { createRegimeEngine } = require('../src/regime-engine');
-const { decomposeReturns, valueHeldPosition } = require('../src/apy-calculator');
-const { getUserConfigFile } = require('../src/config-reader');
+const { createEngineStatePersistence } = require('../src/regime/regime-state-persistence');
+const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { decomposeReturns, valueHeldPosition } = require('../src/ledger/apy-calculator');
+const { getUserConfigFile } = require('../src/config/config-reader');
 
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop };

@@ -11,8 +11,8 @@ const isolatedData = createIsolatedDataDir('cm-post-only-rejection-test');
 after(() => isolatedData.cleanup());
 
 const { isPostOnlyRejection } = require('../src/shared-utils');
-const { createOrderExecutor } = require('../src/order-executor');
-const { isEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { isEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
 // Every regime placement carries this fund's tagged client order id; strip it
 // to compare the remaining placement options.

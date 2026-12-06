@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../../shared/fee-defaults.mjs');
-const { createDryRunExecutor } = require('../../../src/dry-run-executor');
+const { createDryRunExecutor } = require('../../../src/engine/dry-run-executor');
 
 const baseConfig = (overrides = {}) => ({
   entryOffsetBps: 0,

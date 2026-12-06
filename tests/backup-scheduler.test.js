@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup-scheduler');
+const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup/backup-scheduler');
 
 const HOUR = 3600000;
 const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {} } = {}) => {
@@ -163,7 +163,7 @@ describe('backup scheduler', () => {
     const h = harness({ config: { fundStateIntervalMs: 30 * 60_000 } });
     const pending = [];
     let clock = 1_000_000_000_000;
-    const s2 = require('../src/backup-scheduler').createBackupScheduler({
+    const s2 = require('../src/backup/backup-scheduler').createBackupScheduler({
       getConfig: () => h.state.config, now: () => clock, log: () => {},
       alert: (m, d) => alerts.push([m, d]),
       setTimer: (fn, ms) => { const t = { fn, ms, live: true }; pending.push(t); return t; },

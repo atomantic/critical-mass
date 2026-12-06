@@ -10,9 +10,9 @@ const os = require('os');
 //  - loadState writing from a read path (races the engine save)
 //  - saveRegimeState stamping a lower _saveVersion than disk (version regression)
 
-const dcaStatePath = require.resolve('../src/dca-legacy-state');
-const regimeStateStorePath = require.resolve('../src/regime-state-store');
-const fundPaths = require('../src/fund-paths');
+const dcaStatePath = require.resolve('../src/dca-legacy/dca-legacy-state');
+const regimeStateStorePath = require.resolve('../src/regime/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
 /** @type {string|null} */
@@ -23,9 +23,9 @@ const freshModule = () => {
   delete require.cache[dcaStatePath];
   delete require.cache[regimeStateStorePath];
   return {
-    ...require('../src/dca-legacy-state'),
-    ...require('../src/regime-state-store'),
-    atomicWriteSync: require('../src/durable-write').atomicWriteSync,
+    ...require('../src/dca-legacy/dca-legacy-state'),
+    ...require('../src/regime/regime-state-store'),
+    atomicWriteSync: require('../src/storage/durable-write').atomicWriteSync,
   };
 };
 

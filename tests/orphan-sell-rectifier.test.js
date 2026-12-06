@@ -6,8 +6,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 
-const { planUntrackedSellRectification } = require('../src/orphan-sell-rectifier');
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { planUntrackedSellRectification } = require('../src/storage/orphan-sell-rectifier');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';

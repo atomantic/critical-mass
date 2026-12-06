@@ -168,7 +168,7 @@ describe('Mutex utility', () => {
 // Race 1: Duplicate body TP sells (issue #209 B)
 // ============================================================================
 describe('Race 1: per-body TP placements stay serialized under a slow exchange', () => {
-  const { createOrderExecutor } = require('../src/order-executor');
+  const { createOrderExecutor } = require('../src/engine/order-executor');
 
   it('a second placement for the same body waits out a placement slower than 30s', async (t) => {
     const clock = useVirtualClock(t, { stepMs: 1000, maxMs: 200_000 });
@@ -210,7 +210,7 @@ describe('Race 2: Atomic writes and version locking', () => {
   });
 
   it('atomicWriteSync leaves no .tmp artifacts on success', () => {
-    const { atomicWriteSync } = require('../src/durable-write');
+    const { atomicWriteSync } = require('../src/storage/durable-write');
     const filePath = path.join(tmpDir, 'test-state.json');
 
     atomicWriteSync(filePath, JSON.stringify({ test: true }));
@@ -222,7 +222,7 @@ describe('Race 2: Atomic writes and version locking', () => {
   });
 
   it('atomicWriteSync restricts both temporary and target files to owner access', () => {
-    const { atomicWriteSync } = require('../src/durable-write');
+    const { atomicWriteSync } = require('../src/storage/durable-write');
     const filePath = path.join(tmpDir, 'test-private-state.json');
     const originalRenameSync = fs.renameSync;
     let temporaryMode;
@@ -244,7 +244,7 @@ describe('Race 2: Atomic writes and version locking', () => {
   });
 
   it('atomicWriteSync preserves file integrity on overwrite', () => {
-    const { atomicWriteSync } = require('../src/durable-write');
+    const { atomicWriteSync } = require('../src/storage/durable-write');
     const filePath = path.join(tmpDir, 'test-overwrite.json');
 
     // Write initial
@@ -258,7 +258,7 @@ describe('Race 2: Atomic writes and version locking', () => {
   });
 
   it('saveRegimeState increments _saveVersion on each save', () => {
-    const { saveRegimeState, loadRegimeState, getRegimeStateFile } = require('../src/regime-state-store');
+    const { saveRegimeState, loadRegimeState, getRegimeStateFile } = require('../src/regime/regime-state-store');
 
     // Use a test exchange to avoid touching real state
     const testExchange = 'test-race2-version';
@@ -271,8 +271,8 @@ describe('Race 2: Atomic writes and version locking', () => {
     }
 
     // Save twice
-    const position = { ...require('../src/regime-state-store').createInitialRegimePositionState(), totalAsset: 0.1, totalCostBasis: 10000, celestialBodies: [] };
-    const regime = require('../src/regime-state-store').createInitialRegimeState();
+    const position = { ...require('../src/regime/regime-state-store').createInitialRegimePositionState(), totalAsset: 0.1, totalCostBasis: 10000, celestialBodies: [] };
+    const regime = require('../src/regime/regime-state-store').createInitialRegimeState();
 
     try {
       saveRegimeState(position, regime, testExchange);

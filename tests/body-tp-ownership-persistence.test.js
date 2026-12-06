@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-body-tp-ownership-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -21,8 +21,8 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { loadFundRegimeState } = require('../src/regime-state-store');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { loadFundRegimeState } = require('../src/regime/regime-state-store');
 
 const TEST_PAIR = '__testtpown__';
 

@@ -12,7 +12,7 @@
 const fs = require('fs')
 const path = require('path')
 const readline = require('readline')
-const { atomicWriteSync } = require('../durable-write')
+const { atomicWriteSync } = require('../storage/durable-write')
 const { recordSource } = require('./scorecard')
 
 const ARCHIVE_PREFIX = 'source-'

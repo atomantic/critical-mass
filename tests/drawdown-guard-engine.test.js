@@ -15,11 +15,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { computeFundEquity } = require('../src/risk-manager');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { computeFundEquity } = require('../src/regime/risk-manager');
 
 const TEST_PAIR = '__test693__';
-const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 
 const engines = [];
 after(() => {

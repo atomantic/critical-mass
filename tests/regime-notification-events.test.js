@@ -18,14 +18,14 @@ const isolatedData = createIsolatedDataDir('cm-regime-notification-events-test')
 
 // Notifier config comes from this stub, installed BEFORE notifier.js
 // destructures getNotificationConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 let notificationConfig = null;
 const originalGetNotificationConfig = configUtils.getNotificationConfig;
 configUtils.getNotificationConfig = () => notificationConfig || originalGetNotificationConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { tradeEvents } = require('../src/trade-events');
-const { createNotifier } = require('../src/notifier');
+const { createNotifier } = require('../src/gateway/notifier');
 
 const NOTIFICATION_TYPES = new Set([
   'safe_mode', 'active_mode', 'cap_reached', 'cycle_reset', 'spread_pause', 'regime_hourly',

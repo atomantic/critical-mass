@@ -14,7 +14,7 @@ const {
   pruneFundStateBackups,
   checkFundStateRestorePreconditions,
   restoreFundStateBackup,
-} = require('../src/backup-service');
+} = require('../src/backup/backup-service');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-fund-state-backup-test-'));
 const dataDir = path.join(root, 'data');
@@ -308,7 +308,7 @@ describe('complete snapshot validation (#1703)', () => {
 // mixed generation, and its recovery pass would roll the import forward over a
 // restored one. Snapshots and restores of that fund refuse, leaving every byte.
 describe('pending DCA imports block fund-state snapshots and restores (#1809)', () => {
-  const { JOURNAL_FILENAME } = require('../src/dca-conversion-transaction');
+  const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
 
   const makeFixture = (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-dca-pending-snapshot-'));

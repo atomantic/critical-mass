@@ -1,0 +1,44 @@
+// @ts-check
+/**
+ * Pure aggressiveness preset contract. No persistence, logging, or runtime imports.
+ * config-utils re-exports the existing public constants for compatibility.
+ */
+
+const { AGGRESSIVENESS_LEVELS, MERGE_PROXIMITY_BOUNDS, PRESET_FIELDS, REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
+
+/**
+ * Default aggressiveness preset definitions
+ * These define the parameter values for each aggressiveness level.
+ *
+ * Momentum offsets follow the documented DEFAULTS ratio (up = 0.5x neutral,
+ * down = 1.5x neutral) — before they were preset-scaled, every level inherited
+ * the global 5/15 defaults, so a conservative fund with up-momentum bid
+ * TIGHTER (5bps) than its own neutral offset (25bps), inverting the intent.
+ *
+ * orderStaleMs is the FLOOR for the ATR-adaptive per-order stale timeout
+ * (see computeAdaptiveStaleMs) and scales with the offset: a 25bps bid needs
+ * far longer for price to plausibly reach it than a 5bps bid (empirically
+ * ~1% vs ~40% fill within 2min at median BTC vol).
+ */
+const DEFAULT_AGGRESSIVENESS_PRESETS = Object.fromEntries(AGGRESSIVENESS_LEVELS.map(level => [
+  level, Object.fromEntries(PRESET_FIELDS.map(field => [field.key, field.preset[level]])),
+]));
+const PRESET_KEYS = PRESET_FIELDS.map(field => field.key);
+const PRESET_FIELD_RULES = Object.fromEntries(PRESET_KEYS.map(key => [key, REGIME_FIELD_RULES[key]]));
+
+// Historical schema-only fields remain accepted for stored override compatibility;
+// they do not define canonical preset coverage or add new fund fields.
+const LEGACY_PRESET_FIELD_RULES = {
+  targetMarkup: { type: 'number', min: 0, max: 1 },
+  minMarkup: { type: 'number', min: 0, max: 1 },
+  maxMarkup: { type: 'number', min: 0, max: 1 },
+  sizeMultiplier: { type: 'number', min: 0.1, max: 10 },
+};
+
+module.exports = {
+  DEFAULT_AGGRESSIVENESS_PRESETS,
+  MERGE_PROXIMITY_BOUNDS,
+  PRESET_KEYS,
+  PRESET_FIELD_RULES,
+  LEGACY_PRESET_FIELD_RULES,
+};

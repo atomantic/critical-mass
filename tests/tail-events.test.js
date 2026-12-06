@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTailEventsMonitor } = require('../src/tail-events');
+const { createTailEventsMonitor } = require('../src/regime/tail-events');
 
 const cfg = (over = {}) => ({
   ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS,

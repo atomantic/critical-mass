@@ -6,8 +6,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { getTierConfig } = require('../src/celestial-hierarchy');
-const { createRecoveryPass } = require('../src/regime-recovery-pass');
+const { getTierConfig } = require('../src/regime/celestial-hierarchy');
+const { createRecoveryPass } = require('../src/regime/regime-recovery-pass');
 const { tradeEvents } = require('../src/trade-events');
 const { deferred } = require('./helpers/deferred');
 
@@ -15,15 +15,15 @@ const LEVELS = { ema200h: 56500, ema20d: 58700, ema50d: 66400, asOf: 1 };
 const NO_LEVELS = { ema200h: null, ema20d: null, ema50d: null, asOf: null };
 
 /** A recovery state tracked since 900_000.
- * @param {Partial<import('../src/recovery-targets').RecoveryState>} [over]
- * @returns {import('../src/recovery-targets').RecoveryState}
+ * @param {Partial<import('../src/regime/recovery-targets').RecoveryState>} [over]
+ * @returns {import('../src/regime/recovery-targets').RecoveryState}
  */
 const rec = (over = {}) => ({ source: 'ema200h', targetPrice: 56500, strandedAt: 900_000, updatedAt: 900_000, ...over });
 
 /** An auto body with a resting TP `tp-<id>`.
  * @param {string} id
- * @param {Partial<import('../src/celestial-hierarchy').CelestialBody> & {avgPrice: number, tpPrice: number}} opts
- * @returns {import('../src/celestial-hierarchy').CelestialBody}
+ * @param {Partial<import('../src/regime/celestial-hierarchy').CelestialBody> & {avgPrice: number, tpPrice: number}} opts
+ * @returns {import('../src/regime/celestial-hierarchy').CelestialBody}
  */
 const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
   id, tier: 'planet', avgPrice, costBasis, assetQty: costBasis / avgPrice,
@@ -38,12 +38,12 @@ const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
  */
 /**
  * @typedef {Record<string, unknown> & {
- *   config?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext['config']>,
- *   core?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext>,
- *   locks?: Partial<import('../src/regime-recovery-pass').RecoveryPassContext['engineLocks']>
+ *   config?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext['config']>,
+ *   core?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext>,
+ *   locks?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext['engineLocks']>
  * }} RecoveryFixtureOverrides
  */
-/** @param {{bodies?: import('../src/celestial-hierarchy').CelestialBody[], levels?: typeof LEVELS,
+/** @param {{bodies?: import('../src/regime/celestial-hierarchy').CelestialBody[], levels?: typeof LEVELS,
  * lastPrice?: number, floors?: Record<string, number>, over?: RecoveryFixtureOverrides}} [options] */
 const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, over = {} } = {}) => {
   const { config: configOver, core: coreOver, locks: locksOver, tpPlacementInFlight, ...depsOver } = over;

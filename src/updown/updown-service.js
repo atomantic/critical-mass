@@ -9,20 +9,20 @@
 
 const fs = require('fs');
 const path = require('path');
-const { atomicWriteSync } = require('../durable-write');
+const { atomicWriteSync } = require('../storage/durable-write');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
 const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');
 const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
 const { archiveAndReset } = require('./source-switch');
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createPerpBook, livePerpCosts } = require('./perp-book');
-const { UPDOWN_STATE_FORMAT_VERSION } = require('../persisted-payload-validation');
+const { UPDOWN_STATE_FORMAT_VERSION } = require('../storage/persisted-payload-validation');
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('./perp-contract');
 const { labelHistoryActions } = require('./signal-actions');
 const { createContextLogger } = require('../logger');
-const { quarantineIfUnreadable } = require('../state-file-quarantine');
-const { drainPendingWrites } = require('../pending-writes');
-const { TIMEFRAME_KEYS } = require('../candle-aggregator');
+const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
+const { drainPendingWrites } = require('../storage/pending-writes');
+const { TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
 
 /**
  * UpDown runs a single paper-traded BTC perp book with no exchange behind it,

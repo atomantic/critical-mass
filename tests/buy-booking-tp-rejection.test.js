@@ -4,12 +4,12 @@ const { it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-buy-booking-tp-rejection');
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdate = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 // Fault the TP sizing dependency so placeBodyTp itself rejects. Executor
 // transport errors are deliberately caught and returned as false by that step.
-const sizerModule = require('../src/position-sizer');
+const sizerModule = require('../src/regime/position-sizer');
 const originalCreateSizer = sizerModule.createPositionSizer;
 let beforeTpSizing = () => {};
 sizerModule.createPositionSizer = (...args) => {
@@ -21,7 +21,7 @@ sizerModule.createPositionSizer = (...args) => {
   };
   return sizer;
 };
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 let engine;
 after(() => {

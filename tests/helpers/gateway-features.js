@@ -2,15 +2,15 @@
 // with fakes seeded into require.cache. Production code takes no test hooks.
 const Module = require('node:module');
 const path = require('node:path');
-const { createGatewayFeatures } = require('../../src/gateway-features');
+const { createGatewayFeatures } = require('../../src/gateway/gateway-features');
 
 const SRC = path.join(__dirname, '..', '..', 'src');
 const resolve = (id) => require.resolve(path.join(SRC, id));
-const GATEWAY_APP = resolve('gateway-app');
+const GATEWAY_APP = resolve('gateway/gateway-app');
 
 // These capture their dependencies when they load, so each harness reloads
 // them over its own fakes.
-const RELOADED = ['gateway-app', 'btc-feed', 'updown', 'sentinel', 'arbitrage'].map(resolve);
+const RELOADED = ['gateway/gateway-app', 'btc-feed', 'updown', 'sentinel', 'arbitrage'].map(resolve);
 
 const cached = (file, exports) => {
   const entry = new Module(file);
@@ -75,8 +75,8 @@ const featureFakes = (services, maintenanceActive = () => false) => {
     'updown/app-quotes': (actual) => ({ ...actual, createAppQuotes: () => ({}) }),
     'sentinel/sentinel-service': (actual) => ({ ...actual, createSentinelService: () => services.Sentinel }),
     'arbitrage/arbitrage-service': (actual) => ({ ...actual, createArbitrageService: () => services.Arbitrage }),
-    'restore-maintenance': (actual) => ({ ...actual, isMaintenanceActive: maintenanceActive }),
-    'monitor-feature': (actual) => ({ ...actual, monitorLifecycle: (name, service) => actual.monitorLifecycle(name, service, maintenanceActive) }),
+    'backup/restore-maintenance': (actual) => ({ ...actual, isMaintenanceActive: maintenanceActive }),
+    'gateway/monitor-feature': (actual) => ({ ...actual, monitorLifecycle: (name, service) => actual.monitorLifecycle(name, service, maintenanceActive) }),
   };
 };
 

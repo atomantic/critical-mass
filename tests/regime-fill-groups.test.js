@@ -208,7 +208,7 @@ after(() => isolatedData.cleanup());
 
 let ledgerSeq = 0;
 const newLedger = () => {
-  const { createFillLedger } = require('../src/fill-ledger');
+  const { createFillLedger } = require('../src/ledger/fill-ledger');
   ledgerSeq += 1;
   const ledger = createFillLedger(`parity-${ledgerSeq}`, 'BTC-USDC', 'BTC-USDC', { quiet: true });
   ledger.startNewCycle();
@@ -332,7 +332,7 @@ test('Filled Orders reserves net a stale-TP reserves drawdown, matching the serv
 test('#2602: an annotated untrackedSell duplicate TP adds nothing to Filled Orders, aggregates or the server totals', async () => {
   const { deriveRegimeFillGroups } = await load();
   const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
-  const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
+  const { computeRealizedFromCyclePairs } = require('../src/ledger/fill-ledger-realized');
   const fills = [
     sell('a', { isBodyOwned: true, bodyPnl: 5, bodyHoldbackAsset: 0.7 }),
     sell('dup', { isBodyOwned: true, untrackedSell: true, bodyPnl: 9, bodyHoldbackAsset: 0.3, bodyReservesSoldAsset: 0.1, timestamp: 4 }),

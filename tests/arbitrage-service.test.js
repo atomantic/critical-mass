@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 
 const { createArbitrageService } = require('../src/arbitrage/arbitrage-service');
-const { createArbitrageSettings, ARBITRAGE_CONFIG_SCHEMA, ARBITRAGE_DEFAULTS } = require('../src/config-settings/arbitrage');
+const { createArbitrageSettings, ARBITRAGE_CONFIG_SCHEMA, ARBITRAGE_DEFAULTS } = require('../src/config/settings/arbitrage');
 const { tradeEvents } = require('../src/trade-events');
 const { validateConfigUpdate } = require('../src/schema-validate');
-const { monitorLifecycle } = require('../src/monitor-feature');
+const { monitorLifecycle } = require('../src/gateway/monitor-feature');
 const registerArbitrageRoutes = require('../src/routes/arbitrage-routes');
 
 const MARKETS = [

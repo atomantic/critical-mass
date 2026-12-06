@@ -21,7 +21,7 @@ const crypto = require('crypto');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-startup-orphan-orders-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -29,9 +29,9 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
-const { recordPlacementIntent, updatePlacementIntent, getBlockingPlacementIntents, describePlacementIntents } = require('../src/placement-intent-storage');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
+const { recordPlacementIntent, updatePlacementIntent, getBlockingPlacementIntents, describePlacementIntents } = require('../src/storage/placement-intent-storage');
 
 const engines = [];
 after(async () => {
@@ -686,7 +686,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
   });
 
   it('round 5 item 2: the reconcile tick retries a failed orphan cancel every 5th tick, then releases the entry once the order is confirmed gone', async () => {
-    const { CANCEL_RETRY_EVERY_RECHECKS } = require('../src/orphan-gate');
+    const { CANCEL_RETRY_EVERY_RECHECKS } = require('../src/storage/orphan-gate');
     const { size, price } = await plannedTpFor(twin('probe-retry'));
     const pair = nextPair();
     const orphan = sell(pair, { size, originalSize: size, price });
@@ -714,7 +714,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
   });
 
   it('round 5: an incomplete listing skips the startup pass; the reconcile tick re-runs it (waiting out an in-flight fill) and then rectifies', async () => {
-    const { RECTIFY_RETRY_BASE_TICKS } = require('../src/regime-startup-recovery');
+    const { RECTIFY_RETRY_BASE_TICKS } = require('../src/regime/regime-startup-recovery');
     const pair = nextPair();
     const orphan = sell(pair);
     let complete = false;
@@ -769,7 +769,7 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
   });
 
   it('round 6 (M4): a reconcile tick that releases a gate entry persists the change', async () => {
-    const { loadFundRegimeState } = require('../src/regime-state-store');
+    const { loadFundRegimeState } = require('../src/regime/regime-state-store');
     const pair = nextPair();
     const orphan = sell(pair, { size: 0.123, originalSize: 0.123 }); // sized for no body
     let gone = false;

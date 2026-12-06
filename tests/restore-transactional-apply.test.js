@@ -34,8 +34,8 @@ const {
   OWNER_PREFIX,
   OWNER_DIR,
   STATUS,
-} = require('../src/restore-apply');
-const { createBackup } = require('../src/backup-service');
+} = require('../src/backup/restore-apply');
+const { createBackup } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
@@ -180,7 +180,7 @@ const startRestoreProcess = (t, options) => {
     send(result);
   `;
   const child = spawn(process.execPath, ['-e', script, JSON.stringify({
-    root, dataDir, stageDir, ownerDir: OWNER_DIR, modulePath: require.resolve('../src/restore-apply'), ...options,
+    root, dataDir, stageDir, ownerDir: OWNER_DIR, modulePath: require.resolve('../src/backup/restore-apply'), ...options,
   })], { env: { ...process.env, CRITICAL_MASS_DATA_DIR: dataDir }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
@@ -300,7 +300,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const script = `
       const fs = require('fs');
       const path = require('path');
-      const { applyStagedFiles } = require(${JSON.stringify(require.resolve('../src/restore-apply'))});
+      const { applyStagedFiles } = require(${JSON.stringify(require.resolve('../src/backup/restore-apply'))});
       const [dataDir, stageDir] = process.argv.slice(1);
       const remove = fs.rmSync;
       fs.rmSync = (file, ...args) => {

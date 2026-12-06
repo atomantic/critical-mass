@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { tightenCredentialFileModes } = require('../src/gateway-app');
-const exchanges = require('../src/exchanges');
+const { tightenCredentialFileModes } = require('../src/gateway/gateway-app');
+const exchanges = require('../src/config/exchanges');
 
 describe('credential file permissions', () => {
   it('tightens existing credentials and skips missing files', (t) => {

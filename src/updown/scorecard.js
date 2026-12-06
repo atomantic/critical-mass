@@ -1,4 +1,4 @@
-const { trackPendingWrite } = require('../pending-writes');
+const { trackPendingWrite } = require('../storage/pending-writes');
 // @ts-check
 /**
  * Signal Prediction Scorecard
@@ -12,7 +12,7 @@ const { readFile, readdir, unlink } = require('fs/promises')
 const { existsSync } = require('fs')
 const path = require('path')
 const { createContextLogger } = require('../logger')
-const { UPDOWN_DATA_DIR } = require('../paths')
+const { UPDOWN_DATA_DIR } = require('../config/paths')
 const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')
 const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')

@@ -22,9 +22,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { performRestore, classifyStopAck } = require('../src/restore-coordinator');
-const { stopAllRegimeEngines } = require('../src/engine-stop-all');
-const maintenance = require('../src/restore-maintenance');
+const { performRestore, classifyStopAck } = require('../src/backup/restore-coordinator');
+const { stopAllRegimeEngines } = require('../src/engine/engine-stop-all');
+const maintenance = require('../src/backup/restore-maintenance');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -478,9 +478,9 @@ describe('a drained writer cannot resurrect its pre-restore snapshot', () => {
 describe('settings route is wired to the quiescence gate', () => {
   const { upDipLifecycle } = require('../src/updown/gateway-lifecycle');
   const { feedWriters } = require('../src/btc-feed');
-  const { createGatewayWriters } = require('../src/gateway-features');
+  const { createGatewayWriters } = require('../src/gateway/gateway-features');
   const restoreWriters = (writers) => () => createGatewayWriters(writers(), { reloadOnResume: true });
-  const configUtils = require('../src/config-utils');
+  const configUtils = require('../src/config/config-utils');
   const registerSettingsRoutes = require('../src/routes/settings-routes');
 
   const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
@@ -608,7 +608,7 @@ describe('settings route is wired to the quiescence gate', () => {
 
 describe('regime engine stop tears down timers even when the state save throws', () => {
   const TEST_PAIR = '__test429__';
-  const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+  const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 
   after(() => {
     mock.restoreAll();
@@ -616,8 +616,8 @@ describe('regime engine stop tears down timers even when the state save throws',
   });
 
   it('runs cleanup and still propagates the failure to the caller', async () => {
-    const { createRegimeEngine } = require('../src/regime-engine');
-    const dryRunState = require('../src/dry-run-state');
+    const { createRegimeEngine } = require('../src/regime/regime-engine');
+    const dryRunState = require('../src/engine/dry-run-state');
 
     const engine = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: true, productId: TEST_PAIR }, {});
     let clearedTimers = 0;
@@ -635,7 +635,7 @@ describe('regime engine stop tears down timers even when the state save throws',
 });
 
 describe('restore joins gateway work that was already in flight', () => {
-  const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/pending-writes');
+  const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/storage/pending-writes');
 
   afterEach(() => maintenance.endMaintenance());
 
@@ -708,7 +708,7 @@ describe('restore joins gateway work that was already in flight', () => {
 });
 
 describe('restore joins writes admitted after the initial drain (#1894)', () => {
-  const { trackPendingWrite, drainPendingWrites } = require('../src/pending-writes');
+  const { trackPendingWrite, drainPendingWrites } = require('../src/storage/pending-writes');
 
   afterEach(() => maintenance.endMaintenance());
 
@@ -900,7 +900,7 @@ describe('restore invalidates in-memory views of the restored files', () => {
   });
 
   it('empties the shared candle cache so a pre-restore series is never served on', async () => {
-    const { createCandleCache } = require('../src/candle-cache');
+    const { createCandleCache } = require('../src/storage/candle-cache');
     const cache = createCandleCache();
     const now = Date.now();
     cache.processTick('coinbase', 100, now - 60_000, 1);
@@ -915,7 +915,7 @@ describe('restore invalidates in-memory views of the restored files', () => {
 });
 
 describe('engine-side maintenance window', () => {
-  const engineMaintenance = require('../src/engine-maintenance');
+  const engineMaintenance = require('../src/engine/engine-maintenance');
 
   afterEach(() => engineMaintenance.setEngineMaintenance({ active: false }));
 
@@ -1055,7 +1055,7 @@ describe('engine IPC server enforces the maintenance window', () => {
   const net = require('net');
   const { createIPCServer } = require('../src/ipc/ipc-server');
   const { createIPCClient } = require('../src/ipc/ipc-client');
-  const engineMaintenance = require('../src/engine-maintenance');
+  const engineMaintenance = require('../src/engine/engine-maintenance');
 
   after(() => engineMaintenance.setEngineMaintenance({ active: false }));
 
@@ -1160,9 +1160,9 @@ describe('release review restore failure boundaries', () => {
   });
 
   it('scopes a retained fund journal for engine writes and startup recovery', (t) => {
-    const { JOURNAL_FILENAME, JOURNAL_VERSION, guardIncompleteRestore } = require('../src/restore-apply');
-    const { refuseDuringMaintenance } = require('../src/engine-maintenance');
-    const { DATA_DIR } = require('../src/paths');
+    const { JOURNAL_FILENAME, JOURNAL_VERSION, guardIncompleteRestore } = require('../src/backup/restore-apply');
+    const { refuseDuringMaintenance } = require('../src/engine/engine-maintenance');
+    const { DATA_DIR } = require('../src/config/paths');
     const journalPath = path.join(DATA_DIR, JOURNAL_FILENAME);
     const dest = 'gemini/ETH-USD/fill-ledger.json';
     const journal = {
@@ -1203,9 +1203,9 @@ describe('release review restore failure boundaries', () => {
   });
 
   it('blocks engine mutations on a durable journal even after the window closes', () => {
-    const { JOURNAL_FILENAME } = require('../src/restore-apply');
-    const { setEngineMaintenance, refuseDuringMaintenance } = require('../src/engine-maintenance');
-    const { DATA_DIR } = require('../src/paths');
+    const { JOURNAL_FILENAME } = require('../src/backup/restore-apply');
+    const { setEngineMaintenance, refuseDuringMaintenance } = require('../src/engine/engine-maintenance');
+    const { DATA_DIR } = require('../src/config/paths');
     const originalExists = fs.existsSync;
     const journalPath = path.join(DATA_DIR, JOURNAL_FILENAME);
     let pendingRecovery = true;

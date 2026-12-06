@@ -20,7 +20,7 @@ const {
   roundAsset,
   roundUSDC,
   roundPrice,
-} = require('../src/volatility-utils');
+} = require('../src/regime/volatility-utils');
 
 // ============================================================================
 // Helper: create a candle object

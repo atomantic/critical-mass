@@ -11,8 +11,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const fundPaths = require('../src/fund-paths');
-const placementIntents = require('../src/placement-intent-storage');
+const fundPaths = require('../src/config/fund-paths');
+const placementIntents = require('../src/storage/placement-intent-storage');
 
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';
@@ -35,9 +35,9 @@ afterEach(() => {
 // second one, so records and resolves interleave with the other child's.
 const CHILD = `
 const path = require('path');
-const fundPaths = require(path.join(process.env.REPO_ROOT, 'src/fund-paths'));
+const fundPaths = require(path.join(process.env.REPO_ROOT, 'src/config/fund-paths'));
 fundPaths.getExchangeDataDir = () => path.join(process.env.TMP_ROOT, process.env.EXCHANGE);
-const st = require(path.join(process.env.REPO_ROOT, 'src/placement-intent-storage'));
+const st = require(path.join(process.env.REPO_ROOT, 'src/storage/placement-intent-storage'));
 for (let i = 0; i < Number(process.env.COUNT); i++) {
   const intent = st.recordPlacementIntent({ exchange: process.env.EXCHANGE, pair: process.env.PAIR, action: process.env.LABEL + '-' + i });
   if (i % 2 === 0) st.resolvePlacementIntent(process.env.EXCHANGE, process.env.PAIR, intent.id);
@@ -90,7 +90,7 @@ describe('placement intents cross-process lock', () => {
   it('recordPlacementIntentAsync and resolvePlacementIntentAsync wait without blocking the event loop', async () => {
     const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
     const lock = `${file}.lock`;
-    const { tryLock } = require('../src/file-lock');
+    const { tryLock } = require('../src/storage/file-lock');
     const release = tryLock(lock);
     assert.ok(release);
 
@@ -119,8 +119,8 @@ describe('placement intents cross-process lock', () => {
   });
 
   it('placeWithUnknownReconcile re-checks blocking intents under the async lock before submitting', async () => {
-    const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
-    const { tryLock } = require('../src/file-lock');
+    const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
+    const { tryLock } = require('../src/storage/file-lock');
     const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
     const lock = `${file}.lock`;
     const release = tryLock(lock);

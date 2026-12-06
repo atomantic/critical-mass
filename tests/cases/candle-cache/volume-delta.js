@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCandleCache } = require('../../../src/candle-cache');
+const { createCandleCache } = require('../../../src/storage/candle-cache');
 
 // issue #161 — exchange ticker `volume24h` is the rolling 24-hour total, not the
 // per-tick increment. candle-cache.processTick must feed the aggregator the DELTA

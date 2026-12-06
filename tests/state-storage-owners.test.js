@@ -5,14 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const fundPaths = require('../src/fund-paths');
-const storage = require('../src/fund-state-storage');
-const intents = require('../src/placement-intent-storage');
-const quarantine = require('../src/state-file-quarantine');
-const dcaState = require('../src/dca-legacy-state');
-const regimeStateStore = require('../src/regime-state-store');
-const dcaStatePath = require.resolve('../src/dca-legacy-state');
-const regimeStateStorePath = require.resolve('../src/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
+const storage = require('../src/storage/fund-state-storage');
+const intents = require('../src/storage/placement-intent-storage');
+const quarantine = require('../src/storage/state-file-quarantine');
+const dcaState = require('../src/dca-legacy/dca-legacy-state');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const dcaStatePath = require.resolve('../src/dca-legacy/dca-legacy-state');
+const regimeStateStorePath = require.resolve('../src/regime/regime-state-store');
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';
 let tmpRoot;
@@ -20,11 +20,11 @@ let activeRoot;
 
 const reloadDcaState = () => {
   delete require.cache[dcaStatePath];
-  return require('../src/dca-legacy-state');
+  return require('../src/dca-legacy/dca-legacy-state');
 };
 const reloadRegimeStateStore = () => {
   delete require.cache[regimeStateStorePath];
-  return require('../src/regime-state-store');
+  return require('../src/regime/regime-state-store');
 };
 
 beforeEach(() => {
@@ -59,7 +59,7 @@ describe('state storage owners', () => {
     }
     assert.equal(typeof quarantine.quarantineFile, 'function');
     assert.equal(typeof quarantine.quarantineIfUnreadable, 'function');
-    assert.equal(require('../src/durable-write').atomicWriteSync.name, 'atomicWriteSync');
+    assert.equal(require('../src/storage/durable-write').atomicWriteSync.name, 'atomicWriteSync');
     assert.equal(fs.existsSync(path.join(__dirname, '..', 'src', 'state-tracker.js')), false, 'the facade module is gone');
   });
 

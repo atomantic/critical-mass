@@ -10,7 +10,7 @@ const net = require('node:net');
 const { createTestGateway } = require('./helpers/gateway-features');
 
 it('binds no socket and connects no IPC client until start() runs', (t) => {
-  require('../src/gateway-app');
+  require('../src/gateway/gateway-app');
   const listens = t.mock.method(net.Server.prototype, 'listen');
   /** @type {string[]} */
   const created = [];
@@ -26,7 +26,7 @@ it('binds no socket and connects no IPC client until start() runs', (t) => {
       return { ...actual.createIPCClient(url, name, options), connect: () => { connected.push(name); } };
     } }),
     // The real bind would claim the gateway port; record the request instead.
-    'gateway-listen': (actual) => ({ ...actual, bindGatewayListeners: (/** @type {any} */ args) => {
+    'gateway/gateway-listen': (actual) => ({ ...actual, bindGatewayListeners: (/** @type {any} */ args) => {
       binds.push(args);
       return new Promise(() => {});
     } }),

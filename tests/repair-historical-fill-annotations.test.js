@@ -1,5 +1,5 @@
 // @ts-check
-const hierarchy = require('../src/celestial-hierarchy');
+const hierarchy = require('../src/regime/celestial-hierarchy');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 //
 // Characterization tests for repairHistoricalFillAnnotations (issue #1230).
@@ -10,10 +10,10 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-repair-hist-annot-test');
 
-const { repairHistoricalFillAnnotations } = require('../src/regime-fill-annotations');
-const { createFillLedger } = require('../src/fill-ledger');
-const { createOrphanGate } = require('../src/orphan-gate');
-const celestialHierarchy = require('../src/celestial-hierarchy');
+const { repairHistoricalFillAnnotations } = require('../src/regime/regime-fill-annotations');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
+const { createOrphanGate } = require('../src/storage/orphan-gate');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
 
 // Each test gets its own pair: persist() writes the ledger to disk and a new
 // createFillLedger on the same pair would reload it.

@@ -11,7 +11,7 @@ const { randomUUID } = require('node:crypto');
 const { fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH } = require('./feed-poller');
 const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');
 const { createContextLogger } = require('../logger');
-const { createPollMonitor } = require('../poll-monitor');
+const { createPollMonitor } = require('../engine/poll-monitor');
 const { tradeEvents } = require('../trade-events');
 
 /**
@@ -47,10 +47,10 @@ const seenSourceKey = (source) => source === null || source === undefined
  * Create the Sentinel service
  * @param {Object} io - realtime bus (src/realtime-bus.js)
  * @param {Object} deps
- * @param {import('../poll-monitor').MonitorOptions['readJSON']} deps.readJSON - Read JSON file
- * @param {import('../poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON - Write JSON file
+ * @param {import('../engine/poll-monitor').MonitorOptions['readJSON']} deps.readJSON - Read JSON file
+ * @param {import('../engine/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON - Write JSON file
  * @param {string} deps.DATA_DIR - Data directory path
- * @param {() => import('../poll-monitor').MonitorConfig} deps.getSentinelConfig - Get sentinel config
+ * @param {() => import('../engine/poll-monitor').MonitorConfig} deps.getSentinelConfig - Get sentinel config
  * @param {Function} [deps.fetchAllFeeds] - Feed fetcher override for tests
  * @param {ReturnType<typeof import('../ai/provider-store').createProviderStore>} [deps.providers] - Shared AI provider store (optional for keyword-only operation)
  * @param {Function} [deps.classifyByAI] - AI classifier override for tests
@@ -213,7 +213,7 @@ const createSentinelService = (io, deps) => {
     };
   };
 
-  /** @param {import('../poll-monitor').PollContext} context */
+  /** @param {import('../engine/poll-monitor').PollContext} context */
   const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
     const seenCountBefore = seenGuids.size;
     const fetched = normalizeFetchResult(await fetchFeeds(config.feeds || []));

@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const {
   loadPlacementIntents, markPlacementIntentUnresolved, recordPlacementIntent,
-} = require('../src/placement-intent-storage');
-const { parseFillsQuery } = require('../src/transactions-regime-query');
+} = require('../src/storage/placement-intent-storage');
+const { parseFillsQuery } = require('../src/ledger/transactions-regime-query');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 
 const EXCHANGE = 'cryptocom';

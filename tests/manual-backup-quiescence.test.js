@@ -5,17 +5,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { setImmediate: nextTurn } = require('node:timers/promises');
-const { createGatewayBackupRunner } = require('../src/backup-coordinator');
-const { createBackupKinds } = require('../src/backup-scheduler');
-const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/pending-writes');
-const maintenance = require('../src/restore-maintenance');
-const backup = require('../src/backup-service');
+const { createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
+const { createBackupKinds } = require('../src/backup/backup-scheduler');
+const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../src/storage/pending-writes');
+const maintenance = require('../src/backup/restore-maintenance');
+const backup = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { deferred } = require('./helpers/deferred');
 const { createRes } = require('./helpers/route-harness');
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const { loadWithFakes } = require('./helpers/module-fakes');
 
@@ -71,7 +71,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     ...featureFakes(services),
     // Route registrations land in `handlers`, and the settings routes receive
     // the gateway's drain-tracking wrapper for the vm harness below.
-    'gateway-shutdown': (actual) => ({ ...actual, createGatewayShutdown: (options) => ({
+    'gateway/gateway-shutdown': (actual) => ({ ...actual, createGatewayShutdown: (options) => ({
       ...actual.createGatewayShutdown(options), routes: () => app,
     }) }),
     'routes/settings-routes': () => (wrapped) => { routes = wrapped; },
@@ -116,8 +116,8 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     backups: fakeBackupService,
   });
   const routeModule = loadWithFakes('routes/settings-routes', {
-    'backup-service': () => fakeBackupService,
-    'config-utils': (actual) => ({ ...actual,
+    'backup/backup-service': () => fakeBackupService,
+    'config/config-utils': (actual) => ({ ...actual,
       getBackupConfig: () => ({ maxBackups: 7, includePriceCache: false }),
       getConfiguredExchanges: () => ['coinbase'],
     }),

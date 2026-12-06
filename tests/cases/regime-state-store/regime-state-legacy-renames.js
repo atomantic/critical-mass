@@ -9,8 +9,8 @@ const os = require('os');
 // Old key names are built by concatenation so refactoring scripts do not rename them.
 const old = (prefix, suffix) => prefix + suffix;
 
-const regimeStateStorePath = require.resolve('../../../src/regime-state-store');
-const fundPaths = require('../../../src/fund-paths');
+const regimeStateStorePath = require.resolve('../../../src/regime/regime-state-store');
+const fundPaths = require('../../../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
 /** @type {string|null} */
@@ -18,7 +18,7 @@ let tmpDir = null;
 
 const freshModule = () => {
   delete require.cache[regimeStateStorePath];
-  return require('../../../src/regime-state-store');
+  return require('../../../src/regime/regime-state-store');
 };
 
 const writeState = (st, data) => {

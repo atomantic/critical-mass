@@ -1,19 +1,19 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { validateRegimeConfig } = require('../src/config-validator');
+const { validateRegimeConfig } = require('../src/config/config-validator');
 const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 const os = require('os');
-const pathsModule = require('../src/paths');
+const pathsModule = require('../src/config/paths');
 const { getRegimeRunningFlagPath } = require('../src/shared-utils');
 // Keep native functions before transformation/failure cases install fs mocks.
 const realFs = { ...fs };
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const { validateConfigUpdate } = require('../src/schema-validate');
-const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config-settings/exchange');
+const { EXCHANGE_CONFIG_SCHEMA } = require('../src/config/settings/exchange');
 
 const {
   DEFAULTS,
@@ -51,7 +51,7 @@ const {
 
 // Resolved paths matching what config-utils.js computes internally
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
 const contextFor = (lines, prefix) => {
   const line = lines.find(candidate => candidate.startsWith(prefix));
@@ -325,13 +325,13 @@ describe('validateRegimeConfig', () => {
   });
 
   it('uses the shared DEFAULT_MAX_USDC_DEPLOYED as the regime default cap', () => {
-    const { DEFAULT_MAX_USDC_DEPLOYED } = require('../src/config-schema');
+    const { DEFAULT_MAX_USDC_DEPLOYED } = require('../src/config/config-schema');
     assert.equal(REGIME_DEFAULTS.maxUsdcDeployed, DEFAULT_MAX_USDC_DEPLOYED);
   });
 
   it('preserves every declared field through a fund config update without silently shadowing a duplicate', () => {
     const { REGIME_FIELDS } = require('../shared/regime-fields.mjs');
-    const { validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+    const { validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
     assert.equal(REGIME_FIELDS.length, Object.keys(REGIME_DEFAULTS).length);
     assert.deepStrictEqual(validateAndSanitizeRegimeConfig(REGIME_DEFAULTS), {
       valid: true, value: REGIME_DEFAULTS, errors: [], droppedKeys: [],
@@ -353,7 +353,7 @@ describe('validateRegimeConfig', () => {
   });
 
   it('re-exports the preset contract and accepts all complete defaults', () => {
-    const contract = require('../src/regime-preset-contract');
+    const contract = require('../src/config/regime-preset-contract');
     assert.equal(DEFAULT_AGGRESSIVENESS_PRESETS, contract.DEFAULT_AGGRESSIVENESS_PRESETS);
     assert.equal(configUtils.MERGE_PROXIMITY_BOUNDS, contract.MERGE_PROXIMITY_BOUNDS);
     assert.equal(validateRegimeConfig(REGIME_DEFAULTS).valid, true);
@@ -363,7 +363,7 @@ describe('validateRegimeConfig', () => {
   });
 
   it('uses the preset rules for all shared field boundaries and malformed values', () => {
-    const { PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/regime-preset-contract');
+    const { PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/config/regime-preset-contract');
     for (const key of PRESET_KEYS) {
       const { min, max } = PRESET_FIELD_RULES[key];
       for (const value of [min, max]) {

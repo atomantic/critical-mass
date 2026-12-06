@@ -1,8 +1,8 @@
 // @ts-check
 const path = require('node:path');
 const { createContextLogger } = require('../logger');
-const { getUpDownConfig, setUpDownPriceSourceAsync, getDefaultPair } = require('../config-utils');
-const { isMaintenanceActive } = require('../restore-maintenance');
+const { getUpDownConfig, setUpDownPriceSourceAsync, getDefaultPair } = require('../config/config-utils');
+const { isMaintenanceActive } = require('../backup/restore-maintenance');
 const { createBtcTickListener } = require('../btc-tick-filter');
 const { createTradeLog } = require('./trade-log');
 const { createVisionClient } = require('./vision-client');
