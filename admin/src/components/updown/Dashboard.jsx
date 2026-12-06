@@ -137,6 +137,10 @@ export default function UpDownDashboard() {
   // Ignore those two objects only: the next packet of either kind is post-reset and live again.
   const [staleIndicators, setStaleIndicators] = useState(null)
   const [staleTick, setStaleTick] = useState(null)
+  const latestTickRef = useRef(null)
+  const latestIndicatorsRef = useRef(null)
+  useEffect(() => subscribeTicks?.(tick => { latestTickRef.current = tick }), [subscribeTicks])
+  useEffect(() => { latestIndicatorsRef.current = rawIndicators }, [rawIndicators])
   // Flatten indicators.timeframes[tf].indicators into indicators[tf] for child components
   const indicators = useMemo(() => {
     if (!rawIndicators?.timeframes) return null
@@ -400,7 +404,7 @@ export default function UpDownDashboard() {
             <LiveTick subscribe={subscribeTicks}>
               {tick => {
                 const livePerp = (rawIndicators && rawIndicators === staleIndicators ? null : rawIndicators?.perp) || (tick && tick === staleTick ? null : tick?.perp)
-                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(rawIndicators); setStaleTick(tick); fetchStatus() }} />
+                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(latestIndicatorsRef.current); setStaleTick(latestTickRef.current); fetchStatus() }} />
               }}
             </LiveTick>
           </Disclosure>
