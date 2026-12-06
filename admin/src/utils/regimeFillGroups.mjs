@@ -70,8 +70,9 @@ export function deriveRegimeFillGroups(filteredFills) {
 }
 
 // Base-asset fees are not holdback. They still reduce the reserves the
-// Position card shows, so the same cashflow comes off the cycle that paid
-// it and the grand total stays the sum of those cycles.
+// Position card shows. A fee comes off the cycle that paid it when that
+// cycle is on screen; a fee whose cycle has no sell group stays in the
+// grand total so it still matches the position.
 function applyBaseFees(summary, fills) {
   const extra = new Map()
   for (const fill of fills) {
