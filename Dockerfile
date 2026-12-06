@@ -5,9 +5,6 @@ WORKDIR /app
 
 ENV npm_config_ignore_scripts=true
 
-# The pinned base predates Alpine's zlib security fixes.
-RUN apk add --no-cache 'zlib>=1.4-r0'
-
 COPY admin/package.json admin/package-lock.json ./admin/
 RUN cd admin && npm ci
 

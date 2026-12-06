@@ -71,6 +71,7 @@ test('release checks out and tags the CI run head_sha, never the workflow commit
   assert.match(releaseWorkflow, /^          ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(releaseWorkflow, /^          RELEASE_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(releaseWorkflow, /--target "\$RELEASE_SHA"/);
+  assert.match(releaseWorkflow, /--notes-file "\.changelogs\/v\$\{VERSION\}\.md"/);
   assert.doesNotMatch(releaseWorkflow, /GITHUB_SHA|github\.sha/);
 });
 
@@ -92,9 +93,11 @@ test('image publication runs only for a newly created tag, and latest only throu
   assert.match(releaseWorkflow, /^      release_created: \$\{\{ steps\.tag-check\.outputs\.exists == 'false' \}\}$/m);
   const publish = jobBlock(releaseWorkflow, 'publish-image');
   assert.match(publish, /^    if: \$\{\{ needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true' \}\}$/m);
-  assert.match(publish, /^      publish_latest: \$\{\{ needs\.release\.outputs\.promote_latest == 'true' \}\}$/m);
-  assert.match(releaseWorkflow, /^      promote_latest: \$\{\{ steps\.latest-check\.outputs\.promote \}\}$/m);
-  assert.match(releaseWorkflow, /scripts\/should-promote-latest\.sh "\$TAG"/);
+  assert.match(publish, /^      publish_latest: true$/m);
+  const manifest = jobBlock(dockerWorkflow, 'publish-manifest');
+  assert.match(manifest, /- name: Decide whether to promote latest\n        if: inputs\.publish_latest\n        id: latest-check/);
+  assert.match(manifest, /scripts\/should-promote-latest\.sh "\$RELEASE_TAG"/);
+  assert.match(manifest, /^          PUBLISH_LATEST: \$\{\{ steps\.latest-check\.outputs\.promote \}\}$/m);
   // Manual recovery runs must not be able to move latest.
   const dispatch = dockerWorkflow.slice(dockerWorkflow.indexOf('  workflow_dispatch:'), dockerWorkflow.indexOf('\npermissions:'));
   assert.doesNotMatch(dispatch, /publish_latest/);
@@ -107,6 +110,7 @@ test('the required CI jobs keep their check names and run on every PR to main', 
     const job = jobBlock(ciWorkflow, check);
     assert.doesNotMatch(job, /^    (?:name|if):/m);
     assert.match(job, /^    runs-on:/m);
+    assert.match(job, /^          node-version-file: \.nvmrc$/m);
   }
   assert.doesNotMatch(ciWorkflow, /^  build:/m);
 });
@@ -117,17 +121,42 @@ test('Docker checks run for packaging changes without duplicating application te
   assert.match(paths, /^      - engines\/\*\*$/m);
   assert.doesNotMatch(paths, /^      - (?:src|shared)\/\*\*$/m);
   assert.doesNotMatch(dockerCheckWorkflow, /aquasecurity\/trivy-action|TRIVY_/);
-  for (const step of ['Build amd64 image (not pushed)', 'Seed config smoke test', 'Boot smoke test', 'Storage smoke test', 'Stop order smoke test']) {
-    assert.ok(dockerCheckWorkflow.includes(`- name: ${step}`), `Found step ${step}`);
-  }
+  assert.match(dockerCheckWorkflow, /- name: Build amd64 image \(not pushed\)/);
 });
 
-test('image security remains callable for releases without a weekly schedule', () => {
+test('release tags depend on amd64 smoke tests and both candidate scans', () => {
+  const build = jobBlock(dockerWorkflow, 'build');
+  const record = build.indexOf('- name: Record image digest and revision');
+  for (const [name, smoke] of [['Seed config', 'seed'], ['Boot', 'boot']]) {
+    const step = build.match(new RegExp(`^      - name: ${name} smoke test\\n(?:^ {8,}[^\\n]*\\n)+`, 'm'))?.[0];
+    assert.ok(step, `Found ${smoke} smoke test`);
+    assert.match(step, /if: matrix\.arch == 'amd64'/);
+    assert.match(step, /IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}/);
+    assert.ok(step.includes(`run: npm run test:docker-${smoke}`));
+    assert.ok(build.indexOf(step) + step.length <= record, 'Smoke tests run before the digest is recorded');
+  }
+  const scan = jobBlock(dockerWorkflow, 'scan-candidates');
+  assert.match(scan, /^    needs: build$/m);
+  assert.match(scan, /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
+  assert.match(scan, /^      candidate_artifacts: true$/m);
+  assert.match(jobBlock(dockerWorkflow, 'publish-manifest'), /^    needs: scan-candidates$/m);
+  assert.doesNotMatch(releaseWorkflow, /^  scan-image:/m);
+});
+
+test('image security scans both platforms with a failing vulnerability gate', () => {
   assert.match(imageSecurityWorkflow, /^  workflow_dispatch:$/m);
   assert.match(imageSecurityWorkflow, /^  workflow_call:$/m);
   assert.doesNotMatch(imageSecurityWorkflow, /^  schedule:$/m);
-  assert.match(imageSecurityWorkflow, /ghcr\.io\/atomantic\/critical-mass:\$\{\{ inputs\.release_tag \|\| 'latest' \}\}/);
-  assert.match(jobBlock(imageSecurityWorkflow, 'scan'), /aquasecurity\/trivy-action/);
+  const scan = jobBlock(imageSecurityWorkflow, 'scan');
+  assert.match(scan, /^        arch: \[amd64, arm64\]$/m);
+  assert.match(scan, /name: image-digest-\$\{\{ matrix\.arch \}\}/);
+  assert.match(scan, /IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}/);
+  assert.match(scan, /aquasecurity\/trivy-action/);
+  assert.match(scan, /scan-ref: \$\{\{ steps\.image\.outputs\.ref \}\}/);
+  assert.match(scan, /TRIVY_PLATFORM: linux\/\$\{\{ matrix\.arch \}\}/);
+  assert.match(scan, /severity: HIGH,CRITICAL/);
+  assert.match(scan, /ignore-unfixed: true/);
+  assert.match(scan, /exit-code: '1'/);
 });
 
 function workflowScript(workflow, step) {
@@ -140,6 +169,71 @@ function workflowScript(workflow, step) {
 
 const amd64Digest = 'sha256:' + 'a'.repeat(64);
 const arm64Digest = 'sha256:' + 'b'.repeat(64);
+
+test('candidate scans require a digest, while standalone scans use latest', () => {
+  const script = workflowScript(imageSecurityWorkflow, 'Select image reference');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-ref-'));
+  try {
+    const out = path.join(dir, 'out');
+    const run = (candidate) => {
+      fs.writeFileSync(out, '');
+      execFileSync('bash', ['-c', script], {
+        cwd: dir,
+        env: { IMAGE: 'ghcr.io/o/r', CANDIDATE_ARTIFACTS: candidate, GITHUB_OUTPUT: out },
+        stdio: 'pipe',
+      });
+      return fs.readFileSync(out, 'utf8').trim();
+    };
+    assert.equal(run(''), 'ref=ghcr.io/o/r:latest');
+    assert.throws(() => run('true'));
+    fs.writeFileSync(path.join(dir, 'image.txt'), 'latest release-sha\n');
+    assert.throws(() => run('true'), /invalid candidate digest/);
+    for (const digest of [amd64Digest, arm64Digest]) {
+      fs.writeFileSync(path.join(dir, 'image.txt'), `${digest} release-sha\n`);
+      assert.equal(run('true'), `ref=ghcr.io/o/r@${digest}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Docker check launches all four smoke tests and reports each result on failure', () => {
+  const script = workflowScript(dockerCheckWorkflow, 'Run Docker smoke tests in parallel');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-smoke-'));
+  try {
+    const stub = `
+      npm() {
+        touch "\${2#test:docker-}"
+        for ((attempt = 0; attempt < 100; attempt++)); do
+          if [[ -f seed && -f boot && -f storage && -f stop-order ]]; then
+            echo "ran $2"
+            [[ "$2" != "\${FAIL_TEST:-}" ]] || return 23
+            return 0
+          fi
+          sleep 0.02
+        done
+        return 1
+      }
+    `;
+    const run = (failure = '') => execFileSync('bash', ['-c', stub + script], {
+      cwd: dir,
+      env: { PATH: process.env.PATH, FAIL_TEST: failure },
+      stdio: 'pipe',
+    }).toString();
+    assert.match(run(), /Docker stop-order smoke test \(exit 0\)/);
+    assert.throws(() => run('test:docker-boot'), (error) => {
+      assert.equal(error.status, 1);
+      const logs = error.stdout.toString();
+      for (const smoke of ['seed', 'boot', 'storage', 'stop-order']) {
+        assert.match(logs, new RegExp(`ran test:docker-${smoke}\\n`));
+      }
+      assert.match(logs, /Docker boot smoke test failed \(exit 23\)/);
+      return true;
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function publishManifest(publishLatest, arm64Revision = 'release-sha') {
   const script = workflowScript(dockerWorkflow, 'Publish multi-arch manifest');

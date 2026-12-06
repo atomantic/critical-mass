@@ -55,19 +55,33 @@ jobs:
           tags: ${{ env.IMAGE }}
           cache-from: type=gha
 
-      - name: Seed config smoke test
-        run: npm run test:docker-seed
-
-      - name: Boot smoke test
-        run: npm run test:docker-boot
-
-      - name: Storage smoke test
+      - name: Run Docker smoke tests in parallel
+        shell: bash
         env:
           ALPINE_IMAGE: ${{ env.IMAGE }}
           NODE_IMAGE: ${{ env.IMAGE }}
-        run: npm run test:docker-storage
+        run: |
+          set -euo pipefail
+          logs="$(mktemp -d)"
+          trap 'rm -rf "$logs"' EXIT
+          tests=(seed boot storage stop-order)
+          pids=()
+          for test in "${tests[@]}"; do
+            npm run "test:docker-${test}" > "$logs/$test.log" 2>&1 &
+            pids+=("$!")
+          done
 
-      - name: Stop order smoke test
-        env:
-          NODE_IMAGE: ${{ env.IMAGE }}
-        run: npm run test:docker-stop-order
+          failed=0
+          for i in "${!tests[@]}"; do
+            test="${tests[i]}"
+            status=0
+            wait "${pids[i]}" || status=$?
+            echo "::group::Docker $test smoke test (exit $status)"
+            cat "$logs/$test.log"
+            echo '::endgroup::'
+            if (( status != 0 )); then
+              echo "::error::Docker $test smoke test failed (exit $status)"
+              failed=1
+            fi
+          done
+          exit "$failed"
