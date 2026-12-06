@@ -14,6 +14,7 @@ const base = '/api/coinbase/regime'
 const pair = '?pair=BTC-USD'
 const putConfig = `PUT /api/coinbase/config${pair}`
 const readPreview = `GET ${base}/preview-ladder${pair}`
+const draftPreview = `${readPreview}&ladderMaxAthDropPct=80&ladderMinSpacingPct=0.5&ladderSpacingMode=sqrt&ladderSizeMode=linear`
 const placeLadder = `POST ${base}/rebuild-ladder${pair}`
 const applied = { success: true, persisted: true, applied: true }
 const presets = {
@@ -129,7 +130,9 @@ describe('RegimeDashboard expanded operational forms', () => {
     const controls = ['ATH Drop %', 'Spacing Mode', 'Size Mode', 'Min Spacing %'].map(label => screen.getByLabelText(label))
     expect(controls.every(control => control.id)).toBe(true)
     expect(new Set(controls.map(control => control.id)).size).toBe(4)
-    await act(async () => { change('Spacing Mode', 'linear') })
+    change('Spacing Mode', 'linear')
+    expect(await payloads(calls)).toHaveLength(0)
+    await act(async () => { click('Save') })
     expect(await payloads(calls)).toEqual([{ regime: { ladderSpacingMode: 'linear' } }])
     expect(screen.getByLabelText('Spacing Mode').value).toBe('linear')
   })
@@ -143,173 +146,99 @@ async function openPanel({ dashboard = false } = {}) {
 }
 
 describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
-  it('explains empty previews and prevents placement from an older preview', async () => {
+  it('previews draft settings without a config write and disables placement', async () => {
     const { routes, calls } = await openPanel()
     const oldPlace = place()
+    routes[draftPreview] = preview(3)
+    change('Size Mode', 'linear')
+    expect(place()).toBeNull()
+    await act(async () => { click('Preview Draft') })
+    expect(button('Place 3 Orders').disabled).toBe(true)
+    expect(previews(calls)).toHaveLength(2)
+    expect(await payloads(calls)).toHaveLength(0)
+    fireEvent.click(oldPlace)
+    expect(rebuilds(calls)).toHaveLength(0)
+  })
+
+  it('explains an empty preview and offers no placement', async () => {
+    const { routes } = await openPanel()
     routes[readPreview] = {
       success: true,
       preview: { levels: [], levelCount: 0, maxUsdcDeployed: 100, allocatedCapital: 25, exchangeBalance: 0, totalBudget: 0 },
     }
-    await act(async () => { change('Size Mode', 'linear') })
+    await act(async () => { click('Refresh Preview') })
     expect(screen.getByText(/No ladder levels available/).getAttribute('role')).toBe('status')
     expect(screen.getByTitle('Max: $100.00 − Allocated: $25.00 · Exchange available: $0.00')).toBeTruthy()
-    const panel = within(screen.getByText('Ladder Settings').parentElement)
-    expect(panel.queryByRole('table')).toBeNull()
-    expect(panel.queryByText(/ — /)).toBeNull()
     expect(place()).toBeNull()
-    fireEvent.click(oldPlace)
-    expect(rebuilds(calls)).toHaveLength(0)
   })
 
-  it('revokes the preview on edit, blocks Place during save and preview, and restores it once applied', async () => {
+  it('saves all edited settings in one request, then previews the running ladder before allowing placement', async () => {
     const { routes, calls } = await openPanel()
     const save = Promise.withResolvers()
-    const next = Promise.withResolvers()
+    const read = Promise.withResolvers()
     routes[putConfig] = () => save.promise
-    routes[readPreview] = () => next.promise
+    routes[readPreview] = () => read.promise
     change('Size Mode', 'linear')
+    change('Spacing Mode', 'linear')
+    await act(async () => { click('Save') })
+    expect(await payloads(calls)).toEqual([{ regime: { ladderSizeMode: 'linear', ladderSpacingMode: 'linear' } }])
     expect(place()).toBeNull()
-    expect(screen.getByLabelText('Size Mode').value).toBe('linear')
-    expect(rebuilds(calls)).toHaveLength(0)
+    expect(previews(calls)).toHaveLength(1)
     await act(async () => { save.resolve(applied) })
+    expect(previews(calls)).toHaveLength(2)
     expect(place()).toBeNull()
-    await act(async () => { next.resolve(preview(7)) })
+    await act(async () => { read.resolve(preview(7)) })
     expect(button('Place 7 Orders').disabled).toBe(false)
   })
 
-  it('serializes saves and previews only the latest edit', async () => {
-    const { routes, calls } = await openPanel()
-    const first = Promise.withResolvers()
-    const second = Promise.withResolvers()
-    const next = Promise.withResolvers()
-    const saves = [first, second]
-    routes[putConfig] = () => saves.shift().promise
-    routes[readPreview] = () => next.promise
-    const before = previews(calls).length
-    change('Size Mode', 'linear')
-    change('Spacing Mode', 'linear')
-    await act(async () => {})
-    expect(await payloads(calls)).toEqual([{ regime: { ladderSizeMode: 'linear' } }])
-    await act(async () => { first.resolve(applied) })
-    expect(await payloads(calls)).toEqual([{ regime: { ladderSizeMode: 'linear' } }, { regime: { ladderSpacingMode: 'linear' } }])
-    expect(previews(calls)).toHaveLength(before)
-    await act(async () => { second.resolve(applied) })
-    expect(previews(calls)).toHaveLength(before + 1)
-    await act(async () => { next.resolve(preview(99)) })
-    expect(button('Place 99 Orders')).toBeTruthy()
-  })
-
-  it('discards a stale preview response when a newer edit supersedes it', async () => {
+  it('discards a stale draft preview response when an edit supersedes it', async () => {
     const { routes } = await openPanel()
     const old = Promise.withResolvers()
-    routes[readPreview] = () => old.promise
-    await act(async () => { change('Size Mode', 'linear') })
-    const second = Promise.withResolvers()
-    routes[putConfig] = () => second.promise
-    routes[readPreview] = () => preview(1)
+    routes[draftPreview] = () => old.promise
+    change('Size Mode', 'linear')
+    await act(async () => { click('Preview Draft') })
     change('Spacing Mode', 'exponential')
     await act(async () => { old.resolve(preview(42)) })
     expect(place()).toBeNull()
-    await act(async () => { second.resolve(applied) })
-    expect(button('Place 1 Order')).toBeTruthy()
+    expect(button('Preview Draft').disabled).toBe(false)
   })
 
-  it('never posts a rebuild while a save is pending, even on repeated interactions', async () => {
-    const { routes, calls } = await openPanel()
-    const oldPlace = place()
-    const save = Promise.withResolvers()
-    routes[putConfig] = () => save.promise
-    change('Size Mode', 'linear')
-    expect(place()).toBeNull()
-    fireEvent.click(oldPlace)
-    fireEvent.click(oldPlace)
-    expect(rebuilds(calls)).toHaveLength(0)
-    await act(async () => { save.resolve(applied) })
-  })
-
-  it('blocks placement after a rejected save, offers only Revert, and recovers transient failures via Retry', async () => {
+  it('keeps a rejected draft available and lets a successful retry restore placement', async () => {
     const { routes, calls } = await openPanel()
     routes[putConfig] = invalid({ success: false, errors: ['bad'] })
-    await act(async () => { change('Size Mode', 'linear') })
+    change('Size Mode', 'linear')
+    await act(async () => { click('Save') })
+    expect(screen.getByRole('alert').textContent).toContain('bad')
     expect(place()).toBeNull()
-    expect(findToast('Ladder settings not saved')).toBeTruthy()
-    expect(queryButton('Retry')).toBeNull()
-    await act(async () => { click('Revert') })
-    expect(screen.getByLabelText('Size Mode').value).toBe('fibonacci')
-    expect(place().disabled).toBe(false)
-
-    routes[putConfig] = invalid({ success: false })
-    await act(async () => { change('Size Mode', 'flat') })
-    expect(place()).toBeNull()
+    expect(screen.getByLabelText('Size Mode').value).toBe('linear')
     routes[putConfig] = applied
-    await act(async () => { click('Retry') })
-    expect(await payloads(calls)).toHaveLength(3)
-    expect(place().disabled).toBe(false)
-  })
-
-  it('humanizes a rejected numeric draft and saves the full corrected draft before enabling Place', async () => {
-    const { routes, calls } = await openPanel()
-    const oldPlace = place()
-    const athDrop = screen.getByLabelText('ATH Drop %')
-    routes[putConfig] = invalid({ errors: ['ladderMaxAthDropPct must be between 10 and 95'] })
-    await act(async () => {
-      change('ATH Drop %', '5')
-      fireEvent.blur(athDrop)
-    })
-    expect(findToast('Max ATH Drop % must be between 10 and 95')).toBeTruthy()
-    expect(screen.getByText(/Not saved: Max ATH Drop % must be between 10 and 95\. Change the value or Revert\./)).toBeTruthy()
-    expect(queryButton('Retry')).toBeNull()
-    expect(button('Revert')).toBeTruthy()
-    fireEvent.click(oldPlace)
-    expect(rebuilds(calls)).toHaveLength(0)
-
-    const save = Promise.withResolvers()
-    routes[putConfig] = () => save.promise
-    await act(async () => {
-      change('ATH Drop %', '75')
-      fireEvent.blur(athDrop)
-    })
-    expect((await payloads(calls))[1]).toEqual({ regime: {
-      ladderMaxAthDropPct: 75, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci', ladderMinSpacingPct: 0.5,
-    } })
-    expect(place()).toBeNull()
-    fireEvent.click(oldPlace)
-    expect(rebuilds(calls)).toHaveLength(0)
-    await act(async () => { save.resolve({ success: true, applied: true }) })
-    expect(place().disabled).toBe(false)
-    expect(document.getElementById(athDrop.getAttribute('aria-describedby')).textContent).toBe('Range: 10–95')
-  })
-
-  it('offers Retry after a network failure without allowing placement from an older preview', async () => {
-    const { routes, calls } = await openPanel()
-    const oldPlace = place()
-    routes[putConfig] = () => { throw new Error('Network offline') }
-    await act(async () => { change('Size Mode', 'flat') })
-    expect(findToast('Network offline')).toBeTruthy()
-    fireEvent.click(oldPlace)
-    expect(rebuilds(calls)).toHaveLength(0)
-    routes[putConfig] = applied
-    await act(async () => { click('Retry') })
+    await act(async () => { click('Save') })
+    expect(await payloads(calls)).toHaveLength(2)
     expect(place().disabled).toBe(false)
   })
 
   it('keeps placement blocked when settings persisted but were not applied live', async () => {
     const { routes } = await openPanel()
     routes[putConfig] = Response.json({ success: false, persisted: true, applied: false, error: 'engine down' }, { status: 503 })
-    await act(async () => { change('Size Mode', 'linear') })
-    expect(place()).toBeNull()
-    expect(findToast('Not Applied')).toBeTruthy()
-    expect(queryButton('Revert')).toBeNull()
-    expect(queryButton('Retry')).toBeNull()
+    change('Size Mode', 'linear')
+    await act(async () => { click('Save') })
+    expect(place().disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/did not apply/)
   })
 
-  it('revokes the preview while a numeric field is edited but not yet saved', async () => {
+  it('blocks preview and save for invalid text and never saves on blur', async () => {
     const { calls } = await openPanel()
-    change('Min Spacing %', '2')
+    const athDrop = screen.getByLabelText('ATH Drop %')
+    change('ATH Drop %', '5')
+    fireEvent.blur(athDrop)
+    expect(button('Preview Draft').disabled).toBe(true)
+    expect(button('Save').disabled).toBe(true)
+    change('ATH Drop %', '75')
+    fireEvent.blur(athDrop)
+    expect(await payloads(calls)).toHaveLength(0)
     expect(place()).toBeNull()
-    expect(rebuilds(calls)).toHaveLength(0)
-    await act(async () => { fireEvent.blur(screen.getByLabelText('Min Spacing %')) })
-    expect(await payloads(calls)).toHaveLength(1)
+    await act(async () => { click('Save') })
+    expect(await payloads(calls)).toEqual([{ regime: { ladderMaxAthDropPct: 75 } }])
     expect(place().disabled).toBe(false)
   })
 

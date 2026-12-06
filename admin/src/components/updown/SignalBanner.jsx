@@ -1,7 +1,6 @@
-import { formatUsd } from '../../utils/format.mjs'
+import { formatUsd, formatDuration } from '../../utils/format.mjs'
 import { useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, Plus, CircleDot, Clock } from '../icons'
-import { formatCountdown } from '../../utils/countdown.mjs'
 import { getActionLabel } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -223,7 +222,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
         {hasTime && (
           <div className="flex items-center gap-1.5 ml-auto text-gray-400" title="Time remaining until contract expiry">
             <Clock size={14} />
-            <span className="text-sm font-mono">{formatCountdown(timeRemaining, 'clock')}</span>
+            <span className="text-sm font-mono">{formatDuration(timeRemaining, 'clock')}</span>
           </div>
         )}
       </div>

@@ -103,7 +103,7 @@ describe('RegimeDashboard panel errors', () => {
     expect(within(alert).getByText(message)).toBeTruthy()
     expect(await screen.findByText(healthyPanel)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
-    expect(screen.getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    expect(screen.getByText('Maintenance').closest('details').open).toBe(false)
     expect(screen.getByRole('heading', { name: 'Open Orders' })).toBe(openOrders)
     expect(screen.getByRole('textbox', { name: 'Filter open orders by ID' })).toBe(filter)
     expect(filter.value).toBe('ladder-1')
@@ -484,6 +484,7 @@ describe('RegimeDashboard recalculate apply', () => {
     await renderDashboard()
     const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
 
+    fireEvent.click(screen.getByText('Maintenance'))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     const apply = await screen.findByRole('button', { name: 'Apply Changes' })
     const readsBeforeApply = fillReads()
@@ -519,6 +520,7 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
     })
     await renderDashboard()
 
+    fireEvent.click(screen.getByText('Maintenance'))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     await screen.findByRole('button', { name: 'Apply Changes' })
 
@@ -552,6 +554,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
     await renderDashboard()
     await waitFor(() => expect(within(card()).getByText('7 entries · 2 TPs filled')).toBeTruthy())
     expect(within(card()).getByText('Chart samples historical sells; cumulative total includes every sell.')).toBeTruthy()
+    if (!screen.getByText('Charts, regime and optimizers').closest('details').open) fireEvent.click(screen.getByText('Charts, regime and optimizers'))
     expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
     expect(within(card()).getByText('Total: $42.50')).toBeTruthy()
   })
@@ -571,6 +574,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
     serve({ detailFills: [], fillCount: 0, fillCycleGroups: [], buyOrderCount: 99, sellOrderCount: 99, pnlPoints: [], pnlPointsTruncated: true })
     await renderDashboard()
     expect(within(card()).getByText('3 entries · 2 TPs filled')).toBeTruthy()
+    if (!screen.getByText('Charts, regime and optimizers').closest('details').open) fireEvent.click(screen.getByText('Charts, regime and optimizers'))
     expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
     expect(within(card()).getByText('Total: $2.50')).toBeTruthy()
     expect(within(card()).queryByText(/Chart samples historical sells/)).toBeNull()
@@ -581,6 +585,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
     serve(() => new Promise(resolve => { fail = () => resolve(Response.json({}, { status: 500 })) }))
     await renderDashboard()
     expect(screen.getByText('Loading cumulative P&L...')).toBeTruthy()
+    fireEvent.click(screen.getByText('Charts, regime and optimizers'))
     expect(screen.queryByRole('heading', { name: 'Cumulative P&L' })).toBeNull()
     await act(async () => { fail() })
     await waitFor(() => expect(within(card()).getByText('Cumulative P&L unavailable.')).toBeTruthy())

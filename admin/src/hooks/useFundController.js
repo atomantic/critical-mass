@@ -41,7 +41,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // The lifecycle action awaiting its response: null | 'start' | 'stop' |
   // 'close' | 'reopen' | 'remove' | 'reset'. Mirrors pendingActionRef for rendering.
   const [pendingAction, setPendingAction] = useState(null)
-  // The open lifecycle confirmation: null | 'close' | 'reopen' | 'remove' | 'reset'.
+  // The open lifecycle confirmation: null | 'close' | 'remove' | 'reset'.
   const [openDialog, setOpenDialog] = useState(null)
   // Inline failure text for the open dialog: toasts render behind the native
   // <dialog> backdrop, so a failed request must be shown inside the modal.
@@ -281,12 +281,11 @@ export default function useFundController({ location, navigate, addToast, isGlob
   })
 
   // Reopen moves lifecycle 'closed' → 'active'. It does NOT restart the engine.
-  const submitReopen = () => runFundAction('reopen', {
+  const reopen = () => runFundAction('reopen', {
     path: 'reopen',
     failureTitle: 'Failed to reopen fund',
     onSuccess: () => {
       updateRegimeControls({ lifecycle: 'active' })
-      setOpenDialog(null)
       fetchRegimeStatus()
       fetchExchanges()
       addToast({
@@ -333,7 +332,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     setDialogError('')
     setOpenDialog(dialog)
   }
-  const submitDialog = { close: submitClose, reopen: submitReopen, remove: submitRemove, reset: submitReset }
+  const submitDialog = { close: submitClose, remove: submitRemove, reset: submitReset }
 
   const fundActions = {
     pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason,
@@ -342,7 +341,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       setCloseFundReason('')
       requestDialog('close')
     },
-    requestReopen: () => requestDialog('reopen'),
+    reopen,
     requestRemove: () => requestDialog('remove'),
     requestReset: () => requestDialog('reset'),
     confirm: () => submitDialog[openDialog]?.(),

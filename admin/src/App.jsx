@@ -12,7 +12,7 @@ import RetryBanner from './components/ui/RetryBanner'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  Overview, KeysConfig, NotificationsConfig,
+  Overview, KeysConfig, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
@@ -33,6 +33,7 @@ const fundPageTitles = [
 
 const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
+  { path: routePaths.presets, Page: AggressivenessPresets },
   { path: routePaths.notifications, Page: NotificationsConfig },
   { path: routePaths.backups, Page: BackupRestore },
   { path: routePaths.systems, Page: Systems },

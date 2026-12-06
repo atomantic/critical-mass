@@ -462,6 +462,31 @@ describe('API key routes', () => {
       assert.match(res.body.error, /API keys not configured/i);
     });
 
+    it('checks draft credentials on an isolated adapter and preserves the saved credentials', async () => {
+      const app = createFakeApp();
+      withFundConfig(app, 'BTC-USD');
+      const adapters = require('../src/adapters');
+      const cached = mock.method(adapters, 'getAdapter', () => { throw new Error('Unexpected cached lookup'); });
+      const path = fundPaths.getExchangeKeysPath('gemini');
+      const saved = JSON.stringify({ apiKey: 'fixture-saved-key', apiSecret: 'fixture-saved-secret' });
+      realFs.writeFileSync(path, saved);
+      const draftKey = 'fixture-draft-key';
+      const fetch = mock.method(globalThis, 'fetch', async (_url, options) => {
+        assert.equal(options.headers['X-GEMINI-APIKEY'], draftKey);
+        return Response.json([{ currency: 'USD', available: '14.5', amount: '15' }]);
+      });
+
+      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
+        params: { exchange: 'gemini' },
+        body: { keys: { apiKey: draftKey, apiSecret: 'fixture-draft-secret' } },
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.balance.available, 14.5);
+      assert.equal(fetch.mock.calls.length, 1);
+      assert.equal(cached.mock.calls.length, 0);
+      assert.equal(realFs.readFileSync(path, 'utf8'), saved);
+    });
+
     it('returns balance when adapter succeeds', async () => {
       const app = createFakeApp();
       registerKeysRoutes(app, { writeJSON: () => {} });

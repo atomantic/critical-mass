@@ -11,7 +11,7 @@ import { getRealtimeClient } from '../lib/realtime'
  * transitions that can hide a change: the socket reconnecting and the tab
  * becoming visible again.
  */
-export function useRegimeStateEvents({ onState, onReconcile }) {
+function useRegimeStateEvents({ onState, onReconcile }) {
   const receiveState = useEffectEvent(onState)
   const reconcileState = useEffectEvent(onReconcile)
 

@@ -16,15 +16,24 @@ import { mockApi } from './fixtures/vitestApi'
 const ok = body => Response.json(body)
 
 describe('KeysConfig Test Connection', () => {
-  it('waits for typed keys to be saved instead of vouching for the stored ones', async () => {
-    mockApi(['GET /api/gemini/keys'], async () => ok({ configured: true, fields: {} }))
+  it('tests a complete draft without overwriting stored keys', async () => {
+    mockApi({
+      'GET /api/gemini/keys': { configured: true, fields: {} },
+      'POST /api/gemini/test-connection': { success: true },
+    })
     render(<KeysConfig exchange="gemini" funds={[]} />)
     const test = await screen.findByRole('button', { name: 'Test Connection' })
     expect(test.disabled).toBe(false)
 
-    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'new-key' } })
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'new-api-key' } })
     expect(test.disabled).toBe(true)
-    expect(screen.getByText('Save the new keys to test them.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('API Secret'), { target: { value: 'new-api-secret' } })
+    expect(test.disabled).toBe(false)
+    fireEvent.click(test)
+    expect(JSON.parse(fetch.mock.calls.find(([, request]) => request.method === 'POST')[1].body)).toEqual({
+      keys: { apiKey: 'new-api-key', apiSecret: 'new-api-secret' },
+    })
+    expect(fetch.mock.calls.some(([, request]) => request.method === 'PUT')).toBe(false)
   })
 
   it('drops a result that lands after the keys on screen changed', async () => {
@@ -157,11 +166,12 @@ describe('NotificationsConfig', () => {
     expect(hour.value).toBe('0')
   })
 
-  it('keeps the configured-token hint after a rejected save and blocks Send Test on unsaved edits', async () => {
+  it('keeps the configured-token hint after a rejected save and can test a draft chat ID with the saved token', async () => {
     mockApi([
       'GET /api/notifications/config',
       'GET /api/notifications/stats',
       'PUT /api/notifications/config',
+      'POST /api/notifications/test',
     ], async (url, options) => {
       if (url === '/api/notifications/config' && options?.method === 'PUT') {
         return Response.json({ errors: ['chatId is invalid'] }, { status: 400 })
@@ -175,7 +185,12 @@ describe('NotificationsConfig', () => {
     expect(sendTest.disabled).toBe(false)
 
     fireEvent.change(screen.getByLabelText('Chat ID'), { target: { value: 'not-a-chat' } })
-    expect(sendTest.disabled).toBe(true)
+    expect(sendTest.disabled).toBe(false)
+    fireEvent.click(sendTest)
+    const testBody = JSON.parse(fetch.mock.calls.find(([, request]) => request.method === 'POST')[1].body)
+    expect(testBody).toEqual({ telegram: { chatId: 'not-a-chat' } })
+    expect(fetch.mock.calls.some(([, request]) => request.method === 'PUT')).toBe(false)
+    await waitFor(() => expect(sendTest.disabled).toBe(false))
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('chatId is invalid')).toBeTruthy()

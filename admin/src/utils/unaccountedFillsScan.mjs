@@ -8,9 +8,9 @@ import { apiFetch } from './apiClient.js'
 // genuinely failed. Polling only ever reads status — it never starts another
 // scan — and a partial traversal is never shown as a result.
 
-export const UNACCOUNTED_POLL_MS = 1500
+const UNACCOUNTED_POLL_MS = 1500
 // Consecutive transport failures tolerated while polling before giving up.
-export const UNACCOUNTED_MAX_POLL_ERRORS = 3
+const UNACCOUNTED_MAX_POLL_ERRORS = 3
 
 const readJson = async (fetchImpl, url, init) => {
   const res = await fetchImpl(url, init)

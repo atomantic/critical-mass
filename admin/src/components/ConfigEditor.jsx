@@ -1,13 +1,7 @@
 import RetryBanner from './ui/RetryBanner'
 import Card from './ui/Card'
 import LoadingState from './ui/LoadingState'
-import { SectionCard } from './ui/SectionCard'
-import RegimeField from './config/RegimeField'
-import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
-import { humanizeConfigError } from '../utils/configSaveError.mjs'
-import { apiPut } from '../utils/apiClient'
-import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
@@ -20,9 +14,6 @@ import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
-
-// Tailwind needs the full class names, so the shared level colours map here.
-const LEVEL_TEXT_CLASS = { green: 'text-green-400', blue: 'text-blue-400', yellow: 'text-yellow-400', red: 'text-red-400' }
 
 function editableFund(config) {
   if (!config) return config
@@ -38,7 +29,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
   const [errorKeys, setErrorKeys] = useState([])
-  const [expandedPresets, setExpandedPresets] = useState(new Set())
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   const notAppliedSave = useRef(false)
@@ -60,16 +50,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       else notify(type, message)
     },
   })
-  const { data: presetsData, error: presetsLoadError, loading: presetsLoading, reload: loadPresets, setData: setPresetsData } = useOwnedResource('/api/presets/aggressiveness', {
-    errorMessage: 'request failed',
-  })
-  const presets = presetsData?.presets ?? null
-  const presetsError = presetsLoadError ? `Presets unavailable: ${presetsLoadError}` : (presetsData && !presets && !presetsLoading ? 'Presets unavailable' : null)
-  const {
-    draft: editingPresets, dirty: presetsDirty, saving: savingPresets,
-    setField: setPreset, reset: resetPresets, submit: submitPresets,
-  } = useDraftConfig({ saved: presets, save: savePresets })
-
   const canRefreshConfig = () => !getDraftState().dirty && !writing.current
   const refreshConfig = () => {
     if (canRefreshConfig()) return loadConfig()
@@ -85,7 +65,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
   const dryRunLocked = engineRunning === true
-  // Both fund writes lock the fund controls while presets remain editable.
+  // Both fund writes lock the fund controls.
   const locked = saving || optimisticDryRun !== null
   const configRetry = loadError && (
     <RetryBanner
@@ -109,27 +89,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         {configLoading ? <LoadingState as="p" message="Loading configuration..." className="mt-4" /> : configRetry}
       </Card>
     )
-  }
-
-  const handlePresetParamChange = (level, key, value) => {
-    setPreset(level, prev => ({ ...prev, [key]: value }))
-  }
-
-  async function savePresets(draft) {
-    const result = await apiPut('/api/presets/aggressiveness', draft, { allowEmpty: true })
-    if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
-    const confirmed = result.data?.presets ?? draft
-    setPresetsData(previous => ({ ...previous, presets: confirmed }))
-    return confirmed
-  }
-
-  const togglePresetExpanded = (level) => {
-    setExpandedPresets(prev => {
-      const next = new Set(prev)
-      if (next.has(level)) next.delete(level)
-      else next.add(level)
-      return next
-    })
   }
 
   const handleChange = setField
@@ -275,55 +234,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
           <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
         </fieldset>
       </Card>
-
-      <section aria-label="Global presets" className="mt-6 bg-gray-800 rounded-lg p-4">
-        {presetsError && !editingPresets && (
-          <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
-        )}
-        {editingPresets && (
-          <SectionCard title="Global Aggressiveness Presets">
-            <div className="text-xs text-gray-400 mb-3">
-              These presets are shared across all regime funds. Save Presets updates them separately from this fund.
-            </div>
-            <fieldset disabled={savingPresets} className="contents">
-              <div className="space-y-2">
-                {Object.entries(AGGRESSIVENESS_LEVEL_META).map(([id, { label, color: levelColor }]) => {
-                  const color = LEVEL_TEXT_CLASS[levelColor]
-                  const isExpanded = expandedPresets.has(id)
-                  const params = editingPresets[id] || {}
-                  return (
-                    <div key={id} className="bg-gray-800/60 rounded-lg overflow-hidden">
-                      {/* eslint-disable-next-line no-restricted-syntax -- preset disclosure toggle */}
-                      <button
-                        type="button"
-                        aria-expanded={isExpanded}
-                        onClick={() => togglePresetExpanded(id)}
-                        className="min-h-10 w-full flex items-center justify-between px-3 py-2 hover:bg-gray-700/50 transition-colors"
-                      >
-                        <span className={`text-sm font-medium ${color}`}>{label}</span>
-                        {/* eslint-disable-next-line no-restricted-syntax -- decorative disclosure chevron */}
-                        <span className="text-gray-500 text-xs">{isExpanded ? '▼' : '▶'}</span>
-                      </button>
-                      {isExpanded && (
-                        <div className="px-3 pb-3">
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            {PRESET_FIELDS.map(field => (
-                              <RegimeField key={field.key} field={field} preset value={params[field.key]}
-                                onChange={value => handlePresetParamChange(id, field.key, value)} />
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-              <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
-                onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
-            </fieldset>
-          </SectionCard>
-        )}
-      </section>
 
       {/* Warning - more compact */}
       <p className="mt-3 text-xs text-gray-400">

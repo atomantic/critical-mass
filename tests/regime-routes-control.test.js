@@ -1180,6 +1180,22 @@ describe('GET /regime/preview-ladder', () => {
       [IPC_CHANNELS.REGIME_PREVIEW_LADDER, {}, 'cryptocom', 'CRO_USD'],
     ]);
   });
+
+  it('forwards only validated draft settings and rejects an out-of-range preview', async () => {
+    const request = mock.fn(async () => ({ success: true }));
+    const app = setupApp(request);
+    const route = 'GET /api/:exchange/regime/preview-ladder';
+    const req = reqFor({});
+    req.query.ladderMinSpacingPct = '1.25';
+    req.query.ladderSizeMode = 'linear';
+    assert.equal((await invoke(app, route, req)).statusCode, 200);
+    assert.deepEqual(request.mock.calls[0].arguments[1], {
+      settings: { ladderMinSpacingPct: 1.25, ladderSizeMode: 'linear' },
+    });
+    req.query.ladderMinSpacingPct = '50';
+    assert.equal((await invoke(app, route, req)).statusCode, 400);
+    assert.equal(request.mock.calls.length, 1);
+  });
 });
 
 describe('long-running engine commands carry an IPC deadline the operation fits in', () => {

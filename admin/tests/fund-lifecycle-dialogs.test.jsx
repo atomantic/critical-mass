@@ -17,7 +17,6 @@ const props = (over = {}) => ({
 })
 const cases = [
   { name: 'Close Fund', dialog: 'close', title: /Close\s*coinbase\/BTC-USDC\?/, confirm: 'Close Fund', busyLabel: 'Closing...' },
-  { name: 'Reopen Fund', dialog: 'reopen', title: /Reopen\s*coinbase\/BTC-USDC\?/, confirm: 'Reopen Fund', busyLabel: 'Reopening...' },
   { name: 'Reset Dry-Run', dialog: 'reset', title: 'Reset Dry-Run State', confirm: 'Reset Dry-Run', busyLabel: 'Resetting…' },
 ]
 
@@ -82,7 +81,6 @@ it('the Reset button in FundSubNav only calls requestReset (opens the confirm), 
 
 it.each([
   ['Close Fund', { openDialog: 'close', dialogError: 'Exchange rejected close' }, 'Exchange rejected close'],
-  ['Reopen Fund', { openDialog: 'reopen', dialogError: 'Reopen refused' }, 'Reopen refused'],
   ['Reset Dry-Run', { openDialog: 'reset', dialogError: 'Reset refused' }, 'Reset refused'],
 ])('%s: failure renders an inline alert inside the open dialog', (_name, over, message) => {
   render(<FundLifecycleDialogs {...props(over)} />)

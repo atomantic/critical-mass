@@ -7,6 +7,8 @@
  * config writes go through PUT /api/:exchange/config.
  */
 
+const { validateConfigUpdate } = require('../schema-validate');
+const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { buildClientConfig } = require('./config-update');
 const { resolvePlacementIntent } = require('../placement-intent-storage');
 const { buildStoppedRegimeStatus } = require('../regime-status');
@@ -100,6 +102,16 @@ const validatedPayload = (parse, getPayload = (req) => req.body) => (req) => {
   return error ? rejectRequest(error) : payload;
 };
 
+const LADDER_SETTINGS = Object.fromEntries(
+  ['ladderMaxAthDropPct', 'ladderMinSpacingPct', 'ladderSpacingMode', 'ladderSizeMode']
+    .map(key => [key, REGIME_FIELD_RULES[key]])
+);
+
+const ladderSettingsPayload = (input) => {
+  const { value, errors } = validateConfigUpdate(LADDER_SETTINGS, input, { unknown: 'error' });
+  return errors.length ? rejectRequest(errors.join('. ')) : Object.keys(value).length ? { settings: value } : {};
+};
+
 /**
  * @param {import('express').Express} app
  * @param {{exchangeIPCMap: Object}} deps
@@ -189,9 +201,21 @@ module.exports = (app, deps) => {
 
   app.post('/api/:exchange/regime/resume-drawdown', proxyRegime(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN));
 
-  app.get('/api/:exchange/regime/preview-ladder', proxyRegime(IPC_CHANNELS.REGIME_PREVIEW_LADDER));
+  app.get('/api/:exchange/regime/preview-ladder', proxyRegime(IPC_CHANNELS.REGIME_PREVIEW_LADDER, {
+    payload: req => {
+      const settings = {};
+      for (const [key, rule] of Object.entries(LADDER_SETTINGS)) {
+        if (!Object.hasOwn(req.query ?? {}, key)) continue;
+        settings[key] = rule.type === 'number' ? parseFiniteNumber(req.query[key]) : req.query[key];
+      }
+      return ladderSettingsPayload(settings);
+    },
+  }));
 
-  app.post('/api/:exchange/regime/rebuild-ladder', proxyRegime(IPC_CHANNELS.REGIME_REBUILD_LADDER, { timeoutMs: LADDER_SWEEP_TIMEOUT_MS }));
+  app.post('/api/:exchange/regime/rebuild-ladder', proxyRegime(IPC_CHANNELS.REGIME_REBUILD_LADDER, {
+    timeoutMs: LADDER_SWEEP_TIMEOUT_MS,
+    payload: req => ladderSettingsPayload(req.body?.settings ?? {}),
+  }));
 
   app.post('/api/:exchange/regime/cancel-ladder', proxyRegime(IPC_CHANNELS.REGIME_CANCEL_LADDER, { timeoutMs: LADDER_SWEEP_TIMEOUT_MS }));
 

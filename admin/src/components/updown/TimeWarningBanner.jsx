@@ -1,6 +1,6 @@
+import { formatDuration } from '../../utils/format.mjs'
 import { Clock } from '../icons'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
-import { formatCountdown } from '../../utils/countdown.mjs'
 
 // Warning zone thresholds (must match signal-engine.js)
 const WARNING_ZONE_H = 8
@@ -44,7 +44,7 @@ export default function TimeWarningBanner({ timeRemaining, expiry }) {
           {colors.pulse && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
         </div>
         <span className={`text-lg font-mono font-bold ${colors.text}`}>
-          {formatCountdown(msLeft, 'clock')}
+          {formatDuration(msLeft, 'clock')}
         </span>
       </div>
       <div className="w-full bg-gray-700 rounded-full h-2">

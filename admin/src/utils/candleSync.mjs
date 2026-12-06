@@ -1,13 +1,13 @@
 // Pure candle-sync logic behind useCandleData's syncChart, kept outside the
 // hook so it can be exercised without React.
 
-export const SIGNAL_PRIORITY = {
+const SIGNAL_PRIORITY = {
   STRONG_BUY: 5, STRONG_SELL: 5, CLOSE: 5,
   BUY: 4, SELL: 4, OPEN: 4,
   ADD: 3,
 }
 
-export const applySignalAnnotations = (map, annotations, bucketMs) => {
+const applySignalAnnotations = (map, annotations, bucketMs) => {
   if (!annotations?.length) return
   const keys = [...map.keys()].sort((a, b) => a - b)
   if (!keys.length) return

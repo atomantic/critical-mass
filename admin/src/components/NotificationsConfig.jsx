@@ -66,7 +66,9 @@ function NotificationsConfig() {
   const handleTest = async () => {
     setTesting(true)
     try {
-      const result = await apiPost('/api/notifications/test')
+      const result = await apiPost('/api/notifications/test', dirty ? {
+        telegram: { chatId: config.telegram.chatId, ...(rawToken && { botToken: rawToken }) },
+      } : undefined)
       if (result.ok && result.data?.success) {
         notify('success', 'Test message sent to Telegram!')
       } else {
@@ -120,8 +122,8 @@ function NotificationsConfig() {
           )}
           <Button
             onClick={handleTest}
-            disabled={testing || dirty || saving || !config.telegram.chatId}
-            title={dirty ? 'Save your changes first — the test uses the saved settings' : undefined}
+            disabled={testing || saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
+            title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
             variant="secondary" size="md" className="font-medium"
           >
             {testing ? 'Sending...' : 'Send Test'}

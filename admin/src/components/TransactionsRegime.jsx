@@ -194,7 +194,14 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             list={`${cycleFilterId}-suggestions`}
             maxLength={200}
             value={cycleSearch}
-            onChange={e => setCycleSearch(e.target.value)}
+            onChange={e => {
+              const value = e.target.value
+              setCycleSearch(value)
+              if (value === 'current' || cycleIds.includes(value)) {
+                setCycleFilter(value)
+                setPage(0)
+              }
+            }}
             placeholder="Search or enter ID"
             className={`${inputClassName('compact')} min-h-10 w-44`}
           />

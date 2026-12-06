@@ -1,11 +1,11 @@
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
-import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
+import { formatUsd, formatPrice, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
-import { formatDuration, formatTimestamp } from './regimeFormat'
+import { formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import TargetModeBadge from './TargetModeBadge'
 

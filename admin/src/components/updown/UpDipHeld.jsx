@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Button from '../ui/Button'
-import { FormInput, FormSelect } from '../ui/FormControls'
+import { FormInput } from '../ui/FormControls'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -8,7 +8,6 @@ import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 // The operator's own contract, typed in from the app, with the Up dip exit rule
 // applied to it. Advice only; saving or clearing here places no order.
 
-const RANGE_OPTIONS = [{ value: '2000', label: '$2,000' }, { value: '500', label: '$500' }]
 const ACTION_STYLE = {
   EXIT: 'text-amber-300 border-amber-700 bg-amber-900/30',
   CHECK_APP: 'text-red-300 border-red-700 bg-red-900/30',
@@ -16,8 +15,14 @@ const ACTION_STYLE = {
 }
 const k = (v) => `${(v / 1000).toFixed(1)}k`
 
-export default function UpDipHeld({ held, onChange }) {
-  const [form, setForm] = useState({ floor: '', range: '2000', contracts: '1', cost: '' })
+export default function UpDipHeld({ held, contract, onChange, disabled }) {
+  const [form, setForm] = useState({ contracts: '1', cost: '' })
+  const floor = Number(contract?.stop)
+  const ceiling = Number(contract?.target)
+  const range = Number(contract?.range)
+  const expiry = Date.parse(contract?.expiry)
+  const canTrack = contract?.direction === 'Up' && floor > 0 && [500, 2000].includes(range) &&
+    ceiling - floor === range && expiry > Date.now()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
@@ -36,12 +41,12 @@ export default function UpDipHeld({ held, onChange }) {
     }
   }
   const save = () => mutate(() => apiPut('/api/updown/up-dip/held', {
-    floor: Number(form.floor), ceiling: Number(form.floor) + Number(form.range), contracts: Number(form.contracts), cost: Number(form.cost),
+    floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
   }), 'Failed to save contract')
   const clear = () => mutate(() => apiDelete('/api/updown/up-dip/held'), 'Failed to clear contract')
 
   return (
-    <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mb-2 text-xs">
+    <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mt-3 text-xs">
       <div className="text-gray-400 text-2xs mb-1">Your contract</div>
       {error && <div role="alert" className="text-red-400 mb-1">{error}</div>}
       {held ? (
@@ -59,14 +64,14 @@ export default function UpDipHeld({ held, onChange }) {
             <Button onClick={clear} disabled={busy} variant="soft-danger" size="sm">Clear</Button>
           </div>
         </div>
-      ) : (
+      ) : canTrack ? (
         <div className="grid grid-cols-2 gap-1.5">
-          <FormInput label="Floor" type="number" rawNumber {...field('floor')} />
-          <FormSelect label="Range" options={RANGE_OPTIONS} {...field('range')} />
           <FormInput label="Contracts" type="number" rawNumber min="1" step="1" {...field('contracts')} />
           <FormInput label="Total cost (with fees)" type="number" rawNumber {...field('cost')} />
-          <Button onClick={save} disabled={busy} variant="primary" size="sm" className="col-span-2">Track</Button>
+          <Button onClick={save} disabled={busy || disabled || !(Number(form.cost) > 0) || !Number.isInteger(Number(form.contracts)) || Number(form.contracts) < 1} variant="primary" size="sm" className="col-span-2">Track for Up Dip exit advice</Button>
         </div>
+      ) : (
+        <div className="text-gray-400">Save a current Up contract with a stop and target matching its range to track it here.</div>
       )}
     </div>
   )
