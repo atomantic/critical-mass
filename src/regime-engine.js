@@ -521,6 +521,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   let isRunning = false;
   let isStarting = false; // reentrancy guard for start() (#113)
+  let stateRestored = false; // true once startImpl() has loaded persisted state (#2838)
   // Bumped by every stop(). A writer parked at the backup fence compares it
   // after the park to tell whether the engine was stopped meanwhile.
   let stopGeneration = 0;
@@ -1097,6 +1098,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     });
     applyProductIncrements();
 
+    stateRestored = false;
     // Recover state from exchange (skip in dry-run mode). The live sequence
     // lives in regime-startup-recovery (issue #1601).
     if (!isDryRun) {
@@ -1105,6 +1107,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     } else {
       restoreStartupDryRunState();
     }
+    stateRestored = true;
 
     // If the fund restarted while DRAINING (e.g. a crash/stop interrupted
     // close()'s cancel sweep, or a rung failed to cancel before shutdown),
@@ -2992,14 +2995,35 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * @param {Object} updates - Config updates
    */
   const updateConfig = (updates) => {
+    // During start() before state restoration finishes, positionState is still
+    // the blank factory-initial object — never write it over disk (#2838).
+    const canMutatePosition = !isStarting || stateRestored;
+    const prevConfigDeposited = config.depositedCapital;
+    const prevMaxUsdc = config.maxUsdcDeployed;
+    const prevDeposited = canMutatePosition
+      && updates.maxUsdcDeployed !== undefined
+      && updates.maxUsdcDeployed !== prevMaxUsdc
+      && updates.depositedCapital === undefined
+      ? resolveDrawdownCapitalBase(positionState, config)
+      : 0;
+    const reconcileChanged = updates.reconcileIntervalMs !== undefined
+      && updates.reconcileIntervalMs !== config.reconcileIntervalMs;
+    const fillDriftChanged = updates.fillDriftSweepMs !== undefined
+      && updates.fillDriftSweepMs !== config.fillDriftSweepMs;
+
+    // Apply config fields before any saveDryRunState() so configOverrides
+    // snapshots the post-edit budget instead of reverting it on restart (#2838).
+    Object.assign(config, updates);
+
     // Direct depositedCapital edit - sync to position state (including explicit
     // 0 resets when config.depositedCapital was already 0 while positionState
     // held an initialized deposit or stale originalCapital, #2838).
-    if (updates.depositedCapital !== undefined) {
+    if (canMutatePosition && updates.depositedCapital !== undefined) {
       const raw = Number(updates.depositedCapital);
       if (Number.isFinite(raw) && raw >= 0) {
         const nextDeposited = raw > 0 ? roundUSDC(raw) : 0;
-        if (nextDeposited !== config.depositedCapital
+        config.depositedCapital = nextDeposited;
+        if (nextDeposited !== prevConfigDeposited
           || nextDeposited !== positionState.depositedCapital
           || (nextDeposited === 0 && Number(positionState.originalCapital) > 0)) {
           positionState.depositedCapital = nextDeposited;
@@ -3012,10 +3036,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
     // Track manual capital additions (user deposits, not profits)
     // Skip auto-adjust when depositedCapital was explicitly provided (already handled above)
-    if (updates.maxUsdcDeployed !== undefined && updates.maxUsdcDeployed !== config.maxUsdcDeployed && updates.depositedCapital === undefined) {
-      const capitalChange = updates.maxUsdcDeployed - config.maxUsdcDeployed;
+    if (canMutatePosition && updates.maxUsdcDeployed !== undefined && updates.maxUsdcDeployed !== prevMaxUsdc && updates.depositedCapital === undefined) {
+      const capitalChange = updates.maxUsdcDeployed - prevMaxUsdc;
       if (capitalChange !== 0) {
-        const prevDeposited = resolveDrawdownCapitalBase(positionState, config);
         // Withdrawals floor at 0; clear legacy originalCapital so a withdrawal
         // to $0 stays in house-money mode instead of reverting to it (#2838).
         positionState.depositedCapital = roundUSDC(Math.max(0, prevDeposited + capitalChange));
@@ -3028,21 +3051,19 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         // Persist the deposit tracking, and mirror it into config so the
         // persisted principal never lags the engine-tracked one (#2517).
         // config.json is never written from dry-run (#2516).
-        if (!isDryRun) saveLiveState();
-        else saveDryRunState();
         config.depositedCapital = positionState.depositedCapital;
-        if (!isDryRun) updateRegimeConfig(exchange, pair, { depositedCapital: positionState.depositedCapital });
+        if (!isDryRun) {
+          saveLiveState();
+          updateRegimeConfig(exchange, pair, { depositedCapital: positionState.depositedCapital });
+        } else {
+          saveDryRunState();
+        }
       }
     }
-    const reconcileChanged = updates.reconcileIntervalMs !== undefined
-      && updates.reconcileIntervalMs !== config.reconcileIntervalMs;
-    const fillDriftChanged = updates.fillDriftSweepMs !== undefined
-      && updates.fillDriftSweepMs !== config.fillDriftSweepMs;
-    Object.assign(config, updates);
 
     // Turning Recovery Targets off hands every stranded body's resting sell to
     // the operator as a manual target, so nothing moves unexpectedly.
-    if (config.recoveryTargetsEnabled !== true) {
+    if (canMutatePosition && config.recoveryTargetsEnabled !== true) {
       const handedBack = handBackRecoveryBodies(positionState.celestialBodies || []);
       if (handedBack > 0) {
         logger.info(`🔧 [${exchange}] Recovery Targets off: ${handedBack} stranded bodies keep their sells as manual targets`);
@@ -3368,6 +3389,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     extendBody,
     // Dry-run specific methods
     isDryRun,
+    isStateRestored: () => !isStarting || stateRestored,
     resetDryRun,
     // Expose internals for testing
     _getMarketState: () => marketState,

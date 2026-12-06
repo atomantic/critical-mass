@@ -332,6 +332,13 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       }
       delete updates.dryRun;
     }
+    // Engine is registered before startup state restoration finishes: refuse
+    // capital updates mid-start so they neither overwrite disk with a blank
+    // factory position nor race with startupRecovery.restoreAll() (#2838).
+    if ((isStartInFlight?.(exchange, resolvedPair) || engine.isStateRestored?.() === false)
+      && (Object.hasOwn(updates, 'depositedCapital') || Object.hasOwn(updates, 'maxUsdcDeployed'))) {
+      return { success: false, applied: false, error: 'Regime engine is starting — retry config update once startup completes' };
+    }
     if (Object.keys(updates).length > 0) engine.updateConfig(updates);
 
     return { success: true, applied: true };
