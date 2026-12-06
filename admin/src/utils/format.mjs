@@ -141,6 +141,11 @@ export function formatDuration(ms, style = 'elapsed') {
     if (!Number.isFinite(ms) || ms < 0) return '-'
     return hours ? `${hours}h ${minutes}m` : `${minutes}m`
   }
+  if (style === 'compact') {
+    if (expired) return 'now'
+    if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h ${minutes}m`
+    if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
+  }
   if (hours > 0) return `${hours}h ${minutes}m`
   if (minutes > 0) return `${minutes}m ${seconds}s`
   return `${seconds}s`

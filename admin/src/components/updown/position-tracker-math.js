@@ -1,4 +1,4 @@
-const PRICE_STALE_MS = 30_000
+export const PRICE_STALE_MS = 30_000
 export const PERP_CONTRACT_SIZE_BTC = 0.01
 
 export function isFreshTick(tick, now = Date.now(), maxAgeMs = PRICE_STALE_MS) {
