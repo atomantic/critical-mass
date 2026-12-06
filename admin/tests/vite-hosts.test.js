@@ -122,4 +122,34 @@ describe('Vite dev server host allowlist and local auth proxy', () => {
     })
     expect(opened.t).toBe('open')
   })
+
+  it('stamps x-forwarded-for on /api proxy requests from non-loopback peers while leaving loopback peers untouched', async () => {
+    const { EventEmitter } = await import('node:events')
+    const { default: viteConfig } = await import('../vite.config.js')
+    const { isLoopbackRequest } = require('../../src/operator-auth')
+    const proxy = new EventEmitter()
+    viteConfig.server.proxy['/api'].configure(proxy)
+
+    const runProxyHook = (remoteAddress, initialHeaders = {}) => {
+      const headers = { host: 'localhost:5571', origin: 'http://localhost:5571', ...initialHeaders }
+      const proxyReq = { setHeader: (name, value) => { headers[name.toLowerCase()] = value } }
+      proxy.emit('proxyReq', proxyReq, { socket: { remoteAddress } })
+      return headers
+    }
+
+    // Direct loopback peer stays header-less and passes isLoopbackRequest.
+    const localHeaders = runProxyHook('127.0.0.1')
+    expect(localHeaders['x-forwarded-for']).toBeUndefined()
+    expect(isLoopbackRequest({ headers: localHeaders, socket: { remoteAddress: '127.0.0.1' } })).toBe(true)
+
+    // Loopback reverse proxy keeps its upstream forwarding header and fails isLoopbackRequest.
+    const reverseProxiedHeaders = runProxyHook('127.0.0.1', { 'x-forwarded-for': '203.0.113.9' })
+    expect(reverseProxiedHeaders['x-forwarded-for']).toBe('203.0.113.9')
+    expect(isLoopbackRequest({ headers: reverseProxiedHeaders, socket: { remoteAddress: '127.0.0.1' } })).toBe(false)
+
+    // Non-loopback LAN/Tailscale peer spoofing Host: localhost:5571 gets stamped and fails isLoopbackRequest.
+    const lanHeaders = runProxyHook('::ffff:192.168.1.50', { 'x-forwarded-for': '127.0.0.1' })
+    expect(lanHeaders['x-forwarded-for']).toBe('::ffff:192.168.1.50')
+    expect(isLoopbackRequest({ headers: lanHeaders, socket: { remoteAddress: '127.0.0.1' } })).toBe(false)
+  })
 })
