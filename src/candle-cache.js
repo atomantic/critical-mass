@@ -200,9 +200,14 @@ const createCandleCache = ({
   // While a live trade stream feeds real per-trade volume via processTrade(),
   // suppress rolling-24h volume deltas from processTick() for that exchange so
   // live candles keep exact trade volume and never drop to 0 on 24h window rolloff.
+  // Keep lastVolume24h refreshed from tickers during the active stream (tracking
+  // tradeVolumeSinceBaseline) so a fallback after a >30s trade-stream outage
+  // captures the outage delta without double-counting already-booked trades.
   const TRADE_STREAM_ACTIVE_MS = 30_000;
   /** @type {Map<string, number>} */
   const lastTradeAt = new Map();
+  /** @type {Map<string, number>} */
+  const tradeVolumeSinceBaseline = new Map();
 
   // Per-exchange set of directly-fetched timeframes that came back with candles, so a retry
   // only re-fetches the ones still empty (issue #1381).
@@ -239,7 +244,10 @@ const createCandleCache = ({
     // Reseed is a fresh start for live volume — drop any stale 24h baseline so the first
     // live tick after seeding contributes 0 increment instead of a huge bogus delta (issue #161).
     // A partial retry leaves the baseline alone: live ticks have been running since the boot.
-    if (!onlyTimeframes) lastVolume24h.delete(exchange);
+    if (!onlyTimeframes) {
+      lastVolume24h.delete(exchange);
+      tradeVolumeSinceBaseline.delete(exchange);
+    }
     let totalSeeded = 0;
 
     // Fetch every timeframe FIRST, then seed them all against a single post-fetch `now`.
@@ -398,10 +406,18 @@ const createCandleCache = ({
     const qty = Number.isFinite(volume) && volume >= 0 ? volume : 0;
     const agg = getOrCreate(exchange);
     const prevTrade = lastTradeAt.get(exchange);
+    // Entering trade-stream mode (first trade or resuming after an outage): drop any
+    // pre-stream 24h baseline so a later fallback cannot diff against a stale total.
+    if (prevTrade === undefined || timestamp - prevTrade > TRADE_STREAM_ACTIVE_MS) {
+      lastVolume24h.delete(exchange);
+      tradeVolumeSinceBaseline.delete(exchange);
+    }
     if (prevTrade === undefined || timestamp > prevTrade) {
       lastTradeAt.set(exchange, timestamp);
     }
-    lastVolume24h.delete(exchange);
+    if (lastVolume24h.has(exchange)) {
+      tradeVolumeSinceBaseline.set(exchange, (tradeVolumeSinceBaseline.get(exchange) || 0) + qty);
+    }
     agg.processTick(price, timestamp, qty);
   };
 
@@ -409,7 +425,8 @@ const createCandleCache = ({
    * Process a live price tick for an exchange.
    * `volume24h` is the exchange's rolling 24-hour volume; the aggregator is fed the
    * incremental delta since the previous tick, not the raw 24h total (issue #161).
-   * Skipped while a live trade stream (`processTrade`) is actively feeding the exchange.
+   * Skipped while a live trade stream (`processTrade`) is actively feeding the exchange,
+   * while still refreshing the 24h baseline for seamless outage fallback.
    * @param {string} exchange
    * @param {number} price
    * @param {number} timestamp
@@ -418,17 +435,25 @@ const createCandleCache = ({
   const processTick = (exchange, price, timestamp, volume24h = 0) => {
     const lastTrade = lastTradeAt.get(exchange);
     if (lastTrade !== undefined && timestamp - lastTrade <= TRADE_STREAM_ACTIVE_MS) {
+      if (volume24h > 0) {
+        lastVolume24h.set(exchange, volume24h);
+        tradeVolumeSinceBaseline.set(exchange, 0);
+      }
       return;
     }
     const agg = getOrCreate(exchange);
     const prev = lastVolume24h.get(exchange);
+    const alreadyCounted = tradeVolumeSinceBaseline.get(exchange) || 0;
     // A non-positive reading means "no usable ticker volume this tick" — a parse glitch,
     // or an exchange like Gemini L2 that never reports it. Never let it overwrite a good
     // baseline: doing so would make the NEXT real reading a full-24h spike (the #161 bug).
-    if (volume24h > 0) lastVolume24h.set(exchange, volume24h);
+    if (volume24h > 0) {
+      lastVolume24h.set(exchange, volume24h);
+      tradeVolumeSinceBaseline.set(exchange, 0);
+    }
     // 0 increment when there's no baseline yet (first tick / post-reseed), no usable reading
     // this tick, or the rolling window shrank (day rollover / reconnect).
-    const incremental = (prev === undefined || !(volume24h > 0)) ? 0 : Math.max(0, volume24h - prev);
+    const incremental = (prev === undefined || !(volume24h > 0)) ? 0 : Math.max(0, volume24h - prev - alreadyCounted);
     agg.processTick(price, timestamp, incremental);
   };
 
@@ -492,6 +517,7 @@ const createCandleCache = ({
     aggregators.clear();
     lastVolume24h.clear();
     lastTradeAt.clear();
+    tradeVolumeSinceBaseline.clear();
     seededTimeframes.clear();
     cacheLogger('all').info(`ℹ️ Candle cache invalidated: dropped ${cleared} aggregator(s), reseeding`, {
       action: 'invalidate',

@@ -341,14 +341,52 @@ describe('candle-aggregator pushMinute (finished 1m candles)', () => {
     assert.equal(week.volume, 5);
   });
 
-  it('processTick ignores out-of-order late ticks from an already-finalized minute (#2819)', () => {
+  it('orders same-minute open/close by exchange timestamp rather than arrival order (#2819)', () => {
     const agg = createCandleAggregator();
-    agg.processTick(100, 60_000, 2);
-    agg.processTick(105, 120_000, 3); // finalizes 60_000, opens current['1m'] @ 120_000
-    // Late trade from 60_000 arrives after 120_000 opened: must not rewind current['1m'].
-    assert.deepEqual(agg.processTick(99, 119_900, 5), []);
-    assert.equal(agg.getCurrentCandle('1m').timestamp, 120_000);
+    agg.processTick(102, 60_000 + 5_000, 1);  // arrives first, at +5s
+    agg.processTick(105, 60_000 + 10_000, 2); // newer (+10s) -> becomes close
+    agg.processTick(98, 60_000 + 2_000, 1.5); // earlier (+2s) -> becomes open & low, must NOT overwrite close
+    agg.processTick(101, 60_000 + 7_000, 0.5); // middle (+7s) -> must NOT overwrite open or close
+    agg.processTick(106, 120_000, 1); // finalize 60_000
+
+    const [candle] = agg.getCandles('1m');
+    assert.equal(candle.open, 98);
+    assert.equal(candle.high, 105);
+    assert.equal(candle.low, 98);
+    assert.equal(candle.close, 105);
+    assert.equal(candle.volume, 5);
+  });
+
+  it('folds a late trade from the just-finalized minute into 1m and higher timeframes without rewinding current (#2819)', () => {
+    const agg = createCandleAggregator();
+    // Fill minutes 0..4 (closing 5m@0 on minute 4 @ 240_000) and open minute 5 @ 300_000.
+    for (let m = 0; m < 5; m++) agg.processTick(100 + m, m * 60_000 + 1_000, 2);
+    agg.processTick(105, 300_000 + 500, 3); // finalizes 1m@240_000 and 5m@0, opens current['1m'] @ 300_000
+
+    // Late trade from 240_000 arrives after 300_000 opened: must NOT rewind current['1m'],
+    // and must fold volume/high/low/close into both 1m@240_000 and just-closed 5m@0 (plus current 15m@0).
+    assert.deepEqual(agg.processTick(112, 240_000 + 59_900, 5), []);
+    assert.equal(agg.getCurrentCandle('1m').timestamp, 300_000);
     assert.equal(agg.getCurrentCandle('1m').volume, 3);
-    assert.deepEqual(agg.getCandles('1m').map(c => [c.timestamp, c.volume]), [[60_000, 2]]);
+
+    const last1m = agg.getCandles('1m').at(-1);
+    assert.equal(last1m.timestamp, 240_000);
+    assert.equal(last1m.high, 112);
+    assert.equal(last1m.close, 112);
+    assert.equal(last1m.volume, 7);
+
+    const [fiveM] = agg.getCandles('5m');
+    assert.equal(fiveM.timestamp, 0);
+    assert.equal(fiveM.high, 112);
+    assert.equal(fiveM.close, 112);
+    assert.equal(fiveM.volume, 15); // 5 * 2 + 5
+
+    assert.equal(agg.getCurrentCandle('15m').high, 112);
+    assert.equal(agg.getCurrentCandle('15m').close, 112);
+    assert.equal(agg.getCurrentCandle('15m').volume, 15);
+
+    // An even older trade (from minute 0, earlier than last completed minute 240_000) is ignored.
+    assert.deepEqual(agg.processTick(50, 500, 99), []);
+    assert.equal(agg.getCandles('1m')[0].volume, 2);
   });
 });

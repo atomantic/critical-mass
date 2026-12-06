@@ -85,19 +85,35 @@ describe('candle-cache live trade-stream volume via processTrade (#2819)', () =>
     assert.equal(candle.volume, 3.75, 'exact trade-stream volume preserved despite shrinking volume24h');
   });
 
-  it('falls back to processTick deltas only after the trade stream has been silent for >30s', () => {
+  it('preserves 24h baseline during active trade stream so outage fallback captures outage volume without double-counting (#2819)', () => {
     const cache = createCandleCache();
     cache.processTrade('coinbase', 100, T0, 2);
-    // 10s later: trade stream still active -> processTick ignored.
+    // Suppressed ticker during active stream refreshes 24h baseline (5000) without feeding price 999.
     cache.processTick('coinbase', 999, T0 + 10_000, 5000);
-    // 31s after last trade: trade stream stale -> processTick establishes baseline cleanly.
-    cache.processTick('coinbase', 105, T0 + 31_000, 5000);
-    cache.processTick('coinbase', 106, T0 + 32_000, 5012);
-    cache.processTick('coinbase', 107, T0 + 60_000, 5015); // finalize T0 minute
+    // Another real trade adds 3 BTC after the baseline snapshot.
+    cache.processTrade('coinbase', 101, T0 + 15_000, 3);
+    // 31s after last trade: trade stream stalled; exchange volume24h grew by 23 (3 already counted + 20 during outage).
+    cache.processTick('coinbase', 105, T0 + 46_000, 5023);
+    cache.processTick('coinbase', 107, T0 + 60_000, 5025); // finalize T0 minute
 
     const [candle] = cache.getCandles('coinbase', '1m');
-    assert.equal(candle.high, 106, 'ignored 999 tick while trade stream was active');
-    assert.equal(candle.volume, 14, '2 from trades + 12 from fallback delta after 30s silence');
+    assert.equal(candle.high, 105, 'ignored 999 tick while trade stream was active');
+    assert.equal(candle.volume, 25, '2 + 3 from trades + 20 outage delta (no lost outage volume, no double-count)');
+  });
+
+  it('does not diff against a stale pre-stream 24h baseline when no ticker arrived during the trade stream (#2819)', () => {
+    const cache = createCandleCache();
+    // Pre-stream ticker sets baseline 4000 before trade stream ever starts.
+    cache.processTick('coinbase', 99, T0 - 60_000, 4000);
+    // Trade stream runs without any intervening processTick.
+    cache.processTrade('coinbase', 100, T0, 2);
+    // 31s after last trade: first post-outage ticker must set a fresh baseline (0 delta), not add 5000 - 4000.
+    cache.processTick('coinbase', 105, T0 + 31_000, 5000);
+    cache.processTick('coinbase', 106, T0 + 32_000, 5004);
+    cache.processTick('coinbase', 107, T0 + 60_000, 5004); // finalize T0 minute
+
+    const candle = cache.getCandles('coinbase', '1m').find(c => c.timestamp === T0);
+    assert.equal(candle.volume, 6, '2 from trade + 4 from post-baseline delta (no stale +1000 spike)');
   });
 
   it('clears trade-stream tracking on invalidate', async () => {
