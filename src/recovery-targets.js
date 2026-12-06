@@ -125,7 +125,8 @@ const decideRecoveryAction = ({ recovery, avgPrice, restingTpPrice, lastPrice, l
   if (isRetargetStep(next.targetPrice, restingTpPrice, retargetPct)) {
     return { kind: 'replace', recovery: { ...recovery, source: next.source, targetPrice: next.targetPrice, updatedAt: now } };
   }
-  if (next.source === 'floor' && recovery.source !== 'floor') {
+  const ownLevel = recovery.source === 'floor' ? null : levels?.[recovery.source];
+  if (isAvailable(ownLevel) && ownLevel < floor && next.source === 'floor') {
     return { kind: 'adopt', recovery: { ...recovery, source: 'floor', targetPrice: restingTpPrice, updatedAt: now } };
   }
   return { kind: 'none' };

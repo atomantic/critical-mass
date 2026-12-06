@@ -63,7 +63,7 @@ available at all, the pass does nothing.
 - **Pending reshape**: same adopt/replace choice using the capped recompute; no action while an expected level is missing.
 - **Tracking** (`trackTarget`): candidates are the current target, the body's own source level (clamped to the floor) and every available level at or above the floor.
   The lowest wins, clamped to the floor. The target never rises. `replace` happens only when `next <= restingTpPrice × (1 − recoveryRetargetPct/100)`.
-  When `trackTarget` clamps to `source: 'floor'` within `recoveryRetargetPct` of `restingTpPrice` (so no re-place occurs), `decideRecoveryAction` returns `adopt` with `source: 'floor'` at the resting price so the body does not keep a stale EMA source and cannot auto-collapse with active EMA-targeted bodies.
+  When the body's own EMA falls below the floor while the floor stays within `recoveryRetargetPct` of `restingTpPrice` (so no re-place occurs), `decideRecoveryAction` returns `adopt` with `source: 'floor'` at the resting price so the body does not keep a stale EMA source and cannot auto-collapse with active EMA-targeted bodies.
 - A re-placed sell can execute immediately against available bids at or above its limit. Any unfilled quantity can remain open.
 
 ## Auto-collapse
