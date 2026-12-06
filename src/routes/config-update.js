@@ -6,9 +6,9 @@
  */
 const {
   getRegimeConfig, getFundConfig, updateFundConfigAsync, checkFundProduct,
-} = require('../config-utils');
+} = require('../config/config-utils');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
-const { validateAndSanitizeRegimeConfig } = require('../config-validator');
+const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
 const { shouldAutoResumeRegime } = require('../shared-utils');
 
 // These fields belong to the fund block, but are also part of the engine view.

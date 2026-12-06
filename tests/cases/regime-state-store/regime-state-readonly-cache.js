@@ -12,10 +12,10 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const fundPaths = require('../../../src/fund-paths');
-const store = require('../../../src/regime-state-store');
-const storage = require('../../../src/fund-state-storage');
-const { buildStoppedRegimeStatus } = require('../../../src/regime-status');
+const fundPaths = require('../../../src/config/fund-paths');
+const store = require('../../../src/regime/regime-state-store');
+const storage = require('../../../src/storage/fund-state-storage');
+const { buildStoppedRegimeStatus } = require('../../../src/regime/regime-status');
 
 const EX = 'coinbase';
 const PAIR = 'BTC-USD';

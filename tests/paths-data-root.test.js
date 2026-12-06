@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { resolveDataDir, APP_ROOT, DATA_DIR } = require('../src/paths');
+const { resolveDataDir, APP_ROOT, DATA_DIR } = require('../src/config/paths');
 
 describe('paths.resolveDataDir', () => {
   it('defaults to <repo>/data outside a test context', () => {
@@ -35,7 +35,7 @@ describe('paths.resolveDataDir', () => {
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
     delete env.CRITICAL_MASS_DATA_DIR;
-    const r = spawnSync(process.execPath, ['-e', "process.stdout.write(require('./src/paths').DATA_DIR)"], { cwd: APP_ROOT, env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['-e', "process.stdout.write(require('./src/config/paths').DATA_DIR)"], { cwd: APP_ROOT, env, encoding: 'utf8' });
     assert.equal(r.stdout, path.join(APP_ROOT, 'data'));
   });
 });

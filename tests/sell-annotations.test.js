@@ -96,7 +96,7 @@ test('#2602: a flagged sell with no annotations is also excluded, even when link
 });
 
 test('#2602: Transactions rows, pairing totals and the server derivation agree on a ledger with flagged duplicates', () => {
-  const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
+  const { computeRealizedFromCyclePairs } = require('../src/ledger/fill-ledger-realized');
   const fills = [
     { orderId: 'b1', side: 'buy', sellOrderId: 'tp-1', size: 2, quoteAmount: 200, netFee: 0, isBodyOwned: true, bodyId: 'body-1', timestamp: 1 },
     { orderId: 'b2', side: 'buy', sellOrderId: 'tp-2', size: 1, quoteAmount: 100, netFee: 0, isBodyOwned: true, bodyId: 'body-2', timestamp: 2 },

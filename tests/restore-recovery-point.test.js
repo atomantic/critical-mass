@@ -11,8 +11,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { performRestore } = require('../src/restore-coordinator');
-const { createBackup, stageRestore, applyStaged } = require('../src/backup-service');
+const { performRestore } = require('../src/backup/restore-coordinator');
+const { createBackup, stageRestore, applyStaged } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -57,17 +57,17 @@ describe('pre-restore recovery archive', () => {
     const { createFakeApp, invoke } = require('./helpers/route-harness');
     const seen = [];
     const registerSettingsRoutes = loadWithFakes('routes/settings-routes', {
-      'backup-service': (actual) => ({
+      'backup/backup-service': (actual) => ({
         ...actual,
         createBackup: async (options) => { seen.push(options); return { success: true, filename: 'backup-rec.zip', sizeBytes: 10 }; },
       }),
-      'restore-coordinator': () => ({
+      'backup/restore-coordinator': () => ({
         performRestore: async ({ createRecoveryPoint }) => {
           await createRecoveryPoint();
           return { status: 200, body: { success: true } };
         },
       }),
-      'config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => [] }),
+      'config/config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => [] }),
       logger: () => ({ createContextLogger: () => logger }),
     });
     const app = createFakeApp();

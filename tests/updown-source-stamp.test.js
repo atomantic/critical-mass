@@ -16,7 +16,7 @@ const {
   UPDOWN_STATE_FORMAT_VERSION,
   findIncompatiblePayloadReason,
   validatePersistedPayload,
-} = require('../src/persisted-payload-validation')
+} = require('../src/storage/persisted-payload-validation')
 
 const T0 = Date.UTC(2026, 0, 1)
 const candle = (timestamp, close) => ({ timestamp, open: close, high: close, low: close, close, volume: 1 })

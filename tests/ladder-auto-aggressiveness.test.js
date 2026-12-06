@@ -5,14 +5,14 @@ const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-auto-ladder');
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const oldGetConfig = configUtils.getRegimeConfig;
 const oldUpdate = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 configUtils.getRegimeConfig = (...args) => ({ ...oldGetConfig(...args), macroEnabled: true });
-const macroModule = require('../src/macro-regime');
+const macroModule = require('../src/regime/macro-regime');
 const oldMacro = macroModule.createMacroRegime;
-const { computeAutoSizeMultiplier } = require('../src/auto-aggressiveness');
+const { computeAutoSizeMultiplier } = require('../src/regime/auto-aggressiveness');
 let nextSignal;
 macroModule.createMacroRegime = (_exchange, config) => {
   const signal = nextSignal;
@@ -26,7 +26,7 @@ macroModule.createMacroRegime = (_exchange, config) => {
     },
   };
 };
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 const engines = [];
 after(() => {
   for (const eng of engines) eng._test.clearTimers();

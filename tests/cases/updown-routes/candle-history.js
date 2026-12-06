@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const registerUpdownRoutes = require('../../../src/updown').registerFeatureRoutes;
 const { createUpDownService } = require('../../../src/updown/updown-service');
 const { createPriceSources } = require('../../../src/updown/price-source');
-const { TIMEFRAME_KEYS } = require('../../../src/candle-aggregator');
+const { TIMEFRAME_KEYS } = require('../../../src/storage/candle-aggregator');
 
 const createFakeApp = () => {
   const handlers = {};

@@ -2,8 +2,8 @@ require('./src/runtime-env').loadRuntimeEnv();
 
 const { log } = require('./src/logger');
 const { getAdapter } = require('./src/adapters');
-const { getConfiguredFunds, getFundConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency } = require('./src/config-utils');
-const { guardCurrentLayout } = require('./src/layout-preflight');
+const { getConfiguredFunds, getFundConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency } = require('./src/config/config-utils');
+const { guardCurrentLayout } = require('./src/config/layout-preflight');
 
 const COMMANDS = ['debug', 'exchanges'];
 

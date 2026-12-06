@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { inspectLegacyLayout, guardCurrentLayout } = require('../src/layout-preflight');
-const { EXIT_STARTUP_REFUSED } = require('../src/layout-preflight');
+const { inspectLegacyLayout, guardCurrentLayout } = require('../src/config/layout-preflight');
+const { EXIT_STARTUP_REFUSED } = require('../src/config/layout-preflight');
 
 const fixture = (t) => {
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-layout-floor-'));

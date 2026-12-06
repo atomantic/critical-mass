@@ -1,9 +1,9 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPositionSizer } = require('../src/position-sizer');
+const { createPositionSizer } = require('../src/regime/position-sizer');
 const { floorToIncrement } = require('../src/shared-utils');
-const { isStrandedDustBody } = require('../src/regime-pure-helpers');
+const { isStrandedDustBody } = require('../src/regime/regime-pure-helpers');
 const { loadWithFakes } = require('./helpers/module-fakes');
 
 /** @param {number} assetQty
@@ -24,7 +24,7 @@ const makeHarness = (assetQty, baseMinSize = '0.29', { baseIncrement = '0.01', a
   const inFlight = new Set();
   const positionSizer = createPositionSizer('test', config);
   // The module captures its trade-event emitter at load, so reload it over a fake.
-  const { createTpPlacement } = loadWithFakes('regime-tp-placement', {
+  const { createTpPlacement } = loadWithFakes('regime/regime-tp-placement', {
     'trade-events': (actual) => ({ ...actual, tradeEvents: { emitTradeEvent: (...args) => events.push(args[3]) } }),
   });
   const { placeBodyTp, planBodyTp, sizeBodyTpAt } = createTpPlacement({

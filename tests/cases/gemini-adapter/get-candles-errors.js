@@ -3,7 +3,7 @@ const { fetchFixture } = require('../../helpers/fetch-fixture');
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createGeminiAdapter } = require('../../../src/adapters/gemini/api');
-const { instrumentAdapterForHealth } = require('../../../src/health-monitor');
+const { instrumentAdapterForHealth } = require('../../../src/engine/health-monitor');
 
 const originalFetch = global.fetch;
 let adapter;

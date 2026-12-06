@@ -23,7 +23,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { registerEngineRecalculateHandler } = require('../src/engine-recalculate-handler');
+const { registerEngineRecalculateHandler } = require('../src/engine/engine-recalculate-handler');
 const { fundKey, readBooleanFlag } = require('../src/shared-utils');
 
 const EXCHANGE = 'coinbase';
@@ -455,7 +455,7 @@ describe('engine-recalculate-handler', () => {
     });
 
     it('translateActiveCycleId keeps an unrenamed marker and upgrades legacy state only on rename', () => {
-      const { translateActiveCycleId } = require('../src/engine-recalculate-handler');
+      const { translateActiveCycleId } = require('../src/engine/engine-recalculate-handler');
       assert.equal(translateActiveCycleId('cycle-4', { idMap: {} , activeCycleId: 'cycle-2' }), null);
       assert.equal(translateActiveCycleId('cycle-4', { idMap: { 'cycle-4': 'cycle-5' } }), 'cycle-5');
       assert.equal(translateActiveCycleId(undefined, { idMap: {}, activeCycleId: 'cycle-2' }), null);

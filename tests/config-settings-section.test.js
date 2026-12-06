@@ -6,7 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createSection } = require('../src/config-settings/section');
+const { createSection } = require('../src/config/settings/section');
 const sections = require('../shared/settings-sections.mjs');
 
 /** A section over an in-memory config, with a logger that records warnings. */

@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createDryRunExecutor } = require('../src/dry-run-executor');
+const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 
 // Minimal config: only the fields exercised by the body-TP round-trip path.
 const baseConfig = (overrides = {}) => ({

@@ -431,7 +431,7 @@ const parseArgs = (argv) => {
  * Read the inputs, fetch candles for times outside the second files, print the report.
  * @param {{argv?: string[], dataDir?: string, fetchJson?: (url: string) => Promise<any>, print?: (s: string) => void}} [opts]
  */
-const run = async ({ argv = [], dataDir = require('../src/paths').DATA_DIR, fetchJson = defaultFetchJson, print = console.log } = {}) => {
+const run = async ({ argv = [], dataDir = require('../src/config/paths').DATA_DIR, fetchJson = defaultFetchJson, print = console.log } = {}) => {
   const { since, json } = parseArgs(argv)
   const historyFile = path.join(dataDir, 'updown', 'import', 'order-history.jsonl')
   const orders = fs.existsSync(historyFile)

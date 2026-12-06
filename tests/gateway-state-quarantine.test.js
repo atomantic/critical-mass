@@ -6,11 +6,11 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 
-const { quarantineIfUnreadable } = require('../src/state-file-quarantine');
+const { quarantineIfUnreadable } = require('../src/storage/state-file-quarantine');
 const { createUpDownService } = require('../src/updown/updown-service');
 const { createPriceSources } = require('../src/updown/price-source');
 const { createSentinelService } = require('../src/sentinel/sentinel-service');
-const { createOperatorAuth } = require('../src/operator-auth');
+const { createOperatorAuth } = require('../src/gateway/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
 
 const dirs = [];

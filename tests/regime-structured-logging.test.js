@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createMacroRegime } = require('../src/macro-regime');
-const { createRegimeDetector } = require('../src/regime-detector');
-const { createRiskManager } = require('../src/risk-manager');
-const { initializeApyTracking } = require('../src/apy-calculator');
-const { createTpOptimizer } = require('../src/tp-optimizer');
-const { createSizeOptimizer } = require('../src/size-optimizer');
+const { createMacroRegime } = require('../src/regime/macro-regime');
+const { createRegimeDetector } = require('../src/regime/regime-detector');
+const { createRiskManager } = require('../src/regime/risk-manager');
+const { initializeApyTracking } = require('../src/ledger/apy-calculator');
+const { createTpOptimizer } = require('../src/regime/tp-optimizer');
+const { createSizeOptimizer } = require('../src/regime/size-optimizer');
 
 const contextFor = (lines, prefix) => {
   const line = lines.find(candidate => candidate.startsWith(prefix));
@@ -20,7 +20,7 @@ const contextFor = (lines, prefix) => {
 
 describe('regime stack structured logging', () => {
   it('keeps regime orchestration off direct console calls', () => {
-    const source = fs.readFileSync(path.join(__dirname, '../src/regime-engine.js'), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, '../src/regime/regime-engine.js'), 'utf8');
     assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/);
     assert.match(source, /createContextLogger\(\{ exchange, pair \}\)/);
   });

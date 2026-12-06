@@ -1,5 +1,5 @@
 // @ts-check
-const hierarchy = require('../src/celestial-hierarchy');
+const hierarchy = require('../src/regime/celestial-hierarchy');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 //
 // Issue #1398: a body take-profit that partially filled while the engine was
@@ -13,10 +13,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const fundPaths = require('../src/fund-paths');
-const configUtils = require('../src/config-utils');
+const fundPaths = require('../src/config/fund-paths');
+const configUtils = require('../src/config/config-utils');
 const adapters = require('../src/adapters');
-const celestial = require('../src/celestial-hierarchy');
+const celestial = require('../src/regime/celestial-hierarchy');
 
 const originalDir = fundPaths.getExchangeDataDir;
 const originalConfig = configUtils.getRegimeConfig;
@@ -37,10 +37,10 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8,
  * TP `sell` resting for the whole body; 0.3 BTC of it filled while offline.
  */
 const setup = () => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  delete require.cache[require.resolve('../src/regime-engine')];
-  const { createRegimeEngine } = require('../src/regime-engine');
-  const { repairHistoricalFillAnnotations } = require('../src/regime-fill-annotations');
+  delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+  delete require.cache[require.resolve('../src/regime/regime-engine')];
+  const { createRegimeEngine } = require('../src/regime/regime-engine');
+  const { repairHistoricalFillAnnotations } = require('../src/regime/regime-fill-annotations');
   engine = createRegimeEngine('coinbase', PAIR, { productId: PAIR, dryRun: false });
   const ledger = engine.getFillLedger();
   ledger.setCurrentCycleId('cycle-1', T0);
@@ -116,8 +116,8 @@ describe('boot repair of a still-resting body TP with an offline partial (issue 
     configUtils.getRegimeConfig = originalConfig;
     configUtils.updateRegimeConfig = originalUpdate;
     adapters.getAdapter = originalAdapter;
-    delete require.cache[require.resolve('../src/regime-engine')];
-    delete require.cache[require.resolve('../src/fill-ledger')];
+    delete require.cache[require.resolve('../src/regime/regime-engine')];
+    delete require.cache[require.resolve('../src/ledger/fill-ledger')];
     fs.rmSync(root, { recursive: true, force: true });
   });
 

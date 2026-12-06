@@ -9,10 +9,10 @@ const crypto = require('crypto');
 // ---------------------------------------------------------------------------
 // Module-level setup: patch getExchangeDataDir so fill-ledger writes to tmpdir
 // ---------------------------------------------------------------------------
-const fillLedgerPath = require.resolve('../src/fill-ledger');
+const fillLedgerPath = require.resolve('../src/ledger/fill-ledger');
 
 // Ensure the fund-paths module is loaded so we can patch it
-const fundPaths = require('../src/fund-paths');
+const fundPaths = require('../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
 /** @type {string|null} tmp directory for the current test */
@@ -24,7 +24,7 @@ let tmpDir = null;
  */
 const freshFillLedgerModule = () => {
   delete require.cache[fillLedgerPath];
-  return require('../src/fill-ledger');
+  return require('../src/ledger/fill-ledger');
 };
 
 // ---------------------------------------------------------------------------
@@ -1165,7 +1165,7 @@ describe('Fill Ledger', () => {
 
     // Reload and verify the mutation survived.
     delete require.cache[fillLedgerPath];
-    const { createFillLedger: fresh } = require('../src/fill-ledger');
+    const { createFillLedger: fresh } = require('../src/ledger/fill-ledger');
     const reloaded = fresh('test-exchange');
     const fills = reloaded.getFillsForOrder('o-1');
     assert.equal(fills.length, 1);
@@ -1648,7 +1648,7 @@ describe('Fill Ledger', () => {
 
       lines.length = 0;
       delete require.cache[fillLedgerPath];
-      const { createFillLedger: createFillLedger2 } = require('../src/fill-ledger');
+      const { createFillLedger: createFillLedger2 } = require('../src/ledger/fill-ledger');
       createFillLedger2(exchange); // default: not quiet
       const loudRepairLines = lines.filter((l) => l.includes('Repaired') && l.includes('negative-holdback'));
       assert.ok(loudRepairLines.length >= 1, 'non-quiet load should emit the repair log line');
@@ -2748,8 +2748,8 @@ describe('Fill Ledger', () => {
       assert.equal(real.cyclesCompleted, 0);
     });
 
-    it('asserts 0.5 appears exactly once, as the named constant in src/fill-ledger-recalc.js', () => {
-      const count = (file) => (fs.readFileSync(path.join(__dirname, '../src', file), 'utf8').match(/0\.5/g) || []).length;
+    it('asserts 0.5 appears exactly once, as the named constant in src/ledger/fill-ledger-recalc.js', () => {
+      const count = (file) => (fs.readFileSync(path.join(__dirname, '../src/ledger', file), 'utf8').match(/0\.5/g) || []).length;
       assert.equal(count('fill-ledger-recalc.js'), 1, 'expected 0.5 to appear exactly once in fill-ledger-recalc.js');
       assert.equal(count('fill-ledger.js'), 0, 'the ledger must use CYCLE_COMPLETE_SELL_RATIO, not a literal');
     });

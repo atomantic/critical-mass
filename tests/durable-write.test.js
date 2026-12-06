@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { atomicWriteSync, fsyncFile } = require('../src/durable-write');
+const { atomicWriteSync, fsyncFile } = require('../src/storage/durable-write');
 
 const fixture = (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'durable-write-')));
@@ -29,7 +29,7 @@ test('config save flushes bytes before publication and directory afterward with 
     return sync(fd);
   });
   t.mock.method(fs, 'renameSync', (...args) => { operations.push('rename'); return rename(...args); });
-  require('../src/config-utils').writeUserConfigFile({ saved: true }, file);
+  require('../src/config/config-utils').writeUserConfigFile({ saved: true }, file);
   assert.deepEqual(operations, ['file-fsync', 'rename', 'directory-fsync']);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { saved: true });
@@ -93,8 +93,8 @@ test('real directory flush failures propagate after publication without leaking 
 for (const code of ['EINVAL', 'EPERM']) {
   test(`DCA import commits its targets and removes its journal with directory fsync ${code}`, (t) => {
     const dir = fixture(t);
-    const fundPaths = require('../src/fund-paths');
-    const txn = require('../src/dca-conversion-transaction');
+    const fundPaths = require('../src/config/fund-paths');
+    const txn = require('../src/dca-legacy/dca-conversion-transaction');
     unsupportedDirectorySync(t, code);
     t.mock.method(fundPaths, 'getExchangeDataDir', () => dir);
     const fundDir = path.join(dir, 'AAA-USD');
@@ -126,7 +126,7 @@ test('restore preserves staged permissions for a new destination under a stricte
   const source = path.join(stageDir, 'new.json');
   fs.writeFileSync(source, '{"restored":true}');
   fs.chmodSync(source, 0o640);
-  const { applyStagedFiles } = require('../src/restore-apply');
+  const { applyStagedFiles } = require('../src/backup/restore-apply');
   const mask = process.umask(0o077);
   try {
     // Characterize copyFileSync's original permission behavior independently.

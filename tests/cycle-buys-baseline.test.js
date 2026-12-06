@@ -13,20 +13,20 @@ const path = require('path');
 
 const {
   deriveCycleBuys, applyCycleBuysAutoReset, clearCycleBuysBaseline, remapCycleBuysBaseline,
-} = require('../src/cycle-buys-baseline');
-const { createFillLedger } = require('../src/fill-ledger');
+} = require('../src/ledger/cycle-buys-baseline');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
-const { createRiskManager } = require('../src/risk-manager');
-const { createEntryEvaluator } = require('../src/regime-entry');
-const { createEngineLocks } = require('../src/engine-locks');
-const { restorePersistedCycleId } = require('../src/regime-fill-annotations');
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRiskManager } = require('../src/regime/risk-manager');
+const { createEntryEvaluator } = require('../src/regime/regime-entry');
+const { createEngineLocks } = require('../src/engine/engine-locks');
+const { restorePersistedCycleId } = require('../src/regime/regime-fill-annotations');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 const {
   createInitialRegimePositionState, saveFundRegimeState, loadFundRegimeState,
-} = require('../src/regime-state-store');
+} = require('../src/regime/regime-state-store');
 
 const TEST_PAIR = '__test2487__';
-const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 after(() => fs.rmSync(JUNK_DIR, { recursive: true, force: true }));
 
 const HOUR_MS = 60 * 60 * 1000;

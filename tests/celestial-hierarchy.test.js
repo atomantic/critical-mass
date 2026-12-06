@@ -21,7 +21,7 @@ const {
   buildBodyTpOrder,
   buildPersistedPendingOrders,
   buildCelestialPayload,
-} = require('../src/celestial-hierarchy');
+} = require('../src/regime/celestial-hierarchy');
 
 // ============================================================================
 // Helpers

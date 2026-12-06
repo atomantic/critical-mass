@@ -6,10 +6,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { createRegimeEngine } = require('../../../src/regime-engine');
+const { createRegimeEngine } = require('../../../src/regime/regime-engine');
 
 const TEST_PAIR = '__test1594__';
-const JUNK_DIR = path.join(require('../../../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../../../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 
 const engines = [];
 after(() => {

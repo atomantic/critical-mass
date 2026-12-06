@@ -3,7 +3,7 @@
 // for intents with no client order id or whose id lookup came back empty.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { findPlacementOnExchange, MIN_INTENT_AGE_MS } = require('../src/placement-evidence');
+const { findPlacementOnExchange, MIN_INTENT_AGE_MS } = require('../src/storage/placement-evidence');
 
 const DISPATCHED_AT = Date.parse('2026-10-20T03:46:30.811Z');
 const NOW = DISPATCHED_AT + 12 * 60 * 60_000;

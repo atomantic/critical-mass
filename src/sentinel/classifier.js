@@ -8,8 +8,8 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { SENTINEL_DEFAULTS } = require('../config-utils');
-const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../ai-security');
+const { SENTINEL_DEFAULTS } = require('../config/config-utils');
+const { extractJsonObject, scrubSecretText, stripThinkBlocks } = require('../gateway/ai-security');
 const { MAX_TITLE_LENGTH } = require('./feed-poller');
 
 /** Classification is provider-scoped; the provider travels per call. */

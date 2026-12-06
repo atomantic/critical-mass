@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTtlStore } = require('../src/ttl-store');
+const { createTtlStore } = require('../src/storage/ttl-store');
 
 describe('TTL store', () => {
   it('expires entries and remains compatible with Map snapshots', (t) => {

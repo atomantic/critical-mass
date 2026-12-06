@@ -13,7 +13,7 @@ const restoreWebSocket = installFakeWebSocket();
 after(restoreWebSocket);
 
 const { createWebSocketFeed } = require('../src/websocket-feed');
-const { createTradeWindow } = require('../src/trade-window');
+const { createTradeWindow } = require('../src/regime/trade-window');
 
 const open = (t, exchange, productId, config = {}) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });

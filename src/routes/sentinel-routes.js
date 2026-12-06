@@ -9,7 +9,7 @@ const { createContextLogger } = require('../logger');
 const { checkHttpUrl } = require('../bounded-fetch');
 const { registerMonitorRoutes } = require('./route-utils');
 const { validateConfigUpdate } = require('../schema-validate');
-const { SENTINEL_CONFIG_SCHEMA } = require('../config-settings/sentinel');
+const { SENTINEL_CONFIG_SCHEMA } = require('../config/settings/sentinel');
 
 /**
  * Context logger for the Sentinel routes. Sentinel watches news feeds rather

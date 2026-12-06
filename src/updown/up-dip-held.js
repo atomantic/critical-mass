@@ -20,7 +20,7 @@ const { UP_DIP_PARAMS, decideUpDip, markPosition, nextExpiryMs } = require('./up
 const { FEE_PER_CONTRACT, maxPayoutForRange } = require('./app-order-history');
 const { parseFiniteNumber } = require('./vision-client');
 const { round2 } = require('../value-guards');
-const { TIMEFRAMES } = require('../candle-aggregator');
+const { TIMEFRAMES } = require('../storage/candle-aggregator');
 
 const MINUTE_MS = 60_000;
 /** The paper book evaluates every completed 1m bar; older features mean the feed stalled. */

@@ -26,7 +26,7 @@ const path = require('path');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { restQueueTiming } = require('../src/adapters/base-adapter');
-const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/health-monitor');
+const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/engine/health-monitor');
 
 let originalFetch;
 let keysPaths;

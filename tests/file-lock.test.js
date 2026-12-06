@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
   EMPTY_LOCK_GRACE_MS, tryLock, acquireLock, acquireLockAsync, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
-} = require('../src/file-lock');
+} = require('../src/storage/file-lock');
 
 const fixture = (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-file-lock-'));
@@ -232,8 +232,8 @@ it('waitForLockAsync backs off exponentially bounded by maxPollMs and remaining 
 });
 
 it('withConfigWriteLockAsync and applyStagedFilesAsync wait without blocking the event loop', async (t) => {
-  const { withConfigWriteLockAsync, CONFIG_LOCK_DIR } = require('../src/config-utils');
-  const { applyStagedFilesAsync, OWNER_DIR, OWNER_PREFIX } = require('../src/restore-apply');
+  const { withConfigWriteLockAsync, CONFIG_LOCK_DIR } = require('../src/config/config-utils');
+  const { applyStagedFilesAsync, OWNER_DIR, OWNER_PREFIX } = require('../src/backup/restore-apply');
 
   const dataDir = fixture(t);
   fs.mkdirSync(dataDir, { recursive: true });

@@ -21,7 +21,7 @@ const contextFor = (lines, prefix) => {
 describe('core utility structured logging', () => {
   it('keeps configuration and shared utility modules off direct console calls', () => {
     for (const relativePath of [
-      '../src/config-utils.js',
+      '../src/config/config-utils.js',
       '../src/shared-utils.js',
       '../src/async-mutex.js',
     ]) {

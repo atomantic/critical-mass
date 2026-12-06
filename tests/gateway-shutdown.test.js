@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const express = require('express');
-const { createGatewayShutdown, closeGatewayListeners, SHUTDOWN_TIMEOUT_MS } = require('../src/gateway-shutdown');
+const { createGatewayShutdown, closeGatewayListeners, SHUTDOWN_TIMEOUT_MS } = require('../src/gateway/gateway-shutdown');
 const { deferred } = require('./helpers/deferred');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -43,7 +43,7 @@ describe('gateway shutdown owns admitted work', () => {
           cryptocomCandles: { stop: () => calls.push('cryptocomCandles') },
           btcFeedService: { stop: () => calls.push('btcFeed') },
         }, () => maintenance),
-        'log-stream-manager': (actual) => ({ ...actual, createLogStreamRegistry: () => ({
+        'gateway/log-stream-manager': (actual) => ({ ...actual, createLogStreamRegistry: () => ({
           ...actual.createLogStreamRegistry(), stopAll: () => calls.push('logs'),
         }) }),
       });
@@ -168,7 +168,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('closes realtime connections on every attached listener before the listeners finish closing', async () => {
-    const { createRealtimeBus } = require('../src/realtime-bus');
+    const { createRealtimeBus } = require('../src/gateway/realtime-bus');
     const servers = [http.createServer(), http.createServer()];
     const bus = createRealtimeBus({ httpServer: servers[0] });
     bus.attach(servers[1]);
@@ -190,7 +190,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('stopProducers runs all stops synchronously and awaits async producer flushes', async () => {
-    const { stopProducers } = require('../src/gateway-features');
+    const { stopProducers } = require('../src/gateway/gateway-features');
     const flush = deferred();
     const order = [];
     const result = stopProducers([

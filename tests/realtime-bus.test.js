@@ -16,11 +16,11 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 
-const { createGatewayFeatures } = require('../src/gateway-features');
-const { createGatewayWriters } = require('../src/gateway-features');
-const { buildRuntimeHealth } = require('../src/runtime-health');
-const { createRealtimeBus } = require('../src/realtime-bus');
-const { createOperatorAuth, COOKIE_NAME } = require('../src/operator-auth');
+const { createGatewayFeatures } = require('../src/gateway/gateway-features');
+const { createGatewayWriters } = require('../src/gateway/gateway-features');
+const { buildRuntimeHealth } = require('../src/gateway/runtime-health');
+const { createRealtimeBus } = require('../src/gateway/realtime-bus');
+const { createOperatorAuth, COOKIE_NAME } = require('../src/gateway/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
 
 const PASSWORD = 'realtime-bus-password';

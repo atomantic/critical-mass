@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { trackPendingWrite } = require('../pending-writes');
+const { trackPendingWrite } = require('../storage/pending-writes');
 
 /**
  * @param {string} label the pending-write label a restore drains

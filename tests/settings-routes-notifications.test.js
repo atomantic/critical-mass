@@ -14,16 +14,16 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
-const { createNotifier } = require('../src/notifier');
+const { createNotifier } = require('../src/gateway/notifier');
 const { tradeEvents } = require('../src/trade-events');
 
 /** Let queued microtasks (fetch mock resolution, .json() await, etc) settle. */
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
 const SECRET_TOKEN = '123456:SECRET-BOT-TOKEN-abcdef';
 

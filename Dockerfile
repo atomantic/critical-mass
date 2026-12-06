@@ -30,7 +30,7 @@ ENV PM2_DISABLE_VERSION_CHECK=1
 ENV PM2_HOME=/opt/pm2-home
 RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
-# zip/unzip are used by src/backup-service.js for archive create/restore.
+# zip/unzip are used by src/backup/backup-service.js for archive create/restore.
 # The OpenSSL minimums pull in the fix for CVE-2026-124709 ahead of the base image.
 # BusyBox and its installed subpackages need the fix for CVE-2026-140044.
 RUN apk add --no-cache zip unzip 'zlib>=1.4-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \

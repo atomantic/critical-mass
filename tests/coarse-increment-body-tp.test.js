@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-coarse-increment-tp-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -24,12 +24,12 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createOrderExecutor } = require('../src/order-executor');
-const { createTpPlacement } = require('../src/regime-tp-placement');
-const { createPositionSizer } = require('../src/position-sizer');
-const { createInitialRegimePositionState, loadFundRegimeState } = require('../src/regime-state-store');
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { createTpPlacement } = require('../src/regime/regime-tp-placement');
+const { createPositionSizer } = require('../src/regime/position-sizer');
+const { createInitialRegimePositionState, loadFundRegimeState } = require('../src/regime/regime-state-store');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 const { prepareLimitOrder } = require('../src/adapters/normalize');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 
@@ -51,7 +51,7 @@ const nextPair = () => `__coarse_${process.pid}_${++pairSeq}__`;
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
-/** @returns {import('../src/celestial-hierarchy').CelestialBody} */
+/** @returns {import('../src/regime/celestial-hierarchy').CelestialBody} */
 const makeBody = ({ id = 'body-coarse-1', assetQty, avgPrice, costBasis = assetQty * avgPrice, buyOrderId = 'buy-coarse-1' }) => ({
   id,
   tier: 'satellite',

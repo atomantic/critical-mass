@@ -8,7 +8,7 @@
 
 const { registerMonitorRoutes } = require('./route-utils');
 const { validateConfigUpdate } = require('../schema-validate');
-const { ARBITRAGE_CONFIG_SCHEMA } = require('../config-settings/arbitrage');
+const { ARBITRAGE_CONFIG_SCHEMA } = require('../config/settings/arbitrage');
 
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app

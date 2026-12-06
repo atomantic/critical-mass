@@ -28,7 +28,7 @@ const isolatedData = createIsolatedDataDir('cm-ladder-cancel-cycle-boundary-test
 
 // updateRegimeConfig persists per-pair into the shared config — neutralize it
 // BEFORE regime-engine is required (it destructures the function at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -36,9 +36,9 @@ const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
 adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createOrderExecutor } = require('../src/order-executor');
-const celestialHierarchy = require('../src/celestial-hierarchy');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
 const { deferred } = require('./helpers/deferred');
 
 let pairSeq = 0;

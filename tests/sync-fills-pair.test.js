@@ -42,8 +42,8 @@ require.cache[adaptersPath] = /** @type {any} */ ({
   },
   children: [],
 });
-delete require.cache[require.resolve('../src/sync-fills')];
-const { getUnaccountedFills } = require('../src/sync-fills');
+delete require.cache[require.resolve('../src/ledger/sync-fills')];
+const { getUnaccountedFills } = require('../src/ledger/sync-fills');
 
 const fakeFillLedger = {
   getAllFills: () => [],

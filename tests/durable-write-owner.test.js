@@ -24,7 +24,7 @@ test('publication discovery detects direct, copied and descriptor writes but exc
 
 test('durable publication has one owner, with explicit migration and backup staging exceptions', () => {
   const root = path.join(__dirname, '..', 'src');
-  const allowlist = new Set(['durable-write.js', 'migration.js', 'legacy-namespace-migration.js', 'backup-service.js']);
+  const allowlist = new Set(['storage/durable-write.js', 'config/migration.js', 'config/legacy-namespace-migration.js', 'backup/backup-service.js']);
   const offenders = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -37,9 +37,9 @@ test('durable publication has one owner, with explicit migration and backup stag
   };
   walk(root);
   assert.deepEqual(offenders, [], 'Move new file publishers into durable-write.js');
-  const owner = fs.readFileSync(path.join(root, 'durable-write.js'), 'utf8');
+  const owner = fs.readFileSync(path.join(root, 'storage/durable-write.js'), 'utf8');
   assert.deepEqual([...owner.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]).sort(), ['crypto', 'fs', 'path', './fsync-dir'].sort());
-  for (const name of ['migration.js', 'logger.js']) {
-    assert.doesNotMatch(fs.readFileSync(path.join(root, name), 'utf8'), /require\(['"]\.\/(?:dca-legacy-state|regime-state-store)['"]\)/);
+  for (const name of ['config/migration.js', 'logger.js']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(root, name), 'utf8'), /require\(['"][^'"]*(?:dca-legacy-state|regime-state-store)['"]\)/);
   }
 });

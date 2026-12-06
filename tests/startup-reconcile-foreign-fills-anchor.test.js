@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-reconcile-foreign-fills-t
 
 // Neutralize the size optimizer's shared-config write BEFORE regime-engine
 // is required (it destructures updateRegimeConfig at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -40,8 +40,8 @@ const originalGetAdapter = adapters.getAdapter;
 let currentAdapter = {};
 adapters.getAdapter = () => currentAdapter;
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const celestialHierarchy = require('../src/celestial-hierarchy');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
 
 const engines = [];
 after(async () => {

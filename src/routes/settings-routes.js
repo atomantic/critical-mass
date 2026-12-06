@@ -3,7 +3,7 @@
  * Settings Routes: Aggressiveness Presets, Notifications, Backups
  */
 
-const { getNotificationConfig, updateNotificationConfigAsync, getAggressivenessPresets, updateAggressivenessPresetsAsync, getBackupConfig, updateBackupConfigAsync, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config-utils');
+const { getNotificationConfig, updateNotificationConfigAsync, getAggressivenessPresets, updateAggressivenessPresetsAsync, getBackupConfig, updateBackupConfigAsync, maskSecret, isMaskedSecret, getConfiguredExchanges, invalidateConfigCache } = require('../config/config-utils');
 const {
   snapshotBackup,
   finalizeBackup,
@@ -17,14 +17,14 @@ const {
   stageRestore,
   checkFundStateRestorePreconditions,
   inspectBackup,
-} = require('../backup-service');
+} = require('../backup/backup-service');
 const { createContextLogger } = require('../logger');
-const { performRestore } = require('../restore-coordinator');
-const { drainPendingWrites } = require('../pending-writes');
+const { performRestore } = require('../backup/restore-coordinator');
+const { drainPendingWrites } = require('../storage/pending-writes');
 const { validateConfigUpdate } = require('../schema-validate');
-const { BACKUP_CONFIG_SCHEMA } = require('../config-settings/backup');
-const { NOTIFICATION_CONFIG_SCHEMA } = require('../config-settings/notification');
-const { PRESETS_CONFIG_SCHEMA, PresetValidationError } = require('../config-settings/aggressiveness');
+const { BACKUP_CONFIG_SCHEMA } = require('../config/settings/backup');
+const { NOTIFICATION_CONFIG_SCHEMA } = require('../config/settings/notification');
+const { PRESETS_CONFIG_SCHEMA, PresetValidationError } = require('../config/settings/aggressiveness');
 const { asyncRoute, sendValidationErrors } = require('./route-utils');
 
 /**
@@ -41,7 +41,7 @@ const settingsLogger = (route) => createContextLogger({
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway-features').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
+ * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway/gateway-features').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
  */
 module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;

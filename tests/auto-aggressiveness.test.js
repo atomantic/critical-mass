@@ -2,8 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { computeAutoSizeMultiplier, capitalGovernor } = require('../src/auto-aggressiveness');
-const { validateRegimeConfig } = require('../src/config-validator');
+const { computeAutoSizeMultiplier, capitalGovernor } = require('../src/regime/auto-aggressiveness');
+const { validateRegimeConfig } = require('../src/config/config-validator');
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} !~ ${b}`);
 
@@ -72,7 +72,7 @@ describe('computeAutoSizeMultiplier', () => {
 
 describe('config validation', () => {
   it('validates a lone changed bound against the fund\'s current partner', () => {
-    const { validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+    const { validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
     const current = { autoAggressivenessGovernorStart: 0.4, autoAggressivenessGovernorEnd: 0.9, autoAggressivenessMinMult: 0.5, autoAggressivenessMaxMult: 1.5 };
     assert.equal(validateAndSanitizeRegimeConfig({ autoAggressivenessGovernorStart: 1 }, current).valid, false);
     assert.equal(validateAndSanitizeRegimeConfig({ autoAggressivenessMaxMult: 0.3 }, current).valid, false);

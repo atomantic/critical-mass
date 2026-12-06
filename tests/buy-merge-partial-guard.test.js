@@ -21,12 +21,12 @@ const isolatedData = createIsolatedDataDir('cm-buy-merge-test');
 // register that pair as a real fund in a production install (and race a
 // running engine's own config writes). Neutralize the write BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { computeRealizedFromCyclePairs } = require('../src/fill-ledger-realized');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { computeRealizedFromCyclePairs } = require('../src/ledger/fill-ledger-realized');
 
 const TEST_PAIR = '__test201__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);

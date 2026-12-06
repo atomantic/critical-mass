@@ -7,7 +7,7 @@ const {
   resolveListenHosts,
   isGatewayOrigin,
   createCorsMiddleware,
-} = require('../../../src/gateway-listen')
+} = require('../../../src/gateway/gateway-listen')
 
 describe('isTailscaleIpv4', () => {
   it('accepts CGNAT 100.64/10', () => {
@@ -144,7 +144,7 @@ const boundPort = (server) => {
 
 describe('bindGatewayListeners', () => {
   const http = require('node:http')
-  const { bindGatewayListeners } = require('../../../src/gateway-listen')
+  const { bindGatewayListeners } = require('../../../src/gateway/gateway-listen')
   const closeAll = (servers) => Promise.all(servers.map((s) => /** @type {Promise<void>} */ (new Promise((resolve) => s.close(() => resolve())))))
 
   it('resolves only once every host is listening and returns the extra servers', async () => {
@@ -204,8 +204,8 @@ describe('bindGatewayListeners', () => {
 
 describe('watchTailscaleListeners', () => {
   const { createServer } = require('node:http')
-  const { watchTailscaleListeners } = require('../../../src/gateway-listen')
-  const { closeGatewayListeners } = require('../../../src/gateway-shutdown')
+  const { watchTailscaleListeners } = require('../../../src/gateway/gateway-listen')
+  const { closeGatewayListeners } = require('../../../src/gateway/gateway-shutdown')
 
   // No real sockets or interfaces: a fake server that "listens" on the next tick.
   const fakeServer = (failWith) => {

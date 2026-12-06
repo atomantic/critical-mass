@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {
   contractValue, buyCost, sellProceeds, expiryMs, deriveCycles, validateAppOrder, parseOrderHistory,
 } = require('../src/updown/app-order-history');
-const { reconcile, validateLedger, validateTradeRecord } = require('../src/updown/app-history-import');
+const { reconcile, validateLedger, validateTradeRecord } = require('../src/updown/offline/app-history-import');
 
 // Two real app orders: a two-cycle row and a $500-range knock-out.
 const TWO_CYCLE = {

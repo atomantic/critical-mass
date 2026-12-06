@@ -5,7 +5,7 @@ const http = require('http');
 const {
   MAX_RESPONSE_BYTES, REDACTED, createProviderFetch, extractJsonObject,
   redactSecrets, restoreRedactedValues, scrubSecretText, stripThinkBlocks, validateProvider,
-} = require('../src/ai-security');
+} = require('../src/gateway/ai-security');
 
 describe('AI provider response text', () => {
   it('redacts literal keys and common tokens while preserving JSON diagnostics', () => {

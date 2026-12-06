@@ -15,7 +15,7 @@ const { spawnSync } = require('child_process');
 // The service's list/prune entry points use module-level paths. Bind this
 // isolated test process to a temporary data root before loading the service;
 // no test may enumerate, overwrite, or prune the operator's actual backups.
-const pathsModule = require('../src/paths');
+const pathsModule = require('../src/config/paths');
 const originalPaths = { ...pathsModule };
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-backup-service-test-'));
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -30,10 +30,10 @@ const {
   pruneBackups,
   inspectBackup,
   getNewestBackupTimeAsync,
-} = require('../src/backup-service');
+} = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
-const { isRestoreSkippedPath, spawnAsync } = require('../src/backup-common');
-const { GLOBAL_DEFAULTS } = require('../src/config-utils');
+const { isRestoreSkippedPath, spawnAsync } = require('../src/backup/backup-common');
+const { GLOBAL_DEFAULTS } = require('../src/config/config-utils');
 Object.assign(pathsModule, originalPaths);
 after(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
 

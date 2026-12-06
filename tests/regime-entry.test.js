@@ -8,13 +8,13 @@
 // flash-cancel, admission and cap-alert suites that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEntryEvaluator, CAP_ALERT_LABELS } = require('../src/regime-entry');
-const { createEngineLocks } = require('../src/engine-locks');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
+const { createEntryEvaluator, CAP_ALERT_LABELS } = require('../src/regime/regime-entry');
+const { createEngineLocks } = require('../src/engine/engine-locks');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
-const { createRiskManager } = require('../src/risk-manager');
-const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime-pure-helpers');
+const { createRiskManager } = require('../src/regime/risk-manager');
+const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 
 describe('resolveEffectiveEntryMode', () => {
   const expanded = { realizedVol: 2, volBaseline: 1 };
@@ -62,7 +62,7 @@ const make = (overrides = {}) => {
   const positionState = createInitialRegimePositionState();
   const live = {
     adapter: { getAccountBalance: async (currency) => { calls.push(['getAccountBalance', currency]); return { available: 1000 }; } },
-    orderExecutor: /** @type {import('../src/regime-entry').EntryExecutor} */ ({
+    orderExecutor: /** @type {import('../src/regime/regime-entry').EntryExecutor} */ ({
       getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
       placeEntryBid: async (...args) => {
         calls.push(['placeEntryBid', ...args.slice(0, 6)]);

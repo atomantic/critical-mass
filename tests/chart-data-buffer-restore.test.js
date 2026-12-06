@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-chart-restore');
-const { getChartDataBuffer, removeAllChartDataBuffers } = require('../src/chart-data-buffer');
+const { getChartDataBuffer, removeAllChartDataBuffers } = require('../src/storage/chart-data-buffer');
 
 it('retires chart timers and reloads restored history into a fresh buffer', (t) => {
   const now = Date.now();

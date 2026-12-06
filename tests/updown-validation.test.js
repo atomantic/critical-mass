@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { validateCandles, aggregateComplete, generateDecisions, evaluatePolicy, walkForward } = require('../src/updown/validation')
+const { validateCandles, aggregateComplete, generateDecisions, evaluatePolicy, walkForward } = require('../src/updown/offline/validation')
 const { createSignalEngine } = require('../src/updown/signal-engine')
 const { createPerpBook } = require('../src/updown/perp-book')
 const candles = (n) => Array.from({ length: n }, (_, i) => ({ timestamp: i * 60000,
@@ -76,7 +76,7 @@ test('future candles cannot change past decisions or training selection', () => 
 })
 
 test('direction evaluation uses disjoint windows and matched baseline samples', () => {
-  const { scoreDirections } = require('../src/updown/validation')
+  const { scoreDirections } = require('../src/updown/offline/validation')
   const c = candles(7)
   c[2].close = 105; c[4].close = 95
   const d = c.map(v => ({ timestamp: v.timestamp + 60000, type: 'BUY', score: 40 }))

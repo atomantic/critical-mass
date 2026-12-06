@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTransactionsReadView } = require('../src/transactions-regime-query');
+const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 

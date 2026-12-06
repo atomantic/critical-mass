@@ -6,14 +6,14 @@ const fs = require('fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
-const { previewConversion } = require('../src/dca-converter');
-const { getStateFile } = require('../src/dca-legacy-state');
+const configUtils = require('../src/config/config-utils');
+const { previewConversion } = require('../src/dca-legacy/dca-converter');
+const { getStateFile } = require('../src/dca-legacy/dca-legacy-state');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
-const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/regime-preset-contract');
+const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-contract');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 // A coinbase fund whose stored regime block carries three dead keys (mirrors the

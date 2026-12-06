@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { LIFECYCLE, closeDrainedEmptyPosition } = require('../src/regime-state-store');
+const { LIFECYCLE, closeDrainedEmptyPosition } = require('../src/regime/regime-state-store');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 

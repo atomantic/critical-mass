@@ -2,7 +2,7 @@
 const { describe, it, before, after } = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
-const { createSecurityHeadersMiddleware } = require('../../../src/gateway-listen')
+const { createSecurityHeadersMiddleware } = require('../../../src/gateway/gateway-listen')
 
 describe('gateway security headers', () => {
   /** @type {import('http').Server} */

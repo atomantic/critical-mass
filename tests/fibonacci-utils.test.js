@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const fibonacciUtils = require('../src/fibonacci-utils');
+const fibonacciUtils = require('../src/regime/fibonacci-utils');
 const { FIBONACCI, getFibonacciMultiplier, getLegacyFibCycleSoldAsset } = fibonacciUtils;
 
 describe('fibonacci-utils exports', () => {

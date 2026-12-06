@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { getBaseCurrency, getQuoteCurrency } = require('../src/config-utils');
+const { getBaseCurrency, getQuoteCurrency } = require('../src/config/config-utils');
 
 // Evaluate the actual entrypoint, allowing only inert producers: no adapters,
 // migrations, credentials, network or data writes can escape this sandbox.
@@ -16,7 +16,7 @@ const runCli = async (argv, productId = 'BTC-USDC', { layoutCurrent = true, fund
   const configuredExchanges = [...new Set(fundList.map(f => f.exchange))];
   const modules = {
     './src/runtime-env': { loadRuntimeEnv: () => {} },
-    './src/layout-preflight': { guardCurrentLayout: () => {
+    './src/config/layout-preflight': { guardCurrentLayout: () => {
       calls.push(['layout-preflight']);
       if (!layoutCurrent) exitCode = 1;
       return layoutCurrent;
@@ -28,7 +28,7 @@ const runCli = async (argv, productId = 'BTC-USDC', { layoutCurrent = true, fund
         getProductIncrements: async pid => ({ id: pid, status: 'online' }),
       }),
     },
-    './src/config-utils': {
+    './src/config/config-utils': {
       getConfiguredExchanges: () => configuredExchanges,
       getConfiguredFunds: () => fundList.map(({ exchange, pair }) => ({ exchange, pair })),
       getFundConfig: (exchange, pair) => fundList.find(f => f.exchange === exchange && (!pair || f.pair === pair)) || fundList[0],

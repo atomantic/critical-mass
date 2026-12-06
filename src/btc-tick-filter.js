@@ -1,6 +1,6 @@
 // @ts-check
 const { IPC_CHANNELS } = require('./ipc/ipc-protocol');
-const { getBaseCurrency } = require('./config-utils');
+const { getBaseCurrency } = require('./config/config-utils');
 
 /**
  * Whether an engine's price tick may enter a series that is BTC by definition

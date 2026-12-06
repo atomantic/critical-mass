@@ -8,18 +8,18 @@ const path = require('path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolveDepositedCapital } = require('../src/deposited-capital');
-const { calculateApyMetrics, initializeApyTracking } = require('../src/apy-calculator');
-const { resolveDrawdownCapitalBase, computeFundEquity } = require('../src/risk-manager');
+const { resolveDepositedCapital } = require('../src/ledger/deposited-capital');
+const { calculateApyMetrics, initializeApyTracking } = require('../src/ledger/apy-calculator');
+const { resolveDrawdownCapitalBase, computeFundEquity } = require('../src/regime/risk-manager');
 const {
   createInitialRegimePositionState, createInitialRegimeState,
   loadFundRegimeState, saveFundRegimeState, getRegimeStateFile,
-} = require('../src/regime-state-store');
-const dryRunState = require('../src/dry-run-state');
-const { buildStoppedRegimeStatus } = require('../src/regime-status');
+} = require('../src/regime/regime-state-store');
+const dryRunState = require('../src/engine/dry-run-state');
+const { buildStoppedRegimeStatus } = require('../src/regime/regime-status');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 
 const DAY = 86_400_000;
 const market = { lastPrice: 100_000 };
@@ -68,9 +68,9 @@ describe('updateConfig keeps config.depositedCapital in step (#2517)', () => {
     const writes = [];
     t.mock.method(configUtils, 'updateRegimeConfig', (_e, _p, updates) => { writes.push(updates); return {}; });
     // regime-engine destructures updateRegimeConfig at require time, so load a fresh copy.
-    const enginePath = require.resolve('../src/regime-engine');
+    const enginePath = require.resolve('../src/regime/regime-engine');
     delete require.cache[enginePath];
-    const { createRegimeEngine: freshCreate } = require('../src/regime-engine');
+    const { createRegimeEngine: freshCreate } = require('../src/regime/regime-engine');
     t.after(() => { delete require.cache[enginePath]; });
 
     const live = freshCreate('coinbase', 'ZZZ-USDC', {}, {});
@@ -102,9 +102,9 @@ describe('updateConfig keeps config.depositedCapital in step (#2517)', () => {
   it('auto-derived principal excludes credited realizedPnL when maxUsdcDeployed is edited (#2837)', (t) => {
     const writes = [];
     t.mock.method(configUtils, 'updateRegimeConfig', (_e, _p, updates) => { writes.push(updates); return {}; });
-    const enginePath = require.resolve('../src/regime-engine');
+    const enginePath = require.resolve('../src/regime/regime-engine');
     delete require.cache[enginePath];
-    const { createRegimeEngine: freshCreate } = require('../src/regime-engine');
+    const { createRegimeEngine: freshCreate } = require('../src/regime/regime-engine');
     t.after(() => { delete require.cache[enginePath]; });
 
     // Principal $1000 + $500 realized profit -> maxUsdcDeployed = $1500, depositedCapital = 0 (auto-derive).
@@ -128,9 +128,9 @@ describe('updateConfig keeps config.depositedCapital in step (#2517)', () => {
   });
 
   it('setting depositedCapital: 0 invokes auto-derive rather than falling back to stale originalCapital (#2838)', (t) => {
-    const enginePath = require.resolve('../src/regime-engine');
+    const enginePath = require.resolve('../src/regime/regime-engine');
     delete require.cache[enginePath];
-    const { createRegimeEngine: freshCreate } = require('../src/regime-engine');
+    const { createRegimeEngine: freshCreate } = require('../src/regime/regime-engine');
     t.after(() => { delete require.cache[enginePath]; });
 
     const live = freshCreate('coinbase', 'AUTODERIVE-USDC', {}, {});
@@ -168,9 +168,9 @@ describe('updateConfig keeps config.depositedCapital in step (#2517)', () => {
   it('withdrawing principal down to $0 stays in house-money mode without snapping up to originalCapital (#2838)', (t) => {
     const writes = [];
     t.mock.method(configUtils, 'updateRegimeConfig', (_e, _p, updates) => { writes.push(updates); return {}; });
-    const enginePath = require.resolve('../src/regime-engine');
+    const enginePath = require.resolve('../src/regime/regime-engine');
     delete require.cache[enginePath];
-    const { createRegimeEngine: freshCreate } = require('../src/regime-engine');
+    const { createRegimeEngine: freshCreate } = require('../src/regime/regime-engine');
     t.after(() => { delete require.cache[enginePath]; });
 
     // Fund started with $1000 principal (stamping originalCapital=1000), earned $1500 profit -> maxUsdcDeployed=2500.
@@ -407,7 +407,7 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     // Simulate an engine registered in regimeEngines while start() is parked on getProductIncrements().
     let releaseIncrements;
     const incrementsGate = new Promise((resolve) => { releaseIncrements = resolve; });
-    const { createRegimeEngine } = require('../src/regime-engine');
+    const { createRegimeEngine } = require('../src/regime/regime-engine');
     const engine = createRegimeEngine(exchange, pair, {
       dryRun: false,
       regime: { maxUsdcDeployed: 5000, depositedCapital: 5000 },
@@ -459,7 +459,7 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     t.mock.method(dryRunState, 'saveState', (_ex, snapshot) => {
       snapshots.push(structuredClone(snapshot));
     });
-    const { createRegimeEngine } = require('../src/regime-engine');
+    const { createRegimeEngine } = require('../src/regime/regime-engine');
     const dry = createRegimeEngine(exchange, pair, {
       dryRun: true,
       regime: { maxUsdcDeployed: 2500, depositedCapital: 1000 },

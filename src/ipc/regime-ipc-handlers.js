@@ -13,15 +13,15 @@
  */
 
 const fs = require('fs');
-const configUtils = require('../config-utils');
-const dryRunState = require('../dry-run-state');
-const regimeStateStore = require('../regime-state-store');
-const { roundUSDC } = require('../volatility-utils');
+const configUtils = require('../config/config-utils');
+const dryRunState = require('../engine/dry-run-state');
+const regimeStateStore = require('../regime/regime-state-store');
+const { roundUSDC } = require('../regime/volatility-utils');
 const { IPC_CHANNELS } = require('./ipc-protocol');
-const { parseAggregateQuery } = require('../transactions-regime-query');
-const { hasPendingDcaImport } = require('../dca-conversion-transaction');
-const placementIntentStorage = require('../placement-intent-storage');
-const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../manual-trade-input');
+const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
+const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
+const placementIntentStorage = require('../storage/placement-intent-storage');
+const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 
 /**
  * Validate the operator-selected lower bound before an IPC scan reserves a
@@ -114,7 +114,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const startup = getStartStatus(exchange, resolvedPair);
 
     if (!engine) {
-      const { buildStoppedRegimeStatus } = require('../regime-status');
+      const { buildStoppedRegimeStatus } = require('../regime/regime-status');
       const dryRun = isDryRunFund(exchange, resolvedPair);
       // A dry-run fund's saved position is the paper one; the live file is never opened for it (#2664).
       const { state: savedState, error: stateError } = dryRun
@@ -470,7 +470,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const { startDate } = payload || {};
-    const { getUnaccountedFills } = require('../sync-fills');
+    const { getUnaccountedFills } = require('../ledger/sync-fills');
 
     const validatedStart = validateUnaccountedFillsStartDate(startDate);
     if (!validatedStart.success) return validatedStart;
@@ -566,7 +566,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       // deadline; past it, nothing may write state.json from here.
       if (remaining() <= 0) return expired();
       invalidateStandaloneLedger(exchange, pair);
-      const { executeConversion, mergeToRegime } = require('../dca-converter');
+      const { executeConversion, mergeToRegime } = require('../dca-legacy/dca-converter');
       // Both entrypoints run as one recoverable transaction (issue #860): an
       // abort before publication leaves every file untouched (executeConversion
       // restores the DCA engine's original setting itself); an interruption
@@ -604,7 +604,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const merge = mergeFlag.value;
 
     if (preview) {
-      const { previewConversion } = require('../dca-converter');
+      const { previewConversion } = require('../dca-legacy/dca-converter');
       return { success: true, preview: true, exchange, pair: resolvedPair, ...previewConversion(exchange, resolvedPair) };
     }
 

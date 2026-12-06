@@ -2,7 +2,7 @@
 // Read-only offline validation; output goes only to stdout.
 const fs = require('node:fs')
 const crypto = require('node:crypto')
-const { walkForward } = require('../src/updown/validation')
+const { walkForward } = require('../src/updown/offline/validation')
 function main(args) {
   const [file, fee, slippage, warmup = '10080', folds = '3'] = args
   if (args.length < 3 || args.length > 5 || [fee, slippage, warmup, folds].some(v => !v.trim() || !Number.isFinite(Number(v)))) {

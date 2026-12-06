@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCandleAggregator, floorTimestamp, TIMEFRAMES } = require('../src/candle-aggregator');
+const { createCandleAggregator, floorTimestamp, TIMEFRAMES } = require('../src/storage/candle-aggregator');
 
 // issue #145 — seedCandles set buffers[tf] but never current[tf]. The seed fetch
 // includes the in-progress bucket as a partial candle in the buffer; when the

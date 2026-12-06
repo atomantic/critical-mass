@@ -92,7 +92,7 @@ docker exec "$CONTAINER" sh -ec '
 sleep 10
 docker exec "$CONTAINER" node -e '
   const { spawnSync } = require("node:child_process");
-  const expected = ["critical-mass", ...require("/app/src/exchanges").map(exchange => exchange.pm2Name)];
+  const expected = ["critical-mass", ...require("/app/src/config/exchanges").map(exchange => exchange.pm2Name)];
   const { status, stdout } = spawnSync("pm2", ["jlist"], { encoding: "utf8", timeout: 5000 });
   let apps;
   try {

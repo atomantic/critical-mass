@@ -6,25 +6,25 @@ const os = require('node:os');
 const { EventEmitter } = require('node:events');
 const protocol = require('../src/ipc/ipc-protocol');
 const { apps } = require('../ecosystem.config.cjs');
-const engineMainPath = require.resolve('../src/engine-main');
+const engineMainPath = require.resolve('../src/engine/engine-main');
 const ipcServerPath = require.resolve('../src/ipc/ipc-server');
 
 // Modules the harness runs for real. Load them before any fake is installed so
 // they bind their real dependencies, and keep the real lifecycle registration
 // for the fake that wraps it.
-const { createTransactionsReadView } = require('../src/transactions-regime-query');
-const { registerEngineLifecycleHandlers: registerLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
+const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
+const { registerEngineLifecycleHandlers: registerLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { createRealtimeProxy } = require('../src/ipc/realtime-proxy');
-const { createMarketDataRegistry } = require('../src/market-data-registry');
-const { registerEngineBackupHandlers } = require('../src/engine-backup-window');
-const engineMaintenance = require('../src/engine-maintenance');
-const chartData = require('../src/chart-data-buffer');
+const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
+const { registerEngineBackupHandlers } = require('../src/engine/engine-backup-window');
+const engineMaintenance = require('../src/engine/engine-maintenance');
+const chartData = require('../src/storage/chart-data-buffer');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
-const { getExchangeKeysPath } = require('../src/fund-paths');
-require('../src/unaccounted-fills-jobs');
+const { getExchangeKeysPath } = require('../src/config/fund-paths');
+require('../src/ledger/unaccounted-fills-jobs');
 require('../src/ipc/regime-ipc-handlers');
-require('../src/ai-security');
+require('../src/gateway/ai-security');
 
 /**
  * Load a production module with some of its dependencies replaced through
@@ -77,9 +77,9 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
   const ipcDependencies = {
     '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1 },
-    '../src/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
+    '../src/storage/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
-    '../src/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
+    '../src/engine/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
   };
   const { createIPCServer } = requireWithFakes(ipcServerPath, ipcDependencies);
   const ipcOptions = {};
@@ -114,27 +114,27 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   const makeRunningReadView = createTransactionsReadView(() => pageRows, () => 'running');
   const dependencies = {
     '../src/logger': { createContextLogger: () => logger },
-    '../src/config-utils': {
+    '../src/config/config-utils': {
       initializeConfig: () => { calls.push('config'); },
       getRegimeConfig: () => marketData ? { enabled: true } : {},
       getFundConfig: () => { calls.push('fund-config'); return {}; },
       getFundsForExchange: () => { calls.push('funds'); return failFirst ? ['BTC-USD', 'ETH-USD'] : ['BTC-USD']; },
       resolveConfiguredPair: (_, pair) => ({ pair }),
     },
-    '../src/regime-engine': { createRegimeEngine: (_, pair, config, callbacks) => {
+    '../src/regime/regime-engine': { createRegimeEngine: (_, pair, config, callbacks) => {
       calls.push('construct');
       hooks.engineCallbacks = callbacks;
       return { start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
     } },
-    '../src/market-data-service': marketData || {
+    '../src/engine/market-data-service': marketData || {
       getMarketDataService: () => null,
       stopMarketDataService: () => {},
       fenceMarketDataService: async () => ({ drained: true }),
       startMarketDataService: async () => {},
     },
-    '../src/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
-    '../src/fill-ledger': { createFillLedger: makePageLedger, getFillLedgerPath: () => ledgerPath },
-    '../src/manual-trade-import': {},
+    '../src/storage/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
+    '../src/ledger/fill-ledger': { createFillLedger: makePageLedger, getFillLedgerPath: () => ledgerPath },
+    '../src/ledger/manual-trade-import': {},
     '../src/ipc/ipc-server': { createIPCServer: (port, name, options) => { Object.assign(ipcOptions, options); return ipc; } },
     '../src/ipc/realtime-proxy': { createRealtimeProxy, forwardTradeEvents: () => {} },
     '../src/shared-utils': {
@@ -143,22 +143,22 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       saveRegimeRunningFlag: (_, pair, running) => { runningFlags.push([pair, running]); },
       shouldAutoResumeRegime: () => { calls.push('running-flag'); return !stopped; },
     },
-    '../src/engine-stop-all': { createEngineStopAllHandler: () => async () => ({ success: true }) },
-    '../src/engine-maintenance': { getEngineMaintenance: () => null },
-    '../src/engine-backup-window': { registerEngineBackupHandlers: marketData ? registerEngineBackupHandlers : () => {} },
-    '../src/pending-writes': { drainPendingWrites: async () => ({ drained: true }) },
-    '../src/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => registerLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
-    '../src/engine-recalculate-handler': { registerEngineRecalculateHandler: () => {} },
-    '../src/layout-preflight': {
+    '../src/engine/engine-stop-all': { createEngineStopAllHandler: () => async () => ({ success: true }) },
+    '../src/engine/engine-maintenance': { getEngineMaintenance: () => null },
+    '../src/engine/engine-backup-window': { registerEngineBackupHandlers: marketData ? registerEngineBackupHandlers : () => {} },
+    '../src/storage/pending-writes': { drainPendingWrites: async () => ({ drained: true }) },
+    '../src/engine/engine-lifecycle-handlers': { registerEngineLifecycleHandlers: (registry, deps) => registerLifecycleHandlers(registry, { ...deps, setTimer: () => ({ unref() {} }), clearTimer: () => {} }) },
+    '../src/engine/engine-recalculate-handler': { registerEngineRecalculateHandler: () => {} },
+    '../src/config/layout-preflight': {
       guardCurrentLayout: () => { calls.push('layout-preflight'); return true; },
     },
-    '../src/restore-apply': { guardIncompleteRestore: () => { calls.push('restore'); hooks.onRecovery?.(); } },
-    '../src/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
-    '../src/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
+    '../src/backup/restore-apply': { guardIncompleteRestore: () => { calls.push('restore'); hooks.onRecovery?.(); } },
+    '../src/dca-legacy/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
+    '../src/regime/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
     '../src/adapters': { getAdapter: () => { calls.push('adapter'); return adapterFactory ? adapterFactory() : { hasValidKeys: () => true, loadCredentials }; } },
-    '../src/process-guard': { registerProcessGuards: () => {} },
-    '../src/ipc-port-defaults': { resolveIpcPort: () => 12345 },
-    '../src/engine-shutdown': { createEngineShutdown: () => ({ shutdown: async () => 0, isStopping: () => false }) },
+    '../src/engine/process-guard': { registerProcessGuards: () => {} },
+    '../src/engine/ipc-port-defaults': { resolveIpcPort: () => 12345 },
+    '../src/engine/engine-shutdown': { createEngineShutdown: () => ({ shutdown: async () => 0, isStopping: () => false }) },
   };
   const exits = [];
   const { env } = apps.find(app => app.env.EXCHANGE_NAME === exchange);

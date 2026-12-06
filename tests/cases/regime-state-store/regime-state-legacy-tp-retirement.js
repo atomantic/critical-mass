@@ -9,9 +9,9 @@ const os = require('os');
 // activeTpOrderId/lastTpPrice; a saved core position becomes a body that keeps
 // the old order as its own tpOrderId, so a resting legacy TP is never orphaned.
 
-const regimeStateStorePath = require.resolve('../../../src/regime-state-store');
-const fundPaths = require('../../../src/fund-paths');
-const configUtils = require('../../../src/config-utils');
+const regimeStateStorePath = require.resolve('../../../src/regime/regime-state-store');
+const fundPaths = require('../../../src/config/fund-paths');
+const configUtils = require('../../../src/config/config-utils');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
 /** @type {string|null} */
@@ -19,7 +19,7 @@ let tmpDir = null;
 
 const freshModule = () => {
   delete require.cache[regimeStateStorePath];
-  return require('../../../src/regime-state-store');
+  return require('../../../src/regime/regime-state-store');
 };
 
 const writeState = (st, position) => {

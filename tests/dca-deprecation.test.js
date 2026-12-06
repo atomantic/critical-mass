@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { inspectDcaState, inventoryLegacyDca, isSimpleDcaFlagSet, reportDcaDeprecation } = require('../src/dca-deprecation');
+const { inspectDcaState, inventoryLegacyDca, isSimpleDcaFlagSet, reportDcaDeprecation } = require('../src/dca-legacy/dca-deprecation');
 const { countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../shared/legacy-dca.mjs');
 
 const scratch = [];
@@ -117,7 +117,7 @@ it('reports Simple DCA placements, even for a fund with no state records', () =>
 });
 
 it('reads placement intents from disk without creating any directory', () => {
-  const { DATA_DIR } = require('../src/paths');
+  const { DATA_DIR } = require('../src/config/paths');
   const exchange = `cm-legacy-dca-${process.pid}`;
   scratch.push(join(DATA_DIR, exchange));
   assert.deepEqual(inventoryLegacyDca({ configuredFunds: [{ exchange, pair: 'BTC-USDC' }] }), []);

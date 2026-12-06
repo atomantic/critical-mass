@@ -18,10 +18,10 @@
  */
 const fs = require('fs')
 const path = require('path')
-const { DATA_DIR } = require('../src/paths')
+const { DATA_DIR } = require('../src/config/paths')
 const { parseOrderHistory, deriveCycles } = require('../src/updown/app-order-history')
-const { reconcile, validateLedger } = require('../src/updown/app-history-import')
-const { checkGatewayStopped, claimGatewayListeners } = require('../src/engine-liveness')
+const { reconcile, validateLedger } = require('../src/updown/offline/app-history-import')
+const { checkGatewayStopped, claimGatewayListeners } = require('../src/engine/engine-liveness')
 
 const DEFAULT_LEDGER = path.join(DATA_DIR, 'updown-trades.json')
 const DEFAULT_FILE = path.join(DATA_DIR, 'updown', 'import', 'order-history.jsonl')

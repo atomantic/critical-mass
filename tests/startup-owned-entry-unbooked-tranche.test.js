@@ -25,7 +25,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-owned-entry-unbooked-test
 
 // Neutralize the size optimizer's shared-config write BEFORE regime-engine
 // is required (it destructures updateRegimeConfig at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -34,10 +34,10 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { measureUnbookedOrderQty } = require('../src/regime-pure-helpers');
-const { createFillLedger } = require('../src/fill-ledger');
-const { saveRegimeState, loadRegimeState } = require('../src/regime-state-store');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
+const { saveRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 const fs = require('fs');
 const path = require('path');
@@ -54,7 +54,7 @@ after(async () => {
 });
 
 const EXCHANGE = 'coinbase';
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 const ORDER_ID = 'entry-756';
 const BODY_TP = 'tp-body-b';
 const PRICE = 50000;
@@ -105,7 +105,7 @@ const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
   const totalAsset = bodies.reduce((sum, b) => sum + b.assetQty, 0);
   const totalCostBasis = bodies.reduce((sum, b) => sum + b.costBasis, 0);
   saveRegimeState({
-    ...require('../src/regime-state-store').createInitialRegimePositionState(),
+    ...require('../src/regime/regime-state-store').createInitialRegimePositionState(),
     totalAsset,
     totalCostBasis,
     avgCostBasis: totalAsset > 0 ? totalCostBasis / totalAsset : 0,

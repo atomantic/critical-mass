@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyBodyTpCancellation } = require('../src/cancellation-result');
+const { classifyBodyTpCancellation } = require('../src/engine/cancellation-result');
 
 describe('classifyBodyTpCancellation compatibility', () => {
   const cases = [

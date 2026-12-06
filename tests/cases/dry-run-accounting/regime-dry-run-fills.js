@@ -1,10 +1,10 @@
 // @ts-check
-const { createInitialRegimePositionState } = require('../../../src/regime-state-store');
+const { createInitialRegimePositionState } = require('../../../src/regime/regime-state-store');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const celestialHierarchy = require('../../../src/celestial-hierarchy');
-const { roundAsset, roundUSDC, roundPrice } = require('../../../src/volatility-utils');
-const { createDryRunFillHandlers } = require('../../../src/regime-dry-run-fills');
+const celestialHierarchy = require('../../../src/regime/celestial-hierarchy');
+const { roundAsset, roundUSDC, roundPrice } = require('../../../src/regime/volatility-utils');
+const { createDryRunFillHandlers } = require('../../../src/regime/regime-dry-run-fills');
 
 const makeHarness = () => {
   const calls = [];

@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createPositionSizer } = require('../src/position-sizer');
+const { createPositionSizer } = require('../src/regime/position-sizer');
 
 // ============================================================================
 // Helpers

@@ -1,11 +1,11 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/macro-regime');
-const { validateRegimeConfig } = require('../src/config-validator');
+const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/regime/macro-regime');
+const { validateRegimeConfig } = require('../src/config/config-validator');
 const { validateConfigUpdate } = require('../src/schema-validate');
-const { NOTIFICATION_CONFIG_SCHEMA } = require('../src/config-settings/notification');
-const { shouldSendEvent } = require('../src/notifier');
-const { NOTIFICATION_DEFAULTS } = require('../src/config-utils');
+const { NOTIFICATION_CONFIG_SCHEMA } = require('../src/config/settings/notification');
+const { shouldSendEvent } = require('../src/gateway/notifier');
+const { NOTIFICATION_DEFAULTS } = require('../src/config/config-utils');
 
 const sample = (now, overrides = {}) => ({ now, current: 'moderate', suggested: 'aggressive', ready: true, hours: 1, maxGapMs: 3600000, ...overrides });
 describe('sustained advisory', () => {
@@ -65,8 +65,8 @@ describe('sustained advisory', () => {
 
 it('macro updates expose one sustained fund advisory and emit it through the notifier channel', async () => {
   const { mock } = require('node:test');
-  const stores = require('../src/long-term-candle-store');
-  const configUtils = require('../src/config-utils');
+  const stores = require('../src/storage/long-term-candle-store');
+  const configUtils = require('../src/config/config-utils');
   const { tradeEvents } = require('../src/trade-events');
   let now = 100000000;
   const candles = Array.from({ length: 365 }, (_, i) => ({ timestamp: i * 86400, close: 100 + i }));
@@ -75,8 +75,8 @@ it('macro updates expose one sustained fund advisory and emit it through the not
     start() {}, stop() {}, getStats: () => ({ health: 'full' }), getCandles: () => candles,
   }));
   mock.method(configUtils, 'getAggressivenessPresets', () => ({}));
-  delete require.cache[require.resolve('../src/macro-regime')];
-  const { createMacroRegime } = require('../src/macro-regime');
+  delete require.cache[require.resolve('../src/regime/macro-regime')];
+  const { createMacroRegime } = require('../src/regime/macro-regime');
   const config = { aggressiveness: 'moderate', aggressivenessSuggestionHours: 0.01, longTermBiasEnabled: true };
   const before = { ...config };
   const engine = createMacroRegime('gemini', config, { getCandles: async () => candles }, 'BTC-USD');
@@ -104,6 +104,6 @@ it('macro updates expose one sustained fund advisory and emit it through the not
     engine.stop();
     tradeEvents.off('trade', listener);
     mock.restoreAll();
-    delete require.cache[require.resolve('../src/macro-regime')];
+    delete require.cache[require.resolve('../src/regime/macro-regime')];
   }
 });

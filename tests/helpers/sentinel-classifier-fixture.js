@@ -39,7 +39,7 @@ const loadClassifier = (options = {}) => {
   });
   const module = loadWithFakes('sentinel/classifier', {
     logger: () => ({ createContextLogger: () => ({ warn: options.warn ?? (() => {}) }) }),
-    'config-utils': (actual) => ({ ...actual, SENTINEL_DEFAULTS: { keywords } }),
+    'config/config-utils': (actual) => ({ ...actual, SENTINEL_DEFAULTS: { keywords } }),
   });
   return {
     classifier: {

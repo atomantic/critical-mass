@@ -8,8 +8,8 @@ const {
   createLongTermCandleStore,
   dedupeAndSort,
   cachePath,
-} = require('../src/long-term-candle-store');
-const { DATA_DIR } = require('../src/paths');
+} = require('../src/storage/long-term-candle-store');
+const { DATA_DIR } = require('../src/config/paths');
 
 // Use a unique exchange/product to avoid clobbering real data files
 const TEST_EXCHANGE = '__test_lt_store__';
@@ -266,7 +266,7 @@ describe('daily candle revision recovery', () => {
   afterEach(cleanup);
 
   it('refreshes current-day OHLCV, persists revisions, and corrects the depression score', async () => {
-    const { computeDepressionScore } = require('../src/depression-score');
+    const { computeDepressionScore } = require('../src/regime/depression-score');
     /** @type {Array<Partial<import('../src/types').Candle>|null>} */
     let response = history(60);
     const store = createLongTermCandleStore(TEST_EXCHANGE, { getCandles: async () => response }, TEST_PRODUCT, { lookbackDays: 60 });

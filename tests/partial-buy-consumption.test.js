@@ -24,7 +24,7 @@ const isolatedData = createIsolatedDataDir('cm-partial-buy-consumption-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -33,8 +33,8 @@ const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
 adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const celestialHierarchy = require('../src/celestial-hierarchy');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
 
 // One pair per engine: each engine loads (and persists) its own fill ledger,
 // so sharing a pair would leak one test's fills into the next.

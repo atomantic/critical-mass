@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { ORDER_STATUS, normalizeOrderStatus } = require('../../order-status');
+const { ORDER_STATUS, normalizeOrderStatus } = require('../../engine/order-status');
 const crypto = require('crypto');
 const { getAuthHeaders } = require('./auth');
 const { paginateCursor } = require('./paginate');
@@ -12,7 +12,7 @@ const {
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
 const { finiteFloat, parseFiniteNumber, sleep: defaultSleep } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
-const { DATA_DIR } = require('../../paths');
+const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
 const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation');
 

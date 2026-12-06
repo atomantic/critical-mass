@@ -12,13 +12,13 @@ const fs = require('fs');
 const path = require('path');
 
 const os = require('os');
-const { createFundStateBackup, restoreFundStateBackup } = require('../src/backup-service');
-const { createStartupRecovery } = require('../src/regime-startup-recovery');
-const { createFillLedger } = require('../src/fill-ledger');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
+const { createFundStateBackup, restoreFundStateBackup } = require('../src/backup/backup-service');
+const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 
 const TEST_PAIR = '__test1601__';
-const JUNK_DIR = path.join(require('../src/paths').DATA_DIR, 'coinbase', TEST_PAIR);
+const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
 after(() => fs.rmSync(JUNK_DIR, { recursive: true, force: true }));
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
@@ -229,7 +229,7 @@ describe('createStartupRecovery (issue #1601)', () => {
   });
 
   it('rectifies this fund\'s orphaned sells before placing missing body TPs', async () => {
-    const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+    const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
     const orphan = {
       orderId: 'orphan-sell-1', side: 'SELL', status: 'OPEN', size: 0.5, originalSize: 0.5, price: 200, filledSize: 0,
       clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR),
@@ -247,7 +247,7 @@ describe('createStartupRecovery (issue #1601)', () => {
 });
 
 describe('zero-body startup never sells asset no body owns (#2576)', () => {
-  const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+  const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
   it('places no sell, holds totalAsset at 0 and warns about current-cycle buys no body owns', async () => {
     const warnings = [];
@@ -353,7 +353,7 @@ describe('restore-to-startup recovery-buy ownership (#1893)', () => {
   });
 
   it('cancels a tagged unfilled orphan buy (control for the tag gate)', async () => {
-    const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+    const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
     const cancelled = [];
     const { api } = make({}, { adapter: {
       getOpenOrders: async () => [{ ...openBuy, orderId: 'tagged-orphan', clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR) }],
@@ -365,8 +365,8 @@ describe('restore-to-startup recovery-buy ownership (#1893)', () => {
 });
 
 describe('orphan rectification never fails the fund\'s start, and heals itself (review rounds 1 and 5)', () => {
-  const { createEngineClientOrderId } = require('../src/engine-client-order-id');
-  const { RECTIFY_RETRY_BASE_TICKS } = require('../src/regime-startup-recovery');
+  const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
+  const { RECTIFY_RETRY_BASE_TICKS } = require('../src/regime/regime-startup-recovery');
   const ownOrphan = (over = {}) => ({
     orderId: 'orphan-throw-1', side: 'SELL', status: 'OPEN', size: 0.5, originalSize: 0.5, price: 200, filledSize: 0,
     clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR), ...over,
@@ -412,7 +412,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
   });
 
   it('a throwing pass with no untracked tagged sell adds nothing and still places the TP', async () => {
-    const { createOrphanGate } = require('../src/orphan-gate');
+    const { createOrphanGate } = require('../src/storage/orphan-gate');
     const warnings = [];
     let positionStateRef = null;
     const gateProxy = {};

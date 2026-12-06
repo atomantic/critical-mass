@@ -5,7 +5,7 @@ const cumulativePnlPoints = require('./helpers/regime-cumulative-pnl');
 const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
 const { computeFillsWithPnL } = require('../shared/transactions-regime-pnl.mjs');
 const { summarizeFills } = require('../shared/transactions-regime-page.mjs');
-const { createTransactionsReadView } = require('../src/transactions-regime-query');
+const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
 
 test('cached aggregate parity with legacy dashboard, chart and cost-basis results', async () => {
   const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');

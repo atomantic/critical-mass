@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { ORDER_STATUS } = require('../../order-status');
+const { ORDER_STATUS } = require('../../engine/order-status');
 const crypto = require('crypto');
 const { getRestAuthHeaders } = require('./auth');
 const { toGeminiSymbol, splitGeminiSymbol } = require('./symbol');
@@ -16,9 +16,9 @@ const { createNetworkError, createPublicNetworkError, createPublicRequester, cre
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
-const { DATA_DIR } = require('../../paths');
+const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
-const { isAuthDeniedError } = require('../../health-monitor');
+const { isAuthDeniedError } = require('../../engine/health-monitor');
 
 const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
 

@@ -5,11 +5,11 @@
  * Common helpers used across multiple route modules.
  */
 
-const config = require('../config-utils');
-const exchanges = require('../exchanges');
+const config = require('../config/config-utils');
+const exchanges = require('../config/exchanges');
 const { IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { createContextLogger } = require('../logger');
-const { scrubSecretText } = require('../ai-security');
+const { scrubSecretText } = require('../gateway/ai-security');
 
 const routeUtilsLogger = createContextLogger({ module: 'route-utils' });
 
@@ -222,7 +222,7 @@ const pagedEnvelope = (all, paging) => {
 /** @typedef {{get: RegisterRoute, put: RegisterRoute, post: RegisterRoute, delete: RegisterRoute, patch?: RegisterRoute}} RouteRegistrar */
 /** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
-/** @typedef {Pick<ReturnType<typeof import('../poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'clearAlerts'|'applyConfig'>
+/** @typedef {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'clearAlerts'|'applyConfig'>
  *   & {getStatus: () => object, getAlerts: (filter: Record<string, unknown>) => object[]}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.

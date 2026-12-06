@@ -2,8 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('../src/risk-manager');
-const { initializeApyTracking } = require('../src/apy-calculator');
+const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('../src/regime/risk-manager');
+const { initializeApyTracking } = require('../src/ledger/apy-calculator');
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -341,7 +341,7 @@ describe('risk-manager resetCycleTracking', () => {
 });
 
 it('rejected regime updates cannot replace the drawdown safety threshold (#495)', () => {
-  const { validateAndSanitizeRegimeConfig } = require('../src/config-validator');
+  const { validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
   const config = makeConfig({ maxDrawdownPercent: 20 });
   const risk = createRiskManager('coinbase', config, 'BTC-USDC');
   assert.equal(risk.updateDrawdown(100).isPaused, false);

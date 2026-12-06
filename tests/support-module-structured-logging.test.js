@@ -30,9 +30,9 @@ const GUARDED_SOURCES = [
   '../src/sentinel/classifier.js',
   '../src/sentinel/feed-poller.js',
   '../src/sentinel/sentinel-service.js',
-  '../src/candle-cache.js',
-  '../src/long-term-candle-store.js',
-  '../src/notifier.js',
+  '../src/storage/candle-cache.js',
+  '../src/storage/long-term-candle-store.js',
+  '../src/gateway/notifier.js',
 ];
 
 const readSource = relativePath =>

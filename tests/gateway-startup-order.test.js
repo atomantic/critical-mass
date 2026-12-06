@@ -17,8 +17,8 @@ const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DATA_DIR } = require('../src/paths');
-const exchanges = require('../src/exchanges');
+const { DATA_DIR } = require('../src/config/paths');
+const exchanges = require('../src/config/exchanges');
 const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { deferred } = require('./helpers/deferred');
@@ -69,14 +69,14 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true, seedCach
       upDipShadow: { start: recorder('upDipShadow.start') },
     }),
     logger: (actual) => ({ ...actual, log: (/** @type {string} */ level, /** @type {string} */ message) => logs.push(`${level} ${message}`) }),
-    'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => {
+    'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => {
       passwordChanged = options.onPasswordChanged;
       return {
         hasPassword: () => hasPassword, hasRemoteBootstrap: () => false,
         registerSessionRoutes() {}, requireAuth: (/** @type {any} */ _req, /** @type {any} */ _res, /** @type {() => void} */ next) => next(), authorizeUpgrade: async () => false,
       };
     } }),
-    'gateway-listen': (actual) => ({
+    'gateway/gateway-listen': (actual) => ({
       ...actual,
       resolveListenHosts: () => ['127.0.0.1'],
       bindGatewayListeners: (/** @type {any} */ args) => { bindArgs.push(args); return bind.promise; },
@@ -88,22 +88,22 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true, seedCach
         };
       },
     }),
-    'gateway-shutdown': (actual) => ({ ...actual, createGatewayShutdown: (/** @type {any} */ options) => {
+    'gateway/gateway-shutdown': (actual) => ({ ...actual, createGatewayShutdown: (/** @type {any} */ options) => {
       const coordinator = actual.createGatewayShutdown(options);
       return { ...coordinator, isStopping: () => stopping || coordinator.isStopping() };
     } }),
-    'realtime-bus': (actual) => ({ ...actual, createRealtimeBus: (/** @type {any} */ options) => ({
+    'gateway/realtime-bus': (actual) => ({ ...actual, createRealtimeBus: (/** @type {any} */ options) => ({
       ...actual.createRealtimeBus(options), attach: recorder('io.attach'), disconnectSockets: recorder('io.disconnectSockets'),
     }) }),
     'trade-events': (actual) => ({ ...actual, tradeEvents: new EventEmitter() }),
-    'config-utils': (actual) => ({
+    'config/config-utils': (actual) => ({
       ...actual, getConfiguredExchanges: () => ['fake'],
     }),
-    notifier: (actual) => ({ ...actual, createNotifier: () => ({ start: recorder('notifier.start'), stop() {}, flush() {} }) }),
+    'gateway/notifier': (actual) => ({ ...actual, createNotifier: () => ({ start: recorder('notifier.start'), stop() {}, flush() {} }) }),
     'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: (/** @type {string} */ _url, /** @type {string} */ name) => ({
       connect: recorder(`ipc.connect:${name}`), disconnect() {}, isConnected: () => false,
     }) }),
-    'candle-cache': (actual) => ({ ...actual, createCandleCache: () => {
+    'storage/candle-cache': (actual) => ({ ...actual, createCandleCache: () => {
       if (!seedCache) return { seedAll: recorder('candleCache.seedAll'), stop() {} };
       const cache = actual.createCandleCache();
       return {
@@ -115,11 +115,11 @@ const runStartBlock = (t, { stopping = false, host, allowRemote = true, seedCach
         },
       };
     } }),
-    'log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start: recorder('logRotator.start'), stop: async () => {} }) }),
-    'backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({
+    'gateway/log-rotator': (actual) => ({ ...actual, createLogRotator: () => ({ start: recorder('logRotator.start'), stop: async () => {} }) }),
+    'backup/backup-scheduler': (actual) => ({ ...actual, createBackupScheduler: () => ({
       reschedule: recorder('rescheduleBackupTimer'), stop() {}, getStatus: () => ({}),
     }) }),
-    'dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: recorder('reportDcaDeprecation') }),
+    'dca-legacy/dca-deprecation': (actual) => ({ ...actual, reportDcaDeprecation: recorder('reportDcaDeprecation') }),
   });
   // Only what start() does is under test; construction logs its sign-in mode.
   logs.length = 0;
@@ -275,10 +275,10 @@ describe('gateway startup order', () => {
 it('validates exchange params against additions and removals on the next request', async () => {
   let configured = ['coinbase'];
   const { app } = createTestGateway({
-    'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => ({
+    'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => ({
       ...actual.createOperatorAuth(options), requireAuth: (/** @type {any} */ _req, /** @type {any} */ _res, /** @type {() => void} */ next) => next(),
     }) }),
-    'config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => configured }),
+    'config/config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => configured }),
   });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));

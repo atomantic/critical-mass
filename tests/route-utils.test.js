@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const fundPaths = require('../src/fund-paths');
+const fundPaths = require('../src/config/fund-paths');
 const { fundRoute, getIPC, getSafeIPC } = require('../src/routes/route-utils');
 
 describe('getIPC', () => {

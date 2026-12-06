@@ -3,7 +3,7 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { createPollMonitor } = require('../src/poll-monitor');
+const { createPollMonitor } = require('../src/engine/poll-monitor');
 
 const makeMonitor = (options) => createPollMonitor({
   name: 'Test monitor',

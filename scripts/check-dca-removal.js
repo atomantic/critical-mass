@@ -2,12 +2,12 @@
 // Offline preflight for a future release. Never starts services or queries exchanges.
 const { lstatSync, readdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { DATA_DIR } = require('../src/paths');
-const { getConfiguredFunds, getGlobalConfig } = require('../src/config-utils');
-const { inspectDcaState, stateFilePath } = require('../src/dca-deprecation');
-const { JOURNAL_FILENAME } = require('../src/dca-conversion-transaction');
+const { DATA_DIR } = require('../src/config/paths');
+const { getConfiguredFunds, getGlobalConfig } = require('../src/config/config-utils');
+const { inspectDcaState, stateFilePath } = require('../src/dca-legacy/dca-deprecation');
+const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
 const { getSupportedExchanges } = require('../src/adapters');
-const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../src/placement-intent-document');
+const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../src/storage/placement-intent-document');
 const { fundLabel } = require('../src/shared-utils');
 
 function entries(dir, optional) {

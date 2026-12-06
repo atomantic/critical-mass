@@ -10,8 +10,8 @@
 const { WebSocketServer, OPEN } = require('./ws-server');
 const { MSG_TYPE, IPC_CHANNELS, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy, IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, createMessage, serialize, deserialize } = require('./ipc-protocol');
 const { createContextLogger } = require('../logger');
-const { trackPendingWrite } = require('../pending-writes');
-const { setEngineMaintenance, refuseDuringMaintenance } = require('../engine-maintenance');
+const { trackPendingWrite } = require('../storage/pending-writes');
+const { setEngineMaintenance, refuseDuringMaintenance } = require('../engine/engine-maintenance');
 
 /**
  * Context logger for the engine-side IPC server. `peer` is the engine process

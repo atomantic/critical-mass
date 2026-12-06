@@ -32,7 +32,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-tp-reprice-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -51,10 +51,10 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { saveRegimeState } = require('../src/regime-state-store');
-const { createPositionSizer } = require('../src/position-sizer');
-const { getTierConfig } = require('../src/celestial-hierarchy');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { saveRegimeState } = require('../src/regime/regime-state-store');
+const { createPositionSizer } = require('../src/regime/position-sizer');
+const { getTierConfig } = require('../src/regime/celestial-hierarchy');
 
 const engines = [];
 after(async () => {

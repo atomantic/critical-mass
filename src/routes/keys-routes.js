@@ -4,9 +4,9 @@
  */
 
 const fs = require('fs');
-const { getExchangeKeysPath } = require('../fund-paths');
+const { getExchangeKeysPath } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
-const { getQuoteCurrency, getFundConfig } = require('../config-utils');
+const { getQuoteCurrency, getFundConfig } = require('../config/config-utils');
 const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapters/key-validation');
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;

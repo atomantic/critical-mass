@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createLadderCalculator, applyAutoLadderSizing, trimLadderToLimits } = require('../src/ladder-calculator');
+const { createLadderCalculator, applyAutoLadderSizing, trimLadderToLimits } = require('../src/regime/ladder-calculator');
 
 // Helpers
 const defaultConfig = () => ({
@@ -106,7 +106,7 @@ describe('calculateDynamicLevelCount', () => {
     const baseSizeUsdc = 50;
     const count = lc.calculateDynamicLevelCount(budget, baseSizeUsdc);
     // Verify: fib(0)=1, so smallest allocation = 1/fibSum * budget >= baseSizeUsdc
-    const { getFibonacciMultiplier } = require('../src/fibonacci-utils');
+    const { getFibonacciMultiplier } = require('../src/regime/fibonacci-utils');
     let fibSum = 0;
     for (let i = 0; i < count; i++) fibSum += getFibonacciMultiplier(i);
     const smallest = (getFibonacciMultiplier(0) / fibSum) * budget;
@@ -485,7 +485,7 @@ describe('getSummary', () => {
 
 // The governor must count planned resting rungs, not only already-filled buys.
 describe('auto-aggressiveness ladder allocation (#1783)', () => {
-  const { computeAutoSizeMultiplier } = require('../src/auto-aggressiveness');
+  const { computeAutoSizeMultiplier } = require('../src/regime/auto-aggressiveness');
   const baseline = (sizes) => ({
     lowerBound: 50, lowerBoundPct: 50, athDistance: 0,
     totalBudget: sizes.reduce((a, b) => a + b, 0),

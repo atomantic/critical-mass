@@ -43,8 +43,8 @@
 
 const path = require('path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
-const { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS } = require('../candle-aggregator');
-const { seedDerivedTimeframes, aggregateCandles } = require('../candle-cache');
+const { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
+const { seedDerivedTimeframes, aggregateCandles } = require('../storage/candle-cache');
 const {
   MINUTE_MS, DAY_MS, CRYPTOCOM_SEED_TIMEFRAMES: SEEDED, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,

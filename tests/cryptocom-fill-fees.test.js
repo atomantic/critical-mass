@@ -9,8 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { useVirtualClock } = require('./virtual-clock');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
-const fundPaths = require('../src/fund-paths');
-const ledgerModule = require.resolve('../src/fill-ledger');
+const fundPaths = require('../src/config/fund-paths');
+const ledgerModule = require.resolve('../src/ledger/fill-ledger');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 const PAIR = 'BTC-USDT';
 
@@ -66,9 +66,9 @@ const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
   const keysPath = path.join(tempDir, 'keys.json');
   fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
   const adapter = createCryptocomAdapter(keysPath);
-  const { createFillLedger } = require('../src/fill-ledger');
-  const { createManualTradeStore } = require('../src/manual-trades');
-  const { createManualTradeImporter } = require('../src/manual-trade-import');
+  const { createFillLedger } = require('../src/ledger/fill-ledger');
+  const { createManualTradeStore } = require('../src/ledger/manual-trades');
+  const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
   const ledger = createFillLedger('cryptocom', PAIR, PAIR);
   ledger.load();
   const store = createManualTradeStore('cryptocom', PAIR);
@@ -149,19 +149,19 @@ describe('Crypto.com non-quote fees (#2793)', () => {
     const { now, adapter, ledger, store, importer, logger } = setupBuy(
       { fee_instrument_name: 'CRO', fees: '-2' }, () => price,
     );
-    const { createFillHandler } = require('../src/regime-fill-handler');
+    const { createFillHandler } = require('../src/regime/regime-fill-handler');
     const { handleOrderFill } = createFillHandler({
       ctx: {
         productId: 'BTC_USDT', baseCurrency: 'BTC', fundLabel: 'Cryptocom BTC_USDT',
-        positionState: require('../src/regime-state-store').createInitialRegimePositionState(),
-        completedMergeTpOrders: require('../src/ttl-store').createTtlStore(1000),
+        positionState: require('../src/regime/regime-state-store').createInitialRegimePositionState(),
+        completedMergeTpOrders: require('../src/storage/ttl-store').createTtlStore(1000),
         getOrderExecutor: () => assert.fail('unexpected executor access'),
         saveLiveState: () => assert.fail('unexpected state save'),
         exchange: 'cryptocom', logger, fillLedger: ledger, getAdapter: () => adapter,
         engineLocks: { withFillGate: async run => run() },
       },
       fencedWrite: async (_label, run) => run(),
-      FillValidationError: require('../src/fill-ledger').FillValidationError,
+      FillValidationError: require('../src/ledger/fill-ledger').FillValidationError,
       isBodyTpSellOrder: () => false,
       handleBuyOrderFill: async () => assert.fail('unexpected buy booking'),
       handleSellOrderFill: async () => assert.fail('unexpected sell booking'),

@@ -24,15 +24,15 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
 const isolatedData = createIsolatedDataDir('cm-fill-data-normalization-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createOrderExecutor } = require('../src/order-executor');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
-const { normalizeOrderStatusToFillData } = require('../src/regime-pure-helpers');
-const { drainPendingWrites } = require('../src/pending-writes');
+const { normalizeOrderStatusToFillData } = require('../src/regime/regime-pure-helpers');
+const { drainPendingWrites } = require('../src/storage/pending-writes');
 
 const engines = [];
 after(() => {

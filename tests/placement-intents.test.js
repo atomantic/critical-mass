@@ -21,10 +21,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const fundPaths = require('../src/fund-paths');
-const placementIntents = require('../src/placement-intent-storage');
-const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
-const { createOrderExecutor } = require('../src/order-executor');
+const fundPaths = require('../src/config/fund-paths');
+const placementIntents = require('../src/storage/placement-intent-storage');
+const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
+const { createOrderExecutor } = require('../src/engine/order-executor');
 
 const EXCHANGE = 'coinbase';
 // The client-id lookup is unavailable, so an unknown outcome stays pending.

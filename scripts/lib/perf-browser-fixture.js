@@ -7,7 +7,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const exchanges = require('../../src/exchanges');
+const exchanges = require('../../src/config/exchanges');
 const ROOT = path.resolve(__dirname, '../..');
 const FUNDS = [['coinbase', 'BTC-USDC'], ['coinbase', 'ETH-USDC'], ['gemini', 'BTCUSD'], ['cryptocom', 'CRO_USD']];
 
@@ -92,9 +92,9 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     const ledger = syntheticFills(fills).map(fill => ({ ...fill, rawExchangeResponse: 'synthetic-detail-only'.repeat(10) }));
     require(path.join(dir, 'src/logger')).createContextLogger = () => ({ info() {}, warn() {}, error() {} });
     const { createIPCServer } = require(path.join(dir, 'src/ipc/ipc-server'));
-    const { createTransactionsReadView } = require(path.join(dir, 'src/transactions-regime-query'));
-    const { createFillLedger } = require(path.join(dir, 'src/fill-ledger'));
-    const { resolveFundPath, withFundDataDirOverride } = require(path.join(dir, 'src/fund-paths'));
+    const { createTransactionsReadView } = require(path.join(dir, 'src/ledger/transactions-regime-query'));
+    const { createFillLedger } = require(path.join(dir, 'src/ledger/fill-ledger'));
+    const { resolveFundPath, withFundDataDirOverride } = require(path.join(dir, 'src/config/fund-paths'));
     const views = new Map();
     const storedRows = new Map();
     for (const [exchange, pair] of FUNDS) {
@@ -127,7 +127,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     // Seeding public candles and starting prediction workers are outside this
     // scenario. Block outbound HTTP and WebSockets as well, so new startup work fails closed.
     fs.writeFileSync(path.join(dir, 'perf-preload.cjs'), `
-      const cache = require('./src/candle-cache');
+      const cache = require('./src/storage/candle-cache');
       const original = cache.createCandleCache;
       cache.createCandleCache = (...args) => ({ ...original(...args), seedAll: async () => {} });
       const updown = require('./src/updown/updown-service');
@@ -137,7 +137,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       const createFeed = feed.createBtcFeedService;
       feed.createBtcFeedService = (...args) => ({ ...createFeed(...args), start() {} });
       global.fetch = async () => { throw new Error('fixture outbound fetch disabled'); };
-      const ipcPorts = () => require('./src/exchanges').map(({ portEnv }) => process.env[portEnv]);
+      const ipcPorts = () => require('./src/config/exchanges').map(({ portEnv }) => process.env[portEnv]);
       const NativeWebSocket = globalThis.WebSocket;
       globalThis.WebSocket = class extends NativeWebSocket {
         constructor(url, ...args) {

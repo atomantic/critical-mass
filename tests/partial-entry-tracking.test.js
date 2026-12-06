@@ -26,7 +26,7 @@ const isolatedData = createIsolatedDataDir('cm-partial-entry-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -40,10 +40,10 @@ adapters.getAdapter = () => ({
 });
 
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime-pure-helpers');
-const { createOrderExecutor } = require('../src/order-executor');
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime/regime-pure-helpers');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 
 const TEST_PAIR = '__testpartial__';
 const JUNK_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);

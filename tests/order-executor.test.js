@@ -12,8 +12,8 @@ after(() => isolatedData.cleanup());
 const assert = require('node:assert/strict');
 
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
-const { createOrderExecutor } = require('../src/order-executor');
-const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/health-monitor');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/engine/health-monitor');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { deferred } = require('./helpers/deferred');
@@ -1805,8 +1805,8 @@ describe('getOrder lookup failures are logged, not swallowed', () => {
 });
 
 describe('order-executor placements carry a fund-scoped client order id', () => {
-  const { isEngineClientOrderId } = require('../src/engine-client-order-id');
-  const { loadPlacementIntents } = require('../src/placement-intent-storage');
+  const { isEngineClientOrderId } = require('../src/engine/engine-client-order-id');
+  const { loadPlacementIntents } = require('../src/storage/placement-intent-storage');
 
   const EXCHANGE = 'coinbase';
   // One fund per test: a failed placement leaves its intent blocking that fund.

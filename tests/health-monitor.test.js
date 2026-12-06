@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createHealthMonitor, createInitialHealthState, instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/health-monitor');
+const { createHealthMonitor, createInitialHealthState, instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/engine/health-monitor');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { useVirtualClock } = require('./virtual-clock');
 

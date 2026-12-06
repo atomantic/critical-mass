@@ -8,9 +8,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
-const fundPaths = require('../src/fund-paths');
-const { loadPlacementIntents } = require('../src/placement-intent-storage');
-const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
+const fundPaths = require('../src/config/fund-paths');
+const { loadPlacementIntents } = require('../src/storage/placement-intent-storage');
+const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
 
 // ---------------------------------------------------------------------------
 // #226 — reconcile an ambiguous 'unknown' order-POST outcome by client_order_id

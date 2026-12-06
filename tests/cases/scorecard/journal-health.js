@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createScorecard } = require('../../../src/updown/scorecard');
-const { drainPendingWrites } = require('../../../src/pending-writes');
+const { drainPendingWrites } = require('../../../src/storage/pending-writes');
 const { tempDir, stopOnExit } = require('./temp-dir');
 
 describe('scorecard journal health', () => {

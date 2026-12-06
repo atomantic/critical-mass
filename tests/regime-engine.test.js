@@ -7,7 +7,7 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-regime-engine-test');
 // Engine construction can publish size-optimizer settings. Keep every fixture
 // away from the operator's shared configuration as well as its fund data.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 after(() => {
@@ -15,12 +15,12 @@ after(() => {
   isolatedData.cleanup();
 });
 
-const { shouldSkipOwnedBuyRecommit } = require('../src/regime-pure-helpers');
-const { createRegimeEngine } = require('../src/regime-engine');
-const { cancelPartialFillOrder } = require('../src/regime-fill-handler');
-const { resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, shouldSkipBuyRecommit, isStrandedDustBody } = require('../src/regime-pure-helpers');
-const { instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/health-monitor');
-const { getRegimeStateFile } = require('../src/regime-state-store');
+const { shouldSkipOwnedBuyRecommit } = require('../src/regime/regime-pure-helpers');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { cancelPartialFillOrder } = require('../src/regime/regime-fill-handler');
+const { resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, shouldSkipBuyRecommit, isStrandedDustBody } = require('../src/regime/regime-pure-helpers');
+const { instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/engine/health-monitor');
+const { getRegimeStateFile } = require('../src/regime/regime-state-store');
 
 describe('makeFillDedupKey', () => {
   it('uses order ID alone for terminal fills', () => {

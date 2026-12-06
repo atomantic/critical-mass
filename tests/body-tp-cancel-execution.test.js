@@ -19,7 +19,7 @@ const isolatedData = createIsolatedDataDir('cm-tp-cancel-exec-test');
 
 // Neutralize the size optimizer's shared-config write BEFORE regime-engine is
 // required (it destructures updateRegimeConfig at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -29,7 +29,7 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 const TEST_PAIR = '__test670__';
 
@@ -532,7 +532,7 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
 // marker.
 // ---------------------------------------------------------------------------
 
-const { isFullTpExecution, pruneStaleTpCancelMarkers } = require('../src/regime-pure-helpers');
+const { isFullTpExecution, pruneStaleTpCancelMarkers } = require('../src/regime/regime-pure-helpers');
 
 const buyFill = (orderId, size = '0.01') => [{
   tradeId: `${orderId}-t1`, orderId, side: 'buy', price: '50000', size,

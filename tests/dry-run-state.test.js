@@ -5,8 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
+const fundPaths = require('../src/config/fund-paths');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 
 // Reset module state and keep all files inside a fixture directory.
 const setup = (t, now = 10_000) => {
@@ -19,9 +19,9 @@ const setup = (t, now = 10_000) => {
     return dir;
   };
 
-  const modPath = require.resolve('../src/dry-run-state');
+  const modPath = require.resolve('../src/engine/dry-run-state');
   delete require.cache[modPath];
-  const mod = require('../src/dry-run-state');
+  const mod = require('../src/engine/dry-run-state');
   t.after(() => {
     fundPaths.getExchangeDataDir = originalGetExchangeDataDir;
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -305,7 +305,7 @@ describe('dry-run-state clearState — fences debounced snapshots', () => {
 
 describe('dry-run-state debounced flush survives a write failure (#532)', () => {
   it('logs instead of throwing from the timer, and keeps the fund queued for the next save', (t) => {
-    const durableWrite = require('../src/durable-write');
+    const durableWrite = require('../src/storage/durable-write');
     const realWrite = durableWrite.atomicWriteSync;
     let diskFull = false;
     t.mock.method(durableWrite, 'atomicWriteSync', (/** @type {Parameters<typeof realWrite>} */ ...args) => {

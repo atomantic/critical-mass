@@ -18,8 +18,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
-const realized = require('../src/fill-ledger-realized');
+const fundPaths = require('../src/config/fund-paths');
+const realized = require('../src/ledger/fill-ledger-realized');
 const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
 
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
@@ -81,8 +81,8 @@ let ledgerSeq = 0;
  * @returns {any}
  */
 const loadLedger = (rows) => {
-  delete require.cache[require.resolve('../src/fill-ledger')];
-  const { createFillLedger, getFillLedgerPath } = require('../src/fill-ledger');
+  delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+  const { createFillLedger, getFillLedgerPath } = require('../src/ledger/fill-ledger');
   const exchange = `realized-${++ledgerSeq}`;
   const file = getFillLedgerPath(exchange, PAIR);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -149,8 +149,8 @@ describe('fill-ledger-realized (issue #1613)', () => {
   });
 
   it('fill-ledger no longer re-exports the fill-ledger-recalc helpers', () => {
-    delete require.cache[require.resolve('../src/fill-ledger')];
-    const ledgerModule = require('../src/fill-ledger');
+    delete require.cache[require.resolve('../src/ledger/fill-ledger')];
+    const ledgerModule = require('../src/ledger/fill-ledger');
     for (const name of ['CYCLE_COMPLETE_SELL_RATIO', 'isCompletedCycle', 'splitOrphansIntoCycles', 'attributeOrphanFills',
       'groupFillsByCycle', 'collectCycleTimestamps', 'buildCycleRenumberingMap']) {
       assert.equal(name in ledgerModule, false, `${name} should be imported from fill-ledger-recalc`);

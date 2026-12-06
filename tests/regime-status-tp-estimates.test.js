@@ -3,10 +3,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createPositionSizer } = require('../src/position-sizer');
+const { createPositionSizer } = require('../src/regime/position-sizer');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
-const { getTierConfig, TIERS } = require('../src/celestial-hierarchy');
-const { buildPendingOrderFinancials } = require('../src/regime-engine-status');
+const { getTierConfig, TIERS } = require('../src/regime/celestial-hierarchy');
+const { buildPendingOrderFinancials } = require('../src/regime/regime-engine-status');
 const { TIER_HOLDBACK_SCALE } = require('../shared/celestial-tiers.mjs');
 
 /**
@@ -136,7 +136,7 @@ test('bodyData.assetQty < order.size (unreachable in practice, but guarded) fall
   assert.ok(estHoldback === null || (Number.isFinite(estHoldback) && estHoldback >= 0), `estHoldback=${estHoldback}`);
 });
 
-test('TIER_HOLDBACK_SCALE stays in sync with src/celestial-hierarchy.js TIERS', () => {
+test('TIER_HOLDBACK_SCALE stays in sync with src/regime/celestial-hierarchy.js TIERS', () => {
   for (const tier of TIERS) {
     assert.equal(TIER_HOLDBACK_SCALE[tier.name], tier.holdbackScale, `mismatch for tier ${tier.name}`);
   }

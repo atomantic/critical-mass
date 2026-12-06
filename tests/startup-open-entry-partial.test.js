@@ -23,7 +23,7 @@ const isolatedData = createIsolatedDataDir('cm-startup-open-entry-partial-test')
 
 // Neutralize the size optimizer's shared-config write BEFORE regime-engine
 // is required (it destructures updateRegimeConfig at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -32,8 +32,8 @@ const websocketFeedModule = require('../src/websocket-feed');
 const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createFillLedger } = require('../src/fill-ledger');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createFillLedger } = require('../src/ledger/fill-ledger');
 
 const engines = [];
 after(async () => {
@@ -47,7 +47,7 @@ after(async () => {
 });
 
 const ORDER_ID = 'entry-1';
-const { createEngineClientOrderId } = require('../src/engine-client-order-id');
+const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 const T1 = { tradeId: 'entry-1-t1', orderId: ORDER_ID, side: 'buy', size: 0.004, price: 50000, netFee: 0 };
 const T2 = { tradeId: 'entry-1-t2', orderId: ORDER_ID, side: 'buy', size: 0.006, price: 50000, netFee: 0 };
 const withTime = (f) => ({ ...f, tradeTime: new Date(Date.now() - 30000).toISOString() });

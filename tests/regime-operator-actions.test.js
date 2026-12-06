@@ -7,10 +7,10 @@
 // drive a real engine.
 const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { createOperatorActions } = require('../src/regime-operator-actions');
-const { createEngineLocks } = require('../src/engine-locks');
-const { createInitialRegimePositionState } = require('../src/regime-state-store');
-const celestialHierarchy = require('../src/celestial-hierarchy');
+const { createOperatorActions } = require('../src/regime/regime-operator-actions');
+const { createEngineLocks } = require('../src/engine/engine-locks');
+const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
+const celestialHierarchy = require('../src/regime/celestial-hierarchy');
 
 const noopLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
@@ -30,8 +30,8 @@ const make = (overrides = {}) => {
   };
   const positionState = createInitialRegimePositionState();
   /** @type {{
-   *   isRunning: boolean, adapter: Partial<import('../src/regime-operator-actions').OperatorAdapter>,
-   *   orderExecutor: Partial<import('../src/regime-operator-actions').OperatorExecutor>,
+   *   isRunning: boolean, adapter: Partial<import('../src/regime/regime-operator-actions').OperatorAdapter>,
+   *   orderExecutor: Partial<import('../src/regime/regime-operator-actions').OperatorExecutor>,
    *   marketState: import('../src/types').MarketState, priceIncrement: number, cycleResetGeneration: number
    * }} */
   const live = {

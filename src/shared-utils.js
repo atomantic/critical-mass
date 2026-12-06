@@ -9,10 +9,10 @@
 const { isIncomplete, defaultSleep: sleep } = require('./adapters/base-adapter');
 const fs = require('fs');
 const path = require('path');
-const { atomicWriteSync } = require('./durable-write');
+const { atomicWriteSync } = require('./storage/durable-write');
 const { createContextLogger } = require('./logger');
-const { resolveFundDataDir } = require('./fund-paths');
-const { jsonReadError } = require('./json-diagnostics');
+const { resolveFundDataDir } = require('./config/fund-paths');
+const { jsonReadError } = require('./storage/json-diagnostics');
 
 const sharedUtilsLogger = createContextLogger({ module: 'shared-utils' });
 
@@ -224,7 +224,7 @@ const fmtCurrency = (p) => {
 
 // ============ Order Status Helpers ============
 
-const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus } = require('./order-status');
+const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus } = require('./engine/order-status');
 
 /**
  * True only when a getOrder failure definitively means the order does not

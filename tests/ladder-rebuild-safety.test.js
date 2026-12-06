@@ -17,13 +17,13 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-ladder-rebuild-safety');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const origUpdateConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { createOrderExecutor } = require('../src/order-executor');
-const { loadRegimeState } = require('../src/regime-state-store');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { loadRegimeState } = require('../src/regime/regime-state-store');
 
 const engines = [];
 const executors = [];

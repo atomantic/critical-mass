@@ -1,7 +1,7 @@
 const { it } = require('node:test');
 const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
-const { createGatewayWriters } = require('../src/gateway-features');
+const { createGatewayWriters } = require('../src/gateway/gateway-features');
 
 it('uses the same seven writers for backup and restore with operation-specific resume behavior', async () => {
   const events = [];

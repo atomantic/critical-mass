@@ -12,14 +12,14 @@ const os = require('os');
 const path = require('path');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
 
-const pathsModule = require('../src/paths');
+const pathsModule = require('../src/config/paths');
 const originalDataDir = pathsModule.DATA_DIR;
 const configDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'exch-corrupt-config-'));
 pathsModule.DATA_DIR = configDataDir;
-const configUtils = require('../src/config-utils');
-const regimeStateStore = require('../src/regime-state-store');
-const fundStateStorage = require('../src/fund-state-storage');
-const fundPaths = require('../src/fund-paths');
+const configUtils = require('../src/config/config-utils');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const fundStateStorage = require('../src/storage/fund-state-storage');
+const fundPaths = require('../src/config/fund-paths');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 const { createFakeApp } = require('./helpers/route-harness');
 

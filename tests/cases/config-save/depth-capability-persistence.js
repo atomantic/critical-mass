@@ -6,8 +6,8 @@ const path = require('node:path')
 
 // Exercise real persistence with a disposable data path. The checkout base is
 // read-only; no exchange connection or live configuration is changed.
-const paths = require('../../../src/paths')
-const configUtils = require('../../../src/config-utils')
+const paths = require('../../../src/config/paths')
+const configUtils = require('../../../src/config/config-utils')
 const { prepareConfigUpdate, persistConfigUpdate } = require('../../../src/routes/config-update')
 const originalDataDir = paths.DATA_DIR
 let tempRoot

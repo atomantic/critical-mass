@@ -16,12 +16,12 @@
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 
-const dcaConverter = require('../src/dca-converter');
+const dcaConverter = require('../src/dca-legacy/dca-converter');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
-const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
-const { createMarketDataRegistry } = require('../src/market-data-registry');
+const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
+const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
 const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
-const { LIFECYCLE } = require('../src/regime-state-store');
+const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';

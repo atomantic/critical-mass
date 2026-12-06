@@ -10,7 +10,7 @@ const {
   suggestLevel,
   WEIGHTS,
   SUGGESTED_LEVEL_THRESHOLDS,
-} = require('../src/depression-score');
+} = require('../src/regime/depression-score');
 
 // ============================================================================
 // Helpers

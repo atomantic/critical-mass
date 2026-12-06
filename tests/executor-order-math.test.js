@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeEntryBid } = require('../src/executor-order-math');
+const { computeEntryBid } = require('../src/engine/executor-order-math');
 
 describe('computeEntryBid', () => {
   it('applies the offset and rounds at the configured tick', () => {

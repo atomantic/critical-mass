@@ -36,7 +36,7 @@ check_storage_directory data /app/data
 check_storage_directory logs /app/logs
 
 # The container has no running writers yet, even if the old container did not shut down cleanly.
-node -e "require('/app/src/file-lock').sweepLocksAtColdStart(require('/app/src/paths').DATA_DIR)"
+node -e "require('/app/src/storage/file-lock').sweepLocksAtColdStart(require('/app/src/config/paths').DATA_DIR)"
 
 # A container must bind its internal interface for host publishing/app_proxy,
 # so create an out-of-band one-time bootstrap credential on first launch. It is

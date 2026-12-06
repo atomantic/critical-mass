@@ -31,11 +31,11 @@ const isolatedData = createIsolatedDataDir('cm-orphaned-entry-sweep-test');
 // The size optimizer persists per-pair into the SHARED data/config.json, so a
 // throwaway pair would register itself as a real fund. Neutralize BEFORE
 // regime-engine is required — it destructures updateRegimeConfig at load.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 const TEST_PAIR = '__testorphanedentrysweep__';
 
@@ -365,7 +365,7 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
   it('persists a raised knownFilledSize to disk immediately, not on the periodic save timer (issue #764)', () => {
     // The stamp covers the window where the fill it records may fail to book;
     // a restart inside that window must still see it.
-    const { loadRegimeState } = require('../src/regime-state-store');
+    const { loadRegimeState } = require('../src/regime/regime-state-store');
     const orderId = 'e9';
     const eng = makeEngine({ getOrderFills: async () => [], getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }) });
     const pos = eng._getPositionState();

@@ -38,7 +38,7 @@ describe('GET /api/btc-feed/seconds', () => {
     const { app } = createTestGateway({
       ...featureFakes({ btcFeedService: { getWindow: () => ({ bars: [], index: [], status: { now: 1 } }) } }),
       // A fixed bearer stands in for the operator; anything else gets the real check.
-      'operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => {
+      'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => {
         const auth = actual.createOperatorAuth(options);
         return { ...auth, requireAuth: (/** @type {any} */ req, /** @type {any} */ res, /** @type {() => void} */ next) => (
           req.headers.authorization === 'Bearer fixture-operator' ? next() : auth.requireAuth(req, res, next)

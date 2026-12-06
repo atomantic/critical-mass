@@ -8,7 +8,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolveIpcPort, IPC_PORT_ENV_VAR, IPC_PORT_DEFAULT } = require('../src/ipc-port-defaults');
+const { resolveIpcPort, IPC_PORT_ENV_VAR, IPC_PORT_DEFAULT } = require('../src/engine/ipc-port-defaults');
 const { PORTS } = require('../ecosystem.config.cjs');
 
 describe('resolveIpcPort', () => {

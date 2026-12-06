@@ -19,10 +19,10 @@ const express = require('express');
 
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { DEFAULT_TIMEOUT, MSG_TYPE, createMessage, IPC_SECRET_HEADER, getIpcSecret } = require('../src/ipc/ipc-protocol');
-const configUtils = require('../src/config-utils');
-const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
+const configUtils = require('../src/config/config-utils');
+const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { fundKey, fundLabel } = require('../src/shared-utils');
-const { LIFECYCLE } = require('../src/regime-state-store');
+const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const {
   FakeWebSocket, installFakeWebSocket, commands, until, deferred, trackTimers, restoreTimers, startEngineIpc,
 } = require('./helpers/ipc-command-harness');
@@ -327,7 +327,7 @@ describe('IPC request lifecycle on a controlled socket', () => {
 });
 
 describe('fund targeting from the stop route to the engine lifecycle callback', () => {
-  const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+  const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
   const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
   const CONFIG = {
     exchanges: {

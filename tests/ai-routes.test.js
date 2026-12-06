@@ -13,10 +13,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 const mountAiRoutes = require('../src/routes/ai-routes');
-const { errorMiddleware } = require('../src/error-middleware');
+const { errorMiddleware } = require('../src/gateway/error-middleware');
 const { createProviderStore } = require('../src/ai/provider-store');
 const { screenshotPng } = require('./helpers/screenshot-image-fixtures');
-const { MAX_RESPONSE_BYTES, REDACTED } = require('../src/ai-security');
+const { MAX_RESPONSE_BYTES, REDACTED } = require('../src/gateway/ai-security');
 
 /** @param {http.RequestListener} handler */
 const listen = async (handler) => {

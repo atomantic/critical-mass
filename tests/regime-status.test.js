@@ -14,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const { buildStoppedRegimeStatus } = require('../src/regime-status');
+const { buildStoppedRegimeStatus } = require('../src/regime/regime-status');
 
 // ---------------------------------------------------------------------------
 // Unit tests: dependency-injected config/regimeState/fillLedger (no disk I/O)
@@ -268,11 +268,11 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
 // end-to-end P&L re-derivation through a real fill ledger.
 // ---------------------------------------------------------------------------
 describe('buildStoppedRegimeStatus — disk-backed (requireExistingState + real ledger)', () => {
-  const fundPaths = require('../src/fund-paths');
-  const regimeStateStore = require('../src/regime-state-store');
-  const fillLedgerModule = require('../src/fill-ledger');
+  const fundPaths = require('../src/config/fund-paths');
+  const regimeStateStore = require('../src/regime/regime-state-store');
+  const fillLedgerModule = require('../src/ledger/fill-ledger');
   const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
-  const fillLedgerPath = require.resolve('../src/fill-ledger');
+  const fillLedgerPath = require.resolve('../src/ledger/fill-ledger');
 
   /** @type {string|null} */
   let tmpDir = null;

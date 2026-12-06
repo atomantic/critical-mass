@@ -12,10 +12,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const { atomicWriteSync } = require('../durable-write');
-const { jsonReadError } = require('../json-diagnostics');
+const { atomicWriteSync } = require('../storage/durable-write');
+const { jsonReadError } = require('../storage/json-diagnostics');
 const { httpError } = require('../routes/route-utils');
-const { AiEndpointError, createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../ai-security');
+const { AiEndpointError, createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../gateway/ai-security');
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
 const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

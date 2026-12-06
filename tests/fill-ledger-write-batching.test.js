@@ -20,13 +20,13 @@ const isolatedData = createIsolatedDataDir('cm-ledger-write-batching-test');
 
 // Neutralize the size optimizer's shared-config write BEFORE regime-engine is
 // required (it destructures updateRegimeConfig at load).
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 const fs = require('node:fs');
-const { createFillLedger, getFillLedgerPath } = require('../src/fill-ledger');
+const { createFillLedger, getFillLedgerPath } = require('../src/ledger/fill-ledger');
 
 const engines = [];
 after(() => {

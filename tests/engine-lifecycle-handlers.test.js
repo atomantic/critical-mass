@@ -19,10 +19,10 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { registerEngineLifecycleHandlers } = require('../src/engine-lifecycle-handlers');
-const { createEngineShutdown } = require('../src/engine-shutdown');
+const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
+const { createEngineShutdown } = require('../src/engine/engine-shutdown');
 const { fundKey, fundLabel } = require('../src/shared-utils');
-const { LIFECYCLE } = require('../src/regime-state-store');
+const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
@@ -782,7 +782,7 @@ it('holds retry ownership while accepted fund callbacks drain', async () => {
 });
 
 it('defers retries during maintenance and backup pause even after the maintenance TTL ends', async () => {
-  const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine-maintenance');
+  const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine/engine-maintenance');
   const h = retryHarness({ isPaused: undefined });
   let attempts = 0;
   h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => ({ start: async () => { attempts++; throw new Error('fetch failed'); }, stop: async () => {} }));
@@ -814,8 +814,8 @@ describe('exclusive fill-ledger handover over real ledgers (issue #1008)', () =>
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
-  const fundPaths = require('../src/fund-paths');
-  const { createFillLedger } = require('../src/fill-ledger');
+  const fundPaths = require('../src/config/fund-paths');
+  const { createFillLedger } = require('../src/ledger/fill-ledger');
   const originalDir = fundPaths.getExchangeDataDir;
   const LEDGER_EXCHANGE = 'test-1008';
   let root;

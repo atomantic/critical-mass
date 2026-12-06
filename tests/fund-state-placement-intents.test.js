@@ -10,16 +10,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const fundPaths = require('../src/fund-paths');
+const fundPaths = require('../src/config/fund-paths');
 const { ledgerOf } = require('./helpers/ledger-fixture');
-const placementIntents = require('../src/placement-intent-storage');
-const { placeWithUnknownReconcile } = require('../src/placement-reconcile');
+const placementIntents = require('../src/storage/placement-intent-storage');
+const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
 const {
   createFundStateBackup,
   listFundStateBackups,
   checkFundStateRestorePreconditions,
   restoreFundStateBackup,
-} = require('../src/backup-service');
+} = require('../src/backup/backup-service');
 
 const EXCHANGE = 'coinbase';
 // The client-id lookup is unavailable, so an unknown outcome stays pending.

@@ -6,12 +6,12 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { randomUUID } = require('crypto');
-const pathsModule = require('../../../src/paths');
+const pathsModule = require('../../../src/config/paths');
 const {
   initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock, loadConfig, saveConfig, updateFundConfig, invalidateConfigCache,
-} = require('../../../src/config-utils');
-const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../../../src/config-schema');
-const { readStoredConfig, LEGACY_BASE_SNAPSHOT_FILENAME } = require('../../../src/config-reader');
+} = require('../../../src/config/config-utils');
+const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../../../src/config/config-schema');
+const { readStoredConfig, LEGACY_BASE_SNAPSHOT_FILENAME } = require('../../../src/config/config-reader');
 
 const BASE = {
   exchanges: {
@@ -259,7 +259,7 @@ test('a lock left by a killed writer is reclaimed by the next config write', asy
   const f = fixture(t);
   const lock = path.join(f.dataDir, CONFIG_LOCK_DIR);
   const script = `
-    const { withConfigWriteLock } = require(${JSON.stringify(require.resolve('../../../src/config-utils'))});
+    const { withConfigWriteLock } = require(${JSON.stringify(require.resolve('../../../src/config/config-utils'))});
     withConfigWriteLock(process.argv[1], () => {
       require('fs').writeSync(1, 'held');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); // killed while holding the lock
@@ -299,8 +299,8 @@ const runChildren = (scripts) => Promise.all(scripts.map(([script, arg]) => new 
 })));
 
 const CHILD_PRELUDE = `const options=JSON.parse(process.argv[1]);
-  const paths=require(${JSON.stringify(require.resolve('../../../src/paths'))}); paths.DATA_DIR=options.dataDir;
-  const config=require(${JSON.stringify(require.resolve('../../../src/config-utils'))});`;
+  const paths=require(${JSON.stringify(require.resolve('../../../src/config/paths'))}); paths.DATA_DIR=options.dataDir;
+  const config=require(${JSON.stringify(require.resolve('../../../src/config/config-utils'))});`;
 
 test('concurrent startups and settings saves serialize onto one complete file', async (t) => {
   const f = fixture(t);

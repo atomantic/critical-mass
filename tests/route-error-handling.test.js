@@ -14,9 +14,9 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
-const { errorMiddleware } = require('../src/error-middleware');
+const { errorMiddleware } = require('../src/gateway/error-middleware');
 const { asyncRoute } = require('../src/routes/route-utils');
-const { createOperatorAuth } = require('../src/operator-auth');
+const { createOperatorAuth } = require('../src/gateway/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
 
 const PASSWORD = 'gateway-password-1';

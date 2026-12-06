@@ -24,12 +24,12 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const { createBackup, inspectBackup, stageRestore } = require('../src/backup-service');
+const { createBackup, inspectBackup, stageRestore } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
-const { inspectLegacyLayout } = require('../src/layout-preflight');
-const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/migration');
-const { JOURNAL_FILENAME } = require('../src/restore-apply');
-const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup-common');
+const { inspectLegacyLayout } = require('../src/config/layout-preflight');
+const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/config/migration');
+const { JOURNAL_FILENAME } = require('../src/backup/restore-apply');
+const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup/backup-common');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };

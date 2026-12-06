@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { createCandleCache } = require('../../../src/candle-cache');
+const { createCandleCache } = require('../../../src/storage/candle-cache');
 
 const FAST = { maxRetries: 2, retryIntervalMs: 1, backgroundInitialMs: 5, backgroundMaxMs: 20 };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

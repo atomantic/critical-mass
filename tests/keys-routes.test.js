@@ -16,8 +16,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const fundPaths = require('../src/fund-paths');
-const paths = require('../src/paths');
+const fundPaths = require('../src/config/fund-paths');
+const paths = require('../src/config/paths');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
 const PEM_PRIVATE_KEY = '-----BEGIN EC PRIVATE KEY-----\nsynthetic-test-key\n-----END EC PRIVATE KEY-----';
 // Note: keys-routes is loaded dynamically in each test after mocking
@@ -55,7 +55,7 @@ describe('API key routes', () => {
   // productId must differ from the default test config so the assertions prove the
   // mock was used.
   const withFundConfig = (app, productId) => {
-    mock.method(require('../src/config-utils'), 'getFundConfig', () => ({ productId }));
+    mock.method(require('../src/config/config-utils'), 'getFundConfig', () => ({ productId }));
     getRegisterKeysRoutes()(app, { writeJSON: () => {} });
   };
 

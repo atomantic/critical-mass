@@ -11,8 +11,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createTpOptimizer } = require('../src/tp-optimizer');
-const { createRegimeEngine } = require('../src/regime-engine');
+const { createTpOptimizer } = require('../src/regime/tp-optimizer');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
 
 // ============================================================================
 // Helpers

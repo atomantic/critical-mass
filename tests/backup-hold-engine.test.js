@@ -26,16 +26,16 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-backup-hold-engine');
 
 // The size optimizer persists through config.json; keep the fixture out of it.
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { registerEngineBackupHandlers } = require('../src/engine-backup-window');
-const { drainPendingWrites, isParkedWrite, getPendingWrites } = require('../src/pending-writes');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { registerEngineBackupHandlers } = require('../src/engine/engine-backup-window');
+const { drainPendingWrites, isParkedWrite, getPendingWrites } = require('../src/storage/pending-writes');
 const { getAdapter } = require('../src/adapters');
 const { useVirtualClock } = require('./virtual-clock');
-const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine-maintenance');
+const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine/engine-maintenance');
 const { deferred } = require('./helpers/deferred');
 
 const engines = [];

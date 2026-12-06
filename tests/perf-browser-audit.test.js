@@ -130,7 +130,7 @@ describe('real disposable browser fixture', () => {
             assert.equal(body.pageInfo.total, rows.length);
           }
           if (route.startsWith('fills/cycles')) {
-            const { createTransactionsReadView } = require('../src/transactions-regime-query');
+            const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
             const expected = createTransactionsReadView(() => rows, () => 'synthetic-1').aggregates();
             for (const key of Object.keys(expected)) assert.deepEqual(body[key], expected[key]);
           }

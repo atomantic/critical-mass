@@ -14,8 +14,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const configUtils = require('../src/config-utils');
-const { NOTIFICATION_DEFAULTS } = require('../src/config-settings/notification');
+const configUtils = require('../src/config/config-utils');
+const { NOTIFICATION_DEFAULTS } = require('../src/config/settings/notification');
 const { tradeEvents } = require('../src/trade-events');
 const {
   createNotifier,
@@ -26,7 +26,7 @@ const {
   resolveNotificationEventKey,
   computeDailySummaryDelay,
   CRITICAL_EVENTS,
-} = require('../src/notifier');
+} = require('../src/gateway/notifier');
 
 // issue #397 — Telegram's legacy Markdown parse_mode rejects unescaped
 // reserved characters with an HTTP 400 "can't parse entities" error, which
@@ -128,7 +128,7 @@ describe('formatFundSummaryLines multi-fund daily summary (issue #397)', () => {
 });
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
-const USER_CONFIG_FILE = path.join(require('../src/paths').DATA_DIR, 'config.json');
+const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
 // Mirrors src/notifier.js MAX_MESSAGE_LENGTH (not exported: it's an internal
 // batching constant, not part of the module's public contract).

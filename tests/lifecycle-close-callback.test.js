@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-lifecycle-close-callback-test');
 
-const configUtils = require('../src/config-utils');
+const configUtils = require('../src/config/config-utils');
 const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
@@ -21,8 +21,8 @@ const adapters = require('../src/adapters');
 const originalGetAdapter = adapters.getAdapter;
 adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 
-const { createRegimeEngine } = require('../src/regime-engine');
-const { getPendingWrites } = require('../src/pending-writes');
+const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { getPendingWrites } = require('../src/storage/pending-writes');
 
 let seq = 0;
 const engines = [];
