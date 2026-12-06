@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./paths');
 const configReader = require('./config-reader');
-const { reportReloadFailure } = require('./config-reload-warning');
+const { reportReloadFailure } = configReader;
 
 /**
  * Get data directory for an exchange (exchange-level files only).

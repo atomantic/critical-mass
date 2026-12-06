@@ -8,7 +8,7 @@
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { createContextLogger } = require('./logger');
-const { DEFAULT_MAX_USDC_DEPLOYED } = require('./fund-defaults');
+const { DEFAULT_MAX_USDC_DEPLOYED } = require('./config-schema');
 const { resolveDepositedCapital } = require('./deposited-capital');
 
 /**

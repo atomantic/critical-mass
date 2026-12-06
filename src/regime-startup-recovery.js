@@ -50,11 +50,9 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
 
 /**
  * @typedef {object} StartupRecoveryDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {import('./regime-engine-context').FundContext} ctx
  * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
  * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
- * @property {() => import('./types').ProductIncrements} getProductDetails
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
@@ -78,16 +76,14 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @returns {{restoreAll: Function, checkOfflineOrderFills: Function, retryOrphanRectification: () => Promise<void>}}
  */
 const createStartupRecovery = ({
-  core: {
+  ctx: {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
-    pendingMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
+    pendingMergeTpOrders, completedMergeTpOrders, getAdapter, getOrderExecutor, getPriceIncrement, lookupOrNull,
     cancelBodyTpForReplace, placeBodyTp,
     orphanGate = createOrphanGate({ positionState, logger, exchange, productId, baseCurrency }),
     saveLiveState,
   },
   replacePositionState, createInitialPositionState,
-  completedMergeTpOrders,
-  getProductDetails,
   restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,

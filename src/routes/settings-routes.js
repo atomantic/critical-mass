@@ -41,7 +41,7 @@ const settingsLogger = (route) => createContextLogger({
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway-writers').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
+ * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway-features').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
  */
 module.exports = (app, deps) => {
   const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus } = deps;

@@ -7,7 +7,7 @@ const celestialHierarchy = require('./celestial-hierarchy');
 
 /**
  * @typedef {object} EntryTrancheRecoveryDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {import('./regime-engine-context').FundContext} ctx
  */
 
 /**
@@ -16,7 +16,7 @@ const celestialHierarchy = require('./celestial-hierarchy');
  * @param {EntryTrancheRecoveryDeps} deps
  */
 const createEntryTrancheRecovery = ({
-  core: {
+  ctx: {
     exchange, productId, baseCurrency, config, logger, positionState, fillLedger, getAdapter,
     lookupOrNull, saveLiveState,
   },

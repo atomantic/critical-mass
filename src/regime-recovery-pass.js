@@ -38,39 +38,35 @@ const { fmtCurrency: fmtPrice } = require('./shared-utils');
 /** Backoff after a failed auto-collapse merge. */
 const COLLAPSE_RETRY_MS = 300_000;
 
-/** @typedef {import('./regime-engine-context').RegimeEngineCore} RegimeEngineCore */
-/** @typedef {Pick<RegimeEngineCore, 'exchange'|'pair'|'isDryRun'|'lookupOrNull'|'saveLiveState'|
- *   'placeBodyTp'|'cancelBodyTpForReplace'> & {
- *   config: Pick<RegimeEngineCore['config'], 'recoveryTargetsEnabled'|'recoveryStrandedPct'|'recoveryRetargetPct'> & Partial<Pick<RegimeEngineCore['config'], 'longTermBiasEnabled'>>,
- *   logger: Pick<RegimeEngineCore['logger'], 'info'|'warn'>,
- *   positionState: Pick<RegimeEngineCore['positionState'], 'celestialBodies'>,
- *   engineLocks: Pick<RegimeEngineCore['engineLocks'], 'isMutatingPosition'|'withMergeLock'|'withReconcileLock'>,
- *   orphanGate: Pick<RegimeEngineCore['orphanGate'], 'blocks'>,
+/** @typedef {import('./regime-engine-context').FundContext} FundContext */
+/** @typedef {Pick<FundContext, 'exchange'|'pair'|'isDryRun'|'tpPlacementInFlight'|'isRunning'|
+ *   'lastMetricsFetchFailed'|'lookupOrNull'|'saveLiveState'|'placeBodyTp'|'cancelBodyTpForReplace'> & {
+ *   config: Pick<FundContext['config'], 'recoveryTargetsEnabled'|'recoveryStrandedPct'|'recoveryRetargetPct'> & Partial<Pick<FundContext['config'], 'longTermBiasEnabled'>>,
+ *   logger: Pick<FundContext['logger'], 'info'|'warn'>,
+ *   positionState: Pick<FundContext['positionState'], 'celestialBodies'>,
+ *   marketState: { lastPrice: number },
+ *   macroRegime: { getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels } | null,
+ *   engineLocks: Pick<FundContext['engineLocks'], 'isMutatingPosition'|'withMergeLock'|'withReconcileLock'>,
+ *   orphanGate: Pick<FundContext['orphanGate'], 'blocks'>,
  *   getAdapter: () => {getOrder: (id: string) => Promise<Pick<import('./types').OrderDetails,'filledSize'>>}
- * }} RecoveryPassCore */
+ * }} RecoveryPassContext */
 /**
  * @param {{
- *   core: RecoveryPassCore,
+ *   ctx: RecoveryPassContext,
  *   planBodyTp: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp'],
- *   getMacroRegime: () => ({ getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels } | null),
- *   getMarketState: () => { lastPrice: number },
- *   tpPlacementInFlight: Set<string>,
  *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string, canBegin?: () => boolean}) => Promise<{success: boolean, message: string, skipped?: boolean}>,
- *   getIsRunning: () => boolean,
  *   isSafeMode: () => boolean,
- *   didLastMetricsFetchFail: () => boolean,
  *   now?: () => number,
  * }} deps
  * @returns {{ runRecoveryPass: () => Promise<RecoveryPassResult>, getCollapseRetryAfter: () => number }}
  */
 const createRecoveryPass = ({
-  core, planBodyTp, getMacroRegime, getMarketState, tpPlacementInFlight, manualMergeBody,
-  getIsRunning, isSafeMode, didLastMetricsFetchFail, now = Date.now,
+  ctx, planBodyTp, manualMergeBody, isSafeMode, now = Date.now,
 }) => {
   const {
-    exchange, pair, isDryRun, config, logger, positionState, engineLocks, orphanGate,
-    getAdapter, lookupOrNull, saveLiveState, placeBodyTp, cancelBodyTpForReplace,
-  } = core;
+    exchange, pair, isDryRun, config, logger, positionState, tpPlacementInFlight,
+    engineLocks, orphanGate, getAdapter, lookupOrNull, saveLiveState, placeBodyTp, cancelBodyTpForReplace,
+  } = ctx;
   let passInFlight = false;
   let collapseRetryAfter = 0;
 
@@ -80,7 +76,7 @@ const createRecoveryPass = ({
   const bodies = () => positionState.celestialBodies || [];
 
   /** The setting is still on and the engine still running. Not active is not a failure: no backoff. */
-  const isActive = () => config.recoveryTargetsEnabled === true && getIsRunning();
+  const isActive = () => config.recoveryTargetsEnabled === true && ctx.isRunning;
 
   /**
    * An auto body with a resting TP that nothing else is working on.
@@ -251,14 +247,14 @@ const createRecoveryPass = ({
   const runRecoveryPass = async () => {
     if (config.recoveryTargetsEnabled !== true) return skip('disabled');
     if (isDryRun) return skip('dry-run');
-    if (!getIsRunning()) return skip('not-running');
+    if (!ctx.isRunning) return skip('not-running');
     if (passInFlight) return skip('in-flight');
     if (engineLocks.isMutatingPosition()) return skip('busy');
     if (isSafeMode()) return skip('safe-mode');
-    if (didLastMetricsFetchFail()) return skip('metrics-fetch-failed');
-    const levels = getMacroRegime()?.getRecoveryLevels() ?? null;
+    if (ctx.lastMetricsFetchFailed) return skip('metrics-fetch-failed');
+    const levels = ctx.macroRegime?.getRecoveryLevels() ?? null;
     if (!anyLevel(levels)) return skip('no-levels');
-    const { lastPrice } = getMarketState();
+    const { lastPrice } = ctx.marketState;
     if (!(lastPrice > 0)) return skip('no-price');
 
     passInFlight = true;

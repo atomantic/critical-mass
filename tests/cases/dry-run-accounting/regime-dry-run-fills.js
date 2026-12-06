@@ -20,8 +20,8 @@ const makeHarness = () => {
     removeBodyTracking: (id) => calls.push(['removeTracking', id]),
   };
   const handlers = createDryRunFillHandlers({
-    core: {
-      exchange: 'test', pair: 'X-USD', baseCurrency: 'X', config,
+    ctx: {
+      exchange: 'test', pair: 'X-USD', baseCurrency: 'X', config, positionState,
       logger: { info() {}, warn() {}, error() {} },
       getOrderExecutor: () => orderExecutor,
       getPriceIncrement: () => 0.01,
@@ -29,7 +29,6 @@ const makeHarness = () => {
     },
     celestialHierarchy,
     tradeEvents: { emitTradeEvent: (...a) => events.push(a) },
-    getPositionState: () => positionState,
     resetCycle: async () => { calls.push(['reset']); positionState.cycleBuys = 0; return {}; },
     recordBodyFillForOptimizer: (fill) => calls.push(['optimizer', fill]),
     recordCycleForSizeOptimizer: async () => { calls.push(['sizeOptimizer']); },

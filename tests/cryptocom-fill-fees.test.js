@@ -151,9 +151,10 @@ describe('Crypto.com non-quote fees (#2793)', () => {
     );
     const { createFillHandler } = require('../src/regime-fill-handler');
     const { handleOrderFill } = createFillHandler({
-      core: {
+      ctx: {
         productId: 'BTC_USDT', baseCurrency: 'BTC', fundLabel: 'Cryptocom BTC_USDT',
         positionState: require('../src/regime-state-store').createInitialRegimePositionState(),
+        completedMergeTpOrders: require('../src/ttl-store').createTtlStore(1000),
         getOrderExecutor: () => assert.fail('unexpected executor access'),
         saveLiveState: () => assert.fail('unexpected state save'),
         exchange: 'cryptocom', logger, fillLedger: ledger, getAdapter: () => adapter,
@@ -165,7 +166,6 @@ describe('Crypto.com non-quote fees (#2793)', () => {
       handleBuyOrderFill: async () => assert.fail('unexpected buy booking'),
       handleSellOrderFill: async () => assert.fail('unexpected sell booking'),
       completeMergeSnapshot: () => assert.fail('unexpected merge'),
-      completedMergeTpOrders: require('../src/ttl-store').createTtlStore(1000),
     });
     const priceUnavailable = { incompleteFills: true, feePriceUnavailable: true };
     await assert.rejects(clock.run(adapter.getOrderFills('buy-1')), priceUnavailable);

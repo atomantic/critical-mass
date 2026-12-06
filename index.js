@@ -2,7 +2,7 @@ require('./src/runtime-env').loadRuntimeEnv();
 
 const { log } = require('./src/logger');
 const { getAdapter } = require('./src/adapters');
-const { getExchangeConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency } = require('./src/config-utils');
+const { getConfiguredFunds, getFundConfig, getConfiguredExchanges, getBaseCurrency, getQuoteCurrency } = require('./src/config-utils');
 const { guardCurrentLayout } = require('./src/layout-preflight');
 
 const COMMANDS = ['debug', 'exchanges'];
@@ -95,48 +95,81 @@ const main = async () => {
     return;
   }
 
+  const configuredFunds = getConfiguredFunds();
+
   if (command === 'debug') {
-    // Debug mode - show raw account info
+    // Debug mode - show raw account info across all configured funds on this exchange
     console.log(`\n=== Debug: Account Information (${exchange}) ===\n`);
 
     const adapter = getAdapter(exchange);
-    const config = getExchangeConfig(exchange);
-    const baseCurrency = config?.productId
-      ? getBaseCurrency(config.productId)
-      : 'BTC';
-    const quoteCurrency = config?.productId
-      ? getQuoteCurrency(config.productId)
-      : (exchange === 'gemini' ? 'USD' : 'USDC');
+    const exchangeFunds = configuredFunds.filter((f) => f.exchange === exchange);
+    const fundEntries = exchangeFunds.length > 0
+      ? exchangeFunds.map(({ pair }) => ({ pair, config: getFundConfig(exchange, pair) }))
+      : [{ pair: null, config: getFundConfig(exchange) }];
 
-    // Show balances
-    console.log(`--- ${quoteCurrency} Balance ---`);
-    const quoteBalance = await adapter.getAccountBalance(quoteCurrency);
-    console.log(`Available: ${quoteBalance.available.toFixed(2)}`);
-    console.log(`Hold: ${quoteBalance.hold.toFixed(2)}`);
-    console.log(`Total: ${quoteBalance.total.toFixed(2)}`);
+    const quoteCurrencies = [];
+    const baseCurrencies = [];
+    const productIds = [];
+    for (const { config } of fundEntries) {
+      const baseCurrency = config?.productId
+        ? getBaseCurrency(config.productId)
+        : 'BTC';
+      const quoteCurrency = config?.productId
+        ? getQuoteCurrency(config.productId)
+        : (exchange === 'gemini' ? 'USD' : 'USDC');
+      if (!quoteCurrencies.includes(quoteCurrency)) quoteCurrencies.push(quoteCurrency);
+      if (!baseCurrencies.includes(baseCurrency)) baseCurrencies.push(baseCurrency);
+      if (config?.productId && !productIds.includes(config.productId)) productIds.push(config.productId);
+    }
 
-    console.log(`\n--- ${baseCurrency} Balance ---`);
-    const baseBalance = await adapter.getAccountBalance(baseCurrency);
-    console.log(`Available: ${baseBalance.available.toFixed(8)}`);
-    console.log(`Hold: ${baseBalance.hold.toFixed(8)}`);
-    console.log(`Total: ${baseBalance.total.toFixed(8)}`);
+    // Show unique quote and base balances
+    for (const quoteCurrency of quoteCurrencies) {
+      console.log(`--- ${quoteCurrency} Balance ---`);
+      const quoteBalance = await adapter.getAccountBalance(quoteCurrency);
+      console.log(`Available: ${quoteBalance.available.toFixed(2)}`);
+      console.log(`Hold: ${quoteBalance.hold.toFixed(2)}`);
+      console.log(`Total: ${quoteBalance.total.toFixed(2)}`);
+      console.log('');
+    }
 
-    // Show product increments
-    console.log(`\n--- Product: ${config.productId} ---`);
-    const productIncrements = await adapter.getProductIncrements(config.productId);
-    console.log(JSON.stringify(productIncrements, null, 2));
+    for (const baseCurrency of baseCurrencies) {
+      console.log(`--- ${baseCurrency} Balance ---`);
+      const baseBalance = await adapter.getAccountBalance(baseCurrency);
+      console.log(`Available: ${baseBalance.available.toFixed(8)}`);
+      console.log(`Hold: ${baseBalance.hold.toFixed(8)}`);
+      console.log(`Total: ${baseBalance.total.toFixed(8)}`);
+      console.log('');
+    }
+
+    // Show product increments for every configured fund on the exchange
+    for (const productId of productIds) {
+      console.log(`--- Product: ${productId} ---`);
+      const productIncrements = await adapter.getProductIncrements(productId);
+      console.log(JSON.stringify(productIncrements, null, 2));
+      console.log('');
+    }
 
     return;
   }
 
-  // exchanges: list all configured exchanges
+  // exchanges: list all configured exchanges and their funds
   console.log('\n=== Configured Exchanges ===\n');
 
   for (const ex of configuredExchanges) {
-    const config = getExchangeConfig(ex);
+    const funds = configuredFunds.filter((f) => f.exchange === ex);
     console.log(`${ex}:`);
-    console.log(`  Product: ${config.productId}`);
-    console.log(`  Dry-Run: ${config.dryRun}`);
+    if (funds.length === 0) {
+      const config = getFundConfig(ex);
+      console.log(`  Product: ${config.productId}`);
+      console.log(`  Dry-Run: ${config.dryRun}`);
+    } else {
+      for (const { pair } of funds) {
+        const config = getFundConfig(ex, pair);
+        const label = funds.length > 1 ? ` [${pair}]` : '';
+        console.log(`  Product${label}: ${config.productId}`);
+        console.log(`  Dry-Run${label}: ${config.dryRun}`);
+      }
+    }
     console.log('');
   }
 };

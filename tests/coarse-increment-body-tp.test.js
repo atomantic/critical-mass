@@ -74,7 +74,7 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
     const positionState = createInitialRegimePositionState();
     const positionSizer = createPositionSizer('coinbase', config);
     const api = createTpPlacement({
-      core: {
+      ctx: {
         exchange: 'coinbase',
         baseCurrency: 'TOKEN',
         isDryRun: false,
@@ -83,6 +83,10 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
         positionState,
         fillLedger: { annotateFillsByOrderIds: () => {} },
         positionSizer,
+        tpPlacementInFlight: new Set(),
+        marketState: { recentSwing: 0, lastPrice: marketPrice },
+        macroRegime: null,
+        productDetails,
         getOrderExecutor: () => ({
           placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
           cancelBodyTpOrder: async () => { throw new Error('Unexpected TP cancellation'); },
@@ -90,11 +94,6 @@ describe('coarse baseIncrement body TP planning and P&L floor (#2811)', () => {
         getPriceIncrement: () => priceIncrement,
       },
       regimeDetector: { getMode: () => 'HARVEST' },
-      getMacroRegime: () => null,
-      tpPlacementInFlight: new Set(),
-      dustWaitLoggedQty: new Map(),
-      getMarketState: () => ({ recentSwing: 0, lastPrice: marketPrice }),
-      getProductDetails: () => productDetails,
       saveLiveStateGuarded: () => true,
     });
     return { api, config, positionState };

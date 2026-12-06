@@ -13,19 +13,18 @@
  */
 
 /**
- * @typedef {Pick<import('./regime-engine-context').RegimeEngineCore,
- *   'exchange'|'pair'|'baseCurrency'|'logger'|'getPriceIncrement'|'placeBodyTp'> & {
+ * @typedef {Pick<import('./regime-engine-context').FundContext,
+ *   'exchange'|'pair'|'baseCurrency'|'logger'|'positionState'|'getPriceIncrement'|'placeBodyTp'> & {
  *   config: Pick<import('./types').RegimeStrategyConfig, 'maxUsdcDeployed'|'maxCelestialBodies'|'maxOpenOrders'|'mergeProximityScale'>,
  *   getOrderExecutor: () => Pick<import('./types').OrderExecutor, 'getPendingCounts'|'cancelBodyTpOrder'|'removeBodyTracking'>
- * }} DryRunFillCore
+ * }} DryRunFillContext
  */
 
 /**
  * @typedef {object} DryRunFillHandlerDeps
- * @property {DryRunFillCore} core
+ * @property {DryRunFillContext} ctx
  * @property {typeof import('./celestial-hierarchy')} celestialHierarchy
  * @property {Pick<typeof import('./trade-events').tradeEvents, 'emitTradeEvent'>} tradeEvents
- * @property {() => import('./types').RegimePositionState} getPositionState
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
  * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
@@ -40,17 +39,15 @@
 
 /** @param {DryRunFillHandlerDeps} deps */
 const createDryRunFillHandlers = ({
-  core: {
-    exchange, pair, baseCurrency, config, logger, getOrderExecutor, getPriceIncrement, placeBodyTp,
+  ctx: {
+    exchange, pair, baseCurrency, config, logger, positionState, getOrderExecutor, getPriceIncrement, placeBodyTp,
   },
   celestialHierarchy, tradeEvents,
-  getPositionState,
   resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
   saveDryRunState, resaveAfterSizeOptimizerDryRun,
   roundPrice, roundAsset, roundUSDC, fmtPrice, calculateDynamicTpPercent,
 }) => {
   const onBuyFill = async (orderId, assetQty, price, costBasis) => {
-    const positionState = getPositionState();
     const orderExecutor = getOrderExecutor();
     const priceIncrement = getPriceIncrement();
     const newBuy = { assetQty, costBasis, avgPrice: price, buyOrderId: orderId };
@@ -120,7 +117,6 @@ const createDryRunFillHandlers = ({
   };
 
   const onSellFill = async (orderId, assetQty, price, proceeds, pnl) => {
-    const positionState = getPositionState();
     const orderExecutor = getOrderExecutor();
     // Find matching celestial body by TP order ID
     const bodies = positionState.celestialBodies || [];

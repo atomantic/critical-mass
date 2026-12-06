@@ -30,15 +30,13 @@ const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL'
 
 /**
  * @typedef {object} EngineStatePersistenceDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {import('./regime-engine-context').FundContext} ctx
  * @property {(next: Partial<import('./types').RegimePositionState>) => import('./types').RegimePositionState} replacePositionState
  * @property {typeof import('./regime-state-store').createInitialRegimePositionState} createInitialPositionState
  * @property {ReturnType<typeof import('./tp-optimizer').createTpOptimizer>} tpOptimizer
  * @property {ReturnType<typeof import('./size-optimizer').createSizeOptimizer>} sizeOptimizer
  * @property {ReturnType<typeof import('./regime-detector').createRegimeDetector>} regimeDetector
- * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>} getMacroRegime
  * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
- * @property {Set<string>} tpPlacementInFlight
  * @property {() => boolean} isExtendInFlight
  * @property {() => void} persistEpisodeState
  * @property {(saved: Partial<import('./types').RegimePositionState>) => void} restoreEpisodeState
@@ -48,15 +46,16 @@ const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL'
  * @param {EngineStatePersistenceDeps} deps
  */
 const createEngineStatePersistence = ({
-  core: {
-    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
-    engineLocks, getOrderExecutor,
-  },
+  ctx,
   replacePositionState, createInitialPositionState,
-  tpOptimizer, sizeOptimizer, regimeDetector, getMacroRegime, healthMonitor,
-  tpPlacementInFlight, isExtendInFlight,
+  tpOptimizer, sizeOptimizer, regimeDetector, healthMonitor,
+  isExtendInFlight,
   persistEpisodeState, restoreEpisodeState,
 }) => {
+  const {
+    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
+    engineLocks, tpPlacementInFlight, getOrderExecutor,
+  } = ctx;
   // Config fields a dry-run fund tunes on paper (capital growth, TP/size
   // optimizers). They live in dry-run state only — never config.json (#2516).
   const DRY_RUN_CONFIG_KEYS = ['maxUsdcDeployed', 'tpMinPercent', 'tpMaxPercent', 'holdbackRatio', 'baseSizeUsdc', 'maxCycleBuys'];
@@ -69,7 +68,7 @@ const createEngineStatePersistence = ({
     persistEpisodeState();
 
     // Persist macro regime state into position for recovery
-    const macroRegime = getMacroRegime();
+    const macroRegime = ctx.macroRegime;
     if (macroRegime) {
       positionState.macroRegime = macroRegime.getState();
     }
@@ -294,7 +293,7 @@ const createEngineStatePersistence = ({
     persistEpisodeState();
 
     // Persist macro regime state into position for recovery
-    const macroRegime = getMacroRegime();
+    const macroRegime = ctx.macroRegime;
     if (macroRegime) {
       positionState.macroRegime = macroRegime.getState();
     }

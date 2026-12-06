@@ -52,8 +52,7 @@ const make = (overrides = {}) => {
     logger: noopLogger, callbacks: {},
     positionState,
     fillLedger: {}, riskManager: {}, ladderCalculator: {}, engineLocks,
-    pendingMergeTpOrders: new Map(), orphanGate: undefined, dustWaitLoggedQty: new Map(), tpPlacementInFlight: new Set(),
-    getIsRunning: () => live.isRunning,
+    pendingMergeTpOrders: new Map(), orphanGate: undefined, tpPlacementInFlight: new Set(),
     getAdapter: () => ({
       getOrder: (id) => live.adapter.getOrder?.(id) ?? assert.fail('unexpected order read'),
       getAccountBalance: (currency) => live.adapter.getAccountBalance?.(currency) ?? assert.fail('unexpected balance read'),
@@ -65,9 +64,7 @@ const make = (overrides = {}) => {
       cancelAllLadderOrders: () => live.orderExecutor.cancelAllLadderOrders?.() ?? assert.fail('unexpected ladder cancel'),
       placeLadderOrders: (levels, admission) => live.orderExecutor.placeLadderOrders?.(levels, admission) ?? assert.fail('unexpected ladder placement'),
     }),
-    getMarketState: () => live.marketState,
     getPriceIncrement: () => live.priceIncrement,
-    getCycleResetGeneration: () => live.cycleResetGeneration,
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     captureEntryAdmission: () => () => true,
     getState: () => ({}), getStatus: () => ({}),
@@ -81,20 +78,25 @@ const make = (overrides = {}) => {
     saveLiveState: () => { calls.push('saveLiveState'); },
     refreshRealizedFromCyclePairs: () => {},
     syncActiveCycleIdAfterRecalc: () => false, resyncLiveCycleCountersAfterRecalc: () => false,
+    clearDustWaitLog: undefined,
+    macroRegime: undefined,
     ...overrides,
   };
   const {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
-    engineLocks: coreEngineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
-    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
+    engineLocks: coreEngineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime,
     ...specific
   } = deps;
-  const core = {
+  const ctx = {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
-    engineLocks: coreEngineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
-    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
+    engineLocks: coreEngineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime,
+    get isRunning() { return live.isRunning; },
+    get marketState() { return live.marketState; },
+    get cycleResetGeneration() { return live.cycleResetGeneration; },
   };
-  return { api: createOperatorActions({ core, ...specific }), calls, positionState, live };
+  return { api: createOperatorActions({ ctx, ...specific }), calls, positionState, live };
 };
 
 describe('createOperatorActions (issue #1978)', () => {

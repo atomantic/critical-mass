@@ -15,11 +15,8 @@ const {
 
 /**
  * @typedef {object} SellFillBookingDeps
- * @property {import('./regime-engine-context').RegimeEngineCore} core
+ * @property {import('./regime-engine-context').FundContext} ctx
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} recentlyProcessedSellFills
- * @property {ReturnType<typeof import('./ttl-store').createTtlStore>} completedMergeTpOrders
- * @property {Map<string, number>} dustWaitLoggedQty
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
@@ -36,12 +33,12 @@ const {
  * @param {SellFillBookingDeps} deps
  */
 const createSellFillBooking = ({
-  core: {
+  ctx: {
     exchange, pair, productId, baseCurrency, config, logger, positionState, fillLedger,
-    pendingMergeTpOrders, getOrderExecutor, placeBodyTp, saveLiveState,
+    pendingMergeTpOrders, completedMergeTpOrders, recentlyProcessedSellFills,
+    getOrderExecutor, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
   },
   callbacks,
-  recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
   isBodyTpSellOrder, bookTpCancelExecution,
   recordBodyFillForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
   resetCycle, getState,
@@ -523,7 +520,7 @@ const createSellFillBooking = ({
       const drainedIdx = positionState.celestialBodies.indexOf(liveMerged);
       if (drainedIdx !== -1) {
         positionState.celestialBodies.splice(drainedIdx, 1);
-        dustWaitLoggedQty.delete(liveMerged.id);
+        clearDustWaitLog(liveMerged.id);
       }
     }
 
@@ -628,7 +625,7 @@ const createSellFillBooking = ({
     // FULL FILL: remove body entirely
     // Remove body from array
     positionState.celestialBodies.splice(bodyIdx, 1);
-    dustWaitLoggedQty.delete(body.id);
+    clearDustWaitLog(body.id);
 
     // Remove executor tracking
     getOrderExecutor().removeBodyTracking(fillData.orderId);

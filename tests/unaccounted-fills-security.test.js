@@ -2,9 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+const { registerRegimeIpcHandlers, validateUnaccountedFillsStartDate } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const { validateUnaccountedFillsStartDate } = require('../src/unaccounted-fills-start-date');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

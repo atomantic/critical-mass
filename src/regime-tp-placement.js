@@ -18,15 +18,12 @@
  * realized P&L comes only from the fill ledger's cycle-pair annotations
  * (refreshRealizedFromCyclePairs).
  *
- * `positionState` is passed directly: the engine keeps one object identity
- * (replacePositionState, #1594). `getOrderExecutor`, `getPriceIncrement`
- * and `getProductDetails` are accessors because the
- * engine reassigns those bindings (tests swapping the exchange deps, product
- * details loaded at start); `getMarketState` reads the engine's `let` binding
- * the same way the operator actions do. The in-flight placement guard
- * (`tpPlacementInFlight`, also read by state persistence) and the dust-wait
- * log map (`dustWaitLoggedQty`) are the engine's own, passed by reference.
- * The negative-P&L log throttle is used by nothing else, so it lives here.
+ * `ctx` (FundContext) holds fund state, shared placement guard
+ * (`ctx.tpPlacementInFlight`), and live views (`ctx.marketState`,
+ * `ctx.macroRegime`, `ctx.productDetails`). The dust-wait log map
+ * (`dustWaitLoggedQty`) and negative-P&L log throttles live here in their
+ * owning module; sell/merge paths clear stale dust entries via
+ * `clearDustWaitLog(bodyId)`.
  */
 
 const { classifyBodyTpCancellation } = require('./cancellation-result');
@@ -51,26 +48,24 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
  * )} BodyTpPlan
  */
 
-/** @typedef {import('./regime-engine-context').RegimeEngineCore} RegimeEngineCore */
+/** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('./types').OrderExecutor, 'placeBodyTpOrder'|'cancelBodyTpOrder'>} TpPlacementExecutor */
 /** @typedef {Pick<import('./types').RegimeStrategyConfig, 'tpMinPercent'|'tpMaxPercent'|'tpMult'|
  *   'feeRate'|'holdbackRatio'|'recoveryTargetsEnabled'|'recoveryStrandedPct'|'longTermBiasEnabled'>} TpPlacementConfig */
-/** @typedef {Pick<RegimeEngineCore, 'exchange'|'baseCurrency'|'isDryRun'|'logger'|
- *   'positionState'|'fillLedger'|'getPriceIncrement'> & {
+/** @typedef {Pick<FundContext, 'exchange'|'baseCurrency'|'isDryRun'|'logger'|
+ *   'positionState'|'fillLedger'|'tpPlacementInFlight'|'getPriceIncrement'> & {
  *   config: TpPlacementConfig,
- *   positionSizer: Pick<RegimeEngineCore['positionSizer'], 'calculateTakeProfitSize'>,
+ *   positionSizer: Pick<FundContext['positionSizer'], 'calculateTakeProfitSize'>,
  *   getOrderExecutor: () => TpPlacementExecutor,
- *   orphanGate?: Pick<RegimeEngineCore['orphanGate'], 'blocks'|'describeFor'|'add'>
- * }} TpPlacementCore */
+ *   marketState: Pick<import('./types').MarketState, 'recentSwing'|'lastPrice'>,
+ *   macroRegime: {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels}|null,
+ *   productDetails: Pick<import('./types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null,
+ *   orphanGate?: Pick<FundContext['orphanGate'], 'blocks'|'describeFor'|'add'>
+ * }} TpPlacementContext */
 /**
  * @typedef {object} TpPlacementDeps
- * @property {TpPlacementCore} core
+ * @property {TpPlacementContext} ctx
  * @property {Pick<ReturnType<typeof import('./regime-detector').createRegimeDetector>, 'getMode'>} regimeDetector
- * @property {() => {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('./recovery-targets').RecoveryLevels}|null} getMacroRegime
- * @property {Set<string>} tpPlacementInFlight
- * @property {Map<string, number>} dustWaitLoggedQty
- * @property {() => Pick<import('./types').MarketState, 'recentSwing'|'lastPrice'>} getMarketState
- * @property {() => Pick<import('./types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null} getProductDetails
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
  */
 
@@ -78,18 +73,17 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('./timing-constants');
  * @param {TpPlacementDeps} deps
  */
 const createTpPlacement = ({
-  core: {
-    exchange, baseCurrency, isDryRun, config, logger, positionState, fillLedger, positionSizer,
-    getOrderExecutor, getPriceIncrement,
-    orphanGate = { blocks: () => false, describeFor: () => '', add: () => {} },
-  },
-  regimeDetector, getMacroRegime,
-  // Placement guard and log throttle owned by the engine
-  tpPlacementInFlight, dustWaitLoggedQty,
-  getMarketState, getProductDetails,
+  ctx,
+  regimeDetector,
   // State persistence (regime-state-persistence)
   saveLiveStateGuarded,
 }) => {
+  const {
+    exchange, baseCurrency, isDryRun, config, logger, positionState, fillLedger, positionSizer,
+    tpPlacementInFlight, getOrderExecutor, getPriceIncrement,
+    orphanGate = { blocks: () => false, describeFor: () => '', add: () => {} },
+  } = ctx;
+  const dustWaitLoggedQty = new Map(); // bodyId -> last-logged sub-min rounded qty
   const negativePnlLoggedPrice = new WeakMap(); // body -> last rejected TP price; no persisted state
   const flooredNegativePnlKey = new WeakMap(); // body -> last (tpPrice:assetQty:costBasis) cancelled after adapter flooring broke the $0.01 floor while baseIncrement was unloaded
   const gateLoggedFor = new Map(); // bodyId -> gate description last logged by placeBodyTp
@@ -100,7 +94,7 @@ const createTpPlacement = ({
    * @returns {number} TP percentage
    */
   const calculateDynamicTpPercent = () => {
-    const { recentSwing, lastPrice } = getMarketState();
+    const { recentSwing, lastPrice } = ctx.marketState;
     let tpPercent = recentSwing > 0 && lastPrice > 0
       ? (config.tpMult * recentSwing / lastPrice) * 100
       : config.tpMinPercent;
@@ -109,7 +103,7 @@ const createTpPlacement = ({
     if (regime === 'CAUTION') tpPercent *= 1.5;
     else if (regime === 'TREND') tpPercent *= 0.8;
 
-    const macroTpMult = getMacroRegime()?.getMultipliers().tpMult ?? 1.0;
+    const macroTpMult = ctx.macroRegime?.getMultipliers().tpMult ?? 1.0;
     tpPercent *= macroTpMult;
 
     return clamp(tpPercent, config.tpMinPercent, config.tpMaxPercent);
@@ -130,7 +124,7 @@ const createTpPlacement = ({
     const raw = positionSizer.calculateTakeProfitSize(
       body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
     );
-    const productDetails = getProductDetails();
+    const productDetails = ctx.productDetails;
     const parsedIncrement = parseFloat(productDetails?.baseIncrement ?? '');
     const hasBaseIncrement = Number.isFinite(parsedIncrement) && parsedIncrement > 0;
     const baseIncrement = hasBaseIncrement ? parsedIncrement : 0.00000001;
@@ -193,8 +187,8 @@ const createTpPlacement = ({
     return planRecoveryTp({
       recovery: body.recovery,
       avgPrice: body.avgPrice,
-      lastPrice: getMarketState().lastPrice,
-      levels: getMacroRegime()?.getRecoveryLevels() ?? null,
+      lastPrice: ctx.marketState.lastPrice,
+      levels: ctx.macroRegime?.getRecoveryLevels() ?? null,
       expected: expectedRecoveryLevels(config),
       floor: floorPlan.tpPrice,
       strandedPct: config.recoveryStrandedPct ?? 10,
@@ -425,7 +419,7 @@ const createTpPlacement = ({
       return false;
     }
     const { tpPrice, sellQty, holdbackQty, tierCfg } = plan;
-    const parsedBaseIncrement = parseFloat(getProductDetails()?.baseIncrement ?? '');
+    const parsedBaseIncrement = parseFloat(ctx.productDetails?.baseIncrement ?? '');
     const hasLoadedBaseIncrement = Number.isFinite(parsedBaseIncrement) && parsedBaseIncrement > 0;
     const flooredCacheKey = `${tpPrice}:${body.assetQty}:${body.costBasis}`;
     if (!hasLoadedBaseIncrement && flooredNegativePnlKey.get(body) === flooredCacheKey) {
@@ -698,7 +692,15 @@ const createTpPlacement = ({
     }
   };
 
-  return { calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder, planBodyTp, sizeBodyTpAt, linkBodyBuysToTp };
+  const clearDustWaitLog = (bodyId) => { dustWaitLoggedQty.delete(bodyId); };
+  const getDustWaitLoggedQty = () => new Map(dustWaitLoggedQty);
+  const setDustWaitLoggedQty = (bodyId, qty) => { dustWaitLoggedQty.set(bodyId, qty); };
+
+  return {
+    calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
+    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    clearDustWaitLog, getDustWaitLoggedQty, setDustWaitLoggedQty,
+  };
 };
 
 module.exports = { createTpPlacement };

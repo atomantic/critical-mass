@@ -16,15 +16,39 @@ const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('./config-settin
 const fs = require('fs');
 const { atomicWriteSync } = require('./durable-write');
 const path = require('path');
-const { normalizeConfig: normalizeIntervalConfig } = require('./interval-utils');
 const pathsModule = require('./paths');
+const fundPaths = require('./fund-paths');
 const { acquireLock, readLockOwner } = require('./file-lock');
-const { createContextLogger } = require('./console-logger');
-const { reportReloadFailure } = require('./config-reload-warning');
+const { createContextLogger } = require('./logger');
 const { shouldAutoResumeRegime } = require('./shared-utils');
-const { getRetainedFundStateConflict } = require('./fund-state-conflict');
 const configReader = require('./config-reader');
+const { reportReloadFailure } = configReader;
 const { validateRegimeConfig } = require('./config-validator');
+
+/**
+ * Normalize interval config for backwards compatibility.
+ * Handles both old (daysToSpread) and new (intervalsToSpread) formats.
+ * @template {Partial<ExchangeConfig> & {daysToSpread?: number}} T
+ * @param {T} config - Configuration object
+ * @returns {T & Pick<ExchangeConfig, 'intervalsToSpread'|'intervalType'>} Normalized configuration
+ */
+const normalizeIntervalConfig = (config) => ({
+  ...config,
+  intervalsToSpread: config.intervalsToSpread || config.daysToSpread || 60,
+  intervalType: config.intervalType || 'daily',
+});
+
+/**
+ * Detect retained accounting files before a removed pair is re-added.
+ * @param {string} exchange
+ * @param {string} pair - Validated fund identifier
+ */
+const getRetainedFundStateConflict = (exchange, pair) => {
+  const fundDir = fundPaths.resolveFundDataDir(exchange, pair);
+  if (!fundPaths.FUND_STATE_FILENAMES.some((name) => fs.existsSync(path.join(fundDir, name)))) return null;
+  const message = `Fund data for ${exchange}/${pair} already exists at data/${exchange}/${pair}/. Move or archive that directory (or choose another pair) before re-adding.`;
+  return Object.assign(new Error(message), { code: 'FUND_STATE_EXISTS' });
+};
 const {
   USER_CONFIG_FILE,
   getUserConfigFile,
@@ -350,16 +374,6 @@ const isDryRunFund = (exchange, pair) => {
 };
 
 /**
- * Get configuration for a specific exchange (returns the default fund's config).
- * Backwards-compat alias retained for legacy callers — new code should use
- * `getFundConfig(exchange, pair)`.
- *
- * @param {string} exchange - Exchange name
- * @returns {ExchangeConfig} Default fund's configuration with defaults applied
- */
-const getExchangeConfig = (exchange) => getFundConfig(exchange);
-
-/**
  * Funds meant to be trading now: those whose regime running flag is set (the
  * flag Start sets and Stop clears). A stored fund-level `enabled` does not
  * count; it only governed the removed Simple DCA engine. This is the set whose
@@ -405,7 +419,7 @@ const mutateFundBlock = (exchange, pair, mutator) => mutateConfig((config) => {
   if (!config.exchanges) config.exchanges = {};
 
   // Seed DEFAULTS for brand-new exchange entries (preserves legacy behavior:
-  // updateExchangeConfig('kraken', {...}) used to start from DEFAULTS).
+  // creating a new exchange block starts from DEFAULTS).
   const isNew = !config.exchanges[exchange];
   const block = isNew ? { ...DEFAULTS } : config.exchanges[exchange];
 
@@ -472,19 +486,6 @@ const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, 
   if (updates.regime) return { ...block, ...updates, regime: { ...(block.regime || {}), ...updates.regime } };
   return { ...block, ...updates };
 });
-
-/**
- * Update configuration for a specific exchange (legacy single-fund alias).
- * Updates the exchange's default fund. New code should use updateFundConfig.
- *
- * @param {string} exchange - Exchange name
- * @param {Partial<ExchangeConfig>} updates - Configuration updates
- * @returns {MultiExchangeConfig} Updated full configuration
- */
-const updateExchangeConfig = (exchange, updates) => {
-  const pair = getDefaultPair(exchange) || DEFAULTS.productId;
-  return updateFundConfig(exchange, pair, updates);
-};
 
 /**
  * Add a new fund (exchange + pair). The exchange must already exist (i.e.
@@ -610,7 +611,10 @@ const setFundEnabled = (exchange, pair, enabled) => {
  * @param {boolean} enabled
  * @returns {MultiExchangeConfig} Updated configuration
  */
-const setExchangeEnabled = (exchange, enabled) => updateExchangeConfig(exchange, { enabled });
+const setExchangeEnabled = (exchange, enabled) => {
+  const pair = getDefaultPair(exchange) || DEFAULTS.productId;
+  return updateFundConfig(exchange, pair, { enabled });
+};
 
 /**
  * Get global configuration
@@ -738,10 +742,9 @@ module.exports = {
   loadRawConfig,
   invalidateConfigCache,
   _resetConfigCacheForTests,
-  getExchangeConfig,
   getConfiguredExchanges,
-  updateExchangeConfig,
   setExchangeEnabled,
+  normalizeIntervalConfig,
   setFundEnabled,
   checkFundProduct,
   getGlobalConfig,

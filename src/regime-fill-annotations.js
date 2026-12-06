@@ -384,7 +384,7 @@ const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleI
 };
 
 /**
- * @typedef {Pick<import('./regime-engine-context').RegimeEngineCore, 'fillLedger' | 'positionState' | 'config' | 'logger' | 'baseCurrency' | 'exchange'> & {
+ * @typedef {Pick<import('./regime-engine-context').FundContext, 'fillLedger' | 'positionState' | 'config' | 'logger' | 'baseCurrency' | 'exchange'> & {
  *   priceIncrement: number,
  *   celestialHierarchy: typeof import('./celestial-hierarchy'),
  *   calculateDynamicTpPercent: () => number,

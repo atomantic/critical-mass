@@ -17,7 +17,7 @@ const path = require('node:path');
 const express = require('express');
 
 const { createGatewayFeatures } = require('../src/gateway-features');
-const { createGatewayWriters } = require('../src/gateway-writers');
+const { createGatewayWriters } = require('../src/gateway-features');
 const { buildRuntimeHealth } = require('../src/runtime-health');
 const { createRealtimeBus } = require('../src/realtime-bus');
 const { createOperatorAuth, COOKIE_NAME } = require('../src/operator-auth');

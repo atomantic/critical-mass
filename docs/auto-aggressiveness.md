@@ -17,7 +17,7 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 ## Observe & Advisory behavior
 
 - Dashboard **Long-Term Bias** panel shows the depression score, component breakdown, `Suggested: <level>` badge, and a one-click **Apply suggested aggressiveness** action.
-- **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/aggressiveness-advisory.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
+- **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
 - Optional Telegram notification (**Notifications → Aggressiveness Suggestions**, off by default; respects quiet hours).
 
 ## Auto sizing (`autoAggressivenessEnabled`, default `false`)

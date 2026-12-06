@@ -43,34 +43,31 @@ const {
 } = require('./ladder-admission');
 
 /**
- * @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore
+ * @typedef {import('./regime-engine-context').FundContext} FundContext
  * @typedef {Pick<import('./types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingLadderOrders'>} OperatorExecutor
  * @typedef {{
  *   getOrder: (id: string) => Promise<{filledSize?: number}|null>,
  *   getAccountBalance: (currency: string) => Promise<{available: number|string, total?: number|string, hold?: number|string}>
  * }} OperatorAdapter
- * @typedef {Pick<EngineCore, 'exchange'|'pair'|'productId'|'baseCurrency'|'fundLabel'|'logger'|
- *   'positionState'|'fillLedger'|'engineLocks'|'pendingMergeTpOrders'|'getPriceIncrement'|
+ * @typedef {Pick<FundContext, 'exchange'|'pair'|'productId'|'baseCurrency'|'fundLabel'|'logger'|
+ *   'positionState'|'marketState'|'fillLedger'|'engineLocks'|'pendingMergeTpOrders'|'tpPlacementInFlight'|
+ *   'isRunning'|'cycleResetGeneration'|'getPriceIncrement'|
  *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
- *   config: EngineCore['config'],
- *   orphanGate?: Pick<EngineCore['orphanGate'], 'blocks'|'describeFor'>,
+ *   config: FundContext['config'],
+ *   macroRegime?: FundContext['macroRegime'],
+ *   clearDustWaitLog?: FundContext['clearDustWaitLog'],
+ *   orphanGate?: Pick<FundContext['orphanGate'], 'blocks'|'describeFor'>,
  *   getAdapter: () => OperatorAdapter,
  *   getOrderExecutor: () => OperatorExecutor
- * }} OperatorCore
+ * }} OperatorContext
  */
 
 /**
  * @typedef {object} OperatorActionsDeps
- * @property {OperatorCore} core
+ * @property {OperatorContext} ctx
  * @property {{onStatusUpdate?: (state: object) => void}} callbacks
  * @property {ReturnType<typeof import('./risk-manager').createRiskManager>} riskManager
  * @property {ReturnType<typeof import('./ladder-calculator').createLadderCalculator>} ladderCalculator
- * @property {() => ReturnType<typeof import('./macro-regime').createMacroRegime>|null} [getMacroRegime]
- * @property {Map<string, number>} dustWaitLoggedQty
- * @property {Set<string>} tpPlacementInFlight
- * @property {() => boolean} getIsRunning
- * @property {() => import('./types').MarketState} getMarketState
- * @property {() => number} getCycleResetGeneration
  * @property {() => () => boolean} captureEntryAdmission
  * @property {() => object} getState
  * @property {() => object} getStatus
@@ -92,16 +89,9 @@ const {
  * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
-  core: {
-    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
-    engineLocks, pendingMergeTpOrders, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
-    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState,
-  },
+  ctx,
   callbacks,
   riskManager, ladderCalculator,
-  getMacroRegime = () => null,
-  dustWaitLoggedQty, tpPlacementInFlight,
-  getIsRunning, getMarketState, getCycleResetGeneration,
   captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
   bookMergeTpCancelExecution, completeMergeSnapshot,
@@ -113,6 +103,11 @@ const createOperatorActions = ({
   refreshRealizedFromCyclePairs,
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
+  const {
+    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
+    engineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
+  } = ctx;
   /** Operator refusal for an action on a body a gated orphan may be selling. */
   const gatedMessage = (action, body) => `${action}: body ${body.id.slice(-8)} is held by the orphan gate (${orphanGate.describeFor(body.id)}) — resolve that orphan first; other bodies are unaffected`;
 
@@ -222,7 +217,7 @@ const createOperatorActions = ({
   // the log prefix (#189).
   const _mergeBodyImpl = async (bodyId, opts = {}) => {
     const { targetId = null, label = 'Manual roll-up', canBegin } = opts;
-    if (!getIsRunning()) {
+    if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
     const bodies = positionState.celestialBodies || [];
@@ -368,7 +363,7 @@ const createOperatorActions = ({
 
       // Remove source from celestialBodies
       positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
-      dustWaitLoggedQty.delete(source.id);
+      clearDustWaitLog(source.id);
 
       // Retain both snapshots for late-arriving fills (5-minute TTL).
       completeMergeSnapshot(sourceSnapshot);
@@ -446,7 +441,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message: string, mergedCount?: number, finalBody?: Object}>}
    */
   const rollupAllBodies = async () => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     const startCount = (positionState.celestialBodies || []).length;
     if (startCount < 2) {
       return { success: false, message: `Need at least 2 bodies to collapse, found ${startCount}` };
@@ -497,7 +492,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
   const resetCycleBuys = async () => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     // Also gate on in-flight fills (as consolidateDustBodies does via
     // isMutatingPosition): a fill mid-handling may be ingested into the ledger
     // under the about-to-be-superseded cycle but not yet reflected in
@@ -568,7 +563,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
   const setBodyTpPercent = (bodyId, tpPct) => withTpEditLock(async () => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
     if (!Number.isFinite(tpPct) || tpPct <= 0) return { success: false, message: 'tpPct must be a positive number' };
 
@@ -623,7 +618,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
   const setBodyTpPrice = async (bodyId, limitPrice) => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
     if (!Number.isFinite(limitPrice) || limitPrice <= 0) return { success: false, message: 'limitPrice must be a positive number' };
 
@@ -645,7 +640,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message: string, status?: Object}>}
    */
   const clearBodyManualTp = (bodyId) => withTpEditLock(async () => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
 
     const body = (positionState.celestialBodies || []).find(b => b.id === bodyId);
@@ -687,7 +682,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, message?: string, preview?: Object}>}
    */
   const previewLadder = async (settings) => {
-    if (!getIsRunning()) {
+    if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
     if ((config.entryMode || 'reactive') !== 'ladder') {
@@ -711,7 +706,7 @@ const createOperatorActions = ({
       return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}). Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
     }
 
-    const ladder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement(), allocatedCapital, settings);
+    const ladder = buildLadderFromMarket(ctx.marketState, remainingBudget, getPriceIncrement(), allocatedCapital, settings);
 
     return {
       success: true,
@@ -729,7 +724,7 @@ const createOperatorActions = ({
         allocatedCapital,
         exchangeBalance,
         maxUsdcDeployed: config.maxUsdcDeployed,
-        currentPrice: getMarketState().lastPrice,
+        currentPrice: ctx.marketState.lastPrice,
       },
     };
   };
@@ -759,7 +754,7 @@ const createOperatorActions = ({
     const settingsChanged = () => settings && Object.entries(settings).some(([key, value]) => config[key] !== value);
     const changedMessage = 'Live ladder settings changed. Refresh the preview before placing orders.';
     if (settingsChanged()) return { success: false, message: changedMessage };
-    if (!getIsRunning()) {
+    if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
     if ((config.entryMode || 'reactive') !== 'ladder') {
@@ -769,7 +764,7 @@ const createOperatorActions = ({
     if (positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE) {
       return { success: false, message: `Fund is ${positionState.lifecycle} — new entries are blocked` };
     }
-    const allowsMacroEntries = () => allowsMacroLadderEntries(getMacroRegime);
+    const allowsMacroEntries = () => allowsMacroLadderEntries(() => ctx.macroRegime ?? null);
     const isFundAdmitted = captureEntryAdmission();
     const isAdmitted = () => isFundAdmitted() && allowsMacroEntries();
     // Enforce macro regime entry pause identically to evaluateLadderEntry (#2812).
@@ -880,7 +875,7 @@ const createOperatorActions = ({
     // auto-scaled, so we don't cancel a resting ladder only to reject the
     // replacement for maxAssetExposure or maxOpenOrders (#2812).
     if (hasExistingLadder) {
-      const m = getMarketState();
+      const m = ctx.marketState;
       const previewBudget = maxPreCancelQuote !== null ? Math.min(capRemaining, maxPreCancelQuote) : null;
       if (!config.autoAggressivenessEnabled && previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
         const previewRaw = ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
@@ -1054,7 +1049,7 @@ const createOperatorActions = ({
       exchange,
       config,
       positionState,
-      marketState: getMarketState(),
+      marketState: ctx.marketState,
       priceIncrement: getPriceIncrement(),
       remainingBudget,
       allocatedCapital: postCancelAllocated,
@@ -1076,7 +1071,7 @@ const createOperatorActions = ({
     logger.info(`📊 [${exchange}] Rebuilding ladder: ${ladderCalculator.getSummary(ladder)}`);
 
     // Place ladder orders
-    const generationAtPlace = getCycleResetGeneration();
+    const generationAtPlace = ctx.cycleResetGeneration;
     const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
     if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder rebuild')) {
       return { success: false, message: 'A cycle reset ran while the new ladder was being placed, so it was cancelled — rebuild again if appropriate.' };
@@ -1102,12 +1097,12 @@ const createOperatorActions = ({
     positionState.ladderLowerBound = ladder.lowerBound;
     positionState.pendingLadderOrders = [...retained, ...result.orders];
 
-    const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(getMarketState().lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
+    const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
     logger.info(`📊 [${exchange}] ${msg}`);
 
     tradeEvents.emitTradeEvent('ladder_placed', exchange, `${result.orders.length} levels to ${fmtPrice(ladder.lowerBound)}`, {
       levels: result.orders.length,
-      topPrice: getMarketState().lastPrice,
+      topPrice: ctx.marketState.lastPrice,
       bottomPrice: ladder.lowerBound,
       lowerBoundPct: ladder.lowerBoundPct,
       totalBudget: ladder.totalBudget,
@@ -1134,7 +1129,7 @@ const createOperatorActions = ({
 
   /** @returns {Promise<{success: boolean, message: string}>} */
   const cancelLadderLocked = async () => {
-    if (!getIsRunning()) return { success: false, message: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     // Same gate as rebuildLadder (issue #711): don't sweep the ladder
     // underneath an in-flight fill/merge/reconcile.
     if (engineLocks.isMutatingPosition()) {
@@ -1211,7 +1206,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, bodyId?: string, tpPlaced?: boolean, error?: string}>}
    */
   const injectBody = async (body) => {
-    if (!getIsRunning()) return { success: false, error: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, error: 'Engine not running' };
     positionState.celestialBodies = positionState.celestialBodies || [];
     // Defense in depth (issue #691): the caller (manual-trade-import's
     // importBuy) is expected to guard against re-injecting a body for a
@@ -1321,7 +1316,7 @@ const createOperatorActions = ({
    * @returns {Promise<{success: boolean, error?: string, bodyId?: string, tier?: string, alreadyApplied?: boolean, tpPlaced?: boolean}>}
    */
   const extendBodyFenced = async (bodyId, totals, buyOrderId) => {
-    if (!getIsRunning()) return { success: false, error: 'Engine not running' };
+    if (!ctx.isRunning) return { success: false, error: 'Engine not running' };
     const body = (positionState.celestialBodies || []).find((b) => b.id === bodyId);
     if (!body) return { success: false, error: 'Body not found' };
     // One extend per body at a time (#752): a second caller (a recalc's

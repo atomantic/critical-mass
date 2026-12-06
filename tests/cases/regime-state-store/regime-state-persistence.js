@@ -20,7 +20,7 @@ const make = (overrides = {}) => {
     isDryRun: false, logger: noopLogger,
     positionState, replacePositionState: () => {}, createInitialPositionState: () => ({}),
     fillLedger: { getDerivedRealizedPnL: () => derived, isDirty: () => false },
-    tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, getMacroRegime: () => null,
+    tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, macroRegime: null,
     healthMonitor: {},
     engineLocks: { isMutatingPosition: () => flags.mutating, isLadderBusy: () => flags.ladderBusy, isBackupFenced: () => false, getFlags: () => ({}) },
     tpPlacementInFlight: new Set(), isExtendInFlight: () => false,
@@ -30,13 +30,12 @@ const make = (overrides = {}) => {
   };
   const {
     replacePositionState, createInitialPositionState, tpOptimizer, sizeOptimizer, regimeDetector,
-    getMacroRegime, healthMonitor, tpPlacementInFlight, isExtendInFlight, persistEpisodeState,
-    restoreEpisodeState,
-    ...core
+    healthMonitor, isExtendInFlight, persistEpisodeState, restoreEpisodeState,
+    ...ctx
   } = deps;
   const api = createEngineStatePersistence({
-    core, replacePositionState, createInitialPositionState, tpOptimizer, sizeOptimizer,
-    regimeDetector, getMacroRegime, healthMonitor, tpPlacementInFlight, isExtendInFlight,
+    ctx, replacePositionState, createInitialPositionState, tpOptimizer, sizeOptimizer,
+    regimeDetector, healthMonitor, isExtendInFlight,
     persistEpisodeState, restoreEpisodeState,
   });
   return { api, positionState, derived, flags };

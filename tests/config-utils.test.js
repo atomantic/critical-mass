@@ -26,7 +26,6 @@ const {
   loadRawConfig,
   loadConfig,
   saveConfig,
-  getExchangeConfig,
   getConfiguredExchanges,
   getGlobalConfig,
   getRegimeConfig,
@@ -35,7 +34,7 @@ const {
   getBackupConfig,
   getSentinelConfig,
   SENTINEL_DEFAULTS,
-  updateExchangeConfig,
+  updateFundConfig,
   addFund,
   updateRegimeConfig,
   updateNotificationConfig,
@@ -326,7 +325,7 @@ describe('validateRegimeConfig', () => {
   });
 
   it('uses the shared DEFAULT_MAX_USDC_DEPLOYED as the regime default cap', () => {
-    const { DEFAULT_MAX_USDC_DEPLOYED } = require('../src/fund-defaults');
+    const { DEFAULT_MAX_USDC_DEPLOYED } = require('../src/config-schema');
     assert.equal(REGIME_DEFAULTS.maxUsdcDeployed, DEFAULT_MAX_USDC_DEPLOYED);
   });
 
@@ -779,19 +778,19 @@ describe('saveConfig', () => {
 });
 
 // ============================================================================
-// getExchangeConfig
+// getFundConfig
 // ============================================================================
 
-describe('getExchangeConfig', () => {
+describe('getFundConfig', () => {
   afterEach(() => mock.restoreAll());
 
-  it('merges DEFAULTS into exchange config', () => {
+  it('merges DEFAULTS into fund config', () => {
     const baseConfig = {
       exchanges: { coinbase: { productId: 'BTC-USDC' } },
       global: {},
     };
     setupFsMocks({ base: baseConfig, user: null });
-    const result = getExchangeConfig('coinbase');
+    const result = getFundConfig('coinbase');
     assert.equal(result.productId, 'BTC-USDC');
     assert.equal(result.holdbackPercent, DEFAULTS.holdbackPercent);
     assert.equal(result.dryRun, DEFAULTS.dryRun);
@@ -803,7 +802,7 @@ describe('getExchangeConfig', () => {
       global: {},
     };
     setupFsMocks({ base: baseConfig, user: null });
-    const result = getExchangeConfig('kraken');
+    const result = getFundConfig('kraken');
     assert.equal(result.productId, DEFAULTS.productId);
     assert.equal(result.dryRun, DEFAULTS.dryRun);
   });
@@ -814,11 +813,16 @@ describe('getExchangeConfig', () => {
       global: {},
     };
     setupFsMocks({ base: baseConfig, user: null });
-    const result = getExchangeConfig('coinbase');
+    const result = getFundConfig('coinbase');
     // normalizeIntervalConfig ensures intervalType is set
     assert.equal(result.intervalType, 'daily');
     // intervalsToSpread comes from DEFAULTS
     assert.equal(result.intervalsToSpread, DEFAULTS.intervalsToSpread);
+  });
+
+  it('does not export legacy single-fund getExchangeConfig / updateExchangeConfig helpers', () => {
+    assert.equal(configUtils.getExchangeConfig, undefined);
+    assert.equal(configUtils.updateExchangeConfig, undefined);
   });
 });
 
@@ -852,13 +856,6 @@ describe('getFundConfig secret exclusion', () => {
     for (const key of GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG) {
       assert.equal(result[key], undefined, `${key} must not leak into fund config`);
     }
-    assert.ok(!JSON.stringify(result).includes(SECRET_TOKEN));
-  });
-
-  it('getExchangeConfig (legacy alias) also excludes secrets', () => {
-    setupFsMocks({ base: baseWithSecrets, user: null });
-    const result = getExchangeConfig('coinbase');
-    assert.ok(!JSON.stringify(result).includes('botToken'));
     assert.ok(!JSON.stringify(result).includes(SECRET_TOKEN));
   });
 
@@ -943,10 +940,10 @@ describe('getConfiguredExchanges', () => {
 });
 
 // ============================================================================
-// updateExchangeConfig
+// updateFundConfig
 // ============================================================================
 
-describe('updateExchangeConfig', () => {
+describe('updateFundConfig', () => {
   afterEach(() => mock.restoreAll());
 
   it('merges updates into existing exchange config and saves', () => {
@@ -955,7 +952,7 @@ describe('updateExchangeConfig', () => {
       global: {},
     };
     const mocks = setupFsMocks({ base: baseConfig, user: null });
-    const result = updateExchangeConfig('coinbase', { enabled: true });
+    const result = updateFundConfig('coinbase', 'BTC-USDC', { enabled: true });
     assert.equal(result.exchanges.coinbase.enabled, true);
     assert.equal(result.exchanges.coinbase.productId, 'BTC-USDC');
     // Verify it was saved
@@ -968,7 +965,7 @@ describe('updateExchangeConfig', () => {
       global: {},
     };
     setupFsMocks({ base: baseConfig, user: null });
-    const result = updateExchangeConfig('kraken', { productId: 'XBT-USD' });
+    const result = updateFundConfig('kraken', DEFAULTS.productId, { productId: 'XBT-USD' });
     assert.ok(result.exchanges.kraken);
     assert.equal(result.exchanges.kraken.productId, 'XBT-USD');
     // Should have defaults filled in
@@ -1727,7 +1724,7 @@ describe('fund deletion', () => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     configUtils.removeFund('coinbase', 'ETH-USDC');
 
-    configUtils.updateExchangeConfig('coinbase', { dryRun: true });
+    configUtils.updateFundConfig('coinbase', 'BTC-USDC', { dryRun: true });
 
     mocks.restart();
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);

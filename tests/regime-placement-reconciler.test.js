@@ -4,13 +4,13 @@ const assert = require('node:assert/strict');
 const { createPlacementReconciler } = require('../src/regime-placement-reconciler');
 
 const build = () => createPlacementReconciler({
-  core: {
+  ctx: {
     exchange: 'coinbase', pair: 'BTC-USD', productId: 'BTC-USD', isDryRun: true,
+    positionState: require('../src/regime-state-store').createInitialRegimePositionState(),
     getOrderExecutor: () => assert.fail('unexpected executor access'),
     getAdapter: () => assert.fail('unexpected adapter access'),
     fillLedger: {}, logger: { info() {}, warn() {}, error() {} }, saveLiveState() {},
   },
-  getPositionState: () => require('../src/regime-state-store').createInitialRegimePositionState(),
 });
 
 describe('createPlacementReconciler', () => {

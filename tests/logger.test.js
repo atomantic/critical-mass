@@ -25,12 +25,11 @@ const captureConsole = () => {
 };
 
 describe('structured logger', () => {
-  it('exports only log and createContextLogger, re-exported from the console logger', () => {
+  it('exports only log and createContextLogger', () => {
     const logger = require('../src/logger');
-    const consoleLogger = require('../src/console-logger');
     assert.deepEqual(Object.keys(logger).sort(), ['createContextLogger', 'log']);
-    assert.equal(logger.log, consoleLogger.log);
-    assert.equal(logger.createContextLogger, consoleLogger.createContextLogger);
+    assert.equal(typeof logger.log, 'function');
+    assert.equal(typeof logger.createContextLogger, 'function');
   });
 
   it('routes contextual ERROR to console.error while preserving legacy operator text and merged context', () => {

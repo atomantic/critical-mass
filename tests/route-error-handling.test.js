@@ -428,21 +428,3 @@ describe('malformed request bodies and query params return 400 (issue #570)', ()
     }
   });
 });
-
-it('lets the removed backup config GET reach the API 404 handler', async () => {
-  const app = express();
-  require('../src/routes/settings-routes')(app, { exchangeIPCMap: {}, notifier: {}, rescheduleBackupTimer: () => {}, runBackup: () => assert.fail('unexpected backup') });
-  require('../src/routes/exchange-routes')(app, { exchangeIPCMap: {} });
-  app.all('/api/*splat', (req, res) => res.status(404).json({ success: false, error: 'Not found' }));
-
-  const { server, baseUrl } = await listen(app);
-  try {
-    for (const route of ['/api/backups/config', '/api/BACKUPS/config/']) {
-      const res = await fetch(baseUrl + route);
-      assert.equal(res.status, 404);
-      assert.deepEqual(await res.json(), { success: false, error: 'Not found' });
-    }
-  } finally {
-    await close(server);
-  }
-});

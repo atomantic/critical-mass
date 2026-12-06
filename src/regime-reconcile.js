@@ -31,27 +31,25 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('./shared-utils');
 const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
 
-/** @typedef {import('./regime-engine-context').RegimeEngineCore} EngineCore */
+/** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('./types').OrderExecutor, 'capabilities'|'checkPendingOrderFills'|'getPendingOrdersList'|'restorePendingOrder'|'markSettled'|'removeBodyTracking'>} ReconcileExecutor */
 /**
- * @typedef {Pick<EngineCore, 'exchange'|'productId'|'positionState'|'lookupOrNull'|
- *   'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
- *   logger: EngineCore['logger'],
- *   fillLedger: Pick<EngineCore['fillLedger'], 'resumeBuyCorrections'|'resumeSellCorrections'>,
- *   engineLocks: Pick<EngineCore['engineLocks'], 'withReconcileLock'>,
- *   getAdapter: EngineCore['getAdapter'],
+ * @typedef {Pick<FundContext, 'exchange'|'productId'|'positionState'|'isRunning'|'incompleteFillRetries'|
+ *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
+ *   logger: FundContext['logger'],
+ *   fillLedger: Pick<FundContext['fillLedger'], 'resumeBuyCorrections'|'resumeSellCorrections'>,
+ *   engineLocks: Pick<FundContext['engineLocks'], 'withReconcileLock'>,
+ *   recentlyProcessedFills: {has: (id: string) => boolean},
+ *   getAdapter: FundContext['getAdapter'],
  *   getOrderExecutor: () => ReconcileExecutor,
- *   orphanGate?: Pick<EngineCore['orphanGate'], 'blocks'>
- * }} ReconcileCore
+ *   orphanGate?: Pick<FundContext['orphanGate'], 'blocks'>
+ * }} ReconcileContext
  */
 
 /**
  * @typedef {object} ReconcileLoopDeps
- * @property {ReconcileCore} core
+ * @property {ReconcileContext} ctx
  * @property {ReturnType<typeof import('./health-monitor').createHealthMonitor>} healthMonitor
- * @property {{has: (id: string) => boolean}} recentlyProcessedFills
- * @property {Map<string, number>} incompleteFillRetries
- * @property {() => boolean} getIsRunning
  * @property {(entry?: {staleMs?: number}) => number|undefined} restoredEntryStaleMs
  * @property {(orderId: string, filledSize: number) => void} stampKnownFilledSize
  * @property {import('./regime-engine-context').HandleOrderFill} handleOrderFill
@@ -68,16 +66,8 @@ const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
  * @param {ReconcileLoopDeps} deps
  */
 const createReconcileLoop = ({
-  core: {
-    exchange, productId, logger, positionState, fillLedger,
-    engineLocks, getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
-    saveLiveState,
-    orphanGate = { blocks: () => false },
-  },
+  ctx,
   healthMonitor,
-  // Dedup stores owned by the engine's polled-fill path
-  recentlyProcessedFills, incompleteFillRetries,
-  getIsRunning,
   restoredEntryStaleMs, stampKnownFilledSize,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, sizeBodyTpAt,
@@ -87,8 +77,14 @@ const createReconcileLoop = ({
   recheckOrphanGate = async () => {},
   // Re-run an owed orphan-rectification pass (regime-startup-recovery.js), with backoff
   retryOrphanRectification = async () => {},
-  // State persistence (regime-state-persistence)
 }) => {
+  const {
+    exchange, productId, logger, positionState, fillLedger,
+    engineLocks, recentlyProcessedFills, incompleteFillRetries,
+    getAdapter, getOrderExecutor, lookupOrNull, cancelBodyTpForReplace, placeBodyTp,
+    saveLiveState,
+    orphanGate = { blocks: () => false },
+  } = ctx;
   /**
    * Build the payload orderExecutor.restorePendingOrder expects from a saved
    * pendingEntryOrders/pendingLadderOrders row, shared by catchUpTerminalEntry's
@@ -478,7 +474,7 @@ const createReconcileLoop = ({
    * inlined callback it replaced.
    */
   const reconcileTick = () => {
-    if (!getIsRunning()) return; // Guard against firing after stop
+    if (!ctx.isRunning) return; // Guard against firing after stop
     return engineLocks.withReconcileLock(async () => {
       // Collect every async chain this tick dispatches so the reconcile lock is
       // held until ALL of them settle — the body-TP chains cancel/replace

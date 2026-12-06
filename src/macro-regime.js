@@ -24,7 +24,37 @@ const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const { createContextLogger } = require('./logger');
 const { getAggressivenessPresets } = require('./config-utils');
 const { tradeEvents } = require('./trade-events');
-const { detectCurrentLevel, createAggressivenessAdvisory } = require('./aggressiveness-advisory');
+const { AGGRESSIVENESS_LEVELS: LEVELS, detectPresetLevel } = require('../shared/regime-fields.mjs');
+
+// A customized fund has no discrete current step and must never receive a
+// misleading preset suggestion. The match itself is shared with the dashboard.
+const detectCurrentLevel = detectPresetLevel;
+
+// State belongs to one exchange/pair. Require the SAME current/suggested pair
+// continuously: flapping, missing data and long observation gaps restart dwell.
+const createAggressivenessAdvisory = () => {
+  /** @type {{key: string, since: number, lastSeen: number, notified: boolean}|null} */
+  let candidate = null;
+  return {
+    reset() { candidate = null; },
+    observe({ current, suggested, ready, hours = 6, now = Date.now(), maxGapMs = 900000 }) {
+      if (!ready || !LEVELS.includes(current) || !LEVELS.includes(suggested) || current === suggested) {
+        candidate = null;
+        return null;
+      }
+      const key = `${current}:${suggested}:${hours}`;
+      if (!candidate || candidate.key !== key || now - candidate.lastSeen > maxGapMs || now < candidate.lastSeen) {
+        candidate = { key, since: now, lastSeen: now, notified: false };
+      }
+      candidate.lastSeen = now;
+      if (now - candidate.since < hours * 3600000) return null;
+      const first = !candidate.notified;
+      candidate.notified = true;
+      return { id: `${key}:${candidate.since}`, currentLevel: current, suggestedLevel: suggested,
+        since: candidate.since, hours, first };
+    },
+  };
+};
 
 /**
  * @typedef {import('./types').MacroRegimeMode} MacroRegimeMode
@@ -656,6 +686,8 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
 
 module.exports = {
   createMacroRegime,
+  detectCurrentLevel,
+  createAggressivenessAdvisory,
   // Exported for testing
   scoreEMAAlignment,
   scorePriceVsLongEMA,

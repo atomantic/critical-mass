@@ -31,7 +31,8 @@ const make = (overrides = {}) => {
   const positionState = createInitialRegimePositionState();
   const positionSizer = createPositionSizer('coinbase', config);
   /** @type {{orderExecutor: TpPlacementExecutor, marketState: {recentSwing: number, lastPrice: number},
-   *   priceIncrement: number, productDetails: Pick<import('../src/types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null}} */
+   *   priceIncrement: number, productDetails: Pick<import('../src/types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null,
+   *   macroRegime: {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('../src/recovery-targets').RecoveryLevels}|null}} */
   const live = {
     orderExecutor: {
       placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
@@ -44,6 +45,7 @@ const make = (overrides = {}) => {
     marketState: { recentSwing: 0, lastPrice: 100 },
     priceIncrement: 0.01,
     productDetails: null,
+    macroRegime: null,
   };
   const deps = {
     exchange: 'coinbase', baseCurrency: 'BTC', isDryRun: false, config, logger: noopLogger,
@@ -53,24 +55,27 @@ const make = (overrides = {}) => {
       getCurrentCycleFills: () => [],
     },
     regimeDetector: { getMode: () => /** @type {const} */ ('HARVEST') },
-    getMacroRegime: () => null,
     positionSizer,
-    tpPlacementInFlight: new Set(), dustWaitLoggedQty: new Map(),
+    tpPlacementInFlight: new Set(),
     getOrderExecutor: () => live.orderExecutor,
-    getMarketState: () => live.marketState,
     getPriceIncrement: () => live.priceIncrement,
-    getProductDetails: () => live.productDetails,
     saveLiveStateGuarded: (reason) => { calls.push(['saveLiveStateGuarded', reason]); return true; },
+    macroRegime: undefined,
     ...overrides,
   };
   const {
-    regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
-    getProductDetails, saveLiveStateGuarded,
-    ...core
+    regimeDetector, saveLiveStateGuarded, macroRegime: macroOver,
+    ...ctxRest
   } = deps;
+  if (macroOver !== undefined) live.macroRegime = macroOver;
+  const ctx = {
+    ...ctxRest,
+    get marketState() { return live.marketState; },
+    get macroRegime() { return live.macroRegime; },
+    get productDetails() { return live.productDetails; },
+  };
   const api = createTpPlacement({
-    core, regimeDetector, getMacroRegime, tpPlacementInFlight, dustWaitLoggedQty, getMarketState,
-    getProductDetails, saveLiveStateGuarded,
+    ctx, regimeDetector, saveLiveStateGuarded,
   });
   return { api, calls, config, positionState, positionSizer, live, deps };
 };
@@ -79,8 +84,9 @@ describe('createTpPlacement (issue #1980)', () => {
   it('exposes the engine-facing TP placement functions', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
-      'calculateDynamicTpPercent', 'linkBodyBuysToTp', 'placeBodyTp', 'placeBodyTpWithRetry',
-      'placeTakeProfitOrder', 'planBodyTp', 'sizeBodyTpAt',
+      'calculateDynamicTpPercent', 'clearDustWaitLog', 'getDustWaitLoggedQty', 'linkBodyBuysToTp',
+      'placeBodyTp', 'placeBodyTpWithRetry', 'placeTakeProfitOrder', 'planBodyTp',
+      'setDustWaitLoggedQty', 'sizeBodyTpAt',
     ]);
   });
 
@@ -96,13 +102,12 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.equal(api.calculateDynamicTpPercent(), 1.6);
     live.marketState = { recentSwing: 50, lastPrice: 100 };
     assert.equal(api.calculateDynamicTpPercent(), 5); // clamped to the maximum
-    let macroRegime = null;
-    const macro = make({ getMacroRegime: () => macroRegime });
+    const macro = make();
     macro.live.marketState = { recentSwing: 2, lastPrice: 100 };
     assert.equal(macro.api.calculateDynamicTpPercent(), 2);
-    macroRegime = { getMultipliers: () => ({ tpMult: 1.5 }) };
+    macro.live.macroRegime = { getMultipliers: () => ({ tpMult: 1.5 }), getRecoveryLevels: () => null };
     assert.equal(macro.api.calculateDynamicTpPercent(), 3);
-    macroRegime = null;
+    macro.live.macroRegime = null;
     assert.equal(macro.api.calculateDynamicTpPercent(), 2);
   });
 
@@ -415,7 +420,7 @@ describe('recovery targets in planBodyTp', () => {
   const LEVELS = { ema200h: 103, ema20d: 104, ema50d: 120, asOf: 1 };
   // A neutral macro TP multiplier, as with no macro: calculateDynamicTpPercent reads it.
   /** @param {Omit<import('../src/recovery-targets').RecoveryLevels, 'asOf'> & {asOf?: number}} [levels] */
-  const withLevels = (levels = LEVELS) => ({ getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => ({ asOf: 1, ...levels }) }) });
+  const withLevels = (levels = LEVELS) => ({ macroRegime: { getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => ({ asOf: 1, ...levels }) } });
   /** @param {Partial<import('../src/celestial-hierarchy').CelestialBody>} [over] */
   const body = (over = {}) => ({
     ...celestialHierarchy.createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy-r'),
@@ -621,7 +626,7 @@ describe('planBodyTp feeFloorPct and fullQtyFallback rescue (#2813)', () => {
   it('Recovery Targets floorPlan on a stranded merged planet uses buyFeeGap=0 instead of double-counting buy fees', () => {
     const levels = { ema200h: 52_000, ema20d: 53_000, ema50d: 55_000, asOf: 1 };
     const { api, config, live } = make({
-      getMacroRegime: () => ({ getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => levels }),
+      macroRegime: { getMultipliers: () => ({ tpMult: 1 }), getRecoveryLevels: () => levels },
     });
     config.feeRate = 0.006;
     config.holdbackRatio = 0.7;

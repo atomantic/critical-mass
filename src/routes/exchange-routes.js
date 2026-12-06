@@ -331,16 +331,11 @@ module.exports = (app, deps) => {
     });
   });
 
-  const readFundConfig = fundRoute((req, res) => {
+  // Get config for an exchange/fund
+  app.get('/api/:exchange/config', fundRoute((req, res) => {
     const { exchange, pair } = req.fund;
     res.json(getFundConfig(exchange, pair));
-  });
-
-  // Get config for an exchange/fund. Keep the reserved backup namespace out of exchange config routing.
-  app.get('/api/:exchange/config', (req, res, next) => {
-    if (req.params.exchange.toLowerCase() === 'backups') return next();
-    return readFundConfig(req, res, next);
-  });
+  }));
 
   // Update config for an exchange/fund
   app.put('/api/:exchange/config', fundRoute(async (req, res) => {
