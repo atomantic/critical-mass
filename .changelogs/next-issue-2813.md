@@ -1,0 +1,1 @@
+- Fix take-profit fee floor on merged celestial bodies so buy fees already baked into average price are not double-counted (lowering inflated minimum TP% and Recovery Target floors while preserving the $0.01 net profit guarantee), and ensure small bodies rescued by full-quantity fallback are placed instead of skipped.
