@@ -9,6 +9,93 @@ import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
 
+const createMinimalApp = () => {
+  const routes = []
+  const middlewares = []
+  const addRoute = (method, routePath, ...handlers) => routes.push({ method, routePath, handlers })
+  const app = {
+    get: (routePath, ...handlers) => addRoute('GET', routePath, ...handlers),
+    post: (routePath, ...handlers) => addRoute('POST', routePath, ...handlers),
+    put: (routePath, ...handlers) => addRoute('PUT', routePath, ...handlers),
+    delete: (routePath, ...handlers) => addRoute('DELETE', routePath, ...handlers),
+    use: (prefix, fn) => {
+      if (typeof prefix === 'function') middlewares.push({ prefix: '/', fn: prefix })
+      else middlewares.push({ prefix, fn })
+    },
+  }
+  const runChain = async (fns, req, res) => {
+    for (const fn of fns) {
+      let nextCalled = false
+      await new Promise((resolve, reject) => {
+        const next = (err) => {
+          if (err) return reject(err)
+          nextCalled = true
+          resolve()
+        }
+        try {
+          const maybe = fn(req, res, next)
+          if (maybe && typeof maybe.then === 'function') {
+            maybe.then(() => { if (!nextCalled) resolve() }, reject)
+          } else if (fn.length < 3 || res.writableEnded) {
+            if (!nextCalled) resolve()
+          }
+        } catch (err) {
+          reject(err)
+        }
+      })
+      if (res.writableEnded || !nextCalled) return false
+    }
+    return true
+  }
+  const handle = async (req, res) => {
+    const urlPath = (req.url || '/').split('?')[0]
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const raw = Buffer.concat(chunks).toString('utf8')
+    req.body = raw ? JSON.parse(raw) : {}
+    req.path = urlPath
+    req.get = (name) => req.headers[String(name).toLowerCase()]
+    res.status = (code) => {
+      res.statusCode = code
+      return res
+    }
+    res.set = (name, value) => {
+      res.setHeader(name, value)
+      return res
+    }
+    res.cookie = (name, value, opts = {}) => {
+      const parts = [`${name}=${value}`, `Path=${opts.path || '/'}`]
+      if (opts.httpOnly) parts.push('HttpOnly')
+      if (opts.sameSite) parts.push(`SameSite=${opts.sameSite}`)
+      res.setHeader('Set-Cookie', parts.join('; '))
+      return res
+    }
+    res.clearCookie = (name, opts = {}) => res.cookie(name, '', { ...opts })
+    res.json = (payload) => {
+      if (!res.getHeader('content-type')) res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify(payload))
+      return res
+    }
+    res.send = (payload) => {
+      res.end(payload)
+      return res
+    }
+    const route = routes.find((r) => r.method === req.method && r.routePath === urlPath)
+    if (route) {
+      await runChain(route.handlers, req, res)
+      return
+    }
+    const matchedMws = middlewares.filter((mw) => urlPath.startsWith(mw.prefix)).map((mw) => mw.fn)
+    if (!(await runChain(matchedMws, req, res))) return
+    if (req.method === 'GET' && urlPath === '/api/protected') {
+      res.json({ ok: true })
+      return
+    }
+    res.status(404).json({ error: 'Not found' })
+  }
+  return { app, handle }
+}
+
 describe('Vite dev server host allowlist and local auth proxy', () => {
   let apiServer
   let bus
@@ -19,20 +106,22 @@ describe('Vite dev server host allowlist and local auth proxy', () => {
   let prevApiPort
 
   beforeAll(async () => {
-    const express = require('../../node_modules/express')
     const { createOperatorAuth } = require('../../src/operator-auth')
     const { createRealtimeBus } = require('../../src/realtime-bus')
     const { readJSON, writeJSON } = require('../../src/shared-utils')
 
     authFile = path.join(os.tmpdir(), `vite-dev-auth-${process.pid}-${Date.now()}.json`)
-    const app = express()
+    const { app, handle } = createMinimalApp()
     const auth = createOperatorAuth({ authFile, readJSON, writeJSON })
-    app.use(express.json())
     auth.registerSessionRoutes(app)
     app.use('/api', auth.requireAuth)
-    app.get('/api/protected', (_req, res) => res.json({ ok: true }))
 
-    apiServer = http.createServer(app)
+    apiServer = http.createServer((req, res) => {
+      handle(req, res).catch((err) => {
+        res.statusCode = 500
+        res.end(JSON.stringify({ error: err.message }))
+      })
+    })
     bus = createRealtimeBus({ httpServer: apiServer, authorize: auth.authorizeUpgrade })
     await new Promise((resolve) => apiServer.listen(0, '127.0.0.1', resolve))
     const apiPort = apiServer.address().port
