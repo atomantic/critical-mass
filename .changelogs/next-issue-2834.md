@@ -1,0 +1,1 @@
+- Gate Docker release tags on amd64 boot and seed checks plus vulnerability scans for both amd64 and arm64. Run all four PR Docker smoke tests in parallel.

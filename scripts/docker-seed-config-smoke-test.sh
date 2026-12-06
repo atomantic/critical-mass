@@ -26,7 +26,15 @@ run() {
 }
 
 # 1. Exact committed seed is in the image; no operator config or credentials.
-EXPECTED="$(shasum -a 256 "$REPO_ROOT/config.example.json" | cut -d' ' -f1)"
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  else
+    shasum -a 256 "$1"
+  fi
+}
+
+EXPECTED="$(sha256_file "$REPO_ROOT/config.example.json" | cut -d' ' -f1)"
 ACTUAL="$(docker run --rm --network none --entrypoint sha256sum "$IMAGE" /app/config.example.json | cut -d' ' -f1)"
 [[ "$EXPECTED" = "$ACTUAL" ]] || fail "image config.example.json differs from the committed seed (or is missing)"
 docker run --rm --network none --entrypoint sh "$IMAGE" -c \
