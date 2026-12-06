@@ -387,41 +387,84 @@ describe('risk-manager fund equity (issue #693)', () => {
     assert.equal(equity, 1000 - 300 + 20 + 3.5 * 100);
   });
 
-  it('capital base prefers explicit deposits and falls back to the budget, never the realized-derived value', () => {
+  it('capital base prefers explicit deposits and otherwise derives principal as max(0, maxUsdcDeployed − realizedPnL)', () => {
     // engine-tracked deposit (kept current by updateConfig) beats the config value
     assert.equal(resolveDrawdownCapitalBase({ depositedCapital: 500 }, { depositedCapital: 800, maxUsdcDeployed: 1000 }), 500);
     assert.equal(resolveDrawdownCapitalBase({}, { depositedCapital: 800, maxUsdcDeployed: 1000 }), 800);
     assert.equal(resolveDrawdownCapitalBase({ depositedCapital: 500 }, { maxUsdcDeployed: 1000 }), 500);
     assert.equal(resolveDrawdownCapitalBase({ originalCapital: 400 }, { maxUsdcDeployed: 1000 }), 400);
-    // realizedPnL must not leak into the base (APY auto-derive would give 900)
-    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 100 }, { maxUsdcDeployed: 1000 }), 1000);
+    // creditCapitalGrowth() embeds realizedPnL in maxUsdcDeployed, so subtracting it recovers principal
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 100 }, { maxUsdcDeployed: 1000 }), 900);
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -200 }, { maxUsdcDeployed: 800 }), 1000);
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -1000 }, { maxUsdcDeployed: 0 }), 1000);
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: 1500 }, { maxUsdcDeployed: 1000 }), 0);
+    assert.equal(resolveDrawdownCapitalBase({ realizedPnL: -100 }, {}), 0);
   });
 
   it('does not drop when a body TP converts asset to quote (holdback retained)', () => {
-    const config = { maxUsdcDeployed: 1000 };
     // One body: 1 asset bought for $100. Mark = $110.
     const before = computeFundEquity(
-      { totalAsset: 1, totalCostBasis: 100, realizedPnL: 0, realizedAssetPnL: 0 }, config, 110,
+      { totalAsset: 1, totalCostBasis: 100, realizedPnL: 0, realizedAssetPnL: 0 },
+      { maxUsdcDeployed: 1000 },
+      110,
     ).equity;
     // TP sells 0.95 @ 110 (proceeds 104.5), keeps 0.05 holdback. Prorated cost
-    // = 100 × 0.95 = 95 → bodyPnl 9.5. Body closes: cost + qty leave the body.
+    // = 100 × 0.95 = 95 → bodyPnl 9.5. creditCapitalGrowth() credits +9.5 to
+    // maxUsdcDeployed (1000 → 1009.5); body closes: cost + qty leave the body.
     const after = computeFundEquity(
-      { totalAsset: 0, totalCostBasis: 0, realizedPnL: 9.5, realizedAssetPnL: 0.05 }, config, 110,
+      { totalAsset: 0, totalCostBasis: 0, realizedPnL: 9.5, realizedAssetPnL: 0.05 },
+      { maxUsdcDeployed: 1009.5 },
+      110,
     ).equity;
     assert.ok(after >= before, `equity fell across a TP: ${before} -> ${after}`);
-    // The difference is exactly the holdback's prorated cost (booked zero-cost).
+    // The difference is exactly the holdback's prorated cost (booked zero-cost),
+    // with realizedPnL counted once (not double-counted via maxUsdcDeployed).
     assert.ok(Math.abs(after - before - 5) < 1e-9);
   });
 
   it('a TP does not trip the guard even when it is most of the position', (t) => {
     const riskManager = setup(t, { maxDrawdownPercent: 10 });
-    const config = { maxUsdcDeployed: 100 };
-    const pre = computeFundEquity({ totalAsset: 1, totalCostBasis: 100 }, config, 110);
+    const pre = computeFundEquity({ totalAsset: 1, totalCostBasis: 100 }, { maxUsdcDeployed: 100 }, 110);
     riskManager.updateDrawdown(pre.equity, pre.capitalBase);
-    const post = computeFundEquity({ totalAsset: 0, totalCostBasis: 0, realizedPnL: 9.5, realizedAssetPnL: 0.05 }, config, 110);
+    // creditCapitalGrowth() updates maxUsdcDeployed 100 → 109.5 on the +9.5 TP.
+    const post = computeFundEquity(
+      { totalAsset: 0, totalCostBasis: 0, realizedPnL: 9.5, realizedAssetPnL: 0.05 },
+      { maxUsdcDeployed: 109.5 },
+      110,
+    );
+    assert.equal(post.capitalBase, 100);
+    assert.equal(post.equity, 115);
     const result = riskManager.updateDrawdown(post.equity, post.capitalBase);
     assert.equal(result.drawdownPercent, 0);
     assert.equal(result.isPaused, false);
+  });
+
+  it('does not double-count realizedPnL on funds without explicit depositedCapital (#2837)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 10 });
+    // Principal $1000, earned $500 realized profit → creditCapitalGrowth grew
+    // maxUsdcDeployed to $1500. Now fully deployed: 1 asset @ $1500.
+    const config = { maxUsdcDeployed: 1500, maxDrawdownPercent: 10 };
+    const pos = { realizedPnL: 500, realizedAssetPnL: 0, totalAsset: 1, totalCostBasis: 1500 };
+
+    const peak = computeFundEquity(pos, config, 1500);
+    assert.deepEqual(peak, { capitalBase: 1000, equity: 1500 });
+    riskManager.updateDrawdown(peak.equity, peak.capitalBase);
+
+    // Real 10% drop ($1500 → $1350) must halt at 10% (not diluted to 7.5% by double-counting).
+    const drop = computeFundEquity(pos, config, 1350);
+    assert.deepEqual(drop, { capitalBase: 1000, equity: 1350 });
+    const paused = riskManager.updateDrawdown(drop.equity, drop.capitalBase);
+    assert.equal(paused.drawdownPercent, 10);
+    assert.equal(paused.isPaused, true);
+
+    // Losing fund without explicit depositedCapital: realized loss -$200 reduces
+    // maxUsdcDeployed 1000 → 800; equity must be $800, not $600.
+    const loss = computeFundEquity(
+      { realizedPnL: -200, realizedAssetPnL: 0, totalAsset: 0, totalCostBasis: 0 },
+      { maxUsdcDeployed: 800 },
+      100,
+    );
+    assert.deepEqual(loss, { capitalBase: 1000, equity: 800 });
   });
 });
 
@@ -566,6 +609,115 @@ describe('risk-manager equity-depleted fail-closed state (issue #742)', () => {
     const state = b.getState();
     assert.equal(state.isDrawdownPaused, true);
     assert.equal(state.equityDepleted, false);
+  });
+
+  it('does not auto-resume after drawdownResetHours upon a $0.01 uptick from depleted equity (#2837)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 10, drawdownResetHours: 2 }, 1_000_000);
+    riskManager.updateDrawdown(1000, 1000);
+    const depleted = riskManager.updateDrawdown(-0.01, 1000);
+    assert.equal(depleted.isPaused, true);
+    assert.equal(depleted.drawdownPausedAt, null);
+
+    // Wait well past drawdownResetHours while depleted, then tick up to +$0.01 (99.999% loss).
+    t.mock.timers.setTime(1_000_000 + HOUR_MS * 24);
+    const uptick = riskManager.updateDrawdown(0.01, 1000);
+    assert.equal(uptick.isPaused, true, 'must stay paused on a $0.01 uptick after depletion');
+    assert.equal(uptick.peakEquity, 1000, 'peak must not re-base to $0.01');
+    assert.equal(uptick.drawdownPausedAt, null);
+
+    // Waiting another drawdownResetHours at $0.01 still must not auto-resume.
+    t.mock.timers.setTime(1_000_000 + HOUR_MS * 48);
+    const later = riskManager.updateDrawdown(0.01, 1000);
+    assert.equal(later.isPaused, true);
+    assert.equal(later.peakEquity, 1000);
+
+    // Restarting from persisted state (both depleted and post-depleted) also does not arm auto-reset.
+    const snapshot = JSON.parse(JSON.stringify(riskManager.getPersistedState()));
+    const restarted = createRiskManager('coinbase', makeConfig({ maxDrawdownPercent: 10, drawdownResetHours: 2 }), 'BTC-USDC');
+    restarted.restoreState(snapshot);
+    t.mock.timers.setTime(1_000_000 + HOUR_MS * 72);
+    const afterRestart = restarted.updateDrawdown(0.01, 1000);
+    assert.equal(afterRestart.isPaused, true);
+    assert.equal(afterRestart.peakEquity, 1000);
+
+    // Genuine recovery (< 50% of maxDrawdownPercent) or explicit forceResume still clears the pause.
+    const recovered = restarted.updateDrawdown(960, 1000);
+    assert.equal(recovered.isPaused, false);
+    assert.equal(recovered.drawdownPercent, 4);
+  });
+
+  it('disarms auto-reset when a normal drawdown pause later depletes (#2837)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 10, drawdownResetHours: 2 }, 1_000_000);
+    riskManager.updateDrawdown(1000, 1000);
+    // Normal pause first (arms drawdownPausedAt).
+    const normalPause = riskManager.updateDrawdown(850, 1000);
+    assert.equal(normalPause.isPaused, true);
+    assert.equal(normalPause.drawdownPausedAt, 1_000_000);
+
+    // Then depletes — clears drawdownPausedAt so auto-reset cannot trigger on a tiny uptick.
+    const depleted = riskManager.updateDrawdown(-1, 1000);
+    assert.equal(depleted.drawdownPausedAt, null);
+
+    t.mock.timers.setTime(1_000_000 + HOUR_MS * 10);
+    const uptick = riskManager.updateDrawdown(0.01, 1000);
+    assert.equal(uptick.isPaused, true);
+    assert.equal(uptick.peakEquity, 1000);
+  });
+
+  it('tracks capitalBase changes while depleted so peakEquity stays accurate on recovery (#2837)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 10, drawdownResetHours: 2 }, 1_000_000);
+    riskManager.updateDrawdown(1000, 1000);
+    riskManager.updateDrawdown(-600, 1000); // depleted ($1600 below peak)
+
+    // Operator deposits +$500 while still depleted (equity -600 -> -100, capitalBase 1000 -> 1500).
+    const afterDeposit = riskManager.updateDrawdown(-100, 1500);
+    assert.equal(afterDeposit.isPaused, true);
+    assert.equal(afterDeposit.peakEquity, 1500);
+    assert.equal(riskManager.getPersistedState().capitalBase, 1500);
+
+    // Price recovers to +$300 equity with the same capitalBase=1500: peak must stay 1500, not shift again.
+    const recovering = riskManager.updateDrawdown(300, 1500);
+    assert.equal(recovering.isPaused, true);
+    assert.equal(recovering.peakEquity, 1500);
+    assert.equal(recovering.drawdownPercent, 80);
+  });
+
+  it('does not trigger or consume cycleBuys auto-reset in canPlaceEntry while drawdown-paused or cap-blocked (#2837)', (t) => {
+    const riskManager = setup(t, {
+      maxAssetExposure: 1, maxUsdcDeployed: 1000, maxCycleBuys: 2, cycleResetHours: 1,
+      maxDrawdownPercent: 10, drawdownResetHours: 0,
+    }, 1_000_000);
+    const pos = makePosition({ totalAsset: 0, totalCostBasis: 0, cycleBuys: 2 });
+
+    // Hit cycleBuys limit, starting the timer at t=1_000_000.
+    assert.equal(riskManager.canPlaceEntry(pos, 0, 0).allowed, false);
+    assert.equal(riskManager.getPersistedState().cycleBuysLimitReachedAt, 1_000_000);
+
+    // Enter drawdown pause before cycleResetHours elapses.
+    riskManager.updateDrawdown(1000, 1000);
+    riskManager.updateDrawdown(850, 1000);
+    assert.equal(riskManager.getState().isDrawdownPaused, true);
+
+    // After cycleResetHours elapses while paused, canPlaceEntry must NOT signal reset or wipe the timer.
+    t.mock.timers.setTime(1_000_000 + HOUR_MS);
+    const whilePaused = riskManager.canPlaceEntry(pos, 0, 0);
+    assert.equal(whilePaused.allowed, false);
+    assert.equal(whilePaused.shouldResetCycleBuys, false);
+    assert.match(whilePaused.reason, /drawdown_paused/);
+    assert.match(whilePaused.reason, /cycle_buys_limit_reached/);
+    assert.equal(riskManager.getPersistedState().cycleBuysLimitReachedAt, 1_000_000);
+
+    // Also must not auto-reset when blocked by asset cap even after drawdown resumes.
+    riskManager.forceResume(850, 1000);
+    const capBlocked = riskManager.canPlaceEntry(pos, 2, 0);
+    assert.equal(capBlocked.allowed, false);
+    assert.equal(capBlocked.shouldResetCycleBuys, false);
+    assert.equal(riskManager.getPersistedState().cycleBuysLimitReachedAt, 1_000_000);
+
+    // Once unblocked, auto-reset fires cleanly.
+    const unblocked = riskManager.canPlaceEntry(pos, 0, 0);
+    assert.equal(unblocked.allowed, true);
+    assert.equal(unblocked.shouldResetCycleBuys, true);
   });
 });
 

@@ -520,3 +520,56 @@ describe('ladder entry risk caps (issue #2520)', () => {
     }
   });
 });
+
+describe('reactive cycleBuys auto-reset guard while blocked (issue #2837)', () => {
+  it('does not reset cycleBuys while drawdown-paused even after cycleResetHours elapses, then resets once resumed', async (t) => {
+    const HOUR_MS = 60 * 60 * 1000;
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const config = {
+      entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50,
+      maxCycleBuys: 3, cycleResetHours: 1, maxAssetExposure: 0, maxDrawdownPercent: 10, drawdownResetHours: 0,
+    };
+    const riskManager = createRiskManager('coinbase', config, 'BTC-USD');
+    const fillLedger = { getCurrentCycleId: () => 'c1', getCurrentCycleAllBuysCount: () => 3 };
+    const { api, calls, positionState } = make({ config, riskManager, fillLedger });
+    positionState.cycleBuys = 3;
+
+    // First hit starts the cycleResetHours clock.
+    await api.evaluateEntryTrigger();
+    assert.equal(positionState.cycleBuys, 3);
+
+    // Drawdown pause activates.
+    riskManager.updateDrawdown(1000, 1000);
+    riskManager.updateDrawdown(850, 1000);
+    assert.equal(riskManager.getState().isDrawdownPaused, true);
+
+    // Time elapses past cycleResetHours while drawdown-paused: cycleBuys must NOT reset.
+    t.mock.timers.setTime(1_000_000 + HOUR_MS * 2);
+    await api.evaluateEntryTrigger();
+    assert.equal(positionState.cycleBuys, 3);
+    assert.equal(positionState.cycleBuysBaseline, null);
+    assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+
+    // Once operator resumes, the next reactive evaluation auto-resets cycleBuys and places the entry.
+    riskManager.forceResume(850, 1000);
+    await api.evaluateEntryTrigger();
+    assert.equal(positionState.cycleBuys, 0);
+    assert.deepEqual(positionState.cycleBuysBaseline, { cycleId: 'c1', count: 3 });
+    assert.ok(calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+  });
+
+  it('does not reset cycleBuys in executeEntry when riskCheck is blocked even if shouldResetCycleBuys is true', async () => {
+    const fillLedger = { getCurrentCycleId: () => 'c1', getCurrentCycleAllBuysCount: () => 3 };
+    const { api, calls, positionState, riskCheck } = make({ fillLedger });
+    positionState.cycleBuys = 3;
+    riskCheck.allowed = false;
+    riskCheck.reason = 'drawdown_paused:15.0%';
+    riskCheck.shouldResetCycleBuys = true;
+
+    await api.evaluateEntryTrigger();
+    assert.equal(positionState.cycleBuys, 3);
+    assert.equal(positionState.cycleBuysBaseline, null);
+    assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+  });
+});

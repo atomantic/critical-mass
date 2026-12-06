@@ -102,9 +102,10 @@ const createRiskManager = (exchange, config, productId) => {
   /**
    * Check if cycle buys limit is reached
    * @param {number} currentStep - Current cycle buy count
+   * @param {{allowAutoReset?: boolean}} [options]
    * @returns {{allowed: boolean, reason: string|null, currentStep: number, maxSteps: number, shouldReset: boolean}}
    */
-  const checkCycleBuysLimit = (currentStep) => {
+  const checkCycleBuysLimit = (currentStep, { allowAutoReset = true } = {}) => {
     if (currentStep >= config.maxCycleBuys) {
       // Track when limit was first reached
       if (cycleBuysLimitReachedAt === null) {
@@ -115,7 +116,7 @@ const createRiskManager = (exchange, config, productId) => {
       }
 
       // Check for time-based auto-reset
-      if (cycleBuysLimitReachedAt !== null && config.cycleResetHours > 0) {
+      if (allowAutoReset && cycleBuysLimitReachedAt !== null && config.cycleResetHours > 0) {
         const atLimitMs = Date.now() - cycleBuysLimitReachedAt;
         const atLimitHours = atLimitMs / (1000 * 60 * 60);
         if (atLimitHours >= config.cycleResetHours) {
@@ -155,6 +156,22 @@ const createRiskManager = (exchange, config, productId) => {
   };
 
   /**
+   * Re-base peakEquity on a capital change so deposits/withdrawals are neutral.
+   * @param {number|undefined} capitalBase
+   */
+  const applyCapitalBaseChange = (capitalBase) => {
+    if (!Number.isFinite(capitalBase)) return;
+    if (peakEquity !== null && lastCapitalBase !== null && capitalBase !== lastCapitalBase) {
+      const delta = capitalBase - lastCapitalBase;
+      peakEquity += delta;
+      logger.info(`💵 [${exchange}] Drawdown peak re-based by ${delta >= 0 ? '+' : ''}${delta.toFixed(2)} for capital change`, {
+        capitalBase, lastCapitalBase, peakEquity,
+      });
+    }
+    lastCapitalBase = capitalBase;
+  };
+
+  /**
    * Update equity and check drawdown.
    *
    * `currentEquity` MUST be fund-level mark-to-market equity as produced by
@@ -175,27 +192,32 @@ const createRiskManager = (exchange, config, productId) => {
     // Depleted equity against a known positive peak — or, on a first sample
     // with no peak yet, against a funded capital base — is a 100% drawdown: it
     // must pause (fail closed), not fall through to the "nothing to track" skip
-    // below. The drawdownResetHours auto-reset deliberately does not apply
-    // here: it re-bases the peak to current equity, and a non-positive peak is
-    // meaningless, so a depleted fund stays paused until equity recovers or
-    // the operator intervenes.
-    if (Number.isFinite(currentEquity) && currentEquity <= 0 && (peakEquity === null || peakEquity <= 0)
-        && Number.isFinite(capitalBase) && capitalBase > 0) {
-      peakEquity = capitalBase;
-      lastCapitalBase = capitalBase;
-    }
-    if (Number.isFinite(currentEquity) && currentEquity <= 0 && peakEquity !== null && peakEquity > 0) {
-      lastDrawdownPercent = 100;
-      maxDrawdownSeen = 100;
-      isEquityDepleted = true;
-      if (!isDrawdownPaused) {
-        isDrawdownPaused = true;
-        drawdownPausedAt = Date.now();
-        logger.warn(`⚠️ [${exchange}] Drawdown limit reached: fund equity depleted (${currentEquity.toFixed(2)}) from peak ${peakEquity.toFixed(2)}`, {
-          peakEquity, currentEquity, maxDrawdownPercent: config.maxDrawdownPercent,
-        });
+    // below. The drawdownResetHours auto-reset deliberately does not apply to a
+    // depleted pause: we clear drawdownPausedAt so a later $0.01 uptick after
+    // drawdownResetHours cannot immediately re-base the peak to $0.01 and
+    // resume buying. Only genuine recovery (< half of maxDrawdownPercent) or
+    // manual forceResume() clears it.
+    if (Number.isFinite(currentEquity) && currentEquity <= 0) {
+      if (peakEquity !== null) {
+        applyCapitalBaseChange(capitalBase);
       }
-      return { drawdownPercent: 100, isPaused: true, peakEquity, drawdownPausedAt };
+      if ((peakEquity === null || peakEquity <= 0) && Number.isFinite(capitalBase) && capitalBase > 0) {
+        peakEquity = capitalBase;
+        lastCapitalBase = capitalBase;
+      }
+      if (peakEquity !== null && peakEquity > 0) {
+        lastDrawdownPercent = 100;
+        maxDrawdownSeen = 100;
+        isEquityDepleted = true;
+        drawdownPausedAt = null;
+        if (!isDrawdownPaused) {
+          isDrawdownPaused = true;
+          logger.warn(`⚠️ [${exchange}] Drawdown limit reached: fund equity depleted (${currentEquity.toFixed(2)}) from peak ${peakEquity.toFixed(2)}`, {
+            peakEquity, currentEquity, maxDrawdownPercent: config.maxDrawdownPercent,
+          });
+        }
+        return { drawdownPercent: 100, isPaused: true, peakEquity, drawdownPausedAt };
+      }
     }
 
     // No meaningful equity (no price yet / unfunded fund) — nothing to track.
@@ -213,16 +235,7 @@ const createRiskManager = (exchange, config, productId) => {
     isEquityDepleted = false;
 
     // Re-base the peak on a capital change so deposits/withdrawals are neutral.
-    if (Number.isFinite(capitalBase)) {
-      if (peakEquity !== null && lastCapitalBase !== null && capitalBase !== lastCapitalBase) {
-        const delta = capitalBase - lastCapitalBase;
-        peakEquity += delta;
-        logger.info(`💵 [${exchange}] Drawdown peak re-based by ${delta >= 0 ? '+' : ''}${delta.toFixed(2)} for capital change`, {
-          capitalBase, lastCapitalBase, peakEquity,
-        });
-      }
-      lastCapitalBase = capitalBase;
-    }
+    applyCapitalBaseChange(capitalBase);
 
     // Initialize (or recover from a non-positive re-based) peak on first observation
     if (peakEquity === null || peakEquity <= 0) {
@@ -305,7 +318,11 @@ const createRiskManager = (exchange, config, productId) => {
       reasons.push(usdcCheck.reason);
     }
 
-    const ladderCheck = checkCycleBuysLimit(position.cycleBuys);
+    // Do not auto-reset cycleBuys while drawdown pause or another cap is
+    // blocking entries: otherwise the timer consumes its reset and clears
+    // cycleBuysLimitReachedAt even though no entry can proceed.
+    const otherBlocked = !btcCheck.allowed || !usdcCheck.allowed || isDrawdownPaused;
+    const ladderCheck = checkCycleBuysLimit(position.cycleBuys, { allowAutoReset: !otherBlocked });
     if (!ladderCheck.allowed) {
       reasons.push(ladderCheck.reason);
     }
@@ -468,11 +485,20 @@ const createRiskManager = (exchange, config, productId) => {
     if (savedCapital !== null) lastCapitalBase = savedCapital;
     if (saved.isDrawdownPaused === true) {
       isDrawdownPaused = true;
-      drawdownPausedAt = num(saved.drawdownPausedAt) ?? Date.now();
       // Restore the depleted-equity flag too, so a restart into an active
       // depleted pause shows the dashboard's notice immediately instead of
       // only after the next metrics tick re-derives it (issue #742 review).
       isEquityDepleted = saved.equityDepleted === true;
+      if (isEquityDepleted) {
+        // Depleted pauses never auto-reset via drawdownResetHours.
+        drawdownPausedAt = null;
+      } else if (Object.prototype.hasOwnProperty.call(saved, 'drawdownPausedAt')) {
+        // Preserve explicit null (e.g. a post-depleted pause whose equity later
+        // ticked above $0 without recovering or being manually resumed).
+        drawdownPausedAt = saved.drawdownPausedAt === null ? null : (num(saved.drawdownPausedAt) ?? Date.now());
+      } else {
+        drawdownPausedAt = Date.now();
+      }
     }
   };
 
@@ -537,12 +563,12 @@ const createRiskManager = (exchange, config, productId) => {
  * Principal component of drawdown equity, in quote currency.
  *
  * Explicit deposits win via the shared resolveDepositedCapital precedence
- * (position-tracked, then config, then legacy originalCapital); otherwise the
- * maxUsdcDeployed budget. This
- * deliberately does NOT use the APY calculator's auto-derived fallback
- * (maxUsdcDeployed − realizedPnL): that fallback moves with every realized
- * sell, which would cancel realized profit out of equity and make each TP
- * read as a drawdown.
+ * (position-tracked, then config, then legacy originalCapital); otherwise we
+ * derive principal as max(0, roundUSDC(maxUsdcDeployed − realizedPnL)).
+ * `creditCapitalGrowth()` (live and dry-run TP fills) updates `maxUsdcDeployed`
+ * by `+pnl` on every realized sell, so `maxUsdcDeployed` already embeds
+ * cumulative `realizedPnL` while `maxUsdcDeployed − realizedPnL` is constant
+ * principal — avoiding double-counting `realizedPnL` in `computeFundEquity()`.
  *
  * @param {Object} position - Position state
  * @param {Object} config - Regime config
@@ -551,7 +577,12 @@ const createRiskManager = (exchange, config, productId) => {
 const resolveDrawdownCapitalBase = (position, config) => {
   const explicit = resolveDepositedCapital(position, config);
   if (explicit > 0) return explicit;
-  return config?.maxUsdcDeployed > 0 ? config.maxUsdcDeployed : 0;
+  if (config?.maxUsdcDeployed == null || config.maxUsdcDeployed === '') return 0;
+  const maxUsdc = Number(config.maxUsdcDeployed);
+  if (!Number.isFinite(maxUsdc)) return 0;
+  const rawRealized = Number(position?.realizedPnL);
+  const realizedPnL = Number.isFinite(rawRealized) ? rawRealized : 0;
+  return Math.max(0, roundUSDC(maxUsdc - realizedPnL));
 };
 
 /**
