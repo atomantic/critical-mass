@@ -71,6 +71,13 @@ const createCandleAggregator = () => {
   // so subtracting it would clamp the higher-tf seed to zero (issue #145).
   /** @type {{timestamp: number, volume: number} | null} */
   let boundary1mSeed = null;
+  // Exchange timestamps of the earliest/latest trade that set open/close on current['1m']
+  // and on the most recently finalized 1m candle, so out-of-order trades cannot overwrite
+  // close with an older print or lose a late trade from the just-finalized minute.
+  let cur1mOpenTs = Infinity;
+  let cur1mCloseTs = -Infinity;
+  let last1mOpenTs = Infinity;
+  let last1mCloseTs = -Infinity;
 
   for (const tf of TIMEFRAME_KEYS) {
     buffers[tf] = [];
@@ -149,6 +156,65 @@ const createCandleAggregator = () => {
   };
 
   /**
+   * Fold an out-of-order late trade into the just-finalized 1m candle and any
+   * containing higher-timeframe candle without rewinding current['1m'].
+   * @param {number} price
+   * @param {number} timestamp
+   * @param {number} volume
+   * @param {number} candleStart
+   */
+  const amendLastCompletedMinute = (price, timestamp, volume, candleStart) => {
+    const buf1m = buffers['1m'];
+    const idx1m = buf1m.length - 1;
+    const prev1m = idx1m >= 0 ? buf1m[idx1m] : null;
+    if (!prev1m || prev1m.timestamp !== candleStart) return;
+
+    const openUpdated = timestamp < last1mOpenTs;
+    const closeUpdated = timestamp >= last1mCloseTs;
+    const next1m = {
+      ...prev1m,
+      open: openUpdated ? price : prev1m.open,
+      high: Math.max(prev1m.high, price),
+      low: Math.min(prev1m.low, price),
+      close: closeUpdated ? price : prev1m.close,
+      volume: prev1m.volume + volume,
+    };
+    if (openUpdated) last1mOpenTs = timestamp;
+    if (closeUpdated) last1mCloseTs = timestamp;
+    buf1m[idx1m] = next1m;
+
+    const minuteMs = TIMEFRAMES['1m'].intervalMs;
+    for (const tf of TIMEFRAME_KEYS) {
+      if (tf === '1m') continue;
+      const intervalMs = TIMEFRAMES[tf].intervalMs;
+      const higherStart = floorTimestamp(candleStart, intervalMs);
+      const curHigher = current[tf];
+      if (curHigher && curHigher.timestamp === higherStart) {
+        if (price > curHigher.high) curHigher.high = price;
+        if (price < curHigher.low) curHigher.low = price;
+        curHigher.volume += volume;
+        if (openUpdated && candleStart === higherStart) curHigher.open = next1m.open;
+        if (closeUpdated) curHigher.close = next1m.close;
+        continue;
+      }
+      const buf = buffers[tf];
+      const idx = buf.length - 1;
+      const prevHigher = idx >= 0 ? buf[idx] : null;
+      if (prevHigher && prevHigher.timestamp === higherStart) {
+        const isClosingMinute = candleStart + minuteMs === higherStart + intervalMs;
+        buf[idx] = {
+          ...prevHigher,
+          open: (openUpdated && candleStart === higherStart) ? next1m.open : prevHigher.open,
+          high: Math.max(prevHigher.high, price),
+          low: Math.min(prevHigher.low, price),
+          close: (closeUpdated && isClosingMinute) ? next1m.close : prevHigher.close,
+          volume: prevHigher.volume + volume,
+        };
+      }
+    }
+  };
+
+  /**
    * Process a price tick and build candles
    * @param {number} price - Current price
    * @param {number} timestamp - Tick timestamp (ms)
@@ -161,24 +227,38 @@ const createCandleAggregator = () => {
     const candleStart = floorTimestamp(timestamp, intervalMs);
     const cur1m = current['1m'];
     // Never rewind current['1m'] backwards when an out-of-order late trade lands
-    // from an already-finalized minute.
-    if (cur1m && candleStart < cur1m.timestamp) return completedTimeframes;
+    // from an already-finalized minute; fold it into the just-finalized bar if it matches.
+    if (cur1m && candleStart < cur1m.timestamp) {
+      amendLastCompletedMinute(price, timestamp, volume, candleStart);
+      return completedTimeframes;
+    }
 
     if (!cur1m || cur1m.timestamp !== candleStart) {
       // New 1m candle - finalize old one
       if (cur1m) {
         pushCandle('1m', cur1m);
+        last1mOpenTs = cur1mOpenTs;
+        last1mCloseTs = cur1mCloseTs;
         completedTimeframes.push('1m');
         // Aggregate the completed 1m candle into higher timeframes
         const higherCompleted = aggregateUp(cur1m);
         completedTimeframes.push(...higherCompleted);
       }
       current['1m'] = newCandle(price, candleStart, volume);
+      cur1mOpenTs = timestamp;
+      cur1mCloseTs = timestamp;
     } else {
-      // Update current 1m candle
+      // Update current 1m candle in exchange-timestamp order for open/close
       if (price > cur1m.high) cur1m.high = price;
       if (price < cur1m.low) cur1m.low = price;
-      cur1m.close = price;
+      if (timestamp < cur1mOpenTs) {
+        cur1m.open = price;
+        cur1mOpenTs = timestamp;
+      }
+      if (timestamp >= cur1mCloseTs) {
+        cur1m.close = price;
+        cur1mCloseTs = timestamp;
+      }
       cur1m.volume += volume;
     }
 
@@ -205,6 +285,8 @@ const createCandleAggregator = () => {
       timestamp: candle.timestamp,
     };
     pushCandle('1m', minute);
+    last1mOpenTs = minute.timestamp;
+    last1mCloseTs = minute.timestamp + TIMEFRAMES['1m'].intervalMs - 1;
     return aggregateUp(minute);
   };
 
@@ -280,6 +362,10 @@ const createCandleAggregator = () => {
         // No live candle yet (the common case), or it's older than the seed's bucket —
         // promote the seed snapshot.
         current[timeframe] = promoted;
+        if (timeframe === '1m') {
+          cur1mOpenTs = promoted.timestamp;
+          cur1mCloseTs = promoted.timestamp;
+        }
       } else if (existing.timestamp === promoted.timestamp) {
         // Same in-progress bucket built by ticks during the non-blocking seed: keep the
         // live candle (its close is newest) but fold in the seed's TRUE bucket open
@@ -292,6 +378,7 @@ const createCandleAggregator = () => {
         existing.high = Math.max(existing.high, promoted.high);
         existing.low = Math.min(existing.low, promoted.low);
         existing.volume = promoted.volume;
+        if (timeframe === '1m') cur1mOpenTs = promoted.timestamp;
       }
       // else: live already advanced past the seed's bucket — keep it untouched.
     } else {
@@ -302,7 +389,13 @@ const createCandleAggregator = () => {
       // seed overlaps seeded data (e.g. the fetch crossed a candle boundary after ticks
       // started the partial); clear it so the backstop doesn't later replace the complete
       // seeded candle with the live partial (issue #145).
-      if (!existing || existing.timestamp <= newest.timestamp) current[timeframe] = null;
+      if (!existing || existing.timestamp <= newest.timestamp) {
+        current[timeframe] = null;
+        if (timeframe === '1m') {
+          cur1mOpenTs = Infinity;
+          cur1mCloseTs = -Infinity;
+        }
+      }
     }
     // Record the 1m REST boundary volume from THIS seed so later higher-tf seeds can
     // deduct it (comparable REST value, immune to live ticker-volume corruption).
