@@ -387,4 +387,97 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     const corruptRes = await corruptUpdate({ depositedCapital: 2000 }, exchange, pair);
     assert.deepEqual(corruptRes, { success: false, applied: false, error: 'regime-state.json is corrupted' });
   });
+
+  it('refuses capital updates while a registered engine is starting before state restore completes (#2838)', async (t) => {
+    const exchange = 'coinbase';
+    const pair = 'STARTING-GUARD-USDC';
+    const existingBody = { id: 'body-keep', assetQty: 0.5, costBasis: 2500 };
+    saveFundRegimeState(exchange, pair, {
+      position: {
+        ...createInitialRegimePositionState(),
+        depositedCapital: 5000,
+        originalCapital: 5000,
+        celestialBodies: [existingBody],
+        totalAsset: 0.5,
+        totalCostBasis: 2500,
+      },
+      regime: createInitialRegimeState(),
+    });
+
+    // Simulate an engine registered in regimeEngines while start() is parked on getProductIncrements().
+    let releaseIncrements;
+    const incrementsGate = new Promise((resolve) => { releaseIncrements = resolve; });
+    const { createRegimeEngine } = require('../src/regime-engine');
+    const engine = createRegimeEngine(exchange, pair, {
+      dryRun: false,
+      regime: { maxUsdcDeployed: 5000, depositedCapital: 5000 },
+    }, {});
+    t.after(() => engine._test.clearTimers());
+    engine._test.setAdapter({
+      getProductIncrements: () => incrementsGate,
+    });
+
+    const startPromise = engine.start();
+    // Wait a tick so startImpl enters getProductIncrements().
+    await Promise.resolve();
+    assert.equal(engine.isStateRestored(), false);
+
+    // Direct updateConfig during pre-restore startup must not overwrite disk with blank positionState.
+    engine.updateConfig({ depositedCapital: 8000 });
+    const diskAfterDirect = loadFundRegimeState(exchange, pair).position;
+    assert.equal(diskAfterDirect.depositedCapital, 5000);
+    assert.equal(diskAfterDirect.celestialBodies.length, 1);
+
+    // IPC handler also refuses capital updates while starting instead of reporting applied: true.
+    let called = false;
+    const handlers = new Map();
+    registerRegimeIpcHandlers({ onRequest: (ch, fn) => handlers.set(ch, fn) }, {
+      regimeEngines: new Map([[fundKey(exchange, pair), {
+        isDryRun: false,
+        isStateRestored: () => false,
+        updateConfig: () => { called = true; },
+      }]]),
+      resolvePair: (_ex, p) => p,
+      fundKey,
+      isStartInFlight: () => true,
+    });
+    const ipcUpdate = handlers.get(IPC_CHANNELS.REGIME_UPDATE_CONFIG);
+    const ipcRes = await ipcUpdate({ depositedCapital: 8000 }, exchange, pair);
+    assert.equal(ipcRes.success, false);
+    assert.equal(ipcRes.applied, false);
+    assert.equal(called, false);
+
+    // Cleanly unblock and finish the parked startPromise (fails fast on stub adapter, leaving disk intact).
+    releaseIncrements(null);
+    await startPromise.catch(() => {});
+  });
+
+  it('persists updated dry-run configOverrides.maxUsdcDeployed before saveDryRunState (#2838)', (t) => {
+    const exchange = 'coinbase';
+    const pair = 'DRY-OVERRIDES-USDC';
+    const snapshots = [];
+    t.mock.method(dryRunState, 'saveState', (_ex, snapshot) => {
+      snapshots.push(structuredClone(snapshot));
+    });
+    const { createRegimeEngine } = require('../src/regime-engine');
+    const dry = createRegimeEngine(exchange, pair, {
+      dryRun: true,
+      regime: { maxUsdcDeployed: 2500, depositedCapital: 1000 },
+    }, {});
+    t.after(() => dry._test.clearTimers());
+    Object.assign(dry._getPositionState(), { depositedCapital: 1000, originalCapital: 1000, realizedPnL: 1500 });
+
+    // CapitalAdjust withdrawal: depositedCapital -> 0, maxUsdcDeployed -> 1500.
+    dry.updateConfig({ depositedCapital: 0, maxUsdcDeployed: 1500 });
+    assert.equal(snapshots.length, 1);
+    assert.equal(snapshots[0].position.depositedCapital, 0);
+    assert.equal(snapshots[0].position.originalCapital, 0);
+    assert.equal(snapshots[0].configOverrides.maxUsdcDeployed, 1500);
+
+    // Max-only deposit: maxUsdcDeployed 1500 -> 2000 must also snapshot 2000 in configOverrides.
+    dry.updateConfig({ maxUsdcDeployed: 2000 });
+    assert.equal(snapshots.length, 2);
+    assert.equal(snapshots[1].position.depositedCapital, 500);
+    assert.equal(snapshots[1].configOverrides.maxUsdcDeployed, 2000);
+  });
 });
