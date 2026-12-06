@@ -259,6 +259,53 @@ describe('BTC feed Crypto.com trades', () => {
     assert.deepEqual(secondRows.map((r) => r.btcUsd), [91]);
   });
 
+  it('ignores trades >5s in the future without latching newestTradeTimestamp and recovers on subsequent normal trades', (t) => {
+    const { service, tradeClients, cryptoTrade, secondRows, logs, live, tick } = setup(t);
+    const seen = [];
+    service.subscribeTrades((trade) => seen.push(trade.price));
+    live();
+    secondRows.length = 0;
+    const nextMinute = Math.ceil((Date.now() + 1000) / 60_000) * 60_000;
+
+    // Trade 5001ms in the future (and a wildly skewed 1h future trade) are dropped before latching or closing the outage.
+    cryptoTrade(tradeClients[0], { price: 999_999, timestamp: Date.now() + 5_001 });
+    cryptoTrade(tradeClients[0], { price: 888_888, timestamp: Date.now() + 3_600_000 });
+    cryptoTrade(tradeClients[0], { price: 777_777, timestamp: Number.NaN });
+    assert.equal(service.getLatest().btcUsd, null);
+    assert.equal(service.getStatus().trades.lastEventAt, null);
+    assert.equal(service.getTradeCoverage(nextMinute), false, 'future trade must not close the outage');
+    assert.deepEqual(seen, [], 'future/invalid trades must not reach subscribers');
+    assert.equal(logs.warn.length, 1, 'future-trade warning is rate-limited');
+    assert.match(logs.warn[0], /future-timestamped/i);
+
+    tick(1000);
+    assert.deepEqual(secondRows, [], 'future trades must not be recorded in secondRows');
+
+    // Subsequent normal trade updates lastTradePrice, lastTradeAt, closes the outage, and notifies subscribers.
+    const normalAt = Date.now();
+    cryptoTrade(tradeClients[0], { price: 61_000, timestamp: normalAt });
+    assert.deepEqual(service.getLatest().btcUsd, { value: 61_000, at: normalAt });
+    assert.equal(service.getStatus().trades.lastEventAt, normalAt);
+    assert.equal(service.getTradeCoverage(nextMinute), true, 'normal trade closes the outage');
+    assert.deepEqual(seen, [61_000]);
+
+    // Another future trade mid-stream still does not stall subsequent normal trades or trigger watchdog reconnects.
+    cryptoTrade(tradeClients[0], { price: 999_000, timestamp: Date.now() + 3_600_000 });
+    assert.equal(logs.warn.length, 1, 'warning remains rate-limited within 60s');
+    for (let i = 1; i <= 7; i++) {
+      tick(10_000);
+      cryptoTrade(tradeClients[0], { price: 61_000 + i, timestamp: Date.now() });
+    }
+    assert.equal(tradeClients.length, 1, 'watchdog must not recreate a healthy trade source after a dropped future trade');
+    assert.equal(service.getLatest().btcUsd?.value, 61_007);
+
+    // After 60s have elapsed, a new future trade logs a warning again, and exact +5000ms boundary is accepted.
+    cryptoTrade(tradeClients[0], { price: 999_001, timestamp: Date.now() + 5_001 });
+    assert.equal(logs.warn.length, 2, 'warning logs again once the 60s rate limit passes');
+    cryptoTrade(tradeClients[0], { price: 61_500, timestamp: Date.now() + 5_000 });
+    assert.equal(service.getLatest().btcUsd?.value, 61_500);
+  });
+
   it('the snapshot replayed on reconnect neither refreshes the last trade nor ends the outage', (t) => {
     const { service, tradeClients, cryptoTrade, live, tick } = setup(t);
     live();
@@ -616,6 +663,64 @@ describe('BTC feed lifecycle', () => {
       { t: T0 + 1000, coinbase: null, index: 50, btcUsd: null },
       { t: T0 + 2000, coinbase: null, index: 51, btcUsd: null },
     ]);
+  });
+
+  it('flushes pending open second bars to secondRecorder on stop', (t) => {
+    let clock = T0 + 1000;
+    const { service, trades, indexes, tradeClients, secondRows, trade, index, cryptoTrade } = setup(t, { deps: { now: () => clock } });
+    service.start();
+    trades[0].callbacks.onConnect();
+    indexes[0].callbacks.onConnect();
+    tradeClients[0].callbacks.onConnect();
+    // Accept ticks across two seconds without advancing the interval timer.
+    clock = T0 + 2200;
+    trade(trades[0], { price: 100.5, timestamp: clock });
+    index(indexes[0], 99.5, clock);
+    clock = T0 + 3400;
+    cryptoTrade(tradeClients[0], { price: 101.25, timestamp: clock });
+    assert.deepEqual(secondRows, [], 'nothing flushed yet before interval or stop');
+
+    service.stop();
+    assert.deepEqual(secondRows, [
+      { t: T0 + 2000, coinbase: 100.5, index: 99.5, btcUsd: null },
+      { t: T0 + 3000, coinbase: null, index: null, btcUsd: 101.25 },
+    ], 'stop flushes all pending openSeconds oldest first');
+
+    // Calling stop again or restarting does not duplicate flushed rows.
+    service.stop();
+    service.start();
+    service.stop();
+    assert.equal(secondRows.length, 2);
+  });
+
+  it('continues flushing remaining open seconds on stop when secondRecorder.record throws', (t) => {
+    let clock = T0 + 1000;
+    let calls = 0;
+    const recorded = [];
+    const { service, indexes, index, logs } = setup(t, {
+      deps: {
+        now: () => clock,
+        createSecondRecorder: () => ({
+          record: (row) => {
+            if (++calls === 1) throw new Error('disk full');
+            recorded.push(row);
+          },
+          pause: async () => {},
+          resume: () => {},
+          prune: async () => 0,
+        }),
+      },
+    });
+    service.start();
+    clock = T0 + 2200;
+    index(indexes[0], 50, clock);
+    clock = T0 + 3200;
+    index(indexes[0], 51, clock);
+    service.stop();
+    assert.equal(service.getStatus().running, false);
+    assert.deepEqual(recorded, [{ t: T0 + 3000, coinbase: null, index: 51, btcUsd: null }]);
+    assert.equal(logs.warn.length, 1);
+    assert.match(logs.warn[0], /disk full/);
   });
 
   it('opens nothing before start', (t) => {
