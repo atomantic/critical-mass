@@ -1,0 +1,1 @@
+- Update the Umbrel package to Critical Mass v3.4.0, restore the app gallery, and rotate container logs to limit disk usage.
