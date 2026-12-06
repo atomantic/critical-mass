@@ -1,0 +1,449 @@
+// @ts-check
+//
+// Issue #2810:
+// 1. close() must cancel resting ladder_entry buy orders on both live and
+//    dry-run executors (while leaving body_tp sell orders untouched so
+//    existing bodies still drain), retain any rung that fails to cancel in
+//    positionState.pendingLadderOrders (with a warning log), and persist live
+//    state.
+// 2. handleEntryCancelled() must prune zero-fill cancelled ladder_entry orders
+//    from positionState.pendingLadderOrders immediately while preserving the
+//    knownFilledSize > 0 guard.
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { createIsolatedDataDir } = require('./test-data-dir');
+const isolated = createIsolatedDataDir('cm-ladder-close-drain');
+
+const configUtils = require('../src/config-utils');
+const oldUpdate = configUtils.updateRegimeConfig;
+configUtils.updateRegimeConfig = () => {};
+
+const feedModule = require('../src/websocket-feed');
+const oldFeed = feedModule.createWebSocketFeed;
+feedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
+
+const dryRunState = require('../src/dry-run-state');
+const oldForceSave = dryRunState.forceSave;
+dryRunState.forceSave = () => {};
+
+const { createRegimeEngine } = require('../src/regime-engine');
+const { createOrderExecutor } = require('../src/order-executor');
+const { LIFECYCLE, loadRegimeState } = require('../src/regime-state-store');
+
+const engines = [];
+const executors = [];
+after(async () => {
+  for (const exec of executors) exec.clearTimers();
+  for (const eng of engines) {
+    await eng.stop().catch(() => {});
+    eng._test.clearTimers();
+  }
+  configUtils.updateRegimeConfig = oldUpdate;
+  feedModule.createWebSocketFeed = oldFeed;
+  dryRunState.forceSave = oldForceSave;
+  isolated.cleanup();
+});
+
+const captureWarnings = async (fn) => {
+  const lines = [];
+  const orig = console.warn;
+  console.warn = (...args) => { lines.push(args.join(' ')); };
+  try {
+    await fn();
+  } finally {
+    console.warn = orig;
+  }
+  return lines;
+};
+
+/**
+ * Create a live-mode engine backed by a real createOrderExecutor and a
+ * caller-supplied mock adapter. No network calls.
+ */
+const makeLiveEngine = (pair, adapter) => {
+  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
+  engines.push(eng);
+  Object.assign(eng._getConfig(), {
+    entryMode: 'ladder',
+    ladderAutoSwitch: false,
+    maxUsdcDeployed: 2000,
+    depositedCapital: 2000,
+    baseSizeUsdc: 50,
+    maxAssetExposure: 0,
+    maxCycleBuys: 100,
+    maxOpenOrders: 50,
+  });
+  Object.assign(eng._getMarketState(), {
+    lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
+  });
+  const exec = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'BTC-USDC', {
+    onFillDetected: (orderId, status) => eng._test.handlePolledFill(orderId, status),
+    onEntryCancelled: (orderId, info) => eng._test.handleEntryCancelled(orderId, info),
+  }, pair);
+  executors.push(exec);
+  eng._test.setAdapter(adapter);
+  eng._test.setOrderExecutor(exec);
+  eng._test.setRunning(true);
+  return { eng, exec };
+};
+
+const seedLadderAndBodyTp = (eng, exec, rungs, bodyTp = null) => {
+  const pos = eng._getPositionState();
+  pos.ladderActive = true;
+  pos.ladderPlacedAt = Date.now() - 10_000;
+  pos.ladderLowerBound = Math.min(...rungs.map(r => r.price));
+  pos.pendingLadderOrders = rungs.map(r => ({ ...r }));
+  for (const r of rungs) {
+    exec.restorePendingOrder(r.orderId, {
+      type: 'ladder_entry',
+      price: r.price,
+      size: r.assetQty,
+      sizeUsdc: r.sizeUsdc,
+      ladderIndex: r.ladderIndex,
+      placedAt: r.placedAt,
+    });
+  }
+  if (bodyTp) {
+    pos.celestialBodies = [{
+      id: bodyTp.bodyId,
+      tier: 'planet',
+      assetQty: bodyTp.assetQty,
+      assetOnOrder: bodyTp.assetQty,
+      costBasis: bodyTp.costBasis,
+      avgPrice: bodyTp.costBasis / bodyTp.assetQty,
+      tpOrderId: bodyTp.orderId,
+      tpPrice: bodyTp.price,
+      sourceOrderIds: ['buy-seed-1'],
+    }];
+    pos.totalAsset = bodyTp.assetQty;
+    exec.restoreBodyTpOrder(bodyTp.bodyId, bodyTp.orderId, bodyTp.assetQty, bodyTp.price);
+  }
+};
+
+describe('close() cancels resting ladder buy orders (issue #2810)', () => {
+  it('cancels all resting ladder_entry orders on live executor, leaves body_tp untouched, and persists state', async () => {
+    const pair = '__test2810_live_clean__';
+    const cancelledIds = [];
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        cancelledIds.push(orderId);
+        return { success: true };
+      },
+      getOrder: async (orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const now = Date.now();
+    seedLadderAndBodyTp(
+      eng,
+      exec,
+      [
+        { orderId: 'rung-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: now },
+        { orderId: 'rung-1', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1, placedAt: now },
+        { orderId: 'rung-2', price: 92, assetQty: 1, sizeUsdc: 92, ladderIndex: 2, placedAt: now },
+      ],
+      { bodyId: 'body-drain-1', orderId: 'tp-keep-1', assetQty: 0.5, costBasis: 50, price: 105 },
+    );
+
+    const res = eng.close('operator drain');
+    assert.equal(res.success, true);
+    assert.equal(res.lifecycle, LIFECYCLE.DRAINING);
+
+    await eng._test.getCloseCancelSweep();
+
+    assert.deepEqual(cancelledIds.sort(), ['rung-0', 'rung-1', 'rung-2'], 'every ladder rung must be cancelled on exchange');
+    assert.equal(exec.getPendingCounts().ladderEntries, 0, 'no ladder orders should remain in executor tracking');
+    assert.equal(exec.getPendingCounts().bodies, 1, 'body TP sell order must remain tracked');
+    assert.equal(exec.isBodyTpOrder('tp-keep-1'), true, 'body TP sell order must stay untouched');
+
+    const pos = eng._getPositionState();
+    assert.equal(pos.lifecycle, LIFECYCLE.DRAINING);
+    assert.equal(pos.ladderActive, false, 'ladderActive clears when all rungs cancel');
+    assert.equal(pos.ladderPlacedAt, null);
+    assert.equal(pos.ladderLowerBound, 0);
+    assert.deepEqual(pos.pendingLadderOrders, []);
+
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.equal(persisted?.position?.lifecycle, LIFECYCLE.DRAINING);
+    assert.equal(persisted?.position?.ladderActive, false);
+    assert.deepEqual(persisted?.position?.pendingLadderOrders, []);
+    assert.equal(persisted?.position?.celestialBodies?.[0]?.tpOrderId, 'tp-keep-1');
+  });
+
+  it('retains any rung that fails to cancel during close() in pendingLadderOrders and logs a warning', async () => {
+    const pair = '__test2810_live_partial_fail__';
+    const failId = 'rung-stuck-1';
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        if (orderId === failId) return { success: false, error: 'exchange timeout' };
+        return { success: true };
+      },
+      getOrder: async (orderId) => (
+        orderId === failId
+          ? { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+          : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+      ),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const now = Date.now();
+    seedLadderAndBodyTp(
+      eng,
+      exec,
+      [
+        { orderId: 'rung-ok-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: now },
+        { orderId: failId, price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1, placedAt: now },
+        { orderId: 'rung-ok-2', price: 92, assetQty: 1, sizeUsdc: 92, ladderIndex: 2, placedAt: now },
+      ],
+      { bodyId: 'body-drain-2', orderId: 'tp-keep-2', assetQty: 0.5, costBasis: 50, price: 105 },
+    );
+
+    const warnings = await captureWarnings(async () => {
+      assert.equal(eng.close('operator drain').success, true);
+      await eng._test.getCloseCancelSweep();
+    });
+
+    assert.equal(exec.getPendingCounts().ladderEntries, 1, 'failed rung stays tracked in executor');
+    assert.equal(exec.getPendingCounts().bodies, 1, 'body TP stays untouched');
+
+    const pos = eng._getPositionState();
+    assert.deepEqual(
+      pos.pendingLadderOrders.map(o => o.orderId),
+      [failId],
+      'only the uncancelled rung must remain in pendingLadderOrders'
+    );
+    assert.equal(pos.ladderActive, true, 'ladderActive remains true while an uncancelled rung is still resting');
+
+    const persisted = loadRegimeState('coinbase', pair);
+    assert.deepEqual(
+      persisted?.position?.pendingLadderOrders?.map(o => o.orderId),
+      [failId],
+      'retained uncancelled rung must be persisted to disk'
+    );
+    assert.equal(persisted?.position?.ladderActive, true);
+
+    assert.ok(
+      warnings.some(line => line.includes('failed to cancel during close')),
+      `expected a warning about failed ladder cancel during close, got: ${JSON.stringify(warnings)}`
+    );
+  });
+
+  it('retains uncancelled rungs and logs a warning without unhandled rejection if cancelAllLadderOrders throws', async () => {
+    const pair = '__test2810_live_throw__';
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        if (orderId === 'rung-ok-0') return { success: true };
+        const err = Object.assign(new Error('403 forbidden'), { status: 403, isAuthDenied: true });
+        throw err;
+      },
+      getOrder: async (orderId) => (
+        orderId === 'rung-ok-0'
+          ? { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+          : { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+      ),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const now = Date.now();
+    seedLadderAndBodyTp(eng, exec, [
+      { orderId: 'rung-ok-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: now },
+      { orderId: 'rung-403-1', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1, placedAt: now },
+    ]);
+
+    const warnings = await captureWarnings(async () => {
+      assert.equal(eng.close('operator drain').success, true);
+      await eng._test.getCloseCancelSweep();
+    });
+
+    const pos = eng._getPositionState();
+    assert.deepEqual(pos.pendingLadderOrders.map(o => o.orderId), ['rung-403-1']);
+    assert.equal(pos.ladderActive, true);
+    assert.ok(
+      warnings.some(line => line.includes('Failed to cancel ladder orders during close')),
+      `expected warning on thrown cancel, got: ${JSON.stringify(warnings)}`
+    );
+  });
+
+  it('cancels all resting ladder_entry orders on dry-run executor while leaving body_tp untouched', async () => {
+    const eng = createRegimeEngine('coinbase', '__test2810_dryrun__', { dryRun: true, productId: 'BTC-USDC' }, {});
+    engines.push(eng);
+    const adapter = {
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+      getCandles: async () => { throw new Error('offline (test)'); },
+      getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 100_000 }),
+    };
+    eng._test.setAdapter(adapter);
+    assert.equal((await eng.start()).success, true);
+
+    Object.assign(eng._getConfig(), {
+      entryMode: 'ladder',
+      ladderAutoSwitch: false,
+      maxUsdcDeployed: 1000,
+      depositedCapital: 1000,
+      baseSizeUsdc: 50,
+      maxAssetExposure: 0,
+      maxCycleBuys: 100,
+      maxOpenOrders: 50,
+    });
+    Object.assign(eng._getMarketState(), {
+      lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
+    });
+    const health = eng._test.getHealth();
+    health.mode = 'ACTIVE';
+    health.reason = null;
+
+    await eng._test.evaluateLadderEntry();
+
+    const exec = eng._test.getOrderExecutor();
+    const pos = eng._getPositionState();
+    assert.ok(exec.getPendingCounts().ladderEntries > 0, 'dry-run ladder must place resting rungs');
+    assert.equal(pos.ladderActive, true);
+    assert.ok(pos.pendingLadderOrders.length > 0);
+
+    // Also place a body TP sell order that must stay open during drain
+    const tpRes = await exec.placeBodyTpOrder(0.5, 105, 'dry-body-1', 100);
+    assert.equal(tpRes.success, true);
+    assert.equal(exec.getPendingCounts().bodies, 1);
+
+    const closeRes = eng.close('dry-run drain');
+    assert.equal(closeRes.success, true);
+    assert.equal(closeRes.lifecycle, LIFECYCLE.DRAINING);
+
+    await eng._test.getCloseCancelSweep();
+
+    assert.equal(exec.getPendingCounts().ladderEntries, 0, 'all dry-run ladder rungs must be cancelled');
+    assert.equal(exec.getPendingCounts().bodies, 1, 'dry-run body TP sell order must remain open');
+    assert.equal(pos.ladderActive, false);
+    assert.equal(pos.ladderPlacedAt, null);
+    assert.equal(pos.ladderLowerBound, 0);
+    assert.deepEqual(pos.pendingLadderOrders, []);
+  });
+
+  it('serializes on the ladder lock so rungs placed just before close() hits admission are also cancelled', async () => {
+    const pair = '__test2810_mid_placement__';
+    let placeSeq = 0;
+    let releaseFirstVerify;
+    const firstVerifyReady = new Promise((resolve) => { releaseFirstVerify = resolve; });
+    let continueSecondRung;
+    const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
+    const cancelledIds = [];
+
+    const adapter = {
+      getAccountBalance: async () => ({ available: 100_000 }),
+      placeLimitBuy: async () => {
+        const orderId = `mid-rung-${placeSeq++}`;
+        return { success: true, orderId };
+      },
+      getOrder: async (orderId) => {
+        if (cancelledIds.includes(orderId)) {
+          return { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' };
+        }
+        if (orderId === 'mid-rung-0') {
+          releaseFirstVerify();
+          await gateSecondRung;
+        }
+        return { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' };
+      },
+      cancelOrder: async (orderId) => {
+        cancelledIds.push(orderId);
+        return { success: true };
+      },
+      getOrderFills: async () => [],
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const health = eng._test.getHealth();
+    health.mode = 'ACTIVE';
+    health.reason = null;
+
+    const placement = eng._test.evaluateLadderEntry();
+    await firstVerifyReady;
+
+    // Close arrives while evaluateLadderEntry holds the ladder lock after placing rung 0.
+    assert.equal(eng.close('mid-placement drain').success, true);
+    const sweep = eng._test.getCloseCancelSweep();
+
+    continueSecondRung();
+    await placement;
+    await sweep;
+
+    assert.deepEqual(cancelledIds, ['mid-rung-0'], 'the already-placed rung must be cancelled once placement releases the ladder lock');
+    assert.equal(exec.getPendingCounts().ladderEntries, 0);
+    assert.equal(eng._getPositionState().ladderActive, false);
+    assert.deepEqual(eng._getPositionState().pendingLadderOrders, []);
+  });
+
+  it('keeps cancelAllEntries() excluding ladder_entry orders (reactive flash-cancel invariant)', async () => {
+    const pair = '__test2810_flash_invariant__';
+    const cancelledIds = [];
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        cancelledIds.push(orderId);
+        return { success: true };
+      },
+      getOrder: async (orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+      getOrderFills: async () => [],
+    };
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const now = Date.now();
+    exec.restorePendingOrder('reactive-1', { type: 'entry', price: 99, size: 1, sizeUsdc: 99, placedAt: now });
+    seedLadderAndBodyTp(eng, exec, [
+      { orderId: 'ladder-stay-1', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 0, placedAt: now },
+    ]);
+
+    const cancelled = await exec.cancelAllEntries();
+
+    assert.equal(cancelled, 1);
+    assert.deepEqual(cancelledIds, ['reactive-1'], 'cancelAllEntries must only cancel reactive entries');
+    assert.equal(exec.getPendingCounts().ladderEntries, 1, 'ladder_entry must stay untouched by cancelAllEntries');
+  });
+});
+
+describe('handleEntryCancelled() immediately clears empty-cancelled ladder rungs (issue #2810)', () => {
+  it('prunes a zero-fill cancelled ladder_entry from pendingLadderOrders during checkPendingOrderFills', async () => {
+    const pair = '__test2810_poll_empty_cancel__';
+    const adapter = {
+      getOrder: async (orderId) => (
+        orderId === 'rung-cancelled-0'
+          ? { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+          : { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }
+      ),
+      getOrderFills: async () => [],
+    };
+    const { eng, exec } = makeLiveEngine(pair, adapter);
+    const now = Date.now();
+    seedLadderAndBodyTp(eng, exec, [
+      { orderId: 'rung-cancelled-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: now },
+      { orderId: 'rung-open-1', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1, placedAt: now },
+    ]);
+
+    const pollResult = await exec.checkPendingOrderFills();
+    // settleCancelled is fire-and-forget inside checkPendingOrderFills; flush microtasks.
+    await new Promise((r) => setImmediate(r));
+
+    assert.equal(pollResult.cancelled, 1);
+    assert.equal(exec.getPendingCounts().ladderEntries, 1);
+    assert.deepEqual(
+      eng._getPositionState().pendingLadderOrders.map(o => o.orderId),
+      ['rung-open-1'],
+      'cancelled ladder rung must be pruned immediately without waiting for orphan sweep'
+    );
+  });
+});

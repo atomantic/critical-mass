@@ -1,0 +1,2 @@
+- Fixed draining/closing a ladder-mode fund so resting ladder buy orders are cancelled immediately on both live and dry-run executors while leaving take-profit sell orders open to drain existing positions; any ladder rung that fails to cancel remains tracked and is logged.
+- Cleared zero-fill cancelled ladder orders from pending ladder tracking immediately upon cancellation detection instead of waiting for the next reconcile sweep.
