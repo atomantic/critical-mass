@@ -349,16 +349,11 @@ function computeBuyOpenQty(buy, sells) {
     return rem > SIZE_EPSILON ? rem : 0;
   }
   if (buy.sellOrderId && sells.has(buy.sellOrderId)) return 0;
-  if (buy.pairedSellOrderId) {
-    // An unannotated redirect booked 100% of this buy (sold share as cost,
-    // remainder as holdback) — mirror computeRealizedFromCyclePairs and close it.
-    if (!sells.get(buy.pairedSellOrderId)?.hasPnlAnnotation) return 0;
-    if (buy.consumedCostFraction > 0 && buy.consumedCostFraction < 1) {
-      const rem = buy.size * (1 - buy.consumedCostFraction);
-      return rem > SIZE_EPSILON ? rem : 0;
-    }
-    return 0;
-  }
+  // An unannotated redirect booked 100% of this buy (sold share as cost,
+  // remainder as holdback) — mirror computeRealizedFromCyclePairs and close it.
+  // Redirects onto annotated sells never priced this buy (e.g. a buy whose
+  // sellOrderId is still resting), so fall through to the consumedCostFraction rule.
+  if (buy.pairedSellOrderId && !sells.get(buy.pairedSellOrderId)?.hasPnlAnnotation) return 0;
   const ccf = buy.consumedCostFraction > 0 ? Math.min(buy.consumedCostFraction, 1) : 0;
   if (ccf === 0) return Math.max(0, buy.size);
   const rem = buy.size * (1 - ccf);
