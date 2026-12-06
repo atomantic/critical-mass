@@ -200,6 +200,8 @@ describe('preventTickCreatedSignal', () => {
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'STRONG_BUY'), 'NEUTRAL');
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'SELL'), 'NEUTRAL');
     assert.equal(preventTickCreatedSignal('NEUTRAL', 'STRONG_SELL'), 'NEUTRAL');
+    assert.equal(preventTickCreatedSignal('NO_TRADE_ZONE', 'NEUTRAL'), 'NO_TRADE_ZONE');
+    assert.equal(preventTickCreatedSignal('NO_TRADE_ZONE', 'BUY'), 'NO_TRADE_ZONE');
   });
 
   it('allows tick-momentum to amplify an already-directional type', () => {

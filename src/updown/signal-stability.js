@@ -79,6 +79,7 @@ const preventTickCreatedSignal = (typeBefore, typeAfter) => {
   const afterDir = isBuy(typeAfter) ? 'buy' : isSell(typeAfter) ? 'sell' : 'none'
   if (beforeDir === 'none' && afterDir !== 'none') return typeBefore || 'NEUTRAL'
   if (beforeDir !== afterDir) return typeBefore
+  if (typeBefore === 'NO_TRADE_ZONE' && afterDir === 'none') return 'NO_TRADE_ZONE'
   return typeAfter
 }
 
