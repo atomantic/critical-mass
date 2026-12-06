@@ -706,6 +706,28 @@ describe('risk-manager equity-depleted fail-closed state (issue #742)', () => {
     assert.equal(recovering.isPaused, true);
     assert.equal(recovering.peakEquity, 1500);
     assert.equal(recovering.drawdownPercent, 80);
+
+    // Withdrawal while depleted that would rebase peak <= 0 must keep the prior
+    // positive peak (never jump to abs(capitalBase) or drop to 0 and auto-resume).
+    const withdrawnRm = createRiskManager('coinbase', makeConfig({ maxDrawdownPercent: 10, drawdownResetHours: 2 }), 'BTC-USDC');
+    withdrawnRm.updateDrawdown(1000, 1000);
+    withdrawnRm.updateDrawdown(-50, 1000); // depleted
+    const zeroBase = withdrawnRm.updateDrawdown(-1050, 0); // withdrew full $1000
+    assert.equal(zeroBase.isPaused, true);
+    assert.equal(zeroBase.peakEquity, 1000);
+    assert.equal(withdrawnRm.getPersistedState().capitalBase, 0);
+    const tinyUptick = withdrawnRm.updateDrawdown(0.01, 0);
+    assert.equal(tinyUptick.isPaused, true, 'must not re-seed peak to $0.01 and auto-resume');
+    assert.equal(tinyUptick.peakEquity, 1000);
+
+    // Same for a profit-withdrawn fund with negative capitalBase: peak stays 200, not abs(-5000).
+    const pwRm = createRiskManager('coinbase', makeConfig({ maxDrawdownPercent: 10, drawdownResetHours: 2 }), 'BTC-USDC');
+    pwRm.updateDrawdown(200, -4800);
+    pwRm.updateDrawdown(-10, -4800); // depleted
+    const pwWithdrawn = pwRm.updateDrawdown(-210, -5000);
+    assert.equal(pwWithdrawn.isPaused, true);
+    assert.equal(pwWithdrawn.peakEquity, 200);
+    assert.equal(pwRm.getPersistedState().capitalBase, -5000);
   });
 
   it('does not trigger or consume cycleBuys auto-reset in canPlaceEntry while drawdown-paused or cap-blocked (#2837)', (t) => {
