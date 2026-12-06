@@ -6,6 +6,7 @@ const SECTION_LINKS = [
   { to: '/', label: 'Funds' },
   { to: '/notifications', label: 'Notifications' },
   { to: '/backups', label: 'Backups' },
+  { to: '/systems', label: 'Systems' },
   { to: '/updown', label: 'UpDown' },
   { to: '/sentinel', label: 'Sentinel' },
   { to: '/arbitrage', label: 'Arbitrage' },
@@ -15,7 +16,7 @@ const SECTION_LINKS = [
 
 // First path segments owned by the other sections; every other multi-segment
 // path (/:exchange/:pair/*) is a fund page.
-const NON_FUND_ROOTS = new Set([...SECTION_LINKS.map(({ to }) => to.split('/')[1]).filter(Boolean), 'systems', 'presets'])
+const NON_FUND_ROOTS = new Set([...SECTION_LINKS.map(({ to }) => to.split('/')[1]).filter(Boolean), 'presets'])
 
 const isFundsPath = (pathname) => {
   const [root, pair] = pathname.split('/').filter(Boolean)
