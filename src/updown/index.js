@@ -50,7 +50,7 @@ const createFeature = (ctx, built) => {
     getLatest: btcFeedService.getLatest,
     logger: upDipLogger,
   });
-  const getContractHalfSpread = (range) => appQuotes.halfSpread(range).value;
+  const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const updownService = createUpDownService(io, {
     exchangeIPCMap, readJSON, writeJSON, DATA_DIR,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
@@ -62,7 +62,7 @@ const createFeature = (ctx, built) => {
     },
     setPriceSource: setUpDownPriceSource,
     isMaintenanceActive,
-    getContractHalfSpread,
+    getContractHalfSpread: getUpDipHalfSpread,
     // Built below; read when a reset is requested.
     upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow }),
   });
@@ -76,7 +76,7 @@ const createFeature = (ctx, built) => {
   const upDipHeld = createUpDipHeld({
     getCandles: cryptocomCandles.getWitnessedCandles,
     getCoinbaseCandles,
-    getHalfSpread: getContractHalfSpread,
+    getHalfSpread: getUpDipHalfSpread,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
     readJSON,
     writeJSON,
@@ -84,7 +84,7 @@ const createFeature = (ctx, built) => {
   });
   const upDipPaper = createUpDipPaper({
     getCandles: cryptocomCandles.getWitnessedCandles,
-    getHalfSpread: getContractHalfSpread,
+    getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper.json'),
@@ -104,7 +104,7 @@ const createFeature = (ctx, built) => {
   const shadowMaxBelowPct = shadowMaxBelowRaw ? Number(shadowMaxBelowRaw) : NaN;
   const upDipShadow = createUpDipPaper({
     getCandles: cryptocomCandles.getWitnessedCandles,
-    getHalfSpread: getContractHalfSpread,
+    getHalfSpread: getUpDipHalfSpread,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-shadow.json'),
