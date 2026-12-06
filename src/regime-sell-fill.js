@@ -22,7 +22,7 @@ const {
  * @property {Map<string, number>} dustWaitLoggedQty
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
- * @property {(cycle: {optimalTpPct: number, actualTpPct: number}) => void} recordCycleForOptimizer
+ * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
  * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {() => void} resaveAfterSizeOptimizerLive
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
@@ -43,7 +43,7 @@ const createSellFillBooking = ({
   callbacks,
   recentlyProcessedSellFills, completedMergeTpOrders, dustWaitLoggedQty,
   isBodyTpSellOrder, bookTpCancelExecution,
-  recordCycleForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
+  recordBodyFillForOptimizer, recordCycleForSizeOptimizer, resaveAfterSizeOptimizerLive,
   resetCycle, getState,
 }) => {
   /**
@@ -737,9 +737,6 @@ const createSellFillBooking = ({
     if (closesCycle) {
       positionState.cyclesCompleted += 1;
 
-      const actualTpPct = body.avgPrice > 0
-        ? ((summary.avgPrice - body.avgPrice) / body.avgPrice) * 100
-        : 0;
       // Durable "this close still owes a cycle reset" marker: once the sell
       // is annotated, a retry of this fill (after resetCycle throws) takes
       // the already-processed branch below, which finishes the reset from
@@ -789,13 +786,15 @@ const createSellFillBooking = ({
         if (resetResult?.turnedOver === false && resetResult.duplicateClose) {
           positionState.cyclesCompleted -= 1;
         } else {
-          recordCycleForOptimizer({ optimalTpPct: actualTpPct, actualTpPct });
+          recordBodyFillForOptimizer({ entryPrice: body.avgPrice, fillPrice: summary.avgPrice, closesCycle });
           recordCycleForSizeOptimizer({
             stepsUsed: cycleBuysAtClose,
             capitalDeployed: body.costBasis,
           }).catch(() => {}).finally(resaveAfterSizeOptimizerLive);
         }
       }
+    } else if (!isPartial) {
+      recordBodyFillForOptimizer({ entryPrice: body.avgPrice, fillPrice: summary.avgPrice, closesCycle });
     }
 
     saveLiveState();

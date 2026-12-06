@@ -2,9 +2,9 @@
 /**
  * TP Optimizer Module
  *
- * Dynamically adjusts take-profit parameters based on observed cycle data.
+ * Dynamically adjusts take-profit parameters based on market volatility and completed body TPs.
  * Features:
- * - Records cycle analytics (optimal TP %, volatility context)
+ * - Records achieved TP and volatility at each completed body TP
  * - Compresses data into histogram buckets with time-weighted decay
  * - Calculates percentiles (p25, p50, p75) from compressed data
  * - Recommends new TP values with safety bounds and rate limiting
@@ -16,9 +16,10 @@ const { clamp } = require('./volatility-utils');
 
 /**
  * @typedef {Object} CycleRecord
- * @property {number} optimalTpPct - Best possible TP % for this cycle
+ * @property {number} [impliedTpPct] - ATR-implied TP % at fill time
  * @property {number} actualTpPct - Actual TP % achieved
- * @property {number} completedAt - Timestamp when cycle completed
+ * @property {boolean} closesCycle - Whether this body TP closed the full cycle
+ * @property {number} completedAt - Timestamp when the body TP completed
  * @property {number} volBaseline - Volatility baseline at completion
  */
 
@@ -50,26 +51,28 @@ const { clamp } = require('./volatility-utils');
  * @property {HistogramBucket[]} [volHistogram] - Histogram of volSamples
  * @property {number} [totalVolSampleCount]
  * @property {number} [lastVolEvaluationTime]
+ * @property {number} [cycleSampleVersion] - Version 2 stores ATR-implied body TP evidence
  */
 
 const BUCKET_COUNT = 20;
 const BUCKET_RANGE_MIN = 0;
-const BUCKET_RANGE_MAX = 5;
+const DEFAULT_BUCKET_RANGE_MAX = 5;
 const MAX_RECENT_CYCLES = 50;
 const TIME_DECAY_ALPHA = 0.95;
 
 /**
  * Create histogram buckets
+ * @param {number} rangeMax
  * @returns {HistogramBucket[]}
  */
-const createEmptyHistogram = () => {
+const createEmptyHistogram = (rangeMax) => {
   const buckets = [];
-  const bucketWidth = (BUCKET_RANGE_MAX - BUCKET_RANGE_MIN) / BUCKET_COUNT;
+  const bucketWidth = (rangeMax - BUCKET_RANGE_MIN) / BUCKET_COUNT;
 
   for (let i = 0; i < BUCKET_COUNT; i++) {
     buckets.push({
       min: BUCKET_RANGE_MIN + i * bucketWidth,
-      max: BUCKET_RANGE_MIN + (i + 1) * bucketWidth,
+      max: i === BUCKET_COUNT - 1 ? rangeMax : BUCKET_RANGE_MIN + (i + 1) * bucketWidth,
       weight: 0,
       count: 0,
     });
@@ -81,12 +84,33 @@ const createEmptyHistogram = () => {
 /**
  * Find bucket index for a value
  * @param {number} value - Value to bucket
+ * @param {number} rangeMax
  * @returns {number} Bucket index (clamped to valid range)
  */
-const getBucketIndex = (value) => {
-  const bucketWidth = (BUCKET_RANGE_MAX - BUCKET_RANGE_MIN) / BUCKET_COUNT;
+const getBucketIndex = (value, rangeMax) => {
+  const bucketWidth = (rangeMax - BUCKET_RANGE_MIN) / BUCKET_COUNT;
   const idx = Math.floor((value - BUCKET_RANGE_MIN) / bucketWidth);
   return Math.max(0, Math.min(BUCKET_COUNT - 1, idx));
+};
+
+/**
+ * Restore compressed history onto the current range. A bucket no longer has
+ * exact samples, so use its midpoint when it must move to a different grid.
+ * @param {HistogramBucket[]} source
+ * @param {number} rangeMax
+ */
+const restoreHistogram = (source, rangeMax) => {
+  const target = createEmptyHistogram(rangeMax);
+  if (source?.length !== BUCKET_COUNT) return target;
+  if (source.every((bucket, i) => bucket.min === target[i].min && bucket.max === target[i].max)) {
+    return source.map(bucket => ({ ...bucket }));
+  }
+  for (const bucket of source) {
+    const dest = target[getBucketIndex((bucket.min + bucket.max) / 2, rangeMax)];
+    dest.weight += bucket.weight;
+    dest.count += bucket.count;
+  }
+  return target;
 };
 
 /**
@@ -100,8 +124,10 @@ const getBucketIndex = (value) => {
  */
 const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   const logger = createContextLogger({ exchange, pair: productId });
+  const configuredRangeMax = () => Math.max(DEFAULT_BUCKET_RANGE_MAX, config.tpAbsoluteMax || DEFAULT_BUCKET_RANGE_MAX);
+  let rangeMax = configuredRangeMax();
   /** @type {HistogramBucket[]} */
-  let histogram = createEmptyHistogram();
+  let histogram = createEmptyHistogram(rangeMax);
 
   /** @type {CycleRecord[]} */
   let recentCycles = [];
@@ -119,7 +145,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   /** @type {Array<{impliedTpPct: number, timestamp: number}>} */
   let volSamples = [];
   /** @type {HistogramBucket[]} */
-  let volHistogram = createEmptyHistogram();
+  let volHistogram = createEmptyHistogram(rangeMax);
   let totalVolSampleCount = 0;
   let lastVolEvaluationTime = Date.now();
 
@@ -133,6 +159,23 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   // distribution is observable rather than discovered later as "why did the
   // TP recommendations reset".
   let histogramShapeMismatch = false;
+
+  // The engine updates the config object in place. Resize before bucketing
+  // any new samples or exposing cached percentiles/persisted state.
+  const syncHistogramRange = () => {
+    const nextRangeMax = configuredRangeMax();
+    if (nextRangeMax === rangeMax) return;
+    histogram = restoreHistogram(histogram, nextRangeMax);
+    volHistogram = restoreHistogram(volHistogram, nextRangeMax);
+    rangeMax = nextRangeMax;
+    percentileCacheValid = false;
+  };
+
+  const impliedTpForMarket = (atr5m, lastPrice) => {
+    // Default multiplier ≈ sqrt(48) * 1.15, targeting ~4hrs of 5m candle movement.
+    const implied = (atr5m / lastPrice) * 100 * (config.tpVolMultiplier || 8.0);
+    return atr5m > 0 && lastPrice > 0 && implied > 0 && Number.isFinite(implied) ? implied : undefined;
+  };
 
   /**
    * Apply time decay to both histograms.
@@ -155,22 +198,11 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   };
 
   /**
-   * Add a sample to histogram
-   * @param {number} value - Value to add
-   * @param {number} [weight=1] - Sample weight
-   */
-  const addToHistogram = (value, weight = 1) => {
-    const idx = getBucketIndex(value);
-    histogram[idx].weight += weight;
-    histogram[idx].count += 1;
-    percentileCacheValid = false;
-  };
-
-  /**
    * Calculate percentiles from histogram and recent cycles
    * @returns {{p25: number, p50: number, p75: number}}
    */
   const calculatePercentiles = () => {
+    syncHistogramRange();
     if (percentileCacheValid) {
       return cachedPercentiles;
     }
@@ -182,7 +214,8 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
 
     // Add recent cycles with cycle weight
     for (const cycle of recentCycles) {
-      const idx = getBucketIndex(cycle.optimalTpPct);
+      if (cycle.impliedTpPct === undefined) continue;
+      const idx = getBucketIndex(cycle.impliedTpPct, rangeMax);
       combinedBuckets[idx].weight += cycleWeight;
     }
 
@@ -193,7 +226,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
 
     // Add recent vol samples at 1.0x weight
     for (const sample of volSamples) {
-      const idx = getBucketIndex(sample.impliedTpPct);
+      const idx = getBucketIndex(sample.impliedTpPct, rangeMax);
       combinedBuckets[idx].weight += 1;
     }
 
@@ -241,8 +274,10 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     // Keep only the most recent cycles in raw form
     while (recentCycles.length > MAX_RECENT_CYCLES) {
       const oldest = recentCycles.shift();
-      if (oldest) {
-        addToHistogram(oldest.optimalTpPct);
+      if (oldest?.impliedTpPct !== undefined) {
+        const bucket = histogram[getBucketIndex(oldest.impliedTpPct, rangeMax)];
+        bucket.weight += 1;
+        bucket.count += 1;
       }
     }
   };
@@ -254,35 +289,35 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     while (volSamples.length > MAX_RECENT_CYCLES) {
       const oldest = volSamples.shift();
       if (oldest) {
-        const idx = getBucketIndex(oldest.impliedTpPct);
+        const idx = getBucketIndex(oldest.impliedTpPct, rangeMax);
         volHistogram[idx].weight += 1;
         volHistogram[idx].count += 1;
       }
     }
   };
 
+  const updateVolBaselines = (volBaseline) => {
+    if (!(volBaseline > 0)) return;
+    avgVolBaseline = avgVolBaseline === 0 ? volBaseline : avgVolBaseline * 0.95 + volBaseline * 0.05;
+    historicalVolBaseline = historicalVolBaseline === 0
+      ? volBaseline
+      : historicalVolBaseline * 0.99 + volBaseline * 0.01;
+  };
+
   /**
-   * Record a completed cycle
-   * @param {CycleRecord} cycleData - Cycle data
+   * Record a completed body TP. Achieved TP is determined by the order's
+   * target price, so it is retained for diagnostics only. Weight ATR-implied
+   * movement at completed fills alongside the streaming volatility samples.
+   * @param {{actualTpPct: number, closesCycle: boolean, completedAt?: number, volBaseline: number, atr5m: number, lastPrice: number}} fill
    * @returns {TpAdjustment|null} Adjustment if triggered, null otherwise
    */
-  const recordCycle = (cycleData) => {
-    // Add to recent cycles
-    recentCycles.push({
-      optimalTpPct: cycleData.optimalTpPct,
-      actualTpPct: cycleData.actualTpPct,
-      completedAt: cycleData.completedAt || Date.now(),
-      volBaseline: cycleData.volBaseline || 0,
-    });
+  const recordBodyFill = ({ actualTpPct, closesCycle, completedAt = Date.now(), volBaseline, atr5m, lastPrice }) => {
+    syncHistogramRange();
+    const impliedTpPct = impliedTpForMarket(atr5m, lastPrice);
+    recentCycles.push({ impliedTpPct, actualTpPct, closesCycle, completedAt, volBaseline });
 
-    // Update stats
     totalSampleCount += 1;
-    avgVolBaseline = avgVolBaseline === 0
-      ? cycleData.volBaseline
-      : avgVolBaseline * 0.95 + cycleData.volBaseline * 0.05;
-    historicalVolBaseline = historicalVolBaseline === 0
-      ? cycleData.volBaseline
-      : historicalVolBaseline * 0.99 + cycleData.volBaseline * 0.01;
+    updateVolBaselines(volBaseline);
 
     // Compress if needed
     compressOldCycles();
@@ -361,24 +396,14 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
    * @returns {TpAdjustment|null} Adjustment if vol evaluation triggered
    */
   const recordVolatilitySample = ({ atr5m, lastPrice, realizedVol, volBaseline }) => {
-    if (lastPrice <= 0 || atr5m <= 0) return null;
-
-    // ATR-to-TP% multiplier: default 8.0 ≈ sqrt(48) * 1.15, targeting ~4hrs of 5m candle movement
-    const multiplier = config.tpVolMultiplier || 8.0;
-    const impliedTpPct = Math.min((atr5m / lastPrice) * 100 * multiplier, BUCKET_RANGE_MAX);
+    const impliedTpPct = impliedTpForMarket(atr5m, lastPrice);
+    if (impliedTpPct === undefined) return null;
+    syncHistogramRange();
 
     volSamples.push({ impliedTpPct, timestamp: Date.now() });
     totalVolSampleCount += 1;
 
-    // Update vol baselines with same EMA decay as cycle path
-    if (volBaseline > 0) {
-      avgVolBaseline = avgVolBaseline === 0
-        ? volBaseline
-        : avgVolBaseline * 0.95 + volBaseline * 0.05;
-      historicalVolBaseline = historicalVolBaseline === 0
-        ? volBaseline
-        : historicalVolBaseline * 0.99 + volBaseline * 0.01;
-    }
+    updateVolBaselines(volBaseline);
 
     compressOldVolSamples();
     percentileCacheValid = false;
@@ -508,23 +533,27 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
    * Export state for persistence
    * @returns {OptimizerState}
    */
-  const exportState = () => ({
-    histogram: histogram.map(b => ({ ...b })),
-    recentCycles: [...recentCycles],
-    stats: {
-      totalSampleCount,
-      avgVolBaseline,
-      historicalVolBaseline,
-      cachedPercentiles: { ...cachedPercentiles },
-    },
-    lastEvaluationTime,
-    lastEvaluationCycle,
-    adjustmentHistory: adjustmentHistory.export(),
-    volSamples: [...volSamples],
-    volHistogram: volHistogram.map(b => ({ ...b })),
-    totalVolSampleCount,
-    lastVolEvaluationTime,
-  });
+  const exportState = () => {
+    const percentiles = calculatePercentiles();
+    return {
+      histogram: histogram.map(b => ({ ...b })),
+      recentCycles: [...recentCycles],
+      stats: {
+        totalSampleCount,
+        avgVolBaseline,
+        historicalVolBaseline,
+        cachedPercentiles: { ...percentiles },
+      },
+      lastEvaluationTime,
+      lastEvaluationCycle,
+      adjustmentHistory: adjustmentHistory.export(),
+      volSamples: [...volSamples],
+      volHistogram: volHistogram.map(b => ({ ...b })),
+      totalVolSampleCount,
+      lastVolEvaluationTime,
+      cycleSampleVersion: 2,
+    };
+  };
 
   /**
    * Import state from persistence
@@ -533,10 +562,13 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   const importState = (state) => {
     if (!state) return;
 
-    if (state.histogram && state.histogram.length === BUCKET_COUNT) {
-      histogram = state.histogram.map(b => ({ ...b }));
-      histogramShapeMismatch = false;
-    } else if (state.histogram) {
+    rangeMax = configuredRangeMax();
+    const usesAtrEvidence = state.cycleSampleVersion === 2;
+    // Legacy compressed cycle data holds achieved TP as "optimal". Preserve
+    // observations and independent volatility history, but drop those weights.
+    histogram = restoreHistogram(usesAtrEvidence ? state.histogram : undefined, rangeMax);
+    histogramShapeMismatch = false;
+    if (state.histogram && state.histogram.length !== BUCKET_COUNT) {
       // BUCKET_COUNT changed since this state was persisted — the persisted
       // histogram can't be re-bucketed, so it's discarded and learning
       // restarts from empty. This used to happen silently.
@@ -548,16 +580,19 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     }
 
     if (state.recentCycles) {
-      recentCycles = state.recentCycles.map(c => ({ ...c }));
+      recentCycles = state.recentCycles.map(c => usesAtrEvidence ? { ...c } : {
+        impliedTpPct: undefined,
+        actualTpPct: c.actualTpPct,
+        closesCycle: true,
+        completedAt: c.completedAt,
+        volBaseline: c.volBaseline,
+      });
     }
 
     if (state.stats) {
       totalSampleCount = state.stats.totalSampleCount || 0;
       avgVolBaseline = state.stats.avgVolBaseline || 0;
       historicalVolBaseline = state.stats.historicalVolBaseline || 0;
-      if (state.stats.cachedPercentiles) {
-        cachedPercentiles = { ...state.stats.cachedPercentiles };
-      }
     }
 
     lastEvaluationTime = state.lastEvaluationTime || Date.now();
@@ -569,9 +604,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     if (state.volSamples) {
       volSamples = state.volSamples.map(s => ({ ...s }));
     }
-    if (state.volHistogram && state.volHistogram.length === BUCKET_COUNT) {
-      volHistogram = state.volHistogram.map(b => ({ ...b }));
-    }
+    volHistogram = restoreHistogram(state.volHistogram, rangeMax);
     totalVolSampleCount = state.totalVolSampleCount || 0;
     lastVolEvaluationTime = state.lastVolEvaluationTime || Date.now();
 
@@ -617,7 +650,8 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
    * Reset optimizer state
    */
   const reset = () => {
-    histogram = createEmptyHistogram();
+    rangeMax = configuredRangeMax();
+    histogram = createEmptyHistogram(rangeMax);
     recentCycles = [];
     adjustmentHistory.clear();
     lastEvaluationTime = Date.now();
@@ -626,7 +660,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     avgVolBaseline = 0;
     historicalVolBaseline = 0;
     volSamples = [];
-    volHistogram = createEmptyHistogram();
+    volHistogram = createEmptyHistogram(rangeMax);
     totalVolSampleCount = 0;
     lastVolEvaluationTime = Date.now();
     cachedPercentiles = { p25: 0, p50: 0, p75: 0 };
@@ -636,7 +670,7 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
   };
 
   return {
-    recordCycle,
+    recordBodyFill,
     recordVolatilitySample,
     evaluate,
     evaluateVol,
