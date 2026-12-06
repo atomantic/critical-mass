@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getRealtimeClient } from '../lib/realtime'
+import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { apiGet } from '../utils/apiClient'
 import { mergeByT } from '../utils/btcSeconds.mjs'
 
@@ -100,7 +100,7 @@ export default function useBtcSeconds(rangeSeconds) {
     }
 
     socket.on('btc-feed:update', onUpdate)
-    socket.on('connect', read)
+    const stopReconnect = subscribeToReconnect(socket, read)
     socket.subscribe('btc-feed')
     read()
     return () => {
@@ -109,7 +109,7 @@ export default function useBtcSeconds(rangeSeconds) {
       abortRead?.abort()
       socket.unsubscribe('btc-feed')
       socket.off('btc-feed:update', onUpdate)
-      socket.off('connect', read)
+      stopReconnect()
     }
   }, [rangeSeconds])
 

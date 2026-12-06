@@ -10,7 +10,7 @@
  * @param {number} period
  * @returns {Array<number|null>}
  */
-export const donchian = (candles, period) => {
+const donchian = (candles, period) => {
   const result = new Array(candles.length).fill(null)
   for (let i = period - 1; i < candles.length; i++) {
     let highest = -Infinity

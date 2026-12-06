@@ -54,7 +54,7 @@ const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require(
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => number} getAllocatedCapital
- * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
+ * @property {(market: import('./types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number, settings?: object) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
  * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
  * @property {(placedOrders: Array<any>, label: string) => Promise<boolean>} [abandonLadderPlacedDuringDrain]
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['refreshRealizedFromCyclePairs']} refreshRealizedFromCyclePairs
@@ -657,9 +657,10 @@ const createOperatorActions = ({
 
   /**
    * Preview what a ladder rebuild would place (dry calculation, no orders)
+   * @param {Record<string, unknown>} [settings]
    * @returns {Promise<{success: boolean, message?: string, preview?: Object}>}
    */
-  const previewLadder = async () => {
+  const previewLadder = async (settings) => {
     if (!getIsRunning()) {
       return { success: false, message: 'Engine not running' };
     }
@@ -684,7 +685,7 @@ const createOperatorActions = ({
       return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}). Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
     }
 
-    const ladder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement(), allocatedCapital);
+    const ladder = buildLadderFromMarket(getMarketState(), remainingBudget, getPriceIncrement(), allocatedCapital, settings);
 
     return {
       success: true,
@@ -709,6 +710,7 @@ const createOperatorActions = ({
 
   /**
    * Cancel existing ladder orders and rebuild from scratch
+   * @param {Record<string, unknown>} [settings] - Settings shown in the operator's preview
    * Bypasses health/regime guards (user-initiated)
    *
    * Holds the ladder lock from the first check to the last placement (#766),
@@ -717,14 +719,20 @@ const createOperatorActions = ({
    * after the reset. Gives up with a busy message if another sweep is stuck.
    * @returns {Promise<{success: boolean, message: string}>}
    */
-  const rebuildLadder = () => engineLocks.withLadderLock(rebuildLadderLocked, {
+  const rebuildLadder = (settings) => engineLocks.withLadderLock(() => rebuildLadderLocked(settings), {
     onTimeout: 'refuse',
     label: 'Ladder rebuild',
     exchange,
   });
 
-  /** @returns {Promise<{success: boolean, message: string}>} */
-  const rebuildLadderLocked = async () => {
+  /**
+   * @param {Record<string, unknown>} [settings]
+   * @returns {Promise<{success: boolean, message: string}>}
+   */
+  const rebuildLadderLocked = async (settings) => {
+    const settingsChanged = () => settings && Object.entries(settings).some(([key, value]) => config[key] !== value);
+    const changedMessage = 'Live ladder settings changed. Refresh the preview before placing orders.';
+    if (settingsChanged()) return { success: false, message: changedMessage };
     if (!getIsRunning()) {
       return { success: false, message: 'Engine not running' };
     }
@@ -776,7 +784,10 @@ const createOperatorActions = ({
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
+    if (settingsChanged()) return { success: false, message: changedMessage };
+
     // Cancel existing ladder orders
+    const hadLadder = positionState.ladderActive;
     let midCancelSpend = 0;
     let partialFillReservations = [];
     let unbookedFills = [];
@@ -843,6 +854,11 @@ const createOperatorActions = ({
     }
     if (postCancelAllocated !== allocatedCapital || postCancelQuote !== availableQuote) {
       logger.info(`🔄 [${exchange}] Re-derived ladder budget after a cancel-time fill: $${remainingBudget.toFixed(2)} (allocated=$${postCancelAllocated.toFixed(2)}, was $${allocatedCapital.toFixed(2)}; available ${quoteCurrency}=$${postCancelQuote.toFixed(2)}, was $${availableQuote.toFixed(2)})`);
+    }
+
+    if (settingsChanged()) {
+      saveLiveState();
+      return { success: false, message: hadLadder ? `The old ladder was cancelled. ${changedMessage}` : changedMessage };
     }
 
     // Build new ladder

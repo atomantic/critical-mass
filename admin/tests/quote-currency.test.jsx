@@ -46,7 +46,7 @@ it.each([['BTCUSD', 'USD'], ['BTC-USDC', 'USDC'], ['BTC_USDT', 'USDT']])('labels
   expect(await screen.findByRole('columnheader', { name: `Size (${quote})` })).toBeTruthy()
 })
 
-it('keeps the ladder preview tied to saved settings and permits discarding before blur saves', async () => {
+it('keeps the ladder preview tied to saved settings and permits discarding before explicit save', async () => {
   let finishWrite
   const previews = []
   const writes = vi.fn()
@@ -72,6 +72,8 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
 
   const field = screen.getByLabelText('ATH Drop %')
   rerender(<LadderPanel {...props} config={{ ladderMaxAthDropPct: 82 }} addToast={addToast} />)
+  expect(screen.queryByRole('button', { name: 'Place 1 Order' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh Preview' }))
   await waitFor(() => expect(previews).toHaveLength(2))
   expect(field.value).toBe('82')
 
@@ -85,6 +87,8 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
 
   fireEvent.change(field, { target: { value: '86' } })
   fireEvent.blur(field)
+  expect(writes).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(writes).toHaveBeenCalledExactlyOnceWith({ regime: { ladderMaxAthDropPct: 86 } }))
   expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
   expect(screen.queryByRole('button', { name: 'Place 1 Order' })).toBeNull()

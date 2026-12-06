@@ -127,7 +127,7 @@ async function switchFund(exchange) {
 }
 const saveButton = () => screen.getByRole('button', { name: 'Save Configuration' })
 function expectUnknownStatus() {
-  for (const label of ['Running', 'Stopped', 'DRY-RUN', 'DRAINING', 'CLOSED']) {
+  for (const label of ['Running', 'Stopped', 'Dry-Run', 'Draining', 'Closed']) {
     expect(screen.queryAllByText(label, { exact: true }).filter(node => !node.closest('.exchange-selector'))).toHaveLength(0)
   }
   for (const label of ['Start', 'Stop', 'Close Fund', 'Reopen', 'Remove fund', 'Reset']) expect(screen.queryByRole('button', { name: label, exact: true })).toBeNull()
@@ -208,16 +208,16 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   mount()
   const tabs = await screen.findByRole('navigation', { name: 'Fund views' })
   // Status is read once the fund list has named the fund, after the tabs render.
-  await screen.findByText('DRY-RUN')
+  await screen.findByText('Dry-Run')
   for (const label of ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs']) {
     expect(screen.getByRole('link', { name: label })).toBeTruthy()
   }
   // There are no Charts or Cost Basis tabs: both live on the Dashboard.
   expect(screen.queryByRole('link', { name: 'Charts' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Cost Basis' })).toBeNull()
-  expect(screen.getByText('DRY-RUN')).toBeTruthy()
-  expect(screen.getByText('Running')).toBeTruthy()
-  expect(screen.getByText('Live')).toBeTruthy()
+  expect(screen.getByText('Dry-Run')).toBeTruthy()
+  expect(within(tabs).queryByText('Running')).toBeNull()
+  expect(within(tabs).queryByText('Live')).toBeNull()
   for (const label of ['Reset', 'Close Fund', 'Stop']) {
     expect(screen.getByRole('button', { name: label, exact: true })).toBeTruthy()
   }
@@ -286,8 +286,8 @@ it('rejects late A JSON responses after navigating A → B → A, even when fetc
   })
   expect(screen.queryByDisplayValue('111')).toBeNull()
   expect(screen.getByDisplayValue('333')).toBeTruthy()
-  expect(screen.queryByText('DRY-RUN', { exact: true })).toBeNull()
-  expect(screen.queryByText('DRAINING', { exact: true })).toBeNull()
+  expect(screen.queryByText('Dry-Run', { exact: true })).toBeNull()
+  expect(screen.queryByText('Draining', { exact: true })).toBeNull()
   expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
 })
 
@@ -348,7 +348,7 @@ for (const lifecycle of ['draining', 'closed']) it(`clears the previous fund's $
     : response(status(lifecycle === 'draining', true, lifecycle)))
   mount()
   await screen.findByDisplayValue('111')
-  await screen.findByText(lifecycle.toUpperCase(), { exact: true })
+  await screen.findByText(lifecycle === 'closed' ? 'Closed' : 'Draining', { exact: true })
   const pending = deferred()
   read.mockImplementation(url => url.includes('/config?') ? response(config(222)) : pending.promise)
   await switchFund('gemini')
@@ -384,7 +384,6 @@ it('updates the selector and header immediately after Stop and Start responses',
 
   fireEvent.click(stop)
   const start = await screen.findByRole('button', { name: 'Start', exact: true })
-  expect(screen.getByText('Stopped', { exact: true })).toBeTruthy()
   expect(within(selectorTrigger()).getByText('Off')).toBeTruthy()
   fireEvent.click(selectorTrigger())
   expect(screen.getByRole('button', { name: /coinbase BTC-USDC Off/ })).toBeTruthy()
@@ -394,7 +393,7 @@ it('updates the selector and header immediately after Stop and Start responses',
   read.mockReturnValue(followup.promise)
   fireEvent.click(start)
   await screen.findByRole('button', { name: 'Stop', exact: true })
-  expect(screen.getByText('DRY-RUN', { exact: true })).toBeTruthy()
+  expect(screen.getByText('Dry-Run', { exact: true })).toBeTruthy()
   expect(within(selectorTrigger()).getByText('Dry-Run')).toBeTruthy()
   fireEvent.click(selectorTrigger())
   expect(screen.getByRole('button', { name: /coinbase BTC-USDC Dry-Run/ })).toBeTruthy()
@@ -403,11 +402,11 @@ it('updates the selector and header immediately after Stop and Start responses',
 })
 
 it.each([
-  ['start', false, 'active', 'Start', null, true, 'active', 'Running'],
-  ['stop', true, 'active', 'Stop', null, false, 'active', 'Stopped'],
-  ['close', true, 'active', 'Close Fund', 'Close Fund', true, 'draining', 'DRAINING'],
-  ['reopen', false, 'closed', 'Reopen', 'Reopen Fund', false, 'active', 'Stopped'],
-  ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', true, 'active', 'Running'],
+  ['start', false, 'active', 'Start', null, true, 'active', 'Dry-Run'],
+  ['stop', true, 'active', 'Stop', null, false, 'active', 'Off'],
+  ['close', true, 'active', 'Close Fund', 'Close Fund', true, 'draining', 'Draining'],
+  ['reopen', false, 'closed', 'Reopen', null, false, 'active', 'Off'],
+  ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', true, 'active', 'Dry-Run'],
 ])('posts %s once when submitted twice before the first response', async (
   endpoint, running, lifecycle, control, confirmation, nextRunning, nextLifecycle, badge,
 ) => {
@@ -446,7 +445,7 @@ it.each([
     : response(config(111, true)))
   await act(async () => mutation.resolve(response({ success: true, ...status(nextRunning, true, nextLifecycle) })))
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.getAllByText(badge, { exact: true }).some(node => !node.closest('.exchange-selector'))).toBe(true)
+  expect(within(selectorTrigger()).getByText(badge, { exact: true })).toBeTruthy()
   expect(screen.queryByText(/Failed to (start|stop|close|reopen|reset)/)).toBeNull()
 })
 
@@ -563,7 +562,6 @@ it('allows the same action on another fund while the previous request is still p
 
 it.each([
   ['close', true, 'active', 'Close Fund', 'Close Fund', 'Failed to close fund'],
-  ['reopen', false, 'closed', 'Reopen', 'Reopen Fund', 'Failed to reopen fund'],
   ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', 'Failed to reset dry-run state'],
 ])('shows a failed %s once inside its open dialog and keeps the dialog open', async (
   endpoint, running, lifecycle, control, confirmation, toastTitle,
@@ -600,14 +598,15 @@ it.each([
 it.each([
   ['start', false, 'Start', 'Failed to start regime engine'],
   ['stop', true, 'Stop', 'Failed to stop regime engine'],
-])('toasts a failed %s', async (endpoint, running, control, toastTitle) => {
+  ['reopen', false, 'Reopen', 'Failed to reopen fund', 'closed'],
+])('toasts a failed %s', async (endpoint, running, control, toastTitle, lifecycle) => {
   const request = replyToApi.getMockImplementation()
   const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
   replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
     ? Promise.resolve(response({ error: 'Engine refused' }, false))
     : request(url, options))
   read.mockImplementation(url => url.includes('/regime/status')
-    ? response(status(running, true))
+    ? response(status(running, true, lifecycle))
     : response(config(111, true)))
 
   mount()
@@ -652,7 +651,7 @@ it('shows Closed in the selector and header when starting an already-drained fun
   read.mockReturnValue(response({}, false))
   fireEvent.click(start)
   await screen.findByRole('button', { name: 'Reopen', exact: true })
-  expect(screen.getByText('CLOSED', { exact: true })).toBeTruthy()
+  expect(screen.getByText('Closed', { exact: true })).toBeTruthy()
   expect(screen.getByText('Fund closed automatically')).toBeTruthy()
   expect(within(selectorTrigger()).getByText('Closed')).toBeTruthy()
   expect(screen.queryByText('Running', { exact: true })).toBeNull()
@@ -803,7 +802,7 @@ it('follows pushed regime:state events for the current fund without polling stat
     expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
     await act(async () => socket.emit('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'draining' }))
     await screen.findByRole('button', { name: 'Start', exact: true })
-    await screen.findByText('DRAINING', { exact: true })
+    await screen.findByText('Draining', { exact: true })
     expect(within(selectorTrigger()).getByText('Draining')).toBeTruthy()
     expect(statusReads()).toBe(before)
   } finally {

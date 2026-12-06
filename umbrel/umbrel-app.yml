@@ -4,7 +4,7 @@ name: Critical Mass
 tagline: Multi-exchange BTC accumulation engine
 icon: https://raw.githubusercontent.com/atomantic/critical-mass/main/admin/public/icon-512.png
 category: bitcoin
-version: "2.31.0"
+version: "3.4.0"
 port: 5570
 description: >-
   Critical Mass is a multi-exchange BTC accumulation engine with celestial
@@ -21,9 +21,9 @@ gallery:
   - https://raw.githubusercontent.com/atomantic/critical-mass/main/umbrel/gallery/screenshot-2.png
   - https://raw.githubusercontent.com/atomantic/critical-mass/main/umbrel/gallery/screenshot-3.png
 releaseNotes: >-
-  Updates Critical Mass to v2.31.0 with a cross-pair arbitrage monitor,
-  safer order recovery, and a faster dashboard. The arbitrage monitor is
-  off by default and never places orders.
+  Updates Critical Mass to v3.4.0 with optional Recovery Targets for
+  stranded take-profit orders and clearer target details on the dashboard.
+  Umbrel now rotates container logs to limit disk usage.
 dependencies: []
 path: ""
 defaultUsername: ""

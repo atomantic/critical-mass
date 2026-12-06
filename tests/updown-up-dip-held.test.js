@@ -39,6 +39,14 @@ describe('operator-held Up contract', () => {
     assert.equal(held.getStatus(latest(61300)), null);
   });
 
+  it('accepts the configured weekly expiry date and preserves the tracked fill on a mismatch', () => {
+    const held = make();
+    assert.equal(held.set({ ...BUY, expiry: EXPIRY + MIN }).error, undefined);
+    assert.equal(held.getStatus(latest(61300)).contract.expiry, EXPIRY);
+    assert.match(held.set({ ...BUY, expiry: EXPIRY + 7 * 86_400_000 }).error, /expiry date/);
+    assert.equal(held.getStatus(latest(61300)).contract.expiry, EXPIRY);
+  });
+
   it('EXITs the operator at +4% of their own cost after fees, whatever the paper book holds', () => {
     const held = make();
     held.set(BUY);

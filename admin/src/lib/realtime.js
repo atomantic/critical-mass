@@ -214,3 +214,15 @@ export const getRealtimeClient = () => {
 
 export const pauseRealtimeClient = () => shared?.pause()
 export const reconnectRealtimeClient = () => shared?.reconnect()
+
+// The consumer owns its initial read. Reconcile only after an established
+// connection has been lost during this subscription.
+export function subscribeToReconnect(socket, reconcile) {
+  let hasConnected = socket.connected
+  const handleConnect = () => {
+    if (hasConnected) reconcile()
+    hasConnected = true
+  }
+  socket.on('connect', handleConnect)
+  return () => socket.off('connect', handleConnect)
+}

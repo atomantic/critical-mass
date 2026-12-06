@@ -1,0 +1,3 @@
+- Simplify fund dashboards with collapsible charts and maintenance. Open shared aggressiveness presets from Funds, and reopen a closed fund with one click.
+- Test draft exchange keys and Telegram settings before saving. Preview ladder changes, then save them explicitly before placing orders.
+- Reuse the saved UpDown contract for Up Dip exit tracking, apply listed cycle filters on selection, and show progress while Sentinel counts alerts for deletion.

@@ -1,0 +1,1 @@
+- Reduced admin refresh churn during fund switches, price ticks, and the initial realtime connection. UpDown now shows two candle timeframes at a time, with the remaining timeframes available from a selector.

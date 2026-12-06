@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { Profiler } from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
@@ -59,7 +59,10 @@ it('reads only fills on page, sort, and filter and ignores pending orders on a s
       { fills: [], summary: {}, cycleIds: [], revision: 'r1', pageInfo: { page: Number(index === 1), pageCount: 2, total: 150, hasNext: index !== 1 } },
     ])),
   })
-  await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  const onRender = vi.fn()
+  await act(async () => {
+    render(<Profiler id="transactions" onRender={onRender}><TransactionsRegime exchange="coinbase" pair="BTC-USDC" /></Profiler>)
+  })
   expect(screen.queryByText('ladder-buy')).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
 
@@ -70,6 +73,7 @@ it('reads only fills on page, sort, and filter and ignores pending orders on a s
   }
 
   const before = calls.length
+  onRender.mockClear()
   await act(async () => {
     socket.emit('regime:status', {
       exchange: 'coinbase', pair: 'BTC-USDC',
@@ -79,6 +83,7 @@ it('reads only fills on page, sort, and filter and ignores pending orders on a s
   expect(screen.queryByText('ladder-buy')).toBeNull()
   expect(screen.queryByText('partially-filled-buy')).toBeNull()
   expect(calls.length).toBe(before)
+  expect(onRender).not.toHaveBeenCalled()
 })
 
 it('shows a stopped fund’s persisted take profit from its status', async () => {

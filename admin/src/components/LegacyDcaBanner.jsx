@@ -7,14 +7,12 @@ import { LEGACY_DCA_CHANGED_EVENT, describeLegacyDcaCounts } from '../utils/lega
  * Lists every fund that still holds unconverted Simple DCA records, from the
  * gateway's read-only inventory, and says when the inert
  * `global.simpleDcaEnabled` flag is still set. Renders nothing while loading,
- * on a failed read, or when there is nothing to report. `fundKey` names the
- * selected fund, so switching funds re-reads the inventory.
+ * on a failed read, or when there is nothing to report.
  */
-export default function LegacyDcaBanner({ fundKey = '' }) {
+export default function LegacyDcaBanner() {
   // Only Convert DCA and a resolved placement change the records now; both
   // dispatch LEGACY_DCA_CHANGED_EVENT, so regime fills never trigger a re-read.
   const { data, error, reload } = useOwnedResource('/api/legacy-dca', {
-    refreshKey: fundKey,
     errorMessage: 'Could not load the Simple DCA inventory.',
   })
 

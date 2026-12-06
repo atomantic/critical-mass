@@ -8,7 +8,7 @@ import { formatUsd, formatPrice, formatAsset } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { memo, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
-import { getRealtimeClient } from '../lib/realtime'
+import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
 import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
@@ -21,6 +21,7 @@ import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
 const STATUS_REFRESH_INTERVAL_MS = 1000
+const TICK_BATCH_MS = 1000
 
 
 const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
@@ -46,22 +47,58 @@ const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
 // and closed/active grouping from the current list of funds.
 function ObserveFundStatus({ fund, report, forget }) {
   const key = fundKey(fund)
-  const { status, loading, error, stale, reload } = useFundStatus(fund.name, fund.pair || fund.productId)
+  const { status, loading, error, stale, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
+  const lastSocketStatus = useRef(null)
   useLayoutEffect(() => () => forget(key), [forget, key])
   useLayoutEffect(() => {
-    report(key, { status, loading, error, stale, reload })
-  }, [report, key, status, loading, error, stale, reload])
+    const fromSocket = socketStatus !== lastSocketStatus.current
+    lastSocketStatus.current = socketStatus
+    report(key, { status, loading, error, stale, reload }, fromSocket)
+  }, [report, key, status, loading, error, stale, reload, socketStatus])
   return null
 }
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [snapshotMap, setSnapshotMap] = useState({})
   const lastStatusRefresh = useRef(-Infinity)
-  const report = useCallback((key, snapshot) => {
+  const pending = useRef({})
+  const tickTimer = useRef(null)
+  // Stable so a push for one fund does not re-render every memoized card.
+  const snapshotMapRef = useRef(snapshotMap)
+  useLayoutEffect(() => { snapshotMapRef.current = snapshotMap }, [snapshotMap])
+  useLayoutEffect(() => () => {
+    clearTimeout(tickTimer.current)
+    tickTimer.current = null
+    pending.current = {}
+  }, [])
+
+  const report = useCallback((key, snapshot, fromSocket) => {
     if (lastStatusRefresh.current === -Infinity) lastStatusRefresh.current = Date.now()
-    setSnapshotMap(previous => ({ ...previous, [key]: snapshot }))
+    const previous = snapshotMapRef.current[key]
+    // Health, lifecycle and probe changes should be visible immediately.
+    const tickOnly = fromSocket && previous?.status && !previous.loading && !snapshot.loading &&
+      previous.error === snapshot.error && previous.stale === snapshot.stale &&
+      previous.status.isRunning === snapshot.status.isRunning &&
+      previous.status.isDryRun === snapshot.status.isDryRun &&
+      previous.status.engineDown === snapshot.status.engineDown &&
+      previous.status.health?.mode === snapshot.status.health?.mode &&
+      previous.status.lifecycle?.lifecycle === snapshot.status.lifecycle?.lifecycle
+    if (!tickOnly) {
+      delete pending.current[key]
+      setSnapshotMap(current => ({ ...current, [key]: snapshot }))
+      return
+    }
+    pending.current[key] = snapshot
+    if (tickTimer.current !== null) return
+    tickTimer.current = setTimeout(() => {
+      const batch = pending.current
+      pending.current = {}
+      tickTimer.current = null
+      if (Object.keys(batch).length) setSnapshotMap(current => ({ ...current, ...batch }))
+    }, TICK_BATCH_MS)
   }, [])
   const forget = useCallback(key => {
+    delete pending.current[key]
     setSnapshotMap(previous => {
       const next = { ...previous }
       delete next[key]
@@ -69,9 +106,6 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     })
   }, [])
 
-  // Stable so a push for one fund does not re-render every memoized card.
-  const snapshotMapRef = useRef(snapshotMap)
-  useLayoutEffect(() => { snapshotMapRef.current = snapshotMap }, [snapshotMap])
   const retryFund = useCallback(key => snapshotMapRef.current[key]?.reload(), [])
   const reloadStatuses = (list, options) => {
     lastStatusRefresh.current = Date.now()
@@ -85,10 +119,6 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const reconcileStatuses = useEffectEvent(() => {
     if (fundsLoaded && exchanges.length) reloadStatuses(exchanges)
   })
-  const initialLoadCoversConnect = useEffectEvent(() =>
-    Date.now() - lastStatusRefresh.current < STATUS_REFRESH_INTERVAL_MS &&
-    !Object.values(snapshotMap).some(snapshot => snapshot.error)
-  )
   const handleState = useEffectEvent(state => {
     if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return
     const fund = exchanges.find(ex => ex.name === state.exchange && (ex.pair || ex.productId) === state.pair)
@@ -104,18 +134,12 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
   useEffect(() => {
     const socket = getRealtimeClient()
-    let hasConnected = socket.connected
     let visibilityTimer = null
     const receiveState = (state) => handleState(state)
     const refresh = () => {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
       reconcileStatuses()
-    }
-    const handleConnect = () => {
-      const initialConnect = !hasConnected
-      hasConnected = true
-      if (!initialConnect || !initialLoadCoversConnect()) refresh()
     }
     const handleVisibility = () => {
       clearTimeout(visibilityTimer)
@@ -127,11 +151,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     }
 
     socket.on('regime:state', receiveState)
-    socket.on('connect', handleConnect)
+    const stopReconnect = subscribeToReconnect(socket, refresh)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       socket.off('regime:state', receiveState)
-      socket.off('connect', handleConnect)
+      stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
       clearTimeout(visibilityTimer)
     }
@@ -335,6 +359,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           + Add Fund
         </Button>
       } />
+      <Link to="/presets" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
+        Global Aggressiveness Presets
+      </Link>
       <Link to="/systems" className="mb-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
         Celestial visualization showcase
       </Link>

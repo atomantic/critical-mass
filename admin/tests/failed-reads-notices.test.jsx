@@ -1,9 +1,9 @@
+import AggressivenessPresets from '../src/components/AggressivenessPresets'
 import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
-import { renderFundConfig } from './fixtures/renderFundConfig'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -112,11 +112,11 @@ it('aggressiveness control shows Presets unavailable with Retry', () => {
   expect(retry).toHaveBeenCalled()
 })
 
-it('config editor shows Presets unavailable for a failed read and shows the editor after Retry', async () => {
+it('global presets shows Presets unavailable for a failed read and shows the editor after Retry', async () => {
   let down = true
   mockApi(['GET /api/presets/aggressiveness'], async url => String(url).includes('/presets/aggressiveness')
     ? (down ? fail(500) : ok({ presets: PRESETS })) : ok({}))
-  await renderFundConfig(render, { productId: 'BTC-USD', regime: { enabled: false } })
+  render(<AggressivenessPresets />)
   expect((await screen.findByText(/Presets unavailable/))).toBeTruthy()
   expect(screen.queryByText('Global Aggressiveness Presets')).toBeNull()
   down = false

@@ -105,6 +105,7 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   const view = createTransactionsReadView(() => history, () => revision)
   const reads = []
   mockApi([
+    `GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-${cycles - 1}&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1`,
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r2',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
@@ -139,6 +140,10 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   expect(reads.at(-1).bytes).toBe(initialBytes)
   expect(suggestions()).toHaveLength(101)
   console.log(JSON.stringify({ cycles, fills: history.length, initialBytes, pollBytes: reads.at(-1).bytes, renderedCycleOptions: suggestions().length }))
+
+  const listedCycle = suggestions().find(value => value !== 'current')
+  await act(async () => { fireEvent.change(input, { target: { value: listedCycle } }) })
+  expect(reads.at(-1).query.cycle).toBe(listedCycle)
 
   expect(suggestions()).not.toContain('cycle-0')
   fireEvent.change(input, { target: { value: 'cycle-0' } })

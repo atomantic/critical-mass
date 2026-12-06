@@ -4,7 +4,7 @@ import { shareStructure } from '../../utils/structuralShare.mjs'
 const EMPTY_ORDERS = []
 
 // Select the status snapshot and panel inputs without changing fund/accounting data.
-export function deriveDashboardStatus(status, config) {
+function deriveDashboardStatus(status, config) {
   const isDryRun = status?.isDryRun || config?.dryRun
   const market = status?.market || {}
   const position = status?.position || {}

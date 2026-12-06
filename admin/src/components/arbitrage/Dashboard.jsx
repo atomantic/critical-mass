@@ -1,6 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
-import { formatDateTime, formatUsd } from '../../utils/format.mjs'
+import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -26,14 +26,6 @@ const fmtPrice = (value) => Number.isFinite(value)
   ? value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 2 : 6 })
   : '-'
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : '-'
-const fmtDuration = (from, to) => {
-  const ms = Date.parse(to) - Date.parse(from)
-  if (!Number.isFinite(ms) || ms < 0) return '-'
-  const minutes = Math.round(ms / 60_000)
-  if (minutes < 60) return `${minutes}m`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-}
-
 // Colored by the executable edge (bid/ask through real depth, fees on every
 // leg), never by mid: a wide book's mid can look 28% rich while its bid loses.
 const edgeClass = (pair, alertBps) => {
@@ -130,7 +122,7 @@ function OpportunityCard({ alert, onDismiss }) {
         )}
       </div>
       <div className="mt-1 text-xs text-gray-400">
-        Opened {alert.openedAt ? formatDateTime(alert.openedAt, 'local') : '-'} · lasted {fmtDuration(alert.openedAt, alert.closedAt || alert.lastSeenAt)} · {alert.polls} polls
+        Opened {alert.openedAt ? formatDateTime(alert.openedAt, 'local') : '-'} · lasted {formatDuration(Date.parse(alert.closedAt || alert.lastSeenAt) - Date.parse(alert.openedAt), 'roundedMinutes')} · {alert.polls} polls
       </div>
     </div>
   )

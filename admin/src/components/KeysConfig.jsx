@@ -115,6 +115,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
   const fetchKeys = () => {
     testRequest.invalidate()
+    setTesting(false)
     setTestResult(null)
     return reloadKeys()
   }
@@ -149,6 +150,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     if (writePendingRef.current) return
     setKeys(prev => ({ ...prev, [key]: value }))
     testRequest.invalidate()
+    setTesting(false)
     setTestResult(null)
   }
 
@@ -156,6 +158,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     if (writePendingRef.current) return
     writePendingRef.current = true
     setWritePending(true)
+    testRequest.invalidate()
+    setTesting(false)
+    setTestResult(null)
     const submittedKeys = { ...keys }
     setSaving(true)
     try {
@@ -179,11 +184,12 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     const generation = testRequest.claim()
     setTesting(true)
     setTestResult(null)
-    const response = await apiPost(`/api/${exchange}/test-connection`)
+    const response = await apiPost(`/api/${exchange}/test-connection`, hasTypedKeys ? { keys } : undefined)
+    if (!testRequest.owns(generation)) return
     setTesting(false)
     // A reply body (including success:false) is the server's own verdict; otherwise report the client's reason.
     const result = response.data ?? { success: false, error: response.error }
-    if (testRequest.owns(generation)) setTestResult(result)
+    setTestResult(result)
   }
 
   // Save requires every field to be freshly typed — the server never echoes stored
@@ -192,11 +198,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   // Credentials exist whenever the server says so, regardless of what (if anything)
   // is currently typed in the form.
   const hasAnyKeys = configured
-  // The server tests the keys saved on disk, never the form. While new keys are
-  // typed a "Connected" result would vouch for the old keys, so testing waits
-  // until they are saved (or the edits are cleared).
+  // A partial draft must never silently fall back to the saved credentials.
   const hasTypedKeys = config.fields.some(f => keys[f.key]?.trim())
-  const canTest = configured && !hasTypedKeys
+  const canTest = hasTypedKeys ? hasAllFields : configured
 
   const handleDelete = async () => {
     if (writePendingRef.current) return
@@ -409,13 +413,13 @@ function KeysConfig({ exchange, funds = [], onSave }) {
           </Button>
           <Button
             onClick={handleTest}
-            disabled={testing || !canTest}
+            disabled={testing || writePending || !canTest}
             variant="secondary" size="md" touchTarget="always" className="font-medium"
           >
             {testing ? 'Testing...' : 'Test Connection'}
           </Button>
           {hasTypedKeys && (
-            <p className="text-xs text-gray-400 sm:self-center">Save the new keys to test them.</p>
+            <p className="text-xs text-gray-400 sm:self-center">{hasAllFields ? 'Tests the entered keys without saving.' : 'Enter both credential fields to test new keys.'}</p>
           )}
           {hasAnyKeys && (
             <Button

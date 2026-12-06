@@ -57,12 +57,12 @@ it('headlines the market signal and labels the paper book decision separately', 
   expect(screen.getByTestId('up-dip-book').textContent).toContain('HOLD')
 })
 
-it('keeps held-contract controls visible when the paper books are collapsed', async () => {
+it('keeps paper books collapsed without duplicating the held-contract controls', async () => {
   api.body = body({ held: null })
   render(<UpDipPanel />)
-  const controls = await screen.findByText('Your contract')
-  expect(controls.closest('details')).toBeNull()
-  const paper = screen.getByTestId('up-dip-signal').closest('details')
+  const signal = await screen.findByTestId('up-dip-signal')
+  expect(screen.queryByText('Your contract')).toBeNull()
+  const paper = signal.closest('details')
   expect(paper.open).toBe(false)
 })
 

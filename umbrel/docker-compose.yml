@@ -6,9 +6,14 @@ services:
       APP_PORT: 5570
 
   web:
-    image: ghcr.io/atomantic/critical-mass:v2.31.0@sha256:e844ac24a8799d33afe2fd334c21558b68d53df49fb240e14bb34f5eb7f21a34
+    image: ghcr.io/atomantic/critical-mass:v3.4.0@sha256:12172f6879cf796d55d70569e506c6211ff355b21a6a724cef111bdcf0c22744
     user: "1000:1000"
     restart: on-failure
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     stop_grace_period: 70s
     volumes:
       - ${APP_DATA_DIR}/data:/app/data

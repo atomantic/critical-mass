@@ -2,7 +2,7 @@ import { inputClassName } from '../ui/FormControls'
 import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
-import { formatUsd, formatDateTime, formatPrice, formatAsset } from '../../utils/format.mjs'
+import { formatUsd, formatDateTime, formatPrice, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -10,7 +10,7 @@ import {
   compareCycleGroupsByRecency, deriveRegimeFillGroups, searchRegimeFillGroups, visibleOrphanBuys,
   deriveDryRunFillGroups, searchDryRunFillGroups,
 } from '../../utils/regimeFillGroups.mjs'
-import { formatDuration, formatTimestamp } from './regimeFormat'
+import { formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { FundReturnsContext } from './FundReturnsContext'
 

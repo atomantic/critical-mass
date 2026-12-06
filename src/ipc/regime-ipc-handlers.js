@@ -171,9 +171,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   onRunningEngine(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, (engine) => engine.forceResumeDrawdown());
 
-  onRunningEngine(IPC_CHANNELS.REGIME_PREVIEW_LADDER, (engine) => engine.previewLadder());
+  onRunningEngine(IPC_CHANNELS.REGIME_PREVIEW_LADDER, (engine, { settings }) => settings ? engine.previewLadder(settings) : engine.previewLadder());
 
-  onRunningEngine(IPC_CHANNELS.REGIME_REBUILD_LADDER, (engine) => engine.rebuildLadder());
+  onRunningEngine(IPC_CHANNELS.REGIME_REBUILD_LADDER, (engine, { settings }) => settings ? engine.rebuildLadder(settings) : engine.rebuildLadder());
 
   onRunningEngine(IPC_CHANNELS.REGIME_CANCEL_LADDER, (engine) => engine.cancelLadder());
 

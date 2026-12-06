@@ -7,7 +7,7 @@ const QUERY = '(prefers-reduced-motion: reduce)'
  * to the setting (or an emulated one in devtools) updates without reload.
  * Written directly against matchMedia rather than pulling in a dependency.
  */
-export function useReducedMotion() {
+function useReducedMotion() {
   const [reduced, setReduced] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(QUERY).matches

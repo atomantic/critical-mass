@@ -7,30 +7,15 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 // The controller's action fence already drops a second Start or Stop sent
 // before the first response, so the buttons need no guard of their own.
 function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
-  const { pendingAction, start, stop, requestClose, requestReopen, requestRemove, requestReset } = fundActions
+  const { pendingAction, start, stop, requestClose, reopen, requestRemove, requestReset } = fundActions
   const starting = pendingAction === 'start'
   const serviceBusy = starting || pendingAction === 'stop'
 
   return (
     <>
-      {regimeDryRun && (
-        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-purple-900/50 border border-purple-500 text-purple-400 text-2xs md:text-xs font-medium rounded-sm">
-          DRY-RUN
-        </span>
-      )}
-      {regimeLifecycle === 'draining' && (
-        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-yellow-900/50 border border-yellow-500 text-yellow-300 text-2xs md:text-xs font-medium rounded-sm animate-pulse" title="Draining: blocking new entries; will close after current cycle's TP fills.">
-          DRAINING
-        </span>
-      )}
-      {regimeLifecycle === 'closed' && (
-        <span className="px-1.5 md:px-2 py-0.5 md:py-1 bg-red-900/50 border border-red-500 text-red-300 text-2xs md:text-xs font-medium rounded-sm" title="Fund is closed. Click Reopen to reactivate.">
-          CLOSED
-        </span>
-      )}
       <ServiceStatusBar
-        serviceState={starting ? 'starting' : regimeRunning ? 'running' : 'stopped'}
-        connectionState={wsConnected ? 'live' : 'offline'}
+        serviceState={starting ? 'starting' : undefined}
+        connectionState={wsConnected ? undefined : 'offline'}
         actions={<>
           {regimeRunning ? (
             <>
@@ -71,9 +56,9 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
             <Button
               size="responsive"
               className="font-medium"
-              onClick={requestReopen}
+              onClick={reopen}
               disabled={pendingAction === 'reopen' || pendingAction === 'remove'}
-              title="Reopen fund (does not restart the engine)"
+              title="Restore the fund so it can be started"
             >
               {pendingAction === 'reopen' ? '...' : 'Reopen'}
             </Button>

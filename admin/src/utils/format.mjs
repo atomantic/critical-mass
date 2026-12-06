@@ -110,3 +110,43 @@ export function formatBTCPrice(value) {
   if (value == null) return ''
   return formatUsd(Number(value), { decimals: 0 })
 }
+
+// Elapsed and remaining times share the same unit breakdown. Countdown
+// layouts retain the distinct zero states and clock precision.
+export function formatDuration(ms, style = 'elapsed') {
+  const expired = !Number.isFinite(ms) || ms <= 0
+  const duration = expired ? 0 : ms
+  if (style === 'interval') {
+    if (duration >= 3_600_000) return `${duration / 3_600_000}hr`
+    if (duration >= 60_000) return `${duration / 60_000}min`
+    return `${duration / 1000}s`
+  }
+  if (style === 'age') {
+    return duration < 3_600_000
+      ? `${Math.max(1, Math.round(duration / 60_000))}m`
+      : `${Math.round(duration / 3_600_000)}h`
+  }
+
+  const totalSeconds = style === 'roundedMinutes'
+    ? Math.round(duration / 60_000) * 60
+    : Math.floor(duration / 1000)
+  const seconds = totalSeconds % 60
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  const minutes = totalMinutes % 60
+  const hours = Math.floor(totalMinutes / 60)
+
+  if (style === 'clock') return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`
+  if (style === 'minutes') return `${totalMinutes}:${pad2(seconds)}`
+  if (style === 'roundedMinutes') {
+    if (!Number.isFinite(ms) || ms < 0) return '-'
+    return hours ? `${hours}h ${minutes}m` : `${minutes}m`
+  }
+  if (style === 'compact') {
+    if (expired) return 'now'
+    if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h ${minutes}m`
+    if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
+  }
+  if (hours > 0) return `${hours}h ${minutes}m`
+  if (minutes > 0) return `${minutes}m ${seconds}s`
+  return `${seconds}s`
+}

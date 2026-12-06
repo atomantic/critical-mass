@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publish_latest:
-        description: Also move the latest tag to this release (only newly-created releases should set this)
+        description: Allow promoting a newly-created release if it is still the highest stable tag
         required: false
         default: false
         type: boolean
@@ -91,6 +91,24 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
 
+      - name: Pull amd64 candidate for smoke tests
+        if: matrix.arch == 'amd64'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
+        run: docker pull --platform linux/amd64 "$IMAGE"
+
+      - name: Seed config smoke test
+        if: matrix.arch == 'amd64'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
+        run: npm run test:docker-seed
+
+      - name: Boot smoke test
+        if: matrix.arch == 'amd64'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
+        run: npm run test:docker-boot
+
       - name: Record image digest and revision
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -106,13 +124,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  scan-candidates:
+    needs: build
+    uses: ./.github/workflows/image-security.yml
+    with:
+      candidate_artifacts: true
+    permissions:
+      packages: read
+
   publish-manifest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: build
+    needs: scan-candidates
     permissions:
+      contents: read
       packages: write
     steps:
+      - name: Checkout latest promotion guard
+        if: inputs.publish_latest
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag }}
+
       - name: Download image digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -127,11 +160,23 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
 
+      # Builds and scans for successive releases can finish out of order.
+      - name: Decide whether to promote latest
+        if: inputs.publish_latest
+        id: latest-check
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          PROMOTE="$(git ls-remote --tags --refs origin | sed 's#.*refs/tags/##' | bash scripts/should-promote-latest.sh "$RELEASE_TAG")"
+          echo "promote=$PROMOTE" >> "$GITHUB_OUTPUT"
+          echo "Promote latest for $RELEASE_TAG: $PROMOTE"
+
       - name: Publish multi-arch manifest
         env:
           IMAGE: ghcr.io/${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-          PUBLISH_LATEST: ${{ inputs.publish_latest }}
+          PUBLISH_LATEST: ${{ steps.latest-check.outputs.promote }}
         run: |
           set -euo pipefail
 

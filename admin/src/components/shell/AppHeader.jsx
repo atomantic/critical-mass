@@ -15,11 +15,11 @@ const SECTION_LINKS = [
 
 // First path segments owned by the other sections; every other multi-segment
 // path (/:exchange/:pair/*) is a fund page.
-const NON_FUND_ROOTS = new Set([...SECTION_LINKS.map(({ to }) => to.split('/')[1]).filter(Boolean), 'systems'])
+const NON_FUND_ROOTS = new Set([...SECTION_LINKS.map(({ to }) => to.split('/')[1]).filter(Boolean), 'systems', 'presets'])
 
 const isFundsPath = (pathname) => {
   const [root, pair] = pathname.split('/').filter(Boolean)
-  return !root || (!!pair && !NON_FUND_ROOTS.has(root))
+  return !root || root === 'presets' || (!!pair && !NON_FUND_ROOTS.has(root))
 }
 
 export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobileSection }) {

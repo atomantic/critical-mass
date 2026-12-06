@@ -3,7 +3,7 @@ import AddFundModal from '../AddFundModal'
 import { FormInput } from '../ui/FormControls'
 import findFund from '../../utils/findFund'
 
-// Fund lifecycle confirmation dialogs (close, reopen, remove, reset dry-run) and the
+// Fund lifecycle confirmation dialogs (close, remove, reset dry-run) and the
 // Add Fund modal, in the DOM order the shell has always used. The lifecycle
 // dialogs follow `fundActions` from useFundController: one open dialog, one
 // pending action and one inline error.
@@ -74,32 +74,6 @@ export default function FundLifecycleDialogs({
           }
         }}
       />
-
-      {/* Reopen Fund confirmation dialog */}
-      {openDialog === 'reopen' && (
-        <ConfirmDialog
-          id="reopen-fund"
-          title={<>Reopen <span className="font-mono text-blue-400">{currentExchange}/{currentPair}</span>?</>}
-          description={<>
-            This restores the fund's lifecycle to <span className="text-green-400">active</span> so the
-            regime engine can run again.
-          </>}
-          descriptionClassName="text-gray-300 text-sm mb-2"
-          confirmLabel="Reopen Fund"
-          busyLabel="Reopening..."
-          variant="default"
-          busy={pendingAction === 'reopen'}
-          error={dialogError}
-          onConfirm={confirm}
-          onClose={cancel}
-        >
-          <p className="text-gray-400 text-xs mb-4">
-            Reopening does <strong>not</strong> restart the engine. After confirming, click
-            <span className="font-mono text-green-400"> Start </span>
-            to resume trading.
-          </p>
-        </ConfirmDialog>
-      )}
 
       {openDialog === 'remove' && (
         <ConfirmDialog

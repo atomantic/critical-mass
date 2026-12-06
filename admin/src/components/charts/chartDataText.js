@@ -7,7 +7,7 @@ import { plural } from '../../utils/plural.mjs'
 
 export const TABLE_PAGE_SIZE = 100
 
-export const isValidTimestamp = (ts) => typeof ts === 'number' && Number.isFinite(ts) && !Number.isNaN(new Date(ts).getTime())
+const isValidTimestamp = (ts) => typeof ts === 'number' && Number.isFinite(ts) && !Number.isNaN(new Date(ts).getTime())
 
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 
@@ -22,7 +22,7 @@ export function formatStamp(ts) {
   return formatDateTime(ts, 'localStamp')
 }
 
-export function formatSpan(ms) {
+function formatSpan(ms) {
   if (!isNum(ms) || ms < 0) return 'unknown duration'
   const totalSeconds = Math.round(ms / 1000)
   const h = Math.floor(totalSeconds / 3600)
@@ -109,7 +109,7 @@ export function buildRegimeIntervals(regimes, windowStart, windowEnd) {
 
 // `endLabel` names where the last (open-ended) interval stops: "now" for the timeline, the
 // latest plotted sample for the price/volatility charts, whose x-axis ends at that sample.
-export function describeInterval(interval, endLabel = 'now') {
+function describeInterval(interval, endLabel = 'now') {
   const began = interval.beganBeforeWindow ? ' (began before the window)' : ''
   const end = interval.ongoing ? endLabel : formatClock(interval.end)
   return `${interval.mode} from ${formatClock(interval.start)} to ${end}${began}`
