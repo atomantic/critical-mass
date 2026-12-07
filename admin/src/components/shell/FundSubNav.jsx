@@ -7,9 +7,10 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 // The controller's action fence already drops a second Start or Stop sent
 // before the first response, so the buttons need no guard of their own.
 function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
-  const { pendingAction, start, stop, requestClose, reopen, requestRemove, requestReset } = fundActions
+  const { pendingAction, start, stop, requestClose, reopen, requestReactivate, requestRemove, requestReset } = fundActions
   const starting = pendingAction === 'start'
   const serviceBusy = starting || pendingAction === 'stop'
+  const reactivating = pendingAction === 'reactivate'
 
   return (
     <>
@@ -42,6 +43,18 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   {pendingAction === 'close' ? '...' : 'Close Fund'}
                 </Button>
               )}
+              {regimeLifecycle === 'draining' && (
+                <Button
+                  variant="success"
+                  size="responsive"
+                  className="font-medium"
+                  onClick={requestReactivate}
+                  disabled={reactivating}
+                  title="Allow new entries again. Open take-profit orders stay in place."
+                >
+                  {reactivating ? '...' : 'Reactivate'}
+                </Button>
+              )}
               <Button
                 variant="destructive"
                 size="responsive"
@@ -63,15 +76,30 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               {pendingAction === 'reopen' ? '...' : 'Reopen'}
             </Button>
           ) : (
-            <Button
-              variant="success"
-              size="responsive"
-              className="font-medium"
-              onClick={start}
-              disabled={serviceBusy}
-            >
-              {serviceBusy ? '...' : 'Start'}
-            </Button>
+            <>
+              {regimeLifecycle === 'draining' && (
+                <Button
+                  variant="success"
+                  size="responsive"
+                  className="font-medium"
+                  onClick={requestReactivate}
+                  disabled={reactivating}
+                  title="Allow new entries again. Press Start afterwards to resume trading."
+                >
+                  {reactivating ? '...' : 'Reactivate'}
+                </Button>
+              )}
+              <Button
+                variant="success"
+                size="responsive"
+                className="font-medium"
+                onClick={start}
+                disabled={serviceBusy}
+                title={regimeLifecycle === 'draining' ? 'Start the engine. The fund keeps draining until you reactivate it.' : undefined}
+              >
+                {serviceBusy ? '...' : 'Start'}
+              </Button>
+            </>
           )}
           {regimeLifecycle === 'closed' && (
             <Button

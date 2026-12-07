@@ -284,7 +284,7 @@ describe('TP notification switches cover celestial body events (issue #1031)', (
 describe('notification switches for the formerly unmutable events (issue #2619)', () => {
   const NEW_SWITCHES = [
     'api_key_denied', 'entry_placed', 'ladder_placed', 'body_rollup',
-    'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed',
+    'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_reactivated', 'fund_closed',
   ];
   const cfg = (events) => ({
     enabled: true,

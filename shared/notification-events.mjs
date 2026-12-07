@@ -76,6 +76,7 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'tp_adjusted', label: 'TP Range Adjusted', group: 'Informational', emoji: '🎯', defaultEnabled: true },
   { key: 'size_adjusted', label: 'Size Adjusted', group: 'Informational', emoji: '📏', defaultEnabled: true },
   { key: 'fund_draining', label: 'Fund Draining', group: 'Informational', emoji: '🚦', defaultEnabled: true },
+  { key: 'fund_reactivated', label: 'Fund Reactivated', group: 'Informational', emoji: '🔓', defaultEnabled: true },
   { key: 'fund_closed', label: 'Fund Closed', group: 'Informational', emoji: '🔒', defaultEnabled: true },
 
   // Arbitrage monitor

@@ -163,12 +163,28 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   // fill, then auto-stops the engine via the onLifecycleClosed callback.
   onRunningEngine(IPC_CHANNELS.REGIME_CLOSE, (engine, payload) => engine.close(payload.reason));
 
-  // Reopen a closed fund: transitions lifecycle CLOSED → ACTIVE on disk.
-  // Does NOT restart the engine — operator must call regime:start afterwards.
+  // Return a fund to active. A running engine can only leave DRAINING (the
+  // in-memory position, so the next save cannot overwrite it). A stopped
+  // engine can leave DRAINING or CLOSED on disk. Neither path starts the engine.
   ipcServer.onRequest(IPC_CHANNELS.REGIME_REOPEN, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
-    if (regimeEngines.has(fundKey(exchange, resolvedPair))) {
-      return { success: false, error: 'Engine is running — close it first or wait for it to drain' };
+    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+    if (engine) {
+      const result = await engine.reactivate();
+      if (result?.success) {
+        ioProxy.emit('regime:reopened', {
+          exchange,
+          pair: resolvedPair,
+          isDryRun: Boolean(engine.isDryRun),
+          isRunning: true,
+        });
+      }
+      return {
+        ...result,
+        exchange,
+        pair: resolvedPair,
+        ...(typeof engine.getStatus === 'function' ? { status: result?.status ?? engine.getStatus() } : {}),
+      };
     }
     const dryRun = isDryRunFund(exchange, resolvedPair);
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
@@ -179,12 +195,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!saved?.position) {
       return { success: false, error: 'No saved regime state found' };
     }
-    if (saved.position.lifecycle !== LIFECYCLE.CLOSED) {
-      return { success: false, error: `Fund is not closed (lifecycle=${saved.position.lifecycle || LIFECYCLE.ACTIVE})` };
+    if (!regimeStateStore.returnPositionToActive(saved.position)) {
+      return { success: false, error: `Fund is not closed or draining (lifecycle=${saved.position.lifecycle || LIFECYCLE.ACTIVE})` };
     }
-    saved.position.lifecycle = LIFECYCLE.ACTIVE;
-    saved.position.lifecycleChangedAt = Date.now();
-    saved.position.lifecycleReason = null;
     if (dryRun) dryRunState.forceSave(exchange, saved, resolvedPair);
     else saveFundRegimeState(exchange, resolvedPair, saved);
     logger(exchange, resolvedPair).info(`ℹ️ 🔓 [${fundLabel(exchange, resolvedPair)}] Fund reopened — lifecycle=active`);

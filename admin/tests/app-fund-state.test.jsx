@@ -406,8 +406,9 @@ it.each([
   ['stop', true, 'active', 'Stop', null, false, 'active', 'Off'],
   ['close', true, 'active', 'Close Fund', 'Close Fund', true, 'draining', 'Draining'],
   ['reopen', false, 'closed', 'Reopen', null, false, 'active', 'Off'],
+  ['reopen', true, 'draining', 'Reactivate', 'Reactivate', true, 'active', 'Dry-Run'],
   ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', true, 'active', 'Dry-Run'],
-])('posts %s once when submitted twice before the first response', async (
+])('posts %s while running=%s lifecycle=%s once when submitted twice before the first response', async (
   endpoint, running, lifecycle, control, confirmation, nextRunning, nextLifecycle, badge,
 ) => {
   const request = replyToApi.getMockImplementation()
@@ -446,7 +447,7 @@ it.each([
   await act(async () => mutation.resolve(response({ success: true, ...status(nextRunning, true, nextLifecycle) })))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(within(selectorTrigger()).getByText(badge, { exact: true })).toBeTruthy()
-  expect(screen.queryByText(/Failed to (start|stop|close|reopen|reset)/)).toBeNull()
+  expect(screen.queryByText(/Failed to (start|stop|close|reopen|reactivate|reset)/)).toBeNull()
 })
 
 it.each([

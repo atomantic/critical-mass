@@ -179,6 +179,44 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     assert.equal(persisted?.position?.ladderActive, false);
     assert.deepEqual(persisted?.position?.pendingLadderOrders, []);
     assert.equal(persisted?.position?.celestialBodies?.[0]?.tpOrderId, 'tp-keep-1');
+
+    const resumed = eng.reactivate();
+    assert.equal(resumed.success, true);
+    assert.equal(resumed.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(pos.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(pos.lifecycleReason, null);
+    assert.equal(exec.isBodyTpOrder('tp-keep-1'), true, 'reactivating must leave the body TP in place');
+    assert.equal(loadRegimeState('coinbase', pair)?.position?.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(eng.reactivate().error, 'Fund is already active');
+  });
+
+  it('refuses to reactivate while the close cancel sweep is still running', async () => {
+    const pair = '__test2810_reactivate_during_sweep__';
+    let releaseCancel;
+    const cancelGate = new Promise((resolve) => { releaseCancel = resolve; });
+    const adapter = {
+      cancelOrder: () => cancelGate,
+      getOrder: async (orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+    const { eng } = makeLiveEngine(pair, adapter);
+    seedLadderAndBodyTp(eng, eng._test.getOrderExecutor(), [
+      { orderId: 'rung-hold', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: Date.now() },
+    ]);
+
+    assert.equal(eng.close('operator drain').success, true);
+    const early = eng.reactivate();
+    assert.equal(early.success, false);
+    assert.match(early.error, /cancelling buy orders/);
+    assert.equal(eng._getPositionState().lifecycle, LIFECYCLE.DRAINING);
+
+    releaseCancel({ success: true });
+    await eng._test.getCloseCancelSweep();
+    assert.equal(eng.reactivate().success, true);
+    assert.equal(eng._getPositionState().lifecycle, LIFECYCLE.ACTIVE);
   });
 
   it('retains any rung that fails to cancel during close() in pendingLadderOrders and logs a warning', async () => {

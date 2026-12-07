@@ -408,14 +408,15 @@ const createRealtimeBus = ({
         announceRegimeState(payload);
         announceRegimeData(payload);
       } else if (event === 'regime:closed' || event === 'regime:reopened') {
-        const data = /** @type {{exchange?: unknown, pair?: unknown, isDryRun?: unknown} | null} */ (payload);
+        const data = /** @type {{exchange?: unknown, pair?: unknown, isDryRun?: unknown, isRunning?: unknown} | null} */ (payload);
         if (typeof data?.exchange === 'string' && typeof data?.pair === 'string') {
           const { exchange, pair } = data;
           const cached = lastRegimeState.get(`${exchange}::${pair}`);
           announceState({
             exchange,
             pair,
-            isRunning: false,
+            // A running drain reactivates in place. Stopped reopen and auto-close stay stopped.
+            isRunning: event === 'regime:reopened' && data.isRunning === true,
             isDryRun: typeof data.isDryRun === 'boolean' ? data.isDryRun : (cached?.isDryRun ?? false),
             lifecycle: event === 'regime:closed' ? 'closed' : 'active',
           }, true);

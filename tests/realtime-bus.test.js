@@ -182,6 +182,7 @@ describe('compact regime state notifications', () => {
     bus.emit('regime:reopened', { ...dryRunFund, isDryRun: true });
     bus.emit('regime:closed', { exchange: fund.exchange });
     bus.emit('regime:status', { ...fund, status: { isRunning: false, isDryRun: true } });
+    bus.emit('regime:reopened', { ...fund, isRunning: true });
     await roundTrip(client);
     assert.deepEqual(events(client, 'regime:state'), [
       { ...fund, isRunning: true, isDryRun: true, lifecycle: 'draining' },
@@ -190,8 +191,9 @@ describe('compact regime state notifications', () => {
       { ...fund, isRunning: false, isDryRun: true, lifecycle: 'active' },
       { ...uncachedFund, isRunning: false, isDryRun: false, lifecycle: 'active' },
       { ...dryRunFund, isRunning: false, isDryRun: true, lifecycle: 'active' },
+      { ...fund, isRunning: true, isDryRun: true, lifecycle: 'active' },
     ]);
-    assert.deepEqual(events(client, 'regime:changed'), [fund, fund, uncachedFund, dryRunFund]);
+    assert.deepEqual(events(client, 'regime:changed'), [fund, fund, uncachedFund, dryRunFund, fund]);
     assert.deepEqual(events(client, 'regime:status'), []);
   });
 

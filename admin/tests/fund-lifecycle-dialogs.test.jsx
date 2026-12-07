@@ -7,7 +7,7 @@ import { BrowserRouter } from '../src/lib/router'
 
 const fundActions = (over = {}) => ({
   pendingAction: null, openDialog: null, dialogError: '', closeFundReason: '', setCloseFundReason: vi.fn(),
-  start: vi.fn(), stop: vi.fn(), requestClose: vi.fn(), requestReopen: vi.fn(), requestReset: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
+  start: vi.fn(), stop: vi.fn(), requestClose: vi.fn(), reopen: vi.fn(), requestReactivate: vi.fn(), requestReopen: vi.fn(), requestReset: vi.fn(), confirm: vi.fn(), cancel: vi.fn(),
   ...over,
 })
 const props = (over = {}) => ({
@@ -17,12 +17,13 @@ const props = (over = {}) => ({
 })
 const cases = [
   { name: 'Close Fund', dialog: 'close', title: /Close\s*coinbase\/BTC-USDC\?/, confirm: 'Close Fund', busyLabel: 'Closing...' },
+  { name: 'Reactivate', dialog: 'reactivate', title: /Reactivate\s*coinbase\/BTC-USDC\?/, confirm: 'Reactivate', busyLabel: 'Reactivating...' },
   { name: 'Reset Dry-Run', dialog: 'reset', title: 'Reset Dry-Run State', confirm: 'Reset Dry-Run', busyLabel: 'Resetting…' },
 ]
 
 it('renders no dialog while every lifecycle flag is closed', () => {
   render(<FundLifecycleDialogs {...props()} />)
-  expect(screen.queryByRole('dialog', { name: /Close|Reopen|Reset/ })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: /Close|Reactivate|Reopen|Reset/ })).toBeNull()
 })
 
 for (const c of cases) {
@@ -76,11 +77,32 @@ it('the Reset button in FundSubNav only calls requestReset (opens the confirm), 
   )
   fireEvent.click(screen.getByTitle('Reset dry-run state'))
   expect(actions.requestReset).toHaveBeenCalledTimes(1)
-  for (const other of ['confirm', 'start', 'stop', 'requestClose', 'requestReopen']) expect(actions[other]).not.toHaveBeenCalled()
+  for (const other of ['confirm', 'start', 'stop', 'requestClose', 'requestReopen', 'requestReactivate']) expect(actions[other]).not.toHaveBeenCalled()
+})
+
+it('shows Reactivate for a draining fund and only opens the confirm', () => {
+  const actions = fundActions()
+  const nav = (running) => (
+    <BrowserRouter>
+      <FundSubNav tabs={[]} buildPath={(t) => t} isActiveTab={() => false} currentExchange="cryptocom" currentPair="CRO_USD" exchanges={[]} onExchangeChange={vi.fn()} onAddFund={vi.fn()}
+        regimeRunning={running} regimeDryRun={false} regimeLifecycle="draining" wsConnected fundActions={actions} />
+    </BrowserRouter>
+  )
+  const { rerender } = render(nav(true))
+  fireEvent.click(screen.getByRole('button', { name: 'Reactivate', exact: true }))
+  expect(actions.requestReactivate).toHaveBeenCalledTimes(1)
+  expect(actions.stop).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: 'Close Fund', exact: true })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Reopen', exact: true })).toBeNull()
+
+  rerender(nav(false))
+  expect(screen.getByRole('button', { name: 'Reactivate', exact: true })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
 })
 
 it.each([
   ['Close Fund', { openDialog: 'close', dialogError: 'Exchange rejected close' }, 'Exchange rejected close'],
+  ['Reactivate', { openDialog: 'reactivate', dialogError: 'Fund is already active' }, 'Fund is already active'],
   ['Reset Dry-Run', { openDialog: 'reset', dialogError: 'Reset refused' }, 'Reset refused'],
 ])('%s: failure renders an inline alert inside the open dialog', (_name, over, message) => {
   render(<FundLifecycleDialogs {...props(over)} />)

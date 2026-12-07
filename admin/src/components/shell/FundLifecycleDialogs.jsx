@@ -35,7 +35,7 @@ export default function FundLifecycleDialogs({
           onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
-            You can reopen the fund later, but it will not auto-resume on engine restart.
+            You can reactivate the fund while it is still draining, or reopen it after it closes.
           </p>
           <FormInput
             id="close-fund-reason"
@@ -48,6 +48,25 @@ export default function FundLifecycleDialogs({
             placeholder="e.g. winding down for tax season"
             disabled={closing}
           />
+        </ConfirmDialog>
+      )}
+
+      {openDialog === 'reactivate' && (
+        <ConfirmDialog
+          id="reactivate-fund"
+          title={<>Reactivate <span className="font-mono text-green-400">{currentExchange}/{currentPair}</span>?</>}
+          description="New buy entries are allowed again. Open take-profit orders stay in place."
+          confirmLabel="Reactivate"
+          busyLabel="Reactivating..."
+          confirmVariant="success"
+          busy={pendingAction === 'reactivate'}
+          error={dialogError}
+          onConfirm={confirm}
+          onClose={cancel}
+        >
+          <p className="text-gray-400 text-xs mb-4">
+            A running engine keeps running. If the engine is stopped, press Start after this.
+          </p>
         </ConfirmDialog>
       )}
 
