@@ -348,10 +348,18 @@ describe('sizeEntry (issue #2520)', () => {
   const size = (sizeUsdc, sizeMult, minSize, remainingBudget) =>
     sizeEntry({ sizing: { sizeUsdc }, macroMult: { sizeMult }, minSize, remainingBudget });
 
-  it('clamps a macro-boosted size to the remaining budget', () => {
-    assert.equal(size(50, 1.3, 5, 55), 55);
-    assert.equal(size(50, 1.3, 5, 60), 60);
+  it('keeps an order that is already under one third of the remaining budget', () => {
     assert.equal(size(50, 1.3, 5, 200), 65);
+  });
+
+  it('limits a boosted order to one third of the cash still available', () => {
+    assert.equal(size(50, 1.3, 5, 60), 20);
+    assert.equal(size(50, 1.3, 5, 55), 18.33);
+    assert.equal(size(100, 2, 5, 120), 40);
+  });
+
+  it('does not pace below the minimum order while two minimum orders still fit', () => {
+    assert.equal(size(100, 1, 5, 12), 5);
   });
 
   it('exhausts the budget instead of flooring up to the minimum when it cannot fit one order', () => {
