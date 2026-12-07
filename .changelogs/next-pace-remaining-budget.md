@@ -1,1 +1,1 @@
-Each new buy is limited to one third of the dollars still available under the spending cap. An order that is already smaller than that share is unchanged, and the last slice below two minimum orders is still spent so the budget can reach zero.
+Each reactive buy is limited to one third of the dollars still available under the spending cap. An order that is already smaller than that share is unchanged, and the last slice below two minimum orders is still spent so the budget can reach zero.
