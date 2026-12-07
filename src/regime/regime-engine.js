@@ -53,6 +53,7 @@ const {
   LIFECYCLE,
   createInitialRegimePositionState,
   closeDrainedEmptyPosition,
+  returnPositionToActive,
 } = require('./regime-state-store');
 const { createEngineStatePersistence } = require('./regime-state-persistence');
 const { buildRegimeEngineStatus } = require('./regime-engine-status');
@@ -2817,6 +2818,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * @returns {Promise<void>}
    */
   const runCloseBuyCancelSweep = async () => {
+    // Reactivate can land after this sweep was queued. Leave any bids that
+    // are still open once the fund is active again.
+    if (positionState.lifecycle !== LIFECYCLE.DRAINING) return;
     await Promise.all([
       orderExecutor.cancelAllEntries()
         .then((cancelled) => {
@@ -2893,6 +2897,33 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       cyclesCompleted: positionState.cyclesCompleted,
     });
     return { success: true, lifecycle: LIFECYCLE.DRAINING };
+  };
+
+  /**
+   * Cancel a drain: DRAINING → ACTIVE. Open take-profit orders stay.
+   * Refuses while the close cancel sweep is still pulling buy orders, and
+   * refuses a closed fund (that path is the stopped reopen).
+   * @returns {{success: boolean, lifecycle?: string, error?: string}}
+   */
+  const reactivate = () => {
+    if (positionState.lifecycle === LIFECYCLE.CLOSED) {
+      return { success: false, error: 'Fund is closed. Stop the engine, then reopen it.' };
+    }
+    if (positionState.lifecycle !== LIFECYCLE.DRAINING) {
+      return { success: false, error: 'Fund is already active' };
+    }
+    if (closeCancelSweep) {
+      return { success: false, error: 'Fund is still cancelling buy orders from the close. Try again in a moment.' };
+    }
+    returnPositionToActive(positionState);
+    if (isDryRun) saveDryRunState();
+    else saveLiveState();
+    logger.info(`🔓 [${exchange}] Fund reactivated — new entries allowed, take-profit orders unchanged`);
+    tradeEvents.emitTradeEvent('fund_reactivated', exchange, 'Fund reactivated — new entries allowed', {
+      ...fundEventData,
+      cyclesCompleted: positionState.cyclesCompleted,
+    });
+    return { success: true, lifecycle: LIFECYCLE.ACTIVE };
   };
 
   // Sell settlement shares the engine's ledger, fill dedup and merge snapshots.
@@ -3310,6 +3341,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getStatus,
     resume,
     close,
+    reactivate,
     reconcilePlacementIntent,
     updateConfig,
     getFillPage: input => fillLedger.getFillPage(input, marketState.lastPrice),

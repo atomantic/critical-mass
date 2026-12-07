@@ -17,8 +17,9 @@ const { getRegimeStateFile, saveRegimeState } = fundStateStorage;
 /**
  * Fund lifecycle states. The operator drives transitions:
  *   ACTIVE → DRAINING (operator clicks Close): block new entries, leave TP in place
- *   DRAINING → CLOSED (TP fills): engine auto-stops
- *   CLOSED → ACTIVE (operator clicks Reopen): allows engine to start again
+ *   DRAINING → ACTIVE (operator clicks Reactivate): allow entries again; TPs stay
+ *   DRAINING → CLOSED (TP fills, or the position is already empty): engine auto-stops
+ *   CLOSED → ACTIVE (operator clicks Reopen): allows the engine to start again
  */
 const LIFECYCLE = Object.freeze({
   ACTIVE: 'active',
@@ -35,6 +36,23 @@ const LIFECYCLE = Object.freeze({
  * @param {number} [now]
  * @returns {boolean} true if the position was transitioned to CLOSED
  */
+/**
+ * Operator return to active from draining or closed. Mutates `position`
+ * (lifecycle, lifecycleChangedAt, lifecycleReason). Callers persist.
+ * A running engine may only apply this to a draining fund; the closed
+ * transition stays on the stopped reopen path.
+ * @param {Partial<import('../types').RegimePositionState>|null|undefined} position
+ * @param {number} [now]
+ * @returns {boolean} true when the position was transitioned to ACTIVE
+ */
+const returnPositionToActive = (position, now = Date.now()) => {
+  if (!position || (position.lifecycle !== LIFECYCLE.DRAINING && position.lifecycle !== LIFECYCLE.CLOSED)) return false;
+  position.lifecycle = LIFECYCLE.ACTIVE;
+  position.lifecycleChangedAt = now;
+  position.lifecycleReason = null;
+  return true;
+};
+
 const closeDrainedEmptyPosition = (position, now = Date.now()) => {
   if (!position || position.lifecycle !== LIFECYCLE.DRAINING) return false;
   const hasPosition = (position.totalAsset || 0) > 0 || (position.celestialBodies || []).length > 0;
@@ -350,6 +368,7 @@ const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = n
 
 module.exports = {
   LIFECYCLE,
+  returnPositionToActive,
   closeDrainedEmptyPosition,
   getRegimeStateFile,
   createInitialRegimePositionState,

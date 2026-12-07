@@ -6,6 +6,7 @@ export const TOAST_TRADE_EVENT_TYPES = new Set([
   'tp_filled',
   'fund_closed',
   'fund_draining',
+  'fund_reactivated',
   'error',
 ])
 
@@ -16,6 +17,7 @@ export function tradeEventToToast(event) {
     tp_filled: { type: 'success', title: 'Take-Profit Filled' },
     fund_closed: { type: 'info', title: `[${event.exchange}] Fund Closed` },
     fund_draining: { type: 'info', title: `[${event.exchange}] Fund Draining` },
+    fund_reactivated: { type: 'info', title: `[${event.exchange}] Fund Reactivated` },
     buy_filled: { type: 'success', title: `[${event.exchange}] Buy Filled` },
     error: { type: 'error', title: `[${event.exchange}] Error` },
   }

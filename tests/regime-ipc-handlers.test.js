@@ -159,15 +159,71 @@ describe('regime reopen IPC', () => {
     assert.deepEqual(argsOf(emitted)[0][1], { exchange: EXCHANGE, pair: PAIR, isDryRun: false });
   });
 
-  it('refuses to reopen while running, without saved position, or when not closed', async () => {
-    const runningCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => assert.fail('must not load') }, {});
-    assert.equal((await runningCall(channel)).success, false);
+  it('reactivates a running draining fund in memory and keeps it running', async () => {
+    const status = { isRunning: true, lifecycle: { lifecycle: 'active' } };
+    const reactivate = mock.fn(() => ({ success: true, lifecycle: 'active' }));
+    const emitted = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => assert.fail('must not load'),
+      ioProxy: { emit: emitted },
+    }, { reactivate, getStatus: () => status, isDryRun: false });
 
+    assert.deepEqual(await call(channel), {
+      success: true, lifecycle: 'active', ...fund, status,
+    });
+    assert.deepEqual(argsOf(reactivate), [[]]);
+    assert.deepEqual(argsOf(emitted), [[
+      'regime:reopened',
+      { exchange: EXCHANGE, pair: PAIR, isDryRun: false, isRunning: true },
+    ]]);
+  });
+
+  it('reports a running fund that is not draining without reading the saved file', async () => {
+    const reactivate = mock.fn(() => ({ success: false, error: 'Fund is already active' }));
+    const emitted = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => assert.fail('must not load'),
+      ioProxy: { emit: emitted },
+    }, { reactivate, getStatus: () => ({ isRunning: true }), isDryRun: false });
+
+    assert.deepEqual(await call(channel), {
+      success: false, error: 'Fund is already active', ...fund, status: { isRunning: true },
+    });
+    assert.equal(emitted.mock.callCount(), 0);
+  });
+
+  it('reopens a stopped draining fund on disk', async () => {
+    const saved = makeSaved('draining');
+    const persisted = mock.fn();
+    const emitted = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => saved,
+      saveFundRegimeState: persisted,
+      getFundConfig: () => ({ dryRun: false }),
+      ioProxy: { emit: emitted },
+      logger: () => ({ info: () => {} }),
+      fundLabel: () => 'test',
+    });
+
+    assert.equal((await call(channel)).success, true);
+    assert.equal(saved.position.lifecycle, 'active');
+    assert.equal(saved.position.lifecycleReason, null);
+    assert.equal(argsOf(persisted).length, 1);
+    assert.equal(argsOf(emitted)[0][1].isRunning, undefined);
+  });
+
+  it('refuses to reopen without a saved position, or when the fund is already active', async () => {
     const missingCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => ({}) });
     assert.deepEqual(await missingCall(channel), { success: false, error: 'No saved regime state found' });
 
     const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
-    assert.match((await activeCall(channel)).error, /Fund is not closed/);
+    assert.match((await activeCall(channel)).error, /Fund is not closed or draining/);
   });
 });
 

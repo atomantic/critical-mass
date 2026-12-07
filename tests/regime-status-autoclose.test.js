@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { LIFECYCLE, closeDrainedEmptyPosition } = require('../src/regime/regime-state-store');
+const { LIFECYCLE, closeDrainedEmptyPosition, returnPositionToActive } = require('../src/regime/regime-state-store');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 
@@ -26,6 +26,24 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
       assert.equal(position.lifecycle, LIFECYCLE.DRAINING);
       assert.equal(position.lifecycleChangedAt, undefined);
     }
+  });
+
+  it('returns a draining or closed position to active and leaves an active one', () => {
+    const draining = { lifecycle: LIFECYCLE.DRAINING, lifecycleReason: 'winding down', totalAsset: 2 };
+    assert.equal(returnPositionToActive(draining, 50), true);
+    assert.equal(draining.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(draining.lifecycleChangedAt, 50);
+    assert.equal(draining.lifecycleReason, null);
+    assert.equal(draining.totalAsset, 2);
+
+    const closed = { lifecycle: LIFECYCLE.CLOSED, lifecycleReason: 'done' };
+    assert.equal(returnPositionToActive(closed), true);
+    assert.equal(closed.lifecycle, LIFECYCLE.ACTIVE);
+
+    const active = { lifecycle: LIFECYCLE.ACTIVE, lifecycleReason: 'keep' };
+    assert.equal(returnPositionToActive(active), false);
+    assert.equal(active.lifecycleReason, 'keep');
+    assert.equal(returnPositionToActive(null), false);
   });
 
   it('ignores non-draining and missing positions', () => {

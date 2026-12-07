@@ -29,7 +29,7 @@ const { createNotifier } = require('../src/gateway/notifier');
 
 const NOTIFICATION_TYPES = new Set([
   'safe_mode', 'active_mode', 'cap_reached', 'cycle_reset', 'spread_pause', 'regime_hourly',
-  'api_key_denied', 'flash_move', 'regime_change', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed',
+  'api_key_denied', 'flash_move', 'regime_change', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_reactivated', 'fund_closed',
 ]);
 
 let pairSeq = 0;
@@ -124,6 +124,18 @@ describe('regime engine publishes advertised notification events (issue #1030)',
     for (const type of ['api_key_denied', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_closed']) {
       assert.equal(ofType(events, type).length, 1, `${type} carries this fund's pair`);
     }
+  });
+
+  it('publishes fund_reactivated with the fund pair when a drain is cancelled', async (t) => {
+    const { eng, pair } = makeEngine();
+    const events = captureEvents(t, pair);
+    assert.equal(eng.close('changed mind').success, true);
+    await eng._test.getCloseCancelSweep();
+    assert.equal(eng.reactivate().success, true);
+    const reactivated = ofType(events, 'fund_reactivated');
+    assert.equal(reactivated.length, 1);
+    assert.equal(reactivated[0].exchange, 'coinbase');
+    assert.equal(reactivated[0].data.pair, pair);
   });
 
   it('publishes SAFE before a stalled cancel resolves, and SAFE/ACTIVE once per transition', async (t) => {

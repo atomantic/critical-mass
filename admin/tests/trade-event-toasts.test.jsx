@@ -24,12 +24,12 @@ describe('trade event toasts', () => {
   })
 
   it('toasts regime entries, take-profits and fund lifecycle, but not informational checks', () => {
-    for (const type of ['buy_filled', 'body_tp_filled', 'tp_filled', 'fund_closed', 'fund_draining', 'error']) {
+    for (const type of ['buy_filled', 'body_tp_filled', 'tp_filled', 'fund_closed', 'fund_draining', 'fund_reactivated', 'error']) {
       expect(TOAST_TRADE_EVENT_TYPES.has(type)).toBe(true)
     }
     expect(TOAST_TRADE_EVENT_TYPES.has('price_check')).toBe(false)
     expect([...TOAST_TRADE_EVENT_TYPES].sort())
-      .toEqual(['body_tp_filled', 'buy_filled', 'error', 'fund_closed', 'fund_draining', 'tp_filled'])
+      .toEqual(['body_tp_filled', 'buy_filled', 'error', 'fund_closed', 'fund_draining', 'fund_reactivated', 'tp_filled'])
   })
 
   it('produces one toast for a take-profit event', () => {

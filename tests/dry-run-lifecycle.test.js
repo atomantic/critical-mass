@@ -165,11 +165,22 @@ describe('dry-run fund lifecycle (#2664)', () => {
       assertLiveUntouched();
     });
 
-    it('refuses a paper fund that is not closed, even when the live file is closed', async () => {
+    it('reactivates a draining paper fund and leaves the live file alone', async () => {
+      writePaper({ lifecycle: LIFECYCLE.DRAINING, lifecycleReason: 'winding down', totalAsset: 1 });
+      const result = await registerIpc()(IPC_CHANNELS.REGIME_REOPEN);
+      assert.equal(result.success, true);
+      assert.equal(result.lifecycle, 'active');
+      assert.equal(readPaper().position.lifecycle, 'active');
+      assert.equal(readPaper().position.lifecycleReason, null);
+      assert.equal(readPaper().position.totalAsset, 1);
+      assertLiveUntouched();
+    });
+
+    it('refuses a paper fund that is already active, even when the live file is closed', async () => {
       liveLifecycle = LIFECYCLE.CLOSED;
       writePaper({ lifecycle: LIFECYCLE.ACTIVE });
       const result = await registerIpc()(IPC_CHANNELS.REGIME_REOPEN);
-      assert.deepEqual(result, { success: false, error: 'Fund is not closed (lifecycle=active)' });
+      assert.deepEqual(result, { success: false, error: 'Fund is not closed or draining (lifecycle=active)' });
       assert.equal(readPaper().position.lifecycle, 'active');
       assertLiveUntouched();
     });
