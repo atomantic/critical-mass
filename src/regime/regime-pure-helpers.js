@@ -142,12 +142,18 @@ const isInsufficientFundsMessage = (msg) => {
   );
 };
 
+/** Largest share of the still-available budget one entry may take. */
+const REMAINING_BUDGET_ORDER_SHARE = 1 / 3;
+
 /**
  * Final entry size after the macro multiplier, never above the remaining budget
  * (a macro boost or the minimum-size floor must not push a buy past
- * maxUsdcDeployed). A budget below the minimum order size is exhausted: 0. If
- * the remaining budget can't fit 2 orders at minimum, spend it all in one last
- * order; otherwise floor at the minimum. Zero-size regimes stay zero.
+ * maxUsdcDeployed). A single entry is also limited to one third of the cash
+ * still available, so a discount or macro boost cannot spend a fresh balance
+ * in one or two orders. An order already smaller than that share is unchanged.
+ * A budget below the minimum order size is exhausted: 0. If the remainder
+ * cannot fit two minimum orders, spend it all in one last order so the budget
+ * can still reach zero. Otherwise floor at the minimum. Zero-size regimes stay zero.
  * @param {{ sizing: { sizeUsdc: number }, macroMult: { sizeMult: number }, minSize: number, remainingBudget: number }} args
  * @returns {number}
  */
@@ -155,7 +161,8 @@ const sizeEntry = ({ sizing, macroMult, minSize, remainingBudget }) => {
   const sizeUsdc = roundUSDC(sizing.sizeUsdc * macroMult.sizeMult);
   if (sizeUsdc <= 0 || remainingBudget < minSize) return 0;
   if (remainingBudget < minSize * 2) return remainingBudget;
-  return Math.min(Math.max(sizeUsdc, minSize), remainingBudget);
+  const pacedCap = Math.max(minSize, roundUSDC(remainingBudget * REMAINING_BUDGET_ORDER_SHARE));
+  return Math.min(Math.max(sizeUsdc, minSize), remainingBudget, pacedCap);
 };
 
 const ENTRY_OFFSET_KEY_BY_MOMENTUM = { up: 'entryOffsetUpBps', down: 'entryOffsetDownBps' };
