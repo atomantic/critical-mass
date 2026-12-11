@@ -431,7 +431,6 @@ const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => 
  * @property {boolean} [acceptLegacyWithoutBase]
  * @property {boolean} [acceptFundRemoval]
  * @property {string[]|null} [acknowledgedRemovedFunds]
- * @property {boolean} [stopRestoredFunds] - Remove every restored fund's running flag in the transaction
  * @property {{info: Function, warn: Function, error: Function}} [logger]
  */
 
@@ -494,7 +493,7 @@ const stageRestore = async (filename, options = {}) => {
     if (compatible.ok === false) return { ok: false, code: 'payload-incompatible',
       error: `Archive accounting is not readable by this build: ${compatible.error}. No files were changed.` };
     const absent = planAbsentFundState(tempDir, restoredFunds);
-    if (options.stopRestoredFunds) absent.push(...planStoppedFunds(tempDir, live.restoredFunds));
+    absent.push(...planStoppedFunds(tempDir, live.restoredFunds));
     const checkConfig = () => {
       const current = readEffectiveConfig(paths);
       if (current.ok === false) return { code: 'destination-config-unreadable', error: current.error };

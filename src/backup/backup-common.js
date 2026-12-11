@@ -92,6 +92,8 @@ const KEY_FILE_SUFFIX = '-keys.json';
 const isKeyCredentialArtifact = (name) => name.endsWith(KEY_FILE_SUFFIX)
   || (name.includes(`${KEY_FILE_SUFFIX}.`) && name.endsWith('.tmp'));
 
+const RUNNING_FLAG_FILENAME = 'regime-engine-running.json';
+
 /**
  * Archive exclusions describe Info-ZIP paths. Restore filters describe staged
  * destinations, where config.json can be locally rebuilt. The pre-#2534 base
@@ -145,6 +147,14 @@ const NON_PORTABLE_ARTIFACTS = [
       const [, , segment = ''] = rel.split(path.sep);
       return PLACEMENT_INTENT_LOCK_NAMES.includes(segment)
         || (segment.startsWith(PLACEMENT_INTENT_CONTENDER_PREFIX) && segment.length > PLACEMENT_INTENT_CONTENDER_PREFIX.length);
+    },
+  },
+  {
+    // Process state, not fund data: restoring it would resume a fund the restore just stopped.
+    zip: [`*/*/${RUNNING_FLAG_FILENAME}`],
+    skip: (_name, _isRoot, rel) => {
+      const parts = rel.split(path.sep);
+      return parts.length === 3 && parts[2] === RUNNING_FLAG_FILENAME;
     },
   },
 ];
