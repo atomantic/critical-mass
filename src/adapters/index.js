@@ -2,17 +2,17 @@
  * Exchange Adapter Registry
  *
  * Factory for creating and managing exchange adapters.
- * Supports Coinbase and Gemini exchanges.
+ * Supports the exchanges listed in src/config/exchanges.js.
  */
 
 const { validateAdapter } = require('./base-adapter');
 
-// Adapter modules (lazy loaded to avoid circular dependencies)
-const adapters = {
-  coinbase: null,
-  gemini: null,
-  cryptocom: null,
-};
+const EXCHANGES = require('../config/exchanges');
+
+const SUPPORTED = EXCHANGES.map(({ name }) => name);
+
+// Adapter modules, lazy loaded to avoid circular dependencies
+const adapters = new Map();
 
 /**
  * Load adapter module
@@ -21,29 +21,16 @@ const adapters = {
  */
 const loadAdapterModule = (exchange) => {
   const normalized = exchange.toLowerCase();
-
-  if (!adapters[normalized]) {
-    switch (normalized) {
-      case 'coinbase':
-        adapters.coinbase = require('./coinbase');
-        break;
-      case 'gemini':
-        adapters.gemini = require('./gemini');
-        break;
-      case 'cryptocom':
-        adapters.cryptocom = require('./cryptocom');
-        break;
-      default:
-        throw new Error(`Unknown exchange: ${exchange}. Supported: coinbase, gemini, cryptocom`);
-    }
+  if (!SUPPORTED.includes(normalized)) {
+    throw new Error(`Unknown exchange: ${exchange}. Supported: ${SUPPORTED.join(', ')}`);
   }
-
-  return adapters[normalized];
+  if (!adapters.has(normalized)) adapters.set(normalized, require(`./${normalized}`));
+  return adapters.get(normalized);
 };
 
 /**
  * Create an exchange adapter instance
- * @param {string} exchange - Exchange name ('coinbase' or 'gemini')
+ * @param {string} exchange - Exchange name
  * @param {Object} options - Adapter options (keysPath, etc.)
  * @returns {Object} Exchange adapter instance
  */
@@ -61,7 +48,7 @@ const createAdapter = (exchange, options = {}) => {
  * Get list of supported exchanges
  * @returns {Array<string>} List of exchange names
  */
-const getSupportedExchanges = () => ['coinbase', 'gemini', 'cryptocom'];
+const getSupportedExchanges = () => [...SUPPORTED];
 
 /**
  * Check if an exchange is supported

@@ -114,4 +114,4 @@ const registerProcessGuards = (options) => {
   };
 };
 
-module.exports = { createFaultReporter, registerProcessGuards, DEFAULT_DRAIN_MS };
+module.exports = { createFaultReporter, registerProcessGuards };

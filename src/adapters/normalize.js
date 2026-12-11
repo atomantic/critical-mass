@@ -1,6 +1,6 @@
 // @ts-check
 const { floorToIncrement, incrementToDecimals } = require('../shared-utils');
-const { buildFill } = require('./base-adapter');
+const { buildFill, createPriceUnavailableError } = require('./base-adapter');
 
 /**
  * Parse execution evidence without letting coercion or underflow turn an
@@ -20,16 +20,6 @@ const parseStrictNonNegativeDecimal = (raw) => {
 
 /** @param {number} rounded @param {string} increment */
 const formatAtIncrement = (rounded, increment) => rounded.toFixed(incrementToDecimals(increment));
-
-/**
- * @param {number} value
- * @param {string} increment
- * @param {number} [tick] Legacy fallback where an adapter supplies one
- */
-const roundAndFormat = (value, increment, tick = parseFloat(increment)) => {
-  const rounded = floorToIncrement(value, tick);
-  return { rounded, formatted: formatAtIncrement(rounded, increment) };
-};
 
 /**
  * @param {import('../types').ProductIncrements} product
@@ -107,11 +97,53 @@ const takeReconciliationTradeId = (rawId, seen) => {
   return id;
 };
 
+/**
+ * Convert non-quote trade fees into the pair's quote currency in place before
+ * a fill reader publishes them. Base-currency fees use the trade's own
+ * execution price; third-currency fees use one market quote per read and fail
+ * closed with `feePriceUnavailable` when no usable conversion price exists.
+ * @param {NormalizedTrade[]} trades
+ * @param {{
+ *   exchange: string,
+ *   label: string,
+ *   split: (trade: NormalizedTrade) => { base: string, quote: string },
+ *   fetchRate: (feeCurrency: string, quote: string, signal?: AbortSignal) => Promise<number>,
+ *   signal?: AbortSignal,
+ * }} options
+ */
+const priceTradeFees = async (trades, { exchange, label, split, fetchRate, signal }) => {
+  const rates = new Map();
+  for (const trade of trades) {
+    signal?.throwIfAborted();
+    const { base, quote } = split(trade);
+    const feeCurrency = String(trade.feeCurrency || quote).trim().toUpperCase() || quote;
+    trade.feeCurrency = quote;
+    if (trade.commission === 0 || feeCurrency === quote) continue;
+
+    const market = `${feeCurrency}-${quote}`;
+    try {
+      if (feeCurrency !== base && !rates.has(market)) {
+        rates.set(market, await fetchRate(feeCurrency, quote, signal));
+      }
+      const rate = feeCurrency === base ? trade.price : rates.get(market);
+      if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError(exchange, market, rate);
+      trade.commission *= rate;
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw Object.assign(new Error(`${label} fee price unavailable for ${market} on trade ${trade.tradeId}`, { cause }), {
+        incompleteFills: true,
+        feePriceUnavailable: true,
+      });
+    }
+  }
+  signal?.throwIfAborted();
+};
+
 module.exports = {
   parseStrictNonNegativeDecimal,
   prepareOrderSize,
   prepareLimitOrder,
-  roundAndFormat,
+  priceTradeFees,
   toOrderFill,
   toReconciliationFill,
   takeReconciliationTradeId,

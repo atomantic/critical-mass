@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared,
 } = require('../normalize');
 const { createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
@@ -300,33 +300,16 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * @param {string} [productId]
    * @param {AbortSignal} [signal]
    */
-  const priceTradeFees = async (trades, productId, signal) => {
-    const rates = new Map();
-    for (const trade of trades) {
-      signal?.throwIfAborted();
+  const priceTradeFees = (trades, productId, signal) => priceTradeFeesShared(trades, {
+    exchange: 'cryptocom',
+    label: 'Crypto.com',
+    split: (trade) => {
       const [base, quote = 'USDT'] = toCryptocomSymbol(trade.productId || productId || '').split('_');
-      const feeCurrency = String(trade.feeCurrency || quote).toUpperCase();
-      trade.feeCurrency = quote;
-      if (trade.commission === 0 || feeCurrency === quote) continue;
-
-      const market = `${feeCurrency}-${quote}`;
-      try {
-        if (feeCurrency !== base && !rates.has(market)) {
-          rates.set(market, await getCurrentPrice(market, signal));
-        }
-        const rate = feeCurrency === base ? trade.price : rates.get(market);
-        if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError('cryptocom', market, rate);
-        trade.commission *= rate;
-      } catch (cause) {
-        signal?.throwIfAborted();
-        throw Object.assign(new Error(`Crypto.com fee price unavailable for ${market} on trade ${trade.tradeId}`, { cause }), {
-          incompleteFills: true,
-          feePriceUnavailable: true,
-        });
-      }
-    }
-    signal?.throwIfAborted();
-  };
+      return { base, quote };
+    },
+    signal,
+    fetchRate: (feeCurrency, quote, sig) => getCurrentPrice(`${feeCurrency}-${quote}`, sig),
+  });
 
   /**
    * Get current bid/ask for a product
