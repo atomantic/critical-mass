@@ -147,7 +147,7 @@ test('Open Orders relations do not depend on the Filled Orders current-cycle tog
   assert.deepEqual(ids(relatedBuysForOrder(tp('legacy-core-tp'), { bodyLookup: new Map(), index: all })), ['c2-linked', 'c2-core', 'c2-core-b']);
 });
 
-test('deriveOpenOrderRows: open orders only, estimates + relations + age, sorted by price desc', async () => {
+test('deriveOpenOrderRows: open orders only, estimates + relations, sorted by price desc', async () => {
   const { buildOpenOrderRelationIndex, deriveOpenOrderRows } = await load();
   const index = buildOpenOrderRelationIndex({ fills: [buy('b1', { sellOrderId: 'tp-hi' })] });
   const pending = [
@@ -156,9 +156,9 @@ test('deriveOpenOrderRows: open orders only, estimates + relations + age, sorted
     tp('gone', { status: 'filled', price: 200 }),
   ];
   const original = structuredClone(pending);
-  const rows = deriveOpenOrderRows(pending, { bodyLookup: new Map(), index, now: 1000 });
+  const rows = deriveOpenOrderRows(pending, { bodyLookup: new Map(), index });
   assert.deepEqual(ids(rows), ['tp-hi', 'entry']);
-  assert.equal(rows[0].age, 600);
+  assert.equal(rows[0].age, undefined);
   assert.deepEqual(ids(rows[0].relatedBuys), ['b1']);
   assert.deepEqual(rows[1].relatedBuys, []);
   assert.equal(rows[0].estPnl, 27.42);

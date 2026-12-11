@@ -1,5 +1,6 @@
 import { formatPrice, formatDuration } from '../../utils/format.mjs'
-import React, { useState, useEffect } from 'react'
+import React from 'react'
+import { useNow } from '../../hooks/useNow'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import EntryStatusCard from './EntryStatusCard'
@@ -33,13 +34,7 @@ function LivePriceTicker({ price, prevPrice }) {
 
 // Countdown/Timer display
 function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' }) {
-  const [now, setNow] = useState(Date.now())
-
-  useEffect(() => {
-    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: elapsed-time clock
-    const interval = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(interval)
-  }, [])
+  const now = useNow()
 
   if (variant === 'countdown' && targetTime) {
     const remaining = Math.max(0, targetTime - now)

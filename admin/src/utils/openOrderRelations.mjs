@@ -154,19 +154,18 @@ export function relatedBuysForOrder(order, { bodyLookup, index, fills, dryRunFil
 
 /**
  * The Open Orders table rows: preserve the server estimates and attach related
- * buys and age, sorted by price descending.
+ * buys, sorted by price descending. Age is not derived here: the table renders it
+ * from `placedAt` with its own clock so it keeps counting between status pushes.
  * @param {object[]} pendingOrders - status pending orders (any status)
  * @param {object} ctx
  * @param {Map<string, object>} ctx.bodyLookup - celestial bodies by tpOrderId
  * @param {ReturnType<typeof buildOpenOrderRelationIndex>} ctx.index
- * @param {number} ctx.now - ms timestamp the ages are measured from
  */
-export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, now }) {
+export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index }) {
   return pendingOrders
     .filter(o => o.status === 'open')
     .map(order => ({
       ...order,
-      age: now - order.placedAt,
       relatedBuys: relatedBuysForOrder(order, { bodyLookup, index }),
     }))
     .sort((a, b) => (b.price || 0) - (a.price || 0))
