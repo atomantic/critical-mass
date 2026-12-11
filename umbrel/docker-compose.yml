@@ -6,7 +6,7 @@ services:
       APP_PORT: 5570
 
   web:
-    image: ghcr.io/atomantic/critical-mass:v3.4.0@sha256:12172f6879cf796d55d70569e506c6211ff355b21a6a724cef111bdcf0c22744
+    image: ghcr.io/atomantic/critical-mass:v3.7.0@sha256:8e2ac2041317516480949fd508a2a63485d605aa6018cf1eb1db658e98dfa4e4
     user: "1000:1000"
     restart: on-failure
     logging:
