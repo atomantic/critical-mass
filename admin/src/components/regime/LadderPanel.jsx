@@ -16,8 +16,15 @@ import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
 
 const LADDER_FIELDS = REGIME_FIELDS.filter(({ key }) => [
-  'ladderMaxAthDropPct', 'ladderSpacingMode', 'ladderSizeMode', 'ladderMinSpacingPct',
+  'ladderMaxAthDropPct', 'ladderSpacingMode', 'ladderSizeMode', 'ladderMinSpacingPct', 'maxCycleBuys',
 ].includes(key))
+
+/** Why placement would drop rungs from this ladder, matching the engine's trim. */
+function trimMessage({ builtCount, reason, cycleBuys, maxCycleBuys }, keptCount) {
+  const dropped = `${builtCount - keptCount} of ${builtCount} rungs dropped`
+  if (reason === 'asset_cap') return `${dropped} by Max Asset Exposure.`
+  return `${dropped}: ${cycleBuys} of ${maxCycleBuys} cycle buys used. Raise Max Cycle Buys to ${cycleBuys + builtCount} or reset the cycle to place all ${builtCount}.`
+}
 
 function parseSettings(draft) {
   const settings = {}
@@ -255,6 +262,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               const labels = {
                 ladderMaxAthDropPct: 'ATH Drop %', ladderMinSpacingPct: 'Min Spacing %',
                 ladderSpacingMode: 'Spacing Mode', ladderSizeMode: 'Size Mode',
+                maxCycleBuys: 'Max Cycle Buys',
               }
               const rule = REGIME_FIELD_RULES[key]
               const props = { label: labels[key], value: draft[key], onChange: value => edit(key, value) }
@@ -285,6 +293,9 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 <span title={`Max: ${formatUsd(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatUsd(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatUsd(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatUsd(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
+              {ladderPreview.trim && (
+                <p role="status" className="text-xs text-amber-300">{trimMessage(ladderPreview.trim, ladderPreview.levelCount)}</p>
+              )}
               {hasLadderLevels ? (
                 <>
                   <div className="max-h-40 overflow-y-auto overflow-x-auto">
@@ -320,7 +331,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                   </Button>
                 </>
               ) : (
-                <p role="status" className="text-xs text-gray-400">
+                !ladderPreview.trim && <p role="status" className="text-xs text-gray-400">
                   {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct, floorPrice)}
                 </p>
               )}

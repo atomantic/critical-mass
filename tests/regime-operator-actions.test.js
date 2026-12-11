@@ -51,7 +51,7 @@ const make = (overrides = {}) => {
     fundLabel: 'coinbase/BTC-USD', config: { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, entryMode: /** @type {const} */ ('ladder'), maxUsdcDeployed: 500, baseSizeUsdc: 50 },
     logger: noopLogger, callbacks: {},
     positionState,
-    fillLedger: {}, riskManager: {}, ladderCalculator: {}, engineLocks,
+    fillLedger: {}, riskManager: { checkAssetCap: () => ({ allowed: true }) }, ladderCalculator: {}, engineLocks,
     pendingMergeTpOrders: new Map(), orphanGate: undefined, tpPlacementInFlight: new Set(),
     getAdapter: () => ({
       getOrder: (id) => live.adapter.getOrder?.(id) ?? assert.fail('unexpected order read'),

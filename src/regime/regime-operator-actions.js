@@ -721,7 +721,23 @@ const createOperatorActions = ({
       return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}). Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
     }
 
-    const ladder = buildLadderFromMarket(ctx.marketState, remainingBudget, getPriceIncrement(), allocatedCapital, settings, floorPrice);
+    const built = buildLadderFromMarket(ctx.marketState, remainingBudget, getPriceIncrement(), allocatedCapital, settings, floorPrice);
+    // The same caps placement trims by (planAdmittedLadder), so the preview never
+    // offers rungs that would be dropped: Max Cycle Buys (a draft value counts)
+    // and Max Asset Exposure.
+    const maxCycleBuys = Number(settings?.maxCycleBuys ?? config.maxCycleBuys);
+    const cycleBuys = positionState.cycleBuys || 0;
+    const rungsLeft = Number.isFinite(maxCycleBuys) ? Math.max(0, maxCycleBuys - cycleBuys) : Infinity;
+    const ladder = trimLadderToLimits(built, {
+      maxRungs: rungsLeft,
+      fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset || 0, cumulativeAsset).allowed,
+    });
+    const trim = ladder === built ? null : {
+      builtCount: built.levels.length,
+      reason: ladder.levels.length >= rungsLeft ? 'cycle_buys' : 'asset_cap',
+      cycleBuys,
+      maxCycleBuys,
+    };
 
     return {
       success: true,
@@ -745,6 +761,7 @@ const createOperatorActions = ({
         ath: ctx.marketState.ath > 0 ? ctx.marketState.ath : null,
         floorPrice: floorPrice ?? null,
         floorSource: floorPrice != null ? 'target' : 'ath',
+        trim,
       },
     };
   };

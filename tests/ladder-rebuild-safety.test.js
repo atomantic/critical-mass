@@ -913,3 +913,26 @@ describe('one-off entry mode from the fund page', () => {
     assert.equal(eng.getStatus().entryMode, 'ladder');
   });
 });
+
+describe('ladder preview applies the cycle-buys cap like placement', () => {
+  it('shows the rungs the cycle-buys cap keeps and how many it drops', async () => {
+    const { eng } = makeEngine({ tag: 'preview_cycle_trim' });
+    eng._getPositionState().cycleBuys = 17;
+    const res = await eng.previewLadder();
+    assert.equal(res.success, true, res.message);
+    const { preview } = res;
+    assert.equal(preview.levelCount, 3);
+    assert.equal(preview.levels.length, 3);
+    assert.ok(preview.trim.builtCount > 3, 'the untrimmed ladder had more rungs');
+    assert.deepEqual({ ...preview.trim, builtCount: 0 }, { builtCount: 0, reason: 'cycle_buys', cycleBuys: 17, maxCycleBuys: 20 });
+  });
+
+  it('previews against a draft Max Cycle Buys without trimming', async () => {
+    const { eng } = makeEngine({ tag: 'preview_cycle_draft' });
+    eng._getPositionState().cycleBuys = 17;
+    const res = await eng.previewLadder({ maxCycleBuys: 1000 });
+    assert.equal(res.success, true, res.message);
+    assert.equal(res.preview.trim, null);
+    assert.ok(res.preview.levelCount > 3);
+  });
+});

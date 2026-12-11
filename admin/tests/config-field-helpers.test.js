@@ -13,7 +13,7 @@ describe('regime field helpers', () => {
     expect(fieldValue({ ladderAutoSwitch: false }, 'ladderAutoSwitch')).toBe(false)
     expect(fieldValue({ maxUsdcDeployed: 0 }, 'maxUsdcDeployed')).toBe(0)
     expect(fieldValue({}, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
-    expect(fieldValue(undefined, 'maxCycleBuys')).toBe(15)
+    expect(fieldValue(undefined, 'maxCycleBuys')).toBe(500)
     expect(fieldValue({ kFactor: null }, 'kFactor')).toBe(REGIME_DEFAULTS.kFactor)
   })
 

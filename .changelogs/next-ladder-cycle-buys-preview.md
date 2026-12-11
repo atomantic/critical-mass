@@ -1,0 +1,3 @@
+- Max Cycle Buys now defaults to 500 for funds that have no saved value.
+- The Rebuild Ladder preview applies the same Max Cycle Buys and Max Asset Exposure caps as placement, and says how many rungs those caps drop and why.
+- Max Cycle Buys can be edited from the Rebuild Ladder panel.
