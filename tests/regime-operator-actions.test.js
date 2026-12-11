@@ -71,6 +71,10 @@ const make = (overrides = {}) => {
     bookMergeTpCancelExecution: async () => /** @type {const} */ ('booked'), completeMergeSnapshot: () => {},
     cancelBodyTpForReplace: async () => /** @type {const} */ ('cancelled'),
     placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true,
+    planBodyTp: (/** @type {any} */ b) => /** @type {any} */ ({
+      tpPrice: Math.round(b.avgPrice * 102) / 100, sellQty: b.assetQty * 0.9, holdbackQty: b.assetQty * 0.1,
+      finalTpPct: 2, tierCfg: {}, fullQtyFallback: null,
+    }),
     resetCycle: async () => ({}),
     getAllocatedCapital: () => 0,
     buildLadderFromMarket: () => ({ levels: [], lowerBound: 0, lowerBoundPct: 0, totalBudget: 0, athDistance: 0 }),
@@ -104,8 +108,8 @@ describe('createOperatorActions (issue #1978)', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
       '_mergeBodyImpl', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
-      'isExtendInFlight', 'manualMergeBody', 'previewLadder', 'rebuildLadder',
-      'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice',
+      'isExtendInFlight', 'manualMergeBody', 'previewBodySplit', 'previewLadder', 'rebuildLadder',
+      'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice', 'splitBody',
     ]);
   });
 
@@ -465,5 +469,113 @@ describe('Body take-profit edits', () => {
     assert.equal(result.success, false);
     assert.deepEqual(target.recovery, recovery);
     assert.equal('manualTpPct' in target, false);
+  });
+});
+
+describe('Body split', () => {
+  // Four buys of 0.01 at 120, 90, 110, 100 (filled in that order) under one TP.
+  const fourBuyBody = () => {
+    const b = body('buy-a', 0.01, 120);
+    /** @type {Array<[string, number]>} */
+    const buys = [['buy-b', 90], ['buy-c', 110], ['buy-d', 100]];
+    for (const [id, price] of buys) {
+      celestialHierarchy.mergeIntoBody(b, { assetQty: 0.01, costBasis: 0.01 * price, avgPrice: price }, 500, id);
+    }
+    return Object.assign(b, { tpOrderId: 'tp-1', tpPrice: 107.1, assetOnOrder: 0.036 });
+  };
+  const splitHarness = (overrides = {}) => {
+    const annotated = [];
+    const placed = [];
+    const h = make({
+      fillLedger: {
+        annotateFillsByOrderId: (/** @type {string} */ id, /** @type {any} */ a) => { annotated.push([id, a.bodyId]); },
+        persist() {},
+        getBuyOrderConsumption: () => null,
+      },
+      placeBodyTpWithRetry: async (/** @type {any} */ b) => { placed.push({ id: b.id, manualTpPct: b.manualTpPct }); b.tpOrderId = `tp-${b.id}`; return true; },
+      ...overrides,
+    });
+    h.live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false, filledSize: 0 }) };
+    return { ...h, annotated, placed };
+  };
+
+  it('previews every split point with the buys cheapest first and the suggested points', async () => {
+    const { api, positionState } = splitHarness();
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    const res = await api.previewBodySplit(target.id);
+    assert.equal(res.success, true);
+    assert.deepEqual(res.units.map((/** @type {any} */ u) => u.orderId), ['buy-b', 'buy-d', 'buy-c', 'buy-a']);
+    assert.deepEqual(res.suggestions, { count: 2, value: 2, price: 2 });
+    assert.equal(res.cuts.length, 3);
+    const half = res.cuts[1];
+    assert.equal(half.error, null);
+    assert.equal(half.moved.buyCount, 2);
+    assert.equal(half.moved.costBasis, 1.9);
+    assert.equal(half.kept.costBasis, 2.3);
+    assert.equal(half.moved.tp.tpPrice, 96.9);
+  });
+
+  it('moves the chosen cheaper buys to a new body and pins both TPs at their automatic targets', async () => {
+    const { api, positionState, annotated, placed, calls } = splitHarness();
+    const target = fourBuyBody();
+    target.manualTpPct = 7;
+    positionState.celestialBodies = [target];
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b', 'buy-d'] });
+    assert.equal(res.success, true, res.message);
+    assert.equal(calls[0], 'withMergeLock');
+    assert.equal(positionState.celestialBodies.length, 2);
+    const created = positionState.celestialBodies.find((/** @type {any} */ b) => b.id !== target.id);
+    assert.deepEqual(created.buyOrders.map((/** @type {any} */ e) => e.orderId), ['buy-b', 'buy-d']);
+    assert.deepEqual(target.buyOrders.map((/** @type {any} */ e) => e.orderId), ['buy-a', 'buy-c']);
+    assert.equal(created.assetQty + target.assetQty, 0.04);
+    assert.equal(Math.round((created.costBasis + target.costBasis) * 100) / 100, 4.2);
+    assert.equal(created.avgPrice, 95);
+    assert.equal(Math.round(target.avgPrice * 100) / 100, 115);
+    assert.deepEqual(annotated.sort(), [['buy-b', created.id], ['buy-d', created.id]]);
+    assert.deepEqual(placed, [{ id: created.id, manualTpPct: 2 }, { id: target.id, manualTpPct: 2 }]);
+    assert.equal(positionState.totalAsset, 0.04);
+  });
+
+  it('refuses a TP backed by a single buy, an unknown buy, and a body at the body limit', async () => {
+    const { api, positionState } = splitHarness();
+    const single = body('buy-1', 0.01, 100);
+    positionState.celestialBodies = [single];
+    assert.match((await api.previewBodySplit(single.id)).message, /single buy/);
+
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    assert.match((await api.splitBody(target.id, { movedOrderIds: ['nope'] })).message, /no longer part of this TP/);
+    assert.match((await api.splitBody(target.id, { movedOrderIds: ['buy-a', 'buy-b', 'buy-c', 'buy-d'] })).message, /at least one buy/);
+
+    positionState.celestialBodies = [target, ...Array.from({ length: 9 }, (_, i) => body(`x-${i}`, 0.01, 100))];
+    assert.match((await api.splitBody(target.id, { movedOrderIds: ['buy-b'] })).message, /10-body limit/);
+  });
+
+  it('refuses a partially filled TP before cancelling it', async () => {
+    const { api, positionState, live } = splitHarness();
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    live.adapter = { getOrder: async () => ({ filledSize: 0.002 }) };
+    live.orderExecutor = {};
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b'] });
+    assert.match(res.message, /partially filled TP/);
+    assert.equal(positionState.celestialBodies.length, 1);
+  });
+
+  it('books a sale reported by the cancel and leaves the body whole', async () => {
+    const booked = [];
+    const { api, positionState, live } = splitHarness({
+      bookMergeTpCancelExecution: async (/** @type {any} */ b, /** @type {any} */ snap) => { booked.push([b.id, snap.tpOrderId]); return 'booked'; },
+    });
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false, filledSize: 0.01, filledValue: 1.07 }) };
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b'] });
+    assert.equal(res.success, false);
+    assert.match(res.message, /filled during cancel/);
+    assert.deepEqual(booked, [[target.id, 'tp-1']]);
+    assert.equal(positionState.celestialBodies.length, 1);
+    assert.equal(target.buyOrders.length, 4);
   });
 });

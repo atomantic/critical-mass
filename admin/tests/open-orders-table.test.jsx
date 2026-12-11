@@ -147,4 +147,24 @@ describe('OpenOrdersTable', () => {
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ bodyId: 'body-low' }))
     expect(onRollUp).toHaveBeenCalledWith(expect.objectContaining({ bodyId: 'body-low' }))
   })
+
+  it('offers Split only on a running body TP with two or more buys and forwards the body', () => {
+    const onSplit = vi.fn()
+    const multi = { ...sellOrder, orderId: 'tp-multi', type: 'body_tp', price: 52000 }
+    const single = { ...sellOrder, orderId: 'tp-single', type: 'body_tp', price: 55000 }
+    const bodies = [
+      { id: 'body-multi-0001', tpOrderId: 'tp-multi', tpPrice: 52000, costBasis: 450, avgPrice: 50000, buyOrders: [{ orderId: 'a' }, { orderId: 'b' }] },
+      { id: 'body-single-01', tpOrderId: 'tp-single', tpPrice: 55000, costBasis: 470, avgPrice: 51000, buyOrders: [{ orderId: 'c' }] },
+    ]
+    const { rerender } = render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [multi, single], celestialBodies: bodies, setSplitTp: onSplit })} />)
+    const split = screen.getAllByTitle('Split into two TPs')
+    expect(split).toHaveLength(1)
+    expect(split[0].closest('tr').textContent).toContain('tp-multi')
+    expect(split[0].className).toContain('min-h-11')
+    fireEvent.click(split[0])
+    expect(onSplit).toHaveBeenCalledWith({ bodyId: 'body-multi-0001', bodyLabel: 'lti-0001' })
+
+    rerender(<OpenOrdersTable {...baseProps({ pendingOrdersList: [multi, single], celestialBodies: bodies, setSplitTp: onSplit, isRunning: false })} />)
+    expect(screen.queryByTitle('Split into two TPs')).toBeNull()
+  })
 })

@@ -269,6 +269,10 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   onRunningEngine(IPC_CHANNELS.REGIME_CLEAR_BODY_TP, (engine, payload) => engine.clearBodyManualTp(payload.bodyId));
 
+  onRunningEngine(IPC_CHANNELS.REGIME_SPLIT_BODY_PREVIEW, (engine, payload) => engine.previewBodySplit(payload.bodyId));
+
+  onRunningEngine(IPC_CHANNELS.REGIME_SPLIT_BODY, (engine, payload) => engine.splitBody(payload.bodyId, { movedOrderIds: payload.movedOrderIds }));
+
   /**
    * Persist an explicit `depositedCapital` edit for a stopped fund into its
    * persisted state file so stopped status/APY and the next engine start see
