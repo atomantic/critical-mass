@@ -1,0 +1,2 @@
+- UpDown: a long opened by the composite signal now stays open (HOLD) when the score fades. It closes at a +0.5% profit target, on a SELL signal, or after 48 hours; there is no stop loss. The banner shows the target while holding.
+- UpDown: the page now warns that the automated Open / Hold / Close signal has not yet proven as good as human intuition.

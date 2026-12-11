@@ -427,7 +427,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
       timeframes: {}, timestamp: ts, trendFilter: { trendBias: /** @type {const} */ ('neutral') }, weeklyTrend: undefined,
       dailySMA: undefined, adxRegime: undefined, volatility: { ratio: 1 }, pivotPoints: undefined,
       horizonPrediction: undefined, trendGate: { open: true }, perp: book,
-      source: 'composite', flushSetup: null,
+      source: 'composite', flushSetup: null, compositeHold: null,
     }
     assert.deepEqual(calls.find(c => c.name === 'updown:indicators').payload, {
       ...common, tickMomentum: { direction: 'neutral', magnitude: 0, velocity: 0 }, confluence: undefined,

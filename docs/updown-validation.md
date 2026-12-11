@@ -30,6 +30,19 @@ Do not promote a threshold because aggregate P&L or hit rate looks good. Require
 
 On 20,162 contiguous 1m candles (Aug 2026, 7d warmup, 3 test folds): at $0.15/contract + 1 bp slippage, baseline netted +$21.48 vs buy-and-hold +$153.85 (45 trades, 2 of 3 folds negative, threshold tuning underperformed at +$15.18); at $0.30/contract + 3 bps slippage, baseline flipped to -$4.83 and selected to -$10.59. Apparent aggregate edge is cost-sensitive; do not promote speculative weight or threshold tweaks without multi-regime unseen validation. Use `scripts/validate-updown.js` for execution-cost comparisons.
 
+## Composite hold rule (2026-12-11)
+
+`src/updown/composite-hold.js` keeps a long the composite opened published as BUY (HOLD) through score fades. It closes when a completed 1m bar reaches +0.5% over the entry (the newest 1m close when BUY published), on a composite SELL, or 48 hours after it opened. Target and time exits publish NEUTRAL with `source: 'composite-hold'`. There is no stop loss. The hold is saved inside the stability state. The flush setup does not take over or close a long the composite holds, and the scorecard does not journal a held long with a faded score as an UP call.
+
+Why: the earlier exit fired when the score fell under 12 against an entry near 15. Replayed on Coinbase BTC-USD 1m (Jan 24 – Nov 16 2026; next-minute-open fills, $0.50 per side plus 2 bps), composite longs lasted a median of 7 minutes. The composite score's correlation with the next 15 to 240 minutes of BTC return was 0.006 to 0.016. The target and limit were chosen on Jan 24 – Jun 30 from a small set and checked on Jul 1 – Nov 16. Net is the sum of per-trade percent returns after costs.
+
+| Composite-opened longs | Train trades | Train win % | Train net | Test trades | Test win % | Test net | Worst trade |
+|---|---|---|---|---|---|---|---|
+| Close on score fade (before) | 932 | 10% | −159% | 870 | 7% | −145% | −2.1% |
+| Hold rule | 137 | 87% | −18% | 133 | 83% | −22% | −7.7% |
+
+The rule removes churn; it does not create an edge. It still loses after costs in both periods, and without a stop its worst trades are larger. A +0.25% target with no stop wins about 89% of the time from random entry minutes too, so the win rate reflects the exit, not the entry. The operator's 51 app trades (median +0.12% BTC move, median 25-minute hold) are not reproduced: 37 of their entries came while the trend gate was closed. The dashboard says the signal is unproven.
+
 ## Flush-reversal setup (operator dip buy)
 
 The operator's manually logged UP-option wins were almost never composite BUYs: the engine printed NEUTRAL or NO_TRADE_ZONE at the time. Trades are logged after the exit, so the logged time and price are the exit side. Reconstructed against the 1m chart, the winning days share one shape: a sharp 1m flush (roughly 1-3% off the 2h high) to a fresh 24h low, below the prior daily close, with 1m RSI oversold. A bounce followed. The composite reads that moment as bearish, and the 15m/1h trend gate is closed during it.
