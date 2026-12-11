@@ -734,8 +734,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         });
         await settleFilledOrder(orderId, order, status, 'Fill check');
         filled++;
-      } else if (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED && status.filledSize > 0) {
+      } else if (status.filledSize > 0 && (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED
+        || order.type !== 'body_tp' && isOpenStatus(status))) {
         // Partial fill detected — notify handler with partial flag so body state can be updated
+        // Coinbase reports a partly filled resting order as OPEN with filledSize > 0,
+        // so entries and ladder rungs treat OPEN like PARTIALLY_FILLED (issue #2908).
+        // The partialSizeFor high-water mark below keeps each size from booking twice.
         // Keep order in pendingOrders since it's still open on the exchange
         const lastPartialSize = partialSizeFor(orderId, order);
         if (status.filledSize > lastPartialSize

@@ -1,0 +1,1 @@
+- Fixed Coinbase partial fills on resting entries and ladder rungs: an order Coinbase reports as `OPEN` with a filled size is now booked into a body (with its take-profit) as soon as the poll sees it, instead of waiting until the order fills completely or is cancelled.
