@@ -220,6 +220,60 @@ describe('partially-filled entry orders stay tracked', () => {
     }
   }
 
+  for (const type of ['entry', 'ladder_entry']) {
+    it(`books a Coinbase-style OPEN partial on a ${type} once and then only the delta`, async (t) => {
+      const clock = useVirtualClock(t);
+      const orderId = `open-partial-${type}`;
+      let orderStatus = { status: 'OPEN', side: 'BUY', filledSize: 0.01, completionPercentage: 20, averageFilledPrice: 2500 };
+      let fills = [buyFill(orderId, `${orderId}-a`, 0.01, 2500)];
+      let tpSequence = 0;
+      const cancelled = new Set();
+      const adapter = {
+        getOrder: async id => id === orderId
+          ? orderStatus
+          : { status: cancelled.has(id) ? 'CANCELLED' : 'OPEN', side: 'SELL', filledSize: 0 },
+        getOrderFills: async () => fills,
+        placeLimitSell: async () => ({ success: true, orderId: `${orderId}-tp-${++tpSequence}` }),
+        cancelOrder: async id => { cancelled.add(id); return { success: true }; },
+      };
+      const eng = makeEngine(adapter);
+      const callbacks = [];
+      const executor = createOrderExecutor('coinbase', eng._getConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {
+        onFillDetected: (id, status) => {
+          const booking = eng._test.handlePolledFill(id, status);
+          callbacks.push(booking);
+          return booking;
+        },
+      }, TEST_PAIR);
+      eng._test.setOrderExecutor(executor);
+      const pos = eng._getPositionState();
+      const pendingKey = type === 'entry' ? 'pendingEntryOrders' : 'pendingLadderOrders';
+      pos[pendingKey] = [{ orderId, price: 2500, assetQty: 0.05, sizeUsdc: 125 }];
+      executor.restorePendingOrder(orderId, { type, price: 2500, size: 0.05, sizeUsdc: 125, placedAt: Date.now() });
+      const poll = async () => {
+        await executor.checkPendingOrderFills();
+        await Promise.all(callbacks.splice(0));
+      };
+      const bookedQty = () => pos.celestialBodies.reduce((sum, body) => sum + body.assetQty, 0);
+      const isTracked = () => executor.getPendingOrdersList().some(o => o.orderId === orderId);
+      try {
+        await clock.run(poll());
+        assert.ok(Math.abs(bookedQty() - 0.01) < 1e-8, 'the OPEN partial is booked into a body');
+        assert.equal(isTracked(), true, 'the resting remainder stays tracked');
+        await clock.run(poll());
+        assert.ok(Math.abs(bookedQty() - 0.01) < 1e-8, 'a second poll at the same size does not re-book');
+        fills = [...fills, buyFill(orderId, `${orderId}-b`, 0.015, 2500)];
+        orderStatus = { ...orderStatus, filledSize: 0.025, completionPercentage: 50 };
+        await clock.run(poll());
+        assert.ok(Math.abs(bookedQty() - 0.025) < 1e-8, 'only the delta is added when the size grows');
+        assert.equal(pos.cycleBuys, 1, 'one exchange order is one cycle buy');
+        assert.equal(isTracked(), true);
+      } finally {
+        executor.clearTimers();
+      }
+    });
+  }
+
   it('keeps a partially-filled entry in pendingEntryOrders, and drops it only when terminal', async () => {
     // The order is placed for 0.079186 and fills 0.049987 first. This is the
     // exact shape of gemini order 73771291391430116, whose remaining 0.029199
