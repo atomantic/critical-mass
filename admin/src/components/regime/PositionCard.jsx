@@ -5,9 +5,12 @@ import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
 function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, addToast }) {
   const projectionReady = apy.projectionReady ?? apy.elapsedDays >= 1
-  const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0 } = apy
+  const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0, averageCapital } = apy
   const assetPnL = position.realizedAssetPnL || 0
-  const realizedPct = capitalBasis > 0 ? 100 * realizedReturn / capitalBasis : 0
+  // Percentages measure against the time-weighted principal when deposits or
+  // withdrawals were recorded, matching the server's APY denominator.
+  const returnBasis = averageCapital || capitalBasis
+  const realizedPct = returnBasis > 0 ? 100 * realizedReturn / returnBasis : 0
   // Market value of the held position and of position plus reserves. The
   // reserves value and every P&L figure come from the server.
   const lastPrice = market?.lastPrice || 0

@@ -171,6 +171,39 @@ const createTpPlacement = ({
   };
 
   /**
+   * The per-side sell fee rate a body's TP is priced with: the configured
+   * rate (10 bps when unset), raised to the net fee rate the body's own buy
+   * fills paid when that is higher (#2915). The buy and the TP sell share the
+   * account's fee tier, so a body that paid 0.6% to buy will pay about that
+   * to sell. Read from the raw ledger fills, not from costBasis: a merged
+   * body bakes its fees into avgPrice, and costBasis is rounded to cents,
+   * which would overstate a small body's rate. A rebate (negative net fee)
+   * or a fee charged in the base asset never lowers the configured rate.
+   * @param {import('./celestial-hierarchy').CelestialBody} body
+   * @returns {number}
+   */
+  const sellFeeRateFor = (body) => {
+    const assumed = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
+    if (typeof fillLedger?.getFillsForOrder !== 'function') return assumed;
+    const orderIds = new Set(body.sourceOrderIds || []);
+    for (const buyOrder of (body.buyOrders || [])) {
+      if (buyOrder.orderId) orderIds.add(buyOrder.orderId);
+    }
+    let fees = 0;
+    let value = 0;
+    for (const orderId of orderIds) {
+      for (const fill of fillLedger.getFillsForOrder(orderId)) {
+        if (fill.side !== 'buy' || fill.feeAsset === baseCurrency) continue;
+        if (!Number.isFinite(fill.netFee) || !(fill.quoteAmount > 0)) continue;
+        fees += fill.netFee;
+        value += fill.quoteAmount;
+      }
+    }
+    const observed = value > 0 ? fees / value : 0;
+    return observed > assumed ? observed : assumed;
+  };
+
+  /**
    * The recovery precedence level (setting on, live only): a stranded body's
    * recovery target and the state to save with its TP, never below the
    * body's floor. The floor is the body's own plan at override 0; the
@@ -226,7 +259,8 @@ const createTpPlacement = ({
     // and the sell fee applies to the full sell proceeds:
     //   assetQty * avgPrice * (1 + tp * (1 - h)) * (1 - f) >= costBasis + 0.01
     //   => tp >= (buyFeeGap + f + 0.01 / (assetQty * avgPrice)) / ((1 - f) * (1 - h))
-    const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
+    // f is the configured rate, or the body's observed buy fee rate when higher.
+    const feeRatePerSide = sellFeeRateFor(body);
     const notional = body.assetQty * body.avgPrice;
     const hasNotional = Number.isFinite(notional) && notional > 0;
     const buyFeeGap = hasNotional && Number.isFinite(body.costBasis)
@@ -438,7 +472,7 @@ const createTpPlacement = ({
     // so startup placed a second sell beside the untracked original.
     // A body merged away or closed while the POST was in flight must never
     // take the order: it would be a TP for asset another body (or nobody) owns.
-    const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE;
+    const feeRatePerSide = sellFeeRateFor(body);
     const resolvePlacedSize = (baseSize) => (
       Number.isFinite(baseSize) && baseSize > 0 ? roundAsset(baseSize) : sellQty
     );
@@ -698,7 +732,7 @@ const createTpPlacement = ({
 
   return {
     calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
-    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    planBodyTp, sizeBodyTpAt, sellFeeRateFor, linkBodyBuysToTp,
     clearDustWaitLog, getDustWaitLoggedQty, setDustWaitLoggedQty,
   };
 };

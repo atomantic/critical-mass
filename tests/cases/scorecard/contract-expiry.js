@@ -182,6 +182,43 @@ describe('contract scorecard settles at configured expiry', () => {
     assert.equal([...plan.knockouts.values()][0].knockout, 'stop')
   })
 
+  it('does not score an UP call against a Down contract, live or after restart', async (t) => {
+    const start = Date.now()
+    const records = []
+    const downContract = { expiry: start + 60_000, target: 90, stop: 110, range: 20, direction: 'down' }
+    let contract = downContract
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit() {} }) },
+      scorecardDir: '/dev/null/updown-scorecard',
+      lastPriceFn: () => 100,
+      contractFn: () => contract,
+      journalWriter: async record => { records.push(record) },
+    })
+    t.after(() => scorecard.stop())
+    await scorecard.start(() => null)
+    scorecard.recordPrediction({ type: 'BUY', score: 30 }, 'interval')
+    scorecard.observePrice(95, start + 60_000)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(records.some(r => r.window === 'contract'), false)
+    assert.equal(scorecard.getMetrics().contractAware, null)
+
+    // An Up contract still registers and settles.
+    contract = { ...downContract, target: 110, stop: 90, direction: 'up' }
+    scorecard.recordPrediction({ type: 'BUY', score: 30 }, 'interval')
+    scorecard.observePrice(105, start + 60_000)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(records.filter(r => r.window === 'contract').length, 1)
+
+    // Recovery does not resurrect a journaled Down-contract entry.
+    const prediction = {
+      ...makePrediction(predictionTs + 6 * 60 * 60 * 1000),
+      contract: { ...makePrediction(0).contract, expiry: predictionTs + 6 * 60 * 60 * 1000, target: 90, stop: 110, direction: 'down' },
+    }
+    const now = predictionTs + 10_000
+    const planned = planContractRecovery(collectRecoveryJournal([prediction], now), now)
+    assert.deepEqual(planned, { pending: [], elapsed: [], knockouts: new Map() })
+  })
+
   it('journals a live knockout once and ignores a later recovery', async (t) => {
     const start = Date.now()
     const records = []

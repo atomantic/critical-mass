@@ -475,7 +475,7 @@ const collectContractRecoveryInputs = (predictions) => {
   const firstEntries = new Map()
   for (const { prediction, ts } of predictions) {
     const { compositeDirection, contract, price } = prediction
-    if (compositeDirection !== 'up') continue
+    if (compositeDirection !== 'up' || contract?.direction === 'down') continue
     const targetTs = Number(contract?.expiry)
     if (!Number.isFinite(targetTs) || targetTs <= ts) continue
     const key = validContractEntry(contract, price) ? contractKey(contract) : null
@@ -914,7 +914,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
 
   const registerContract = (prediction) => {
     const { contract } = prediction
-    if (!validContractEntry(contract, prediction.price)) return
+    // An UP call is only a bet on rising price against an Up contract; a Down
+    // contract pays when price falls, so scoring it would reward wrong calls.
+    if (contract?.direction !== 'up' || !validContractEntry(contract, prediction.price)) return
     const { expiry } = contract
     const key = contractKey(contract)
     const now = Date.now()
