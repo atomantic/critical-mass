@@ -68,9 +68,14 @@ const createFeature = (ctx, built) => {
     upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow, swing: upDipSwing }),
   });
   btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
+  let lastCoinbaseTickAt = 0;
   btcFeedService.subscribeCoinbaseTrades?.(({ price, size, timestamp }) => {
     candleCache?.processTrade?.('coinbase', price, timestamp, size);
     // The gateway's own keyless stream is the live price, so UpDown runs with the engine stopped.
+    // One tick a second, the old engine cadence: every trade would overflow the momentum buffer.
+    const now = Date.now();
+    if (now - lastCoinbaseTickAt < 1_000) return;
+    lastCoinbaseTickAt = now;
     updownService.handlePriceTick(price, timestamp, 'coinbase');
   });
 
