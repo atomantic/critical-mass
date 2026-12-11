@@ -3237,6 +3237,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     healthMonitor, tailEvents, regimeDetector, riskManager, ladderCalculator,
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
+    cancelAutoSwitchedLadder: () => cancelLadder({ keepMode: true }),
   });
   const { evaluateEntryTrigger, evaluateLadderEntry } = entryEvaluator;
 

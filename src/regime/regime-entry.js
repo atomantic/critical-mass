@@ -40,6 +40,9 @@ const {
   getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone,
 } = require('./regime-pure-helpers');
 
+/** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
+const AUTO_LADDER_CALM_MS = 5 * 60 * 1000;
+
 /**
  * Risk-manager block-reason prefixes that are cap conditions, mapped to the
  * label a cap_reached notification shows. Drawdown pauses are not caps.
@@ -81,6 +84,7 @@ const CAP_ALERT_LABELS = {
  * @property {(market: import('../types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
  * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
  * @property {(placedOrders: Array<any>, label: string) => Promise<boolean>} [abandonLadderPlacedDuringDrain]
+ * @property {() => Promise<{success: boolean, message: string}>} [cancelAutoSwitchedLadder] Locked ladder cancel that leaves the entry mode unset
  */
 
 /**
@@ -94,6 +98,7 @@ const createEntryEvaluator = ({
   // Ladder helpers shared with the operator's ladder rebuild
   getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   abandonLadderPlacedDuringDrain = async () => false,
+  cancelAutoSwitchedLadder = async () => ({ success: false, message: 'unavailable' }),
 }) => {
   const {
     exchange, productId, isDryRun, config, logger, positionState,
@@ -107,6 +112,8 @@ const createEntryEvaluator = ({
   let announcedCaps = new Set();
   let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
+  let autoSwitchLogged = false; // One 'Auto-switch' line per switch; cleared when the trigger goes false
+  let autoLadderCalmSince = 0; // When the trigger last went false over an unfilled auto-switched ladder
 
   /**
    * Evaluate volatility-based entry trigger (mode-aware)
@@ -135,10 +142,20 @@ const createEntryEvaluator = ({
     }
 
     const autoSwitch = getLadderAutoSwitch(config, ctx.marketState);
-    if (!positionState.entryModeOverride && !(positionState.totalAsset > 0)
-      && config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
+    const flatOnAutoMode = !positionState.entryModeOverride && !(positionState.totalAsset > 0)
+      && config.entryMode !== 'ladder';
+    if (!autoSwitch?.wouldTrigger) autoSwitchLogged = false;
+    else if (flatOnAutoMode && !autoSwitchLogged) {
+      autoSwitchLogged = true;
       const { volExpansion, threshold } = autoSwitch;
       logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${ctx.marketState.realizedVol.toFixed(4)} baseline=${ctx.marketState.volBaseline.toFixed(4)})`);
+    }
+
+    // Synchronous unless a cancel is due, so an ordinary tick reaches the entry path in the same turn.
+    const calmCancel = cancelCalmAutoLadder(autoSwitch, flatOnAutoMode);
+    if (calmCancel) {
+      await calmCancel;
+      return;
     }
 
     const effectiveMode = resolveEffectiveEntryMode(config, ctx.marketState, positionState);
@@ -147,6 +164,34 @@ const createEntryEvaluator = ({
     } else {
       await evaluateReactiveEntry();
     }
+  };
+
+  /**
+   * An auto-switched ladder that never fills would hold reactive entries off
+   * forever once volatility decays (the reactive path returns while rungs
+   * rest). After the trigger has stayed false for AUTO_LADDER_CALM_MS, cancel
+   * it through the locked operator cancel so fills found mid-cancel book as
+   * usual. Only a ladder the auto-switch placed on a flat fund qualifies: not
+   * a configured ladder, a one-off (operator override) or one with a filled rung.
+   * @returns {Promise<void>|null} the cancel, or null when none is due
+   */
+  const cancelCalmAutoLadder = (autoSwitch, flatOnAutoMode) => {
+    const hasRungs = getOrderExecutor().getPendingCounts().ladderEntries > 0
+      || positionState.pendingLadderOrders.length > 0;
+    const anyFilled = positionState.pendingLadderOrders.some((o) => (o.knownFilledSize || 0) > 0);
+    if (!autoSwitch || autoSwitch.wouldTrigger || !flatOnAutoMode || !hasRungs || anyFilled
+      || engineLocks.isLadderBusy()) {
+      autoLadderCalmSince = 0;
+      return null;
+    }
+    const now = Date.now();
+    if (!autoLadderCalmSince) autoLadderCalmSince = now;
+    if (now - autoLadderCalmSince < AUTO_LADDER_CALM_MS) return null;
+    autoLadderCalmSince = now; // a refused or partial cancel retries after another dwell
+    return engineLocks.withEntryLock(() => cancelAutoSwitchedLadder()).then((result) => {
+      // withEntryLock resolves undefined without running the cancel while a backup fence holds.
+      if (result) logger.info(`🧹 [${exchange}] Volatility normalized before the auto-switched ladder filled: ${result.message}`);
+    });
   };
 
   /**
@@ -603,6 +648,8 @@ const createEntryEvaluator = ({
     // balance preflight, so without this a recovered-then-redrained wallet could
     // suppress the next distinct low-balance episode's log (#187 review).
     lowBalancePauseLogged = false;
+    autoSwitchLogged = false;
+    autoLadderCalmSince = 0;
   };
 
   /** @returns {string[]} */
@@ -633,4 +680,4 @@ const createEntryEvaluator = ({
   };
 };
 
-module.exports = { createEntryEvaluator, CAP_ALERT_LABELS };
+module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS };
