@@ -487,7 +487,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const ladderCalculator = createLadderCalculator(exchange, config);
   // Single source of truth for ladder market inputs: placement, preview and re-ladder
   // must feed the calculator identically (#851 gates placement on the preview).
-  const buildLadderFromMarket = (marketState, budget, priceIncrement, allocatedCapital = getAllocatedCapital(), settings = undefined) => {
+  const buildLadderFromMarket = (marketState, budget, priceIncrement, allocatedCapital = getAllocatedCapital(), settings = undefined, floorPrice = undefined) => {
     const calculator = settings ? createLadderCalculator(exchange, { ...config, ...settings }) : ladderCalculator;
     const ladder = calculator.buildLadder(marketState.lastPrice, budget, {
       atr: marketState.atr1m,
@@ -496,6 +496,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       athDistance: marketState.athDistance || 0,
       ath: marketState.ath || 0,
       priceIncrement,
+      // One-off operator target (manual preview/rebuild only); automatic entry never passes it.
+      ...(floorPrice > 0 ? { floorPrice } : {}),
     });
     return applyAutoLadderSizing(ladder, {
       budget,

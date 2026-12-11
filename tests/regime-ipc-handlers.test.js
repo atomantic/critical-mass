@@ -249,6 +249,16 @@ describe('regime operator IPC', () => {
       reply: { success: true, preview: { levelCount: 1, levels: [{ price: 0.1 }] }, status },
     },
     {
+      channel: IPC_CHANNELS.REGIME_PREVIEW_LADDER, method: 'previewLadder', payload: { floorPrice: 0.08 },
+      args: [undefined, { floorPrice: 0.08 }], result: { success: true, preview: { levelCount: 0, levels: [] } },
+      reply: { success: true, preview: { levelCount: 0, levels: [] }, status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_REBUILD_LADDER, method: 'rebuildLadder', payload: { settings: { ladderSpacingMode: 'linear' }, floorPrice: 0.08 },
+      args: [{ ladderSpacingMode: 'linear' }, { floorPrice: 0.08 }], result: { success: true, message: 'Ladder rebuilt' },
+      reply: { success: true, message: 'Ladder rebuilt', status },
+    },
+    {
       channel: IPC_CHANNELS.REGIME_REBUILD_LADDER, method: 'rebuildLadder', payload: {},
       args: [], result: { success: true, message: 'Ladder rebuilt' },
       reply: { success: true, message: 'Ladder rebuilt', status },
