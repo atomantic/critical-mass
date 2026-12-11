@@ -1743,7 +1743,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     refreshDrawdownGuard();
 
     const now = Math.floor(Date.now() / 1000);
-    const oneHourAgo = now - 3600;
     const fourHoursAgo = now - 14400;
 
     // Fetch candles with error handling - metrics update is non-critical
@@ -1751,7 +1750,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     let fetchFailed = false;
 
     await (async () => {
-      candles1m = await adapter.getCandles(productId, oneHourAgo, now, 'ONE_MINUTE');
+      // 4 h of 1-minute candles: the volatility baseline's window (#2913).
+      candles1m = await adapter.getCandles(productId, fourHoursAgo, now, 'ONE_MINUTE');
       candles5m = await adapter.getCandles(productId, fourHoursAgo, now, 'FIVE_MINUTE');
     })().catch(err => {
       logger.warn(`⚠️ [${exchange}] Metrics update failed (using cached): ${err.message}`, { error: err.message });
