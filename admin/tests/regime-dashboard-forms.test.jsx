@@ -172,6 +172,33 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     expect(place()).toBeNull()
   })
 
+  it('names the ATH floor and the smallest working ATH Drop % when the floor is above the price', async () => {
+    const { routes } = await openPanel()
+    routes[readPreview] = {
+      success: true,
+      preview: { levels: [], levelCount: 0, lowerBound: 0, lowerBoundPct: 0, ath: 1000, currentPrice: 150, maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 100, totalBudget: 100 },
+    }
+    await act(async () => { click('Refresh Preview') })
+    const status = screen.getByText(/above the current price/)
+    expect(status.getAttribute('role')).toBe('status')
+    const message = status.textContent
+    expect(message).toContain('$200.00')
+    expect(message).toContain('above the current price')
+    expect(message).toContain('above 85.0')
+    expect(screen.queryByText(/No ladder levels available/)).toBeNull()
+    expect(place()).toBeNull()
+  })
+
+  it('says no allowed ATH Drop % reaches the price when the price is below the 95% floor', async () => {
+    const { routes } = await openPanel()
+    routes[readPreview] = {
+      success: true,
+      preview: { levels: [], levelCount: 0, lowerBound: 0, lowerBoundPct: 0, ath: 1000, currentPrice: 40, maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 100, totalBudget: 100 },
+    }
+    await act(async () => { click('Refresh Preview') })
+    expect(screen.getByText(/even the maximum ATH Drop % \(95\)/)).toBeTruthy()
+  })
+
   it('saves all edited settings in one request, then previews the running ladder before allowing placement', async () => {
     const { routes, calls } = await openPanel()
     const save = Promise.withResolvers()
