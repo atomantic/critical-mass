@@ -145,7 +145,8 @@ let predictionCounter = 0
 const scorecardDirection = (result) => {
   // Flush reversals deliberately publish BUY through a closed composite gate.
   if (result?.source === 'flush-setup' && result.type === 'BUY') return 'up'
-  if (result?.trendGate?.open === false) {
+  // A held long whose score has faded is a position, not a fresh UP call.
+  if (result?.trendGate?.open === false || result?.source === 'composite-hold') {
     return getDirection(result?.score) === 'down' ? 'down' : 'neutral'
   }
   // Vol-lowered BUY (score 12–15) still printed OPEN on the banner.

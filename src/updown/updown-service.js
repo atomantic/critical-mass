@@ -128,6 +128,8 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
   // A flush-setup BUY is a rule decision with its own exit, not a composite
   // score: a tick-damped score must not flip it to SELL (= CLOSE).
   if (result.source === 'flush-setup') return;
+  // Nor may ticks end a held composite long: its exits are the hold rule's.
+  if (result.source === 'composite-hold') return;
   const typeBeforeTick = result.type;
   if (Math.abs(result.score) >= 5 && tickMomentum.magnitude > 0) {
     const scoreDir = result.score > 0 ? 'up' : 'down';
@@ -478,7 +480,7 @@ const createUpDownService = (io, deps) => {
           type: result.type,
           action,
           filled,
-          ...(result.source === 'flush-setup' ? { source: 'flush-setup' } : {}),
+          ...(result.source && result.source !== 'composite' ? { source: result.source } : {}),
           score: result.score,
           confidence: result.confidence,
           timestamp: result.timestamp,
@@ -643,6 +645,7 @@ const createUpDownService = (io, deps) => {
       trendGate: result.trendGate,
       source: result.source ?? 'composite',
       flushSetup: result.flushSetup ?? null,
+      compositeHold: result.compositeHold ?? null,
       contractExpired: !!result.contractExpired,
       perp: perpSnap,
     });
@@ -671,6 +674,7 @@ const createUpDownService = (io, deps) => {
         trendGate: result.trendGate,
         source: result.source ?? 'composite',
         flushSetup: result.flushSetup ?? null,
+        compositeHold: result.compositeHold ?? null,
         perp: perpSnap,
       });
     }

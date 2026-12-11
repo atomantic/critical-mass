@@ -45,6 +45,17 @@ it('reflects manual PositionTracker in SignalBanner and SignalPanel even when pa
   expect(screen.getByText('Tracker')).toBeTruthy()
 })
 
+it('shows the held composite long and its target on the banner', () => {
+  const holding = { type: 'BUY', action: 'HOLD', source: 'composite-hold', score: 4, confidence: 0.4, timeframes: {}, perp: { contracts: 1 },
+    compositeHold: { entryPrice: 60000, targetPrice: 60300, since: 1 } }
+  render(<SignalBanner signal={null} indicators={holding} />)
+  expect(screen.getByText('HOLD')).toBeTruthy()
+  expect(screen.getByText(/HOLDING → \$60,300/)).toBeTruthy()
+  unmountRendered()
+  render(<SignalBanner signal={null} indicators={{ ...holding, compositeHold: null }} />)
+  expect(screen.queryByText(/HOLDING →/)).toBeNull()
+})
+
 it('keeps PriceChart and TimeframeGrid aligned on canonical TF sentiment thresholds', () => {
   // Score +20 is bullish (> +15) in both TimeframeGrid and PriceChart (was previously NEUTRAL in PriceChart).
   expect(getTfDirection(20)).toBe('up')

@@ -347,6 +347,10 @@ export default function UpDownDashboard() {
 
       <PriceSourceControl status={status} onSwitched={fetchStatus} />
 
+      <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
+        <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
+      </p>
+
       <LiveTick subscribe={subscribeTicks} running={isRunning}>
         {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
       </LiveTick>

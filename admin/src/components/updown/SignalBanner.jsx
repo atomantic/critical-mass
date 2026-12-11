@@ -49,6 +49,7 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
   const horizonPrediction = indicators?.horizonPrediction ?? signal?.horizonPrediction
   const dailySMA = indicators?.dailySMA
   const flushSetup = indicators?.flushSetup
+  const compositeHold = indicators?.compositeHold
 
   const horizons = useMemo(() => {
     const tf = indicators?.timeframes
@@ -140,6 +141,16 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
             title={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}.`}
           >
             DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
+          </div>
+        )}
+
+        {/* Composite long held through a score fade until its exit */}
+        {compositeHold && indicators?.source !== 'flush-setup' && (
+          <div
+            className="px-2 py-1 rounded-sm text-xs font-bold bg-gray-700/60 text-gray-200 border border-gray-600/50"
+            title={`Long opened near ${formatUsd(compositeHold.entryPrice)}. It stays open through score fades and closes at ${formatUsd(compositeHold.targetPrice)}, on a SELL signal, or 48 hours after it opened. There is no stop loss.`}
+          >
+            HOLDING → {formatUsd(compositeHold.targetPrice)}
           </div>
         )}
 

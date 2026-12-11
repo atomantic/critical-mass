@@ -26,6 +26,7 @@ const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createStabilityState, stabilizeSignal, dynamicThresholdsFor } = require('./signal-stability');
 const { resolveActionLabel, isBuyType } = require('./signal-actions');
 const { createFlushSetupTracker } = require('./flush-setup');
+const { stepCompositeHold, normalizeHold, HOLD_SOURCE } = require('./composite-hold');
 
 const TIMEFRAME_WEIGHTS = {
   '1m': 0.10,
@@ -921,6 +922,9 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
   let pivotSourceKey = '';
 
   let stabilityState = createStabilityState();
+  // A long the composite opened, held through score fades (composite-hold.js).
+  /** @type {import('./composite-hold').CompositeHold|null} */
+  let compositeHold = null;
 
   // The operator's 1m-vs-daily dip buy, tracked independently of the composite.
   const flushTracker = createFlushSetupTracker();
@@ -1040,6 +1044,20 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     );
     stabilityState = stabilized.state;
     let type = stabilized.type;
+    let source = 'composite';
+
+    // Hold a composite long through score fades until its target, a SELL or the
+    // time limit. An exit re-seeds the stabilizer so the next BUY must persist again.
+    const oneMinute = completed['1m'].candles;
+    const held = stepCompositeHold(compositeHold, { type, now, bar: oneMinute[oneMinute.length - 1] });
+    compositeHold = held.hold;
+    type = held.type;
+    const holdExit = held.exit;
+    if (held.holding) source = HOLD_SOURCE;
+    if (holdExit === 'target' || holdExit === 'time') {
+      source = HOLD_SOURCE;
+      stabilityState = { publishedType: 'NEUTRAL', publishedAt: now, pendingType: null, pendingSince: 0 };
+    }
 
     // Flush-reversal setup (flush-setup.js). The composite reads a 1m flush as
     // bearish and the trend gate is closed during one, so an active setup
@@ -1047,12 +1065,15 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     // is re-seeded so the next composite cycle continues from what was printed.
     // A real near-expiry contract still wins: no setup BUY inside the zone.
     const { state: flushState, events: flushEvents } = flushTracker.update(candleAggregator);
-    let source = 'composite';
-    if (flushState.phase === 'active' && !noTradeZone) {
+    // A long the composite already holds keeps its own exits: the setup neither
+    // takes it over nor closes it with the setup's stop.
+    const flushMayPublish = !compositeHold && !holdExit;
+    if (flushState.phase === 'active' && !noTradeZone && flushMayPublish) {
       type = 'BUY';
       source = 'flush-setup';
       stabilityState = { publishedType: 'BUY', publishedAt: flushState.enteredAt ?? now, pendingType: null, pendingSince: 0 };
     } else if (
+      flushMayPublish &&
       flushEvents.includes('exited') &&
       (isBuyType(type) || (
         type === 'NO_TRADE_ZONE' &&
@@ -1102,14 +1123,19 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
       horizonPrediction,
       trendGate,
       source,
+      compositeHold: compositeHold ? { ...compositeHold } : null,
+      holdExit,
       flushSetup: flushState,
     };
   };
 
-  const getStabilityState = () => ({ ...stabilityState });
+  // The hold travels with the stability state: saved, restored and cleared together.
+  const getStabilityState = () => ({ ...stabilityState, hold: compositeHold ? { ...compositeHold } : null });
   const setStabilityState = (next) => {
     if (!next || typeof next !== 'object') return;
-    stabilityState = { ...createStabilityState(), ...next };
+    const { hold, ...stability } = next;
+    stabilityState = { ...createStabilityState(), ...stability };
+    compositeHold = normalizeHold(hold);
   };
 
   return {

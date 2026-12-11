@@ -44,6 +44,7 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
+  expect(screen.getByRole('note').textContent).toContain('has not yet proven as good as human intuition')
   const order = screen.getAllByTestId('panel').map(el => el.textContent)
   expect(order).toEqual(['TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'SignalBanner', 'ContractSetup', 'PositionTracker', 'UpDipPanel'])
   const details = screen.getByText('Scorecard & perp paper book').closest('details')
