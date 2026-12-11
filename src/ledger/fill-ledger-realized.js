@@ -91,7 +91,7 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // Pairing and per-sell pnl/holdback come from the shared rule set the
   // dashboard's Filled Orders rows also use (issue #697), so the Position
   // card and the Filled Orders grand total can never disagree.
-  const pairing = pairCycleFills(fills.values());
+  const pairing = pairCycleFills(fills.values(), baseCurrency);
 
   // Held-open cost is a ledger-only concern: aggregate buys per order
   // (keyed the same way as the pairing — tradeId for no-orderId rows, #108)

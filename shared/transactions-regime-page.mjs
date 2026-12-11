@@ -1,4 +1,4 @@
-import { feeOf, baseFeeCashflow } from './cycle-pairing.mjs'
+import { quoteFeeOf, baseFeeCashflow } from './cycle-pairing.mjs'
 
 // Pure helpers for the regime Transactions table: sort, whole-history summary
 // and fixed-size pagination (issue #852). Kept out of the component so the
@@ -34,7 +34,7 @@ export function summarizeFills(fills, baseCurrency = '') {
       totalSellFills++
       totalBtcSold += f.size
     }
-    totalFees += feeOf(f)
+    totalFees += quoteFeeOf(f, baseCurrency)
     if (f.pnl !== null) totalPnL += f.pnl
     if (f.holdbackAsset !== null) totalHoldbackBtc += f.holdbackAsset
     // Per-row holdback stays the sell's own annotation.

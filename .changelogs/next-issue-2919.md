@@ -1,0 +1,1 @@
+- Early Crypto.com fills whose fee was charged in the fund's own asset no longer also count that fee as dollars: buy cost, sell proceeds, cycle totals and the Transactions Total Fees now leave it out, and the Transactions row shows the fee in asset units. Funds and rows with a dollar fee are unchanged.
