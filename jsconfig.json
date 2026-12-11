@@ -2,6 +2,7 @@
   "compilerOptions": {
     "checkJs": true,
     "strict": false,
+    "noUnusedLocals": true,
     "noEmit": true,
     "target": "ES2024",
     "resolveJsonModule": true,

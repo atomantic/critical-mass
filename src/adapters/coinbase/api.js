@@ -6,7 +6,7 @@ const { getAuthHeaders } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareOrderSize, prepareLimitOrder,
+  parseStrictNonNegativeDecimal, prepareLimitOrder,
   toOrderFill, toReconciliationFill,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');

@@ -107,7 +107,7 @@ const createOperatorActions = ({
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
   const {
-    exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
+    exchange, productId, baseCurrency, fundLabel, config, logger, positionState, fillLedger,
     engineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
     lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
   } = ctx;

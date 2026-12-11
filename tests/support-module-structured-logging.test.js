@@ -77,7 +77,10 @@ describe('support module structured logging', () => {
       assert.doesNotMatch(source, /\blog\('(?:INFO|WARN|ERROR)'/, relativePath);
       assert.doesNotMatch(source, /\blogger\.log\('(?:INFO|WARN|ERROR)'/, relativePath);
       // Provider routes delegate errors to shared middleware and no longer log runs.
-      if (relativePath !== '../src/routes/ai-routes.js') assert.match(source, /createContextLogger\(/, relativePath);
+      // sentinel-routes logs through the logger registerMonitorRoutes passes in, so it builds none of its own.
+      if (!['../src/routes/ai-routes.js', '../src/routes/sentinel-routes.js'].includes(relativePath)) {
+        assert.match(source, /createContextLogger\(/, relativePath);
+      }
     }
   });
 

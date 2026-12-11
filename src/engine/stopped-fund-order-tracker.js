@@ -1001,7 +1001,7 @@ const createStoppedFundOrderTracker = ({
   const handleOrderUpdate = async (data) => {
     if (!getProductId()) return;
     if (timerTracker.isStopped()) return;
-    const { orderId, status, filledSize, averageFilledPrice, totalFees } = data;
+    const { orderId, filledSize, averageFilledPrice, totalFees } = data;
     if (!orderId || !trackedOrders.has(orderId)) return;
 
     // Synchronously advance any pending terminal target BEFORE the replay

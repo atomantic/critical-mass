@@ -72,15 +72,15 @@ const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
-const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
+require('../config/config-schema');
 const { createEngineLocks, FILL_DRAIN_MS } = require('../engine/engine-locks');
 const { classifyResetSupersession, selectCarryForwardBuys } = require('./regime-cycle-reset');
 const { createTtlStore } = require('../storage/ttl-store');
-const { normalizeOrderStatusToFillData, makeFillDedupKey, resolveEntryBudget, isBuyAlreadyCommitted, isUnsettledBuyRow, collectBuyBookingBatch, measureUnbookedOrderQty, boundRecoveredBuyRows, isFullTpExecution, pruneStaleTpCancelMarkers, isStrandedDustBody, shouldSkipBuyRecommit } = require('./regime-pure-helpers');
-const { restorePersistedCycleId, repairHistoricalFillAnnotations, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
+const { normalizeOrderStatusToFillData, makeFillDedupKey, isBuyAlreadyCommitted, isStrandedDustBody } = require('./regime-pure-helpers');
+require('./regime-fill-annotations');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
-const { createFillHandler, cancelPartialFillOrder } = require('./regime-fill-handler');
+const { createFillHandler } = require('./regime-fill-handler');
 const { createEntryTrancheRecovery } = require('./regime-entry-tranche-recovery');
 const { LIVE_STATE_SAVE_INTERVAL_MS, DRY_RUN_STATE_SAVE_INTERVAL_MS } = require('../timing-constants');
 
@@ -2955,7 +2955,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   // Placement-intent reconciliation (adopt / clear / block). Callers hold the engine lock.
   const {
-    reconcilePlacementIntent, recoverPlacementIntent, reconcilePendingPlacements, blockingPlacementIntents,
+    reconcilePlacementIntent, reconcilePendingPlacements, blockingPlacementIntents,
   } = createPlacementReconciler({
     ctx: fundContext,
   });
