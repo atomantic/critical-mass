@@ -17,11 +17,13 @@ const assert = require('node:assert/strict');
 
 /** @type {Array<{productId: string|undefined, since: number}>} */
 let geminiCalls = [];
+/** @type {Array<any>} */
+let geminiFills = [];
 
 const fakeGeminiAdapter = {
   getReconciliationFills: async (productId, since) => {
     geminiCalls.push({ productId, since });
-    return [];
+    return geminiFills;
   },
 };
 
@@ -76,6 +78,25 @@ describe('getUnaccountedFills pair threading (issue #198)', () => {
 
     assert.equal(result.success, true);
     assert.equal(geminiCalls[0].productId, undefined);
+  });
+
+  it('reports an unrounded avgPrice for sub-dollar orders (issue #2910)', async () => {
+    geminiFills = [
+      { tradeId: 't1', orderId: 'o1', side: 'sell', size: 5000, price: 0.0951, quoteAmount: 475.5, fee: 0, timestamp: Date.parse('2026-02-01T00:00:00Z') },
+      { tradeId: 't2', orderId: 'o1', side: 'sell', size: 5000, price: 0.0951, quoteAmount: 475.5, fee: 0, timestamp: Date.parse('2026-02-01T00:01:00Z') },
+    ];
+    try {
+      const result = await getUnaccountedFills('gemini', fakeFillLedger, fakeManualTradeStore, {
+        startDate: '2026-01-01T00:00:00.000Z',
+        pair: 'CROUSD',
+      });
+
+      assert.equal(result.success, true);
+      assert.equal(result.unaccountedOrders.length, 1);
+      assert.equal(result.unaccountedOrders[0].avgPrice, 0.0951);
+    } finally {
+      geminiFills = [];
+    }
   });
 });
 
