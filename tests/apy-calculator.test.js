@@ -868,3 +868,100 @@ describe('backfillEngineStart', () => {
     assert.equal(pos.originalCapital, 123);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Capital history (#2920): a deposit or withdrawal must not rewrite the
+// denominator of the whole history.
+// ---------------------------------------------------------------------------
+describe('capitalHistory time-weighting (#2920)', () => {
+  const startedDaysAgo = (days, overrides = {}) => {
+    const now = Date.now();
+    return {
+      ...basePositionState(),
+      engineStartTime: now - days * MS_PER_DAY,
+      realizedPnL: 150,
+      depositedCapital: 10000,
+      ...overrides,
+    };
+  };
+  const config = () => ({ maxUsdcDeployed: 10000, depositedCapital: 10000 });
+
+  it('keeps APY near its pre-deposit value after a late deposit', () => {
+    const now = Date.now();
+    const start = now - 301 * MS_PER_DAY;
+    const history = [
+      { at: start, depositedCapital: 1000 },
+      { at: now - 1 * MS_PER_DAY, depositedCapital: 10000 },
+    ];
+    const withHistory = calculateApyMetrics(startedDaysAgo(301, { engineStartTime: start, capitalHistory: history }), config(), baseMarketState());
+    const preDeposit = calculateApyMetrics(
+      startedDaysAgo(300, { depositedCapital: 1000 }), { maxUsdcDeployed: 1000, depositedCapital: 1000 }, baseMarketState(),
+    );
+    const withoutHistory = calculateApyMetrics(startedDaysAgo(301), config(), baseMarketState());
+
+    assert.ok(Math.abs(withHistory.estimatedApy - preDeposit.estimatedApy) < 1, `${withHistory.estimatedApy} vs ${preDeposit.estimatedApy}`);
+    assert.ok(withoutHistory.estimatedApy < 3, 'today the whole history is divided by the new principal');
+    assert.equal(withHistory.capitalBasis, 10000, 'the Deposited label stays the current principal');
+    assert.ok(withHistory.averageCapital > 1000 && withHistory.averageCapital < 1100);
+  });
+
+  it('lifts APY after a withdrawal instead of crediting the remaining principal with all the profit', () => {
+    const now = Date.now();
+    const start = now - 301 * MS_PER_DAY;
+    const history = [
+      { at: start, depositedCapital: 10000 },
+      { at: now - 1 * MS_PER_DAY, depositedCapital: 1000 },
+    ];
+    const pos = startedDaysAgo(301, { engineStartTime: start, depositedCapital: 1000, capitalHistory: history });
+    const result = calculateApyMetrics(pos, { maxUsdcDeployed: 1000, depositedCapital: 1000 }, baseMarketState());
+    assert.ok(result.estimatedApy < 3, `${result.estimatedApy}`);
+  });
+
+  it('adds no key and changes no output without history', () => {
+    const pos = startedDaysAgo(100);
+    const baseline = calculateApyMetrics(pos, config(), baseMarketState());
+    assert.deepEqual(Object.keys(baseline).sort(), APY_KEYS);
+    for (const capitalHistory of [undefined, []]) {
+      const result = calculateApyMetrics({ ...pos, capitalHistory }, config(), baseMarketState());
+      assert.deepEqual(result, baseline);
+    }
+    assert.equal('averageCapital' in decomposeReturns(pos, config(), baseMarketState()), false);
+  });
+});
+
+describe('recordCapitalChange (#2920)', () => {
+  const { recordCapitalChange, averageDepositedCapital, CAPITAL_HISTORY_LIMIT } = require('../src/ledger/deposited-capital');
+
+  it('seeds the prior principal at engine start on the first change and appends only on a real change', () => {
+    const pos = /** @type {any} */ ({ engineStartTime: 1000 });
+    assert.equal(recordCapitalChange(pos, 500, 500, 5000), false);
+    assert.equal(pos.capitalHistory, undefined);
+    assert.equal(recordCapitalChange(pos, 500, 800, 5000), true);
+    assert.deepEqual(pos.capitalHistory, [{ at: 1000, depositedCapital: 500 }, { at: 5000, depositedCapital: 800 }]);
+    assert.equal(recordCapitalChange(pos, 800, 300, 6000), true);
+    assert.equal(pos.capitalHistory.length, 3);
+  });
+
+  it('caps the history and keeps the weighted average intact', () => {
+    const pos = /** @type {any} */ ({ engineStartTime: 0 });
+    let capital = 100;
+    for (let i = 1; i <= CAPITAL_HISTORY_LIMIT + 10; i++) {
+      recordCapitalChange(pos, capital, capital + 10, i * 1000);
+      capital += 10;
+    }
+    assert.equal(pos.capitalHistory.length, CAPITAL_HISTORY_LIMIT);
+    const uncapped = /** @type {any} */ ({ engineStartTime: 0 });
+    capital = 100;
+    for (let i = 1; i <= CAPITAL_HISTORY_LIMIT + 10; i++) {
+      uncapped.capitalHistory = [...(uncapped.capitalHistory || []), ...(i === 1 ? [{ at: 0, depositedCapital: 100 }] : []), { at: i * 1000, depositedCapital: capital + 10 }];
+      capital += 10;
+    }
+    const end = (CAPITAL_HISTORY_LIMIT + 20) * 1000;
+    assert.ok(Math.abs(averageDepositedCapital(pos.capitalHistory, 0, end) - averageDepositedCapital(uncapped.capitalHistory, 0, end)) < 0.5);
+  });
+
+  it('returns null for no history or a zero-length window', () => {
+    assert.equal(averageDepositedCapital(undefined, 1, 10), null);
+    assert.equal(averageDepositedCapital([{ at: 1, depositedCapital: 5 }], 10, 10), null);
+  });
+});
