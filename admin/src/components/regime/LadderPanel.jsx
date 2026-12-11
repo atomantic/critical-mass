@@ -56,6 +56,18 @@ function emptyLadderMessage({ ath, currentPrice }, athDropPct) {
   return 'No ladder levels available. The current price may be at or below the configured ATH floor, or the remaining budget may be below the minimum order size.'
 }
 
+/**
+ * The one-off target floor typed for this ladder: null when blank, NaN when not a
+ * positive number. Never saved; it only rides along with this preview and placement.
+ */
+function parseTarget(text) {
+  if (!text.trim()) return null
+  const price = Number(text)
+  return Number.isFinite(price) && price > 0 ? price : NaN
+}
+
+const previewKey = (draft, targetText) => JSON.stringify({ draft, floorPrice: parseTarget(targetText) })
+
 function confirmedLadderFields(regime, submitted) {
   return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, String(regime?.[key] ?? submitted[key])]))
 }
@@ -68,6 +80,8 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const [saveError, setSaveError] = useState('')
   const [placingLadder, setPlacingLadder] = useState(false)
   const placing = useRef(false)
+  const [target, setTarget] = useState('')
+  const targetRef = useRef('')
   const [previewRequest] = useState(createRequestOwner)
   const runningLadder = status?.config?.entryMode === 'ladder' && status?.isRunning
 
@@ -95,8 +109,10 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       if (type === 'error') setSaveError(message)
     },
   })
-  const draftKey = JSON.stringify(draft)
+  const draftKey = previewKey(draft, target)
   const settings = parseSettings(draft)
+  const floorPrice = parseTarget(target)
+  const inputsValid = Boolean(settings) && !Number.isNaN(floorPrice)
   const ladderPreview = preview?.key === draftKey ? preview.data : null
   const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
   const canPlace = runningLadder && !dirty && !saving && !saveError && hasLadderLevels
@@ -113,10 +129,12 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const refreshPreview = async () => {
     const form = getDraftState()
     const input = parseSettings(form.draft)
-    if (!input || !runningLadder || form.saving || placing.current) return
-    const key = JSON.stringify(form.draft)
+    const targetFloor = parseTarget(targetRef.current)
+    if (!input || Number.isNaN(targetFloor) || !runningLadder || form.saving || placing.current) return
+    const key = previewKey(form.draft, targetRef.current)
     const query = new URLSearchParams(pairQuery)
     if (form.dirty) Object.entries(input).forEach(([name, value]) => query.set(name, value))
+    if (targetFloor !== null) query.set('floorPrice', String(targetFloor))
     const suffix = query.size ? `?${query}` : ''
     const generation = previewRequest.claim()
     setPreview(null)
@@ -124,7 +142,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
     setPreviewError('')
     try {
       const result = await apiGet(`/api/${exchange}/regime/preview-ladder${suffix}`, { signal: previewRequest.getSignal() })
-      if (!previewRequest.owns(generation) || key !== JSON.stringify(getDraftState().draft)) return
+      if (!previewRequest.owns(generation) || key !== previewKey(getDraftState().draft, targetRef.current)) return
       if (!result.ok || !result.data?.preview) throw new Error(result.error || 'Preview unavailable')
       const live = result.data.status?.config
       if (!form.dirty && live) {
@@ -145,6 +163,12 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
     setField(key, value)
   }
 
+  const editTarget = (value) => {
+    clearPreview()
+    targetRef.current = value
+    setTarget(value)
+  }
+
   const handleSave = async () => {
     if (!settings || !dirty || saving || placing.current) return
     clearPreview()
@@ -160,17 +184,17 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
 
   const handlePlaceLadder = async () => {
     const form = getDraftState()
-    if (placing.current || !canPlace || form.dirty || form.saving || preview.key !== JSON.stringify(form.draft)) return
+    if (placing.current || !canPlace || form.dirty || form.saving || preview.key !== previewKey(form.draft, targetRef.current)) return
     placing.current = true
     setPlacingLadder(true)
     try {
-      const result = await apiPost(`/api/${exchange}/regime/rebuild-ladder${pairQuery}`, { settings })
+      const result = await apiPost(`/api/${exchange}/regime/rebuild-ladder${pairQuery}`, { settings, ...(floorPrice !== null ? { floorPrice } : {}) })
       if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         addToast?.({ type: 'success', title: 'Ladder Placed', message: data.message })
         fetchStatus?.()
-        clearPreview()
+        editTarget('')
         setOpen(false)
       } else {
         addToast?.({ type: 'error', title: 'Ladder Failed', message: result.error || describeActionFailure(result.status, data) })
@@ -188,7 +212,8 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const handleToggle = () => {
     if (placing.current || saving) return
     setOpen(!open)
-    clearPreview()
+    // A target applies to one ladder only: start each opening without one.
+    editTarget('')
     if (!open) refreshPreview()
   }
 
@@ -213,20 +238,23 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               }
               const rule = REGIME_FIELD_RULES[key]
               const props = { label: labels[key], value: draft[key], onChange: value => edit(key, value) }
+              const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : `Range: ${rule.min}–${rule.max}`
               return rule.type === 'number'
-                ? <FormInput key={key} {...props} inputMode="decimal" hint={`Range: ${rule.min}–${rule.max}`} />
+                ? <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
                 : <FormSelect key={key} {...props} options={rule.enum.map(value => ({
                   value, label: value.charAt(0).toUpperCase() + value.slice(1),
                 }))} />
             })}
+            <FormInput label="Target price (this ladder only)" value={target} onChange={editTarget}
+              inputMode="decimal" hint="Optional lowest rung, instead of the ATH floor. Not saved." />
           </fieldset>
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={refreshPreview} disabled={!runningLadder || !settings || previewLoading || saving || placingLadder}
+            <Button onClick={refreshPreview} disabled={!runningLadder || !inputsValid || previewLoading || saving || placingLadder}
               variant="secondary" size="compact-xs">{dirty ? 'Preview Draft' : 'Refresh Preview'}</Button>
             <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />
           </div>
-          {!settings && <p role="status" className="text-xs text-amber-300">Enter values within the indicated ranges.</p>}
+          {!inputsValid && <p role="status" className="text-xs text-amber-300">Enter values within the indicated ranges.</p>}
           {saveError && <p role="alert" className="text-xs text-red-400">{saveError}</p>}
           {/* Preview */}
           {ladderPreview ? (
@@ -273,7 +301,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 </>
               ) : (
                 <p role="status" className="text-xs text-gray-400">
-                  {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct)}
+                  {emptyLadderMessage(ladderPreview, floorPrice === null ? settings?.ladderMaxAthDropPct : undefined)}
                 </p>
               )}
             </div>

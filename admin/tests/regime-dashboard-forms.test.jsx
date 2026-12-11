@@ -278,6 +278,59 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     expect(place().disabled).toBe(false)
   })
 
+  describe('one-off target price', () => {
+    const TARGET = 'Target price (this ladder only)'
+    const targetPreview = `${readPreview}&floorPrice=40`
+
+    it('previews and places a ladder down to the target without saving it', async () => {
+      const { routes, calls } = await openPanel()
+      routes[targetPreview] = preview(4)
+      change(TARGET, '40')
+      expect(place()).toBeNull()
+      expect(screen.getByText('Not used: target price set')).toBeTruthy()
+      await act(async () => { click('Refresh Preview') })
+      await act(async () => { click('Place 4 Orders') })
+      const [rebuild] = rebuilds(calls)
+      expect(await rebuild.clone().json()).toEqual({ settings: { ladderMaxAthDropPct: 80, ladderMinSpacingPct: 0.5, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci' }, floorPrice: 40 })
+      expect(await payloads(calls)).toHaveLength(0)
+    })
+
+    it('cannot place a preview made for a different target', async () => {
+      const { routes } = await openPanel()
+      routes[targetPreview] = preview(4)
+      change(TARGET, '40')
+      await act(async () => { click('Refresh Preview') })
+      expect(place()).toBeTruthy()
+      change(TARGET, '35')
+      expect(place()).toBeNull()
+    })
+
+    it('goes back to the ATH floor when the target is cleared', async () => {
+      const { calls } = await openPanel()
+      change(TARGET, '40')
+      change(TARGET, '')
+      await act(async () => { click('Refresh Preview') })
+      expect(new URL(previews(calls).at(-1).url).searchParams.has('floorPrice')).toBe(false)
+      expect(place()).toBeTruthy()
+    })
+
+    it('does not blame the ATH floor for an empty preview made with a target', async () => {
+      const { routes } = await openPanel()
+      routes[targetPreview] = { success: true, preview: { levels: [], levelCount: 0, ath: 1000, currentPrice: 150, floorPrice: 40, floorSource: 'target', maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 0, totalBudget: 0 } }
+      change(TARGET, '40')
+      await act(async () => { click('Refresh Preview') })
+      expect(screen.getByText(/No ladder levels available/)).toBeTruthy()
+      expect(screen.queryByText(/above the current price/)).toBeNull()
+    })
+
+    it('rejects a target that is not a positive number', async () => {
+      await openPanel()
+      change(TARGET, '0')
+      expect(screen.getByText('Enter values within the indicated ranges.')).toBeTruthy()
+      expect(button('Refresh Preview').disabled).toBe(true)
+    })
+  })
+
   it('posts the rebuild once the latest settings and preview are confirmed', async () => {
     const { routes, calls } = await openPanel()
     const rebuild = Promise.withResolvers()
