@@ -20,7 +20,7 @@ const acceptsBtcTick = (exchange, pair, getDefaultPair) => {
 
 // Both consumers see the same accepted price and timestamp. A cache failure
 // must still deliver the tick to the predictor before IPC reports the error.
-const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick }) => (name, msg) => {
+const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick = undefined }) => (name, msg) => {
   if (name !== 'coinbase' || msg.channel !== IPC_CHANNELS.REGIME_STATUS || !acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
   const market = msg.payload?.status?.market || msg.payload?.market;
   const price = parseFloat(market?.lastPrice);
@@ -29,7 +29,7 @@ const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick }) 
   let cacheFailure;
   try { candleCache.processTick(name, price, timestamp, parseFloat(market.volume24h) || 0); }
   catch (err) { cacheFailure = err; }
-  try { onCoinbaseTick(price, timestamp); }
+  try { onCoinbaseTick?.(price, timestamp); }
   catch (err) { throw cacheFailure || err; }
   if (cacheFailure) throw cacheFailure;
 };

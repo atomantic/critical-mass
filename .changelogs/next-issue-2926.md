@@ -1,0 +1,1 @@
+- UpDown's Coinbase price now comes from the gateway's own live Coinbase trade stream, so UpDown keeps running when the Coinbase engine is stopped.
