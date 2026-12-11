@@ -697,3 +697,108 @@ describe('planBodyTp feeFloorPct and fullQtyFallback rescue (#2813)', () => {
     assert.ok(plan.fullPnl < 0.01);
   });
 });
+
+// #2915: the TP fee floor priced the sell fee at the configured rate (10 bps
+// when unset), so a body bought on a higher fee tier could be planned below
+// break-even. The sell fee now uses the body's own observed buy fee rate when
+// that is higher, read from its raw ledger fills.
+describe('planBodyTp prices the sell fee at the observed rate when above the configured one (#2915)', () => {
+  /** A fill ledger stub holding `fills` for getFillsForOrder. */
+  const ledgerWith = (fills) => ({
+    annotateFillsByOrderIds: () => {},
+    getCurrentCycleFills: () => [],
+    getFillsForOrder: (orderId) => fills.filter((f) => f.orderId === orderId),
+  });
+  const buyFill = (orderId, quoteAmount, netFee, extra = {}) => ({
+    orderId, side: 'buy', quoteAmount, netFee, feeAsset: 'USDC', ...extra,
+  });
+  /** An unmerged body that paid `fee` USDC to buy 0.02 BTC at $50,000. */
+  const feeBody = (orderId, fee) => celestialHierarchy.createNewBody(
+    { totalSize: 0.02, totalValue: 1000, totalFees: fee, avgPrice: 50_000 }, orderId
+  );
+  const withConfig = (fills, configPatch) => {
+    const h = make({ fillLedger: ledgerWith(fills) });
+    Object.assign(h.config, { tpMinPercent: 0.1, tpMaxPercent: 15 }, configPatch);
+    if (!('feeRate' in configPatch)) delete h.config.feeRate;
+    return h;
+  };
+  const netOf = (plan, feeRate) => plan.sellQty * plan.tpPrice * (1 - feeRate);
+
+  it('a body with 0.6% buy fees and no config.feeRate clears its cost net of a 0.6% sell fee', () => {
+    const b = feeBody('buy-1', 6);
+    const before = withConfig([], {}).api.planBodyTp(b);
+    assert.ok('sellQty' in before);
+    assert.ok(netOf(before, 0.006) < b.costBasis, 'the 10 bps assumption planned below break-even');
+
+    const plan = withConfig([buyFill('buy-1', 1000, 6)], {}).api.planBodyTp(b);
+    assert.ok('sellQty' in plan);
+    assert.ok(netOf(plan, 0.006) >= b.costBasis + 0.01, `net ${netOf(plan, 0.006)} vs cost ${b.costBasis}`);
+    const proratedCost = b.costBasis * plan.sellQty / b.assetQty;
+    assert.ok(netOf(plan, 0.006) - proratedCost >= 0.01);
+    assert.ok(plan.holdbackQty > 0, 'the holdback split is kept');
+  });
+
+  it('a merged body reads the rate from every source buy, since its avgPrice already holds the fees', () => {
+    const a = feeBody('buy-a', 6);
+    const c = feeBody('buy-c', 6);
+    const merged = celestialHierarchy.mergeBodies(a, c, 100_000);
+    const fills = [buyFill('buy-a', 1000, 6), buyFill('buy-c', 600, 3.6), buyFill('buy-c', 400, 2.4)];
+    const plan = withConfig(fills, {}).api.planBodyTp(merged);
+    assert.ok('sellQty' in plan);
+    assert.ok(netOf(plan, 0.006) >= merged.costBasis + 0.01);
+    assert.ok(netOf(withConfig([], {}).api.planBodyTp(merged), 0.006) < merged.costBasis + 0.01);
+  });
+
+  it('a zero-fee body with feeRate: 0 plans the same TP as today', () => {
+    const b = feeBody('buy-1', 0);
+    const today = withConfig([], { feeRate: 0 }).api.planBodyTp(b);
+    assert.deepEqual(withConfig([buyFill('buy-1', 1000, 0)], { feeRate: 0 }).api.planBodyTp(b), today);
+  });
+
+  it('a body on a 10 bps tier, or one paid a rebate, plans the same TP as today', () => {
+    const b = feeBody('buy-1', 1);
+    const today = withConfig([], {}).api.planBodyTp(b);
+    assert.ok('sellQty' in today);
+    assert.deepEqual(withConfig([buyFill('buy-1', 1000, 1)], {}).api.planBodyTp(b), today);
+    assert.deepEqual(withConfig([buyFill('buy-1', 1000, 0.4)], {}).api.planBodyTp(b), today);
+    const rebated = feeBody('buy-r', 0);
+    assert.deepEqual(withConfig([buyFill('buy-r', 1000, -0.5)], {}).api.planBodyTp(rebated),
+      withConfig([], {}).api.planBodyTp(rebated));
+  });
+
+  it('ignores sell fills and fees charged in the base asset', () => {
+    const b = feeBody('buy-1', 1);
+    const today = withConfig([], {}).api.planBodyTp(b);
+    const fills = [
+      buyFill('buy-1', 1000, 1),
+      buyFill('buy-1', 1000, 50, { side: 'sell' }),
+      buyFill('buy-1', 1000, 50, { feeAsset: 'BTC' }),
+    ];
+    assert.deepEqual(withConfig(fills, {}).api.planBodyTp(b), today);
+  });
+
+  it('an accepted TP the adapter repriced under break-even at the observed rate is cancelled', async () => {
+    const h = withConfig([buyFill('buy-1', 1000, 6)], {});
+    const b = feeBody('buy-1', 6);
+    h.positionState.celestialBodies = [b];
+    const plan = h.api.planBodyTp(b);
+    assert.ok('sellQty' in plan);
+    // At this price the sell nets exactly its cost after 0.6%, but ~$5 profit at 10 bps.
+    const limitPrice = b.costBasis / (plan.sellQty * 0.994);
+    assert.ok(limitPrice < plan.tpPrice);
+    const cancels = [];
+    h.live.orderExecutor = {
+      placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
+        if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-1', limitPrice });
+        return { success: true, orderId: 'tp-1', limitPrice };
+      },
+      cancelBodyTpOrder: async (bodyId, orderId) => {
+        cancels.push(orderId);
+        return { cancelled: true, filled: false, filledSize: 0 };
+      },
+    };
+    assert.equal(await h.api.placeBodyTp(b), false);
+    assert.deepEqual(cancels, ['tp-1']);
+    assert.equal(b.tpOrderId, null);
+  });
+});
