@@ -9,6 +9,7 @@ const path = require('path');
 const { useVirtualClock } = require('./virtual-clock');
 const { createGeminiAdapter, createRestThrottle, isRetryableRateLimit } = require('../src/adapters/gemini/api');
 const { collectOrderFillsWithRetry } = require('../src/adapters/base-adapter');
+const { toGeminiSymbol } = require('../src/adapters/gemini/symbol');
 
 // ---------------------------------------------------------------------------
 // Test harness
@@ -1101,38 +1102,30 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     );
   });
 
-  it('respects explicit USDC balances and only falls back to USD when no USDC account entry exists', async (t) => {
+  it('reads the USD balance for USDC because *-USDC funds trade on the USD book', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
 
-    // Explicit USDC entry takes precedence over USD (even when USDC is 0 and USD is funded).
-    installFetchMock(() => [
-      { currency: 'USD', available: '1000.00', amount: '1200.00' },
-      { currency: 'USDC', available: '250.50', amount: '300.50' },
-    ]);
-    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
-      available: 250.5, hold: 50, total: 300.5,
-    });
+    assert.equal(toGeminiSymbol('BTC-USDC'), 'btcusd');
 
-    installFetchMock(() => [
-      { currency: 'USD', available: '1000.00', amount: '1000.00' },
-      { currency: 'USDC', available: '0', amount: '0' },
-    ]);
-    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
-      available: 0, hold: 0, total: 0,
-    });
+    for (const usdc of [[], [{ currency: 'USDC', available: '0', amount: '0' }], [{ currency: 'USDC', available: '250.50', amount: '300.50' }]]) {
+      installFetchMock(() => [{ currency: 'USD', available: '800.00', amount: '900.00' }, ...usdc]);
+      assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), { available: 800, hold: 100, total: 900 });
+    }
 
-    // When no USDC entry exists, falls back to USD for legacy USD-backed pairs.
     installFetchMock(() => [
       { currency: 'USD', available: '800.00', amount: '900.00' },
+      { currency: 'BTC', available: '1', amount: '2' },
     ]);
-    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
-      available: 800, hold: 100, total: 900,
-    });
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USD')), { available: 800, hold: 100, total: 900 });
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('BTC')), { available: 1, hold: 1, total: 2 });
+
+    installFetchMock(() => [{ currency: 'USDC', available: '5', amount: '5' }]);
+    assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), { available: 0, hold: 0, total: 0 });
 
     // Non-numeric balance fields never propagate NaN.
     installFetchMock(() => [
-      { currency: 'USDC', available: 'NaN', amount: 'invalid' },
+      { currency: 'USD', available: 'NaN', amount: 'invalid' },
     ]);
     assert.deepEqual(await clock.run(adapter.getAccountBalance('USDC')), {
       available: 0, hold: 0, total: 0,
