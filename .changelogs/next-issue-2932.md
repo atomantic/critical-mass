@@ -1,0 +1,1 @@
+- The test suite no longer fails on a machine whose live gateway holds port 5570: the import script's `--apply` case is skipped while that port is in use.

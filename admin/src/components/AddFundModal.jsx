@@ -118,8 +118,8 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       return
     }
     const allocation = parseFloat(totalAllocation)
-    if (!Number.isFinite(allocation) || allocation < 100) {
-      setError('Initial capital must be a finite number of at least 100')
+    if (!Number.isFinite(allocation) || allocation <= 0) {
+      setError('Initial capital must be a positive finite number')
       return
     }
 

@@ -25,7 +25,7 @@ function createEntry(exchange, pair) {
     pair,
     staleMs: STATUS_STALE_MS,
     watch: false,
-    onUpdate: ({ status, probeError, isStale, isSilent }) => {
+    onUpdate: ({ status, probeError, isStale, priceStale, isSilent }) => {
       const header = {
         hasStatus: Boolean(status),
         isRunning: status?.isRunning ?? null,
@@ -44,6 +44,7 @@ function createEntry(exchange, pair) {
         loading: !status && !probeError,
         error: probeError,
         stale: isStale,
+        priceStale,
         unreachable: Boolean(status?.engineDown || isSilent || (!status && probeError)),
       }
       for (const listener of listeners) listener()

@@ -48,14 +48,14 @@ const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
 // and closed/active grouping from the current list of funds.
 function ObserveFundStatus({ fund, report, forget }) {
   const key = fundKey(fund)
-  const { status, loading, error, stale, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
+  const { status, loading, error, stale, priceStale, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
   const lastSocketStatus = useRef(null)
   useLayoutEffect(() => () => forget(key), [forget, key])
   useLayoutEffect(() => {
     const fromSocket = socketStatus !== lastSocketStatus.current
     lastSocketStatus.current = socketStatus
-    report(key, { status, loading, error, stale, reload }, fromSocket)
-  }, [report, key, status, loading, error, stale, reload, socketStatus])
+    report(key, { status, loading, error, stale, priceStale, reload }, fromSocket)
+  }, [report, key, status, loading, error, stale, priceStale, reload, socketStatus])
   return null
 }
 
@@ -169,6 +169,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const status = snapshot?.status
     const hasSnapshot = Boolean(status)
     const isStale = Boolean(snapshot?.stale)
+    // Price taken from the last fill: the fund is still counted in totals.
+    const priceStale = !isStale && Boolean(snapshot?.priceStale)
     const probeFailed = Boolean(snapshot?.error && hasSnapshot)
     const statusUnavailable = Boolean(snapshot?.error && !hasSnapshot)
     const statusPending = !snapshot || snapshot.loading
@@ -195,6 +197,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const totalCostBasis = apy?.deployedInPosition ?? totalAssetCostBasis
     // The server values the held position once (engine tick or stopped-fund status)
     const unrealizedPnL = position?.unrealizedPnL ?? 0
+    const unrealizedPriceUnknown = totalAssetQty > 0 && (Boolean(apy?.priceUnknown) || !(lastPrice > 0))
     const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
 
     const realizedUsdcPnL = apy?.realizedReturn ?? 0
@@ -238,6 +241,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       statusUnavailable,
       statusPending,
       stale: isStale,
+      priceStale,
       probeFailed,
       baseCurrency,
       quoteCurrency,
@@ -253,6 +257,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       availableCapital,
       overMax,
       unrealizedPnL,
+      unrealizedPriceUnknown,
       unrealizedPct,
       expectedCycleGain,
       realizedPnL,
@@ -297,9 +302,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     realized: acc.realized + c.realizedPnL,
     totalReturn: acc.totalReturn + c.totalReturn,
     priceUnknown: acc.priceUnknown || c.priceUnknown,
+    unrealizedPriceUnknown: acc.unrealizedPriceUnknown || c.unrealizedPriceUnknown,
     reservesPriceUnknown: acc.reservesPriceUnknown || c.reservesPriceUnknown,
     expectedCycleGain: acc.expectedCycleGain + c.expectedCycleGain,
-  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, totalReturn: 0, priceUnknown: false, reservesPriceUnknown: false, expectedCycleGain: 0 })
+  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, totalReturn: 0, priceUnknown: false, unrealizedPriceUnknown: false, reservesPriceUnknown: false, expectedCycleGain: 0 })
 
   // Keep quote profits grouped by currency alongside the per-asset breakdown.
   const quoteBreakdown = availableCards.reduce((acc, card) => {
@@ -392,6 +398,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             {formatUsd(totals.unrealized, { signed: true })}
           </div>
           <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
+          {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
           {totals.expectedCycleGain !== 0 && (
             <div className="mt-1">
               <div className="text-xs text-cyan-400 font-mono truncate">{formatUsd(totals.expectedCycleGain, { signed: true })}</div>
@@ -573,6 +580,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         <div className="text-lg font-bold font-mono text-white">
           {card.lastPrice ? formatPrice(card.lastPrice) : '-'}
         </div>
+        {card.priceStale && card.lastPrice > 0 && <div className="text-2xs text-gray-400">as of last fill</div>}
       </div>
 
       {/* Position info */}

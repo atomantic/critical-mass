@@ -30,7 +30,11 @@ export default function StoppedBanner({ status, unreachable, showStopped = false
       <span className="text-red-400 text-lg" aria-hidden="true">■</span>
       <div>
         <span className="text-red-300 font-medium text-sm">Engine Stopped</span>
-        <span className="text-gray-400 text-xs ml-2">Live market data streaming &middot; no trading</span>
+        <span className="text-gray-400 text-xs ml-2">
+          {status.market?.stale
+            ? 'Price from the last fill · no live market data'
+            : 'Live market data streaming · no trading'}
+        </span>
       </div>
     </div>
   )

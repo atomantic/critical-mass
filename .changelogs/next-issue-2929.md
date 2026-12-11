@@ -1,0 +1,1 @@
+- The Notifications and Backups on/off switches now share the same accessible switch control used elsewhere in the admin: each keeps its label, its current value and what it saves, and is announced as a switch.

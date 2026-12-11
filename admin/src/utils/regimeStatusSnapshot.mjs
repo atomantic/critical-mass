@@ -13,6 +13,7 @@ import { shareStructure } from './structuralShare.mjs'
 export const STOPPED_STATUS_FIELDS = [
   'isRunning', 'isDryRun', 'health', 'position', 'market', 'regime',
   'pendingOrders', 'apy', 'lifecycle', 'celestial', 'placementIntents', 'engineDown',
+  'config',
 ]
 
 // Generation shared by every snapshot source so the newest one wins regardless
@@ -80,7 +81,10 @@ export function createFundStatusOwner({
   const getSnapshot = () => {
     const raw = latestSnapshot.status
     const isSilent = Boolean(raw) && silentSeq === latestSnapshot.seq
-    const isStale = isSilent || probeFailed || Boolean(raw?.engineDown || raw?.market?.stale)
+    // A price taken from the last fill (market.stale on a stopped or closed
+    // fund) is a priced status, not an unreachable engine.
+    const isStale = isSilent || probeFailed || Boolean(raw?.engineDown)
+    const priceStale = Boolean(raw?.market?.stale)
 
     // A failed read cannot establish that the engine stopped. Keep every field
     // needed to operate on the last accepted position, with stale pricing.
@@ -94,6 +98,7 @@ export function createFundStatusOwner({
       isRunning: effectiveStatus?.isRunning === true,
       isSilent,
       isStale,
+      priceStale,
       probeFailed,
       probeError,
     }

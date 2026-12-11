@@ -25,3 +25,15 @@ it('shows no reset when the perp book has no pre-cost history', () => {
   render(<ScorecardPanel scorecard={{}} perp={perp()} />)
   expect(screen.queryByRole('button', { name: 'Reset book' })).toBeNull()
 })
+
+it('shows the training accuracy behind each adaptive weight', () => {
+  const scorecard = {
+    totalEvaluated: 40,
+    byIndicator: { rsi: { accuracy: 62, predictions: 40 } },
+    trainingByIndicator: { rsi: { accuracy: 44.25, predictions: 600 } },
+    adaptiveWeights: { rsi: 0.05 },
+  }
+  render(<ScorecardPanel scorecard={scorecard} perp={perp()} />)
+  expect(screen.getByTestId('training-rsi').textContent).toContain('44.3% (n=600)')
+  expect(screen.getByText(/UP calls, strength-weighted/)).toBeTruthy()
+})

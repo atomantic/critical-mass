@@ -332,6 +332,18 @@ describe('Body TP and roll-up routes', () => {
     });
   }
 
+  it('forwards a tpPct above 50 to IPC (no upper cap)', async () => {
+    const request = mock.fn(async () => ({ success: true }));
+    const app = setupApp(request);
+
+    const res = await invoke(app, 'POST /api/:exchange/regime/set-body-tp', reqFor({ bodyId: 'body-1', tpPct: 75 }));
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(request.mock.calls.map(call => call.arguments), [
+      ['regime:set-body-tp', { bodyId: 'body-1', tpPct: 75 }, 'cryptocom', 'CRO_USD', 60_000],
+    ]);
+  });
+
   it('trims the roll-up body ID before forwarding to IPC', async () => {
     const request = mock.fn(async () => ({ success: true }));
     const app = setupApp(request);
@@ -349,10 +361,10 @@ describe('Body TP and roll-up routes', () => {
   for (const { field, invalid, valid, expected, error } of [
     {
       field: 'tpPct',
-      invalid: [...invalidNumbers, 51],
+      invalid: invalidNumbers,
       valid: [12.5, ' 12.5 '],
       expected: 12.5,
-      error: /tpPct must be a number between 0 and 50/,
+      error: /tpPct must be a positive number/,
     },
     {
       field: 'limitPrice',

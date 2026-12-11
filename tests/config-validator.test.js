@@ -186,7 +186,7 @@ describe('regime unknown-to-validated boundary (#495)', () => {
 
   it('preserves the positive minimums for fields with a separate zero sentinel', () => {
     for (const update of [
-      { fillDriftSweepMs: 1 }, { maxAssetExposure: 0.005 }, { depositedCapital: 99 },
+      { fillDriftSweepMs: 1 }, { depositedCapital: -1 }, { maxAssetExposure: -0.5 },
       { macroDeclineSizeMult: 0.05 }, { maxDrawdownPercent: 0 },
     ]) {
       assert.equal(validateRegimeConfig(update).valid, false, JSON.stringify(update));

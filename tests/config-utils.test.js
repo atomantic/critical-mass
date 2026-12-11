@@ -450,9 +450,10 @@ describe('validateRegimeConfig', () => {
 
   it('reports maxAssetExposure out of range', () => {
     assert.equal(validateRegimeConfig({ maxAssetExposure: -1 }).valid, false);
-    assert.equal(validateRegimeConfig({ maxAssetExposure: 11 }).valid, false);
     assert.equal(validateRegimeConfig({ maxAssetExposure: 0 }).valid, true);  // 0 = uncapped
     assert.equal(validateRegimeConfig({ maxAssetExposure: 1.0 }).valid, true);
+    assert.equal(validateRegimeConfig({ maxAssetExposure: 50000 }).valid, true);  // per-asset units, e.g. CRO
+    assert.equal(validateRegimeConfig({ maxAssetExposure: 0.001 }).valid, true);
   });
 
   it('reports maxDrawdownPercent out of range', () => {
@@ -468,8 +469,9 @@ describe('validateRegimeConfig', () => {
     assert.equal(validateRegimeConfig({ depositedCapital: 0 }).valid, true);
     // between 100 and 100000 is valid
     assert.equal(validateRegimeConfig({ depositedCapital: 500 }).valid, true);
-    // below 100 (and not 0) is invalid
-    assert.equal(validateRegimeConfig({ depositedCapital: 50 }).valid, false);
+    // small test funds are valid; negatives are still invalid
+    assert.equal(validateRegimeConfig({ depositedCapital: 50 }).valid, true);
+    assert.equal(validateRegimeConfig({ depositedCapital: -1 }).valid, false);
   });
 });
 

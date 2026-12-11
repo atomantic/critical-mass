@@ -184,6 +184,14 @@ describe('regime status snapshot rules', () => {
     expect(view).toMatchObject({ isRunning: false, engineDown: true, statusSilent: true, health: { mode: 'ENGINE_DOWN' }, market: { lastPrice: 60000, stale: true } })
     for (const field of ['risk', 'ladder', 'entryMode', 'tpOptimizer', 'sizeOptimizer', 'fillTimeStats']) expect(view).not.toHaveProperty(field)
   })
+
+  it('keeps config on an unreachable view and treats a last-fill price as priced, not stale', () => {
+    expect(toUnreachableStatus({ ...runningStatus(), config: { maxCycleBuys: 5 } }).config).toEqual({ maxCycleBuys: 5 })
+    const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
+    owner.acceptSnapshot(stoppedStatus(70, { market: { lastPrice: 70, stale: true } }))
+    expect(owner.getSnapshot()).toMatchObject({ isStale: false, priceStale: true })
+    owner.dispose()
+  })
 })
 
 describe('RegimeDashboard status freshness', () => {
@@ -198,6 +206,15 @@ describe('RegimeDashboard status freshness', () => {
     emitStatus(stoppedStatus())
     expect(screen.getByText('Engine Stopped')).toBeTruthy()
     expectNoRunningPanels()
+  })
+
+  it('does not claim live market data when the stopped price comes from the last fill', async () => {
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Risk Limits' })
+    emitStatus(stoppedStatus(60100, { market: { lastPrice: 60100, stale: true } }))
+    expect(screen.getByText('Engine Stopped')).toBeTruthy()
+    expect(screen.queryByText(/Live market data streaming/)).toBeNull()
+    expect(screen.getByText(/Price from the last fill/)).toBeTruthy()
   })
 
   it('shows a newer HTTP status over an earlier socket snapshot, and a later socket emit over that', async () => {
