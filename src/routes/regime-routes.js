@@ -103,7 +103,7 @@ const validatedPayload = (parse, getPayload = (req) => req.body) => (req) => {
 };
 
 const LADDER_SETTINGS = Object.fromEntries(
-  ['ladderMaxAthDropPct', 'ladderMinSpacingPct', 'ladderSpacingMode', 'ladderSizeMode']
+  ['ladderMaxAthDropPct', 'ladderMinSpacingPct', 'ladderSpacingMode', 'ladderSizeMode', 'maxCycleBuys']
     .map(key => [key, REGIME_FIELD_RULES[key]])
 );
 

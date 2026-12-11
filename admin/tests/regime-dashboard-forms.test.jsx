@@ -14,7 +14,7 @@ const base = '/api/coinbase/regime'
 const pair = '?pair=BTC-USD'
 const putConfig = `PUT /api/coinbase/config${pair}`
 const readPreview = `GET ${base}/preview-ladder${pair}`
-const draftPreview = `${readPreview}&ladderMaxAthDropPct=80&ladderMinSpacingPct=0.5&ladderSpacingMode=sqrt&ladderSizeMode=linear`
+const draftPreview = `${readPreview}&maxCycleBuys=10&ladderMaxAthDropPct=80&ladderMinSpacingPct=0.5&ladderSpacingMode=sqrt&ladderSizeMode=linear`
 const placeLadder = `POST ${base}/rebuild-ladder${pair}`
 const applied = { success: true, persisted: true, applied: true }
 const presets = {
@@ -309,6 +309,18 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     expect(place().disabled).toBe(false)
   })
 
+  it('shows the rungs Max Cycle Buys drops and lets it be raised inline', async () => {
+    const { routes, calls } = await openPanel()
+    routes[readPreview] = { success: true, preview: { ...preview(10).preview, trim: { builtCount: 30, reason: 'cycle_buys', cycleBuys: 40, maxCycleBuys: 50 } } }
+    await act(async () => { click('Refresh Preview') })
+    expect(screen.getByText('20 of 30 rungs dropped: 40 of 50 cycle buys used. Raise Max Cycle Buys to 70 or reset the cycle to place all 30.')).toBeTruthy()
+    change('Max Cycle Buys', '500')
+    routes[`${readPreview}&maxCycleBuys=500&ladderMaxAthDropPct=80&ladderMinSpacingPct=0.5&ladderSpacingMode=sqrt&ladderSizeMode=fibonacci`] = preview(30)
+    await act(async () => { click('Preview Draft') })
+    expect(new URL(previews(calls).at(-1).url).searchParams.get('maxCycleBuys')).toBe('500')
+    expect(screen.queryByText(/rungs dropped/)).toBeNull()
+  })
+
   describe('one-off target price', () => {
     const TARGET = 'Target price (this ladder only)'
     const targetPreview = `${readPreview}&floorPrice=40`
@@ -322,7 +334,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
       await act(async () => { click('Refresh Preview') })
       await act(async () => { click('Place 4 Orders') })
       const [rebuild] = rebuilds(calls)
-      expect(await rebuild.clone().json()).toEqual({ settings: { ladderMaxAthDropPct: 80, ladderMinSpacingPct: 0.5, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci' }, floorPrice: 40 })
+      expect(await rebuild.clone().json()).toEqual({ settings: { maxCycleBuys: 10, ladderMaxAthDropPct: 80, ladderMinSpacingPct: 0.5, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci' }, floorPrice: 40 })
       expect(await payloads(calls)).toHaveLength(0)
     })
 

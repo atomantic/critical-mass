@@ -6,7 +6,7 @@ import RiskLimitsPanel from '../src/components/regime/RiskLimitsPanel'
 
 // Dashboards read regime settings through fieldValue (shared REGIME_DEFAULTS), so
 // the real default shows before the config loads and a stored 0 is not replaced.
-it('PositionCard shows the real Max Cycle Buys default (15) with no loaded config', () => {
+it('PositionCard shows the real Max Cycle Buys default (500) with no loaded config', () => {
   render(
     <PositionCard
       position={{ totalAsset: 1, totalCostBasis: 100, avgCostBasis: 100, cycleBuys: 2 }}
@@ -18,7 +18,7 @@ it('PositionCard shows the real Max Cycle Buys default (15) with no loaded confi
       pairQuery=""
     />,
   )
-  expect(screen.getByText('Buys 2/15')).toBeTruthy()
+  expect(screen.getByText('Buys 2/500')).toBeTruthy()
 })
 
 it('RiskLimitsPanel shows a stored $0 deployment cap as $0, not the default', () => {
