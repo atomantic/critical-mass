@@ -14,7 +14,7 @@ export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onCo
       id="cancel-ladder"
       title="Cancel ladder orders?"
       description={<>
-        Cancels <span className="text-amber-300 font-medium">{orderCount}</span> {orderLabel} on the exchange and switches this fund's Entry mode from LADDER to REACTIVE.
+        Cancels <span className="text-amber-300 font-medium">{orderCount}</span> {orderLabel} on the exchange and switches this fund to single orders.
       </>}
       cancelLabel="Keep ladder"
       confirmLabel="Cancel ladder orders"
@@ -24,8 +24,8 @@ export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onCo
       onConfirm={onConfirm}
     >
       <p className="text-gray-400 text-xs mb-4">
-        In Reactive mode, volatility or timer triggers place post-only limit buys below the current bid.
-        If Auto-Switch on Vol is enabled, high volatility can still switch the fund back to Ladder mode when it has no open position.
+        With single orders, volatility or timer triggers place post-only limit buys below the current bid.
+        Your saved Entry Mode is not changed: if it is Ladder, or Auto-Switch on Vol is on, the next cycle can ladder again.
       </p>
     </ConfirmDialog>
   )

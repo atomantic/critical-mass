@@ -7,7 +7,7 @@ const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { markReshaped } = require('./recovery-targets');
 const {
-  boundRecoveredBuyRows, collectBuyBookingBatch, isBuyAlreadyCommitted,
+  boundRecoveredBuyRows, collectBuyBookingBatch, endOneOffLadderIfDone, isBuyAlreadyCommitted,
   isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
 } = require('./regime-pure-helpers');
 
@@ -593,6 +593,9 @@ const createBuyBooking = ({
         commitBuyAccounting();
 
         updatePendingBuyTracking(fillData, summary, keepEntryTracked, isLadderFill);
+        if (isLadderFill && endOneOffLadderIfDone(positionState)) {
+          logger.info(`🔄 [${exchange}] One-off ladder filled — back to single orders`);
+        }
 
         // Ladder orders stay in place on individual fills (no reprice).
         // Rebuild happens only after cycle reset.

@@ -1,5 +1,5 @@
 import React from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
@@ -33,10 +33,10 @@ const previews = calls => calls.filter(request => new URL(request.url).pathname.
 const findToast = label => screen.getByText(label).closest('[role="alert"]')
 const invalid = body => Response.json(body, { status: 400 })
 
-function LadderWithToasts({ config, status }) {
+function LadderWithToasts({ config, status, onSingleOrders }) {
   const { addToast } = useToast()
   return <LadderPanel quoteCurrency="USD" config={config} status={status}
-    exchange="coinbase" pairQuery={pair} addToast={addToast} />
+    exchange="coinbase" pairQuery={pair} addToast={addToast} onSingleOrders={onSingleOrders} />
 }
 
 function AggressivenessWithToasts({ config }) {
@@ -45,9 +45,9 @@ function AggressivenessWithToasts({ config }) {
     presets={presets} onConfigUpdate={() => {}} addToast={addToast} />
 }
 
-async function mount({ apy = {}, Component } = {}) {
+async function mount({ apy = {}, Component, entryMode = 'ladder', statusPatch = {}, props = {} } = {}) {
   const config = {
-    productId: 'BTC-USD', entryMode: 'ladder', maxCycleBuys: 10,
+    productId: 'BTC-USD', entryMode, maxCycleBuys: 10,
     baseSizeUsdc: 10, kFactor: 0.6, minIntervalMs: 1000, maxIntervalMs: 60000,
     tpMinPercent: 1, tpMaxPercent: 5, cautionScale: 0.5, trendScale: 0, maxUsdcDeployed: 1000,
     aggressiveness: 'moderate',
@@ -57,6 +57,7 @@ async function mount({ apy = {}, Component } = {}) {
     position: { cycleBuys: 1, lastEntryTime: 1, cyclesCompleted: 0, totalAsset: 0 },
     health: { mode: 'ACTIVE' },
     apy: { engineStartTime: 1, availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000, ...apy },
+    ...statusPatch,
   }
   const routes = {
     [`GET ${base}/status${pair}`]: { status },
@@ -75,7 +76,7 @@ async function mount({ apy = {}, Component } = {}) {
   }
   if (!Component) fakeRealtime({ shared: true })
   const api = mockApi(routes)
-  const view = Component ? <Component config={config} status={status} /> : <RegimeDashboard pair="BTC-USD" />
+  const view = Component ? <Component config={config} status={status} {...props} /> : <RegimeDashboard pair="BTC-USD" />
   await act(async () => { render(view) })
   return { routes, calls: api.calls }
 }
@@ -153,6 +154,36 @@ async function openPanel({ dashboard = false } = {}) {
   expect(place().disabled).toBe(false)
   return network
 }
+
+describe('Entry mode switch on the fund page', () => {
+  const pressed = name => button(name).getAttribute('aria-pressed')
+
+  it('opens the ladder panel from single orders without the saved mode being ladder', async () => {
+    const { calls } = await mount({ Component: LadderWithToasts, entryMode: 'reactive', statusPatch: { entryMode: 'reactive' } })
+    expect(pressed('Single orders')).toBe('true')
+    expect(pressed('Ladder')).toBe('false')
+    expect(screen.getByText(/saved: Single orders/)).toBeTruthy()
+    expect(queryButton('Rebuild Ladder')).toBeNull()
+    await act(async () => { click('Ladder') })
+    expect(previews(calls)).toHaveLength(1)
+    expect(place().disabled).toBe(false)
+  })
+
+  it('switches a ladder to single orders through the cancel action', async () => {
+    const onSingleOrders = vi.fn()
+    await mount({ Component: LadderWithToasts, statusPatch: { entryMode: 'ladder' }, props: { onSingleOrders } })
+    expect(pressed('Ladder')).toBe('true')
+    click('Single orders')
+    expect(onSingleOrders).toHaveBeenCalledTimes(1)
+    click('Ladder')
+    expect(onSingleOrders).toHaveBeenCalledTimes(1)
+  })
+
+  it('labels a one-off mode against the saved mode', async () => {
+    await mount({ Component: LadderWithToasts, statusPatch: { entryMode: 'reactive', entryModeOverride: 'reactive' } })
+    expect(screen.getByText('one-off · saved: Ladder')).toBeTruthy()
+  })
+})
 
 describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
   it('previews draft settings without a config write and disables placement', async () => {

@@ -116,6 +116,7 @@ const createInitialRegimePositionState = () => ({
   ladderPlacedAt: null,
   ladderLowerBound: 0,
   pendingLadderOrders: [],  // [{orderId, price, sizeUsdc, ladderIndex}]
+  entryModeOverride: null,  // one-off 'ladder' | 'reactive' from the fund page; never written to config
   // Legacy satellite fields removed — migrated into celestialState on load
   // Celestial Hierarchy state
   celestialBodies: [],          // CelestialBody[]

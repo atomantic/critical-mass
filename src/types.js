@@ -380,6 +380,7 @@
  * @property {string|null} [lifecycleReason]
  * @property {number|null} [lifecycleClosedCycle]
  * @property {number} [ladderLowerBound] - Current ladder lower bound price
+ * @property {'ladder'|'reactive'|null} [entryModeOverride] - One-off mode set from the fund page, never saved to config: 'ladder' ends when that ladder's last rung fills or it is cancelled, 'reactive' lasts until the cycle resets
  * @property {Array<{orderId: string, price: number, sizeUsdc: number, ladderIndex: number, assetQty?: number, placedAt?: number, knownFilledSize?: number}>} [pendingLadderOrders] - Pending ladder orders
  */
 
