@@ -189,7 +189,8 @@ const createEntryEvaluator = ({
     if (now - autoLadderCalmSince < AUTO_LADDER_CALM_MS) return null;
     autoLadderCalmSince = now; // a refused or partial cancel retries after another dwell
     return engineLocks.withEntryLock(() => cancelAutoSwitchedLadder()).then((result) => {
-      logger.info(`🧹 [${exchange}] Volatility normalized before the auto-switched ladder filled: ${result.message}`);
+      // withEntryLock resolves undefined without running the cancel while a backup fence holds.
+      if (result) logger.info(`🧹 [${exchange}] Volatility normalized before the auto-switched ladder filled: ${result.message}`);
     });
   };
 

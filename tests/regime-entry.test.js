@@ -594,6 +594,17 @@ describe('auto-switched ladder that does not fill (issue #2912)', () => {
     assert.equal(bids(calls).length, 1);
   }));
 
+  it('does not throw when a backup fence skips the cancel', () => withClock(async (advance) => {
+    const { api, live, holder, locks } = makeResting();
+    locks.holdBackupFence();
+    Object.assign(live.marketState, calm);
+    await api.evaluateEntryTrigger();
+    advance(AUTO_LADDER_CALM_MS);
+    await api.evaluateEntryTrigger();
+    assert.equal(holder.cancels, 0);
+    locks.releaseBackupFence();
+  }));
+
   it('restarts the dwell when volatility spikes again', () => withClock(async (advance) => {
     const { api, live, holder } = makeResting();
     Object.assign(live.marketState, calm);
