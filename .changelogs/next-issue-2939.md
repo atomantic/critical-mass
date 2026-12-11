@@ -1,0 +1,1 @@
+- Removed unused internal helpers from the ledger and storage modules. No change to trading, accounting or the admin UI.

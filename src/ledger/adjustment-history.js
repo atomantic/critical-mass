@@ -38,4 +38,4 @@ const createAdjustmentHistory = ({ max = DEFAULT_MAX_ENTRIES } = {}) => {
   };
 };
 
-module.exports = { createAdjustmentHistory, DEFAULT_MAX_ENTRIES, DEFAULT_TAIL };
+module.exports = { createAdjustmentHistory };

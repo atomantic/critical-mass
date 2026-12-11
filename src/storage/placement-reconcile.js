@@ -475,5 +475,4 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
 
 module.exports = {
   placeWithUnknownReconcile,
-  isAdoptableOrder,
 };

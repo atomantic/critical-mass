@@ -321,7 +321,6 @@ const shutdownAllBuffers = () => {
 };
 
 module.exports = {
-  createChartDataBuffer,
   getChartDataBuffer,
   removeChartDataBuffer,
   getChartData,
