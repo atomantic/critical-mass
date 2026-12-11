@@ -85,6 +85,48 @@ describe('composite hold in the signal engine', () => {
     return { engine, candles, setNow: (t) => { now = t } }
   }
 
+  it('keeps an active flush and its exit in control even on a bullish composite', () => {
+    const candles = Array.from({ length: 220 }, (_, i) => {
+      const close = 59_000 + 1000 * (i / 219) ** 2
+      return { timestamp: T0 - (220 - i) * MIN, open: close - 10, low: close - 10, high: close + 1, close, volume: 1 }
+    })
+    let now = T0
+    const engine = createSignalEngine({ getCandles: tf => ['1m', '3m', '5m', '15m', '1h'].includes(tf) ? candles : [] }, { now: () => now })
+    const enteredAt = T0 - 10 * MIN
+    engine.setStabilityState({ publishedType: 'BUY', publishedAt: enteredAt })
+    engine.setFlushSetupState({ phase: 'active', lastBarTs: T0 - 2 * MIN, enteredAt, lastEntryAt: enteredAt,
+      entryPrice: 59_405, targetPrice: 60_002, stopPrice: 58_811 })
+    const active = engine.computeSignals(null, null, { direction: 'up' })
+    assert.ok(active.score > 15)
+    assert.equal(active.source, 'flush-setup')
+    assert.equal(active.compositeHold, null)
+
+    now += MIN
+    candles.push({ timestamp: T0, open: 60_000, high: 60_005, low: 59_999, close: 60_004, volume: 1 })
+    const exit = engine.computeSignals(null, null, { direction: 'up' })
+    assert.equal(exit.flushSetup.lastExit?.reason, 'target')
+    assert.equal(exit.type, 'NEUTRAL')
+    assert.equal(exit.source, 'flush-setup')
+    assert.equal(exit.compositeHold, null)
+  })
+
+  it('discards a flush entry during a composite hold so it cannot reopen after the exit', () => {
+    const { engine, candles, setNow } = flatEngine()
+    const hold = { entryPrice: 60_000, targetPrice: 60_300, since: T0 - 10 * MIN }
+    engine.setStabilityState({ publishedType: 'BUY', publishedAt: hold.since, hold })
+    engine.setFlushSetupState({ phase: 'armed', lastBarTs: T0 - 2 * MIN, armedAt: T0 - 2 * MIN, flushLow: 59_800 })
+    const held = engine.computeSignals()
+    assert.deepEqual(held.compositeHold, hold)
+    assert.equal(held.flushSetup.lastEntryAt, T0)
+    assert.equal(held.flushSetup.phase, 'idle')
+
+    candles.push({ timestamp: T0, open: 60_000, high: 60_320, low: 60_000, close: 60_010, volume: 1 })
+    setNow(T0 + MIN)
+    assert.equal(engine.computeSignals().holdExit, 'target')
+    setNow(T0 + MIN + 5000)
+    assert.equal(engine.computeSignals().type, 'NEUTRAL')
+  })
+
   it('saves and restores the hold with the stability state, and clears it on reset', () => {
     const { engine } = flatEngine()
     const hold = { entryPrice: 60_000, targetPrice: 60_300, since: T0 - 10 * MIN }

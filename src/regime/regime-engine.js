@@ -3255,7 +3255,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     callbacks,
     riskManager, ladderCalculator,
     captureEntryAdmission, getState, getStatus,
-    bookMergeTpCancelExecution, completeMergeSnapshot,
+    bookTpCancelExecution, bookMergeTpCancelExecution, completeMergeSnapshot,
     placeBodyTpWithRetry, planBodyTp,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
     refreshRealizedFromCyclePairs,

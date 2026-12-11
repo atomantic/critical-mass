@@ -1,1 +1,0 @@
-- Aggressiveness presets no longer set Max Cycle Buys, so choosing a level leaves each fund's own Max Cycle Buys alone. Values stored by earlier preset edits are ignored, and removed at the next preset save.

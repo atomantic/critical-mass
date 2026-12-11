@@ -147,6 +147,18 @@ const make = (overrides = {}) => {
 };
 
 describe('createEntryEvaluator (issue #1980)', () => {
+  it('logs a volatility switch only when it determines the mode', async () => {
+    for (const override of [true, false]) {
+      const { api, logs, positionState, live } = make({
+        config: { ...REGIME_DEFAULTS, entryMode: 'reactive', ladderAutoSwitch: true, ladderAutoSwitchVolMult: 2 },
+      });
+      positionState.entryModeOverride = override ? 'reactive' : null;
+      Object.assign(live.marketState, { realizedVol: 3, volBaseline: 1 });
+      await api.evaluateEntryTrigger();
+      assert.equal(logs.some(([, message]) => message.includes('Auto-switch:')), !override);
+    }
+  });
+
   it('exposes the engine-facing entry points and the cap alert labels', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [

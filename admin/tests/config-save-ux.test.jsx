@@ -257,12 +257,12 @@ describe('config save response handling', () => {
     expect(props.onConfigUpdate).toHaveBeenCalledTimes(refresh ? 1 : 0)
   })
 
-  it('previews all 11 aggressiveness parameters and highlights every changed value', () => {
+  it('previews all 10 aggressiveness parameters and highlights every changed value', () => {
     const preset = {
       kFactor: 0.8, minIntervalMs: 180000, maxIntervalMs: 7200000,
       entryOffsetBps: 25, entryOffsetUpBps: 13, entryOffsetDownBps: 38,
       orderStaleMs: 300000, cautionScale: 0.15, trendScale: 0,
-      maxCycleBuys: 10, mergeProximityScale: 0.5,
+      mergeProximityScale: 0.5,
     }
     const changed = { entryOffsetUpBps: 10, entryOffsetDownBps: 40, orderStaleMs: 450000, mergeProximityScale: 0.75 }
     render(<AggressivenessControl
@@ -282,7 +282,6 @@ describe('config save response handling', () => {
       ['orderStaleMs', 'Order Stale Floor (ms)', '5min'],
       ['cautionScale', 'Caution Scale', '0.15'],
       ['trendScale', 'Trend Scale', '0'],
-      ['maxCycleBuys', 'Max Cycle Buys', '10'],
       ['mergeProximityScale', 'Merge Proximity Scale', '0.5'],
     ]
     for (const [key, label, value] of expected) {

@@ -293,7 +293,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               <h3 className="text-sm font-medium text-gray-400">Open Orders</h3>
               <div className="flex flex-wrap items-center gap-2">
                 {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
-                {(status?.entryMode ?? status?.config?.entryMode) === 'ladder' && status?.isRunning && (
+                {status?.isRunning && (status.position?.ladderActive || (status.entryMode ?? status.config?.entryMode) === 'ladder') && (
                   <Button
                     onClick={handleCancelLadder}
                     disabled={cancellingLadder}

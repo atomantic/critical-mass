@@ -68,6 +68,7 @@ const make = (overrides = {}) => {
     lookupOrNull: (label, subject, lookup) => lookup.catch(() => null),
     captureEntryAdmission: () => () => true,
     getState: () => ({}), getStatus: () => ({}),
+    bookTpCancelExecution: async () => assert.fail('unexpected TP execution'),
     bookMergeTpCancelExecution: async () => /** @type {const} */ ('booked'), completeMergeSnapshot: () => {},
     cancelBodyTpForReplace: async () => /** @type {const} */ ('cancelled'),
     placeBodyTp: async () => true, placeBodyTpWithRetry: async () => true,
@@ -608,10 +609,30 @@ describe('Body split', () => {
     assert.equal(positionState.celestialBodies.length, 1);
   });
 
+  it('leaves the original TP on the normal fill path if cancellation throws', async () => {
+    const pendingMergeTpOrders = new Map();
+    const { api, positionState, live } = splitHarness({ pendingMergeTpOrders });
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    live.orderExecutor = { cancelBodyTpOrder: async () => { throw new Error('cancel unavailable'); } };
+
+    await assert.rejects(api.splitBody(target.id, { movedOrderIds: ['buy-b'] }), /cancel unavailable/);
+    assert.equal(pendingMergeTpOrders.has('tp-1'), false);
+    assert.equal(target.tpOrderId, 'tp-1');
+    assert.equal(target.buyOrders.length, 4);
+  });
+
   it('books a sale reported by the cancel and leaves the body whole', async () => {
     const booked = [];
+    const pendingMergeTpOrders = new Map();
     const { api, positionState, live } = splitHarness({
-      bookMergeTpCancelExecution: async (/** @type {any} */ b, /** @type {any} */ snap) => { booked.push([b.id, snap.tpOrderId]); return 'booked'; },
+      pendingMergeTpOrders,
+      bookTpCancelExecution: async (/** @type {any[]} */ ...args) => {
+        assert.equal(pendingMergeTpOrders.has(args[1]), false);
+        assert.deepEqual(args[4], { nested: true });
+        booked.push([args[0].id, args[1]]);
+        return 'booked';
+      },
     });
     const target = fourBuyBody();
     positionState.celestialBodies = [target];

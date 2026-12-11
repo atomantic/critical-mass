@@ -135,7 +135,8 @@ const createEntryEvaluator = ({
     }
 
     const autoSwitch = getLadderAutoSwitch(config, ctx.marketState);
-    if (config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
+    if (!positionState.entryModeOverride && !(positionState.totalAsset > 0)
+      && config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
       const { volExpansion, threshold } = autoSwitch;
       logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${ctx.marketState.realizedVol.toFixed(4)} baseline=${ctx.marketState.volBaseline.toFixed(4)})`);
     }
@@ -152,6 +153,9 @@ const createEntryEvaluator = ({
    * Evaluate reactive entry trigger (original volatility-based logic)
    */
   const evaluateReactiveEntry = async () => {
+    // A manual ladder can now start in single-order mode. Its balance read
+    // and first placement both precede the switch to ladder mode.
+    if (engineLocks.isLadderBusy()) return;
     const now = Date.now();
 
     // Fund lifecycle guard: when draining/closed, never place new entries
