@@ -72,3 +72,60 @@ describe('flash-move callbacks (issue #1028)', () => {
     mon.cleanup();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Flash-move window (issue #2914): moves are measured across the last 60 s,
+// not between consecutive ticker messages.
+// ---------------------------------------------------------------------------
+describe('flash-move window (issue #2914)', () => {
+  const ATR = 10;
+  const make = () => {
+    const flashes = [];
+    const mon = createTailEventsMonitor('test', cfg(), { onFlashMove: (d, m) => flashes.push([d, m]) });
+    return { mon, flashes };
+  };
+
+  it('flashes exactly once for 50 same-direction ticks of 0.2x ATR within 10 s', () => {
+    const { mon, flashes } = make();
+    const t0 = 1_000_000;
+    mon.checkFlashMove(1000, ATR, t0);
+    for (let i = 1; i <= 50; i++) mon.checkFlashMove(1000 - i * 0.2 * ATR, ATR, t0 + i * 200);
+    assert.equal(flashes.length, 1);
+    mon.cleanup();
+  });
+
+  it('still flashes on a single 4x ATR tick', () => {
+    const { mon, flashes } = make();
+    mon.checkFlashMove(1000, ATR, 1_000_000);
+    assert.equal(mon.checkFlashMove(1000 + 4 * ATR, ATR, 1_000_100).isFlash, true);
+    assert.equal(flashes.length, 1);
+    mon.cleanup();
+  });
+
+  it('does not flash when the same cumulative move is spread over 10 minutes', () => {
+    const { mon, flashes } = make();
+    const t0 = 1_000_000;
+    for (let i = 0; i <= 50; i++) mon.checkFlashMove(1000 - i * 0.2 * ATR, ATR, t0 + i * 12_000);
+    assert.equal(flashes.length, 0);
+    mon.cleanup();
+  });
+
+  it('never flashes on the first tick after resetLastPrice', () => {
+    const { mon, flashes } = make();
+    mon.checkFlashMove(1000, ATR, 1_000_000);
+    mon.resetLastPrice();
+    assert.equal(mon.checkFlashMove(1000 + 10 * ATR, ATR, 1_000_100).isFlash, false);
+    assert.equal(flashes.length, 0);
+    mon.cleanup();
+  });
+
+  it('can flash again once the window calms down', () => {
+    const { mon, flashes } = make();
+    mon.checkFlashMove(1000, ATR, 1_000_000);
+    mon.checkFlashMove(1000 + 4 * ATR, ATR, 1_000_100);
+    mon.checkFlashMove(1000 + 4 * ATR, ATR, 1_000_000 + 120_000); // old ticks aged out
+    mon.checkFlashMove(1000 + 9 * ATR, ATR, 1_000_000 + 120_100);
+    assert.equal(flashes.length, 2);
+    mon.cleanup();
+  });
+});

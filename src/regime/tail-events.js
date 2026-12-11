@@ -11,6 +11,9 @@
 
 const { createContextLogger } = require('../logger');
 
+/** Look-back for flash-move detection: price moves are measured across this window. */
+const FLASH_WINDOW_MS = 60_000;
+
 /**
  * @typedef {import('../types').PauseState} PauseState
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -42,7 +45,13 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
   /** @type {PauseState} */
   let pauseState = createInitialPauseState();
 
-  let lastPrice = 0;
+  // Recent ticks for flash-move detection (parallel arrays, live range starts at windowHead).
+  /** @type {number[]} */
+  const windowTimes = [];
+  /** @type {number[]} */
+  const windowPrices = [];
+  let windowHead = 0;
+  let flashEpisodeActive = false;
   let scalingDisabled = false;
   let scalingDisabledReason = null;
   let scalingReenableTimeout = null;
@@ -101,28 +110,50 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
   };
 
   /**
-   * Check for flash move
+   * Check for flash move: the largest move from any price in the last
+   * FLASH_WINDOW_MS to the current price, measured in ATRs. A sustained move
+   * flashes once; the episode ends when the window's move falls back under the
+   * threshold, so a continuing drop does not re-fire on every tick.
    * @param {number} currentPrice - Current price
    * @param {number} atr - Current ATR value
+   * @param {number} [now] - Timestamp in ms (injectable for tests)
    * @returns {{isFlash: boolean, multiple: number}}
    */
-  const checkFlashMove = (currentPrice, atr) => {
-    if (lastPrice === 0 || atr <= 0) {
-      lastPrice = currentPrice;
-      return { isFlash: false, multiple: 0 };
+  const checkFlashMove = (currentPrice, atr, now = Date.now()) => {
+    // Prune from the front; entries are appended in time order.
+    while (windowHead < windowTimes.length && now - windowTimes[windowHead] > FLASH_WINDOW_MS) windowHead++;
+    if (windowHead > 256 && windowHead * 2 > windowTimes.length) {
+      windowTimes.splice(0, windowHead);
+      windowPrices.splice(0, windowHead);
+      windowHead = 0;
     }
 
-    const priceDelta = Math.abs(currentPrice - lastPrice);
-    const multiple = priceDelta / atr;
-
-    if (multiple > config.flashMoveMult) {
-      handleFlashMove(priceDelta, atr, multiple);
-      lastPrice = currentPrice;
-      return { isFlash: true, multiple };
+    let multiple = 0;
+    let priceDelta = 0;
+    if (windowHead < windowTimes.length && atr > 0) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = windowHead; i < windowPrices.length; i++) {
+        const p = windowPrices[i];
+        if (p < lo) lo = p;
+        if (p > hi) hi = p;
+      }
+      priceDelta = Math.max(Math.abs(currentPrice - lo), Math.abs(currentPrice - hi));
+      multiple = priceDelta / atr;
     }
 
-    lastPrice = currentPrice;
-    return { isFlash: false, multiple };
+    windowTimes.push(now);
+    windowPrices.push(currentPrice);
+
+    if (multiple <= config.flashMoveMult) {
+      flashEpisodeActive = false;
+      return { isFlash: false, multiple };
+    }
+    if (flashEpisodeActive) return { isFlash: false, multiple };
+
+    flashEpisodeActive = true;
+    handleFlashMove(priceDelta, atr, multiple);
+    return { isFlash: true, multiple };
   };
 
   /**
@@ -256,11 +287,14 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
    * Clear the flash-move price anchor (call on WS disconnect). The next tick
    * after a feed gap would otherwise be compared against an arbitrarily-old
    * price, firing a spurious flash-move + scaling lockout on reconnect
-   * (issue #211-D). Zeroing lastPrice makes the first post-gap tick re-seed
-   * the anchor without triggering a flash.
+   * (issue #211-D). Clearing the window makes the first post-gap tick re-seed
+   * it without triggering a flash.
    */
   const resetLastPrice = () => {
-    lastPrice = 0;
+    windowTimes.length = 0;
+    windowPrices.length = 0;
+    windowHead = 0;
+    flashEpisodeActive = false;
   };
 
   /**
