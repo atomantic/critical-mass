@@ -213,12 +213,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const overMax = maxUsdcDeployed > 0 ? Math.max(0, totalCostBasis - maxUsdcDeployed) : 0
     const estimatedApy = apy?.estimatedApy ?? 0
     const capitalBasis = apy?.capitalBasis ?? 0
+    // Time-weighted principal when deposits/withdrawals were recorded (matches the server APY denominator)
+    const returnBasis = apy?.averageCapital || capitalBasis
     const elapsedDays = apy?.elapsedDays ?? 0
     const cyclesPerDay = apy?.cyclesPerDay ?? 0
     const projectionReady = apy != null && (apy.projectionReady ?? elapsedDays >= 1)
     const estimatedDailyUsdc = apy?.estimatedDailyUsdc ?? 0
     const estimatedDailyAsset = apy?.estimatedDailyAsset ?? 0
-    const totalLiquidValuePercent = !reservesPriceUnknown && capitalBasis > 0 ? 100 * realizedPnL / capitalBasis : null
+    const totalLiquidValuePercent = !reservesPriceUnknown && returnBasis > 0 ? 100 * realizedPnL / returnBasis : null
     const engineStartTime = apy?.engineStartTime
     const cycleBuys = position?.cycleBuys ?? 0
     const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
@@ -266,6 +268,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       reservesPriceUnknown,
       estimatedApy,
       capitalBasis,
+      returnBasis,
       elapsedDays,
       cyclesPerDay,
       projectionReady,
@@ -322,10 +325,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     return acc
   }, {})
 
-  const projectedCards = availableCards.filter(c => c.projectionReady && !c.priceUnknown && c.capitalBasis > 0)
-  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.capitalBasis, 0)
+  const projectedCards = availableCards.filter(c => c.projectionReady && !c.priceUnknown && c.returnBasis > 0)
+  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.returnBasis, 0)
   const weightedApy = projectedCapital > 0
-    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.capitalBasis, 0) / projectedCapital
+    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.returnBasis, 0) / projectedCapital
     : null
 
   // Aggregate annual yield projections

@@ -32,7 +32,6 @@ const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('../storage/orphan-sell-rectifier');
 const { isEngineClientOrderId } = require('../engine/engine-client-order-id');
-const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { describePlacementIntents } = require('../storage/placement-intent-storage');
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { createOrphanGate } = require('../storage/orphan-gate');
@@ -61,6 +60,7 @@ const RECTIFY_RETRY_MAX_TICKS = 60;
  * @property {ReturnType<typeof import('./regime-reconcile').createReconcileLoop>['catchUpTerminalEntry']} catchUpTerminalEntry
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sellFeeRateFor']} sellFeeRateFor
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['linkBodyBuysToTp']} linkBodyBuysToTp
  * @property {() => boolean} [isRectificationUnsafe]
  * @property {ReturnType<typeof import('./regime-entry-tranche-recovery').createEntryTrancheRecovery>['recoverUnbookedOwnedEntryTranches']} recoverUnbookedOwnedEntryTranches
@@ -87,7 +87,7 @@ const createStartupRecovery = ({
   restoredEntryStaleMs, calculateDynamicTpPercent,
   // Live fill pipeline and TP placement
   handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-  planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+  planBodyTp, sizeBodyTpAt, sellFeeRateFor, linkBodyBuysToTp,
   // True while a fill or a TP placement is in flight: a reconcile-tick re-run
   // of the rectification pass waits (startup has nothing in flight).
   isRectificationUnsafe = () => false,
@@ -911,7 +911,7 @@ const createStartupRecovery = ({
     if (!(price > body.avgPrice)) return null;
     const sized = sizeBodyTpAt(body, price);
     if ('dust' in sized || !(sized.sellQty > 0)) return null;
-    const feeRatePerSide = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE;
+    const feeRatePerSide = sellFeeRateFor(body);
     if (sized.sellQty * price * (1 - feeRatePerSide) - body.costBasis < 0.01) return null;
     return sized.sellQty;
   };

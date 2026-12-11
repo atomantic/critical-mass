@@ -1,0 +1,1 @@
+- Take-profit sells on a higher fee tier now clear break-even. The minimum sell price used to assume a 0.1% sell fee, so an account paying 0.6% could have a take-profit planned below cost. The engine now prices the sell fee at the fee rate the position's own buys paid, when that is higher. Funds paying 0.1% or less, and zero-fee funds, keep the same take-profit prices.

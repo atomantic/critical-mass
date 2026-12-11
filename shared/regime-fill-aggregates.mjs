@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, baseFeeCashflow } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, baseFeeCashflow, isBaseAssetFee } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -25,7 +25,7 @@ const time = row => {
 // Pairing remains owned by the shared cycle rules; this projection never
 // mutates fill rows or trading state.
 export function aggregateRegimeFills(rows, baseCurrency = '') {
-  const pairing = pairCycleFills(rows)
+  const pairing = pairCycleFills(rows, baseCurrency)
   const cycles = new Map()
   const buysByKey = new Map()
   const sellsByOrder = new Map()
@@ -33,6 +33,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
   let sellCount = 0
   const buyOrderIds = new Set()
   const feesByGroup = new Map()
+  const quoteFee = row => (isBaseAssetFee(row, baseCurrency) ? 0 : (row.netFee || 0))
   let baseFees = 0
   for (const row of rows) {
     const id = row.cycleId || 'current'
@@ -62,7 +63,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       cycle.totalBought += row.size || 0
       // Raw-fill total cost behind the Filled Orders cycle rows' average entry.
       // This per-cycle breakdown is distinct from paired realized P&L above.
-      cycle.totalCost += quoteOf(row) + (row.netFee || 0)
+      cycle.totalCost += quoteOf(row) + quoteFee(row)
       const key = buyPairKey(row)
       if (!buysByKey.has(key)) buysByKey.set(key, [])
       buysByKey.get(key).push(row)
@@ -70,7 +71,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       sellCount++
       cycle.exitCount++
       cycle.totalSold += row.size || 0
-      cycle.totalProceeds += quoteOf(row) - (row.netFee || 0)
+      cycle.totalProceeds += quoteOf(row) - quoteFee(row)
       if (!sellsByOrder.has(sellPairKey(row))) sellsByOrder.set(sellPairKey(row), [])
       sellsByOrder.get(sellPairKey(row)).push(row)
     }

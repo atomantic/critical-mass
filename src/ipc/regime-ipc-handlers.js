@@ -17,6 +17,7 @@ const configUtils = require('../config/config-utils');
 const dryRunState = require('../engine/dry-run-state');
 const regimeStateStore = require('../regime/regime-state-store');
 const { roundUSDC } = require('../regime/volatility-utils');
+const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
@@ -305,6 +306,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
           const maxChanged = hasMaxOverride && peeked.configOverrides.maxUsdcDeployed !== nextMax;
           if (peeked.position.depositedCapital !== nextDeposited || Number(peeked.position.originalCapital) > 0 || maxChanged) {
             const nextPosition = { ...peeked.position, depositedCapital: nextDeposited, originalCapital: 0 };
+            recordCapitalChange(nextPosition, resolveDepositedCapital(peeked.position), nextDeposited);
             const nextOverrides = maxChanged
               ? { ...peeked.configOverrides, maxUsdcDeployed: nextMax }
               : peeked.configOverrides;
@@ -334,6 +336,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       }
       if (saved?.position
         && (saved.position.depositedCapital !== nextDeposited || Number(saved.position.originalCapital) > 0)) {
+        recordCapitalChange(saved.position, resolveDepositedCapital(saved.position), nextDeposited);
         saved.position.depositedCapital = nextDeposited;
         saved.position.originalCapital = 0;
         saveFundRegimeState(exchange, resolvedPair, saved);

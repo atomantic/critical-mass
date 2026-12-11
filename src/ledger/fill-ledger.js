@@ -23,7 +23,7 @@ const { fmtCurrency } = require('../shared-utils');
 const { LEDGER_FORMAT_VERSION, maxLedgerFormatVersion, findInvalidLedgerReason } = require('../storage/persisted-payload-validation');
 const { createContextLogger } = require('../logger');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { isBodyOwnedFill } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 // Realized P&L derivation (issue #1613).
 const realized = require('./fill-ledger-realized');
 const { createCycleApplication } = require('./fill-ledger-cycle-application');
@@ -822,7 +822,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       }
 
       if (fill.side === 'buy') {
-        const costBasis = fill.quoteAmount + fill.netFee;
+        const costBasis = fill.quoteAmount + quoteFeeOf(fill, baseCurrency);
         totalAsset = roundAsset(totalAsset + fill.size);
         totalCostBasis = roundUSDC(totalCostBasis + costBasis);
         uniqueBuyOrders.add(fill.orderId);
@@ -1040,7 +1040,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     for (const fill of fillsToAggregate) {
       totalSize += fill.size;
       totalValue += fill.quoteAmount;
-      totalFees += fill.netFee;
+      totalFees += quoteFeeOf(fill, baseCurrency);
       if (fill.timestamp <= earliestTs) {
         earliestTs = fill.timestamp;
         cycleId = fill.cycleId ?? null;
@@ -1065,6 +1065,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     cycleIndex,
     logger,
     exchange,
+    baseCurrency,
     cycleCompletionRatio,
     persist,
     bumpLedgerVersion,
@@ -1178,6 +1179,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     sealLegacyClosedBuys,
     claimCapitalCredit,
   } = createBookingStore({
+    baseCurrency,
     fills,
     orderIdIndex,
     getFillsForOrder,

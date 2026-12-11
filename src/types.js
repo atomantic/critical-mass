@@ -369,6 +369,7 @@
  * @property {number} [initialCapital]
  * @property {number} [originalCapital] - Legacy capital before explicit deposits were tracked
  * @property {number} [depositedCapital] - Operator deposits, excluding profits
+ * @property {Array<{at: number, depositedCapital: number}>} [capitalHistory] - Principal changes since #2920 (absent until the first change), capped; weights APY and return percentages
  * @property {number} [dcaImportedAllocation] - DCA allocation already attributed to depositedCapital by a DCA import (#860 watermark)
  * @property {string[]} [announcedCaps]
  * @property {number} [lastHourlySummaryEventAt]
@@ -480,6 +481,7 @@
  * @property {number} reservesValue - Marked value of reserve inventory
  * @property {boolean} priceUnknown - A market mark is required to display market-valued returns
  * @property {number} capitalBasis - Deposited capital, with legacy starting capital as fallback
+ * @property {number} [averageCapital] - Time-weighted principal return percentages are measured against; present only when capital changes were recorded
  */
 
 /**

@@ -74,6 +74,7 @@ const make = (overrides = {}, { adapter: adapterOver = {}, executor: executorOve
     placeBodyTp: log('placeBodyTp', async () => {}),
     planBodyTp: () => ({ skip: 'test' }),
     sizeBodyTpAt: (body) => ({ sellQty: body.assetQty, holdbackQty: 0, fullQtyFallback: false }),
+    sellFeeRateFor: () => 0.001,
     linkBodyBuysToTp: log('linkBodyBuysToTp'),
     recoverUnbookedOwnedEntryTranches: log('recoverUnbookedOwnedEntryTranches', async () => 0),
     sealLegacyClosure: log('sealLegacyClosure', () => 0),
@@ -593,6 +594,28 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
     assert.deepEqual(positionState.orphanGate, sentinel);
     assert.equal(saves.at(-1), orders[0].orderId);
   });
+
+  // #2915: adoption prices the sell fee like placement does, so an orphan that
+  // nets above cost only at the 10 bps default is not adopted on a higher tier.
+  for (const [label, feeRate, adopted] of /** @type {const} */ ([
+    ['adopts an orphan that clears cost at the body\'s fee rate', 0.001, true],
+    ['does not adopt an orphan that sells below cost at the body\'s observed fee rate', 0.05, false],
+  ])) {
+    it(label, async () => {
+      const body = bodyE();
+      const orphan = ownOrphan({ orderId: 'adopt-fee', size: body.assetQty, originalSize: body.assetQty, price: 105 });
+      const { api, positionState } = make({
+        sellFeeRateFor: () => feeRate,
+        loadLiveState: () => { positionState.celestialBodies = [body]; return true; },
+      }, { adapter: {
+        getOpenOrders: async () => [orphan],
+        cancelOrder: async () => ({ success: true }),
+        getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }),
+      } });
+      await api.restoreAll();
+      assert.equal(body.tpOrderId === orphan.orderId, adopted);
+    });
+  }
 
   it('round 6 (M4): a re-run that changes only the gate saves live state', async () => {
     // Startup sees an incomplete listing showing an own orphan: the sentinel

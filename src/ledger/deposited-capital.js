@@ -1,4 +1,6 @@
 // @ts-check
+const { roundUSDC } = require('../regime/volatility-utils');
+
 /**
  * Single precedence rule for a fund's principal (operator deposits, excluding
  * profits), shared by the APY calculator and the drawdown guard so ROI/APY
@@ -29,4 +31,77 @@ const resolveDepositedCapital = (positionState, config) => {
   return 0;
 };
 
-module.exports = { resolveDepositedCapital };
+/** Most entries a fund's capitalHistory keeps; the oldest two merge past this. */
+const CAPITAL_HISTORY_LIMIT = 32;
+
+/**
+ * Time-weighted average of the recorded principal over [startTime, now]
+ * (#2920), so a late deposit or withdrawal does not rewrite the denominator of
+ * the whole history. Each entry holds from its `at` until the next one; the
+ * first extends back to startTime. Entries at 0 (auto-derive) carry no known
+ * principal and are left out of the weighting.
+ * Returns null when there is no history or nothing to weigh, so callers fall
+ * back to the current principal exactly as before.
+ *
+ * @param {Array<{at: number, depositedCapital: number}>|undefined} history
+ * @param {number|null|undefined} startTime
+ * @param {number} now
+ * @returns {number|null}
+ */
+const averageDepositedCapital = (history, startTime, now) => {
+  const start = Number(startTime);
+  if (!Array.isArray(history) || history.length === 0 || !(start > 0) || !(now > start)) return null;
+  let weighted = 0;
+  let span = 0;
+  history.forEach((entry, i) => {
+    const capital = Number(entry?.depositedCapital);
+    if (!(capital > 0)) return;
+    const from = i === 0 ? start : Math.max(Number(entry.at) || start, start);
+    const next = Number(history[i + 1]?.at);
+    const to = Math.min(i + 1 < history.length && Number.isFinite(next) ? next : now, now);
+    if (to <= from) return;
+    weighted += capital * (to - from);
+    span += to - from;
+  });
+  return span > 0 ? weighted / span : null;
+};
+
+/**
+ * Record a change of the fund's principal on positionState.capitalHistory
+ * (#2920). Appends only on an actual change, replaces the array rather than
+ * mutating it, and keeps it at CAPITAL_HISTORY_LIMIT by merging the two oldest
+ * entries into one holding their time-weighted capital, which leaves the
+ * average unchanged. The first change also seeds the prior principal at
+ * engineStartTime, so the period before the change is weighted too. Funds
+ * with no change recorded have no history and keep today's behavior.
+ *
+ * @param {{ capitalHistory?: Array<{at: number, depositedCapital: number}>, engineStartTime?: number|null }} positionState
+ * @param {number} prevCapital - principal in effect before the change (0 = auto-derive)
+ * @param {number} nextCapital - principal after the change
+ * @param {number} [now]
+ * @returns {boolean} whether an entry was appended
+ */
+const recordCapitalChange = (positionState, prevCapital, nextCapital, now = Date.now()) => {
+  if (!positionState || prevCapital === nextCapital) return false;
+  const history = Array.isArray(positionState.capitalHistory) ? [...positionState.capitalHistory] : [];
+  const start = Number(positionState.engineStartTime);
+  if (history.length === 0 && prevCapital > 0 && start > 0 && start < now) {
+    history.push({ at: start, depositedCapital: prevCapital });
+  }
+  history.push({ at: now, depositedCapital: nextCapital });
+  if (history.length > CAPITAL_HISTORY_LIMIT) {
+    const [a, b, c] = history;
+    const heldA = a.depositedCapital > 0 ? b.at - a.at : 0;
+    const heldB = b.depositedCapital > 0 ? c.at - b.at : 0;
+    const merged = heldA + heldB > 0
+      ? (a.depositedCapital * heldA + b.depositedCapital * heldB) / (heldA + heldB)
+      : 0;
+    history.splice(0, 2, { at: a.at, depositedCapital: roundUSDC(merged) });
+  }
+  positionState.capitalHistory = history;
+  return true;
+};
+
+module.exports = {
+  resolveDepositedCapital, averageDepositedCapital, recordCapitalChange, CAPITAL_HISTORY_LIMIT,
+};
