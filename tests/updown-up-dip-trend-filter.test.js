@@ -166,4 +166,9 @@ describe('GET /api/updown/up-dip', () => {
     assert.equal(body.shadow.filter.blocking, true);
     assert.equal(routeWith({ upDipPaper: { getStatus: () => ({}) } }).shadow, null);
   });
+  it('returns the swing book beside the shadow book', () => {
+    const body = routeWith({ upDipPaper: { getStatus: () => ({}) }, upDipSwing: { getStatus: () => ({ summary: { cycles: 2 } }) } });
+    assert.equal(body.swing.summary.cycles, 2);
+    assert.equal(routeWith({ upDipPaper: { getStatus: () => ({}) } }).swing, null);
+  });
 });

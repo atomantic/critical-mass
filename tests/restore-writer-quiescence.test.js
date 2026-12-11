@@ -559,6 +559,21 @@ describe('settings route is wired to the quiescence gate', () => {
     assert.deepEqual(order, ['paper:stop', 'shadow:stop', 'shadow:reload', 'shadow:start', 'paper:reload']);
   });
 
+  it('pauses and reloads the swing book with the other paper books', async () => {
+    const order = [];
+    const book = (name, running) => ({
+      isRunning: () => running,
+      stop: () => { running = false; order.push(`${name}:stop`); },
+      reload: () => order.push(`${name}:reload`),
+      start: () => order.push(`${name}:start`),
+    });
+    const lifecycle = upDipLifecycle({ upDipPaper: book('paper', false), upDipShadow: book('shadow', false), upDipSwing: book('swing', true), cryptocomCandles: null });
+    assert.equal(lifecycle.writers().length, 3);
+    const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(lifecycle.writers) } });
+    await invoke();
+    assert.ok(order.includes('swing:stop') && order.includes('swing:reload') && order.includes('swing:start'));
+  });
+
   it('holds BTC index history while the archive is applied, even when applying fails', async () => {
     const order = [];
     const invoke = setup(okIPC(), [], { extraDeps: { getGatewayWriters: restoreWriters(() => feedWriters({ pauseHistory: async () => { order.push('pause'); }, resumeHistory: () => { order.push('resume'); }, pauseSeconds: async () => {}, resumeSeconds: () => {} })) } });

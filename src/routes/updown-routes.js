@@ -159,13 +159,14 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
+ * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipSwing?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
  */
 const registerUpdownRoutes = (app, deps) => {
   const {
     updownService,
     upDipPaper = null,
     upDipShadow = null,
+    upDipSwing = null,
     upDipHeld = null,
     appQuotes = null,
     cryptocomCandles = null,
@@ -372,7 +373,7 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  // Archive a paper book (main, shadow or perp) and start it empty without a restart.
+  // Archive a paper book (main, shadow, swing or perp) and start it empty without a restart.
   app.post('/api/updown/paper/reset', (req, res) => {
     const book = req.body?.book;
     try {
@@ -409,9 +410,11 @@ const registerUpdownRoutes = (app, deps) => {
   // --- Up dip setup: PAPER recommendations only (no order paths) ---
   app.get('/api/updown/up-dip', (req, res) => {
     if (!upDipPaper) return res.status(503).json({ success: false, error: 'Up dip paper tracker not running' });
-    // shadow: the daily-trend-filtered SHADOW paper book (null when not running).
+    // shadow: the daily-trend-filtered SHADOW paper book; swing: the multi-day SWING
+    // paper book (each null when not running).
     const paper = upDipPaper.getStatus();
     res.json({ success: true, ...paper, shadow: upDipShadow ? upDipShadow.getStatus() : null,
+      swing: upDipSwing ? upDipSwing.getStatus() : null,
       // held: the operator's own contract (null when none is tracked; absent when not running).
       ...(upDipHeld ? { held: upDipHeld.getStatus(paper.latest) } : {}),
       // quotes: the app's spread in force, listing and source comparison.

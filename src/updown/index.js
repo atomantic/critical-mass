@@ -14,6 +14,7 @@ const { createUpDownService } = require('./updown-service');
 const { createPriceSources } = require('./price-source');
 const { createCryptocomCandles } = require('./cryptocom-candles');
 const { createUpDipPaper } = require('./up-dip-paper');
+const { SWING_DIP_PARAMS, createSwingDipRule } = require('./swing-dip-setup');
 const { createUpDipHeld } = require('./up-dip-held');
 const { createAppQuotes } = require('./app-quotes');
 const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./up-dip-trend-filter');
@@ -64,7 +65,7 @@ const createFeature = (ctx, built) => {
     isMaintenanceActive,
     getContractHalfSpread: getUpDipHalfSpread,
     // Built below; read when a reset is requested.
-    upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow }),
+    upDipBooks: () => ({ main: upDipPaper, shadow: upDipShadow, swing: upDipSwing }),
   });
   btcFeedService.subscribeIndex(({ value, timestamp }) => updownService.handlePriceTick(value, timestamp, 'cryptocom'));
   btcFeedService.subscribeCoinbaseTrades?.(({ price, size, timestamp }) => {
@@ -120,6 +121,23 @@ const createFeature = (ctx, built) => {
     }),
     onChange: () => io.to('updown').emit('updown:up-dip', {}),
   });
+  // SWING paper book: the flush dip held for days on one contract, its floor the stop and
+  // its ceiling the win (swing-dip-setup.js), with the shadow book's daily-trend filter.
+  const upDipSwing = createUpDipPaper({
+    getCandles: cryptocomCandles.getWitnessedCandles,
+    getHalfSpread: getUpDipHalfSpread,
+    pick: appQuotes.pick,
+    archiveDir: upDipArchiveDir,
+    statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-swing.json'),
+    backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'swing-dip-report.json'),
+    writeJSON,
+    logger: createContextLogger({ module: 'up-dip-swing' }),
+    label: 'up-dip swing',
+    params: SWING_DIP_PARAMS,
+    rule: createSwingDipRule({ params: SWING_DIP_PARAMS }),
+    entryFilter: createDailyTrendEntryFilter(DAILY_TREND_PARAMS),
+    onChange: () => io.to('updown').emit('updown:up-dip', {}),
+  });
 
   ctx.onIpcEvent(createBtcTickListener({
     getDefaultPair, candleCache,
@@ -128,10 +146,10 @@ const createFeature = (ctx, built) => {
   return {
     name: 'updown', room: 'updown',
     routes: (app) => registerFeatureRoutes(app, {
-      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipHeld, appQuotes, cryptocomCandles, writeJSON,
+      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes, cryptocomCandles, writeJSON,
     }),
     ...updownLifecycle(updownService, { isMaintenanceActive, track, log }),
-    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, cryptocomCandles }, isMaintenanceActive)],
+    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipSwing, cryptocomCandles }, isMaintenanceActive)],
     health: () => summarizeUpDown(updownService.getStatus()),
   };
 };
