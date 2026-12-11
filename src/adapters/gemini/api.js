@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared,
 } = require('../normalize');
 const { createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
@@ -293,47 +293,26 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @param {string|null} [fallbackProductId]
    * @param {AbortSignal} [signal]
    */
-  const priceTradeFees = async (trades, fallbackProductId, signal) => {
-    const rates = new Map();
-    for (const trade of trades) {
-      signal?.throwIfAborted();
-      const { base, quote } = splitGeminiSymbol(trade.productId || fallbackProductId || 'btcusd');
-      const feeCurrency = String(trade.feeCurrency || quote).trim().toUpperCase() || quote;
-      trade.feeCurrency = quote;
-      if (trade.commission === 0 || feeCurrency === quote) continue;
-
-      const market = `${feeCurrency}-${quote}`;
+  const priceTradeFees = (trades, fallbackProductId, signal) => priceTradeFeesShared(trades, {
+    exchange: 'gemini',
+    label: '[gemini]',
+    split: (trade) => splitGeminiSymbol(trade.productId || fallbackProductId || 'btcusd'),
+    signal,
+    fetchRate: async (feeCurrency, quote, sig) => {
       try {
-        if (feeCurrency !== base && !rates.has(market)) {
-          let marketRate;
-          try {
-            marketRate = await fetchTickerPrice(`${feeCurrency}${quote}`.toLowerCase(), market, signal);
-          } catch (directErr) {
-            signal?.throwIfAborted();
-            // Gemini only lists one orientation for many pairs (e.g. btcusd, not usdbtc).
-            // Fall back to the inverse ticker when the direct pair is unavailable.
-            try {
-              const inversePrice = await fetchTickerPrice(`${quote}${feeCurrency}`.toLowerCase(), `${quote}-${feeCurrency}`, signal);
-              marketRate = 1 / inversePrice;
-            } catch {
-              throw directErr;
-            }
-          }
-          rates.set(market, marketRate);
+        return await fetchTickerPrice(`${feeCurrency}${quote}`.toLowerCase(), `${feeCurrency}-${quote}`, sig);
+      } catch (directErr) {
+        sig?.throwIfAborted();
+        // Gemini only lists one orientation for many pairs (e.g. btcusd, not usdbtc).
+        // Fall back to the inverse ticker when the direct pair is unavailable.
+        try {
+          return 1 / await fetchTickerPrice(`${quote}${feeCurrency}`.toLowerCase(), `${quote}-${feeCurrency}`, sig);
+        } catch {
+          throw directErr;
         }
-        const rate = feeCurrency === base ? trade.price : rates.get(market);
-        if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError('gemini', market, rate);
-        trade.commission *= rate;
-      } catch (cause) {
-        signal?.throwIfAborted();
-        throw Object.assign(new Error(`[gemini] fee price unavailable for ${market} on trade ${trade.tradeId}`, { cause }), {
-          incompleteFills: true,
-          feePriceUnavailable: true,
-        });
       }
-    }
-    signal?.throwIfAborted();
-  };
+    },
+  });
 
   /**
    * Get current bid/ask for a product
@@ -961,6 +940,5 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
 
 module.exports = {
   createGeminiAdapter,
-  createRestThrottle,
   isRetryableRateLimit,
 };

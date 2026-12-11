@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 
 const { useVirtualClock } = require('./virtual-clock');
-const { createGeminiAdapter, createRestThrottle, isRetryableRateLimit } = require('../src/adapters/gemini/api');
+const { createGeminiAdapter, isRetryableRateLimit } = require('../src/adapters/gemini/api');
+const { createRestThrottle } = require('../src/adapters/http');
 const { collectOrderFillsWithRetry } = require('../src/adapters/base-adapter');
 const { toGeminiSymbol } = require('../src/adapters/gemini/symbol');
 

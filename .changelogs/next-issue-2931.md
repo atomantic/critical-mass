@@ -1,0 +1,1 @@
+- The `npm test` failure summary now names the right test file and suite for each failure when several test files run at once, instead of sometimes borrowing a suite name from a different file.

@@ -504,4 +504,26 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
     assert.match(crashed.stdout(), /fixture load crash/);
     assert.match(crashed.stdout(), /Tests: 1, pass: 0, fail: 1/);
   });
+
+  it('labels a failure with the suite chain of its own file when test ids collide across files', async () => {
+    const quietReporter = require('./helpers/quiet-reporter');
+    const failingFile = '/fixtures/failing-suite.test.js';
+    const passingFile = '/fixtures/passing-suite.test.js';
+    // Each file numbers its tests from 1, so both files use testId 1 and 2. The
+    // passing file enqueues last, so an id-only lookup would name the failure after it.
+    async function* events() {
+      yield { type: 'test:enqueue', data: { testId: 1, parentId: 0, name: 'failing suite', entryFile: failingFile } };
+      yield { type: 'test:enqueue', data: { testId: 2, parentId: 1, name: 'breaks here', entryFile: failingFile } };
+      yield { type: 'test:enqueue', data: { testId: 1, parentId: 0, name: 'passing suite', entryFile: passingFile } };
+      yield { type: 'test:enqueue', data: { testId: 2, parentId: 1, name: 'passes quietly', entryFile: passingFile } };
+      yield {
+        type: 'test:fail',
+        data: { testId: 2, parentId: 1, name: 'breaks here', entryFile: failingFile, line: 3, column: 5, details: { error: { message: 'fixture chain failure' } } },
+      };
+    }
+    let output = '';
+    for await (const chunk of quietReporter(events())) output += chunk;
+    assert.match(output, /^✖ \/fixtures\/failing-suite\.test\.js:3:5 — failing suite > breaks here$/m);
+    assert.doesNotMatch(output, /passing suite/);
+  });
 });

@@ -11,8 +11,8 @@ dry-run-state.json
 admin/dist/
 tmp-*
 *.png
-!docs/*.png
 !umbrel/gallery/*.png
+docs/superpowers/
 .ghostty-theme
 .claude/
 .antigravitycli/

@@ -403,13 +403,13 @@ const createMarketDataService = (exchange, pair) => {
    */
   const updateMetrics = async (adapter, productId) => {
     const now = Math.floor(Date.now() / 1000);
-    const oneHourAgo = now - 3600;
     const fourHoursAgo = now - 14400;
 
     let candles1m, candles5m;
 
+    // 4 h of 1-minute candles: the volatility baseline's window (#2913).
     const [result1m, result5m] = await Promise.allSettled([
-      adapter.getCandles(productId, oneHourAgo, now, 'ONE_MINUTE'),
+      adapter.getCandles(productId, fourHoursAgo, now, 'ONE_MINUTE'),
       adapter.getCandles(productId, fourHoursAgo, now, 'FIVE_MINUTE'),
     ]);
 

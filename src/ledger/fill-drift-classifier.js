@@ -96,4 +96,4 @@ const createFillDriftClassifier = ({ exchange, pair, getOrder, isKnownToFund, lo
   return { classify };
 };
 
-module.exports = { createFillDriftClassifier, MAX_LOOKUPS_PER_SWEEP };
+module.exports = { createFillDriftClassifier };

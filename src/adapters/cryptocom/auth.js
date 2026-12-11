@@ -100,6 +100,5 @@ const createAuthenticatedRequest = (method, params, apiKey, apiSecret) => {
 module.exports = {
   generateSignature,
   createAuthenticatedRequest,
-  sortParams,
   buildParamString,
 };
