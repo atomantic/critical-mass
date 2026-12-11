@@ -5,11 +5,19 @@
  * back-edge and keep every settings update on the shared config write lock.
  */
 
-const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES } = require('../regime-preset-contract');
+const {
+  DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_FIELD_RULES, LEGACY_PRESET_FIELD_RULES, RETIRED_PRESET_FIELD_RULES,
+} = require('../regime-preset-contract');
 
-const AGGRESSIVENESS_SCHEMA = { ...PRESET_FIELD_RULES, ...LEGACY_PRESET_FIELD_RULES };
+const AGGRESSIVENESS_SCHEMA = { ...PRESET_FIELD_RULES, ...LEGACY_PRESET_FIELD_RULES, ...RETIRED_PRESET_FIELD_RULES };
+
 const PRESETS_CONFIG_SCHEMA = Object.fromEntries(
   Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS).map(level => [level, { type: 'object', fields: AGGRESSIVENESS_SCHEMA }])
+);
+
+/** @param {Record<string, unknown>} [values] */
+const withoutRetired = (values = {}) => Object.fromEntries(
+  Object.entries(values).filter(([key]) => !Object.hasOwn(RETIRED_PRESET_FIELD_RULES, key)),
 );
 
 /**
@@ -61,7 +69,7 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, mutateConfigAs
     const merged = {};
     for (const level of Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS)) {
       const valid = {};
-      for (const [key, value] of Object.entries(saved[level] || {})) {
+      for (const [key, value] of Object.entries(withoutRetired(saved[level]))) {
         if (isPresetValueInBounds(key, value)) {
           valid[key] = value;
         } else {
@@ -80,7 +88,8 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, mutateConfigAs
     const overrides = {};
     for (const level of Object.keys(DEFAULT_AGGRESSIVENESS_PRESETS)) {
       const defaults = DEFAULT_AGGRESSIVENESS_PRESETS[level];
-      const requested = { ...current[level], ...updates[level] };
+      const stored = withoutRetired(current[level]);
+      const requested = { ...stored, ...withoutRetired(updates[level]) };
       effective[level] = { ...defaults, ...requested };
       if (Object.hasOwn(updates, level)) {
         // Use the same bounds fallback as GET, against the fresh data read
@@ -93,7 +102,7 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, mutateConfigAs
         for (const error of result.errors) errors.push(`${level}.${error}`);
       }
       // Keys merely echoed back by the editor at their default value are not pinned.
-      const diff = presetOverrides(defaults, requested, current[level] || {});
+      const diff = presetOverrides(defaults, requested, stored);
       if (Object.keys(diff).length) overrides[level] = diff;
     }
 

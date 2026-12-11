@@ -35,8 +35,15 @@ const LEGACY_PRESET_FIELD_RULES = {
   sizeMultiplier: { type: 'number', min: 0.1, max: 10 },
 };
 
+// Fields presets used to set and no longer do. A stored value is ignored on read,
+// dropped on the next save, and still accepted from an editor that echoes it.
+const RETIRED_PRESET_FIELD_RULES = {
+  maxCycleBuys: REGIME_FIELD_RULES.maxCycleBuys,
+};
+
 module.exports = {
   DEFAULT_AGGRESSIVENESS_PRESETS,
+  RETIRED_PRESET_FIELD_RULES,
   MERGE_PROXIMITY_BOUNDS,
   PRESET_KEYS,
   PRESET_FIELD_RULES,

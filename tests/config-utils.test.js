@@ -1381,6 +1381,19 @@ describe('getAggressivenessPresets', () => {
     assert.equal(result.moderate.kFactor, DEFAULT_AGGRESSIVENESS_PRESETS.moderate.kFactor);
   });
 
+  it('no longer sets Max Cycle Buys, even where an old save stored it', () => {
+    setupFsMocks({ base: { exchanges: {}, global: { aggressivenessPresets: { maximum: { maxCycleBuys: 50, kFactor: 0.4 } } } }, user: null });
+    const result = getAggressivenessPresets();
+    for (const level of Object.keys(result)) assert.equal(Object.hasOwn(result[level], 'maxCycleBuys'), false, level);
+    assert.equal(result.maximum.kFactor, 0.4);
+  });
+
+  it('drops a stored Max Cycle Buys on the next preset save and accepts an echoed one', () => {
+    const mocks = setupFsMocks({ base: { exchanges: {}, global: { aggressivenessPresets: { maximum: { maxCycleBuys: 50, kFactor: 0.4 } } } }, user: null });
+    updateAggressivenessPresets({ maximum: { kFactor: 0.45, maxCycleBuys: 50 } });
+    assert.deepEqual(mocks.written().global.aggressivenessPresets, { maximum: { kFactor: 0.45 } });
+  });
+
   it('merges user-customized presets over defaults', () => {
     const baseConfig = {
       exchanges: {},

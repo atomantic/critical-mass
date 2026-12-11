@@ -83,7 +83,6 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     key: 'maxCycleBuys', default: 500, type: 'number', min: 3, max: 1000,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Max Cycle Buys',
     hint: 'Max buys per cycle before pausing entries',
-    preset: { order: 10, conservative: 10, moderate: 15, aggressive: 25, maximum: 50 },
   },
   {
     key: 'minOrderSizeUsdc', default: 5, type: 'number', min: 1, max: 100,
