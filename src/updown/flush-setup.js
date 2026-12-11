@@ -389,6 +389,7 @@ const replayFlushSetup = (candles, params = FLUSH_SETUP_PARAMS) => {
 
 module.exports = {
   FLUSH_SETUP_PARAMS,
+  STALE_ENTRY_RESET,
   createFlushSetupState,
   stepFlushSetup,
   createFlushSetupTracker,
