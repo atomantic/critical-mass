@@ -369,11 +369,12 @@ describe('mutation/socket status ordering', () => {
   it('keeps the last valid stopped state and shows inline Retry when a mutation refresh fails', async () => {
     httpStatus = { ...runningStatus(), position: { ...runningStatus().position, cycleBuys: 3 } }
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Reset cycle & resume buying' }))
     mutationResponse = async () => reply({ success: true, status: runningStatus() })
     statusResponse = async () => reply({ error: 'Engine status timed out' }, 504)
+    // The banner button posts the reset directly; there is no confirmation dialog.
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset cycle & resume buying' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     emitStatus(stoppedStatus(61000))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset cycle & resume buying' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Engine status timed out')
     expect(screen.getByRole('alert').textContent).toContain('Showing last good data (stale)')
     expectNoRunningPanels()
