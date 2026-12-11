@@ -1,4 +1,0 @@
-- The fund page has an Entry switch (Single orders | Ladder) above the open orders. A switch made there is one-off and never changes your saved Entry Mode.
-- A ladder built while the saved mode is single orders goes back to single orders when its last rung fills or it is cancelled.
-- Single orders chosen while the saved mode is Ladder last until the cycle closes.
-- Cancel Ladder no longer switches the saved Entry Mode to Reactive.
