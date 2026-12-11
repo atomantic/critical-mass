@@ -39,6 +39,7 @@ const createCycleApplication = (state) => {
     liveCycleId: state.currentCycleId,
     liveCycleStartedAt: state.currentCycleStartedAt,
     cycleCompletionRatio,
+    baseCurrency: state.baseCurrency,
     ...options,
   });
 

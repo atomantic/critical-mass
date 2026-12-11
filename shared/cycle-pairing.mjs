@@ -131,11 +131,32 @@ export const feeOf = (fill) => fill.netFee ?? fill.fee ?? 0;
  * @returns {number}
  */
 export function baseFeeCashflow(fill, baseCurrency) {
-  const asset = String(fill?.feeAsset || '').toUpperCase();
-  if (!asset || asset === 'USDC' || asset !== baseCurrency?.toUpperCase()) return 0;
+  if (!isBaseAssetFee(fill, baseCurrency)) return 0;
   const fee = Number(fill.netFee);
   return Number.isFinite(fee) ? fee : 0;
 }
+
+/**
+ * Whether a fill's fee was charged in the fund's base asset (units of that
+ * asset, not quote dollars). The single rule behind the reserve cashflow and
+ * every quote-denominated fee reader.
+ * @param {any} fill
+ * @param {string} [baseCurrency]
+ * @returns {boolean}
+ */
+export function isBaseAssetFee(fill, baseCurrency) {
+  const asset = String(fill?.feeAsset || '').toUpperCase();
+  return Boolean(asset) && asset !== 'USDC' && asset === baseCurrency?.toUpperCase();
+}
+
+/**
+ * Fee of a fill in quote currency: zero when it was charged in the base asset
+ * (that fee reduces reserves instead), else feeOf.
+ * @param {any} fill
+ * @param {string} [baseCurrency]
+ * @returns {number}
+ */
+export const quoteFeeOf = (fill, baseCurrency) => (isBaseAssetFee(fill, baseCurrency) ? 0 : feeOf(fill));
 
 /** @param {Iterable<any>} fills @param {string} [baseCurrency] @returns {number} */
 export function sumBaseFeeCashflow(fills, baseCurrency) {
@@ -153,18 +174,19 @@ export function sumBaseFeeCashflow(fills, baseCurrency) {
 export const isBodyOwnedFill = (fill) => Boolean(fill.isBodyOwned || fill.isSatellite || fill.bodyId);
 
 /**
- * Cost of a buy fill (quote + fee).
+ * Cost of a buy fill (quote + quote-currency fee).
  * @param {any} fill
+ * @param {string} [baseCurrency]
  * @returns {number}
  */
-export const buyFillCost = (fill) => quoteOf(fill) + feeOf(fill);
+export const buyFillCost = (fill, baseCurrency) => quoteOf(fill) + quoteFeeOf(fill, baseCurrency);
 
 /**
  * Proceeds of a sell fill (quote − fee).
  * @param {any} fill
  * @returns {number}
  */
-const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
+const sellFillProceeds = (fill, baseCurrency) => quoteOf(fill) - quoteFeeOf(fill, baseCurrency);
 
 /**
  * @typedef {Object} PairedBuy
@@ -215,15 +237,16 @@ const sellFillProceeds = (fill) => quoteOf(fill) - feeOf(fill);
  * Quote/fee and per-row proceeds retain separate sums: subtracting aggregate fees
  * would change floating-point results in the pairing path.
  * @param {Iterable<any>} fills
+ * @param {string} [baseCurrency]
  * @returns {Map<string, {orderId: string, size: number, quote: number, fee: number,
  *   proceeds: number, bodyId: string|null, timestamp: number, pnl: number|null,
  *   holdback: number|null, reservesSold: number, costBasis: number|null, untrackedSell: boolean}>}
  */
-export function foldSellAnnotations(fills) {
+export function foldSellAnnotations(fills, baseCurrency) {
   const sells = new Map();
   for (const fill of fills) {
     if (fill.side !== 'sell') continue;
-    const next = sellOrderOf(fill);
+    const next = sellOrderOf(fill, baseCurrency);
     const previous = sells.get(next.orderId);
     if (!previous) {
       sells.set(next.orderId, next);
@@ -240,13 +263,13 @@ export function foldSellAnnotations(fills) {
   return sells;
 }
 
-function sellOrderOf(fill) {
+function sellOrderOf(fill, baseCurrency) {
   return {
     orderId: sellPairKey(fill),
     size: fill.size || 0,
     quote: quoteOf(fill),
-    fee: feeOf(fill),
-    proceeds: sellFillProceeds(fill),
+    fee: quoteFeeOf(fill, baseCurrency),
+    proceeds: sellFillProceeds(fill, baseCurrency),
     bodyId: fill.bodyId || null,
     timestamp: fill.timestamp || 0,
     pnl: fill.bodyPnl ?? fill.satellitePnl ?? null,
@@ -280,8 +303,8 @@ function mergeBuyMetadata(buy, fill) {
   if (consumedBy) buy.consumedBy = mergeConsumedBy(buy.consumedBy, consumedBy);
 }
 
-/** @param {Iterable<any>} fills @returns {Map<string, PairedBuy>} */
-function aggregateBuys(fills) {
+/** @param {Iterable<any>} fills @param {string} [baseCurrency] @returns {Map<string, PairedBuy>} */
+function aggregateBuys(fills, baseCurrency) {
   const buys = new Map();
   for (const f of fills) {
     if (f.side !== 'buy') continue;
@@ -289,13 +312,13 @@ function aggregateBuys(fills) {
     const ex = buys.get(key);
     if (ex) {
       ex.size += f.size || 0;
-      ex.cost += buyFillCost(f);
+      ex.cost += buyFillCost(f, baseCurrency);
       mergeBuyMetadata(ex, f);
     } else {
       buys.set(key, {
         key,
         size: f.size || 0,
-        cost: buyFillCost(f),
+        cost: buyFillCost(f, baseCurrency),
         sellOrderId: f.sellOrderId || null,
         bodyId: f.bodyId || null,
         isBodyOwned: isBodyOwnedFill(f),
@@ -471,13 +494,14 @@ function priceSells(sells) {
 /**
  * Pair buys to sells and price every sell. See the module header for the rules.
  * @param {Iterable<any>} fills - raw ledger fill rows (partials not pre-aggregated)
+ * @param {string} [baseCurrency] - Fund base; fees charged in it are not quote dollars
  * @returns {CyclePairing}
  */
-export function pairCycleFills(fills) {
+export function pairCycleFills(fills, baseCurrency) {
   // Materialize once so single-pass iterables retain their public contract.
   const rows = [...fills];
-  const buys = aggregateBuys(rows);
-  const sells = new Map([...foldSellAnnotations(rows)].map(([id, sell]) => [id, pairedSellOf(sell)]));
+  const buys = aggregateBuys(rows, baseCurrency);
+  const sells = new Map([...foldSellAnnotations(rows, baseCurrency)].map(([id, sell]) => [id, pairedSellOf(sell)]));
   const redirects = redirectOrphanSellIds(buys, sells);
   linkBuysToSells(buys, sells, redirects);
   return { buys, sells, ...priceSells(sells) };

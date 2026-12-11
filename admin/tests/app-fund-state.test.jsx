@@ -406,7 +406,7 @@ it.each([
   ['stop', true, 'active', 'Stop', null, false, 'active', 'Off'],
   ['close', true, 'active', 'Close Fund', 'Close Fund', true, 'draining', 'Draining'],
   ['reopen', false, 'closed', 'Reopen', null, false, 'active', 'Off'],
-  ['reopen', true, 'draining', 'Reactivate', 'Reactivate', true, 'active', 'Dry-Run'],
+  ['reopen', true, 'draining', 'Reactivate', null, true, 'active', 'Dry-Run'],
   ['dry-run/reset', true, 'active', 'Reset', 'Reset Dry-Run', true, 'active', 'Dry-Run'],
 ])('posts %s while running=%s lifecycle=%s once when submitted twice before the first response', async (
   endpoint, running, lifecycle, control, confirmation, nextRunning, nextLifecycle, badge,

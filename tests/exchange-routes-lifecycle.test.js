@@ -280,7 +280,17 @@ describe('fund lifecycle routes', () => {
       assert.equal(res.body.config.regime.maxUsdcDeployed, 100, 'totalAllocation must seed regime.maxUsdcDeployed');
     });
 
-    for (const totalAllocation of [Infinity, -10, 50, '1000', null]) {
+    it('accepts a sub-$100 totalAllocation for a small test fund', async () => {
+      const { app } = setup();
+      const res = await invoke(app, 'POST /api/:exchange/funds', {
+        params: { exchange: 'coinbase' },
+        body: { pair: 'SOL-USDC', totalAllocation: 50 },
+      });
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      assert.equal(res.body.config.regime.depositedCapital, 50);
+    });
+
+    for (const totalAllocation of [Infinity, -10, 0, '1000', null]) {
       it(`rejects totalAllocation ${typeof totalAllocation} ${totalAllocation} without writing config`, async () => {
         mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
         const { app, fsMocks } = setup();

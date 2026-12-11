@@ -24,6 +24,11 @@ const SEED_RETRY_INTERVAL_MS = 5_000;
 // empty on an unref'd timer, doubling the delay up to a 15 minute cap (issue #1381).
 const SEED_BACKGROUND_INITIAL_MS = 30_000;
 const SEED_BACKGROUND_MAX_MS = 15 * 60_000;
+// A silence this long on a feed that ticks continuously (BTC on Coinbase) means minutes of
+// bars are missing. The cache reseeds so indicators never read across the hole.
+const FEED_GAP_RESEED_MS = 120_000;
+// Only exchanges seeded from REST are repairable; every other feed keeps its live bars.
+const GAP_RESEED_EXCHANGES = new Set(['coinbase']);
 
 /**
  * Seed configs: timeframe → { hours of history, API granularity }
@@ -167,7 +172,7 @@ const seedDerivedTimeframes = (agg, now = Date.now()) => {
 
 /**
  * Create the shared candle cache
- * @param {{maxRetries?: number, retryIntervalMs?: number, backgroundInitialMs?: number, backgroundMaxMs?: number}} [options] - Retry tuning (tests inject small values)
+ * @param {{maxRetries?: number, retryIntervalMs?: number, backgroundInitialMs?: number, backgroundMaxMs?: number, feedGapReseedMs?: number}} [options] - Retry and gap tuning (tests inject small values)
  * @returns {{
  *   processTick: (exchange: string, price: number, timestamp: number, volume?: number) => void,
  *   processTrade: (exchange: string, price: number, timestamp: number, volume?: number) => void,
@@ -184,6 +189,7 @@ const createCandleCache = ({
   retryIntervalMs = SEED_RETRY_INTERVAL_MS,
   backgroundInitialMs = SEED_BACKGROUND_INITIAL_MS,
   backgroundMaxMs = SEED_BACKGROUND_MAX_MS,
+  feedGapReseedMs = FEED_GAP_RESEED_MS,
 } = {}) => {
   /** @type {Map<string, ReturnType<typeof createCandleAggregator>>} */
   const aggregators = new Map();
@@ -224,6 +230,12 @@ const createCandleCache = ({
   const backgroundTimers = new Map();
   // Bumped by invalidate()/stop() so in-flight retry loops from an older generation bail out.
   let generation = 0;
+  // Newest tick or trade timestamp per exchange, whichever feed delivered it.
+  /** @type {Map<string, number>} */
+  const lastFeedAt = new Map();
+  // Exchanges whose gap reseed is still running its fast attempts: a second gap cannot stack another.
+  /** @type {Set<string>} */
+  const gapReseeding = new Set();
 
   /**
    * Get or create an aggregator for an exchange
@@ -407,6 +419,40 @@ const createCandleCache = ({
   };
 
   /**
+   * Record a feed timestamp and, when the feed was silent past the gap threshold, drop that
+   * exchange's bars and volume baseline and reseed from REST before the new tick is applied.
+   * `isSeeded` is false until the seed lands, so UpDown pauses instead of scoring across the
+   * hole, and the dropped baseline keeps the outage's 24h-volume delta out of the first bar.
+   * One reseed per gap: the timestamp advances here, so the next tick sees no gap, and a
+   * reseed still in its fast attempts is never started twice.
+   * @param {string} exchange
+   * @param {number} timestamp
+   */
+  const noteFeedTime = (exchange, timestamp) => {
+    const prev = lastFeedAt.get(exchange);
+    if (prev === undefined || timestamp > prev) lastFeedAt.set(exchange, timestamp);
+    if (prev === undefined || timestamp - prev <= feedGapReseedMs) return;
+    if (!GAP_RESEED_EXCHANGES.has(exchange) || gapReseeding.has(exchange)) return;
+    cacheLogger(exchange).warn(`⚠️ 🕯️ candle-cache: ${exchange} feed silent for ${Math.round((timestamp - prev) / 1000)}s, reseeding to repair the candle gap`, {
+      action: 'gap-reseed',
+      gapMs: timestamp - prev,
+    });
+    stop();
+    aggregators.delete(exchange);
+    lastVolume24h.delete(exchange);
+    lastTradeAt.delete(exchange);
+    tradeVolumeSinceBaseline.delete(exchange);
+    oweFallback.delete(exchange);
+    excessSinceAt.delete(exchange);
+    seeded1mAsOf.delete(exchange);
+    seededTimeframes.delete(exchange);
+    gapReseeding.add(exchange);
+    seedWithRetry(exchange)
+      .catch(() => {})
+      .finally(() => gapReseeding.delete(exchange));
+  };
+
+  /**
    * Process a live individual trade with exact incremental trade volume.
    * Preferred over rolling-24h ticker deltas (`processTick`), which record 0
    * whenever a high-volume minute rolls off the 24h window.
@@ -418,6 +464,7 @@ const createCandleCache = ({
   const processTrade = (exchange, price, timestamp, volume = 0) => {
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp)) return;
     const qty = Number.isFinite(volume) && volume >= 0 ? volume : 0;
+    noteFeedTime(exchange, timestamp);
     const agg = getOrCreate(exchange);
     const prevTrade = lastTradeAt.get(exchange);
     if (prevTrade === undefined) {
@@ -456,6 +503,7 @@ const createCandleCache = ({
    * @param {number} [volume24h=0] rolling 24-hour volume from the ticker
    */
   const processTick = (exchange, price, timestamp, volume24h = 0) => {
+    if (Number.isFinite(timestamp)) noteFeedTime(exchange, timestamp);
     const lastTrade = lastTradeAt.get(exchange);
     const streamActive = lastTrade !== undefined && timestamp - lastTrade <= TRADE_STREAM_ACTIVE_MS;
     if (streamActive && !oweFallback.has(exchange)) {
@@ -579,6 +627,7 @@ const createCandleCache = ({
     aggregators.clear();
     lastVolume24h.clear();
     lastTradeAt.clear();
+    lastFeedAt.clear();
     tradeVolumeSinceBaseline.clear();
     oweFallback.clear();
     excessSinceAt.clear();

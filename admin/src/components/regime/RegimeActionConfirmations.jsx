@@ -57,27 +57,6 @@ export function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargets
   )
 }
 
-export function ResetCycleConfirmation({ open, busy, cycleBuys, maxCycleBuys, onClose, onConfirm }) {
-  if (!open) return null
-  return (
-    <ConfirmDialog
-      id="reset-cycle"
-      title="Reset Cycle & Resume Buying"
-      description="Starts a new accumulation cycle so the bot resumes buying. Your open positions and their take-profit orders are preserved."
-      confirmLabel="Reset cycle & resume buying"
-      busyLabel="Resetting…"
-      confirmVariant="warning"
-      busy={busy}
-      onClose={onClose}
-      onConfirm={onConfirm}
-    >
-      <p className="text-gray-400 text-xs mb-4">
-        Resets the cycle buy counter ({cycleBuys}/{maxCycleBuys}) to 0. The reset is persistent and survives an engine restart.
-      </p>
-    </ConfirmDialog>
-  )
-}
-
 export function ResumeDrawdownConfirmation({ open, busy = false, error = '', onClose, onConfirm }) {
   if (!open) return null
   return (

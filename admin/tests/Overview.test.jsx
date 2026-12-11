@@ -729,3 +729,66 @@ it('shows unpriced reserves and total return while keeping realized quote income
   expect(within(container).getAllByText('Price unavailable')).toHaveLength(3)
   expect(within(container).getByText('+$42.00')).toBeTruthy()
 })
+
+describe('Overview funds priced from their last fill', () => {
+  const lastFill = (extra = {}) => ({
+    isRunning: false,
+    health: { mode: 'STOPPED' },
+    position: { totalAsset: 3, totalCostBasis: 160, realizedPnL: 40, unrealizedPnL: 47.25 },
+    market: { lastPrice: 70, stale: true },
+    apy: { capitalBasis: 1000, deployedInPosition: 160, realizedReturn: 40, totalReturn: 87, availableCapital: 5 },
+    ...extra,
+  })
+
+  it('keeps a stopped fund in the totals without a stale pill', async () => {
+    replyToApi.mockImplementation(async () => Response.json({ status: lastFill() }))
+    renderOverview([exchangeList[0]])
+    await screen.findByText('Stopped')
+    expect(within(screen.getByText('Capital').parentElement).getByText('$160.00')).toBeTruthy()
+    expect(screen.queryByText('Status stale')).toBeNull()
+    expect(screen.queryByText(/unavailable; excluded from totals/)).toBeNull()
+    expect(screen.getByText('as of last fill')).toBeTruthy()
+    expect(within(screen.getByText('Total Realized (USD + Reserves)').parentElement).getByText('+$40.00')).toBeTruthy()
+  })
+
+  it('keeps a closed fund realized P&L in the totals', async () => {
+    replyToApi.mockImplementation(async () => Response.json({
+      status: lastFill({ lifecycle: { lifecycle: 'closed' }, position: { totalAsset: 0, totalCostBasis: 0, realizedPnL: 40 } }),
+    }))
+    renderOverview([exchangeList[0]])
+    await screen.findByRole('heading', { name: 'Closed Funds' })
+    expect(within(screen.getByText('Total Realized (USD + Reserves)').parentElement).getByText('+$40.00')).toBeTruthy()
+    expect(screen.queryByText(/unavailable; excluded from totals/)).toBeNull()
+  })
+
+  it('qualifies the Unrealized P&L summary when a held position has no price', async () => {
+    replyToApi.mockImplementation(async () => Response.json({
+      status: lastFill({ market: { lastPrice: 0 }, position: { totalAsset: 3, totalCostBasis: 160, unrealizedPnL: 0 }, apy: { priceUnknown: true } }),
+    }))
+    renderOverview([exchangeList[0]])
+    await screen.findByText('Stopped')
+    expect(screen.getByText('excludes unpriced funds')).toBeTruthy()
+  })
+})
+
+it('keeps the configured Buys limit after the engine goes down', async () => {
+  replyToApi.mockImplementation(async () => Response.json({
+    status: {
+      ...status(100, 0),
+      position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 0, cycleBuys: 2 },
+      apy: { engineStartTime: 1, elapsedDays: 2, cyclesPerDay: 1 },
+      config: { maxCycleBuys: 5 },
+    },
+  }))
+  render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
+  await screen.findByText('Running')
+  act(() => emit('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, engineDown: true }))
+  expect(screen.getByText('Unreachable')).toBeTruthy()
+  expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Buys 2/5')).toBeTruthy()
+})
+
+it('shows Price unavailable for Unrealized P&L on a held position with no price', () => {
+  const { container } = render(<PositionCard position={{ totalAsset: 1, totalCostBasis: 100, unrealizedPnL: 0 }}
+    apy={{ priceUnknown: true }} market={{ lastPrice: 0 }} config={{}} asset="BTC" exchange="coinbase" />)
+  expect(within(container).getByText('Unrealized P&L').nextElementSibling.textContent).toBe('Price unavailable')
+})

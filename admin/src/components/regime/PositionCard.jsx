@@ -5,15 +5,20 @@ import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
 function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, addToast }) {
   const projectionReady = apy.projectionReady ?? apy.elapsedDays >= 1
-  const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0 } = apy
+  const { realizedReturn = 0, totalReturn = 0, priceUnknown, reservesValue = 0, capitalBasis = 0, averageCapital } = apy
   const assetPnL = position.realizedAssetPnL || 0
-  const realizedPct = capitalBasis > 0 ? 100 * realizedReturn / capitalBasis : 0
+  // Percentages measure against the time-weighted principal when deposits or
+  // withdrawals were recorded, matching the server's APY denominator.
+  const returnBasis = averageCapital || capitalBasis
+  const realizedPct = returnBasis > 0 ? 100 * realizedReturn / returnBasis : 0
   // Market value of the held position and of position plus reserves. The
   // reserves value and every P&L figure come from the server.
   const lastPrice = market?.lastPrice || 0
   const heldAsset = position.totalAsset || 0
   const currentValueUnknown = heldAsset > 0 && !(lastPrice > 0)
   const currentValue = heldAsset * lastPrice
+  // The server reports 0 with no mark; do not show that as a green +$0.00.
+  const unrealizedUnknown = heldAsset > 0 && (priceUnknown || currentValueUnknown)
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 overflow-hidden">
@@ -53,8 +58,8 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       <div className="mt-2 pt-2 border-t border-gray-700 grid grid-cols-2 gap-2 text-xs">
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
           <div className="text-gray-400">Unrealized P&L</div>
-          <div className={`font-mono text-base ${pnlColorClass(position.unrealizedPnL)}`}>
-            {formatUsd(position.unrealizedPnL || 0, { signed: true })}
+          <div className={`font-mono text-base ${unrealizedUnknown ? 'text-amber-400' : pnlColorClass(position.unrealizedPnL)}`}>
+            {unrealizedUnknown ? 'Price unavailable' : formatUsd(position.unrealizedPnL || 0, { signed: true })}
           </div>
         </div>
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">

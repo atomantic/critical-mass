@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import React from 'react'
 
-export default function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, setResetCycleConfirm, resettingCycle }) {
+export default function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle }) {
   return (
     <>
       {buysPaused && (
@@ -19,7 +19,7 @@ export default function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, 
           </div>
           {isRunning && !isDrainingOrClosed && (
             <Button
-              onClick={() => setResetCycleConfirm(true)}
+              onClick={onResetCycle}
               disabled={resettingCycle}
               variant="warning" size="compact-xs" className="shrink-0 font-medium"
             >

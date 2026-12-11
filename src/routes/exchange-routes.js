@@ -190,8 +190,8 @@ module.exports = (app, deps) => {
       }
     }
 
-    if (totalAllocation !== undefined && (!isFiniteNumber(totalAllocation) || totalAllocation < 100)) {
-      return res.status(400).json({ success: false, error: 'totalAllocation must be a finite number of at least 100' });
+    if (totalAllocation !== undefined && (!isFiniteNumber(totalAllocation) || totalAllocation <= 0)) {
+      return res.status(400).json({ success: false, error: 'totalAllocation must be a positive finite number' });
     }
 
     // Verify the exchange has an adapter (guards against bogus exchange names)

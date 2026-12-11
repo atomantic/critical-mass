@@ -7,6 +7,7 @@ import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
+import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useOwnedResource } from '../hooks/useOwnedResource'
@@ -177,17 +178,12 @@ function NotificationsConfig() {
           <Card padding="p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">Connection</h2>
-              <label htmlFor="enable-notifications" className="relative inline-flex items-center cursor-pointer">
-                <input
-                  id="enable-notifications"
-                  type="checkbox"
-                  checked={config.enabled}
-                  onChange={e => setField('enabled', e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
-                <span className="ml-3 text-sm font-medium">Enable notifications</span>
-              </label>
+              <ToggleSwitch
+                name="enable-notifications"
+                label="Enable notifications"
+                checked={config.enabled}
+                onChange={next => setField('enabled', next)}
+              />
             </div>
             <p className="text-gray-400 text-sm mb-5">
               Create a bot with{' '}
@@ -247,17 +243,12 @@ function NotificationsConfig() {
               {/* Quiet hours */}
               <div>
                 <div className="flex items-center gap-3 mb-3">
-                  <label htmlFor="quiet-hours-enabled" className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      id="quiet-hours-enabled"
-                      type="checkbox"
-                      checked={config.quietHours.enabled}
-                      onChange={e => setField('quietHours', prev => ({ ...prev, enabled: e.target.checked }))}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
-                    <span className="ml-3 text-sm font-medium">Quiet Hours</span>
-                  </label>
+                  <ToggleSwitch
+                    name="quiet-hours-enabled"
+                    label="Quiet Hours"
+                    checked={config.quietHours.enabled}
+                    onChange={next => setField('quietHours', prev => ({ ...prev, enabled: next }))}
+                  />
                   <span className="text-xs text-gray-400">(enabled critical events still sent)</span>
                 </div>
                 <p className="mb-3 text-xs text-gray-400">Start and end hours use server time ({config.timezone || 'timezone unavailable'}).</p>

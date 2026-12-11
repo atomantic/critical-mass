@@ -13,4 +13,5 @@ describe('restart backfill', () => require('./cases/scorecard/restart-backfill')
 describe('settlement order', () => require('./cases/scorecard/settlement-order'));
 describe('source stamp', () => require('./cases/scorecard/source-stamp'));
 describe('tally history', () => require('./cases/scorecard/tally-history'));
+describe('training metrics', () => require('./cases/scorecard/training-metrics'));
 describe('up only', () => require('./cases/scorecard/up-only'));

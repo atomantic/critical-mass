@@ -277,6 +277,8 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     const onDisk = loadFundRegimeState(exchange, pair).position;
     assert.equal(onDisk.depositedCapital, 8000);
     assert.equal(onDisk.originalCapital, 0);
+    // The change is recorded (#2920) and reloads from the state file.
+    assert.deepEqual(onDisk.capitalHistory.map((e) => e.depositedCapital), [5000, 8000]);
 
     // Stopped status/APY reflects the edit immediately.
     const stoppedStatus = buildStoppedRegimeStatus(exchange, pair, {
@@ -479,5 +481,36 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     assert.equal(snapshots.length, 2);
     assert.equal(snapshots[1].position.depositedCapital, 500);
     assert.equal(snapshots[1].configOverrides.maxUsdcDeployed, 2000);
+  });
+});
+
+describe('updateConfig records capital history (#2920)', () => {
+  it('a maxUsdcDeployed edit and an explicit depositedCapital edit each append one entry; no-ops append none', (t) => {
+    t.mock.method(configUtils, 'updateRegimeConfig', () => ({}));
+    const enginePath = require.resolve('../src/regime/regime-engine');
+    delete require.cache[enginePath];
+    const { createRegimeEngine: freshCreate } = require('../src/regime/regime-engine');
+    t.after(() => { delete require.cache[enginePath]; });
+
+    const live = freshCreate('coinbase', 'ZZZ-USDC', {}, {});
+    Object.assign(live._getConfig(), { dryRun: false, maxUsdcDeployed: 5000, depositedCapital: 5000 });
+    t.after(() => live._test.clearTimers());
+    const position = live._getPositionState();
+    position.depositedCapital = 5000;
+    position.engineStartTime = Date.now() - 10 * DAY;
+
+    live.updateConfig({ maxUsdcDeployed: 5000 });
+    assert.equal(live._getPositionState().capitalHistory, undefined);
+
+    live.updateConfig({ maxUsdcDeployed: 10_000 });
+    const afterMax = live._getPositionState().capitalHistory;
+    assert.equal(afterMax.length, 2, 'seeded prior principal plus the change');
+    assert.equal(afterMax[0].depositedCapital, 5000);
+    assert.equal(afterMax[1].depositedCapital, 10_000);
+
+    live.updateConfig({ depositedCapital: 4000, maxUsdcDeployed: 4000 });
+    const afterDirect = live._getPositionState().capitalHistory;
+    assert.equal(afterDirect.length, 3);
+    assert.equal(afterDirect[2].depositedCapital, 4000);
   });
 });

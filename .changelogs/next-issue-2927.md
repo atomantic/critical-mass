@@ -1,0 +1,2 @@
+- Stopped and closed funds priced from their last fill now stay in the Overview totals instead of showing "Status stale", and the fund dashboard banner says the price is from the last fill rather than live market data.
+- Overview cards keep their configured "Buys n/max" limit when an engine goes silent or stops, and Unrealized P&L shows "Price unavailable" (not a green +$0.00) when a held position has no price.
