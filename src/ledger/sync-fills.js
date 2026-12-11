@@ -131,7 +131,9 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
       side: fills[0].side,
       totalBtc: roundAsset(totalBtc),
       totalUsdc: roundUSDC(totalUsdc),
-      avgPrice: roundUSDC(totalBtc > 0 ? totalUsdc / totalBtc : 0),
+      // Unrounded: a cents-rounded average destroys sub-dollar prices (CRO at
+      // $0.0951 became $0.10), and the admin derives recovery-buy prices from it.
+      avgPrice: totalBtc > 0 ? totalUsdc / totalBtc : 0,
       fillCount: fills.length,
       time: new Date(fills[0].timestamp).toISOString(),
       fills: fills.map(f => ({
