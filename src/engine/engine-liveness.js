@@ -206,4 +206,4 @@ const claimGatewayListeners = async ({ defaultPort = PORTS.API, hosts = resolveL
   return { claimed: true, release };
 };
 
-module.exports = { RUNNING_FLAG, checkEngineStopped, checkGatewayStopped, claimGatewayListeners, readRunningFlag, isPortListening, candidatePorts, IPC_PORT };
+module.exports = { RUNNING_FLAG, checkEngineStopped, checkGatewayStopped, claimGatewayListeners, readRunningFlag, isPortListening, IPC_PORT };

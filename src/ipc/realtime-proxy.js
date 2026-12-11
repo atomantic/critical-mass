@@ -43,9 +43,6 @@ const forwardIPCEvent = (io, msg, emitter = tradeEvents) => {
  * @returns {Object} bus-compatible `io` object
  */
 const createRealtimeProxy = (ipcServer) => {
-  /** @type {Map<string, Set<Function>>} event -> handlers (for io.on('connection', ...)) */
-  const localHandlers = new Map();
-
   const proxy = {
     /**
      * Emit an event to all connected clients (via gateway)
@@ -66,17 +63,6 @@ const createRealtimeProxy = (ipcServer) => {
         ipcServer.broadcast(channel, args.length === 1 ? args[0] : args, { room });
       },
     }),
-
-    /**
-     * Register a local event handler (no-op for most engine uses; included
-     * for API compatibility so code that calls io.on('connection', ...) doesn't crash)
-     * @param {string} event
-     * @param {Function} handler
-     */
-    on: (event, handler) => {
-      if (!localHandlers.has(event)) localHandlers.set(event, new Set());
-      localHandlers.get(event).add(handler);
-    },
   };
 
   return proxy;

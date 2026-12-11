@@ -443,7 +443,6 @@ const createIPCServer = (port, name, options = {}) => {
     setInitializing: (value) => { initializing = Boolean(value); },
     setShuttingDown: (value) => { shuttingDown = Boolean(value); },
     isShuttingDown: () => shuttingDown,
-    getClientCount: () => clients.size,
     getHeldEventCount: () => heldFrames.length,
   };
 };
