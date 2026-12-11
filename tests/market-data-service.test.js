@@ -8,6 +8,7 @@ const {
 const { createHealthMonitor, instrumentAdapterForHealth, isRateLimitError } = require('../src/engine/health-monitor');
 const { getPendingWrites } = require('../src/storage/pending-writes');
 const { deferred } = require('./helpers/deferred');
+const { calculateRealizedVol, VOL_BASELINE_WINDOW } = require('../src/regime/volatility-utils');
 
 // ---------------------------------------------------------------------------
 // Test doubles
@@ -2415,9 +2416,17 @@ describe('updateMetrics + regime classification (issue #102)', () => {
     assert.ok(ms.momentum && typeof ms.momentum.magnitude === 'number', 'momentum must populate');
   });
 
-  it('seeds the vol EMA from previous volBaseline, not lastPrice (baseline poisoning)', async () => {
+  it('derives volBaseline from the 1-minute candles on the vol scale, not from lastPrice (baseline poisoning)', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const candles1m = makeCandles(240, 60);
+    /** @type {Array<{start: number, end: number, granularity: string}>} */
+    const requests = [];
+    const adapter = {
+      getCandles: async (_productId, start, end, granularity) => {
+        requests.push({ start, end, granularity });
+        return granularity === 'ONE_MINUTE' ? [...candles1m] : makeCandles(48, 300);
+      },
+    };
 
     // Old bug: lastPrice (~100k) was passed as prevBaseline, so the EMA
     // produced ~0.9 * 100000 and volExpansion collapsed to ~0 forever.
@@ -2425,12 +2434,16 @@ describe('updateMetrics + regime classification (issue #102)', () => {
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
     const first = svc._test.marketState.volBaseline;
-    assert.ok(first > 0 && first < 100, `first volBaseline must equal realizedVol scale, got ${first}`);
-    assert.equal(first, svc._test.marketState.realizedVol, 'first run seeds baseline with realizedVol');
+    assert.ok(first > 0 && first < 100, `volBaseline must be on the realizedVol scale, got ${first}`);
+    assert.equal(first, calculateRealizedVol([...candles1m], VOL_BASELINE_WINDOW), 'baseline is the 4 h 1-minute realized vol');
+
+    // The baseline's 4 h window is what the 1-minute fetch asks for (#2913).
+    const oneMinute = requests.find(r => r.granularity === 'ONE_MINUTE');
+    assert.ok(oneMinute, 'updateMetrics must fetch 1-minute candles');
+    assert.equal(oneMinute.end - oneMinute.start, VOL_BASELINE_WINDOW * 60);
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
-    const second = svc._test.marketState.volBaseline;
-    assert.ok(second > 0 && second < 100, `EMA must stay on vol scale, got ${second}`);
+    assert.equal(svc._test.marketState.volBaseline, first, 'the same window gives the same baseline');
   });
 
   it('derives vwapDistance locally as (lastPrice - vwap) / atr1m', async () => {

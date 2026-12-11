@@ -8,7 +8,8 @@ const {
   calculateRealizedVol,
   calculateVWAP,
   calculateSwingRange,
-  updateEMABaseline,
+  calculateVolBaseline,
+  VOL_BASELINE_WINDOW,
   calculateMomentum,
   calculateMomentumAcceleration,
   calculateAllMetrics,
@@ -442,35 +443,69 @@ describe('calculateSwingRange', () => {
 });
 
 // ============================================================================
-// updateEMABaseline
+// Volatility baseline (issue #2913)
 // ============================================================================
-describe('updateEMABaseline', () => {
-  it('returns currentVol when baseline is 0', () => {
-    assert.equal(updateEMABaseline(5, 0), 5);
+describe('volatility baseline (issue #2913)', () => {
+  const MINUTE = 60000;
+  /**
+   * 1-minute closes whose log returns alternate ±r, with r doubling from
+   * minute `stepAt` on, so true volatility steps from r to 2r.
+   */
+  const zigzagSeries = (count, stepAt = Infinity, r = 0.001) => {
+    const start = Date.now() - count * MINUTE;
+    let close = 100;
+    return Array.from({ length: count }, (_, i) => {
+      const step = i >= stepAt ? 2 * r : r;
+      close *= Math.exp(i % 2 === 0 ? step : -step);
+      return mkCandle(close, close, close, close, 1, start + i * MINUTE);
+    });
+  };
+  /** What one metrics tick sees: the 4 h of 1-minute candles ending at minute `end`. */
+  const fetchedWindow = (series, end) => series.slice(Math.max(0, end - VOL_BASELINE_WINDOW), end + 1);
+  /** Replay one metrics tick per minute and return each tick's volExpansion. */
+  const replayRatios = (series, from) => {
+    const ratios = [];
+    let baseline = 0;
+    for (let end = from; end < series.length; end++) {
+      const m = calculateAllMetrics(fetchedWindow(series, end), [], baseline);
+      baseline = m.volBaseline;
+      ratios.push(calculateVolExpansion(m.realizedVol, m.volBaseline));
+    }
+    return ratios;
+  };
+
+  it('a sustained doubling of 1-minute volatility reaches 1.5 within 30 updates and holds it for 30 more', () => {
+    const stepAt = 300;
+    const ratios = replayRatios(zigzagSeries(stepAt + 90, stepAt), stepAt);
+    const firstAbove = ratios.findIndex(r => r >= 1.5);
+    assert.ok(firstAbove >= 0 && firstAbove < 30, `ratio must reach 1.5 within 30 updates, first at ${firstAbove}: ${ratios.slice(0, 30).map(r => r.toFixed(2))}`);
+    const held = ratios.slice(firstAbove, firstAbove + 31);
+    assert.ok(held.every(r => r >= 1.5), `ratio must hold 1.5 for 30 more updates: ${held.map(r => r.toFixed(2))}`);
   });
 
-  it('returns currentVol when baseline is undefined', () => {
-    assert.equal(updateEMABaseline(5, undefined), 5);
+  it('a flat series stays within 0.8–1.2', () => {
+    const ratios = replayRatios(zigzagSeries(VOL_BASELINE_WINDOW + 120), VOL_BASELINE_WINDOW);
+    assert.ok(ratios.every(r => r >= 0.8 && r <= 1.2), `flat ratios out of band: ${Math.min(...ratios)}–${Math.max(...ratios)}`);
   });
 
-  it('applies EMA smoothing with default alpha 0.1', () => {
-    // EMA = 0.1 * 10 + 0.9 * 5 = 1 + 4.5 = 5.5
-    assert.equal(updateEMABaseline(10, 5), 5.5);
+  it('a cold start with 4 h of candles is not forced to 1.0', () => {
+    // Volatility doubled 20 minutes ago; the first tick after a restart sees it.
+    const series = zigzagSeries(VOL_BASELINE_WINDOW + 1, VOL_BASELINE_WINDOW + 1 - 20);
+    const m = calculateAllMetrics(series, [], 0);
+    const ratio = calculateVolExpansion(m.realizedVol, m.volBaseline);
+    assert.ok(ratio >= 1.5, `cold-start ratio must reflect the 4 h window, got ${ratio}`);
   });
 
-  it('applies EMA smoothing with custom alpha', () => {
-    // EMA = 0.5 * 10 + 0.5 * 5 = 5 + 2.5 = 7.5
-    assert.equal(updateEMABaseline(10, 5, 0.5), 7.5);
+  it('measures the same statistic as realizedVol over the 4 h window', () => {
+    const series = zigzagSeries(VOL_BASELINE_WINDOW + 1, 200);
+    assert.equal(calculateVolBaseline(series, 0), calculateRealizedVol(series, VOL_BASELINE_WINDOW));
   });
 
-  it('converges toward currentVol with alpha=1', () => {
-    // EMA = 1 * 10 + 0 * 5 = 10
-    assert.equal(updateEMABaseline(10, 5, 1), 10);
-  });
-
-  it('stays at baseline with alpha=0', () => {
-    // EMA = 0 * 10 + 1 * 5 = 5
-    assert.equal(updateEMABaseline(10, 5, 0), 5);
+  it('keeps the previous baseline when the window yields no reading', () => {
+    assert.equal(calculateVolBaseline([], 0.4), 0.4);
+    assert.equal(calculateVolBaseline([mkCandle(1, 1, 1, 1)], 0.4), 0.4);
+    assert.equal(calculateVolBaseline([], NaN), 0, 'a non-finite prior must not leak into the baseline');
+    assert.equal(calculateVolBaseline([], undefined), 0);
   });
 });
 
@@ -899,22 +934,21 @@ describe('NaN/invalid-close guards (issue #211-C)', () => {
     assert.ok(vol >= 0);
   });
 
-  it('updateEMABaseline rejects a NaN reading and keeps the prior baseline', () => {
-    const prior = 2.5;
-    assert.equal(updateEMABaseline(NaN, prior), prior, 'NaN input must not poison the baseline');
-    assert.equal(updateEMABaseline(Infinity, prior), prior, 'Infinity input must not poison the baseline');
+  it('a bad candle in the window keeps volBaseline finite and positive', () => {
+    const now = Date.now();
+    const series = [];
+    for (let i = 0; i < 60; i++) series.push(candle(100 + (i % 2 === 0 ? 0.5 : -0.5), now - (60 - i) * 60000));
+    series[10] = candle(NaN, series[10].timestamp);
+    series[20] = candle(0, series[20].timestamp);
+    const { volBaseline } = calculateAllMetrics(series, [], 2.0);
+    assert.ok(Number.isFinite(volBaseline) && volBaseline > 0, `baseline must stay finite, got ${volBaseline}`);
   });
 
-  it('updateEMABaseline heals a previously-poisoned (NaN) baseline by reseeding', () => {
-    // Pre-fix: alpha*good + (1-alpha)*NaN = NaN forever. Now the good reading reseeds.
-    assert.equal(updateEMABaseline(3.0, NaN), 3.0, 'a good reading must heal a NaN baseline');
-  });
-
-  it('a single bad candle does not freeze the EMA across subsequent good updates', () => {
-    let baseline = 2.0;
-    baseline = updateEMABaseline(NaN, baseline);   // bad reading
-    baseline = updateEMABaseline(2.2, baseline);   // good reading
-    baseline = updateEMABaseline(2.4, baseline);   // good reading
-    assert.ok(Number.isFinite(baseline) && baseline > 0, `baseline must recover, got ${baseline}`);
+  it('a poisoned (NaN) prior baseline does not survive a good window', () => {
+    const now = Date.now();
+    const series = [];
+    for (let i = 0; i < 60; i++) series.push(candle(100 + (i % 2 === 0 ? 0.5 : -0.5), now - (60 - i) * 60000));
+    const { volBaseline } = calculateAllMetrics(series, [], NaN);
+    assert.ok(Number.isFinite(volBaseline) && volBaseline > 0, `baseline must heal, got ${volBaseline}`);
   });
 });

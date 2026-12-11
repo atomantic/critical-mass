@@ -182,26 +182,27 @@ const calculateSwingRange = (candles, periods = 3) => {
   return high - low;
 };
 
+/** 1-minute returns in the realized-volatility reading that volExpansion compares. */
+const REALIZED_VOL_WINDOW = 30;
+/** 1-minute returns in the volatility baseline: 4 h, eight times the reading's window. */
+const VOL_BASELINE_WINDOW = 240;
+
 /**
- * Update EMA baseline with new volatility reading
- * @param {number} currentVol - Current realized volatility
- * @param {number} baseline - Previous EMA baseline
- * @param {number} alpha - EMA smoothing factor (default: 0.1 for ~20 period EMA)
- * @returns {number} Updated baseline
+ * Volatility baseline: the realized-volatility statistic over the last 4 h of
+ * 1-minute returns, so `realizedVol / volBaseline` compares the last 30 minutes
+ * with the last 4 hours on the same scale (issue #2913). An EMA of the
+ * 30-minute reading caught up before the ratio could rise; 5-minute returns
+ * understate 1-minute volatility on low-priced pairs (tick-size bounce).
+ * Stateless, so a restart is warm at once; keeps the previous baseline when
+ * the window yields no reading.
+ * @param {Candle[]} candles1m - 1-minute candles, oldest first
+ * @param {number} [prevBaseline] - Baseline from the previous tick
+ * @returns {number} Baseline in the same units as calculateRealizedVol
  */
-const updateEMABaseline = (currentVol, baseline, alpha = 0.1) => {
-  // Reject a non-finite reading — folding NaN/Infinity into the EMA would
-  // poison the baseline forever (every subsequent good update stays NaN), and
-  // the old `=== 0 || undefined` reset never catches NaN (issue #211-C).
-  if (!Number.isFinite(currentVol)) {
-    return baseline;
-  }
-  // Heal a previously-poisoned or unseeded baseline by reseeding from the good
-  // reading rather than propagating a bad prior.
-  if (!Number.isFinite(baseline) || baseline === 0) {
-    return currentVol;
-  }
-  return (alpha * currentVol) + ((1 - alpha) * baseline);
+const calculateVolBaseline = (candles1m, prevBaseline) => {
+  const baseline = calculateRealizedVol(candles1m, VOL_BASELINE_WINDOW);
+  if (Number.isFinite(baseline) && baseline > 0) return baseline;
+  return typeof prevBaseline === 'number' && Number.isFinite(prevBaseline) && prevBaseline > 0 ? prevBaseline : 0;
 };
 
 /**
@@ -251,8 +252,8 @@ const calculateAllMetrics = (candles1m, candles5m, prevBaseline, config = {}) =>
 
   const atr1m = calculateATR(candles1m, atrPeriod);
   const atr5m = calculateATR(candles5m, atrPeriod);
-  const realizedVol = calculateRealizedVol(candles1m, 30);
-  const volBaseline = updateEMABaseline(realizedVol, prevBaseline);
+  const realizedVol = calculateRealizedVol(candles1m, REALIZED_VOL_WINDOW);
+  const volBaseline = calculateVolBaseline(candles1m, prevBaseline);
   const vwap = calculateVWAP(candles5m, vwapPeriodHours);
   const recentSwing = calculateSwingRange(candles5m, 3);
   const momentum = calculateMomentum(candles1m);
@@ -498,7 +499,8 @@ module.exports = {
   calculateRealizedVol,
   calculateVWAP,
   calculateSwingRange,
-  updateEMABaseline,
+  calculateVolBaseline,
+  VOL_BASELINE_WINDOW,
   calculateMomentum,
   calculateMomentumAcceleration,
   calculateAllMetrics,

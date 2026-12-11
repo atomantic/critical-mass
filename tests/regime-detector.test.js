@@ -150,6 +150,34 @@ describe('Regime transition - HARVEST to CAUTION', () => {
     }));
     assert.equal(det.getState().transitionCount, 1);
   });
+
+  it('enters CAUTION within 30 metrics ticks of a sustained doubling in 1-minute volatility (#2913)', () => {
+    const { calculateAllMetrics } = require('../src/regime/volatility-utils');
+    // Log returns alternate ±r; r doubles at minute 300. Momentum and VWAP
+    // distance stay neutral so only the volatility ratio can move the regime.
+    const stepAt = 300;
+    const start = Date.now() - (stepAt + 30) * 60000;
+    let close = 100;
+    const series = Array.from({ length: stepAt + 30 }, (_, i) => {
+      const r = i >= stepAt ? 0.002 : 0.001;
+      close *= Math.exp(i % 2 === 0 ? r : -r);
+      return { open: close, high: close, low: close, close, volume: 1, timestamp: start + i * 60000 };
+    });
+    const det = createRegimeDetector('test', createTestConfig({ volContractionMult: 1.2, momentumMult: 1.5 }));
+    const modes = [];
+    let volBaseline = 0;
+    for (let end = stepAt - 60; end < series.length; end++) {
+      const m = calculateAllMetrics(series.slice(Math.max(0, end - 240), end + 1), [], volBaseline);
+      volBaseline = m.volBaseline;
+      const lastPrice = series[end].close;
+      modes.push(det.classify(createMarketState({
+        realizedVol: m.realizedVol, volBaseline, atr1m: 1, lastPrice, vwap: lastPrice,
+        momentum: { magnitude: 0, direction: 'neutral' },
+      })));
+    }
+    assert.ok(modes.slice(0, 60).every(mode => mode === 'HARVEST'), 'calm volatility stays in HARVEST');
+    assert.ok(modes.slice(60).includes('CAUTION'), 'sustained doubled volatility must reach CAUTION');
+  });
 });
 
 // ============================================================================

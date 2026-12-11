@@ -311,7 +311,7 @@
  * @property {number} atr1m - 1-minute ATR value
  * @property {number} atr5m - 5-minute ATR value
  * @property {number} realizedVol - Rolling realized volatility
- * @property {number} volBaseline - EMA baseline of realized volatility
+ * @property {number} volBaseline - Realized volatility over the last 4 h of 1-minute returns
  * @property {number} vwap - Volume-weighted average price
  * @property {number} vwapDistance - Distance from VWAP in ATR units
  * @property {number} recentSwing - Recent price swing range
