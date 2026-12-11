@@ -18,21 +18,51 @@ const EPSILON = 1e-6
 const closeEnough = (a, b) => Math.abs(a - b) < EPSILON
 
 /**
- * @param {{availableCapital?: number, capitalBasis?: number, maxUsdcDeployed?: number}} apy
+ * Budget room before the display clamp. Available capital is shown as $0 once
+ * the open position costs more than max, so the form must use this headroom
+ * (negative when over max) or a typed target never clears the deficit.
+ * @param {{availableCapital?: number, deployedInPosition?: number, maxUsdcDeployed?: number}|null|undefined} apy
+ * @returns {number}
+ */
+export function capitalHeadroom(apy) {
+  const max = Number(apy?.maxUsdcDeployed)
+  const deployed = Number(apy?.deployedInPosition)
+  if (Number.isFinite(max) && Number.isFinite(deployed)) return max - deployed
+  const shown = Number(apy?.availableCapital)
+  return Number.isFinite(shown) ? shown : 0
+}
+
+/**
+ * Dollars the open position sits above the spending cap. Zero when deployed
+ * capital was not reported, so a missing field is not treated as an overage.
+ * @param {{availableCapital?: number, deployedInPosition?: number, maxUsdcDeployed?: number}|null|undefined} apy
+ * @returns {number}
+ */
+export function overMaxAmount(apy) {
+  if (!Number.isFinite(Number(apy?.deployedInPosition)) || !Number.isFinite(Number(apy?.maxUsdcDeployed))) return 0
+  const room = capitalHeadroom(apy)
+  return room < -0.005 ? -room : 0
+}
+
+/**
+ * @param {{availableCapital?: number, capitalBasis?: number, deployedInPosition?: number, maxUsdcDeployed?: number}} apy
  * @param {number} newAvailable - the operator's typed target "available capital"
  * @returns {{ok: false, error: string} |
  *   {ok: true, noop: true, delta: 0} |
  *   {ok: true, noop: false, delta: number, updates: {depositedCapital: number, maxUsdcDeployed: number}}}
  */
 export function computeCapitalAdjustment(apy, newAvailable) {
-  if (typeof newAvailable !== 'number' || Number.isNaN(newAvailable) || newAvailable < 0) {
+  if (typeof newAvailable !== 'number' || Number.isNaN(newAvailable)) {
     return { ok: false, error: 'Enter a valid positive number' }
   }
 
-  const currentAvailable = apy?.availableCapital || 0
+  const currentAvailable = capitalHeadroom(apy)
   const delta = newAvailable - currentAvailable
   if (Math.abs(delta) < 0.01) {
     return { ok: true, noop: true, delta: 0 }
+  }
+  if (newAvailable < 0) {
+    return { ok: false, error: 'Enter a valid positive number' }
   }
 
   const currentDeposited = apy?.capitalBasis
