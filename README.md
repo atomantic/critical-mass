@@ -15,11 +15,11 @@ https://github.com/user-attachments/assets/3fefb540-2bed-4eca-b3e9-1191af08ecc1
 <!-- portos-launch-video:end -->
 
 <p align="center">
-  <img src="docs/app_1.png" alt="Critical Mass Dashboard" width="800" />
+  <img src="umbrel/gallery/screenshot-1.png" alt="Critical Mass Dashboard" width="800" />
 </p>
 
 <p align="center">
-  <img src="docs/app_2.png" alt="Critical Mass Systems" width="800" />
+  <img src="umbrel/gallery/screenshot-2.png" alt="Critical Mass Systems" width="800" />
 </p>
 
 ## How It Works
