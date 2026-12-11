@@ -119,7 +119,7 @@ describe('swing dip rule: decisions', () => {
     const d = rule.decide({ ...base, features: features(), position: null, pick: () => null })
     assert.equal(d.action, 'ENTER')
     assert.equal(d.contract.assumedListing, true)
-    assert.equal(d.contract.floor, Math.floor((98_300 - 700) / 100) * 100)
+    assert.equal(d.contract.floor, Math.floor((98_300 - SWING_DIP_PARAMS.floorOffset) / 100) * 100)
     assert.equal(d.contract.ceiling, d.contract.floor + 2000)
   })
 

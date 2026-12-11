@@ -97,7 +97,7 @@ describe('Up dip paper book with the swing rule', () => {
     pickResult = null
     const s = run([bar(0), bar(1), bar(2), bar(3), bar(4, { high: 66_000 })])
     assert.equal(s.cycles[0].contract.assumedListing, true)
-    assert.equal(s.cycles[0].contract.floor, Math.floor((64_000 - 700) / 100) * 100)
+    assert.equal(s.cycles[0].contract.floor, Math.floor((64_000 - SWING_DIP_PARAMS.floorOffset) / 100) * 100)
   })
 
   it('a frozen book evaluates the rule but opens nothing', () => {

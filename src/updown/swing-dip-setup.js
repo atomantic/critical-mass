@@ -29,8 +29,9 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
 /**
- * Defaults. floorOffset and maxHoldMin are chosen by scripts/backtest-swing-dip.js on
- * Jan 15 – Aug 31 2026 only (docs/updown-up-dip-setup.md, "Swing book").
+ * Defaults. floorOffset and maxHoldMin were chosen by scripts/backtest-swing-dip.js on
+ * Jan 15 – Aug 31 2026 only; the held-out result was about break-even
+ * (docs/updown-up-dip-setup.md, "Swing paper book").
  */
 /**
  * @typedef {Readonly<Record<'floorOffset'|'range'|'maxHoldMin'|'minDaysToEnter'|'entryCooldownMin'|'dropWindowMin', number>>} SwingDipParams
@@ -39,7 +40,7 @@ const DAY_MS = 86_400_000;
 /** @type {SwingDipParams} */
 const SWING_DIP_PARAMS = Object.freeze({
   /** Planned distance from price to the contract floor: the stop. */
-  floorOffset: 700,
+  floorOffset: 500,
   range: 2000,
   /** Sell at the bid after this long without a knock-out. */
   maxHoldMin: 4320,
