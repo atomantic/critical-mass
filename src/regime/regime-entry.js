@@ -152,6 +152,9 @@ const createEntryEvaluator = ({
    * Evaluate reactive entry trigger (original volatility-based logic)
    */
   const evaluateReactiveEntry = async () => {
+    // A manual ladder can now start in single-order mode. Its balance read
+    // and first placement both precede the switch to ladder mode.
+    if (engineLocks.isLadderBusy()) return;
     const now = Date.now();
 
     // Fund lifecycle guard: when draining/closed, never place new entries

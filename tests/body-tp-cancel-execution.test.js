@@ -314,6 +314,32 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assertBookedAndResized(eng, placed, 'tp-old', pair);
     assert.equal(placed.length, 1, 'the reprice did not also re-place a full-size TP');
   });
+  it('closes the cycle if the last TP sells its planned size during a split', async () => {
+    const pair = '__testsplitfull__';
+    const { eng, placed } = makeEngine({
+      pair,
+      cancelResult: { ...EXECUTION, filledSize: 0.005, filledValue: 252.5 },
+      adapter: {
+        getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
+        getOrderFills: async orderId => sellFill(orderId, '0.005'),
+      },
+    });
+    const pos = eng._getPositionState();
+    const body = pos.celestialBodies[0];
+    pos.cycleBuys = 2;
+    body.sourceOrderIds = ['seed-b1', 'seed-b2'];
+    body.buyOrders = body.sourceOrderIds.map(orderId => ({
+      orderId, price: 50000, assetQty: 0.005, sizeUsdc: 250, filledAt: 1,
+    }));
+
+    const result = await eng.splitBody('b1', { movedOrderIds: ['seed-b1'] });
+    assert.match(result.message, /filled during cancel/);
+    assert.equal(pos.celestialBodies.length, 0);
+    assert.equal(pos.cycleBuys, 0);
+    assert.equal(placed.length, 0);
+    assert.ok(Math.abs(readSellRow('tp-old', pair).bodyHoldbackAsset - 0.005) < 1e-9);
+  });
+
   it('books a TP that executed its full planned size during the cancel as a completed cycle, not a partial', async () => {
     // Cancel-after-full-fill: the whole assetOnOrder (0.005) sold; the other
     // 0.005 of the body is designed holdback and must become reserves, not a

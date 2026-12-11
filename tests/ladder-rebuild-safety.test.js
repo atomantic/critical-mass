@@ -840,6 +840,56 @@ describe('one-off entry mode from the fund page', () => {
     placeLadderOrders: async (levels) => ({ orders: levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l })), failedCount: 0 }),
   });
 
+  const holdFirstBalance = () => {
+    const balance = Promise.withResolvers();
+    let reads = 0;
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'bid_ladder_race',
+      configPatch: { entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 0 },
+      adapter: {
+        getAccountBalance: async () => ++reads === 1 ? balance.promise : { available: 2000 },
+        getOrder: async (orderId) => ({ orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    return { eng, exec, release: () => balance.resolve({ available: 2000 }), reads: () => reads };
+  };
+
+  it('refuses a one-off ladder while a single bid is being sized or resting', async () => {
+    const { eng, exec, release, reads } = holdFirstBalance();
+    const entry = eng._test.evaluateEntryTrigger();
+    try {
+      assert.equal(reads(), 1);
+      const busy = await eng.rebuildLadder();
+      assert.equal(busy.success, false);
+      assert.match(busy.message, /entry in progress/i);
+    } finally {
+      release();
+      await entry;
+    }
+    assert.equal(exec.getPendingCounts().entries, 1);
+    const pending = await eng.rebuildLadder();
+    assert.equal(pending.success, false);
+    assert.match(pending.message, /pending single order/i);
+    assert.equal(exec.getPendingCounts().ladderEntries, 0);
+    assert.equal(eng._getPositionState().entryModeOverride, null);
+  });
+
+  it('skips a reactive tick while the manual ladder awaits its balance', async () => {
+    const { eng, exec, release, reads } = holdFirstBalance();
+    const rebuild = eng.rebuildLadder(undefined, { floorPrice: 99.66 });
+    try {
+      assert.equal(reads(), 1);
+      await eng._test.evaluateEntryTrigger();
+      assert.equal(exec.getPendingCounts().entries, 0);
+    } finally {
+      release();
+      const result = await rebuild;
+      assert.equal(result.success, true, result.message);
+      assert.ok(exec.getPendingCounts().ladderEntries > 0);
+    }
+  });
+
   it('places a ladder while saved as single orders and marks it one-off', async () => {
     const { eng } = makeEngine({ tag: 'one_off_rebuild', configPatch: { entryMode: 'reactive' }, executor: stubExecutor() });
     const preview = await eng.previewLadder();
@@ -851,6 +901,18 @@ describe('one-off entry mode from the fund page', () => {
     assert.equal(pos.entryModeOverride, 'ladder');
     assert.equal(eng._getConfig().entryMode, 'reactive', 'the saved Entry Mode is untouched');
     assert.equal(eng.getStatus().entryMode, 'ladder');
+  });
+
+  it('keeps single orders selected when every new rung fails', async () => {
+    const executor = { ...stubExecutor(), placeLadderOrders: async levels => ({ orders: [], failedCount: levels.length }) };
+    const { eng } = makeEngine({ tag: 'rejected_rebuild', executor });
+    const pos = eng._getPositionState();
+    pos.entryModeOverride = 'reactive';
+    const result = await eng.rebuildLadder();
+    assert.equal(result.success, false);
+    assert.match(result.message, /No new ladder orders/);
+    assert.equal(pos.entryModeOverride, 'reactive');
+    assert.ok(!pos.ladderActive);
   });
 
   it('a rebuild under the saved ladder mode clears a single-orders override', async () => {

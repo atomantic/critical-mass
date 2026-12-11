@@ -176,12 +176,6 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.maxCycleBuys}</span>
-              <span className={config?.maxCycleBuys !== previewParams.maxCycleBuys ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.maxCycleBuys}
-              </span>
-            </div>
-            <div className="flex justify-between">
               <span className="text-gray-400">{CONFIG_FIELD_LABELS.mergeProximityScale}</span>
               <span className={config?.mergeProximityScale !== previewParams.mergeProximityScale ? 'text-yellow-400' : 'text-gray-300'}>
                 {previewParams.mergeProximityScale}

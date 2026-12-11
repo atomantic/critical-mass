@@ -300,6 +300,12 @@ describe('RegimeDashboard behavior pin', () => {
     expect(screen.getByText('(resting entry)')).toBeTruthy()
   })
 
+  it('keeps cancellation available for live rungs when entry mode returns to reactive', async () => {
+    fixture.status.entryMode = 'reactive'
+    await renderDashboard()
+    expect(screen.getByRole('button', { name: /Cancel Ladder/ })).toBeTruthy()
+  })
+
   it('renders the running fund sections, bodies, open ladder and blocking placement', async () => {
     await renderDashboard()
     for (const heading of ['Volatility', 'TP Auto-Management', 'Size Auto-Management', 'Fill Time Stats (7d)', 'Risk Limits', 'Position', 'Macro Regime', 'Configuration Summary', 'Open Orders', 'Unresolved Placements (1)']) {

@@ -18,8 +18,8 @@ const draftPreview = `${readPreview}&maxCycleBuys=10&ladderMaxAthDropPct=80&ladd
 const placeLadder = `POST ${base}/rebuild-ladder${pair}`
 const applied = { success: true, persisted: true, applied: true }
 const presets = {
-  conservative: { kFactor: 0.9, minIntervalMs: 2000, maxIntervalMs: 90000, entryOffsetBps: 20, cautionScale: 0.4, trendScale: 0, maxCycleBuys: 6 },
-  moderate: { kFactor: 0.6, minIntervalMs: 1000, maxIntervalMs: 60000, entryOffsetBps: 10, cautionScale: 0.5, trendScale: 0, maxCycleBuys: 10 },
+  conservative: { kFactor: 0.9, minIntervalMs: 2000, maxIntervalMs: 90000, entryOffsetBps: 20, cautionScale: 0.4, trendScale: 0 },
+  moderate: { kFactor: 0.6, minIntervalMs: 1000, maxIntervalMs: 60000, entryOffsetBps: 10, cautionScale: 0.5, trendScale: 0 },
 }
 const preview = levelCount => ({ success: true, preview: { levels: [{ price: 90, sizeUsdc: 10, assetQty: 0.1 }], levelCount } })
 const button = (name, options) => screen.getByRole('button', { name, ...options })
@@ -403,6 +403,7 @@ describe('Aggressiveness preview and apply (#951)', () => {
     expect(await payloads(calls)).toHaveLength(0)
     expect(button('Apply Conservative')).toBeTruthy()
     expect(within(button('Apply Conservative').parentElement.parentElement).getByText('k Factor')).toBeTruthy()
+    expect(within(button('Apply Conservative').parentElement.parentElement).queryByText('Max Cycle Buys')).toBeNull()
     expect(conservative.getAttribute('aria-pressed')).toBe('true')
     expect(conservative.className).toMatch(/min-h-11/)
   })

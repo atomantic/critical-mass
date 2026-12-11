@@ -72,6 +72,7 @@ const {
  * @property {() => () => boolean} captureEntryAdmission
  * @property {() => object} getState
  * @property {() => object} getStatus
+ * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
@@ -96,7 +97,7 @@ const createOperatorActions = ({
   riskManager, ladderCalculator,
   captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
-  bookMergeTpCancelExecution, completeMergeSnapshot,
+  bookTpCancelExecution, bookMergeTpCancelExecution, completeMergeSnapshot,
   placeBodyTpWithRetry, planBodyTp,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
@@ -624,29 +625,32 @@ const createOperatorActions = ({
     // Race 3 (as in a roll-up): a TP fill reported after the cancel books
     // against the pre-split snapshot instead of the divided body.
     const snapshot = snapshotBody(body);
-    if (body.tpOrderId) {
-      pendingMergeTpOrders.set(body.tpOrderId, snapshot);
-      const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, body.tpOrderId);
-      const outcome = classifyBodyTpCancellation(cancelResult);
-      if (outcome === 'filled' || outcome === 'unresolved') {
-        pendingMergeTpOrders.delete(snapshot.tpOrderId);
-        return { success: false, message: `TP ${outcome === 'filled' ? 'already filled' : 'cancel failed'} — split aborted` };
-      }
-      if (outcome === 'cancelled_with_execution') {
-        const bookingResult = await bookMergeTpCancelExecution(body, snapshot, cancelResult, 'Split');
-        const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
-        logger.warn(`⚠️ [${exchange}] Split: body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking}, split aborted`);
-        saveLiveState();
-        return { success: false, message: `TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}, split aborted` };
-      }
-      body.tpOrderId = null;
-      body.tpPrice = 0;
-      body.assetOnOrder = 0;
-    }
-
     /** @type {Object} */
     let created;
     try {
+      if (body.tpOrderId) {
+        pendingMergeTpOrders.set(body.tpOrderId, snapshot);
+        const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, body.tpOrderId);
+        const outcome = classifyBodyTpCancellation(cancelResult);
+        if (outcome === 'filled' || outcome === 'unresolved') {
+          pendingMergeTpOrders.delete(snapshot.tpOrderId);
+          return { success: false, message: `TP ${outcome === 'filled' ? 'already filled' : 'cancel failed'} — split aborted` };
+        }
+        if (outcome === 'cancelled_with_execution') {
+          // The split never took place. Book against the intact body so a
+          // full sale of the last body also closes the cycle.
+          pendingMergeTpOrders.delete(snapshot.tpOrderId);
+          const bookingResult = await bookTpCancelExecution(body, snapshot.tpOrderId, cancelResult, 'Split', { nested: true });
+          const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
+          logger.warn(`⚠️ [${exchange}] Split: body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking}, split aborted`);
+          saveLiveState();
+          return { success: false, message: `TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}, split aborted` };
+        }
+        body.tpOrderId = null;
+        body.tpPrice = 0;
+        body.assetOnOrder = 0;
+      }
+
       // Re-plan on the body as it is now: a fill past its bounded wait may
       // have changed it during the cancel.
       const plan = planSplit(body, listSplitUnits(body, legacyConsumedFraction), movedIds);
@@ -1044,6 +1048,15 @@ const createOperatorActions = ({
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
+    // A single bid and a ladder draw on the same remaining budget. The ladder
+    // lock keeps new reactive ticks out, but a bid may already be in flight.
+    if (engineLocks.isEntryInProgress()) {
+      return { success: false, message: 'Entry in progress — try again once it settles' };
+    }
+    if (positionState.pendingEntryOrders?.length || getOrderExecutor().getPendingCounts?.().entries > 0) {
+      return { success: false, message: 'Wait for the pending single order to fill or cancel before building a ladder' };
+    }
+
     const minOrderSize = config.baseSizeUsdc || 50;
     const allocatedCapital = getAllocatedCapital();
     const capRemaining = config.maxUsdcDeployed - allocatedCapital;
@@ -1351,6 +1364,11 @@ const createOperatorActions = ({
     if (result.notAdmitted && result.orders.length === 0) {
       saveLiveState();
       return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
+    }
+
+    if (result.orders.length === 0) {
+      saveLiveState();
+      return { success: false, message: 'No new ladder orders were placed. Check the order log before retrying.' };
     }
 
     // Retain every post-sync row still awaiting booking (unbooked cancel-time
