@@ -25,7 +25,7 @@ const { calculatePivotPoints, computePivotDampening } = require('./pivot-points'
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createStabilityState, stabilizeSignal, dynamicThresholdsFor } = require('./signal-stability');
 const { resolveActionLabel, isBuyType } = require('./signal-actions');
-const { createFlushSetupTracker } = require('./flush-setup');
+const { createFlushSetupTracker, STALE_ENTRY_RESET } = require('./flush-setup');
 const { stepCompositeHold, normalizeHold, HOLD_SOURCE } = require('./composite-hold');
 
 const TIMEFRAME_WEIGHTS = {
@@ -1046,34 +1046,25 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     let type = stabilized.type;
     let source = 'composite';
 
-    // Hold a composite long through score fades until its target, a SELL or the
-    // time limit. An exit re-seeds the stabilizer so the next BUY must persist again.
-    const oneMinute = completed['1m'].candles;
-    const held = stepCompositeHold(compositeHold, { type, now, bar: oneMinute[oneMinute.length - 1] });
-    compositeHold = held.hold;
-    type = held.type;
-    const holdExit = held.exit;
-    if (held.holding) source = HOLD_SOURCE;
-    if (holdExit === 'target' || holdExit === 'time') {
-      source = HOLD_SOURCE;
-      stabilityState = { publishedType: 'NEUTRAL', publishedAt: now, pendingType: null, pendingSince: 0 };
-    }
-
     // Flush-reversal setup (flush-setup.js). The composite reads a 1m flush as
     // bearish and the trend gate is closed during one, so an active setup
     // publishes BUY directly and holds it until its own exit — the stabilizer
     // is re-seeded so the next composite cycle continues from what was printed.
     // A real near-expiry contract still wins: no setup BUY inside the zone.
-    const { state: flushState, events: flushEvents } = flushTracker.update(candleAggregator);
+    const { state, events: flushEvents } = flushTracker.update(candleAggregator);
+    let flushState = state;
     // A long the composite already holds keeps its own exits: the setup neither
     // takes it over nor closes it with the setup's stop.
-    const flushMayPublish = !compositeHold && !holdExit;
-    if (flushState.phase === 'active' && !noTradeZone && flushMayPublish) {
+    if (compositeHold && flushState.phase === 'active') {
+      // Keep the cooldown, but never publish a stale dip after the held long exits.
+      flushState = { ...flushState, ...STALE_ENTRY_RESET };
+      flushTracker.setState(flushState);
+    } else if (flushState.phase === 'active' && !noTradeZone) {
       type = 'BUY';
       source = 'flush-setup';
       stabilityState = { publishedType: 'BUY', publishedAt: flushState.enteredAt ?? now, pendingType: null, pendingSince: 0 };
     } else if (
-      flushMayPublish &&
+      !compositeHold &&
       flushEvents.includes('exited') &&
       (isBuyType(type) || (
         type === 'NO_TRADE_ZONE' &&
@@ -1088,6 +1079,23 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
       type = 'NEUTRAL';
       source = 'flush-setup';
       stabilityState = { publishedType: 'NEUTRAL', publishedAt: now, pendingType: null, pendingSince: 0 };
+    }
+
+    // A setup BUY also seeds the stabilizer. Only a composite BUY owns a hold.
+    let holdExit = null;
+    if (source === 'composite') {
+      // Hold a composite long through score fades until its target, a SELL or the
+      // time limit. An exit re-seeds the stabilizer so the next BUY must persist again.
+      const oneMinute = completed['1m'].candles;
+      const held = stepCompositeHold(compositeHold, { type, now, bar: oneMinute[oneMinute.length - 1] });
+      compositeHold = held.hold;
+      type = held.type;
+      holdExit = held.exit;
+      if (held.holding) source = HOLD_SOURCE;
+      if (holdExit === 'target' || holdExit === 'time') {
+        source = HOLD_SOURCE;
+        stabilityState = { publishedType: 'NEUTRAL', publishedAt: now, pendingType: null, pendingSince: 0 };
+      }
     }
 
     // Multi-factor confidence: score magnitude (0-0.5) + TF agreement (0-0.3) + ADX regime (0-0.2)
