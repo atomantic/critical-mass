@@ -297,7 +297,10 @@ const createLadderCalculator = (exchange, config) => {
     const increment = context.priceIncrement || 0.01;
 
     // Floor: the operator's one-off target when given, else ATH-based
-    const target = context.floorPrice > 0 ? roundPrice(context.floorPrice, increment) : null;
+    const nearestTargetTick = context.floorPrice > 0 ? roundPrice(context.floorPrice, increment) : null;
+    const target = nearestTargetTick !== null && nearestTargetTick < context.floorPrice
+      ? roundPrice(nearestTargetTick + increment, increment)
+      : nearestTargetTick;
     const lowerBound = target !== null
       ? (target < currentPrice ? target : null)
       : calculateLowerBound(currentPrice, ath, maxAthDropPct, increment);

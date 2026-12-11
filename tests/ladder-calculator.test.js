@@ -304,6 +304,15 @@ describe('buildLadder', () => {
     assert.equal(result.lowerBound, result.levels.at(-1).price);
   });
 
+  it('rounds a one-off target up to a positive exchange tick', () => {
+    const lc = calc();
+    for (const [floorPrice, expected] of [[80.001, 80.01], [0.001, 0.01]]) {
+      const result = lc.buildLadder(100, 1000, defaultContext({ floorPrice, priceIncrement: 0.01 }));
+      assert.equal(result.lowerBound, expected);
+      assert.ok(result.levels.every(l => l.price >= floorPrice && Number.isFinite(l.assetQty)));
+    }
+  });
+
   it('builds no ladder when the target floor is at or above the price', () => {
     const lc = calc();
     assert.equal(lc.buildLadder(50000, 1000, defaultContext({ floorPrice: 50000 })).levels.length, 0);

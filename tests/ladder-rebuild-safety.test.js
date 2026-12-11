@@ -231,6 +231,46 @@ describe('rebuildLadderLocked — pre-cancel balance deadlock & post-cancel quot
     assert.equal(pos.ladderActive, true);
   });
 
+  it('keeps the resting ladder when the price crosses its replacement target during the balance read', async () => {
+    const { promise: balance, resolve: resolveBalance } = Promise.withResolvers();
+    /** @type {ReturnType<typeof Promise.withResolvers<void>>} */
+    const { promise: readStarted, resolve: signalRead } = Promise.withResolvers();
+    const { eng, pair, adapter } = makeEngine({
+      adapter: {
+        getAccountBalance: () => {
+          signalRead();
+          return balance;
+        },
+        cancelOrder: async () => assert.fail('must preserve resting rungs'),
+      },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [{ orderId: 'old-0', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 0 }]);
+
+    const rebuilding = eng.rebuildLadder(undefined, { floorPrice: 98 });
+    await readStarted;
+    eng._getMarketState().lastPrice = 97;
+    resolveBalance({ available: 900, hold: 100, total: 1000 });
+
+    const result = await rebuilding;
+    assert.equal(result.success, false);
+    assert.match(result.message, /must be below the current price/);
+    assert.equal(exec.getPendingLadderOrders()[0].orderId, 'old-0');
+  });
+
+  it('keeps the resting ladder when the replacement target leaves no valid rungs', async () => {
+    const { eng, pair, adapter } = makeEngine({
+      adapter: { cancelOrder: async () => assert.fail('must preserve resting rungs') },
+    });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [{ orderId: 'old-0', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 0 }]);
+
+    const result = await eng.rebuildLadder(undefined, { floorPrice: 99.99 });
+    assert.equal(result.success, false);
+    assert.match(result.message, /Target price leaves no valid ladder levels/);
+    assert.equal(exec.getPendingLadderOrders()[0].orderId, 'old-0');
+  });
+
   it('refuses before cancelling if exchange explicitly reports total=0, available=0, hold=0', async () => {
     let cancelCalls = 0;
     const { eng } = makeEngine({
@@ -315,6 +355,17 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
     });
     return { ...ctx, placed, getCancelCalls: () => cancelCalls };
   };
+
+  it('preflights order slots for the one-off target instead of the ATH ladder', async () => {
+    const { eng, placed, getCancelCalls } = makeCapEngine({ configPatch: { maxOpenOrders: 2 } });
+    eng._getPositionState().ladderActive = true;
+
+    const result = await eng.rebuildLadder(undefined, { floorPrice: 99.66 });
+    assert.equal(result.success, true, result.message);
+    assert.equal(getCancelCalls(), 1);
+    assert.equal(placed[0].length, 1);
+    assert.ok(placed[0][0].price >= 99.66);
+  });
 
   it('enforces maxCycleBuys: refuses before cancelling when at limit, and trims identically to evaluateLadderEntry when below limit', async () => {
     // At limit -> refused before cancel
