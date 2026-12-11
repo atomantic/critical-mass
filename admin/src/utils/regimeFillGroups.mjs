@@ -15,7 +15,7 @@ export function compareCycleGroupsByRecency(a, b) {
 // (issue #697). Only the row decoration (aggregated buy/sell rows, the bodyId
 // display fallback for sells with no linked buys, orphan list) lives here.
 export function deriveRegimeFillGroups(filteredFills, baseCurrency = '') {
-  const pairing = pairCycleFills(filteredFills)
+  const pairing = pairCycleFills(filteredFills, baseCurrency)
 
   // Aggregate partial fills into display rows. Buys use the pairing key so
   // no-orderId rows stay distinct (#108) instead of collapsing under undefined.

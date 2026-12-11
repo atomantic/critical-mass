@@ -407,3 +407,4 @@ When reviewing changes that touch P&L code, verify:
     placed for `body.assetOnOrder = body.assetQty − planned_holdback`. A
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
     equal to `body.assetQty`.
+12. **A fee charged in the base asset is never quote dollars.** `isBaseAssetFee` / `quoteFeeOf` in `shared/cycle-pairing.mjs` is the one rule (the same one `baseFeeCashflow` uses, so it needs the fund's `baseCurrency`): such a row contributes its fee to reserves only. Buy cost, sell proceeds, fee totals, position rebuild and buy consumption read `quoteFeeOf`. Stored `bodyPnl` annotations written before this rule are frozen history and are not rewritten; only the unannotated pairing path and displays change.

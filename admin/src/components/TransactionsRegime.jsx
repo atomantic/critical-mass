@@ -6,6 +6,7 @@ import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/fo
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
 import { getBaseCurrency } from '../utils/productId.mjs'
+import { isBaseAssetFee } from '../../../shared/cycle-pairing.mjs'
 import ManualTrades from './manual-trades/ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
@@ -302,7 +303,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       {formatUsd(fill.quoteAmount || fill.size * fill.price)}
                     </td>
                     <td className="px-4 py-3 text-gray-400">
-                      {formatUsd(fill.netFee ?? fill.fee ?? 0)}
+                      {isBaseAssetFee(fill, baseCurrency)
+                        ? `${formatAsset(Math.abs(fill.netFee ?? fill.fee ?? 0))} ${baseCurrency}`
+                        : formatUsd(fill.netFee ?? fill.fee ?? 0)}
                     </td>
                     <td className="px-4 py-3">
                       {fill.holdbackAsset !== null ? (

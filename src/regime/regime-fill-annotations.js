@@ -11,7 +11,7 @@
  */
 
 const { createPositionSizer } = require('./position-sizer');
-const { feeOf } = require('../../shared/cycle-pairing.mjs');
+const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { markReshaped } = require('./recovery-targets');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
@@ -196,10 +196,10 @@ const annotateBodyBuyFills = (positionState, fillLedger, cycleFills) => {
  * Collapse execution rows into one record per orderId (size/quote/fee summed,
  * timestamp = last row) so a multi-row order is matched and annotated once.
  */
-const groupFillsByOrder = (fills) => {
+const groupFillsByOrder = (fills, baseCurrency) => {
   const byOrder = new Map();
   for (const f of fills) {
-    const fee = feeOf(f);
+    const fee = quoteFeeOf(f, baseCurrency);
     const agg = byOrder.get(f.orderId);
     if (!agg) {
       byOrder.set(f.orderId, { orderId: f.orderId, size: f.size, quoteAmount: f.quoteAmount, fee, timestamp: f.timestamp, price: f.price, bodyTier: f.bodyTier, sellOrderId: f.sellOrderId, rows: 1 });
@@ -296,9 +296,9 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
   // otherwise let the later-completing order claim the nearer buy first.
   const sellsToAnnotate = groupFillsByOrder([...sellRowsByOrder]
     .filter(([orderId]) => !skippedOrderIds.has(orderId))
-    .flatMap(([, rows]) => rows))
+    .flatMap(([, rows]) => rows), baseCurrency)
     .sort((a, b) => a.timestamp - b.timestamp);
-  const buyFills = groupFillsByOrder(cycleFills.filter(f => f.side === 'buy'));
+  const buyFills = groupFillsByOrder(cycleFills.filter(f => f.side === 'buy'), baseCurrency);
   const sizer = createPositionSizer(exchange, config);
   const buysBySellId = new Map();
   for (const buy of buyFills) {
