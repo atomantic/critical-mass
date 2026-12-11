@@ -958,6 +958,35 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
     assert.deepEqual(fs.readdirSync(install.dataDir).filter((n) => n.startsWith('.restore-')), []);
   });
 
+  it('does not put a fund running flag into a new archive (#2907)', () => {
+    const { spawnSync } = require('child_process');
+    write(path.join(install.dataDir, 'coinbase', 'BTC-USDC', 'regime-engine-running.json'), '{"running":true}');
+    return createBackup({ paths: install }).then((created) => {
+      assert.equal(created.success, true, created.error);
+      const entries = spawnSync('unzip', ['-Z1', path.join(install.dataDir, 'backups', created.filename)])
+        .stdout.toString().split('\n');
+      assert.ok(entries.includes('coinbase/BTC-USDC/regime-state.json'));
+      assert.deepEqual(entries.filter((n) => n.endsWith('regime-engine-running.json')), []);
+    });
+  });
+
+  it('leaves a restored fund stopped when an older archive carries its running flag (#2907)', async () => {
+    const { spawnSync } = require('child_process');
+    const flag = path.join(install.dataDir, 'coinbase', 'BTC-USDC', 'regime-engine-running.json');
+    const archive = path.join(install.dataDir, 'backups', filename);
+    const stage = fs.mkdtempSync(path.join(root, 'zip-'));
+    write(path.join(stage, 'coinbase', 'BTC-USDC', 'regime-engine-running.json'), '{"running":true}');
+    const added = spawnSync('zip', ['-q', archive, 'coinbase/BTC-USDC/regime-engine-running.json'], { cwd: stage });
+    assert.equal(added.status, 0, String(added.stderr));
+    write(flag, '{"running":true}');
+
+    const result = await restoreBackup(filename, { paths: install });
+
+    assert.equal(result.success, true, result.error);
+    assert.equal(JSON.parse(read(stateFile())).generation, 'archive');
+    assert.equal(fs.existsSync(flag), false, 'restore must not resume a fund it just stopped');
+  });
+
   it('leaves state, ledger and config on ONE generation when the application fails', async () => {
     breakRenameFor({ [ledgerFile()]: [1] });
 

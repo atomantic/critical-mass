@@ -210,6 +210,43 @@ const createReconcileLoop = ({
       });
   };
 
+  /** Drop a saved entry/ladder row from positionState and persist. */
+  const purgeSavedEntry = (savedEntry, entryType) => {
+    if (entryType === 'ladder_entry') {
+      positionState.pendingLadderOrders = (positionState.pendingLadderOrders || [])
+        .filter(o => o.orderId !== savedEntry.orderId);
+    } else {
+      positionState.pendingEntryOrders = (positionState.pendingEntryOrders || [])
+        .filter(e => e.orderId !== savedEntry.orderId);
+    }
+    saveLiveState();
+  };
+
+  /**
+   * A saved entry/ladder order the exchange no longer knows (confirmed absent
+   * from a complete open-order listing). Book any known partial as a cancelled
+   * fill; with none, purge the row so ladder rebuild and fund close unblock.
+   * @param {{orderId: string, price?: number, knownFilledSize?: number}} savedEntry
+   * @param {'entry'|'ladder_entry'} entryType
+   * @param {Error} err
+   */
+  const retireAbsentSavedEntry = async (savedEntry, entryType, err) => {
+    const knownFilledSize = savedEntry.knownFilledSize || 0;
+    logger.warn(
+      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${savedEntry.orderId.slice(0, 8)} not found on exchange — ${knownFilledSize > 0 ? `booking known fill ${knownFilledSize}` : 'purging row'}`,
+      { orderId: savedEntry.orderId, entryType, knownFilledSize, error: err.message }
+    );
+    if (knownFilledSize > 0) {
+      const price = savedEntry.price || 0;
+      const result = await catchUpTerminalEntry(savedEntry, {
+        status: 'CANCELLED',
+        filledSize: knownFilledSize, filledValue: knownFilledSize * price, averageFilledPrice: price, totalFees: 0,
+      }, entryType);
+      if (result.outcome === 'failed') return; // catch-up re-armed tracking; the row stays
+    }
+    purgeSavedEntry(savedEntry, entryType);
+  };
+
   /**
    * Reconcile step: re-detect saved entry/ladder orders that fell out of executor
    * tracking (issue #673). Returns the dispatched chain, or null.
@@ -271,6 +308,13 @@ const createReconcileLoop = ({
         try {
           orderStatus = await getAdapter().getOrder(savedEntry.orderId);
         } catch (err) {
+          // An explicit not-found only retires the row once a complete
+          // open-order listing also lacks the id (same rule as body TPs).
+          // Any doubt keeps the row for the next tick.
+          if (isOrderNotFoundError(err) && await confirmTpAbsent(savedEntry.orderId, 'not found', entryType)) {
+            await retireAbsentSavedEntry(savedEntry, entryType, err);
+            continue;
+          }
           logger.warn(
             `⚠️ [${exchange}] Reconcile: could not check orphaned ${entryType} ${savedEntry.orderId.slice(0, 8)} (untracked by executor): ${err.message} — will retry next tick`,
             { orderId: savedEntry.orderId, entryType, error: err.message }
@@ -296,29 +340,20 @@ const createReconcileLoop = ({
           { orderId: savedEntry.orderId, entryType, status: orderStatus.status }
         );
         const result = await catchUpTerminalEntry(savedEntry, orderStatus, entryType);
-        if (result.outcome === 'empty') {
-          // Truly empty cancel — safe to purge, nothing to record.
-          if (entryType === 'ladder_entry') {
-            positionState.pendingLadderOrders = (positionState.pendingLadderOrders || [])
-              .filter(o => o.orderId !== savedEntry.orderId);
-          } else {
-            positionState.pendingEntryOrders = (positionState.pendingEntryOrders || [])
-              .filter(e => e.orderId !== savedEntry.orderId);
-          }
-          saveLiveState();
-        }
+        // Truly empty cancel — safe to purge, nothing to record.
+        if (result.outcome === 'empty') purgeSavedEntry(savedEntry, entryType);
       }
     })().catch(err => {
       logger.error(`❌ [${exchange}] Orphaned entry/ladder sweep failed: ${err.message}`, { error: err.message });
     });
   };
 
-  // Historical order reads can briefly report a live TP as cancelled or missing.
-  const confirmTpAbsent = async (orderId, status) => {
+  // Historical order reads can briefly report a live order as cancelled or missing.
+  const confirmTpAbsent = async (orderId, status, kind = 'TP') => {
     const openOrders = await lookupOrNull('getOpenOrders', productId, getAdapter().getOpenOrders(productId));
     if (isOrderConfirmedAbsent(openOrders, orderId)) return true;
     logger.warn(
-      `⚠️ [${exchange}] TP ${orderId} reported ${status}, but the open-order listing did not confirm absence — retaining tracking`,
+      `⚠️ [${exchange}] ${kind} ${orderId} reported ${status}, but the open-order listing did not confirm absence — retaining tracking`,
       { orderId, status }
     );
     return false;

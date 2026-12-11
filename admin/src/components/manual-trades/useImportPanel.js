@@ -6,7 +6,7 @@ import { computeMatchSuggestions } from './tradeRules'
 // Default to 3% below avg price, rounded to a precision appropriate for
 // the price magnitude. Math.floor() destroyed sub-dollar prices (CRO etc.)
 // to "0" → a $0 GTC limit buy, and even $2.50 → $2 (#111).
-const defaultRecoveryBuyPrice = (order) => {
+export const defaultRecoveryBuyPrice = (order) => {
   if (order.side !== 'sell') return ''
   const raw = order.avgPrice * 0.97
   const decimals = raw >= 100 ? 2 : raw >= 1 ? 4 : 6

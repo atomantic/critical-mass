@@ -275,3 +275,29 @@ test('#2840: partially consumed buy keeps openQty while remainder sell is restin
   assert.equal(redirAnnotated.buys.get('B-ann')?.openQty, 1);
   assert.equal(redirAnnotated.buys.get('B-ann-fresh')?.openQty, 1.5);
 });
+
+test('a base-asset fee never enters buy cost or sell proceeds as quote dollars', () => {
+  const { buyFillCost, quoteFeeOf, isBaseAssetFee } = require(MODULE);
+  const croBuy = { orderId: 'b1', side: 'buy', size: 1000, price: 0.1, quoteAmount: 100, feeAsset: 'CRO', netFee: -0.75, timestamp: 1 };
+  assert.equal(isBaseAssetFee(croBuy, 'CRO'), true);
+  assert.equal(buyFillCost(croBuy, 'CRO'), 100);
+  assert.equal(quoteFeeOf(croBuy, 'CRO'), 0);
+  const croSell = { orderId: 's1', side: 'sell', size: 1000, price: 0.102, quoteAmount: 102, feeAsset: 'CRO', netFee: -0.5, timestamp: 5 };
+  const pairing = pairCycleFills([{ ...croBuy, sellOrderId: 's1' }, croSell], 'CRO');
+  assert.equal(pairing.buys.get('b1')?.cost, 100);
+  assert.equal(pairing.sells.get('s1')?.proceeds, 102);
+  assert.equal(pairing.sells.get('s1')?.pnl, 2);
+});
+
+test('quote-currency and unlabeled fees compute exactly as before', () => {
+  const { buyFillCost } = require(MODULE);
+  for (const feeAsset of [undefined, 'USDC', 'USD', 'CRO']) {
+    const row = { orderId: 'b1', side: 'buy', size: 1, price: 100, quoteAmount: 100, netFee: 0.75, ...(feeAsset ? { feeAsset } : {}) };
+    // A fee in some other asset, or a legacy USDC label, is not the base asset.
+    const base = feeAsset === 'CRO' ? 'BTC' : 'CRO';
+    assert.equal(buyFillCost(row, base), 100.75);
+    assert.equal(buyFillCost(row), 100.75);
+    const p = pairCycleFills([row, { orderId: 's1', side: 'sell', size: 1, price: 102, quoteAmount: 102, netFee: 0.5, sellOrderId: undefined, timestamp: 5 }], base);
+    assert.equal(p.buys.get('b1')?.cost, 100.75);
+  }
+});

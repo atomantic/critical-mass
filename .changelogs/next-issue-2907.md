@@ -1,0 +1,1 @@
+- A full restore no longer puts a fund's running flag back, so funds reported as stopped stay stopped on the next engine restart; new backups also leave the flag out.

@@ -7,8 +7,9 @@
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { LEGACY_CONSUMPTION_KEY } = require('./fill-ledger-recalc');
 const { sumConsumedBy, mergeConsumedBy } = require('./fill-ledger-realized');
+const { isBaseAssetFee } = require('../../shared/cycle-pairing.mjs');
 
-const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, bumpLedgerVersion, persist }) => {
+const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsForOrder, setDirty, bumpLedgerVersion, persist }) => {
   /** Rows of one order via the ledger's orderId index (O(rows of the order)). */
   function* rowsOfOrder(orderId) {
     for (const tradeId of orderIdIndex.get(orderId) || []) {
@@ -153,7 +154,7 @@ const createBookingStore = ({ fills, orderIdIndex, getFillsForOrder, setDirty, b
       if (f.side !== 'buy') continue;
       found = true;
       size += f.size || 0;
-      cost += (f.quoteAmount || 0) + (f.netFee || 0);
+      cost += (f.quoteAmount || 0) + (isBaseAssetFee(f, baseCurrency) ? 0 : (f.netFee || 0));
       if (f.consumedBy && typeof f.consumedBy === 'object') consumedBy = mergeConsumedBy(consumedBy, f.consumedBy);
       if (f.consumedCostFraction != null) consumedCostFraction = f.consumedCostFraction;
     }

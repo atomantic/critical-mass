@@ -163,6 +163,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   // cancelled this soon after restore, not instantly — startup is still
   // booking offline partials for it.
   const RESTORED_STALE_MIN_MS = 5_000;
+  // Fixed delay before re-running a stale check that left its entry resting (#2911).
+  const STALE_RETRY_MS = 15_000;
 
   const LOOKUP_FAILURE_LOG_INTERVAL_MS = 60_000;
   /** @type {Map<string, number>} lookup context -> last time its failure was logged */
@@ -617,6 +619,18 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const order = pendingOrders.get(orderId);
     if (!order || order.type !== 'entry') return;
 
+    await runStaleCheckOnce(orderId, order, staleMs);
+    // The one-shot timer is spent. A check that left the bid resting (read or
+    // cancel failed, unknown status) would otherwise strand it and block every
+    // reactive entry, so re-arm a single fixed-delay retry (#2911). The timer
+    // map guard keeps it to one timer per order; fill, cancel and clearTimers
+    // clear it through the same paths as the original.
+    if (pendingOrders.get(orderId) === order && !staleTimerByOrder.has(orderId)) {
+      scheduleStaleOrderTimeout(orderId, STALE_RETRY_MS);
+    }
+  };
+
+  const runStaleCheckOnce = async (orderId, order, staleMs) => {
     await adapter.getOrder(orderId)
       .then(status => {
         if (pendingOrders.get(orderId) !== order) return;
@@ -734,8 +748,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         });
         await settleFilledOrder(orderId, order, status, 'Fill check');
         filled++;
-      } else if (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED && status.filledSize > 0) {
+      } else if (status.filledSize > 0 && (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED
+        || order.type !== 'body_tp' && isOpenStatus(status))) {
         // Partial fill detected — notify handler with partial flag so body state can be updated
+        // Coinbase reports a partly filled resting order as OPEN with filledSize > 0,
+        // so entries and ladder rungs treat OPEN like PARTIALLY_FILLED (issue #2908).
+        // The partialSizeFor high-water mark below keeps each size from booking twice.
         // Keep order in pendingOrders since it's still open on the exchange
         const lastPartialSize = partialSizeFor(orderId, order);
         if (status.filledSize > lastPartialSize
