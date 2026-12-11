@@ -40,8 +40,9 @@ const bookWriter = (name, book) => {
   };
 };
 
-const upDipLifecycle = ({ upDipPaper, upDipShadow, cryptocomCandles }, isMaintenanceActive) => {
-  const books = /** @type {const} */ ([['UpDown paper book', upDipPaper], ['UpDown shadow book', upDipShadow]]);
+const upDipLifecycle = ({ upDipPaper, upDipShadow, upDipSwing = null, cryptocomCandles }, isMaintenanceActive) => {
+  const books = /** @type {Array<[string, any]>} */ ([['UpDown paper book', upDipPaper], ['UpDown shadow book', upDipShadow], ['UpDown swing book', upDipSwing]])
+    .filter(([, book]) => book);
   return {
     name: 'Up-dip',
     start() {

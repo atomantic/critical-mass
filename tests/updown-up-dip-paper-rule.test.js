@@ -1,0 +1,110 @@
+// @ts-check
+const { describe, it, beforeEach, afterEach } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+
+const { createUpDipPaper } = require('../src/updown/up-dip-paper')
+const { SWING_DIP_PARAMS, createSwingDipRule } = require('../src/updown/swing-dip-setup')
+
+const MIN = 60_000
+// Monday 12:00 UTC: 4.9 days before Saturday's 09:00 UTC expiry.
+const T0 = Date.parse('2026-11-16T12:00:00Z')
+const EXPIRY = Date.parse('2026-11-21T09:00:00Z')
+const CONTRACT = { floor: 63_300, ceiling: 65_300, range: 2000, maxPayout: 1000, expiry: EXPIRY, expiryDate: '2026-11-21' }
+const near = (/** @type {number} */ a, /** @type {number} */ b) => assert.ok(Math.abs(a - b) < 0.006, `${a} !== ${b}`)
+
+const bar = (/** @type {number} */ i, over = {}) => ({ timestamp: T0 + i * MIN, open: 64_000, high: 64_050, low: 63_950, close: 64_000, volume: 0, ...over })
+
+/** @type {string} */ let dir
+/** @type {string} */ let file
+/** @type {any[]} */ let candles
+/** @type {any} */ let pickResult
+/** @type {number|null} */ let entryAt
+
+/** The swing rule's decisions over stub features: an entry on the bar at `entryAt`. */
+const stubRule = () => {
+  const real = createSwingDipRule()
+  return {
+    computeFeatures: (/** @type {any} */ tf) => {
+      const last = tf['1m'].at(-1)
+      const entry = last.timestamp + MIN === entryAt ? { at: entryAt, price: last.close, armedMetrics: null } : null
+      return { timestamp: last.timestamp, price: last.close, phase: 'idle', entry }
+    },
+    decide: real.decide,
+  }
+}
+
+const make = (rule = stubRule()) => createUpDipPaper({
+  getCandles: (tf) => (tf === '1m' ? candles : []),
+  getHalfSpread: () => 35,
+  pick: () => pickResult,
+  statePath: file, archiveDir: path.join(dir, 'archive'),
+  writeJSON: (p, d) => fs.writeFileSync(p, JSON.stringify(d)),
+  params: SWING_DIP_PARAMS,
+  rule,
+  logger: { warn: () => {} },
+})
+
+/** Step one book bar by bar over `bars`. */
+const run = (/** @type {any[]} */ bars, paper = make()) => {
+  for (let i = 1; i <= bars.length; i++) { candles = bars.slice(Math.max(0, i - 180), i); paper.step() }
+  return paper.getStatus()
+}
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-dip-rule-'))
+  file = path.join(dir, 'up-dip-paper-swing.json')
+  candles = []
+  pickResult = CONTRACT
+  entryAt = T0 + 3 * MIN // the rule enters on bar 2's close
+})
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+describe('Up dip paper book with the swing rule', () => {
+  it('opens one contract at the next bar open', () => {
+    const s = run([bar(0), bar(1), bar(2), bar(3)])
+    assert.equal(s.position.contracts, 1)
+    assert.equal(s.position.contract.range, 2000)
+    assert.equal(s.position.openedAt, T0 + 3 * MIN)
+    near(s.position.cost, 0.5 * (64_035 - 63_300) + 1.99)
+  })
+
+  it('loses the whole cost on a floor knock-out', () => {
+    const s = run([bar(0), bar(1), bar(2), bar(3), bar(4, { low: 63_300 })])
+    assert.equal(s.cycles[0].reason, 'knock_out_floor')
+    near(s.cycles[0].pnl, -(0.5 * (64_035 - 63_300) + 1.99))
+  })
+
+  it('pays the max payout less the fee on a ceiling knock-out', () => {
+    const s = run([bar(0), bar(1), bar(2), bar(3), bar(4, { high: 65_300 })])
+    assert.equal(s.cycles[0].reason, 'knock_out_ceiling')
+    near(s.cycles[0].proceeds, 1000 - 1.99)
+  })
+
+  it('sells at the bid after the max hold', () => {
+    const hold = SWING_DIP_PARAMS.maxHoldMin
+    const bars = Array.from({ length: hold + 6 }, (_, i) => bar(i))
+    const s = run(bars)
+    assert.equal(s.cycles.length, 1)
+    assert.equal(s.cycles[0].reason, 'exit')
+    assert.equal(s.cycles[0].closedAt, T0 + (3 + hold) * MIN)
+    near(s.cycles[0].proceeds, 0.5 * (63_965 - 63_300) - 1.99)
+  })
+
+  it('marks a cycle on an assumed listing when no quote was recorded', () => {
+    pickResult = null
+    const s = run([bar(0), bar(1), bar(2), bar(3), bar(4, { high: 66_000 })])
+    assert.equal(s.cycles[0].contract.assumedListing, true)
+    assert.equal(s.cycles[0].contract.floor, Math.floor((64_000 - SWING_DIP_PARAMS.floorOffset) / 100) * 100)
+  })
+
+  it('a frozen book evaluates the rule but opens nothing', () => {
+    fs.writeFileSync(file, JSON.stringify({ lastBarTs: T0 - MIN, startedAt: T0 - MIN, pricing: { spread: false }, totals: { cycles: 1, wins: 1, losses: 0, pnl: 5, worst: 5 }, cycles: [{ pnl: 5 }] }))
+    const s = run([bar(0), bar(1), bar(2), bar(3), bar(4)])
+    assert.equal(s.needsReset, true)
+    assert.equal(s.position, null)
+    assert.equal(s.latest.decision.action, 'STAND_ASIDE')
+  })
+})

@@ -9,7 +9,8 @@ import { formatSpread, formatUsd, formatDateTime, formatDuration } from '../../u
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
 // Paper-only: shows what the Up dip setup would do and how its paper book is
-// doing, plus the SHADOW book (same rule + daily-trend filter) beside it.
+// doing, plus the SHADOW book (same rule + daily-trend filter) and the SWING book
+// (flush entry held for days on one contract) beside it.
 // Nothing here (or behind /api/updown/up-dip) places an order.
 
 const ACTION_STYLE = {
@@ -102,7 +103,7 @@ function CyclesTable({ cycles }) {
             <tr key={`${c.openedAt}-${c.closedAt}`} className="border-b border-gray-700/50">
               <td className="py-0.5 pr-2 whitespace-nowrap">{c.closedAt ? formatDateTime(c.closedAt) : '---'}</td>
               <td className="px-1.5 text-right font-mono whitespace-nowrap">{c.entryBtc?.toLocaleString()}→{c.exitBtc?.toLocaleString()}</td>
-              <td className="px-1.5 text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}`}</td>
+              <td className="px-1.5 text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}${c.contract?.assumedListing ? ' · assumed listing' : ''}`}</td>
               <td className={`pl-1.5 text-right font-mono whitespace-nowrap ${pnlColor(c.pnl)}`}>{formatUsd(c.pnl, { signed: true })}</td>
             </tr>
           ))}
@@ -112,19 +113,33 @@ function CyclesTable({ cycles }) {
   )
 }
 
-function ShadowBook({ book, onReset }) {
+// A second paper book beside the main one: the shadow and swing books share this card.
+const SIDE_BOOKS = {
+  shadow: {
+    title: 'Up Dip Setup (Shadow)', badge: 'Shadow · paper only · daily-trend filter',
+    note: 'This filter was found after seeing held-out results and is under live test.', tracking: 'Shadow tracking since',
+  },
+  swing: {
+    title: 'Swing Dip', badge: 'Swing · paper only · up to 3-day hold',
+    note: 'Holds for days: the floor is the stop and the ceiling is the win. The backtest was about break-even on held-out data.',
+    tracking: 'Swing tracking since',
+  },
+}
+
+function SideBook({ book, bookKey, onReset }) {
+  const copy = SIDE_BOOKS[bookKey]
   const f = book.filter
   const decision = book.latest?.decision
   const pos = book.position
   const s = book.summary
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-dashed border-purple-700">
+    <div data-testid={`up-dip-${bookKey}`} className="bg-gray-800 rounded-lg p-4 border border-dashed border-purple-700">
       <div className="flex items-center justify-between mb-2 gap-2">
-        <h2 className="text-sm font-semibold">Up Dip Setup (Shadow)</h2>
-        <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">Shadow · paper only · daily-trend filter</span>
+        <h2 className="text-sm font-semibold">{copy.title}</h2>
+        <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">{copy.badge}</span>
       </div>
-      <div className="text-2xs text-amber-300/80 mb-2">This filter was found after seeing held-out results and is under live test.</div>
-      {book.needsReset && <NeedsReset book="shadow" bookKey="shadow" pnl={book.summary?.pnl} onReset={onReset} />}
+      <div className="text-2xs text-amber-300/80 mb-2">{copy.note}</div>
+      {book.needsReset && <NeedsReset book={bookKey} bookKey={bookKey} pnl={book.summary?.pnl} onReset={onReset} />}
 
       {f && (
         <div className={`text-xs rounded-sm px-2 py-1 mb-2 border ${f.blocking ? 'border-amber-700 bg-amber-900/20' : 'border-gray-700 bg-gray-900'}`}>
@@ -185,8 +200,15 @@ function ShadowBook({ book, onReset }) {
       )}
 
       <CyclesTable cycles={book.cycles} />
+      {book.backtest && (
+        <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
+          <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
+          <BacktestLine label={`Train to ${book.backtest.split?.slice(0, 10)}`} s={book.backtest.train} />
+          <BacktestLine label="Held out after" s={book.backtest.test} />
+        </div>
+      )}
       <ArchivedBook archived={book.archived} />
-      {book.startedAt && <div className="text-2xs text-gray-400 mt-1">Shadow tracking since {formatDateTime(book.startedAt)}</div>}
+      {book.startedAt && <div className="text-2xs text-gray-400 mt-1">{copy.tracking} {formatDateTime(book.startedAt)}</div>}
     </div>
   )
 }
@@ -304,7 +326,8 @@ function UpDipPanel({ data, error, load }) {
       <ArchivedBook archived={data?.archived} />
       {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className="text-amber-300/80"> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
     </div>
-    {data?.shadow && <ShadowBook book={data.shadow} onReset={load} />}
+    {data?.shadow && <SideBook book={data.shadow} bookKey="shadow" onReset={load} />}
+    {data?.swing && <SideBook book={data.swing} bookKey="swing" onReset={load} />}
     </details>
     </>
   )

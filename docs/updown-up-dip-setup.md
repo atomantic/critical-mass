@@ -211,6 +211,39 @@ State: `data/updown/up-dip-paper-shadow.json`, separate from
 as "SHADOW · PAPER ONLY · daily-trend filter". Paper only, BTC Up only; nothing
 places orders.
 
+## Swing paper book: flush entry, multi-day hold (live test)
+
+`src/updown/swing-dip-setup.js` runs as a third paper book (`data/updown/up-dip-paper-swing.json`,
+`swing` on `GET /api/updown/up-dip`). It enters on the flush-reversal setup (`flush-setup.js`)
+instead of the small dip rule, with at least 3 days to expiry and the shadow book's daily-trend
+filter. It buys one $2000 contract with its floor about `floorOffset` below price: the floor
+knock-out is the stop and the ceiling knock-out is the win. Its only rule exit is a sale at the
+bid after `maxHoldMin`; it never adds. Each flush entry signal resets the flush tracker, and the
+next may come 60 minutes later. With no quote recorded for the week it assumes the listing (floor
+rounded to $100, default spread) and marks the cycle `assumedListing`.
+
+`scripts/backtest-swing-dip.js` drives the live book code (`createUpDipPaper` with the swing rule)
+over the 1m cache. Weeks in the order history use their real $400 grid; other weeks run at all
+four grid positions and the results are averaged. Selection is on train only: the highest average
+train P&L with at least 20 train trades, and within $100 the larger floor offset. The verdict is
+no-go when every setting lost on train or the chosen one lost on test.
+
+Run 2026-12-10 (Coinbase 1m Jan 15 – Nov 16 2026, split Sep 1, $35 a side, $1.99 a side; the
+50-day filter has no history before about Mar 6). P&L per contract, averaged over grid positions:
+
+| Floor offset | Max hold | Train trades | Train win % | Train P&L | Test trades | Test win % | Test P&L (grid range) |
+|---|---|---|---|---|---|---|---|
+| **$500** | **72h** | 35.8 | 37.8% | **+$3,823** | 14.3 | 28.1% | **+$51** (−$461 to +$338) |
+| $500 | 24h | 35.8 | 37.8% | +$2,681 | 14.3 | 35.1% | +$7 (−$567 to +$238) |
+| $700 | 72h | 31.0 | 46.0% | +$2,794 | 12.8 | 47.3% | +$1,040 (+$735 to +$1,471) |
+| $700 | 24h | 31.0 | 45.2% | +$1,824 | 12.8 | 47.3% | +$737 (+$385 to +$1,043) |
+
+The rule chose $500 / 72h and the verdict was **go**, but only just: its test P&L is about
+break-even and depends on the grid position. $700 did better on test at every grid position. That
+was seen only on test, so it was not used to choose (doing so would make the test period
+development data). The live book runs $500 / 72h. Treat both as unproven until the live paper
+record has enough cycles.
+
 ## Market signal vs paper book
 
 `latest.decision` is the paper book's own action given its position and cooldown;
@@ -254,6 +287,6 @@ Reset it from the dashboard: the frozen book's alert has a "Reset book" button (
 confirmation that names the book and its P&L). The gateway keeps running. The reset archives the
 whole state, including any open position and its mark, to `data/updown/archive/<book>-<iso>.json`,
 then starts the book empty and resumes it; the panel shows the archive in one line. It is also
-`POST /api/updown/paper/reset {book}` with `book` set to `main`, `shadow` or `perp` (the perp
+`POST /api/updown/paper/reset {book}` with `book` set to `main`, `shadow`, `swing` or `perp` (the perp
 paper book archives to `perp-<iso>.json`). The route answers 409 and writes nothing during a price
 source hold or a backup/restore.

@@ -180,7 +180,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {{get: (name: string) => import('./price-source').PriceSource | undefined}} deps.priceSources - price-source.js
  * @param {() => string | null} deps.getPriceSource - selected source name; throws (with the reason) or returns null when the setting is unreadable
  * @param {(name: string) => void | Promise<void>} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSourceAsync)
- * @param {() => Record<string, any>} [deps.upDipBooks] - the Up-dip paper books by name (`main`, `shadow`), read at reset time
+ * @param {() => Record<string, any>} [deps.upDipBooks] - the Up-dip paper books by name (`main`, `shadow`, `swing`), read at reset time
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
  * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
@@ -1026,7 +1026,7 @@ const createUpDownService = (io, deps) => {
     }
   };
 
-  const PAPER_BOOKS = ['main', 'shadow', 'perp'];
+  const PAPER_BOOKS = ['main', 'shadow', 'swing', 'perp'];
 
   /**
    * Archive one paper book under data/updown/archive/ and start it empty, in place.

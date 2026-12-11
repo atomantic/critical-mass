@@ -1,0 +1,1 @@
+The UpDown page has a third paper-only book, Swing Dip. It buys the flush dip and holds one contract for up to three days, with the floor as the stop and the ceiling as the win, and shows its backtest beside its paper record. When no app quote is recorded for the week it trades an assumed listing and marks those trades.

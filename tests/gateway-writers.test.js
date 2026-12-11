@@ -3,7 +3,7 @@ const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { createGatewayWriters } = require('../src/gateway/gateway-features');
 
-it('uses the same seven writers for backup and restore with operation-specific resume behavior', async () => {
+it('uses the same eight writers for backup and restore with operation-specific resume behavior', async () => {
   const events = [];
   const record = (event) => () => { events.push(event); };
   const service = (name, running) => ({
@@ -21,6 +21,7 @@ it('uses the same seven writers for backup and restore with operation-specific r
     Sentinel: service('sentinel', false), Arbitrage: service('arbitrage', false),
     upDipPaper: book('paper'),
     upDipShadow: book('shadow'),
+    upDipSwing: book('swing'),
     btcFeedService: {
       pauseHistory: record('history:pause'), resumeHistory: record('history:resume'),
       pauseSeconds: record('seconds:pause'), resumeSeconds: record('seconds:resume'),
@@ -29,7 +30,7 @@ it('uses the same seven writers for backup and restore with operation-specific r
   const backupWriters = createGatewayWriters(features.writers(), { reloadOnResume: false });
   const restoreWriters = createGatewayWriters(features.writers(), { reloadOnResume: true });
   const names = [
-    'UpDown', 'Sentinel', 'Arbitrage', 'UpDown paper book', 'UpDown shadow book',
+    'UpDown', 'Sentinel', 'Arbitrage', 'UpDown paper book', 'UpDown shadow book', 'UpDown swing book',
     'BTC index history', 'BTC second recorder',
   ];
   assert.deepEqual(backupWriters.map(({ name }) => name), names);
@@ -37,7 +38,7 @@ it('uses the same seven writers for backup and restore with operation-specific r
 
   const stops = [
     ['updown', 'stop', undefined], ['sentinel', 'stop', { preserveAlerts: true }],
-    ['arbitrage', 'stop', { preserveAlerts: true }], 'paper:stop', 'shadow:stop',
+    ['arbitrage', 'stop', { preserveAlerts: true }], 'paper:stop', 'shadow:stop', 'swing:stop',
     'history:pause', 'seconds:pause',
   ];
   for (const writer of backupWriters) await writer.stop();
@@ -48,6 +49,6 @@ it('uses the same seven writers for backup and restore with operation-specific r
   for (const writer of restoreWriters) await writer.resume();
   assert.deepEqual(events, [
     ...stops, 'updown:reload', 'sentinel:reload', 'sentinel:start', 'arbitrage:reload',
-    'arbitrage:start', 'paper:reload', 'shadow:reload', 'history:resume', 'seconds:resume',
+    'arbitrage:start', 'paper:reload', 'shadow:reload', 'swing:reload', 'history:resume', 'seconds:resume',
   ]);
 });

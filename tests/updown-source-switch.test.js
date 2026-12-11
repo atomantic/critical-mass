@@ -586,12 +586,14 @@ describe('resetPaperBook', () => {
     const upDipBooks = {
       main: { reset: ({ now }) => { resets.push(['main', now]); return { archivePath: '/a', summary: { book: 'up-dip-paper' } } } },
       shadow: { reset: () => { resets.push(['shadow']); return { archivePath: '/b', summary: {} } } },
+      swing: { reset: () => { resets.push(['swing']); return { archivePath: '/c', summary: {} } } },
     }
     const h = harness(t, { state: coinbaseState, upDipBooks })
     await h.service.start()
     assert.deepEqual(h.service.resetPaperBook('main'), { archivePath: '/a', summary: { book: 'up-dip-paper' } })
     h.service.resetPaperBook('shadow')
-    assert.deepEqual(resets, [['main', T0], ['shadow']])
+    h.service.resetPaperBook('swing')
+    assert.deepEqual(resets, [['main', T0], ['shadow'], ['swing']])
   })
 
   it('refuses an unknown book and one that is not running', async t => {

@@ -5,7 +5,7 @@ import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatUsd } from '../../utils/format.mjs'
 
 /**
- * Archives one UpDown paper book (`main`, `shadow` or `perp`) and starts it empty, in
+ * Archives one UpDown paper book (`main`, `shadow`, `swing` or `perp`) and starts it empty, in
  * place and without a gateway restart. Behind a confirmation that names the book and its P&L.
  * `onReset` runs after the server has archived, so the owner can reload its data.
  */

@@ -70,7 +70,7 @@ const featureFakes = (services, maintenanceActive = () => false) => {
     'updown/updown-service': (actual) => ({ ...actual, createUpDownService: () => services.updownService }),
     'updown/price-source': (actual) => ({ ...actual, createPriceSources: () => ({}) }),
     'updown/cryptocom-candles': (actual) => ({ ...actual, createCryptocomCandles: () => services.cryptocomCandles ?? {} }),
-    'updown/up-dip-paper': (actual) => ({ ...actual, createUpDipPaper: ({ label }) => (label ? services.upDipShadow : services.upDipPaper) }),
+    'updown/up-dip-paper': (actual) => ({ ...actual, createUpDipPaper: ({ label }) => (label === 'up-dip swing' ? services.upDipSwing : label ? services.upDipShadow : services.upDipPaper) }),
     'updown/up-dip-held': (actual) => ({ ...actual, createUpDipHeld: () => ({}) }),
     'updown/app-quotes': (actual) => ({ ...actual, createAppQuotes: () => ({}) }),
     'sentinel/sentinel-service': (actual) => ({ ...actual, createSentinelService: () => services.Sentinel }),

@@ -188,6 +188,33 @@ describe('real costs', () => {
     expect(screen.getByTestId('up-dip-archived').textContent).toContain('3 closed, -$12.00')
   })
 
+  it('shows the swing book beside the shadow book, with its backtest', async () => {
+    await show({
+      shadow: { summary: null },
+      swing: {
+        summary: { cycles: 1, wins: 1, losses: 0, pnl: 512.4 },
+        latest: { decision: { action: 'STAND_ASIDE', reasons: ['daily-trend filter: -29.36% vs 50-day average (stand aside below −4%)'] } },
+        cycles: [{ openedAt: AT, closedAt: AT + 1, reason: 'knock_out_ceiling', entryBtc: 61000, exitBtc: 62500, pnl: 512.4, contract: { assumedListing: true } }],
+        backtest: { split: '2026-09-01T00:00:00.000Z', train: { cycles: 36, winRate: 37.8, pnl: 3822.62, maxDrawdown: 900 }, test: { cycles: 14, winRate: 28.1, pnl: 51.28, maxDrawdown: 1217 } },
+        startedAt: AT,
+      },
+    })
+    const swing = screen.getByTestId('up-dip-swing')
+    expect(within(swing).getByText('Swing Dip')).toBeTruthy()
+    expect(within(swing).getByText('Swing · paper only · up to 3-day hold')).toBeTruthy()
+    expect(within(swing).getByText(/KO ceiling · assumed listing/)).toBeTruthy()
+    expect(within(swing).getByText(/not a forecast/)).toBeTruthy()
+    expect(within(swing).getByText(/Swing tracking since/)).toBeTruthy()
+    const shadow = screen.getByTestId('up-dip-shadow')
+    expect(within(shadow).getByText('Up Dip Setup (Shadow)')).toBeTruthy()
+    expect(within(shadow).queryByText(/not a forecast/)).toBeNull()
+  })
+
+  it('renders no swing card when the gateway has no swing book', async () => {
+    await show({ swing: null })
+    expect(screen.queryByTestId('up-dip-swing')).toBeNull()
+  })
+
   it('marks a knock-out that was assumed', async () => {
     await show({ cycles: [{ openedAt: AT, closedAt: AT + 1, reason: 'knock_out_floor', entryBtc: 1, exitBtc: 2, pnl: -700, coinbaseTouched: null, uncertain: true }] })
     expect(screen.getByText(/KO floor · assumed/)).toBeTruthy()
