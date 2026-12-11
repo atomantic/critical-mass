@@ -95,12 +95,12 @@ const summarizePosition = (state) => {
  * @param {{getCandles: (tf: string) => any[], statePath: string,
  *   getHalfSpread: (range: number) => number, pick?: typeof pickContract | ((price: number, now: number, params: any) => any),
  *   archiveDir?: string,
- *   writeJSON: (p: string, d: any) => void, backtestPath?: string,
+ *   writeJSON: (p: string, d: any) => void, backtestPath?: string, backtestMethod?: string,
  *   params?: typeof UP_DIP_PARAMS | import('./swing-dip-setup').SwingDipParams, logger?: {warn: Function}, onChange?: () => void,
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
- *   rule?: UpDipRule, label?: string}} deps
+ *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, params = UP_DIP_PARAMS, logger, onChange, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper' }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper' }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -177,6 +177,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     event({ at, action: 'CLOSED', reason, pnl: cycle.pnl, btc });
     state.position = null;
     state.lastExitAt = at;
+    onCycleClosed?.(cycle);
   };
 
   /** A hole before `bar`: its knock-outs and fills cannot be replayed, so mark it visibly. */
@@ -355,6 +356,10 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       const signature = `${stat.size}:${stat.mtimeMs}`;
       if (backtestCache?.signature === signature) return backtestCache.summary;
       const r = JSON.parse(fs.readFileSync(backtestPath, 'utf8'));
+      if (backtestMethod && r.method !== backtestMethod) {
+        backtestCache = { signature, summary: null };
+        return null;
+      }
       const pick = (s) => s && ({ cycles: s.cycles, winRate: s.winRate, pnl: s.pnl, worst: s.worst, maxDrawdown: s.maxDrawdown,
         adamEntries: s.adamEntries, adamEntriesWithSignal: s.adamEntriesWithSignal });
       const summary = { from: r.from, split: r.split, to: r.to, spread: r.spread ?? null, listing: r.listing ?? null, train: pick(r.defaults?.train), test: pick(r.defaults?.test) };

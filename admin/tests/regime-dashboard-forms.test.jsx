@@ -316,11 +316,15 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
 
     it('does not blame the ATH floor for an empty preview made with a target', async () => {
       const { routes } = await openPanel()
-      routes[targetPreview] = { success: true, preview: { levels: [], levelCount: 0, ath: 1000, currentPrice: 150, floorPrice: 40, floorSource: 'target', maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 0, totalBudget: 0 } }
-      change(TARGET, '40')
+      routes[`${readPreview}&floorPrice=149.5`] = {
+        success: true,
+        preview: { levels: [], levelCount: 0, ath: 1000, currentPrice: 150, floorPrice: 149.5, floorSource: 'target', maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 100, totalBudget: 100 },
+      }
+      change(TARGET, '149.5')
       await act(async () => { click('Refresh Preview') })
-      expect(screen.getByText(/No ladder levels available/)).toBeTruthy()
-      expect(screen.queryByText(/above the current price/)).toBeNull()
+      const message = screen.getByText('No ladder levels available. Try a lower target price or check the remaining budget.')
+      expect(message.getAttribute('role')).toBe('status')
+      expect(place()).toBeNull()
     })
 
     it('rejects a target that is not a positive number', async () => {

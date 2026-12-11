@@ -84,6 +84,18 @@ describe('swing dip rule: entries', () => {
     assert.equal(f?.entry, null)
   })
 
+  it('drops a buffered confirmation when an already running tracker catches up', () => {
+    const series = buildSeries()
+    const { enteredAt } = replayFlushSetup(series).entries[0]
+    const rule = createSwingDipRule()
+
+    rule.computeFeatures(tfAt(series, enteredAt - MIN))
+    const f = rule.computeFeatures(tfAt(series, enteredAt + 5 * MIN))
+
+    assert.equal(f?.entry, null)
+    assert.notEqual(f?.phase, 'active')
+  })
+
   it('spaces entry signals by entryCooldownMin', () => {
     const series = buildSeries({ secondAt: 25 * 60 + 30 })
     const from = D0 + 25 * 60 * MIN - 90 * MIN

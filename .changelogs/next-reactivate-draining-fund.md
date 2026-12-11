@@ -1,1 +1,0 @@
-- A draining fund can be reactivated from the fund header. Reactivate allows new entries again and leaves open take-profit orders in place. A running engine keeps running. A stopped fund still needs Start afterwards.

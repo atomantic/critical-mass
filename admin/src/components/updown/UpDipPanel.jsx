@@ -121,7 +121,7 @@ const SIDE_BOOKS = {
   },
   swing: {
     title: 'Swing Dip', badge: 'Swing · paper only · up to 3-day hold',
-    note: 'Holds for days: the floor is the stop and the ceiling is the win. The backtest was about break-even on held-out data.',
+    note: 'Enters on a flush rebound. The contract floor is the stop and the ceiling is the profit target.',
     tracking: 'Swing tracking since',
   },
 }

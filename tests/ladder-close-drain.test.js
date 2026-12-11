@@ -12,6 +12,7 @@
 const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-ladder-close-drain');
 
@@ -33,6 +34,7 @@ const {
   LIFECYCLE,
   createInitialRegimePositionState,
   createInitialRegimeState,
+  getRegimeStateFile,
   loadRegimeState,
   saveFundRegimeState,
 } = require('../src/regime/regime-state-store');
@@ -217,6 +219,35 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     await eng._test.getCloseCancelSweep();
     assert.equal(eng.reactivate().success, true);
     assert.equal(eng._getPositionState().lifecycle, LIFECYCLE.ACTIVE);
+  });
+
+  it('keeps a live fund draining when reactivation cannot save and allows retry', async (t) => {
+    const pair = '__test2810_reactivate_save_failure__';
+    const { eng } = makeLiveEngine(pair, {});
+    assert.equal(eng.close('operator drain').success, true);
+    await eng._test.getCloseCancelSweep();
+
+    const position = eng._getPositionState();
+    const changedAt = position.lifecycleChangedAt;
+    const stateFile = getRegimeStateFile('coinbase', pair);
+    const rename = fs.renameSync;
+    const failStateWrite = t.mock.method(fs, 'renameSync', (source, target) => {
+      if (target === stateFile) throw new Error('ENOSPC: injected state write failure');
+      return rename(source, target);
+    });
+    const result = eng.reactivate();
+
+    assert.equal(result.success, false);
+    assert.match(result.error, /ENOSPC/);
+    assert.equal(position.lifecycle, LIFECYCLE.DRAINING);
+    assert.equal(position.lifecycleChangedAt, changedAt);
+    assert.equal(position.lifecycleReason, 'operator drain');
+    assert.equal(loadRegimeState('coinbase', pair).position.lifecycle, LIFECYCLE.DRAINING);
+
+    failStateWrite.mock.restore();
+    assert.equal(eng.reactivate().success, true);
+    assert.equal(position.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(loadRegimeState('coinbase', pair).position.lifecycle, LIFECYCLE.ACTIVE);
   });
 
   it('retains any rung that fails to cancel during close() in pendingLadderOrders and logs a warning', async () => {

@@ -2917,9 +2917,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (closeCancelSweep) {
       return { success: false, error: 'Fund is still cancelling buy orders from the close. Try again in a moment.' };
     }
+    const { lifecycle, lifecycleChangedAt, lifecycleReason } = positionState;
     returnPositionToActive(positionState);
-    if (isDryRun) saveDryRunState();
-    else saveLiveState();
+    if (isDryRun) {
+      saveDryRunState();
+    } else {
+      try {
+        saveLiveState();
+      } catch (err) {
+        // A failed save must not let live entries resume behind the operator's back.
+        Object.assign(positionState, { lifecycle, lifecycleChangedAt, lifecycleReason });
+        const error = `Could not save reactivation: ${err.message}`;
+        logger.error(error);
+        return { success: false, error };
+      }
+    }
     logger.info(`🔓 [${exchange}] Fund reactivated — new entries allowed, take-profit orders unchanged`);
     tradeEvents.emitTradeEvent('fund_reactivated', exchange, 'Fund reactivated — new entries allowed', {
       ...fundEventData,

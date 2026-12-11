@@ -42,7 +42,10 @@ const MAX_ATH_DROP_PCT = REGIME_FIELD_RULES.ladderMaxAthDropPct.max
  * floor at or above the price leaves nothing to ladder: name it and the smallest
  * ATH Drop % that would put it below the price.
  */
-function emptyLadderMessage({ ath, currentPrice }, athDropPct) {
+function emptyLadderMessage({ ath, currentPrice }, athDropPct, targetFloor) {
+  if (targetFloor !== null) {
+    return 'No ladder levels available. Try a lower target price or check the remaining budget.'
+  }
   if (ath > 0 && currentPrice > 0 && Number.isFinite(athDropPct)) {
     const floor = ath * (1 - athDropPct / 100)
     if (floor >= currentPrice) {
@@ -301,7 +304,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 </>
               ) : (
                 <p role="status" className="text-xs text-gray-400">
-                  {emptyLadderMessage(ladderPreview, floorPrice === null ? settings?.ladderMaxAthDropPct : undefined)}
+                  {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct, floorPrice)}
                 </p>
               )}
             </div>

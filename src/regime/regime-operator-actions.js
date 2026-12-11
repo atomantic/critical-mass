@@ -896,6 +896,9 @@ const createOperatorActions = ({
 
     if (settingsChanged()) return { success: false, message: changedMessage };
 
+    const liveTargetRefusal = refuseTargetFloor(floorPrice);
+    if (liveTargetRefusal) return liveTargetRefusal;
+
     // Preview asset-cap and open-order-slot admission BEFORE cancelling a live
     // resting ladder when the post-cancel budget upper bound is known and not
     // auto-scaled, so we don't cancel a resting ladder only to reject the
@@ -903,8 +906,13 @@ const createOperatorActions = ({
     if (hasExistingLadder) {
       const m = ctx.marketState;
       const previewBudget = maxPreCancelQuote !== null ? Math.min(capRemaining, maxPreCancelQuote) : null;
+      const targetPreview = floorPrice == null ? null
+        : buildLadderFromMarket(m, previewBudget ?? capRemaining, getPriceIncrement(), allocatedCapital, undefined, floorPrice);
+      if (targetPreview?.levels.length === 0) {
+        return { success: false, message: 'Target price leaves no valid ladder levels at the current market price and budget' };
+      }
       if (!config.autoAggressivenessEnabled && previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
-        const previewRaw = ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
+        const previewRaw = targetPreview ?? ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
           atr: m.atr1m,
           volBaseline: m.volBaseline,
           realizedVol: m.realizedVol,

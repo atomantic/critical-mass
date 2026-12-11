@@ -224,19 +224,23 @@ rounded to $100, default spread) and marks the cycle `assumedListing`.
 
 `scripts/backtest-swing-dip.js` drives the live book code (`createUpDipPaper` with the swing rule)
 over the 1m cache. Weeks in the order history use their real $400 grid; other weeks run at all
-four grid positions and the results are averaged. Selection is on train only: the highest average
-train P&L with at least 20 train trades, and within $100 the larger floor offset. The verdict is
-no-go when every setting lost on train or the chosen one lost on test.
+four grid positions and the results are averaged. The replay counts every closed cycle.
+Selection uses only cycles that closed before the split, with a minimum of 20 average train
+trades and a preference for the larger floor offset when it is within $100 of the top train P&L.
+Held-out results use cycles that opened at or after the split. A go verdict requires the chosen
+setting to earn positive P&L in both periods. Regenerate older Swing reports to display them in
+the dashboard with this methodology.
 
-Run 2026-12-10 (Coinbase 1m Jan 15 – Nov 16 2026, split Sep 1, $35 a side, $1.99 a side; the
-50-day filter has no history before about Mar 6). P&L per contract, averaged over grid positions:
+Corrected replay on 2026-12-11 used Coinbase 1m candles from Jan 15 to Nov 16, 2026 and a
+Sep 1 split. It applied a $35 spread and $1.99 fee per side. The 50-day filter had enough
+history from about Mar 6. P&L is per contract, averaged over grid positions.
 
 | Floor offset | Max hold | Train trades | Train win % | Train P&L | Test trades | Test win % | Test P&L (grid range) |
 |---|---|---|---|---|---|---|---|
-| **$500** | **72h** | 35.8 | 37.8% | **+$3,823** | 14.3 | 28.1% | **+$51** (−$461 to +$338) |
-| $500 | 24h | 35.8 | 37.8% | +$2,681 | 14.3 | 35.1% | +$7 (−$567 to +$238) |
-| $700 | 72h | 31.0 | 46.0% | +$2,794 | 12.8 | 47.3% | +$1,040 (+$735 to +$1,471) |
-| $700 | 24h | 31.0 | 45.2% | +$1,824 | 12.8 | 47.3% | +$737 (+$385 to +$1,043) |
+| **$500** | **72h** | 37.8 | 36.4% | **+$3,402** | 14.3 | 28.1% | **+$51** (−$461 to +$338) |
+| $500 | 24h | 37.8 | 35.8% | +$2,086 | 14.3 | 35.1% | +$7 (−$567 to +$238) |
+| $700 | 72h | 30.8 | 46.4% | +$2,877 | 12.8 | 47.3% | +$1,040 (+$735 to +$1,471) |
+| $700 | 24h | 30.8 | 44.7% | +$1,732 | 12.8 | 47.3% | +$737 (+$385 to +$1,043) |
 
 The rule chose $500 / 72h and the verdict was **go**, but only just: its test P&L is about
 break-even and depends on the grid position. $700 did better on test at every grid position. That

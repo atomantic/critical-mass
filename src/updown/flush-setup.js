@@ -255,8 +255,9 @@ const STALE_ENTRY_RESET = Object.freeze({
 /**
  * Stateful adapter over the live candle aggregator.
  * @param {typeof FLUSH_SETUP_PARAMS} [params]
+ * @param {{dropBatchedEntries?: boolean}} [options]
  */
-const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
+const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS, { dropBatchedEntries = false } = {}) => {
   let state = createFlushSetupState();
   // The first update after creation or setState replays the seeded history
   // (up to ~3h of 1m bars) rather than one freshly closed bar.
@@ -265,10 +266,10 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
   /**
    * Process every completed 1m candle newer than the last one seen.
    *
-   * Replayed history may arm the setup or close a trade carried in by setState,
-   * but an entry on any bar before the newest is already stale: its entry price
-   * is from the past while its exits would trade the current tape. That entry
-   * is dropped (its cooldown still applies), so it never publishes a live BUY.
+   * Replayed history may arm the setup or close a trade carried in by setState.
+   * Drop entries before the newest bar during replay because pricing their
+   * exits on the current tape would mix past entries with current prices.
+   * Their cooldown still applies. Swing also drops them in live batches.
    * @param {{getCandles: (tf: string) => Array}} candleAggregator
    * @returns {{state: FlushSetupState, events: Array<'armed'|'entered'|'exited'>}}
    */
@@ -286,7 +287,7 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS) => {
       if (c1m[i].timestamp <= state.lastBarTs) continue;
       const step = stepFlushSetup(state, liveBarFeatures(c1m, i, c15m, c1d, params), params);
       state = step.state;
-      if (isReplay && step.event === 'entered' && i < newest) {
+      if ((isReplay || dropBatchedEntries) && step.event === 'entered' && i < newest) {
         state = { ...state, ...STALE_ENTRY_RESET };
         continue;
       }
