@@ -39,6 +39,7 @@ function OpenOrdersTable({
   openSearchId,
   setTpEditModal,
   setRollUpConfirm,
+  setSplitTp,
 }) {
   const disclosureId = useId()
   const [expandedOrders, setExpandedOrders] = useState(new Set())
@@ -227,34 +228,52 @@ function OpenOrdersTable({
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
                     <OrderAge placedAt={order.placedAt} />
                   </td>
-                  <td className="py-2 text-center">
+                  <td className="py-2 text-center whitespace-nowrap">
                     {(() => {
                       const isBodyTp = order.type === 'body_tp' || order.type === 'satellite_tp'
                       const hasPartialFill = order.filledSize > 0
-                      const canRollUp = isBodyTp && isRunning && celestialBodies.length >= 2 && order.price < highestBodyTpPrice && !hasPartialFill
-                      if (!canRollUp) return null
                       const bodyData = bodyLookup.get(order.orderId)
-                      if (!bodyData) return null
-                      const targetBody = celestialBodies
-                        .filter(b => b.tpPrice > (bodyData.tpPrice || order.price))
-                        .sort((a, b) => a.tpPrice - b.tpPrice)[0]
-                      if (!targetBody) return null
-                      // Check if target order is partially filled
-                      const targetOrder = sellOrders.find(o => o.orderId === targetBody.tpOrderId)
-                      if (targetOrder?.filledSize > 0) return null
-                      const srcLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0 })})`
-                      const tgtLabel = `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})`
+                      if (!isBodyTp || !isRunning || hasPartialFill || !bodyData) return null
+                      const bodyLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0 })})`
+                      const canSplit = setSplitTp && (bodyData.buyOrders?.length || 0) >= 2
+                      const canRollUp = celestialBodies.length >= 2 && order.price < highestBodyTpPrice
+                      const targetBody = canRollUp
+                        ? celestialBodies
+                          .filter(b => b.tpPrice > (bodyData.tpPrice || order.price))
+                          .sort((a, b) => a.tpPrice - b.tpPrice)[0]
+                        : null
+                      // A partially filled target cannot be merged into.
+                      const targetOrder = targetBody ? sellOrders.find(o => o.orderId === targetBody.tpOrderId) : null
+                      const showRollUp = Boolean(targetBody) && !(targetOrder?.filledSize > 0)
+                      const tgtLabel = targetBody ? `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})` : ''
                       return (
-                        <Button
-                          title={`Roll up into ${tgtLabel}`}
-                          variant="quiet-warning" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setRollUpConfirm({ bodyId: bodyData.id, bodyLabel: srcLabel, targetLabel: tgtLabel })
-                          }}
-                        >
-                          ↑
-                        </Button>
+                        <>
+                          {canSplit && (
+                            <Button
+                              title="Split into two TPs"
+                              aria-label={`Split TP ${bodyLabel} into two`}
+                              variant="quiet-blue" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setSplitTp({ bodyId: bodyData.id, bodyLabel: bodyData.id.slice(-8) })
+                              }}
+                            >
+                              ✂
+                            </Button>
+                          )}
+                          {showRollUp && (
+                            <Button
+                              title={`Roll up into ${tgtLabel}`}
+                              variant="quiet-warning" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setRollUpConfirm({ bodyId: bodyData.id, bodyLabel, targetLabel: tgtLabel })
+                              }}
+                            >
+                              ↑
+                            </Button>
+                          )}
+                        </>
                       )
                     })()}
                   </td>

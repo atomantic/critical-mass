@@ -21,6 +21,7 @@ import {
   CancelLadderConfirmation, CollapseAllConfirmation, ResetCycleConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from './regime/RegimeActionConfirmations'
 import TpEditDialog from './regime/TpEditDialog'
+import TpSplitDialog from './regime/TpSplitDialog'
 import DcaConvertDialog from './regime/DcaConvertDialog'
 import OpenOrdersTable, { REGIME_ORDER_TOUCH_TARGET } from './regime/OpenOrdersTable'
 import FilledOrdersSection from './regime/FilledOrdersSection'
@@ -75,6 +76,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
     handleCancelLadder, handleExecuteCancelLadder,
+    splitTp, setSplitTp, splittingTp, splitTpError, handleSplitTp,
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
   const {
@@ -349,6 +351,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               openSearchId={openSearchId}
               setTpEditModal={setTpEditModal}
               setRollUpConfirm={setRollUpConfirm}
+              setSplitTp={setSplitTp}
             />
           </Card>
 
@@ -421,6 +424,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onClose={() => setRollUpConfirm(null)}
         onConfirm={handleRollUp}
       />
+      <TpSplitDialog split={splitTp} exchange={exchange} pairQuery={pairQuery} busy={splittingTp} error={splitTpError} onClose={() => setSplitTp(null)} onConfirm={handleSplitTp} quoteCurrency={quoteCurrency} asset={asset} />
       <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} onClearManual={handleClearManualTp} priceDecimals={priceDecimals} quoteCurrency={quoteCurrency} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}

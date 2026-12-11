@@ -3247,7 +3247,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const {
     extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
     _mergeBodyImpl, manualMergeBody, rollupAllBodies, resetCycleBuys,
-    setBodyTpPercent, setBodyTpPrice, clearBodyManualTp,
+    setBodyTpPercent, setBodyTpPrice, clearBodyManualTp, previewBodySplit, splitBody,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
   } = createOperatorActions({
@@ -3256,7 +3256,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     riskManager, ladderCalculator,
     captureEntryAdmission, getState, getStatus,
     bookMergeTpCancelExecution, completeMergeSnapshot,
-    placeBodyTpWithRetry,
+    placeBodyTpWithRetry, planBodyTp,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
@@ -3371,6 +3371,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     setBodyTpPercent,
     setBodyTpPrice,
     clearBodyManualTp,
+    previewBodySplit,
+    splitBody,
     previewLadder,
     rebuildLadder,
     cancelLadder,

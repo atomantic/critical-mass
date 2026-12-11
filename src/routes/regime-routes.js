@@ -328,6 +328,29 @@ module.exports = (app, deps) => {
     },
   }));
 
+  // Split one body's TP in two (the reverse of a roll-up): preview every
+  // split point, then split at the chosen one.
+  app.get('/api/:exchange/regime/split-body-preview', proxyRegime(IPC_CHANNELS.REGIME_SPLIT_BODY_PREVIEW, {
+    payload: (req) => {
+      const bodyId = trimBodyId(req.query?.bodyId);
+      return bodyId ? { bodyId } : rejectRequest('bodyId is required');
+    },
+  }));
+
+  app.post('/api/:exchange/regime/split-body', proxyRegime(IPC_CHANNELS.REGIME_SPLIT_BODY, {
+    // One verified cancellation plus two placements.
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
+    payload: (req) => {
+      const bodyId = trimBodyId(req.body?.bodyId);
+      if (!bodyId) return rejectRequest('bodyId is required');
+      const ids = req.body?.movedOrderIds;
+      if (!Array.isArray(ids) || ids.length === 0 || !ids.every(id => typeof id === 'string' && id.trim())) {
+        return rejectRequest('movedOrderIds must be a non-empty list of buy order ids');
+      }
+      return { bodyId, movedOrderIds: ids.map(id => id.trim()) };
+    },
+  }));
+
   // ============ Data Queries (forwarded via IPC) ============
 
   app.get('/api/:exchange/regime/chart-data', fundRoute(async (req, res) => {

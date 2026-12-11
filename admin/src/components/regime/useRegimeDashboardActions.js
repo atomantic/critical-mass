@@ -27,6 +27,15 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     if (typeof next !== 'function') setTpError('')
     setTpEditModalState(next)
   }, [])
+  // Split-TP dialog: { bodyId, bodyLabel } while open, with its own busy flag
+  // and inline error (toasts sit behind the native <dialog>).
+  const [splitTp, setSplitTpState] = useState(null)
+  const [splittingTp, setSplittingTp] = useState(false)
+  const [splitTpError, setSplitTpError] = useState('')
+  const setSplitTp = useCallback((next) => {
+    setSplitTpError('')
+    setSplitTpState(next)
+  }, [])
   const [cancellingLadder, setCancellingLadder] = useState(false)
   const [cancelLadderConfirm, setCancelLadderConfirm] = useState(false)
   // Shared client: network failures throw so the existing catch copy stays, and
@@ -194,6 +203,33 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     await postBodyTpChange('clear-body-tp', { bodyId: tpEditModal.bodyId })
   }
 
+  // Split one TP into two at the chosen line: the cheaper buys get their own TP.
+  const handleSplitTp = async (movedOrderIds) => {
+    if (splittingTp || !splitTp) return
+    setSplittingTp(true)
+    setSplitTpError('')
+    try {
+      const result = await post('split-body', { bodyId: splitTp.bodyId, movedOrderIds })
+      const data = result.data ?? {}
+      if (result.ok && data.success) {
+        // A saved split can still have a half whose sell failed to place.
+        addToast(data.tpPending
+          ? { type: 'warning', title: 'TP split, a sell is pending', message: data.message || 'Split saved; a sell order is pending reconciliation' }
+          : { type: 'success', title: 'TP split', message: data.message || 'Split into two TPs' })
+        fetchStatus()
+        fetchFills()
+        setSplitTp(null)
+      } else {
+        setSplitTpError(failureMessage(result, data))
+        if (data.status) fetchStatus()
+      }
+    } catch (err) {
+      setSplitTpError(err.message)
+    } finally {
+      setSplittingTp(false)
+    }
+  }
+
   const handleCancelLadder = () => {
     setCancelLadderConfirm(true)
   }
@@ -228,5 +264,6 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
     handleCancelLadder, handleExecuteCancelLadder,
+    splitTp, setSplitTp, splittingTp, splitTpError, handleSplitTp,
   }
 }

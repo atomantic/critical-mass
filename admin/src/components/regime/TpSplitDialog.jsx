@@ -1,0 +1,137 @@
+import { useState } from 'react'
+import Button from '../ui/Button'
+import ModalDialog from '../ui/ModalDialog'
+import LoadingState from '../ui/LoadingState'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { formatAsset, formatQuote, formatQuotePrice } from '../../utils/format.mjs'
+import { plural } from '../../utils/plural.mjs'
+
+const PRESETS = [
+  { key: 'value', label: 'Half the value', hint: 'Cheaper buys holding about half the cost' },
+  { key: 'count', label: 'Half the buys', hint: 'The cheaper half of the buys' },
+  { key: 'price', label: 'Below avg cost', hint: 'Buys priced below the average cost' },
+]
+
+function HalfSummary({ title, half, quoteCurrency, asset, accent }) {
+  if (!half) return null
+  const tp = half.tp || {}
+  return (
+    <div className={`flex-1 rounded-sm border p-2 text-xs ${accent ? 'border-cyan-700/60 bg-cyan-950/30' : 'border-gray-600 bg-gray-800/60'}`}>
+      <div className={`font-medium mb-1 ${accent ? 'text-cyan-300' : 'text-gray-200'}`}>{title}</div>
+      <div className="text-gray-400">{plural(half.buyCount, 'buy')} · {formatAsset(half.assetQty)} {asset}</div>
+      <div className="text-gray-400">Cost {formatQuote(half.costBasis, quoteCurrency)} · avg {formatQuotePrice(half.avgPrice, quoteCurrency)}</div>
+      <div className="mt-1 font-mono text-gray-100">
+        {tp.skip ? <span className="text-red-300">No TP</span> : <>Sell at {formatQuotePrice(tp.tpPrice, quoteCurrency)} <span className="text-gray-400">(+{tp.tpPct?.toFixed(2)}%)</span></>}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Split one TP into two. The engine lists the TP's buys cheapest first and
+ * plans every split point; the operator picks where the line falls (a preset
+ * or the slider), and the cheaper buys move to a new TP. Both TPs open at
+ * their automatic targets, held as manual targets so the operator can edit
+ * either afterwards. `split` is { bodyId, bodyLabel } while open, else null.
+ */
+export default function TpSplitDialog({ split, exchange, pairQuery, busy, error = '', onClose, onConfirm, quoteCurrency = 'USD', asset = '' }) {
+  if (!split) return null
+  return (
+    <ModalDialog onClose={onClose} dismissible={!busy} labelledBy="tp-split-title" describedBy="tp-split-description" maxWidthClassName="max-w-lg">
+      <TpSplitBody split={split} exchange={exchange} pairQuery={pairQuery} busy={busy} error={error} onClose={onClose} onConfirm={onConfirm} quoteCurrency={quoteCurrency} asset={asset} />
+    </ModalDialog>
+  )
+}
+
+function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfirm, quoteCurrency, asset }) {
+  const url = `/api/${exchange}/regime/split-body-preview${pairQuery}&bodyId=${encodeURIComponent(split.bodyId)}`
+  const { data, error: loadError, loading } = useOwnedResource(url, { errorMessage: 'Could not load the split preview.' })
+  const [pickedCut, setPickedCut] = useState(null)
+
+  const units = data?.units ?? []
+  const cuts = data?.cuts ?? []
+  const cut = pickedCut ?? data?.suggestions?.value ?? 1
+  const plan = cuts.find(c => c.cut === cut)
+  const canSplit = Boolean(plan && !plan.error && !busy)
+
+  return (
+    <>
+      <h3 id="tp-split-title" className="text-white text-lg font-medium mb-1">Split TP</h3>
+      <p id="tp-split-description" className="text-gray-400 text-xs mb-3">
+        Move the cheaper buys of body <span className="font-mono">…{split.bodyLabel}</span> to their own TP. Pick where the line falls.
+      </p>
+
+      {loading && !data && <LoadingState message="Planning split…" className="text-sm text-center py-4" />}
+      {loadError && !data && <p role="alert" className="text-red-300 text-sm mb-3">{loadError}</p>}
+
+      {data && (
+        <>
+          <div className="flex gap-1 mb-3" role="group" aria-label="Split presets">
+            {PRESETS.map(p => {
+              const presetCut = data.suggestions?.[p.key]
+              return (
+                <Button
+                  key={p.key}
+                  variant={presetCut === cut ? 'accent' : 'secondary'} size="compact-xs" className="flex-1"
+                  title={p.hint}
+                  aria-pressed={presetCut === cut}
+                  onClick={() => setPickedCut(presetCut)}
+                  disabled={busy}
+                >
+                  {p.label}
+                </Button>
+              )
+            })}
+          </div>
+
+          <label htmlFor="tp-split-cut" className="text-gray-400 text-xs block mb-1">
+            Cheapest {plural(cut, 'buy')} of {units.length} move to the new TP
+          </label>
+          <input
+            id="tp-split-cut"
+            type="range"
+            min={1}
+            max={units.length - 1}
+            step={1}
+            value={cut}
+            onChange={(e) => setPickedCut(Number(e.target.value))}
+            disabled={busy}
+            className="w-full accent-cyan-500 mb-2"
+            data-dialog-initial-focus
+          />
+
+          <div className="max-h-40 overflow-y-auto border border-gray-700 rounded-sm mb-3">
+            <table className="w-full text-xs font-mono">
+              <tbody>
+                {units.map((u, i) => (
+                  <tr key={u.orderId} className={`${i < cut ? 'bg-cyan-950/40 text-cyan-200' : 'text-gray-300'} ${i === cut - 1 ? 'border-b-2 border-cyan-500' : ''}`}>
+                    <td className="px-2 py-0.5">{formatQuotePrice(u.price, quoteCurrency)}</td>
+                    <td className="px-2 py-0.5 text-right">{formatAsset(u.assetQty)}</td>
+                    <td className="px-2 py-0.5 text-right text-gray-400">{formatQuote(u.costBasis, quoteCurrency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex gap-2">
+            <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />
+            <HalfSummary title="Kept TP (pricier buys)" half={plan?.kept} quoteCurrency={quoteCurrency} asset={asset} />
+          </div>
+          {plan?.error && <p className="text-yellow-300 text-xs mt-2">{plan.error} — move the line.</p>}
+          <p className="text-gray-400 text-xs mt-2">
+            Both TPs start at these automatic targets and stay there until you change them with ✎.
+          </p>
+        </>
+      )}
+
+      {error && <p role="alert" className="mt-3 text-red-300 text-sm">{error}</p>}
+      <div className="flex justify-end gap-3 mt-4">
+        <Button variant="cancel" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="accent" disabled={!canSplit} onClick={() => onConfirm(units.slice(0, cut).map(u => u.orderId))}>
+          {busy ? 'Splitting...' : 'Split TP'}
+        </Button>
+      </div>
+    </>
+  )
+}

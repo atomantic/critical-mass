@@ -2,7 +2,7 @@
 
 /**
  * Operator-triggered actions for one fund: the externally-driven position
- * update and recalc, body roll-up / Collapse All, the operator cycle reset,
+ * update and recalc, body roll-up / Collapse All, body split, the operator cycle reset,
  * manual TP edits and rebuild, ladder preview / rebuild / cancel, and body
  * inject / extend (with the recovered-row body growth that runs through
  * extend). Extracted verbatim from regime-engine (issue #1978); the engine
@@ -35,6 +35,7 @@ const { snapshotBody } = require('./regime-pure-helpers');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 const { trimLadderToLimits } = require('./ladder-calculator');
+const { listSplitUnits, planSplitHalves, suggestSplitCuts, applyBodySplit } = require('./body-split');
 const {
   allowsMacroLadderEntries,
   checkLadderCycleAndMacro,
@@ -74,6 +75,7 @@ const {
  * @property {import('./regime-engine-context').BookMergeTpCancelExecution} bookMergeTpCancelExecution
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
+ * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => number} getAllocatedCapital
  * @property {(market: import('../types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number, settings?: object, floorPrice?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
@@ -86,7 +88,7 @@ const {
 
 /**
  * @param {OperatorActionsDeps} deps
- * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
+ * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
   ctx,
@@ -95,7 +97,7 @@ const createOperatorActions = ({
   captureEntryAdmission, getState, getStatus,
   // Live fill pipeline and TP placement
   bookMergeTpCancelExecution, completeMergeSnapshot,
-  placeBodyTpWithRetry,
+  placeBodyTpWithRetry, planBodyTp,
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   abandonLadderPlacedDuringDrain = async () => false,
@@ -480,6 +482,227 @@ const createOperatorActions = ({
       };
     });
   };
+
+  // ── Body split (the reverse of a roll-up) ──────────────────────────────
+
+  /** @param {string} orderId */
+  const legacyConsumedFraction = (orderId) => fillLedger.getBuyOrderConsumption?.(orderId)?.consumedCostFraction ?? 0;
+
+  /**
+   * The automatic TP a split half would get: the normal planner on a
+   * hypothetical body with the half's totals and tier.
+   * @param {import('./body-split').SplitHalf} half
+   */
+  const planSplitHalfTp = (half) => {
+    const plan = planBodyTp(/** @type {any} */ ({
+      id: 'split-preview', tier: half.tier, assetQty: half.assetQty, costBasis: half.costBasis, avgPrice: half.avgPrice,
+    }));
+    if ('skip' in plan) return { skip: plan.skip, tpPrice: plan.tpPrice || 0 };
+    return {
+      tpPrice: plan.tpPrice,
+      tpPct: plan.finalTpPct,
+      sellQty: plan.sellQty,
+      holdbackQty: plan.holdbackQty,
+    };
+  };
+
+  /** @type {Record<string, string>} */
+  const SPLIT_SKIP_REASONS = {
+    dust: 'below the exchange minimum order size',
+    at_or_below_avg: 'no TP above its average cost',
+    zero_sell_qty: 'no sellable quantity',
+    negative_pnl: 'no profitable TP',
+    full_qty_negative_pnl: 'no profitable TP',
+  };
+
+  /**
+   * Plan both halves of a split, with their automatic TPs. `halves` is null
+   * when the split cannot be made; `error` says why (a half with no
+   * placeable TP is reported but still planned, for the preview).
+   * @param {Object} body
+   * @param {import('./body-split').SplitUnit[]} units
+   * @param {Set<string>} movedIds
+   */
+  const planSplit = (body, units, movedIds) => {
+    const halves = planSplitHalves(body, units, movedIds, config.maxUsdcDeployed);
+    if ('error' in halves) return { error: halves.error, halves: null, moved: null, kept: null };
+    const movedTp = planSplitHalfTp(halves.moved);
+    const keptTp = planSplitHalfTp(halves.kept);
+    /** @param {string} which @param {{skip?: string}} tp */
+    const describe = (which, tp) => (tp.skip ? `${which} half has ${SPLIT_SKIP_REASONS[tp.skip] || tp.skip}` : null);
+    return {
+      error: describe('The cheaper', movedTp) || describe('The pricier', keptTp),
+      halves,
+      moved: { ...halves.moved, buyCount: halves.moved.orderIds.length, tp: movedTp },
+      kept: { ...halves.kept, buyCount: halves.kept.orderIds.length, tp: keptTp },
+    };
+  };
+
+  /**
+   * Refusals shared by the split preview and the split itself.
+   * @param {string} bodyId
+   * @returns {{refusal: {success: false, message: string}} | {body: Object, units: import('./body-split').SplitUnit[]}}
+   */
+  const findSplittableBody = (bodyId) => {
+    if (!ctx.isRunning) return { refusal: { success: false, message: 'Engine not running' } };
+    if (typeof bodyId !== 'string' || !bodyId.trim()) return { refusal: { success: false, message: 'bodyId is required' } };
+    const bodies = positionState.celestialBodies || [];
+    const body = bodies.find(b => b.id === bodyId);
+    if (!body) return { refusal: { success: false, message: `Body ${bodyId.slice(-8)} not found` } };
+    if (orphanGate?.blocks(body.id)) return { refusal: { success: false, message: gatedMessage('Split refused', body) } };
+    const maxBodies = config.maxCelestialBodies || 10;
+    if (bodies.length >= maxBodies) {
+      return { refusal: { success: false, message: `Already at the ${maxBodies}-body limit — roll up a body or raise Max Bodies first` } };
+    }
+    const units = listSplitUnits(body, legacyConsumedFraction);
+    if (units.length < 2) return { refusal: { success: false, message: 'This TP covers a single buy — nothing to split' } };
+    return { body, units };
+  };
+
+  /**
+   * Preview every split point of a body: its buys cheapest first, the
+   * suggested points, and for each point the two halves with their automatic
+   * TPs. A point index `k` moves the `k` cheapest buys to a new body.
+   * @param {string} bodyId
+   */
+  const previewBodySplit = (bodyId) => {
+    const found = findSplittableBody(bodyId);
+    if ('refusal' in found) return found.refusal;
+    const { body, units } = found;
+    const cuts = [];
+    for (let k = 1; k < units.length; k++) {
+      const { error, moved, kept } = planSplit(body, units, new Set(units.slice(0, k).map(u => u.orderId)));
+      cuts.push({ cut: k, error, moved, kept });
+    }
+    return {
+      success: true,
+      body: {
+        id: body.id, tier: body.tier, assetQty: body.assetQty, costBasis: body.costBasis,
+        avgPrice: body.avgPrice, tpPrice: body.tpPrice,
+      },
+      units: units.map(({ orderId, price, assetQty, costBasis, filledAt }) => ({ orderId, price, assetQty, costBasis, filledAt })),
+      suggestions: suggestSplitCuts(units, body.avgPrice),
+      cuts,
+    };
+  };
+
+  /**
+   * Split a body in two: the buys in `movedOrderIds` move to a new body and
+   * the rest stay. Under the merge lock (fills wait, like a roll-up), the old
+   * TP is cancelled with the roll-up's snapshot protection, the body is
+   * divided, the moved buys are re-annotated, and each half gets a TP at its
+   * automatic target, pinned as a manual target so auto-collapse and recovery
+   * re-targeting leave the operator's split alone. Nothing here books P&L.
+   * @param {string} bodyId
+   * @param {{movedOrderIds?: string[]}} [opts]
+   */
+  const splitBody = (bodyId, { movedOrderIds = [] } = {}) => engineLocks.withMergeLock(async () => {
+    const found = findSplittableBody(bodyId);
+    if ('refusal' in found) return found.refusal;
+    const { body } = found;
+    const movedIds = new Set(movedOrderIds);
+    const unknown = movedOrderIds.find(id => !found.units.some(u => u.orderId === id));
+    if (unknown) return { success: false, message: `Buy ${String(unknown).slice(0, 8)} is no longer part of this TP — reopen the split` };
+    const preflight = planSplit(body, found.units, movedIds);
+    if (preflight.error) return { success: false, message: `Split refused: ${preflight.error}` };
+
+    if (tpPlacementInFlight?.has(body.id)) {
+      return { success: false, message: `A TP placement for body ${body.id.slice(-8)} is in flight — try again` };
+    }
+    if (body.tpOrderId) {
+      if (body.pendingTpCancelExecution?.orderId === body.tpOrderId) {
+        return { success: false, message: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — cannot split` };
+      }
+      const orderStatus = await lookupOrNull('getOrder', body.tpOrderId, getAdapter().getOrder(body.tpOrderId));
+      if (orderStatus && orderStatus.filledSize > 0) {
+        return { success: false, message: `Body ${body.id.slice(-8)} has a partially filled TP order (${orderStatus.filledSize} filled) — cannot split` };
+      }
+    }
+
+    logger.info(`✂️ [${exchange}] Split: body ${body.id.slice(-8)} (TP ${fmtPrice(body.tpPrice)}) → ${movedIds.size} cheaper buy(s) to a new body`);
+
+    // Race 3 (as in a roll-up): a TP fill reported after the cancel books
+    // against the pre-split snapshot instead of the divided body.
+    const snapshot = snapshotBody(body);
+    if (body.tpOrderId) {
+      pendingMergeTpOrders.set(body.tpOrderId, snapshot);
+      const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, body.tpOrderId);
+      const outcome = classifyBodyTpCancellation(cancelResult);
+      if (outcome === 'filled' || outcome === 'unresolved') {
+        pendingMergeTpOrders.delete(snapshot.tpOrderId);
+        return { success: false, message: `TP ${outcome === 'filled' ? 'already filled' : 'cancel failed'} — split aborted` };
+      }
+      if (outcome === 'cancelled_with_execution') {
+        const bookingResult = await bookMergeTpCancelExecution(body, snapshot, cancelResult, 'Split');
+        const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
+        logger.warn(`⚠️ [${exchange}] Split: body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking}, split aborted`);
+        saveLiveState();
+        return { success: false, message: `TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}, split aborted` };
+      }
+      body.tpOrderId = null;
+      body.tpPrice = 0;
+      body.assetOnOrder = 0;
+    }
+
+    /** @type {Object} */
+    let created;
+    try {
+      // Re-plan on the body as it is now: a fill past its bounded wait may
+      // have changed it during the cancel.
+      const plan = planSplit(body, listSplitUnits(body, legacyConsumedFraction), movedIds);
+      if (plan.error || !plan.halves) {
+        logger.warn(`⚠️ [${exchange}] Split: body ${body.id.slice(-8)} changed during the cancel (${plan.error}) — re-placing its TP`);
+        if (snapshot.tpOrderId) completeMergeSnapshot(snapshot);
+        await placeBodyTpWithRetry(body, 'Split aborted');
+        saveLiveState();
+        const replaced = body.tpOrderId ? 'the original TP was re-placed' : 'its TP could not be re-placed and is pending reconciliation';
+        return { success: false, message: `Split aborted: ${plan.error} — ${replaced}` };
+      }
+      created = applyBodySplit(body, plan.halves);
+      positionState.celestialBodies.push(created);
+      if (snapshot.tpOrderId) completeMergeSnapshot(snapshot);
+    } catch (err) {
+      if (snapshot.tpOrderId && pendingMergeTpOrders.get(snapshot.tpOrderId) === snapshot) {
+        pendingMergeTpOrders.delete(snapshot.tpOrderId);
+      }
+      throw err;
+    }
+
+    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    const movedBuyIds = new Set([...created.buyOrders.map((/** @type {{orderId: string}} */ e) => e.orderId), ...created.sourceOrderIds]);
+    for (const orderId of movedBuyIds) {
+      fillLedger.annotateFillsByOrderId(orderId, { bodyId: created.id, bodyTier: created.tier });
+    }
+
+    // Each half sells at its automatic target, pinned so it stays put.
+    for (const half of [created, body]) {
+      const plan = planBodyTp(half);
+      if (!('skip' in plan)) half.manualTpPct = plan.finalTpPct;
+      await placeBodyTpWithRetry(half, 'Split');
+    }
+
+    saveLiveState();
+    fillLedger.persist();
+
+    // The old TP is gone, so the split stays saved even when a half's sell
+    // failed both attempts: report that half as pending reconciliation (the
+    // next reconcile re-places it) rather than as fully placed.
+    const summary = (/** @type {Object} */ b) => ({
+      id: b.id, tier: b.tier, assetQty: b.assetQty, costBasis: b.costBasis, avgPrice: b.avgPrice,
+      tpPrice: b.tpOrderId ? b.tpPrice : 0, tpPlaced: Boolean(b.tpOrderId), buyCount: b.buyOrders?.length || 0,
+    });
+    const sellText = (/** @type {Object} */ b) => (b.tpOrderId ? `sell at ${fmtPrice(b.tpPrice)}` : 'sell pending reconciliation');
+    const tpPending = !created.tpOrderId || !body.tpOrderId;
+    const message = `Split ${body.id.slice(-8)}: ${created.buyOrders.length} buy(s) → ${created.id.slice(-8)} (${sellText(created)}), ${body.buyOrders?.length || 0} kept (${sellText(body)})`;
+    if (tpPending) logger.warn(`⚠️ [${exchange}] ${message}`);
+    else logger.info(`✂️ [${exchange}] ${message}`);
+    tradeEvents.emitTradeEvent('body_split', exchange, `✂️ ${message}`, {
+      sourceBodyId: body.id, newBodyId: created.id,
+      kept: summary(body), moved: summary(created), tpPending,
+    });
+    if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
+    return { success: true, tpPending, message, bodies: [summary(created), summary(body)] };
+  });
 
   /**
    * Operator action: reset the accumulation cycle to re-enable buying after the
@@ -1439,6 +1662,8 @@ const createOperatorActions = ({
     setBodyTpPercent,
     setBodyTpPrice,
     clearBodyManualTp,
+    previewBodySplit,
+    splitBody,
     previewLadder,
     rebuildLadder,
     cancelLadder,
