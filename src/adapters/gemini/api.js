@@ -244,9 +244,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
 
     const findCurrency = (code) =>
       balances.find(b => typeof b?.currency === 'string' && b.currency.toUpperCase() === code);
-    // Respect an explicit USDC account entry on *-USDC pairs; fall back to USD
-    // only when no USDC account exists in the balance list.
-    const account = findCurrency(requested) || (requested === 'USDC' ? findCurrency('USD') : undefined);
+    // toGeminiSymbol trades *-USDC funds on the USD book, so their quote balance is the USD row.
+    const account = findCurrency(requested === 'USDC' ? 'USD' : requested);
 
     if (!account) {
       return { available: 0, hold: 0, total: 0 };
