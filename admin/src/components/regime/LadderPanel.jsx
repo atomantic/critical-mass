@@ -35,6 +35,27 @@ function parseSettings(draft) {
   return settings
 }
 
+const MAX_ATH_DROP_PCT = REGIME_FIELD_RULES.ladderMaxAthDropPct.max
+
+/**
+ * Why a preview has no rungs. The floor is ATH × (1 − ATH Drop % / 100), so a
+ * floor at or above the price leaves nothing to ladder: name it and the smallest
+ * ATH Drop % that would put it below the price.
+ */
+function emptyLadderMessage({ ath, currentPrice }, athDropPct) {
+  if (ath > 0 && currentPrice > 0 && Number.isFinite(athDropPct)) {
+    const floor = ath * (1 - athDropPct / 100)
+    if (floor >= currentPrice) {
+      const neededPct = (1 - currentPrice / ath) * 100
+      const where = `The lowest bid, ${formatPrice(floor)} (ATH ${formatPrice(ath)} − ${athDropPct}%), is above the current price ${formatPrice(currentPrice)}.`
+      return neededPct < MAX_ATH_DROP_PCT
+        ? `${where} Set ATH Drop % above ${neededPct.toFixed(1)} to ladder below the market.`
+        : `${where} The price is ${neededPct.toFixed(1)}% below ATH, so even the maximum ATH Drop % (${MAX_ATH_DROP_PCT}) cannot reach it.`
+    }
+  }
+  return 'No ladder levels available. The current price may be at or below the configured ATH floor, or the remaining budget may be below the minimum order size.'
+}
+
 function confirmedLadderFields(regime, submitted) {
   return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, String(regime?.[key] ?? submitted[key])]))
 }
@@ -252,8 +273,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 </>
               ) : (
                 <p role="status" className="text-xs text-gray-400">
-                  No ladder levels available. The current price may be at or below the configured ATH floor,
-                  or the remaining budget may be below the minimum order size.
+                  {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct)}
                 </p>
               )}
             </div>
