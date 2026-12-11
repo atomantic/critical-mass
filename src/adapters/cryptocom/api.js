@@ -896,7 +896,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       const matched = scan.rawFills.reduce((sum, trade) => (
         matchesOrder(trade) ? sum + parseFloat(trade.traded_quantity || trade.quantity || 0) : sum
       ), 0);
-      return Number.isFinite(matched) && matched >= cumulativeQuantity - 1e-9;
+      return cumulativeQuantity > 0 && Number.isFinite(matched) && matched >= cumulativeQuantity - 1e-9;
     };
     const matching = await collectOrderFillsWithRetry({
       expected: cumulativeQuantity,
