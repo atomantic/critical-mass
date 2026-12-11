@@ -12,6 +12,7 @@ import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import ConfirmDialog from './ui/ConfirmDialog'
 import Button from './ui/Button'
+import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import { backup as backupSection, clampToRule } from '../../../shared/settings-sections.mjs'
 
@@ -360,17 +361,12 @@ function BackupRestore() {
         <fieldset disabled={saving} className="min-w-0">
           {/* Enable toggle */}
           <div className="flex items-center gap-3 mb-4">
-            <label htmlFor="backup-enabled" className="relative inline-flex items-center gap-3 cursor-pointer">
-              <input
-                id="backup-enabled"
-                type="checkbox"
-                checked={config.enabled}
-                onChange={e => setField('enabled', e.target.checked)}
-                className="sr-only peer"
-              />
-              <div className="relative shrink-0 w-11 h-6 bg-gray-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-400 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600" />
-              <span className="text-sm font-medium">Enable Scheduled Backups</span>
-            </label>
+            <ToggleSwitch
+              name="backup-enabled"
+              label="Enable Scheduled Backups"
+              checked={config.enabled}
+              onChange={next => setField('enabled', next)}
+            />
           </div>
 
           <div className="space-y-4">
