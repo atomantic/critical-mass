@@ -22,7 +22,8 @@
  * (the dashboard's Reset book button, which archives it first), so two kinds of P&L are never added together. An
  * optional `entryFilter` post-processes each decision (the shadow book's
  * daily-trend filter in up-dip-trend-filter.js); without it the book is the
- * plain rule.
+ * plain rule. An optional `rule` replaces decideUpDip itself (the swing book's
+ * swing-dip-setup.js); the main and shadow books use the default.
  *
  * Two outputs, never conflated: `latest.decision` is what the PAPER BOOK does given
  * its own position and cooldown; `latest.signal` is what the rule says about the
@@ -50,6 +51,14 @@ const MAX_MISSING_MINUTES = 5;
 const PRICING = Object.freeze({ spread: true, source: 'cryptocom-index' });
 
 const r2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * The rule a book trades: features from the candle buffers, then a decision with
+ * decideUpDip's contract. The swing book (swing-dip-setup.js) supplies its own.
+ * @typedef {{computeFeatures: (tf: Record<string, any[]>, params: any) => any, decide: (args: any) => any}} UpDipRule
+ */
+/** @type {UpDipRule} */
+const UP_DIP_RULE = Object.freeze({ computeFeatures: computeUpDipFeatures, decide: decideUpDip });
 
 const emptyState = () => ({ pricing: { ...PRICING }, position: null, pending: null, lastExitAt: null, lastBarTs: 0, lastClose: null, cycles: [], events: [], latest: null, lastEntrySignal: null, startedAt: null, totals: null, gaps: 0 });
 
@@ -87,11 +96,11 @@ const summarizePosition = (state) => {
  *   getHalfSpread: (range: number) => number, pick?: typeof pickContract | ((price: number, now: number, params: any) => any),
  *   archiveDir?: string,
  *   writeJSON: (p: string, d: any) => void, backtestPath?: string,
- *   params?: typeof UP_DIP_PARAMS, logger?: {warn: Function}, onChange?: () => void,
+ *   params?: typeof UP_DIP_PARAMS | import('./swing-dip-setup').SwingDipParams, logger?: {warn: Function}, onChange?: () => void,
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
- *   label?: string}} deps
+ *   rule?: UpDipRule, label?: string}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, params = UP_DIP_PARAMS, logger, onChange, entryFilter, label = 'up-dip paper' }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, params = UP_DIP_PARAMS, logger, onChange, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper' }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -258,7 +267,9 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     // The rule's windows count bars, so across a large hole old prices would read as the last hour.
     const hour = tf['1m'].slice(-params.dropWindowMin);
     const missing = (last.timestamp - hour[0].timestamp) / MINUTE_MS + 1 - hour.length;
-    const features = missing > MAX_MISSING_MINUTES ? null : computeUpDipFeatures(tf, params);
+    // Every bar reaches the rule (a stateful rule must see them all); a hole voids the decision.
+    const computed = rule.computeFeatures(tf, params);
+    const features = missing > MAX_MISSING_MINUTES ? null : computed;
     const halfSpread = getHalfSpread(params.range);
     const gate = (raw) => {
       const opens = raw.action === 'ENTER' || raw.action === 'ADD';
@@ -267,8 +278,8 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     };
     const book = needsReset
       ? gate({ action: 'STAND_ASIDE', reasons: ['needs reset: this book was priced differently'] })
-      : gate(decideUpDip({ features, position: state.position, now, halfSpread, lastExitAt: state.lastExitAt, params, pick }));
-    const { decision: signal } = gate(decideUpDip({ features, position: null, now, halfSpread, params, pick }));
+      : gate(rule.decide({ features, position: state.position, now, halfSpread, lastExitAt: state.lastExitAt, params, pick }));
+    const { decision: signal } = gate(rule.decide({ features, position: null, now, halfSpread, params, pick }));
     return { now, features, decision: book.decision, signal, filter: book.filter,
       latest: { at: now, decision: book.decision, signal, features, ...(entryFilter ? { filter: book.filter } : {}) } };
   };
