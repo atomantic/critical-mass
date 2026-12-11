@@ -1410,16 +1410,20 @@ const createOperatorActions = ({
   /**
    * Cancel the ladder and switch to single orders without saving it. Serialised with the
    * other ladder sweeps on the ladder lock (#766) — see rebuildLadder.
+   * `keepMode` is for the automatic cancel of an unfilled auto-switched ladder:
+   * it leaves the entry mode override unset so a later volatility spike can
+   * switch again.
+   * @param {{keepMode?: boolean}} [opts]
    * @returns {Promise<{success: boolean, message: string}>}
    */
-  const cancelLadder = () => engineLocks.withLadderLock(cancelLadderLocked, {
+  const cancelLadder = (opts = {}) => engineLocks.withLadderLock(() => cancelLadderLocked(opts), {
     onTimeout: 'refuse',
     label: 'Ladder cancel',
     exchange,
   });
 
   /** @returns {Promise<{success: boolean, message: string}>} */
-  const cancelLadderLocked = async () => {
+  const cancelLadderLocked = async ({ keepMode = false } = {}) => {
     if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     // Same gate as rebuildLadder (issue #711): don't sweep the ladder
     // underneath an in-flight fill/merge/reconcile.
@@ -1478,7 +1482,7 @@ const createOperatorActions = ({
 
     // One-off: the saved Entry Mode is never written. When the saved settings
     // would ladder again, single orders hold until the cycle resets.
-    positionState.entryModeOverride = config.entryMode === 'ladder' || config.ladderAutoSwitch ? 'reactive' : null;
+    positionState.entryModeOverride = !keepMode && (config.entryMode === 'ladder' || config.ladderAutoSwitch) ? 'reactive' : null;
 
     saveLiveState();
 

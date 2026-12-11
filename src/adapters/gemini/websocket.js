@@ -156,6 +156,13 @@ const createGeminiWebSocketFeed = (exchange, config) => {
           status: frame.status,
           error: reason,
         });
+        // A rejected market subscription leaves no feed; reconnect instead of
+        // idling on pings that keep the silent-socket watchdog quiet.
+        if (frame.id === 'market') {
+          const error = new Error(reason);
+          config.onError?.(error);
+          throw tagFrameError(error, 'subscription', true);
+        }
       }
       return;
     }

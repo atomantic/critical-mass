@@ -2234,7 +2234,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // dust-wait log throttle (`dustWaitLoggedQty`) internally.
   const {
     calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
-    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    planBodyTp, sizeBodyTpAt, sellFeeRateFor, linkBodyBuysToTp,
     clearDustWaitLog, getDustWaitLoggedQty, setDustWaitLoggedQty,
   } = createTpPlacement({
     ctx: fundContext,
@@ -2985,7 +2985,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     replacePositionState, createInitialPositionState,
     restoredEntryStaleMs, calculateDynamicTpPercent,
     handleOrderFill, knownTpCancelExecution, bookTpCancelExecution, catchUpTerminalEntry,
-    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    planBodyTp, sizeBodyTpAt, sellFeeRateFor, linkBodyBuysToTp,
     isRectificationUnsafe: () => tpPlacementInFlight.size > 0 || engineLocks.getFlags().fillInProgress > 0,
     recoverUnbookedOwnedEntryTranches, sealLegacyClosure,
     loadLiveState, refreshRealizedFromCyclePairs,
@@ -3241,6 +3241,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     healthMonitor, tailEvents, regimeDetector, riskManager, ladderCalculator,
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
+    cancelAutoSwitchedLadder: () => cancelLadder({ keepMode: true }),
   });
   const { evaluateEntryTrigger, evaluateLadderEntry } = entryEvaluator;
 

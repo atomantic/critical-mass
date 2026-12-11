@@ -1,0 +1,1 @@
+- A resting reactive entry bid whose stale-timeout check failed (exchange error, unresolved cancel) is now re-checked 15 seconds later instead of blocking new entries until price returns.

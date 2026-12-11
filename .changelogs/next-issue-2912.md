@@ -1,0 +1,2 @@
+- Fixed an auto-switched ladder that never filled blocking reactive entries indefinitely: once volatility has stayed below the auto-switch threshold for about five minutes, the unfilled ladder is cancelled and the fund resumes reactive bids. Configured ladders, operator one-off ladders and ladders with a filled rung are never cancelled this way.
+- The `Auto-switch: reactive→ladder` log line is now written once per switch instead of on every tick.

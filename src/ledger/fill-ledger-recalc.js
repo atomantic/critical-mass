@@ -602,9 +602,10 @@ const resolveLiveCycleStartTs = (cycleMap, liveCycleId, liveCycleStartedAt) => {
  * @param {number|null} params.liveCycleStartedAt - Persisted start time of the live cycle, or null when unknown
  * @param {number} [params.cycleCompletionRatio] - Completion threshold override (isCompletedCycle default otherwise)
  * @param {boolean} [params.includeBodyOwnedBuys=true] - Include body-owned buy orders in the projected counter.
+ * @param {string} [params.baseCurrency] - Fund base asset; fees charged in it are not quote dollars
  * @returns {CycleRecalculationPlan}
  */
-const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleCompletionRatio, includeBodyOwnedBuys = true }) => {
+const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleCompletionRatio, includeBodyOwnedBuys = true, baseCurrency }) => {
   // Ledger order feeds cycle pairing (as getDerivedRealizedPnL reads it);
   // attribution and recovery work in timestamp order.
   const ledgerFills = Array.from(fills);
@@ -724,7 +725,7 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
   for (const [row, sellId] of planLegacyCycleLinks(plannedRows, new Set(completedCycleIds), activeCycleId)) {
     row.sellOrderId = sellId;
   }
-  const cycleTotals = sumPairedSellsByCycle(pairCycleFills(plannedRows), plannedRows, row => row.cycleId || 'unknown');
+  const cycleTotals = sumPairedSellsByCycle(pairCycleFills(plannedRows, baseCurrency), plannedRows, row => row.cycleId || 'unknown');
   const cycleDetails = completedCycleIds.map(cycleId => buildCycleDetail(cycleId, cycleTotals));
 
   // Renumber cycles only when orphan fills created new (recovered) cycle

@@ -1311,6 +1311,71 @@ describe('scheduleStaleOrderTimeout — refused cancel during stale check (issue
   });
 });
 
+describe('stale check retry — a failed check re-arms one timer (issue #2911)', () => {
+  const build = (adapter, orderId) => {
+    const entryCancelled = [];
+    const exec = createOrderExecutor('coinbase', {
+      entryOffsetBps: 10, entryMaxRetries: 3, orderStaleMs: 60_000,
+    }, exchangeAdapterFixture({
+      placeLimitBuy: async () => ({ success: true, orderId }),
+      getOrderFills: async () => [],
+      getBidAsk: async () => ({ bid: 30000, ask: 30010 }),
+      ...adapter,
+    }), `ZZZ-TEST-2911-${orderId}`, {
+      onFillDetected: () => {},
+      onEntryCancelled: id => entryCancelled.push(id),
+    });
+    return { exec, entryCancelled };
+  };
+
+  it('re-runs the check and cancels the entry after getOrder rejects on the first fire', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancelled = false;
+    let reads = 0;
+    const { exec, entryCancelled } = build({
+      cancelOrder: async () => { cancelled = true; return { success: true }; },
+      getOrder: async () => {
+        reads++;
+        if (reads === 1) throw new Error('network blip');
+        return cancelled ? { status: 'CANCELLED', filledSize: 0 } : { status: 'OPEN', filledSize: 0, completionPercentage: 0 };
+      },
+    }, 'retry-getorder');
+
+    await clock.run(exec.placeEntryBid(1000, 30000, 30010, 0, null, 60));
+    await clock.advance(1000);
+    assert.equal(exec.getPendingCounts().entries, 1, 'first check failed, bid still resting');
+    assert.deepEqual(entryCancelled, []);
+
+    await clock.advance(16_000);
+    assert.deepEqual(entryCancelled, ['retry-getorder'], 'retry cancelled the resting entry');
+    assert.equal(exec.getPendingCounts().entries, 0);
+    exec.clearTimers();
+  });
+
+  it('re-arms exactly one timer per unresolved cancel, and clearTimers stops it', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancels = 0;
+    const { exec } = build({
+      cancelOrder: async () => { cancels++; return { success: false }; },
+      getOrder: async () => ({ status: 'OPEN', filledSize: 0, completionPercentage: 0 }),
+    }, 'retry-unresolved');
+
+    await clock.run(exec.placeEntryBid(1000, 30000, 30010, 0, null, 60));
+    await clock.advance(2500);
+    const afterFirst = cancels;
+    assert.ok(afterFirst > 0, 'first check attempted a cancel');
+
+    await clock.advance(16_000);
+    assert.ok(cancels > afterFirst, 'unresolved cancel re-armed the check');
+    assert.equal(exec.getPendingCounts().entries, 1, 'still tracked');
+
+    exec.clearTimers();
+    const afterClear = cancels;
+    await clock.advance(60_000);
+    assert.equal(cancels, afterClear, 'clearTimers cleared the retry timer');
+  });
+});
+
 describe('cancelAllLadderOrders — partial fill during a successful cancel (issue #674)', () => {
   const restoreLadder = (exec, orderId, ladderIndex = 0) =>
     exec.restorePendingOrder(orderId, {

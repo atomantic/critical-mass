@@ -219,3 +219,19 @@ test('#2840: multi-sell consumedBy buyCount and openFills maintain aggregate/UI 
   assert.equal(agg.fillCycleGroups.find(c => c.cycleId === 'cycle-1')?.buyCount, 1);
   assert.deepEqual(agg.openFills.map(r => r.orderId).sort(), ['B-dust', 'B-part']);
 });
+
+test('a base-asset fee row stays out of cycle cost, proceeds and total fees but still drops reserves', () => {
+  const rows = [
+    { tradeId: 't1', orderId: 'b1', side: 'buy', size: 1000, price: 0.1, quoteAmount: 100, fee: -0.75, netFee: -0.75, feeAsset: 'CRO', timestamp: 1, cycleId: 'cycle-1', sellOrderId: 's1' },
+    { tradeId: 't2', orderId: 's1', side: 'sell', size: 990, price: 0.103, quoteAmount: 102, fee: 0.5, netFee: 0.5, feeAsset: 'USDC', timestamp: 5, cycleId: 'cycle-1', bodyId: 'x', bodyPnl: 2, bodyHoldbackAsset: 10 },
+  ];
+  const agg = aggregateRegimeFills(rows, 'CRO');
+  assert.equal(agg.cycles[0].totalCost, 100);
+  assert.equal(agg.cycles[0].totalProceeds, 101.5);
+  assert.ok(Math.abs(agg.cycles[0].totalHoldback - 9.25) < 1e-9);
+  const summary = summarizeFills(computeFillsWithPnL(rows, 'CRO'), 'CRO');
+  assert.equal(summary.totalFees, 0.5);
+  assert.ok(Math.abs(summary.totalHoldbackBtc - 9.25) < 1e-9);
+  // Without the base currency the legacy reading is unchanged.
+  assert.equal(summarizeFills(computeFillsWithPnL(rows)).totalFees, -0.25);
+});
