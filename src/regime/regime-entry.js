@@ -135,7 +135,8 @@ const createEntryEvaluator = ({
     }
 
     const autoSwitch = getLadderAutoSwitch(config, ctx.marketState);
-    if (config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
+    if (!positionState.entryModeOverride && !(positionState.totalAsset > 0)
+      && config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
       const { volExpansion, threshold } = autoSwitch;
       logger.info(`🔀 [${exchange}] Auto-switch: reactive→ladder (volExpansion=${volExpansion.toFixed(2)}x >= ${threshold}x threshold, rVol=${ctx.marketState.realizedVol.toFixed(4)} baseline=${ctx.marketState.volBaseline.toFixed(4)})`);
     }
