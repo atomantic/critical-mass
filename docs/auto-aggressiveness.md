@@ -6,18 +6,18 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 
 - **Percentile-of-range (60% weight)** over trailing 365–730d daily closes — robust to trend, does not chase price down like an MA
 - **Drawdown from trailing 365d high (30% weight)** — capped at 0%, naturally bounded
-- **Z-score vs 200d mean (10% weight)** — statistical sanity check
-- Output: a continuous "depression score" `0–1` plus component breakdown, computed by `computeDepressionScore()` in `src/depression-score.js` and surfaced on `src/macro-regime.js` `getState()` (cached daily on disk at `data/<exchange>/long-term-candles-*.json`)
+- **Z-score vs the trailing lookback mean (10% weight)** — statistical sanity check
+- Output: a continuous "depression score" `0–1` plus component breakdown, computed by `computeDepressionScore()` in `src/regime/depression-score.js` and surfaced on `src/regime/macro-regime.js` `getState()` (cached daily on disk at `data/<exchange>/long-term-candles-*.json`)
 
 **Design decisions:**
 - **Why not 200d MA distance:** the MA descends with price in sustained downtrends (e.g., CRO spent months below its 200d MA).
-- **Why not preset switching:** presets are a human UX abstraction; internally auto mode outputs a smooth scalar (`src/auto-aggressiveness.js`) to avoid threshold whiplash.
+- **Why not preset switching:** presets are a human UX abstraction; internally auto mode outputs a smooth scalar (`src/regime/auto-aggressiveness.js`) to avoid threshold whiplash.
 - **Deferred:** market-backdrop co-signal (BTC/ETH percentile) is intentionally excluded.
 
 ## Observe & Advisory behavior
 
 - Dashboard **Long-Term Bias** panel shows the depression score, component breakdown, `Suggested: <level>` badge, and a one-click **Apply suggested aggressiveness** action.
-- **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
+- **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/regime/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
 - Optional Telegram notification (**Notifications → Aggressiveness Suggestions**, off by default; respects quiet hours).
 
 ## Auto sizing (`autoAggressivenessEnabled`, default `false`)

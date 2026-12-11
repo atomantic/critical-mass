@@ -32,7 +32,7 @@ A body buys `body.assetQty` of asset, then places a TP for
 - Cost basis attributed to this sell is prorated:
   `proratedCostBasis = body.costBasis × (summary.totalSize / body.assetQty)`.
   Both this proration and the partial-vs-holdback classification below live
-  in `classifyTpFill` (`src/regime-sell-booking.js`), shared by the live
+  in `classifyTpFill` (`src/regime/regime-sell-booking.js`), shared by the live
   body path and the merge-snapshot path.
 
 The unattributed cost (the cost basis of the held-back portion) is
@@ -78,7 +78,7 @@ position.unrealizedPnL     ← held_qty × price − held_cost, where the held
                               position is Σ body.assetQty and Σ body.costBasis
                               (totalAsset/totalCostBasis with no bodies);
                               computed once, on the server, by
-                              valueHeldPosition (src/apy-calculator.js)
+                              valueHeldPosition (src/ledger/apy-calculator.js)
 ```
 
 The held position is valued from its bodies, not from the ledger's open buys:
@@ -89,9 +89,9 @@ and APY all call `valueHeldPosition` at the payload's price, and the admin reads
 recomputing it.
 
 The two realized fields are derived by the pure `computeRealizedFromCyclePairs(fills)` in
-`src/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
+`src/ledger/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
 fill ledger's `computeRealizedFromCyclePairs()` method and invoked by
-`src/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
+`src/regime/regime-state-persistence.js:refreshRealizedFromCyclePairs()` on every
 state save and status emit. It also derives `heldOpenAssetQty` (the open base
 quantity per the consumption records), which only position coverage reads; no
 open-buy cost is derived, since the held position is valued from the bodies. `closed-trades.json` is a retired audit log: no code reads or writes it, and backups leave it out (issues #2736, #2777).
@@ -272,7 +272,7 @@ These all happened in production. Review the relevant entry before changing P&L 
 ### R7: APY math and return-decomposition errors
 - **Symptom**: coinbase showed `estimatedApy: 1397%` and
   `totalLiquidValuePercent: 117%`.
-- **Cause(s)**, all in `src/apy-calculator.js`:
+- **Cause(s)**, all in `src/ledger/apy-calculator.js`:
   - Return percentages used `initialCapital` (= `config.maxUsdcDeployed`,
     the budget cap) as denominator instead of `depositedCapital` (actual
     user deposit).
@@ -283,7 +283,7 @@ These all happened in production. Review the relevant entry before changing P&L 
     `(1 + dailyPct)^365`. Right formula for "return r over y years" is
     `(1 + r)^(1/y) − 1`.
 - **Fix**: switch denominator to `depositedCapital`. Decompose (now the pure
-  `decomposeReturns` in `src/apy-calculator.js`; the status payload no longer
+  `decomposeReturns` in `src/ledger/apy-calculator.js`; the status payload no longer
   carries these return keys) into
   `realizedReturn` (USD profit), `unrealizedReturn`
   (`position.unrealizedPnL + reserves × current_price`), and
@@ -316,7 +316,7 @@ curl --fail-with-body --silent --show-error --get \
 # What cycle-pair derivation says for the same fund on disk
 node -e '
 const { EXCHANGE, PAIR } = process.env;
-const fl = require("./src/fill-ledger").createFillLedger(EXCHANGE, PAIR, PAIR);
+const fl = require("./src/ledger/fill-ledger").createFillLedger(EXCHANGE, PAIR, PAIR);
 console.log(fl.computeRealizedFromCyclePairs());'
 ```
 The gateway can serve persisted status when engine IPC is disconnected; check

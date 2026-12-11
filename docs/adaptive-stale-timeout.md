@@ -37,7 +37,7 @@ Consequences of the fixed timer:
 ## Fix
 
 `computeAdaptiveStaleMs(offsetBps, atr1m, price, config)` in
-`src/volatility-utils.js`, applied per order at entry placement
+`src/regime/volatility-utils.js`, applied per order at entry placement
 (`regime-entry.js` → `placeEntryBid(…, entryStaleMs)`):
 
 ```
@@ -51,7 +51,7 @@ staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  maxIntervalMs )
   High volatility (large ATR) shortens the computed window toward the floor,
   never below it.
 - **Cap `maxIntervalMs`** — a resting entry blocks new reactive entries
-  (pending-entry guard in `evaluateEntry`), so a longer window would starve
+  (pending-entry guard in `evaluateReactiveEntry`), so a longer window would starve
   the buy cadence the preset promises.
 - **No regime multiplier on top.** The old HARVEST/CAUTION/TREND multiplier
   (1.0/0.7/0.5×) still applies to orders placed *without* a per-order timeout

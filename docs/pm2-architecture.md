@@ -28,12 +28,21 @@ Production runs a thin API gateway and three isolated engine processes. The gate
 | `ipc-server.js` | WS server for engine processes (request/response) |
 | `ipc-client.js` | WS client for gateway (auto-reconnect, backoff) over Node's global `WebSocket` |
 | `realtime-proxy.js` | Engine-side stand-in for the gateway realtime bus, forwarding over IPC |
+| `ipc-secret.js` | Shared secret that the gateway and every engine read from `CRITICAL_MASS_IPC_SECRET` or `<data dir>/ipc-secret` |
+| `regime-ipc-handlers.js` | Engine-side `regime:*` request handlers registered on the engine's IPC server |
 
 IPC listens only on loopback and accepts process clients only. Every WebSocket
 upgrade containing an `Origin` header is rejected before connection admission,
 including same-origin, `null`, and empty values. The gateway IPC client sends no
-Origin header. All three engine wrappers use this shared server gate; loopback
+Origin header. Every engine process uses this shared server gate; loopback
 binding alone does not prevent browser access.
+
+Admission also requires the shared IPC secret in the `x-critical-mass-ipc-secret`
+header. The secret is `CRITICAL_MASS_IPC_SECRET` when set, otherwise a 0600 file
+at `<data dir>/ipc-secret`; whichever process needs it first creates the file, and
+`src/ipc/ipc-secret.js` compares it in constant time. A connection without the
+matching header is refused, so a local process that is not the gateway or an
+engine cannot drive manual trades or config updates.
 
 Both the gateway IPC client and each engine server admit at most **32 ordinary
 requests** and **4 control requests** at a time, with no waiting queue. Status,
@@ -57,7 +66,7 @@ gateway. A `hold:true` trade event refused by every peer stays in the existing
 tail for the next subscribing gateway. A single frame larger than 8 MiB is
 dropped with a diagnostic because it can never be replayed within the bound. The hold is bounded by event count, not bytes.
 
-## Admin realtime bus (`src/realtime-bus.js`)
+## Admin realtime bus (`src/gateway/realtime-bus.js`)
 
 The admin UI receives live events over one WebSocket per tab at `/realtime` on
 every gateway listener (primary, extra hosts and late Tailscale binds), using the
@@ -117,8 +126,8 @@ the new source. Nothing in the feed reaches an engine or an order.
 ## Engine Processes (`engines/`)
 
 All three PM2 processes run `engines/exchange-engine.js` (a shim over
-`src/engine-main.js`, which holds the engine body) with
-`EXCHANGE_NAME` and `EXCHANGE_IPC_PORT` set from `src/exchanges.js`.
+`src/engine/engine-main.js`, which holds the engine body) with
+`EXCHANGE_NAME` and `EXCHANGE_IPC_PORT` set from `src/config/exchanges.js`.
 Each runs the regime engine, market data service, and chart buffer.
 
 | Exchange | PM2 process | Exchange setting | IPC port |
@@ -151,13 +160,13 @@ ownership does not replace that writer drain.
 ## Gateway Routing
 
 - Regime/exchange routes → IPC proxy via `exchangeIPCMap` (per-exchange routing)
-- Manual and scheduled backups → share `runBackup` and the restore maintenance lock. Live funds quiesce in place, with no engine stop or cold start. Each engine closes its backup fence (`src/engine-locks.js`): every new accounting writer (fills, entries, merges and dust consolidation, ladder sweeps, reconcile ticks, dry-run fills) parks before it takes a lock, while writers already past the fence finish within a bounded wait, and the engine then flushes one generation of its files. A state save requested from outside the fence (the save timer, an executor callback) is deferred until release. Websockets, market data and resting orders stay live. A parked writer marks its tracked pending writes parked, so the process-wide drain skips exactly those and still joins every other in-flight write. Standalone market-data services of stopped funds stop and restart around the copy. Gateway services stop and accepted writes drain before an archive is copied. Failure to confirm quiescence refuses the backup without pruning existing archives and reopens the fences at once. On resume, parked writers run once, in arrival order. A standalone service that fails to restart is reported in the manual backup UI's warnings and retried with backoff. A pause is never left ownerless: if the gateway's IPC connection closes, or its maintenance window expires, before `engine:backup-resume` arrives (a gateway crash, memory restart or drain-deadline exit mid-backup), the engine runs the same resume path itself (`src/engine-backup-window.js`). Backup and restore handlers remain tracked for gateway shutdown but are excluded from their own pending-write drain. Full archives and hourly fund-state snapshots flush their copied bytes (including manifests) and publication directories before reporting success or pruning older recovery points. A flush failure refuses publication and preserves older backups; directory flushes use the shared platform compatibility policy in `fsync-dir.js`.
-- Settings restore → opens restore maintenance and sends `stop-all` to every **configured** engine in parallel. Each engine joins accepted IPC commands, cancels automatic starts, fences standalone market-data consumers, stops regime producers, and joins every tracked writer before its final state/ledger flush and cache invalidation. Chart-buffer save timers and cached histories are retired before acknowledgement too. Reads and config updates are refused during restore so they cannot reload stale in-memory ledgers; restored funds remain stopped in this process until explicitly started. A drain timeout returns a negative acknowledgement while engine cleanup continues; closing the gateway window cannot reopen intake until the accepted writers settle, final snapshots flush, and caches retire. The gateway requires a positive `{ success: true, stopped: [...] }` acknowledgement from each before any file is overwritten. A rejection, IPC timeout, disconnected client, negative or malformed reply blocks the restore (HTTP 409, `code: writers-not-quiesced`) with zero destination writes; `POST` body `{ "force": true }` is the explicit operator override for an engine that is already dead. While a restore runs, `src/restore-maintenance.js` holds an exclusive lock that 503s every mutating `/api` request, and the gateway's own UpDown writer is stopped before the copy and restarted after so it reloads the restored state.
+- Manual and scheduled backups → share `runBackup` and the restore maintenance lock. Live funds quiesce in place, with no engine stop or cold start. Each engine closes its backup fence (`src/engine/engine-locks.js`): every new accounting writer (fills, entries, merges and dust consolidation, ladder sweeps, reconcile ticks, dry-run fills) parks before it takes a lock, while writers already past the fence finish within a bounded wait, and the engine then flushes one generation of its files. A state save requested from outside the fence (the save timer, an executor callback) is deferred until release. Websockets, market data and resting orders stay live. A parked writer marks its tracked pending writes parked, so the process-wide drain skips exactly those and still joins every other in-flight write. Standalone market-data services of stopped funds stop and restart around the copy. Gateway services stop and accepted writes drain before an archive is copied. Failure to confirm quiescence refuses the backup without pruning existing archives and reopens the fences at once. On resume, parked writers run once, in arrival order. A standalone service that fails to restart is reported in the manual backup UI's warnings and retried with backoff. A pause is never left ownerless: if the gateway's IPC connection closes, or its maintenance window expires, before `engine:backup-resume` arrives (a gateway crash, memory restart or drain-deadline exit mid-backup), the engine runs the same resume path itself (`src/engine/engine-backup-window.js`). Backup and restore handlers remain tracked for gateway shutdown but are excluded from their own pending-write drain. Full archives and hourly fund-state snapshots flush their copied bytes (including manifests) and publication directories before reporting success or pruning older recovery points. A flush failure refuses publication and preserves older backups; directory flushes use the shared platform compatibility policy in `fsync-dir.js`.
+- Settings restore → opens restore maintenance and sends `stop-all` to every **configured** engine in parallel. Each engine joins accepted IPC commands, cancels automatic starts, fences standalone market-data consumers, stops regime producers, and joins every tracked writer before its final state/ledger flush and cache invalidation. Chart-buffer save timers and cached histories are retired before acknowledgement too. Reads and config updates are refused during restore so they cannot reload stale in-memory ledgers; restored funds remain stopped in this process until explicitly started. A drain timeout returns a negative acknowledgement while engine cleanup continues; closing the gateway window cannot reopen intake until the accepted writers settle, final snapshots flush, and caches retire. The gateway requires a positive `{ success: true, stopped: [...] }` acknowledgement from each before any file is overwritten. A rejection, IPC timeout, disconnected client, negative or malformed reply blocks the restore (HTTP 409, `code: writers-not-quiesced`) with zero destination writes; `POST` body `{ "force": true }` is the explicit operator override for an engine that is already dead. While a restore runs, `src/backup/restore-maintenance.js` holds an exclusive lock that 503s every mutating `/api` request, and the gateway's own UpDown writer is stopped before the copy and restarted after so it reloads the restored state.
 - Realtime bus events → forwarded via IPC clients
 
 ## Gateway health (`GET /api/health`)
 
-Aggregation lives in `src/runtime-health.js`. The gateway enumerates `getConfiguredFunds()` and sends an explicit pair-scoped `regime:status` request (3 s timeout) per fund, unwraps the `{ success, running, status }` envelope and reads `status.health.mode`. The response keeps `engines.<name>` summaries and adds `funds.<exchange>.<pair>` (`status`, `mode`, `reason`, `isRunning`, `required`). A fund is **required** when it is meant to be trading: a regime fund whose running flag is set (`shouldAutoResumeRegime`, the flag Start sets and Stop clears; `getRequiredFunds()` in `src/config-utils.js` ignores legacy Simple DCA `enabled: true`).
+Aggregation lives in `src/gateway/runtime-health.js`. The gateway enumerates `getConfiguredFunds()` and sends an explicit pair-scoped `regime:status` request (3 s timeout) per fund, unwraps the `{ success, running, status }` envelope and reads `status.health.mode`. The response keeps `engines.<name>` summaries and adds `funds.<exchange>.<pair>` (`status`, `mode`, `reason`, `isRunning`, `required`). A fund is **required** when it is meant to be trading: a regime fund whose running flag is set (`shouldAutoResumeRegime`, the flag Start sets and Stop clears; `getRequiredFunds()` in `src/config/config-utils.js` ignores legacy Simple DCA `enabled: true`).
 
 | Fund status | Source | Roll-up |
 |---|---|---|
@@ -173,7 +182,7 @@ Fund health and the selected exchange summary retain `startup` (`state`, `error`
 
 ## PM2 Config
 
-Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` from `src/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
+Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/config/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` from `src/config/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
 
 Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
@@ -193,7 +202,7 @@ sequence, and unrelated PM2 processes are left untouched. In Docker,
 ## Gateway startup order
 
 The gateway binds every HTTP listener (`bindGatewayListeners` in
-`src/gateway-listen.js`) before it starts anything with side effects: engine
+`src/gateway/gateway-listen.js`) before it starts anything with side effects: engine
 IPC connections, the UpDown and Sentinel writers, the notifier, the backup
 scheduler. A port another gateway already owns
 therefore exits with code 1 and a single `failed to bind` log line, with no
@@ -234,7 +243,7 @@ subscribes and an older engine ignores the subscription, so mixed versions keep
 the previous drop-while-disconnected behavior.
 
 The internal deadline is **30 seconds** (`SHUTDOWN_TIMEOUT_MS` in
-`src/gateway-shutdown.js`). Deadline expiry or a teardown failure exits with code
+`src/gateway/gateway-shutdown.js`). Deadline expiry or a teardown failure exits with code
 1; it does not clear placement intents or other durable trading recovery state.
 Repeated signals share the same drain and deadline. Normal completion exits 0.
 
@@ -247,11 +256,11 @@ restart, drain the gateway before stopping exchange engine processes so admitted
 IPC operations can finish; stopping all engines simultaneously cannot provide
 that dependency guarantee. The exchange engines (`critical-mass-coinbase`, `-gemini`, `-cryptocom`) set
 `kill_timeout: 25000` (`ENGINE_KILL_TIMEOUT_MS`), above their 22 s in-process
-force-exit watchdog (`SHUTDOWN_WATCHDOG_MS` in `src/engine-main.js`). The watchdog
-covers the bounded pre-stop steps in `src/engine-shutdown.js` (IPC drain 3 s, fund-start and
+force-exit watchdog (`SHUTDOWN_WATCHDOG_MS` in `src/engine/engine-main.js`). The watchdog
+covers the bounded pre-stop steps in `src/engine/engine-shutdown.js` (IPC drain 3 s, fund-start and
 market-data-start joins 2 s each — a hung start is abandoned, not awaited), the single 10 s
 flash-cancel/in-flight-fill wait that `regime-engine` `stop()` performs before saving state
-(`FILL_DRAIN_MS` in `src/engine-locks.js`), and the 3 s post-stop process drain.
+(`FILL_DRAIN_MS` in `src/engine/engine-locks.js`), and the 3 s post-stop process drain.
 PM2's 1600 ms default would SIGKILL an engine mid state-save. Required ordering:
 in-process deadline < PM2 `kill_timeout`, and Docker `stop_grace_period` (70 s)
 > gateway `kill_timeout` + engine `kill_timeout` (35 s + 25 s, the ordered
