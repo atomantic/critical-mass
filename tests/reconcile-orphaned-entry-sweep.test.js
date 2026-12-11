@@ -443,6 +443,123 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
     assert.equal(pos.celestialBodies.length, 0, 'no body should be created for an empty cancel');
   });
 
+  describe('exchange reports a saved entry/rung as not found (issue #2916)', () => {
+    const notFound = () => Object.assign(new Error('Order not found'), { orderNotFound: true });
+    const incompleteList = () => Object.assign([], { incomplete: true });
+    const row = (orderId, extra = {}) => ({ orderId, price: 2000, assetQty: 1.5, sizeUsdc: 3000, placedAt: Date.now(), ...extra });
+
+    it('purges an entry row when a complete open-order list lacks the id', async () => {
+      const orderId = 'nf1';
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => [{ orderId: 'other' }],
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId)];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 0);
+      assert.equal(pos.celestialBodies.length, 0);
+    });
+
+    it('purges a ladder rung row the same way', async () => {
+      const orderId = 'nf2';
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => [],
+      });
+      const pos = eng._getPositionState();
+      pos.pendingLadderOrders = [row(orderId, { ladderIndex: 0 })];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingLadderOrders.length, 0);
+    });
+
+    it('keeps the row when the open-order list is incomplete', async () => {
+      const orderId = 'nf3';
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => incompleteList(),
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId)];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 1);
+    });
+
+    it('keeps the row when the open-order lookup itself fails', async () => {
+      const orderId = 'nf4';
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => { throw new Error('network down'); },
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId)];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 1);
+    });
+
+    it('keeps the row when the listing still contains the id', async () => {
+      const orderId = 'nf5';
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => [{ orderId }],
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId)];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 1);
+    });
+
+    it('books knownFilledSize when the order is confirmed absent', async () => {
+      const orderId = 'nf6';
+      const eng = makeEngine({
+        getOrderFills: async () => { throw new Error('trade scan unavailable'); },
+        getOrder: async () => { throw notFound(); },
+        getOpenOrders: async () => [],
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId, { knownFilledSize: 0.4 })];
+
+      await sweep(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 0);
+      const bodies = pos.celestialBodies.filter(b => (b.sourceOrderIds || []).includes(orderId));
+      assert.equal(bodies.length, 1);
+      assert.ok(Math.abs(bodies[0].assetQty - 0.4) < 1e-8, `got ${bodies[0].assetQty}`);
+    });
+
+    it('keeps the row on a plain network error from getOrder', async () => {
+      const orderId = 'nf7';
+      let openOrderReads = 0;
+      const eng = makeEngine({
+        getOrderFills: async () => [],
+        getOrder: async () => { throw new Error('ECONNRESET'); },
+        getOpenOrders: async () => { openOrderReads++; return []; },
+      });
+      const pos = eng._getPositionState();
+      pos.pendingEntryOrders = [row(orderId)];
+
+      await sweepWithoutFallback(eng);
+
+      assert.equal(pos.pendingEntryOrders.length, 1);
+      assert.equal(openOrderReads, 0, 'a non-not-found error must not consult the open-order list');
+    });
+  });
+
   it('books a genuinely non-empty CANCELLED partial instead of purging it', async () => {
     // The "empty cancel" purge only applies when NOTHING filled. A cancel
     // with a real partial fill still owes an accounting entry — it must be
