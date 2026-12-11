@@ -291,13 +291,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               <h3 className="text-sm font-medium text-gray-400">Open Orders</h3>
               <div className="flex flex-wrap items-center gap-2">
                 {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
-                {status?.position?.ladderActive && status?.isRunning && (
+                {(status?.entryMode ?? status?.config?.entryMode) === 'ladder' && status?.isRunning && (
                   <Button
                     onClick={handleCancelLadder}
                     disabled={cancellingLadder}
                     variant="destructive" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
                   >
-                    {cancellingLadder ? 'Cancelling…' : 'Cancel Ladder → Reactive'}
+                    {cancellingLadder ? 'Cancelling…' : 'Cancel Ladder → Single Orders'}
                   </Button>
                 )}
                 {status?.isRunning && (status?.celestial?.bodies?.length || 0) >= 2 && (
@@ -334,6 +334,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               addToast={addToast}
               fetchConfig={fetchConfig}
               fetchStatus={fetchStatus}
+              onSingleOrders={handleCancelLadder}
             />
             <OpenOrdersTable
               fillsLoading={fillsLoading}

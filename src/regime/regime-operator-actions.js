@@ -25,7 +25,7 @@
  */
 
 const { trackPendingWrite } = require('../storage/pending-writes');
-const { updateRegimeConfig, getQuoteCurrency } = require('../config/config-utils');
+const { getQuoteCurrency } = require('../config/config-utils');
 const { LIFECYCLE } = require('./regime-state-store');
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { tradeEvents } = require('../trade-events');
@@ -701,9 +701,6 @@ const createOperatorActions = ({
     if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
-    if ((config.entryMode || 'reactive') !== 'ladder') {
-      return { success: false, message: 'Entry mode is not ladder' };
-    }
     const targetRefusal = refuseTargetFloor(floorPrice);
     if (targetRefusal) return targetRefusal;
 
@@ -780,9 +777,6 @@ const createOperatorActions = ({
     if (settingsChanged()) return { success: false, message: changedMessage };
     if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
-    }
-    if ((config.entryMode || 'reactive') !== 'ladder') {
-      return { success: false, message: 'Entry mode is not ladder' };
     }
     const targetRefusal = refuseTargetFloor(floorPrice);
     if (targetRefusal) return targetRefusal;
@@ -1131,6 +1125,10 @@ const createOperatorActions = ({
     positionState.ladderPlacedAt = Date.now();
     positionState.ladderLowerBound = ladder.lowerBound;
     positionState.pendingLadderOrders = [...retained, ...result.orders];
+    // Placed while the saved mode is single orders, this ladder is one-off: the
+    // fund returns to single orders when it is done. Otherwise it is the
+    // configured ladder, and any single-orders override ends here.
+    positionState.entryModeOverride = config.entryMode === 'ladder' ? null : 'ladder';
 
     const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
     logger.info(`📊 [${exchange}] ${msg}`);
@@ -1152,7 +1150,7 @@ const createOperatorActions = ({
   };
 
   /**
-   * Cancel the ladder and switch to reactive entries. Serialised with the
+   * Cancel the ladder and switch to single orders without saving it. Serialised with the
    * other ladder sweeps on the ladder lock (#766) — see rebuildLadder.
    * @returns {Promise<{success: boolean, message: string}>}
    */
@@ -1213,23 +1211,24 @@ const createOperatorActions = ({
     }
 
     // No live resting rungs remain on the exchange — clear ladderActive before
-    // switching to reactive while preserving any pendingLadderOrders rows
+    // switching to single orders while preserving any pendingLadderOrders rows
     // (unbooked cancel-time fills or knownFilledSize partials) for polling and
     // startup catch-up so booking them cannot respawn a ladder (#2812).
     positionState.ladderActive = false;
     positionState.ladderPlacedAt = null;
     positionState.ladderLowerBound = 0;
 
-    // Switch config to reactive
-    config.entryMode = 'reactive';
-    updateRegimeConfig(exchange, pair, { entryMode: 'reactive' });
+    // One-off: the saved Entry Mode is never written. When the saved settings
+    // would ladder again, single orders hold until the cycle resets.
+    positionState.entryModeOverride = config.entryMode === 'ladder' || config.ladderAutoSwitch ? 'reactive' : null;
 
     saveLiveState();
 
     const unbookedNote = cancelSync.unbookedCount > 0 ? ` (${cancelSync.unbookedCount} filled during cancel — awaiting booking)` : '';
+    const scope = positionState.entryModeOverride ? ' for this cycle' : '';
     const msg = hadLadder
-      ? `Cancelled ${cancelled} ladder orders${unbookedNote}, switched to reactive mode`
-      : 'No active ladder — switched to reactive mode';
+      ? `Cancelled ${cancelled} ladder orders${unbookedNote}, switched to single orders${scope}`
+      : `No active ladder — switched to single orders${scope}`;
     logger.info(`🔄 [${exchange}] ${msg}`);
     return { success: true, message: msg };
   };

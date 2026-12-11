@@ -42,6 +42,12 @@ describe('resolveEffectiveEntryMode', () => {
       { entryMode: 'reactive' }, expanded, { ...held, ladderActive: true },
     ), 'ladder');
   });
+
+  it('follows a one-off override over the saved mode and the held cycle', () => {
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, { ...flat, entryModeOverride: 'reactive' }), 'reactive');
+    assert.equal(resolveEffectiveEntryMode(automatic, expanded, { ...held, ladderActive: true, entryModeOverride: 'reactive' }), 'reactive');
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'reactive' }, expanded, { ...flat, entryModeOverride: 'ladder' }), 'ladder');
+  });
 });
 
 const make = (overrides = {}) => {

@@ -13,6 +13,7 @@ import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
 import React, { useEffect, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
+import EntryModeSwitch from './EntryModeSwitch'
 
 const LADDER_FIELDS = REGIME_FIELDS.filter(({ key }) => [
   'ladderMaxAthDropPct', 'ladderSpacingMode', 'ladderSizeMode', 'ladderMinSpacingPct',
@@ -75,7 +76,7 @@ function confirmedLadderFields(regime, submitted) {
   return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, String(regime?.[key] ?? submitted[key])]))
 }
 
-function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus }) {
+function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus, onSingleOrders }) {
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(null)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -86,7 +87,11 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const [target, setTarget] = useState('')
   const targetRef = useRef('')
   const [previewRequest] = useState(createRequestOwner)
-  const runningLadder = status?.config?.entryMode === 'ladder' && status?.isRunning
+  // A ladder can be built in either saved mode: one built while the saved mode is
+  // single orders is one-off and ends when it is done.
+  const running = Boolean(status?.isRunning)
+  const savedMode = fieldValue(status?.config, 'entryMode')
+  const entryMode = status?.entryMode ?? savedMode
 
   const saved = Object.fromEntries(LADDER_FIELDS.map(({ key }) =>
     [key, String(config?.[key] ?? fieldValue(status?.config, key))]))
@@ -118,7 +123,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const inputsValid = Boolean(settings) && !Number.isNaN(floorPrice)
   const ladderPreview = preview?.key === draftKey ? preview.data : null
   const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
-  const canPlace = runningLadder && !dirty && !saving && !saveError && hasLadderLevels
+  const canPlace = running && !dirty && !saving && !saveError && hasLadderLevels
 
   useEffect(() => () => previewRequest.invalidate(), [exchange, pairQuery, previewRequest])
 
@@ -133,7 +138,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
     const form = getDraftState()
     const input = parseSettings(form.draft)
     const targetFloor = parseTarget(targetRef.current)
-    if (!input || Number.isNaN(targetFloor) || !runningLadder || form.saving || placing.current) return
+    if (!input || Number.isNaN(targetFloor) || !running || form.saving || placing.current) return
     const key = previewKey(form.draft, targetRef.current)
     const query = new URLSearchParams(pairQuery)
     if (form.dirty) Object.entries(input).forEach(([name, value]) => query.set(name, value))
@@ -220,15 +225,27 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
     if (!open) refreshPreview()
   }
 
+  const selectMode = (mode) => {
+    if (mode === 'ladder') { if (!open) handleToggle() } else onSingleOrders?.()
+  }
+
   return (
     <>
-      {(runningLadder || open) && (
-        <Button
-          onClick={handleToggle} disabled={saving || placingLadder}
-          variant="primary" size="xs"
-        >
-          {open ? 'Close' : 'Rebuild Ladder'}
-        </Button>
+      {(running || open) && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          {running && (
+            <EntryModeSwitch mode={entryMode} savedMode={savedMode} override={status?.entryModeOverride}
+              disabled={saving || placingLadder} onSelect={selectMode} />
+          )}
+          {(entryMode === 'ladder' || open) && (
+            <Button
+              onClick={handleToggle} disabled={saving || placingLadder}
+              variant="primary" size="xs"
+            >
+              {open ? 'Close' : 'Rebuild Ladder'}
+            </Button>
+          )}
+        </div>
       )}
       {open && (
         <div className="mb-4 p-3 bg-indigo-900/20 border border-indigo-700/50 rounded-lg space-y-3">
@@ -252,7 +269,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               inputMode="decimal" hint="Optional lowest rung, instead of the ATH floor. Not saved." />
           </fieldset>
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={refreshPreview} disabled={!runningLadder || !inputsValid || previewLoading || saving || placingLadder}
+            <Button onClick={refreshPreview} disabled={!running || !inputsValid || previewLoading || saving || placingLadder}
               variant="secondary" size="compact-xs">{dirty ? 'Preview Draft' : 'Refresh Preview'}</Button>
             <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />

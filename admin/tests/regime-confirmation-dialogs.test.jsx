@@ -81,11 +81,11 @@ it('drawdown-resume gates on busy, blocks Escape while pending, and renders inli
 it('Cancel Ladder uses operator wording and distinct dismiss/confirm labels (#1218)', () => {
   render(<CancelLadderConfirmation open orderCount={3} onClose={vi.fn()} onConfirm={vi.fn()} />)
   const dialog = screen.getByRole('dialog', { name: 'Cancel ladder orders?' })
-  expect(dialog.textContent).toContain('Entry mode from LADDER to REACTIVE')
   expect(dialog.textContent).toContain('3 resting ladder buy orders')
+  expect(dialog.textContent).toContain('switches this fund to single orders')
+  expect(dialog.textContent).toContain('saved Entry Mode is not changed')
   expect(dialog.textContent).toContain('post-only limit buys below the current bid')
   expect(dialog.textContent).toContain('volatility or timer triggers')
-  expect(dialog.textContent).toContain('If Auto-Switch on Vol is enabled, high volatility can still switch the fund back to Ladder mode when it has no open position')
   expect(dialog.textContent).not.toMatch(/market|fill-or-kill/i)
   expect(dialog.textContent).not.toContain('entryMode')
   expect(within(dialog).queryByRole('button', { name: 'Cancel' })).toBeNull()

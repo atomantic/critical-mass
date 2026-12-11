@@ -1601,10 +1601,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    */
   const updateATH = async () => {
     // Only fetch ATH for ladder mode
-    const effectiveMode = config.entryMode || 'reactive';
-    if (effectiveMode !== 'ladder' && !config.ladderAutoSwitch) {
-      return;
-    }
+    // Every mode keeps ATH fresh: a one-off ladder from the fund page needs it
+    // even while the saved mode is single orders.
 
     // Prevent concurrent ATH backfills
     if (athUpdateInProgress) return;
@@ -2384,6 +2382,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         { remainingTracked: ladderSync.remainingTracked, orderIds: ladderSync.remainingOrders.map(o => o.orderId) }
       );
     }
+
+    // A one-off mode lasts one cycle; a one-off ladder with rungs retained
+    // above keeps its mark so booking them still ends it.
+    positionState.entryModeOverride = ladderSync.hasRemaining && positionState.entryModeOverride === 'ladder' ? 'ladder' : null;
 
     // Reset cycle counters and entry tracking
     positionState.cycleBuys = 0;

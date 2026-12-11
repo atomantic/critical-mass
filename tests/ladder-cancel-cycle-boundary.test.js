@@ -1360,7 +1360,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
     assert.equal(calls.cancel, 2);
     assert.equal(pos.ladderActive, false);
     assert.deepEqual(pos.pendingLadderOrders, []);
-    assert.equal(eng._getConfig().entryMode, 'reactive');
+    assert.equal(eng._getConfig().entryMode, 'ladder', 'the saved Entry Mode is untouched');
+    assert.equal(eng._getPositionState().entryModeOverride, 'reactive');
   });
 
   it('tick-driven ladder placement skips while a rebuild owns the ladder', async () => {

@@ -718,7 +718,8 @@ describe('partial cancel failure retention (remainingTracked > 0) (#2812)', () =
 
     const res = await eng.cancelLadder();
     assert.equal(res.success, true, res.message);
-    assert.equal(eng._getConfig().entryMode, 'reactive');
+    assert.equal(eng._getConfig().entryMode, 'ladder', 'the saved Entry Mode is untouched');
+    assert.equal(eng._getPositionState().entryModeOverride, 'reactive', 'single orders for the rest of this cycle');
 
     const pos = eng._getPositionState();
     assert.equal(pos.ladderActive, false, 'ladderActive clears once no open rungs remain');
@@ -816,5 +817,99 @@ describe('partial cancel failure retention (remainingTracked > 0) (#2812)', () =
     const pos = eng._getPositionState();
     assert.equal(pos.ladderActive, true, 'ladderActive remains true while an unbooked ladder fill is still tracked in ladder mode');
     assert.deepEqual(pos.pendingLadderOrders.map((o) => o.orderId), [filledId]);
+  });
+});
+
+describe('one-off entry mode from the fund page', () => {
+  const fillRung = (orderId, price) => ({
+    getOrder: async (id) => (id === orderId
+      ? { orderId: id, status: 'FILLED', filledSize: 1, filledValue: price, averageFilledPrice: price, totalFees: 0, side: 'BUY' }
+      : { orderId: id, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+    placeLimitSell: async () => ({ success: true, orderId: `tp-${orderId}` }),
+    getOrderFills: async (id) => (id === orderId
+      ? [{ tradeId: `t-${orderId}`, orderId, side: 'buy', price: String(price), size: '1', totalCommission: '0', rebate: '0', liquidityIndicator: 'MAKER', tradeTime: new Date().toISOString() }]
+      : []),
+  });
+  const bookFill = (eng, orderId, price) => eng._test.handleOrderFill({
+    orderId, side: 'buy', status: 'FILLED', filledSize: 1, filledValue: price, averageFilledPrice: price, totalFees: 0,
+  });
+  const stubExecutor = () => ({
+    getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
+    getPendingLadderOrders: () => [],
+    cancelAllLadderOrders: async () => ({ cancelled: 0, remainingTracked: 0, unbookedFills: [] }),
+    placeLadderOrders: async (levels) => ({ orders: levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l })), failedCount: 0 }),
+  });
+
+  it('places a ladder while saved as single orders and marks it one-off', async () => {
+    const { eng } = makeEngine({ tag: 'one_off_rebuild', configPatch: { entryMode: 'reactive' }, executor: stubExecutor() });
+    const preview = await eng.previewLadder();
+    assert.equal(preview.success, true, preview.message);
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true);
+    assert.equal(pos.entryModeOverride, 'ladder');
+    assert.equal(eng._getConfig().entryMode, 'reactive', 'the saved Entry Mode is untouched');
+    assert.equal(eng.getStatus().entryMode, 'ladder');
+  });
+
+  it('a rebuild under the saved ladder mode clears a single-orders override', async () => {
+    const { eng } = makeEngine({ tag: 'configured_rebuild', executor: stubExecutor() });
+    eng._getPositionState().entryModeOverride = 'reactive';
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(eng._getPositionState().entryModeOverride, null);
+  });
+
+  it('goes back to single orders when the last rung of a one-off ladder fills', async () => {
+    const { eng, pair, adapter } = makeEngine({ tag: 'one_off_filled', configPatch: { entryMode: 'reactive' }, adapter: fillRung('rung-last', 98) });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [{ orderId: 'rung-last', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 }]);
+    const pos = eng._getPositionState();
+    pos.entryModeOverride = 'ladder';
+    await bookFill(eng, 'rung-last', 98);
+    assert.ok(pos.totalAsset > 0);
+    assert.equal(pos.ladderActive, false);
+    assert.equal(pos.entryModeOverride, null);
+    assert.equal(eng.getStatus().entryMode, 'reactive');
+  });
+
+  it('stays in ladder mode when the last rung of a configured ladder fills', async () => {
+    const { eng, pair, adapter } = makeEngine({ tag: 'configured_filled', adapter: fillRung('rung-cfg', 98) });
+    const exec = attachRealExecutor(eng, pair, adapter);
+    seedRestingRungs(eng, exec, [{ orderId: 'rung-cfg', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0 }]);
+    await bookFill(eng, 'rung-cfg', 98);
+    const pos = eng._getPositionState();
+    assert.equal(pos.ladderActive, true, 'the engine places the next ATH ladder once budget allows');
+    assert.equal(eng.getStatus().entryMode, 'ladder');
+  });
+
+  it('cancelling a one-off ladder clears the override without touching config', async () => {
+    const { eng } = makeEngine({ tag: 'one_off_cancel', configPatch: { entryMode: 'reactive' }, executor: stubExecutor() });
+    const pos = eng._getPositionState();
+    Object.assign(pos, { ladderActive: true, entryModeOverride: 'ladder' });
+    const res = await eng.cancelLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(pos.entryModeOverride, null);
+    assert.equal(eng._getConfig().entryMode, 'reactive');
+  });
+
+  it('ends a one-off ladder whose rungs went away outside a fill, instead of laddering again', async () => {
+    let placed = 0;
+    const executor = { ...stubExecutor(), placeLadderOrders: async () => { placed++; return { orders: [], failedCount: 0 }; } };
+    const { eng } = makeEngine({ tag: 'one_off_orphaned', configPatch: { entryMode: 'reactive', minIntervalMs: 60_000, maxIntervalMs: 60_000 }, executor });
+    const pos = eng._getPositionState();
+    Object.assign(pos, { entryModeOverride: 'ladder', ladderActive: false, pendingLadderOrders: [], lastEntryTime: Date.now() });
+    await eng._test.evaluateEntryTrigger();
+    assert.equal(pos.entryModeOverride, null);
+    assert.equal(placed, 0);
+  });
+
+  it('a cycle reset ends the one-off mode', async () => {
+    const { eng } = makeEngine({ tag: 'one_off_reset', executor: stubExecutor() });
+    eng._getPositionState().entryModeOverride = 'reactive';
+    await eng._test.resetCycle();
+    assert.equal(eng._getPositionState().entryModeOverride, null);
+    assert.equal(eng.getStatus().entryMode, 'ladder');
   });
 });

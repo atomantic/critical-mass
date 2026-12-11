@@ -196,6 +196,7 @@ const buildRegimeEngineStatus = ({
       macroEnabled: config.macroEnabled || false,
     },
     entryMode: resolveEffectiveEntryMode(config, marketState, positionState),
+    entryModeOverride: positionState.entryModeOverride || null,
     autoSwitch: autoSwitch ? {
       ...autoSwitch,
       volExpansion: parseFloat(autoSwitch.volExpansion.toFixed(2)),

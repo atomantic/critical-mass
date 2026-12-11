@@ -26,13 +26,15 @@ const getLadderAutoSwitch = (config, marketState) => {
 };
 
 /**
- * Keep a held position in its cycle's mode, regardless of configuration or volatility.
+ * A one-off mode from the fund page wins; otherwise a held position keeps its
+ * cycle's mode, regardless of configuration or volatility.
  * @param {EntryModeConfig} config
  * @param {EntryVolatility} marketState
- * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'>} positionState
+ * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'|'entryModeOverride'>} positionState
  * @returns {'ladder'|'reactive'}
  */
 const resolveEffectiveEntryMode = (config, marketState, positionState) => {
+  if (positionState.entryModeOverride) return positionState.entryModeOverride;
   if (positionState.totalAsset > 0) {
     return positionState.ladderActive ? 'ladder' : 'reactive';
   }
@@ -453,8 +455,24 @@ const shouldSkipOwnedBuyRecommit = ({ hasBookableRows, bodies, orderId }) =>
 const shouldSkipBuyRecommit = (ingestedCount, bodies, orderId) =>
   shouldSkipOwnedBuyRecommit({ hasBookableRows: ingestedCount !== 0, bodies, orderId });
 
+/**
+ * End a one-off ladder once none of its rungs is left: the fund goes back to
+ * single orders. A configured ladder stays active so the engine places the next one.
+ * @param {Pick<import('../types').RegimePositionState, 'entryModeOverride'|'ladderActive'|'ladderPlacedAt'|'ladderLowerBound'|'pendingLadderOrders'>} positionState
+ * @returns {boolean} whether the one-off ladder ended
+ */
+const endOneOffLadderIfDone = (positionState) => {
+  if (positionState.entryModeOverride !== 'ladder' || (positionState.pendingLadderOrders?.length || 0) > 0) return false;
+  positionState.entryModeOverride = null;
+  positionState.ladderActive = false;
+  positionState.ladderPlacedAt = null;
+  positionState.ladderLowerBound = 0;
+  return true;
+};
+
 module.exports = {
   getLadderAutoSwitch,
+  endOneOffLadderIfDone,
   resolveEffectiveEntryMode,
   normalizeOrderStatusToFillData,
   makeFillDedupKey,

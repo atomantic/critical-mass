@@ -37,7 +37,7 @@ const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
-  getLadderAutoSwitch, resolveEffectiveEntryMode,
+  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone,
 } = require('./regime-pure-helpers');
 
 /**
@@ -124,6 +124,15 @@ const createEntryEvaluator = ({
     // restart. Monitoring, fill processing, TP repair, cancels and lifecycle
     // operations all keep running; only NEW entries are held.
     if (blockingPlacementIntents().length > 0) return;
+
+    // A one-off ladder whose rungs left by any path but a booked fill (startup
+    // recovery, a drain sweep) ends here, so it never turns into an ATH ladder.
+    // Skipped while a ladder sweep runs: a rebuild empties the list mid-way.
+    if (!engineLocks.isLadderBusy() && getOrderExecutor().getPendingCounts().ladderEntries === 0
+      && endOneOffLadderIfDone(positionState)) {
+      logger.info(`🔄 [${exchange}] One-off ladder has no rungs left — back to single orders`);
+      saveLiveState();
+    }
 
     const autoSwitch = getLadderAutoSwitch(config, ctx.marketState);
     if (config.entryMode !== 'ladder' && autoSwitch?.wouldTrigger) {
