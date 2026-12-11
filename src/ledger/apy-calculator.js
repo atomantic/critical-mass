@@ -9,7 +9,7 @@
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { createContextLogger } = require('../logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
-const { resolveDepositedCapital } = require('./deposited-capital');
+const { resolveDepositedCapital, averageDepositedCapital } = require('./deposited-capital');
 
 /**
  * Value the held position at a price — the one formula every surface uses.
@@ -62,6 +62,10 @@ const resolveCapitalBasis = (positionState, config) => {
  *   - totalReturn = realizedReturn + unrealizedReturn — the user's true
  *     economic gain over the principal.
  *   - Percentages are over depositedCapital (falling back to initialCapital).
+ *     When the fund recorded deposit/withdrawal changes (capitalHistory, #2920)
+ *     they are over the time-weighted average principal since engineStartTime
+ *     instead, reported as averageCapital; without history the key is absent
+ *     and nothing differs.
  *   - priceUnknown: there is open inventory but no usable price. Open inventory
  *     would mark to $0 and the whole cost basis would read as a loss, so
  *     unrealizedReturn is reported as 0 instead.
@@ -71,7 +75,8 @@ const resolveCapitalBasis = (positionState, config) => {
  * @param {Object} marketState
  * @returns {{realizedReturn: number, unrealizedReturn: number, totalReturn: number,
  *   realizedReturnPercent: number, unrealizedReturnPercent: number,
- *   totalReturnPercent: number, reservesValue: number, priceUnknown: boolean, capitalBasis: number}}
+ *   totalReturnPercent: number, reservesValue: number, priceUnknown: boolean, capitalBasis: number,
+ *   averageCapital?: number}}
  */
 const decomposeReturns = (positionState, config, marketState) => {
   const { depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
@@ -88,8 +93,10 @@ const decomposeReturns = (positionState, config, marketState) => {
   const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + reservesValue;
   const totalReturn = realizedReturn + unrealizedReturn;
   const capitalBasis = depositedCapital || initialCapital;
-  const denom = capitalBasis || 1;
+  const averageCapital = averageDepositedCapital(positionState.capitalHistory, positionState.engineStartTime, Date.now());
+  const denom = averageCapital || capitalBasis || 1;
   return {
+    ...(averageCapital ? { averageCapital: roundUSDC(averageCapital) } : {}),
     realizedReturn,
     unrealizedReturn,
     totalReturn,
@@ -127,10 +134,13 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const now = Date.now();
   const startTime = positionState.engineStartTime;
   const { maxUsdcDeployed, depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
-  const { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent } =
+  const { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent, averageCapital } =
     decomposeReturns(positionState, config, marketState);
   /** @type {import('../types').StatusReturns} */
-  const returns = { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis };
+  const returns = {
+    realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis,
+    ...(averageCapital ? { averageCapital } : {}),
+  };
 
   // Cost basis of currently-held position (bodies + reserves).
   const bodyCost = (positionState.celestialBodies || [])

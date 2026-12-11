@@ -35,6 +35,7 @@ const { createWebSocketFeed } = require('../websocket-feed');
 const { createRegimeDetector } = require('./regime-detector');
 const { createPositionSizer } = require('./position-sizer');
 const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('./risk-manager');
+const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 const { createOrderExecutor } = require('../engine/order-executor');
 const { createDryRunExecutor } = require('../engine/dry-run-executor');
 const { validateExecutor } = require('../engine/executor-contract');
@@ -3030,12 +3031,14 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const raw = Number(updates.depositedCapital);
       if (Number.isFinite(raw) && raw >= 0) {
         const nextDeposited = raw > 0 ? roundUSDC(raw) : 0;
+        const prevPrincipal = resolveDepositedCapital(positionState, { depositedCapital: prevConfigDeposited });
         config.depositedCapital = nextDeposited;
         if (nextDeposited !== prevConfigDeposited
           || nextDeposited !== positionState.depositedCapital
           || (nextDeposited === 0 && Number(positionState.originalCapital) > 0)) {
           positionState.depositedCapital = nextDeposited;
           positionState.originalCapital = 0;
+          recordCapitalChange(positionState, prevPrincipal, nextDeposited);
           logger.info(`💵 [${exchange}] Deposited capital set to ${nextDeposited > 0 ? `$${nextDeposited.toFixed(2)}` : 'auto-derive'}`);
           if (!isDryRun) saveLiveState();
           else saveDryRunState();
@@ -3051,6 +3054,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         // to $0 stays in house-money mode instead of reverting to it (#2838).
         positionState.depositedCapital = roundUSDC(Math.max(0, prevDeposited + capitalChange));
         positionState.originalCapital = 0;
+        recordCapitalChange(positionState, prevDeposited, positionState.depositedCapital);
         if (capitalChange > 0) {
           logger.info(`💵 [${exchange}] Capital deposit: +$${capitalChange.toFixed(2)} (deposited: $${positionState.depositedCapital.toFixed(2)})`);
         } else {
