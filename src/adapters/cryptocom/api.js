@@ -718,9 +718,10 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * @param {boolean} [options.resumable] - the reconciliation loop retries the current page itself
    * @param {AbortSignal} [options.signal] - aborts between requests
    * @param {(scan: import('../../types').CryptocomTradeScan) => void} [options.onPage] - called after each accepted or split page
-   * @returns {Promise<boolean>} true when the whole range has been walked; false when the step budget ran out first
+   * @param {(scan: import('../../types').CryptocomTradeScan) => boolean} [options.shouldStop] - checked after each accepted page; true ends the walk early with the rows gathered so far
+   * @returns {Promise<boolean>} true when the walk finished (the whole range, or an early `shouldStop`); false when the step budget ran out first
    */
-  const advanceTradeScan = async (scan, budget, { signal, onPage, resumable = false } = {}) => {
+  const advanceTradeScan = async (scan, budget, { signal, onPage, shouldStop, resumable = false } = {}) => {
     const endpoint = 'private/get-trades';
     // The resumable scan owns retries so it can also recover malformed pages.
     // For a one-shot scan every physical attempt consumes its shared fill budget.
@@ -766,6 +767,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       scan.cursor = ws;
       scan.span = null;
       onPage?.(scan);
+      if (shouldStop?.(scan)) return true;
     }
     scan.done = true;
     return true;
@@ -782,11 +784,12 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * @param {bigint} params.startNs - lower bound, nanoseconds
    * @param {bigint} params.endNs - upper bound, nanoseconds
    * @param {{remaining:number}} [params.budget] - shared page budget across fill retries
+   * @param {(scan: import('../../types').CryptocomTradeScan) => boolean} [params.shouldStop] - ends the walk early once the caller has every row it needs
    * @returns {Promise<any[]>} Raw trade rows in the window, deduped by trade_id
    */
-  const walkTrades = async ({ instrument, startNs, endNs, budget = { remaining: TRADE_SCAN_MAX_PAGES } }) => {
+  const walkTrades = async ({ instrument, startNs, endNs, budget = { remaining: TRADE_SCAN_MAX_PAGES }, shouldStop }) => {
     const scan = createTradeScan({ instrument, startNs, endNs });
-    const complete = await advanceTradeScan(scan, budget);
+    const complete = await advanceTradeScan(scan, budget, { shouldStop });
     if (!complete) {
       throw Object.assign(new Error(`Crypto.com trade scan exceeded ${TRADE_SCAN_MAX_PAGES} pages; fills may be incomplete`), { incompleteFills: true });
     }
@@ -884,6 +887,17 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     // One page budget shared by every retry so a persistently lagging index
     // cannot multiply the per-call request ceiling.
     const budget = { remaining: TRADE_SCAN_MAX_PAGES };
+    // The walk is newest to oldest and an order fills at the end of its life,
+    // so stop once the matched rows account for the exchange's executed
+    // quantity. A short sum never stops early: the walk continues to the
+    // window start and the usual budget/short-sum failure applies.
+    const matchesOrder = (trade) => String(trade.order_id) === String(orderId);
+    const accountsForOrder = (scan) => {
+      const matched = scan.rawFills.reduce((sum, trade) => (
+        matchesOrder(trade) ? sum + parseFloat(trade.traded_quantity || trade.quantity || 0) : sum
+      ), 0);
+      return cumulativeQuantity > 0 && Number.isFinite(matched) && matched >= cumulativeQuantity - 1e-9;
+    };
     const matching = await collectOrderFillsWithRetry({
       expected: cumulativeQuantity,
       label: 'Crypto.com',
@@ -895,9 +909,10 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
           startNs: BigInt(Math.trunc(windowStartMs)) * NS_PER_MS,
           endNs: BigInt(Math.trunc(windowEndMs)) * NS_PER_MS,
           budget,
+          shouldStop: accountsForOrder,
         });
         return rawTrades
-          .filter(trade => String(trade.order_id) === String(orderId))
+          .filter(matchesOrder)
           .map(raw => parseTrade(raw));
       },
     });

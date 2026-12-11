@@ -199,6 +199,76 @@ describe('Crypto.com getOrderFills trade window', () => {
     assert.deepEqual(fills.map(fill => fill.tradeId), ['trade-1']);
     assert.deepEqual(windows, [[BigInt(createTime - 60_000), BigInt(updateTime + 60_000)]]);
   });
+
+  const DAY_MS = 86_400_000;
+  /**
+   * Serve a long-lived order whose trade rows sit at the given ms offsets before update_time.
+   * @param {number} spanDays
+   * @param {number} cumulative
+   * @param {Array<{id: string, qty: string, agoMs: number}>} rows
+   */
+  const mockLongOrder = (spanDays, cumulative, rows) => {
+    const updateTime = Date.now();
+    const createTime = updateTime - spanDays * DAY_MS;
+    let tradeRequests = 0;
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method, params } = parseFixtureJson(options.body);
+      let result;
+      if (method === 'private/get-order-detail') {
+        result = { order_info: {
+          instrument_name: 'BTC_USDT', create_time: createTime,
+          update_time: updateTime, cumulative_quantity: String(cumulative),
+        } };
+      } else {
+        tradeRequests++;
+        const start = BigInt(params.start_time) / 1_000_000n;
+        const end = BigInt(params.end_time) / 1_000_000n;
+        result = { data: rows
+          .map(r => ({
+            trade_id: r.id, order_id: 'order-1', instrument_name: 'BTC_USDT', side: 'SELL',
+            traded_price: '100', traded_quantity: r.qty, create_time: updateTime - r.agoMs,
+          }))
+          .filter(r => start <= BigInt(r.create_time) && BigInt(r.create_time) <= end) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
+    });
+    return { requests: () => tradeRequests };
+  };
+
+  it('stops after one trades request when the newest window already accounts for the order', async (t) => {
+    const clock = useVirtualClock(t);
+    // Built after the mock clock so the request throttle paces on virtual time.
+    const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+    const served = mockLongOrder(90, 1, [{ id: 't1', qty: '1', agoMs: 1000 }]);
+    const fills = await clock.run(adapter.getOrderFills('order-1'));
+    assert.deepEqual(fills.map(fill => fill.tradeId), ['t1']);
+    assert.equal(served.requests(), 1);
+  });
+
+  it('keeps walking until fills on days 1 and 40 are both found, then stops', async (t) => {
+    const clock = useVirtualClock(t);
+    // Built after the mock clock so the request throttle paces on virtual time.
+    const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+    const served = mockLongOrder(90, 2, [
+      { id: 'new', qty: '1', agoMs: 1000 },
+      { id: 'old', qty: '1', agoMs: 40 * DAY_MS - 1000 },
+    ]);
+    const fills = await clock.run(adapter.getOrderFills('order-1'));
+    assert.deepEqual(fills.map(fill => fill.tradeId).sort(), ['new', 'old']);
+    // Window 1 is the pad + 24h bucket; the day-40 row lands in roughly the 41st bucket.
+    assert.ok(served.requests() >= 40 && served.requests() <= 42, `requests: ${served.requests()}`);
+  });
+
+  it('still fails with incompleteFills when the matched sum stays short of the executed quantity', async (t) => {
+    const clock = useVirtualClock(t);
+    // Built after the mock clock so the request throttle paces on virtual time.
+    const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+    mockLongOrder(10, 2, [{ id: 't1', qty: '1', agoMs: 1000 }]);
+    await assert.rejects(clock.run(adapter.getOrderFills('order-1')), (/** @type {any} */ err) => {
+      assert.equal(err.incompleteFills, true);
+      return true;
+    });
+  });
 });
 
 describe('Crypto.com getCandles mapping', () => {

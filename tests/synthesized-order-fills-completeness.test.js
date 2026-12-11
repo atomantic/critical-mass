@@ -243,13 +243,14 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
       if (method === 'private/get-order-detail') return {
         ok: true, text: async () => JSON.stringify({ code: 0, result: { order_info: {
           order_id: ORDER_ID, instrument_name: 'BTC_USDT', create_time: created,
-          update_time: Date.now(), cumulative_quantity: '1',
+          update_time: Date.now(), cumulative_quantity: '2',
         } } }),
       };
       if (method === 'private/get-trades') {
         requestTimes.push(Date.now());
-        const data = requestTimes.length >= 4 ? [{
-          trade_id: 'paced', order_id: ORDER_ID, traded_quantity: '1',
+        // Two fills on separate pages: the walk only ends once both are found.
+        const data = [4, 6].includes(requestTimes.length) ? [{
+          trade_id: `paced-${requestTimes.length}`, order_id: ORDER_ID, traded_quantity: '1',
           traded_price: '10', create_time: Date.now(),
         }] : [];
         return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
@@ -258,8 +259,8 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     });
     const timing = { queuedMs: 0 };
     const fills = await restQueueTiming.run(timing, () => createCryptocomAdapter(writeKeys('cryptocom')).getOrderFills(ORDER_ID));
-    assert.equal(fills.length, 1);
-    assert.ok(requestTimes.length >= 6);
+    assert.equal(fills.length, 2);
+    assert.equal(requestTimes.length, 6);
     for (let i = 1; i < requestTimes.length; i++) {
       assert.ok(requestTimes[i] - requestTimes[i - 1] >= 175, 'trade pages must be paced');
     }
@@ -269,6 +270,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     // should record network work while subtracting the deliberate waits.
     const monitor = createHealthMonitor('cryptocom', { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, maxLatencyMs: 500 });
     const wrapped = instrumentAdapterForHealth(createCryptocomAdapter(writeKeys('cryptocom')), monitor);
+    requestTimes.length = 0; // the fixture serves its fills by request count
     await wrapped.getOrderFills(ORDER_ID);
     assert.ok(monitor.getState().healthChecks.avgLatencyMs < 250);
   });
