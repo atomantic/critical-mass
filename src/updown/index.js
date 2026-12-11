@@ -14,7 +14,7 @@ const { createUpDownService } = require('./updown-service');
 const { createPriceSources } = require('./price-source');
 const { createCryptocomCandles } = require('./cryptocom-candles');
 const { createUpDipPaper } = require('./up-dip-paper');
-const { SWING_DIP_PARAMS, createSwingDipRule } = require('./swing-dip-setup');
+const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('./swing-dip-setup');
 const { createUpDipHeld } = require('./up-dip-held');
 const { createAppQuotes } = require('./app-quotes');
 const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./up-dip-trend-filter');
@@ -130,6 +130,7 @@ const createFeature = (ctx, built) => {
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-swing.json'),
     backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'swing-dip-report.json'),
+    backtestMethod: SWING_BACKTEST_METHOD,
     writeJSON,
     logger: createContextLogger({ module: 'up-dip-swing' }),
     label: 'up-dip swing',

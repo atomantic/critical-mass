@@ -11,8 +11,8 @@
  * a maxHoldMin timeout as the only rule exit. One contract per cycle, never ADD.
  *
  * Every confirmed flush entry resets the tracker to idle (taken or not), and the
- * next may come entryCooldownMin later. Entries replayed from buffered history
- * after a restart are dropped by the tracker, so only the newest bar can enter.
+ * next may come entryCooldownMin later. Entries on older bars are dropped
+ * during startup and when several completed candles arrive in the same batch.
  * The daily-trend filter is applied by the paper book's entryFilter.
  *
  * With no recorded app quote this week the contract is assumed: the floor nearest
@@ -27,6 +27,7 @@ const { entryCost } = require('./app-pricing');
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
+const SWING_BACKTEST_METHOD = 'complete-cycles-purged-split';
 
 /**
  * Defaults. floorOffset and maxHoldMin were chosen by scripts/backtest-swing-dip.js on
@@ -64,7 +65,8 @@ const fmt = (n) => (n == null ? 'n/a' : n.toFixed(2));
  */
 const createSwingDipRule = ({ params = SWING_DIP_PARAMS, flushParams = FLUSH_SETUP_PARAMS } = {}) => {
   // FLUSH_SETUP_PARAMS is frozen with literal types; only the cooldown differs here.
-  const tracker = createFlushSetupTracker(/** @type {typeof FLUSH_SETUP_PARAMS} */ (/** @type {unknown} */ ({ ...flushParams, cooldownMin: params.entryCooldownMin })));
+  const trackerParams = /** @type {typeof FLUSH_SETUP_PARAMS} */ (/** @type {unknown} */ ({ ...flushParams, cooldownMin: params.entryCooldownMin }));
+  const tracker = createFlushSetupTracker(trackerParams, { dropBatchedEntries: true });
 
   /**
    * Advance the flush tracker over every new completed 1m bar.
@@ -129,4 +131,4 @@ const createSwingDipRule = ({ params = SWING_DIP_PARAMS, flushParams = FLUSH_SET
   return { computeFeatures, decide };
 };
 
-module.exports = { SWING_DIP_PARAMS, createSwingDipRule };
+module.exports = { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule };

@@ -6,7 +6,7 @@ const os = require('os')
 const path = require('path')
 
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
-const { SWING_DIP_PARAMS, createSwingDipRule } = require('../src/updown/swing-dip-setup')
+const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('../src/updown/swing-dip-setup')
 
 const MIN = 60_000
 // Monday 12:00 UTC: 4.9 days before Saturday's 09:00 UTC expiry.
@@ -36,7 +36,7 @@ const stubRule = () => {
   }
 }
 
-const make = (rule = stubRule()) => createUpDipPaper({
+const make = (rule = stubRule(), options = /** @type {Partial<Parameters<typeof createUpDipPaper>[0]>} */ ({})) => createUpDipPaper({
   getCandles: (tf) => (tf === '1m' ? candles : []),
   getHalfSpread: () => 35,
   pick: () => pickResult,
@@ -45,6 +45,7 @@ const make = (rule = stubRule()) => createUpDipPaper({
   params: SWING_DIP_PARAMS,
   rule,
   logger: { warn: () => {} },
+  ...options,
 })
 
 /** Step one book bar by bar over `bars`. */
@@ -98,6 +99,36 @@ describe('Up dip paper book with the swing rule', () => {
     const s = run([bar(0), bar(1), bar(2), bar(3), bar(4, { high: 66_000 })])
     assert.equal(s.cycles[0].contract.assumedListing, true)
     assert.equal(s.cycles[0].contract.floor, Math.floor((64_000 - SWING_DIP_PARAMS.floorOffset) / 100) * 100)
+  })
+
+  it('delivers every closed cycle to the offline replay observer', () => {
+    const rule = stubRule()
+    /** @type {number[]} */ const closedAt = []
+    const paper = make({
+      ...rule,
+      computeFeatures(tf) {
+        entryAt = tf['1m'].at(-1).timestamp + MIN
+        return rule.computeFeatures(tf)
+      },
+    }, { onCycleClosed: (cycle) => closedAt.push(cycle.closedAt) })
+    const bars = Array.from({ length: 56 }, (_, i) => bar(i, i === 0 ? {} : { high: 65_300 }))
+    const status = run(bars, paper)
+    assert.equal(status.cycles.length, 50)
+    assert.equal(closedAt.length, 55)
+    assert.equal(closedAt[0], T0 + 2 * MIN)
+    assert.equal(closedAt.at(-1), T0 + 56 * MIN)
+  })
+
+  it('omits legacy Swing backtests that truncated cycles or used held-out prices in training', () => {
+    const backtestPath = path.join(dir, 'swing-report.json')
+    const paper = make(stubRule(), { backtestPath, backtestMethod: SWING_BACKTEST_METHOD })
+    const report = { defaults: { train: { cycles: 50 }, test: { cycles: 15 } } }
+    fs.writeFileSync(backtestPath, JSON.stringify(report))
+    assert.equal(paper.getStatus().backtest, null)
+
+    fs.writeFileSync(backtestPath, JSON.stringify({ ...report, method: SWING_BACKTEST_METHOD }))
+    assert.equal(paper.getStatus().backtest.train.cycles, 50)
+    assert.equal(paper.getStatus().backtest.test.cycles, 15)
   })
 
   it('a frozen book evaluates the rule but opens nothing', () => {

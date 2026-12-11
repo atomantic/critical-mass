@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { runSwing, select, verdictFor, positionPicker } = require('../scripts/backtest-swing-dip')
+const { runSwing, select, summarizePeriods, verdictFor, positionPicker } = require('../scripts/backtest-swing-dip')
 const { SWING_DIP_PARAMS } = require('../src/updown/swing-dip-setup')
 
 const MIN = 60_000
@@ -30,8 +30,29 @@ describe('swing backtest selection', () => {
     assert.equal(verdictFor([setting(500, -1), setting(700, 0)], null).verdict, 'no-go')
     const loser = setting(700, 500, 25, -3)
     assert.equal(verdictFor([loser], loser).verdict, 'no-go')
+    const nearlyBest = [setting(500, 10), setting(700, -5)]
+    assert.equal(select(nearlyBest)?.floorOffset, 700)
+    assert.equal(verdictFor(nearlyBest, select(nearlyBest)).verdict, 'no-go')
     const winner = setting(700, 500, 25, 3)
     assert.equal(verdictFor([winner], winner).verdict, 'go')
+  })
+})
+
+describe('swing backtest split', () => {
+  it('keeps settlement prices from the test period out of train selection', () => {
+    const cycle = (/** @type {number} */ openedAt, /** @type {number} */ closedAt, /** @type {number} */ pnl) =>
+      ({ openedAt, closedAt, pnl, reason: 'exit' })
+    const { train, test } = summarizePeriods([
+      cycle(1, 2, 10),
+      cycle(3, 5, 100),
+      cycle(4, 6, 200),
+      cycle(5, 7, 20),
+    ], 5)
+
+    assert.equal(train.cycles, 1)
+    assert.equal(train.pnl, 10)
+    assert.equal(test.cycles, 1)
+    assert.equal(test.pnl, 20)
   })
 })
 

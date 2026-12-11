@@ -15,10 +15,10 @@
  * 300). Results are averaged over the positions, so a lucky grid cannot flatter
  * them, and the best and worst positions are reported too.
  *
- * Selection uses train data only (cycles opened before --split): the highest
- * average train P&L among settings with at least 20 train trades; within $100,
- * the larger floor offset. The verdict is no-go when every setting lost on train or
- * the chosen setting lost on test.
+ * Selection uses only cycles that closed before --split. It picks the highest
+ * average train P&L among settings with at least 20 train trades, preferring the
+ * larger floor offset within $100. Cycles spanning the split are excluded from
+ * both periods. A go verdict requires positive P&L in both periods.
  *
  * Usage:
  *   node scripts/backtest-swing-dip.js --candles data/updown/backtest/btc-usd-1m.json
@@ -29,7 +29,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
-const { SWING_DIP_PARAMS, createSwingDipRule } = require('../src/updown/swing-dip-setup')
+const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('../src/updown/swing-dip-setup')
 const { createDailyTrendEntryFilter, DAILY_TREND_PARAMS } = require('../src/updown/up-dip-trend-filter')
 const { nextExpiryMs } = require('../src/updown/up-dip-setup')
 const { pickOnGrid } = require('../src/updown/app-quotes')
@@ -57,6 +57,8 @@ function runSwing(candles, { params, pick, halfSpread }) {
   const bufs = { '1m': [], '15m': [], '1d': [] }
   /** @type {Record<string, any>} */
   const open = {}
+  /** @type {any[]} */
+  const cycles = []
   const push = (/** @type {string} */ tf, /** @type {any} */ c) => { bufs[tf].push(c); if (bufs[tf].length > KEEP[tf]) bufs[tf].shift() }
   const book = createUpDipPaper({
     getCandles: (tf) => bufs[tf] || [],
@@ -64,6 +66,7 @@ function runSwing(candles, { params, pick, halfSpread }) {
     pick,
     statePath: path.join(os.tmpdir(), `swing-backtest-never-written-${process.pid}.json`),
     writeJSON: () => {},
+    onCycleClosed: (cycle) => cycles.push(cycle),
     params,
     rule: createSwingDipRule({ params }),
     entryFilter: createDailyTrendEntryFilter(DAILY_TREND_PARAMS),
@@ -82,7 +85,7 @@ function runSwing(candles, { params, pick, halfSpread }) {
     }
     book.step()
   }
-  return { cycles: book.getStatus().cycles.slice().reverse() }
+  return { cycles }
 }
 
 /** @param {any[]} cycles */
@@ -105,6 +108,16 @@ function summarize(cycles) {
     worst: cycles.length ? r2(Math.min(...pnls)) : null,
     maxDrawdown: r2(maxDrawdown),
     exits,
+  }
+}
+
+/** @param {Array<{openedAt: number, closedAt: number, pnl: number, reason: string}>} cycles
+ * @param {number} split
+ */
+function summarizePeriods(cycles, split) {
+  return {
+    train: summarize(cycles.filter(c => c.closedAt < split)),
+    test: summarize(cycles.filter(c => c.openedAt >= split)),
   }
 }
 
@@ -135,12 +148,13 @@ function select(results) {
 
 /**
  * @param {Array<{train: {pnl: number}}>} results
- * @param {{test: {pnl: number}}|null} chosen
+ * @param {{train: {pnl: number}, test: {pnl: number}}|null} chosen
  * @returns {{verdict: 'go'|'no-go', reason: string}}
  */
 function verdictFor(results, chosen) {
   if (results.every(r => r.train.pnl <= 0)) return { verdict: 'no-go', reason: 'every setting lost money on train' }
   if (!chosen) return { verdict: 'no-go', reason: `no setting had ${MIN_TRAIN_TRADES} train trades` }
+  if (chosen.train.pnl <= 0) return { verdict: 'no-go', reason: 'the chosen setting did not make money on train' }
   if (chosen.test.pnl <= 0) return { verdict: 'no-go', reason: 'the chosen setting lost money on test' }
   return { verdict: 'go', reason: 'the chosen setting made money on train and on test' }
 }
@@ -172,7 +186,7 @@ function main(argv, log = console.log) {
     const params = { ...SWING_DIP_PARAMS, floorOffset, maxHoldMin }
     const runs = GRID_POSITIONS.map(position => {
       const { cycles } = runSwing(candles, { params, pick: positionPicker(orders, position), halfSpread: spread })
-      return { position, train: summarize(cycles.filter(c => c.openedAt < split)), test: summarize(cycles.filter(c => c.openedAt >= split)) }
+      return { position, ...summarizePeriods(cycles, split) }
     })
     const byTest = runs.slice().sort((a, b) => a.test.pnl - b.test.pnl)
     const byTrain = runs.slice().sort((a, b) => a.train.pnl - b.train.pnl)
@@ -183,7 +197,7 @@ function main(argv, log = console.log) {
   const chosen = select(results)
   const report = {
     from: new Date(candles[0].timestamp).toISOString(), split: new Date(split).toISOString(), to: new Date(to).toISOString(),
-    spread, listing: 'grid+4', selection: `highest average train P&L with >= ${MIN_TRAIN_TRADES} train trades; within $${TIE_USD}, the larger floor offset`,
+    method: SWING_BACKTEST_METHOD, spread, listing: 'grid+4', selection: `highest average train P&L with >= ${MIN_TRAIN_TRADES} train trades; within $${TIE_USD}, the larger floor offset`,
     settings: results.map(({ runs, ...r }) => r),
     chosen: chosen && { floorOffset: chosen.floorOffset, maxHoldMin: chosen.maxHoldMin },
     // Shape read by up-dip-paper.js readBacktest (the dashboard's backtest line).
@@ -199,4 +213,4 @@ function main(argv, log = console.log) {
 if (require.main === module) {
   try { main(process.argv.slice(2)) } catch (err) { console.error(err.stack); process.exitCode = 1 }
 }
-module.exports = { runSwing, summarize, average, select, verdictFor, positionPicker, main }
+module.exports = { runSwing, summarize, summarizePeriods, average, select, verdictFor, positionPicker, main }
