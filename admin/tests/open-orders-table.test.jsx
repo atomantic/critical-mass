@@ -1,8 +1,9 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import { formatTimestamp } from '../src/components/regime/regimeFormat'
+import { formatDuration } from '../src/utils/format.mjs'
 
 
 const baseProps = (overrides = {}) => ({
@@ -43,6 +44,23 @@ describe('OpenOrdersTable', () => {
     // Sell row: 0.01 BTC @ 52,000 = $520.00 value
     expect(screen.getAllByText('$520.00').length).toBeGreaterThan(0)
     expect(screen.getByText('Totals')).toBeTruthy()
+  })
+
+  it('keeps counting order age between status pushes', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-10T12:00:00Z'))
+      const placedAt = Date.now() - 65_000
+      const order = { ...entryOrder, placedAt }
+      render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [order] })} />)
+      const ageCell = () => within(screen.getByText(order.orderId).closest('tr')).getAllByRole('cell').at(-1)
+      expect(ageCell().textContent).toBe(formatDuration(65_000))
+      // Same props: no status push re-renders the memoized table.
+      act(() => { vi.advanceTimersByTime(5_000) })
+      expect(ageCell().textContent).toBe(formatDuration(70_000))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('aligns an expanded buy timestamp under Age and leaves Holdback empty', () => {
