@@ -732,7 +732,7 @@ const createTpPlacement = ({
 
   return {
     calculateDynamicTpPercent, placeBodyTp, placeBodyTpWithRetry, placeTakeProfitOrder,
-    planBodyTp, sizeBodyTpAt, linkBodyBuysToTp,
+    planBodyTp, sizeBodyTpAt, sellFeeRateFor, linkBodyBuysToTp,
     clearDustWaitLog, getDustWaitLoggedQty, setDustWaitLoggedQty,
   };
 };

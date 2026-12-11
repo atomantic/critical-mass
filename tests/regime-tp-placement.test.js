@@ -86,7 +86,7 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.deepEqual(Object.keys(api).sort(), [
       'calculateDynamicTpPercent', 'clearDustWaitLog', 'getDustWaitLoggedQty', 'linkBodyBuysToTp',
       'placeBodyTp', 'placeBodyTpWithRetry', 'placeTakeProfitOrder', 'planBodyTp',
-      'setDustWaitLoggedQty', 'sizeBodyTpAt',
+      'sellFeeRateFor', 'setDustWaitLoggedQty', 'sizeBodyTpAt',
     ]);
   });
 
