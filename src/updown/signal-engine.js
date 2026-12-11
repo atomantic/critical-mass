@@ -1087,7 +1087,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
       // Hold a composite long through score fades until its target, a SELL or the
       // time limit. An exit re-seeds the stabilizer so the next BUY must persist again.
       const oneMinute = completed['1m'].candles;
-      const held = stepCompositeHold(compositeHold, { type, now, bar: oneMinute[oneMinute.length - 1] });
+      const held = stepCompositeHold(compositeHold, { type, now, bars: oneMinute });
       compositeHold = held.hold;
       type = held.type;
       holdExit = held.exit;
