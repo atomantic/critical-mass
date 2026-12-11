@@ -7,7 +7,7 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 // The controller's action fence already drops a second Start or Stop sent
 // before the first response, so the buttons need no guard of their own.
 function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
-  const { pendingAction, start, stop, requestClose, reopen, requestReactivate, requestRemove, requestReset } = fundActions
+  const { pendingAction, start, stop, requestClose, reopen, reactivate, requestRemove, requestReset } = fundActions
   const starting = pendingAction === 'start'
   const serviceBusy = starting || pendingAction === 'stop'
   const reactivating = pendingAction === 'reactivate'
@@ -48,7 +48,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   variant="success"
                   size="responsive"
                   className="font-medium"
-                  onClick={requestReactivate}
+                  onClick={reactivate}
                   disabled={reactivating}
                   title="Allow new entries again. Open take-profit orders stay in place."
                 >
@@ -82,7 +82,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   variant="success"
                   size="responsive"
                   className="font-medium"
-                  onClick={requestReactivate}
+                  onClick={reactivate}
                   disabled={reactivating}
                   title="Allow new entries again. Press Start afterwards to resume trading."
                 >

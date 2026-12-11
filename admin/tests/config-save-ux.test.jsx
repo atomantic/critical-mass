@@ -218,6 +218,25 @@ describe('config save response handling', () => {
     )
   })
 
+  it('keeps the typed capital amount open after a failed save so Apply can retry it', async () => {
+    const put = vi.fn()
+      .mockResolvedValueOnce(response(400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }))
+      .mockResolvedValueOnce(response(200, { success: true, applied: true, config: { regime: { depositedCapital: 750, maxUsdcDeployed: 750 } } }))
+    mockApi(['PUT /api/coinbase/config?pair=BTC-USD'], async () => put())
+    const fetchConfig = vi.fn(), fetchStatus = vi.fn(), addToast = vi.fn()
+    render(<CapitalAdjust apy={{ availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 }} exchange="coinbase" pairQuery="?pair=BTC-USD" {...{ fetchConfig, fetchStatus, addToast }} />)
+    fireEvent.click(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
+    fireEvent.change(screen.getByLabelText('Available: $'), { target: { value: '750' } })
+    fireEvent.click(screen.getByTitle('Apply'))
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Adjust Failed' })))
+    expect(screen.getByLabelText('Available: $').value).toBe('750')
+    expect(fetchConfig).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTitle('Apply'))
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Capital Adjusted' })))
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(screen.queryByLabelText('Available: $')).toBeNull()
+  })
+
   it.each([
     [503, { success: false, persisted: true, applied: false, error: 'engine down' }, 'warning', 'Capital saved, not yet live', 'Restart the engine to apply it.', true],
     [400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }, 'error', 'Adjust Failed', 'Deposited Capital must be 0 (auto-derive) or at least 100', false],

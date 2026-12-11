@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import {
-  CancelLadderConfirmation, CollapseAllConfirmation, ResetCycleConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
+  CancelLadderConfirmation, CollapseAllConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from '../src/components/regime/RegimeActionConfirmations'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import DcaConvertDialog from '../src/components/regime/DcaConvertDialog'
@@ -15,7 +15,6 @@ const rollUp = { bodyId: 'b1', bodyLabel: 'one', targetLabel: 'two' }
 const confirmations = [
   ['Cancel Ladder', 'Cancel ladder orders?', (h, busy) => <CancelLadderConfirmation open busy={busy} orderCount={3} {...h} />, 'Cancel ladder orders', 'Cancelling orders…', 'Keep ladder'],
   ['Collapse All', 'Collapse All Bodies', (h, busy) => <CollapseAllConfirmation open busy={busy} bodyCount={2} {...h} />, 'Collapse All', 'Collapsing…', 'Keep bodies'],
-  ['Reset Cycle', 'Reset Cycle & Resume Buying', (h, busy) => <ResetCycleConfirmation open busy={busy} cycleBuys={1} maxCycleBuys={5} {...h} />, 'Reset cycle & resume buying', 'Resetting…', 'Cancel'],
   ['Roll Up', 'Roll Up Body', (h, busy) => <RollUpConfirmation rollUp={rollUp} busy={busy} {...h} />, 'Roll Up', 'Merging...', 'Keep separate'],
   ['DCA conversion', 'Upgrade DCA Orders', (h, busy) => <DcaConvertDialog preview={preview} busy={busy} {...h} />, 'Confirm Upgrade', 'Upgrading…', 'Cancel'],
 ]

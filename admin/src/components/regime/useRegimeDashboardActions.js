@@ -16,7 +16,6 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   }, [])
   const [resumingAuth, setResumingAuth] = useState(false)
   const [collapsingAll, setCollapsingAll] = useState(false)
-  const [resetCycleConfirm, setResetCycleConfirm] = useState(false)
   const [resettingCycle, setResettingCycle] = useState(false)
   const [tpEditModal, setTpEditModalState] = useState(null) // { bodyId, currentTpPct, currentPrice, avgPrice, bodyLabel, inputValue, priceValue, mode: 'pct'|'price' }
   const [settingTp, setSettingTp] = useState(false)
@@ -156,7 +155,6 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       addToast({ type: 'error', title: 'Cycle reset failed', message: err.message })
     } finally {
       setResettingCycle(false)
-      setResetCycleConfirm(false)
     }
   }
   // Shared post / busy flag / inline error / refresh handling for the TP edit modal's actions.
@@ -259,7 +257,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
     setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm,
     resumingDrawdown, drawdownResumeError, resumingAuth,
-    collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
+    collapsingAll, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
