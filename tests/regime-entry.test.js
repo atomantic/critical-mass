@@ -8,7 +8,7 @@
 // flash-cancel, admission and cap-alert suites that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEntryEvaluator, CAP_ALERT_LABELS } = require('../src/regime/regime-entry');
+const { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS } = require('../src/regime/regime-entry');
 const { createEngineLocks } = require('../src/engine/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
@@ -543,6 +543,101 @@ describe('ladder entry risk caps (issue #2520)', () => {
     } finally {
       tradeEvents.off('trade', onTrade);
     }
+  });
+});
+
+describe('auto-switched ladder that does not fill (issue #2912)', () => {
+  const config = { ...REGIME_DEFAULTS, entryMode: 'reactive', ladderAutoSwitch: true, ladderAutoSwitchVolMult: 2,
+    minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5, maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50 };
+  const spike = { realizedVol: 3, volBaseline: 1 };
+  const calm = { realizedVol: 1, volBaseline: 1 };
+
+  /** A flat fund with two resting rungs; the injected cancel records itself and clears them. */
+  const makeResting = (extra = {}) => {
+    const holder = { cancels: 0, rungs: 2 };
+    const h = make({
+      config: { ...config, ...extra.config },
+      cancelAutoSwitchedLadder: async () => {
+        holder.cancels += 1;
+        holder.rungs = 0;
+        h.positionState.pendingLadderOrders = [];
+        return { success: true, message: 'Cancelled 2 ladder orders' };
+      },
+    });
+    h.live.orderExecutor.getPendingCounts = () => ({ entries: 0, ladderEntries: holder.rungs, bodies: 0, total: holder.rungs });
+    h.positionState.pendingLadderOrders = [{ orderId: 'r1', price: 99, sizeUsdc: 50, ladderIndex: 0 }, { orderId: 'r2', price: 98, sizeUsdc: 50, ladderIndex: 1 }];
+    return { ...h, holder };
+  };
+
+  /** Runs `fn` with a controllable clock. */
+  const withClock = async (fn) => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try { await fn((ms) => { now += ms; }); } finally { Date.now = realNow; }
+  };
+
+  const bids = (calls) => calls.filter((c) => Array.isArray(c) && c[0] === 'placeEntryBid');
+
+  it('cancels an unfilled auto-switched ladder after the dwell, then the next tick bids reactively', () => withClock(async (advance) => {
+    const { api, live, holder, calls } = makeResting();
+    Object.assign(live.marketState, calm);
+    await api.evaluateEntryTrigger();
+    advance(AUTO_LADDER_CALM_MS - 1000);
+    await api.evaluateEntryTrigger();
+    assert.equal(holder.cancels, 0);
+    assert.equal(bids(calls).length, 0);
+    advance(1000);
+    await api.evaluateEntryTrigger();
+    assert.equal(holder.cancels, 1);
+    await api.evaluateEntryTrigger();
+    assert.equal(bids(calls).length, 1);
+  }));
+
+  it('restarts the dwell when volatility spikes again', () => withClock(async (advance) => {
+    const { api, live, holder } = makeResting();
+    Object.assign(live.marketState, calm);
+    await api.evaluateEntryTrigger();
+    advance(AUTO_LADDER_CALM_MS - 1000);
+    Object.assign(live.marketState, spike);
+    await api.evaluateEntryTrigger();
+    Object.assign(live.marketState, calm);
+    advance(2000);
+    await api.evaluateEntryTrigger();
+    advance(AUTO_LADDER_CALM_MS - 1000);
+    await api.evaluateEntryTrigger();
+    assert.equal(holder.cancels, 0);
+  }));
+
+  it('never cancels a ladder with a filled rung, a configured ladder or an operator one-off ladder', () => withClock(async (advance) => {
+    const cases = {
+      'a filled rung': (h) => { h.positionState.totalAsset = 0.1; },
+      'a configured ladder': () => {},
+      'an unbooked partial fill': (h) => { h.positionState.pendingLadderOrders[0].knownFilledSize = 0.01; },
+      'an operator one-off ladder': (h) => { h.positionState.entryModeOverride = 'ladder'; },
+    };
+    for (const [name, arrange] of Object.entries(cases)) {
+      const h = makeResting(name === 'a configured ladder' ? { config: { entryMode: 'ladder' } } : {});
+      arrange(h);
+      Object.assign(h.live.marketState, calm);
+      await h.api.evaluateEntryTrigger();
+      advance(AUTO_LADDER_CALM_MS * 2);
+      await h.api.evaluateEntryTrigger();
+      assert.equal(h.holder.cancels, 0, name);
+    }
+  }));
+
+  it('logs the auto-switch once while the trigger holds and again after it clears', async () => {
+    const { api, logs, live } = makeResting();
+    Object.assign(live.marketState, spike);
+    for (let i = 0; i < 100; i += 1) await api.evaluateEntryTrigger();
+    const switches = () => logs.filter(([, m]) => m.includes('Auto-switch:')).length;
+    assert.equal(switches(), 1);
+    Object.assign(live.marketState, calm);
+    await api.evaluateEntryTrigger();
+    Object.assign(live.marketState, spike);
+    await api.evaluateEntryTrigger();
+    assert.equal(switches(), 2);
   });
 });
 
