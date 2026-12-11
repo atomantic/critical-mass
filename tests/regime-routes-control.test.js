@@ -1198,6 +1198,32 @@ describe('GET /regime/preview-ladder', () => {
     assert.equal((await invoke(app, route, req)).statusCode, 400);
     assert.equal(request.mock.calls.length, 1);
   });
+
+  it('forwards a one-off target floor and rejects a malformed one', async () => {
+    const request = mock.fn(async (_channel, _payload) => ({ success: true }));
+    const app = setupApp(request);
+    const route = 'GET /api/:exchange/regime/preview-ladder';
+    const req = reqFor({});
+    req.query.floorPrice = '0.075';
+    assert.equal((await invoke(app, route, req)).statusCode, 200);
+    assert.deepEqual(request.mock.calls[0].arguments[1], { floorPrice: 0.075 });
+    for (const bad of ['0', '-1', 'abc', '']) {
+      req.query.floorPrice = bad;
+      assert.equal((await invoke(app, route, req)).statusCode, 400, bad);
+    }
+    assert.equal(request.mock.calls.length, 1);
+  });
+
+  it('forwards the previewed target floor with the rebuild', async () => {
+    const request = mock.fn(async (_channel, _payload) => ({ success: true }));
+    const app = setupApp(request);
+    const route = 'POST /api/:exchange/regime/rebuild-ladder';
+    const req = reqFor({ settings: { ladderSizeMode: 'linear' }, floorPrice: 0.075 });
+    assert.equal((await invoke(app, route, req)).statusCode, 200);
+    assert.deepEqual(request.mock.calls[0].arguments[1], { settings: { ladderSizeMode: 'linear' }, floorPrice: 0.075 });
+    assert.equal((await invoke(app, route, reqFor({ floorPrice: 'x' }))).statusCode, 400);
+    assert.equal(request.mock.calls.length, 1);
+  });
 });
 
 describe('long-running engine commands carry an IPC deadline the operation fits in', () => {

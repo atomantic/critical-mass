@@ -1,0 +1,1 @@
+Rebuild Ladder has an optional Target price (this ladder only) field. When it is set, the ladder runs down to that price instead of the ATH Drop % floor, for that ladder only. Automatic ladders keep using the saved ATH Drop %.

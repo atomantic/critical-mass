@@ -113,6 +113,21 @@ const ladderSettingsPayload = (input) => {
 };
 
 /**
+ * Ladder settings plus an optional one-off target floor (`floorPrice`, never saved).
+ * @param {Record<string, unknown>} input
+ * @param {unknown} floorRaw - query string or JSON number; undefined when absent
+ */
+const ladderPayload = (input, floorRaw) => {
+  const payload = ladderSettingsPayload(input);
+  if (floorRaw === undefined || REJECT in payload) return payload;
+  const floorPrice = typeof floorRaw === 'number' ? floorRaw
+    : typeof floorRaw === 'string' && floorRaw.trim() ? Number(floorRaw) : NaN;
+  return Number.isFinite(floorPrice) && floorPrice > 0
+    ? { ...payload, floorPrice }
+    : rejectRequest('floorPrice must be a positive number');
+};
+
+/**
  * @param {Pick<import('./route-utils').RouteRegistrar, 'get'|'post'>} app
  * @param {{exchangeIPCMap: Object}} deps
  */
@@ -208,13 +223,13 @@ module.exports = (app, deps) => {
         if (!Object.hasOwn(req.query ?? {}, key)) continue;
         settings[key] = rule.type === 'number' ? parseFiniteNumber(req.query[key]) : req.query[key];
       }
-      return ladderSettingsPayload(settings);
+      return ladderPayload(settings, req.query?.floorPrice);
     },
   }));
 
   app.post('/api/:exchange/regime/rebuild-ladder', proxyRegime(IPC_CHANNELS.REGIME_REBUILD_LADDER, {
     timeoutMs: LADDER_SWEEP_TIMEOUT_MS,
-    payload: req => ladderSettingsPayload(req.body?.settings ?? {}),
+    payload: req => ladderPayload(req.body?.settings ?? {}, req.body?.floorPrice),
   }));
 
   app.post('/api/:exchange/regime/cancel-ladder', proxyRegime(IPC_CHANNELS.REGIME_CANCEL_LADDER, { timeoutMs: LADDER_SWEEP_TIMEOUT_MS }));

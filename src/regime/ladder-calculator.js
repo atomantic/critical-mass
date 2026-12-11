@@ -109,6 +109,7 @@ const trimLadderToLimits = (ladder, { maxRungs, fitsAssetCap }) => {
  * @property {number} [ath] - All-time high price
  * @property {number} [realizedVol] - Current realized volatility
  * @property {number} [priceIncrement] - Price tick size for rounding (e.g. 0.00001 for CRO_USD)
+ * @property {number} [floorPrice] - One-off operator floor; replaces the ATH floor for this ladder only
  */
 
 /**
@@ -295,8 +296,11 @@ const createLadderCalculator = (exchange, config) => {
     const baseSizeUsdc = config.baseSizeUsdc || 50;
     const increment = context.priceIncrement || 0.01;
 
-    // Calculate ATH-based floor
-    const lowerBound = calculateLowerBound(currentPrice, ath, maxAthDropPct, increment);
+    // Floor: the operator's one-off target when given, else ATH-based
+    const target = context.floorPrice > 0 ? roundPrice(context.floorPrice, increment) : null;
+    const lowerBound = target !== null
+      ? (target < currentPrice ? target : null)
+      : calculateLowerBound(currentPrice, ath, maxAthDropPct, increment);
     if (lowerBound === null) {
       // Price already at or below floor — no ladder to build
       return summarizeFinalLevels({ lowerBound: 0, lowerBoundPct: 0, totalBudget, levels: [], athDistance: context.athDistance || 0 });

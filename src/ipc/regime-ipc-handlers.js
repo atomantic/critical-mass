@@ -211,9 +211,12 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   onRunningEngine(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, (engine) => engine.forceResumeDrawdown());
 
-  onRunningEngine(IPC_CHANNELS.REGIME_PREVIEW_LADDER, (engine, { settings }) => settings ? engine.previewLadder(settings) : engine.previewLadder());
+  // `floorPrice` is a one-off target for this ladder only; it is never saved.
+  const ladderArgs = ({ settings, floorPrice }) => (floorPrice != null ? [settings, { floorPrice }] : settings ? [settings] : []);
 
-  onRunningEngine(IPC_CHANNELS.REGIME_REBUILD_LADDER, (engine, { settings }) => settings ? engine.rebuildLadder(settings) : engine.rebuildLadder());
+  onRunningEngine(IPC_CHANNELS.REGIME_PREVIEW_LADDER, (engine, payload) => engine.previewLadder(...ladderArgs(payload)));
+
+  onRunningEngine(IPC_CHANNELS.REGIME_REBUILD_LADDER, (engine, payload) => engine.rebuildLadder(...ladderArgs(payload)));
 
   onRunningEngine(IPC_CHANNELS.REGIME_CANCEL_LADDER, (engine) => engine.cancelLadder());
 

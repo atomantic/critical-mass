@@ -217,11 +217,29 @@ describe('createOperatorActions (issue #1978)', () => {
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
-    assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100, undefined]]);
+    assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100, undefined, undefined]]);
     assert.equal(res.preview.currentPrice, 123);
     assert.equal(res.preview.ath, 400);
     assert.equal(res.preview.exchangeBalance, 250);
     assert.equal(res.preview.levelCount, 1);
+  });
+
+  it('passes a one-off target floor to preview and refuses one at or above the price', async () => {
+    const buildLadderFromMarket = mock.fn(() => ({ levels: [] }));
+    const { api, live } = make({ buildLadderFromMarket });
+    live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
+    live.marketState = { ...live.marketState, lastPrice: 100 };
+    const res = await api.previewLadder(undefined, { floorPrice: 80 });
+    assert.equal(res.success, true);
+    assert.equal(buildLadderFromMarket.mock.calls[0].arguments.at(5), 80);
+    assert.equal(res.preview.floorPrice, 80);
+    assert.equal(res.preview.floorSource, 'target');
+    for (const action of [api.previewLadder, api.rebuildLadder]) {
+      const refused = await action(undefined, { floorPrice: 100 });
+      assert.equal(refused.success, false);
+      assert.match(refused.message, /Target price \$100\.00 must be below the current price \$100\.00/);
+    }
+    assert.equal(buildLadderFromMarket.mock.calls.length, 1);
   });
 
   it('passes draft ladder settings to preview and refuses rebuild when live settings differ', async () => {
@@ -230,7 +248,7 @@ describe('createOperatorActions (issue #1978)', () => {
     live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
     const settings = { ladderSpacingMode: 'linear' };
     assert.equal((await api.previewLadder(settings)).success, true);
-    assert.deepEqual(buildLadderFromMarket.mock.calls[0].arguments.at(-1), settings);
+    assert.deepEqual(buildLadderFromMarket.mock.calls[0].arguments.at(4), settings);
     const rebuild = await api.rebuildLadder(settings);
     assert.equal(rebuild.success, false);
     assert.match(rebuild.message, /Live ladder settings changed/);

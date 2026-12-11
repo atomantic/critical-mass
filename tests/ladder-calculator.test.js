@@ -294,6 +294,21 @@ describe('buildLadder', () => {
     assert.equal(result.totalBudget, 0);
   });
 
+  it('uses a one-off target floor instead of the ATH floor', () => {
+    const lc = calc({ ladderMaxAthDropPct: 20 });
+    // ATH=110000, 20% => ATH floor 88000 sits above price 50000: no ladder without a target.
+    assert.equal(lc.buildLadder(50000, 1000, defaultContext({ ath: 110000 })).levels.length, 0);
+    const result = lc.buildLadder(50000, 1000, defaultContext({ ath: 110000, floorPrice: 40000 }));
+    assert.ok(result.levels.length > 0);
+    assert.ok(result.levels.every(l => l.price >= 40000 && l.price < 50000));
+    assert.equal(result.lowerBound, result.levels.at(-1).price);
+  });
+
+  it('builds no ladder when the target floor is at or above the price', () => {
+    const lc = calc();
+    assert.equal(lc.buildLadder(50000, 1000, defaultContext({ floorPrice: 50000 })).levels.length, 0);
+  });
+
   it('lowerBound tracks the deepest surviving rung from the ATH-based ladder', () => {
     const lc = calc({ ladderMaxAthDropPct: 80 });
     const result = lc.buildLadder(100000, 5000, defaultContext({ ath: 110000 }));
