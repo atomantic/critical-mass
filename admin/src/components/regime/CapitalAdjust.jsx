@@ -4,7 +4,7 @@ import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useEffect, useId, useRef, useState } from 'react'
-import { computeCapitalAdjustment } from '../../utils/capitalAdjustment.mjs'
+import { capitalHeadroom, computeCapitalAdjustment, overMaxAmount } from '../../utils/capitalAdjustment.mjs'
 
 /**
  * RegimeDashboard "Available capital" inline form, inside the Position/APY
@@ -31,6 +31,8 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
     restoreTriggerFocus.current = true
     setCapitalAdjustMode(false)
   }
+
+  const overMax = overMaxAmount(apy)
 
   const handleCapitalAdjust = async () => {
     const newAvailable = parseFloat(capitalAdjustValue)
@@ -79,6 +81,9 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
           id={capitalAdjustInputId}
           type="number"
           className={`${inputClassName('compact')} w-24 font-mono`}
+          title={overMax > 0
+            ? `Open position is ${formatUsd(overMax)} above max. The typed available is what remains after that gap is covered.`
+            : undefined}
           value={capitalAdjustValue}
           onChange={(e) => setCapitalAdjustValue(e.target.value)}
           onKeyDown={(e) => {
@@ -116,12 +121,15 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       type="button"
       className="text-cyan-400 cursor-pointer hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-sm"
       onClick={() => {
-        setCapitalAdjustValue(String(Math.round(apy.availableCapital || 0)))
+        setCapitalAdjustValue(String(Math.round(capitalHeadroom(apy) * 100) / 100))
         setCapitalAdjustMode(true)
       }}
-      title="Click to adjust available capital (updates deposited & max)"
+      title={overMax > 0
+        ? `Open position is ${formatUsd(overMax)} above max. Click to set available capital; deposited and max rise enough to reach it.`
+        : 'Click to adjust available capital (updates deposited & max)'}
     >
       Available: {formatUsd(apy.availableCapital)}
+      {overMax > 0 && <span className="text-amber-400"> (over max by {formatUsd(overMax)})</span>}
     </button>
   )
 }

@@ -205,6 +205,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const priceUnknown = Boolean(apy?.priceUnknown)
     const reservesPriceUnknown = priceUnknown && realizedAssetPnL !== 0
     const availableCapital = apy?.availableCapital ?? 0
+    // eslint-disable-next-line no-restricted-syntax -- the fund cap falling back to the apy total, not a regime default
+    const maxUsdcDeployed = status?.config?.maxUsdcDeployed ?? apy?.maxUsdcDeployed ?? 0
+    const overMax = maxUsdcDeployed > 0 ? Math.max(0, totalCostBasis - maxUsdcDeployed) : 0
     const estimatedApy = apy?.estimatedApy ?? 0
     const capitalBasis = apy?.capitalBasis ?? 0
     const elapsedDays = apy?.elapsedDays ?? 0
@@ -246,6 +249,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       totalAssetQty,
       totalCostBasis,
       availableCapital,
+      overMax,
       unrealizedPnL,
       unrealizedPct,
       expectedCycleGain,
@@ -273,8 +277,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       tierSummary,
       celestial,
       totalAssetCostBasis,
-      // eslint-disable-next-line no-restricted-syntax -- the fund cap falling back to the apy total, not a regime default
-      maxUsdcDeployed: status?.config?.maxUsdcDeployed ?? apy?.maxUsdcDeployed ?? 0,
+      maxUsdcDeployed,
     }
   })
 
@@ -625,7 +628,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
             <span>Deposited: {formatUsd(card.capitalBasis)}</span>
             <span className="text-green-400">Max: {formatUsd(card.maxUsdcDeployed)}</span>
-            <span className="text-cyan-400">Avail: {formatUsd(card.availableCapital)}</span>
+            <span className="text-cyan-400">Avail: {formatUsd(card.availableCapital)}{card.overMax > 0.005 ? ` (over max by ${formatUsd(card.overMax)})` : ''}</span>
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
             <span>{card.elapsedDays.toFixed(1)}d running</span>

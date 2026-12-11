@@ -81,7 +81,7 @@ async function mount({ apy = {}, Component } = {}) {
 }
 
 async function adjustCapital(value) {
-  fireEvent.click(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
+  fireEvent.click(screen.getByRole('button', { name: /^Available:/ }))
   const input = screen.getByLabelText('Available: $')
   expect(input.id).toBeTruthy()
   change('Available: $', value)
@@ -94,6 +94,15 @@ describe('RegimeDashboard expanded operational forms', () => {
     const { calls } = await mount()
     await adjustCapital('750')
     expect(await payloads(calls)).toEqual([{ regime: { depositedCapital: 1250, maxUsdcDeployed: 1250 } }])
+  })
+
+  it('raises deposited and max enough for a target when the position is already over max', async () => {
+    const { calls } = await mount({
+      apy: { availableCapital: 0, deployedInPosition: 15000, capitalBasis: 8000, maxUsdcDeployed: 10000 },
+    })
+    expect(screen.getByRole('button', { name: /over max by \$5,000\.00/ }).textContent).toMatch(/Available: \$0\.00/)
+    await adjustCapital('1000')
+    expect(await payloads(calls)).toEqual([{ regime: { depositedCapital: 14000, maxUsdcDeployed: 16000 } }])
   })
 
   it('blocks a capital adjust that would drop max deployed below $1000 (#701)', async () => {
