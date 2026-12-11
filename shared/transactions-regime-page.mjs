@@ -4,7 +4,7 @@ import { quoteFeeOf, baseFeeCashflow } from './cycle-pairing.mjs'
 // and fixed-size pagination (issue #852). Kept out of the component so the
 // page-slice / clamp / summary-parity behavior is unit-testable.
 
-export const TRANSACTIONS_PAGE_SIZE = 100
+const TRANSACTIONS_PAGE_SIZE = 100
 
 /** Sort P&L-enriched fills (new array) by a column and direction. */
 export function sortFills(fills, sortField, sortDir) {

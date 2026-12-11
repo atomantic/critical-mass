@@ -230,5 +230,5 @@ const sweepLocksAtColdStart = (dataDir) => {
 };
 
 module.exports = {
-  EMPTY_LOCK_GRACE_MS, isDeadPid, tryLock, acquireLock, acquireLockAsync, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
+  EMPTY_LOCK_GRACE_MS, tryLock, acquireLock, acquireLockAsync, readLockOwner, waitForLock, waitForLockAsync, sweepLocksAtColdStart,
 };
