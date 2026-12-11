@@ -7,6 +7,8 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { isPortListening } = require('../src/engine/engine-liveness');
+const { PORTS } = require('../ecosystem.config.cjs');
 
 const script = path.join(__dirname, '..', 'scripts', 'import-updown-app-history.js');
 const FILL = { n: 1, range: [68800, 70800], expiry: '2026-03-14', pnl: 39.02, fills: [
@@ -43,6 +45,11 @@ describe('import-updown-app-history --apply gateway check', () => {
   });
 
   it('applies once nothing listens, and still dry-runs while the gateway is up', async (t) => {
+    // --apply probes the PM2 API port regardless of PORT, so a live gateway on it makes this case unrunnable.
+    if (await isPortListening(PORTS.API)) {
+      t.skip(`a live gateway holds 127.0.0.1:${PORTS.API}; the apply path needs it free`);
+      return;
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-'));
     const history = path.join(dir, 'history.jsonl');
     fs.writeFileSync(history, `${JSON.stringify(FILL)}\n`);
