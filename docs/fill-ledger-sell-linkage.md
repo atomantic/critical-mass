@@ -20,16 +20,16 @@ Buy fill (orderId: "abc123")
 | `bodyId` | Links fill to its celestial body (set on both buy and sell fills) |
 | `bodyTier` | Celestial tier (satellite, moon, planet, etc.) |
 | `isSatellite` | Marks fill as belonging to celestial body system |
-| `satelliteAvgPrice` | Source buy's avg price (set on sell fills for matching) |
-| `satelliteBtcQty` | Source buy's total BTC (set on sell fills for matching) |
+| `bodyAvgPrice` | Source buy's avg price (set on sell fills for matching) |
+| `bodyBtcQty` | Source buy's total BTC (set on sell fills for matching) |
 
 ### Annotation Code Paths
 
-1. **Body TP placement** (`src/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
-2. **Body TP fill** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-sell-fill.js`) — When a body's TP fills, source buys get linked to the fill orderId and record `consumedBy`
-3. **Retroactive annotation** (`src/regime-startup-recovery.js` / `src/regime-fill-annotations.js` & `src/regime-reconcile.js:createReconcileLoop`) — On startup and reconcile, iterates celestial bodies and ensures their buy fills are annotated
-4. **Offline fill detection** (`src/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
-5. **New body creation** (`src/regime-fill-handler.js:handleOrderFill` → `src/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
+1. **Body TP placement** (`src/regime/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
+2. **Body TP fill** (`src/regime/regime-fill-handler.js:handleOrderFill` → `src/regime/regime-sell-fill.js`) — When a body's TP fills, source buys get linked to the fill orderId and record `consumedBy`
+3. **Retroactive annotation** (`src/regime/regime-startup-recovery.js` / `src/regime/regime-fill-annotations.js` & `src/regime/regime-reconcile.js:createReconcileLoop`) — On startup and reconcile, iterates celestial bodies and ensures their buy fills are annotated
+4. **Offline fill detection** (`src/regime/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
+5. **New body creation** (`src/regime/regime-fill-handler.js:handleOrderFill` → `src/regime/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
 
 ## Historical Lesson: Stale `sellOrderId` Mismapping (2025-06-10)
 
@@ -65,7 +65,7 @@ gemini/ETHUSD:
 
 **1. Inventory that vanished from the position model.**
 `computeRealizedFromCyclePairs` counts a buy as held open only when `sellOrderId` is
-absent *or* names a sell with no fills (`src/fill-ledger-realized.js`). Orders whose TP was sized
+absent *or* names a sell with no fills (`src/ledger/fill-ledger-realized.js`). Orders whose TP was sized
 from only their first tranche — see the partial-fill leak below — therefore counted
 as fully closed, and their unsold remainder left the model: in no body, no
 take-profit, absent from the UI. 1.14 ETH sat in that state.

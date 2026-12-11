@@ -1,7 +1,7 @@
 # Buy-fill booking
 
-`handleOrderFill` (`src/regime-fill-handler.js`) serializes each exchange order
-before the buy path (`src/regime-buy-booking.js`) runs. `resolveBuyBookingBatch`
+`handleOrderFill` (`src/regime/regime-fill-handler.js`) serializes each exchange order
+before the buy path (`src/regime/regime-buy-booking.js`) runs. `resolveBuyBookingBatch`
 selects unbooked rows, bounds recovery against known body tranches and consumption,
 and registers the existing WS/poll dedup key.
 It returns either the batch and its trade IDs or one of four skip reasons.

@@ -306,7 +306,7 @@ check the marker, so the guard only protects rollbacks from this release onward.
 
 ## Dry-Run State Storage & Simulation Age Limit
 
-Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
+Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/config/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
 
 ### Simulation age limit
 
@@ -317,7 +317,7 @@ Restore preserves `savedAt`; it does not refresh the simulation's age. The
 loader leaves the rejected bytes on disk, but subsequent simulation saves can
 replace them. Preserve the recovery point before starting the fund if you need
 to inspect an older simulation; restoring its file is not a promise that it will
-resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
+resume. See `src/engine/dry-run-state.js` and `src/regime/regime-state-persistence.js`.
 
 ---
 
@@ -325,7 +325,7 @@ resume. See `src/dry-run-state.js` and `src/regime-state-persistence.js`.
 
 Per-fund state lives under `data/<exchange>/<pair>/` (`state.json`, `regime-state.json`, `fill-ledger.json`, `transactions.tsv`, `chart-data-buffer.json`, `optimizer-cache.json`, `pending-corrective-buys.json`, `regime-engine-running.json`, `dry-run-state.json`, `manual-trades.json`, `placement-intents.json`; older installs may also hold a retired `closed-trades.json`). Exchange-scoped context (`long-term-candles-*.json`, `*price-cache-*.json`, `<exchange>-keys.json`) stays at `data/<exchange>/` or `data/`.
 
-Live startup layout migration (`pair-migration.js`) has been removed; installs still using pre-multi-pair `data/<exchange>/` per-fund files are refused at startup (`src/layout-preflight.js`, exit `78`) and must bridge through [v3.1.0](#minimum-data-layout-v310).
+Live startup layout migration (`pair-migration.js`) has been removed; installs still using pre-multi-pair `data/<exchange>/` per-fund files are refused at startup (`src/config/layout-preflight.js`, exit `78`) and must bridge through [v3.1.0](#minimum-data-layout-v310).
 
 After starting the gateway, inspect fund readiness in the dashboard or `GET /api/health`: `funds.<exchange>.<pair>.startup` exposes `starting`, `retrying`, or `blocked` starts (see [Gateway health](docs/pm2-architecture.md#gateway-health-get-apihealth)).
 

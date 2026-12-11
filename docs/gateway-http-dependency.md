@@ -22,11 +22,11 @@ The gateway uses more than method-and-path dispatch:
 
 | Contract | Current owner and evidence |
 | --- | --- |
-| Middleware ordering, exchange path parameters, API JSON 404s, static admin assets and SPA fallback | [`gateway-app.js`](../src/gateway-app.js) uses `app.use`, `app.param`, `express.static`, `res.sendFile` and wildcard routes. |
-| JSON parsing and error propagation | `express.json()` feeds the shared [`route utilities`](../src/routes/route-utils.js) and [`JSON error boundary`](../src/error-middleware.js), including malformed bodies, rejected handlers and response headers. |
-| Operator bootstrap and sessions | [`operator-auth.js`](../src/operator-auth.js) uses request header access, Origin/forwarded-header checks, cookie serialization and response helpers. Framework changes must preserve the application's own trust checks. |
+| Middleware ordering, exchange path parameters, API JSON 404s, static admin assets and SPA fallback | [`gateway-app.js`](../src/gateway/gateway-app.js) uses `app.use`, `app.param`, `express.static`, `res.sendFile` and wildcard routes. |
+| JSON parsing and error propagation | `express.json()` feeds the shared [`route utilities`](../src/routes/route-utils.js) and [`JSON error boundary`](../src/gateway/error-middleware.js), including malformed bodies, rejected handlers and response headers. |
+| Operator bootstrap and sessions | [`operator-auth.js`](../src/gateway/operator-auth.js) uses request header access, Origin/forwarded-header checks, cookie serialization and response helpers. Framework changes must preserve the application's own trust checks. |
 | AI provider routes | [`ai-routes.js`](../src/routes/ai-routes.js) registers owned Express handlers over [`provider-store.js`](../src/ai/provider-store.js). Since [issue #1347](https://github.com/atomantic/critical-mass/issues/1347) no third-party router is mounted, so these routes follow the same path-matching rules as every other gateway route. |
-| Shutdown and admitted mutations | [`gateway-shutdown.js`](../src/gateway-shutdown.js) and [`gateway-app.js`](../src/gateway-app.js) wrap route registration and track handler promises so shutdown can drain accepted work. |
+| Shutdown and admitted mutations | [`gateway-shutdown.js`](../src/gateway/gateway-shutdown.js) and [`gateway-app.js`](../src/gateway/gateway-app.js) wrap route registration and track handler promises so shutdown can drain accepted work. |
 
 An owned replacement would need to preserve those observable behaviors,
 including path matching and decoding, parser limits, cookie flags, static-file
@@ -43,8 +43,8 @@ Accepting the framework is not an exemption from security fixes or updates.
 HTTP framework ownership and realtime transport ownership are separate choices.
 Engine IPC and dashboard events both use the owned WebSocket server; process
 and browser clients use their native `WebSocket` implementations. The dashboard
-transport lives in `src/realtime-bus.js` and `admin/src/lib/realtime.js`, with its
-wire contract documented in [PM2 architecture](pm2-architecture.md#admin-realtime-bus-srcrealtime-busjs).
+transport lives in `src/gateway/realtime-bus.js` and `admin/src/lib/realtime.js`, with its
+wire contract documented in [PM2 architecture](pm2-architecture.md#admin-realtime-bus-srcgatewayrealtime-busjs).
 That transport ownership does not require an Express rewrite. Evaluate each
 remaining dependency against its own consumers before coupling migrations.
 

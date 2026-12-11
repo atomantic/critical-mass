@@ -4,8 +4,8 @@ Engineering reference for the per-fund Recovery Targets feature. When the price
 falls well below a regime body's cost, the engine moves that body's take-profit
 (TP) sell to the 200-hour, 20-day or 50-day EMA, never below a profit. It lets
 the target follow the average down in steps and merges stranded bodies that aim
-at the same average. Off by default; requires Macro Regime. Sources: `src/recovery-targets.js`
-(pure planner), `src/regime-tp-placement.js` (pricing), `src/regime-recovery-pass.js` (the pass).
+at the same average. Off by default; requires Macro Regime. Sources: `src/regime/recovery-targets.js`
+(pure planner), `src/regime/regime-tp-placement.js` (pricing), `src/regime/regime-recovery-pass.js` (the pass).
 
 ## Terms and the floor
 
