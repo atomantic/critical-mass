@@ -314,7 +314,7 @@ module.exports = (app, deps) => {
         return { bodyId, limitPrice: price };
       }
       const pct = parseFiniteNumber(req.body.tpPct);
-      if (!Number.isFinite(pct) || pct <= 0 || pct > 50) return rejectRequest('tpPct must be a number between 0 and 50');
+      if (!Number.isFinite(pct) || pct <= 0) return rejectRequest('tpPct must be a positive number');
       return { bodyId, tpPct: pct };
     },
   }));

@@ -465,12 +465,12 @@ export const REGIME_FIELDS = /** @type {const} */ ([
 
   // Risk caps
   {
-    key: 'depositedCapital', default: 0, type: 'number', min: 100, max: Number.MAX_VALUE, allowZero: true,
+    key: 'depositedCapital', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE, allowZero: true,
     card: 'riskCaps', input: 'number', editable: true, label: 'Deposited Capital',
     hint: 'Your actual cash deposits (0 = auto-derive)',
   },
   {
-    key: 'maxAssetExposure', default: 0, type: 'number', min: 0.01, max: 10, allowZero: true,
+    key: 'maxAssetExposure', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE, allowZero: true,
     card: 'riskCaps', input: 'number', editable: true, label: 'Max {baseCurrency} Exposure',
     hint: 'Max {baseCurrency} the engine can hold (0 = uncapped)',
     errorLabel: 'Max Asset Exposure',
