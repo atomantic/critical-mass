@@ -47,9 +47,13 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
     }
     const { delta, updates } = adjustment
     setCapitalAdjusting(true)
+    // Close the editor only once the value is saved; a rejected or failed save
+    // keeps the typed amount so the operator can correct it and press Apply again.
+    let saved = false
     try {
       const { kind, message, config } = await saveFundConfig(exchange, pairQuery, { regime: updates })
       if (kind === 'applied') {
+        saved = true
         // Report the values the server actually applied (config.regime), not
         // just what we sent — the source of truth after persistence (#701).
         const appliedDeposited = config?.regime?.depositedCapital ?? updates.depositedCapital
@@ -61,6 +65,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else if (kind === 'notApplied') {
+        saved = true
         addToast?.({ type: 'warning', title: 'Capital saved, not yet live', message: 'Restart the engine to apply it.' })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else {
@@ -70,7 +75,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       addToast?.({ type: 'error', title: 'Adjust Failed', message: describeConfigSaveError(null, err).message })
     }
     setCapitalAdjusting(false)
-    closeEditor()
+    if (saved) closeEditor()
   }
 
   if (capitalAdjustMode) {

@@ -51,25 +51,6 @@ export default function FundLifecycleDialogs({
         </ConfirmDialog>
       )}
 
-      {openDialog === 'reactivate' && (
-        <ConfirmDialog
-          id="reactivate-fund"
-          title={<>Reactivate <span className="font-mono text-green-400">{currentExchange}/{currentPair}</span>?</>}
-          description="New buy entries are allowed again. Open take-profit orders stay in place."
-          confirmLabel="Reactivate"
-          busyLabel="Reactivating..."
-          confirmVariant="success"
-          busy={pendingAction === 'reactivate'}
-          error={dialogError}
-          onConfirm={confirm}
-          onClose={cancel}
-        >
-          <p className="text-gray-400 text-xs mb-4">
-            A running engine keeps running. If the engine is stopped, press Start after this.
-          </p>
-        </ConfirmDialog>
-      )}
-
       {/* Add Fund modal (triggered from Overview or ExchangeSelector) */}
       <AddFundModal
         open={addFundDialogOpen}

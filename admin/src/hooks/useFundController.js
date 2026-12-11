@@ -41,7 +41,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // The lifecycle action awaiting its response: null | 'start' | 'stop' |
   // 'close' | 'reopen' | 'reactivate' | 'remove' | 'reset'. Mirrors pendingActionRef for rendering.
   const [pendingAction, setPendingAction] = useState(null)
-  // The open lifecycle confirmation: null | 'close' | 'reactivate' | 'remove' | 'reset'.
+  // The open lifecycle confirmation: null | 'close' | 'remove' | 'reset'.
   const [openDialog, setOpenDialog] = useState(null)
   // Inline failure text for the open dialog: toasts render behind the native
   // <dialog> backdrop, so a failed request must be shown inside the modal.
@@ -280,14 +280,14 @@ export default function useFundController({ location, navigate, addToast, isGlob
     },
   })
 
-  // Reactivate moves a draining fund back to active. The same route reopens a
-  // stopped closed fund. A running engine stays running; a stopped one does not start.
-  const submitReactivate = () => runFundAction('reactivate', {
+  // Reactivate moves a draining fund back to active. It changes no orders and
+  // is reversible, so it runs directly with no confirmation. The same route
+  // reopens a stopped closed fund. A running engine stays running; a stopped one does not start.
+  const reactivate = () => runFundAction('reactivate', {
     path: 'reopen',
     failureTitle: 'Failed to reactivate fund',
     onSuccess: () => {
       updateRegimeControls({ lifecycle: 'active' })
-      setOpenDialog(null)
       fetchRegimeStatus()
       fetchExchanges()
       addToast({
@@ -352,7 +352,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     setDialogError('')
     setOpenDialog(dialog)
   }
-  const submitDialog = { close: submitClose, reactivate: submitReactivate, remove: submitRemove, reset: submitReset }
+  const submitDialog = { close: submitClose, remove: submitRemove, reset: submitReset }
 
   const fundActions = {
     pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason,
@@ -362,7 +362,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       requestDialog('close')
     },
     reopen,
-    requestReactivate: () => requestDialog('reactivate'),
+    reactivate,
     requestRemove: () => requestDialog('remove'),
     requestReset: () => requestDialog('reset'),
     confirm: () => submitDialog[openDialog]?.(),

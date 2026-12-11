@@ -18,7 +18,7 @@ import RegimePriceChart from './charts/RegimePriceChart'
 import VolatilityChart from './charts/VolatilityChart'
 import RegimeTimeline from './charts/RegimeTimeline'
 import {
-  CancelLadderConfirmation, CollapseAllConfirmation, ResetCycleConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
+  CancelLadderConfirmation, CollapseAllConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from './regime/RegimeActionConfirmations'
 import TpEditDialog from './regime/TpEditDialog'
 import TpSplitDialog from './regime/TpSplitDialog'
@@ -71,7 +71,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
     setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm,
     resumingDrawdown, drawdownResumeError, resumingAuth,
-    collapsingAll, resetCycleConfirm, setResetCycleConfirm, resettingCycle,
+    collapsingAll, resettingCycle,
     tpEditModal, setTpEditModal, settingTp, tpError, cancellingLadder,
     cancelLadderConfirm, setCancelLadderConfirm, handleResumeDrawdown, handleResumeFromAuthDenied,
     handleRollUp, handleCollapseAll, handleResetCycle, handleSetTp, handleClearManualTp,
@@ -125,7 +125,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
       <AuthDeniedBanner health={health} handleResumeFromAuthDenied={handleResumeFromAuthDenied} resumingAuth={resumingAuth} />
 
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
-      <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} setResetCycleConfirm={setResetCycleConfirm} resettingCycle={resettingCycle} />
+      <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} onResetCycle={handleResetCycle} resettingCycle={resettingCycle} />
 
       <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
 
@@ -402,14 +402,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         recoveryTargetsEnabled={!isDryRun && macroConfig?.recoveryTargetsEnabled === true}
         onClose={() => setCollapseAllConfirm(false)}
         onConfirm={handleCollapseAll}
-      />
-      <ResetCycleConfirmation
-        open={resetCycleConfirm}
-        busy={resettingCycle}
-        cycleBuys={position.cycleBuys}
-        maxCycleBuys={config?.maxCycleBuys}
-        onClose={() => setResetCycleConfirm(false)}
-        onConfirm={handleResetCycle}
       />
       <ResumeDrawdownConfirmation
         open={drawdownResumeConfirm}
