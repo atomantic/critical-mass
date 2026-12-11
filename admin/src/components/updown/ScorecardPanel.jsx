@@ -53,7 +53,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
     )
   }
 
-  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, adaptiveWeights, totalPredictions, totalEvaluated, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
+  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, trainingByIndicator, adaptiveWeights, totalPredictions, totalEvaluated, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
   const perp = perpOverride || scorecardPerp
   const primarySet = new Set(primaryWindows || ['1m', '5m'])
 
@@ -106,7 +106,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
         )}
       </div>
 
-      {/* Directional accuracy — still used for adaptive indicator weights */}
+      {/* Directional accuracy of UP calls */}
       <div className="mb-4">
         <div className="flex items-center justify-between mb-1">
           <span className="text-2xs uppercase tracking-wide text-gray-400">UP precision (options)</span>
@@ -222,7 +222,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
       {/* Indicator Accuracy */}
       {totalEvaluated > 0 && (
         <div className="mb-4">
-          <div className="text-xs text-gray-400 mb-1.5 font-medium">By Indicator</div>
+          <div className="text-xs text-gray-400 mb-1.5 font-medium">By Indicator <span className="text-gray-400 font-normal">(UP calls, strength-weighted)</span></div>
           <div className="space-y-1">
             {INDICATORS.map(key => {
               const label = INDICATOR_LABELS[key] ?? key
@@ -243,12 +243,13 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
       {/* Adaptive Weights */}
       {adaptiveWeights && totalEvaluated > 0 && (
         <div>
-          <div className="text-xs text-gray-400 mb-1.5 font-medium">Adaptive Weights</div>
+          <div className="text-xs text-gray-400 mb-1.5 font-medium">Adaptive Weights <span className="text-gray-400 font-normal">(trained on all predictions, unweighted)</span></div>
           <div className="space-y-0.5">
             {INDICATORS.map(key => {
               const label = INDICATOR_LABELS[key] ?? key
               const current = adaptiveWeights[key] ?? INDICATOR_WEIGHTS[key]
               const base = INDICATOR_WEIGHTS[key]
+              const training = trainingByIndicator?.[key]
               const delta = current - base
               const deltaColor = delta > 0.005 ? 'text-green-400' : delta < -0.005 ? 'text-red-400' : 'text-gray-400'
               return (
@@ -258,6 +259,11 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
                   <span className={`font-mono w-12 text-right ${deltaColor}`}>
                     {signedPrefix(delta)}{(delta * 100).toFixed(1)}%
                   </span>
+                  {training?.accuracy != null && (
+                    <span className="font-mono text-gray-400" data-testid={`training-${key}`}>
+                      trained {training.accuracy.toFixed(1)}% (n={training.predictions})
+                    </span>
+                  )}
                 </div>
               )
             })}

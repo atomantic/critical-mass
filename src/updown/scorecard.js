@@ -1174,6 +1174,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       byWindow: outcomeMetrics.byWindow,
       byTimeframe: outcomeMetrics.byTimeframe,
       byIndicator: outcomeMetrics.byIndicator,
+      // All-prediction, unweighted population the adaptive weights train on.
+      trainingByIndicator: trainingMetricsFromCounts(trainingCounts),
       byHour: outcomeMetrics.byHour,
       contractAware: outcomeMetrics.contractAware,
       adaptiveWeights,
