@@ -749,11 +749,13 @@ describe('Fill Ledger', () => {
     // Ingest fills with fill time data
     ledger.ingestFill(makeBuyFill({
       tradeId: 'fts-1',
+      orderId: 'fts-order-1',
       tradeTime: recentTime,
     }), now - 6000); // orderPlacedAt = 5s before fill
 
     ledger.ingestFill(makeBuyFill({
       tradeId: 'fts-2',
+      orderId: 'fts-order-2',
       tradeTime: recentTime,
     }), now - 11000); // orderPlacedAt = 10s before fill
 
@@ -768,6 +770,41 @@ describe('Fill Ledger', () => {
     assert.ok(stats.avgMs > 0);
     assert.ok(stats.minMs <= stats.maxMs);
     assert.equal(stats.staleCount, 0); // Both under 30s
+  });
+
+  it('getFillTimeStats counts a multi-partial order once', () => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+
+    const now = Date.now();
+    const recentTime = new Date(now - 1000).toISOString();
+    for (const tradeId of ['fts-p1', 'fts-p2', 'fts-p3']) {
+      ledger.ingestFill(makeBuyFill({
+        tradeId,
+        orderId: 'fts-order-partial',
+        size: '0.0003',
+        tradeTime: recentTime,
+      }), now - 6000);
+    }
+
+    const stats = ledger.getFillTimeStats(30);
+    assert.equal(stats.count, 1);
+    assert.equal(stats.staleCount, 0);
+  });
+
+  it('getFillTimeStats judges staleness against the supplied threshold', () => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+
+    const now = Date.now();
+    ledger.ingestFill(makeBuyFill({
+      tradeId: 'fts-slow',
+      orderId: 'fts-order-slow',
+      tradeTime: new Date(now - 1000).toISOString(),
+    }), now - 61000); // ~60s fill
+
+    assert.equal(ledger.getFillTimeStats(30, 300000).staleCount, 0);
+    assert.equal(ledger.getFillTimeStats(30, 30000).staleCount, 1);
   });
 
   // =======================================================================
