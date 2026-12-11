@@ -149,7 +149,10 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
       flashEpisodeActive = false;
       return { isFlash: false, multiple };
     }
-    if (flashEpisodeActive) return { isFlash: false, multiple };
+    if (flashEpisodeActive) {
+      armScalingCooldown(); // move is still going: keep scaling locked out
+      return { isFlash: false, multiple };
+    }
 
     flashEpisodeActive = true;
     handleFlashMove(priceDelta, atr, multiple);
@@ -178,12 +181,19 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
       callbacks.onRegimeTransition('CAUTION', 'flash_move');
     }
 
-    // Clear any existing timeout
+    armScalingCooldown();
+  };
+
+  /**
+   * (Re)start the scaling lockout timer. Called on the flash itself and on every
+   * tick that is still part of the same episode, so scaling stays off while the
+   * move continues.
+   */
+  const armScalingCooldown = () => {
     if (scalingReenableTimeout) {
       clearTimeout(scalingReenableTimeout);
     }
 
-    // Re-enable scaling after cooldown
     scalingReenableTimeout = setTimeout(() => {
       scalingDisabled = false;
       scalingDisabledReason = null;
