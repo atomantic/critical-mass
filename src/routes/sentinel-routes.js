@@ -5,23 +5,10 @@
  * REST endpoints for the News Sentinel market event monitor.
  */
 
-const { createContextLogger } = require('../logger');
 const { checkHttpUrl } = require('../bounded-fetch');
 const { registerMonitorRoutes } = require('./route-utils');
 const { validateConfigUpdate } = require('../schema-validate');
 const { SENTINEL_CONFIG_SCHEMA } = require('../config/settings/sentinel');
-
-/**
- * Context logger for the Sentinel routes. Sentinel watches news feeds rather
- * than a market, so no exchange/pair exists to attach — `route` identifies the
- * endpoint the operator hit.
- * @param {string} route - Express route pattern being served
- * @returns {{info: (message: string, data?: Object) => void, warn: (message: string, data?: Object) => void, error: (message: string, data?: Object) => void}} Context logger
- */
-const sentinelRouteLogger = (route) => createContextLogger({
-  module: 'sentinel-routes',
-  route,
-});
 
 const validateConfig = (body, logger) => {
   const { value, errors } = validateConfigUpdate(SENTINEL_CONFIG_SCHEMA, body, { unknown: 'error' });

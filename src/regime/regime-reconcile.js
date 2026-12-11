@@ -389,7 +389,6 @@ const createReconcileLoop = ({
             getOrderExecutor().markSettled(body.tpOrderId);
             await handleOrderFill(fillData);
           } else if (isCancelledStatus(bodyStatus)) {
-            const tierCfg = celestialHierarchy.getTierConfig(body.tier);
             // A cancel-for-replace whose booking failed (#670) left the
             // execution it knew about on the body; retry with it rather
             // than trusting a status that may omit the filled size.

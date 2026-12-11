@@ -20,7 +20,6 @@
  * Requiring this module only loads dependencies; `runEngine` starts everything.
  */
 
-const path = require('path');
 const fs = require('fs');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { createContextLogger } = require('../logger');
