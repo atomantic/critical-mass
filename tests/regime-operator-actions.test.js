@@ -537,6 +537,51 @@ describe('Body split', () => {
     assert.equal(positionState.totalAsset, 0.04);
   });
 
+  it('keeps the split but reports a half whose sell failed both attempts as pending', async () => {
+    const { api, positionState, placed } = splitHarness({
+      // The kept half places; the new (cheaper) half fails both attempts and has no TP order.
+      placeBodyTpWithRetry: async (/** @type {any} */ b) => {
+        placed.push({ id: b.id, manualTpPct: b.manualTpPct });
+        if (b.buyOrders.some((/** @type {any} */ e) => e.orderId === 'buy-b')) return false;
+        b.tpOrderId = `tp-${b.id}`;
+        return true;
+      },
+    });
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b', 'buy-d'] });
+    assert.equal(res.success, true, res.message);
+    assert.equal(res.tpPending, true);
+    assert.equal(positionState.celestialBodies.length, 2);
+    const created = positionState.celestialBodies.find((/** @type {any} */ b) => b.id !== target.id);
+    assert.equal(created.tpOrderId, null);
+    const [movedSummary, keptSummary] = res.bodies;
+    assert.equal(movedSummary.tpPlaced, false);
+    assert.equal(movedSummary.tpPrice, 0);
+    assert.equal(keptSummary.tpPlaced, true);
+    assert.match(res.message, /sell pending reconciliation/);
+    assert.match(res.message, /kept \(sell at /);
+  });
+
+  it('says the original TP is pending when an aborted split cannot re-place it', async () => {
+    const { api, positionState, live } = splitHarness({ placeBodyTpWithRetry: async () => false });
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    // A fill during the cancel leaves the body with the moved buy gone.
+    live.orderExecutor = {
+      cancelBodyTpOrder: async () => {
+        target.buyOrders = target.buyOrders.filter((/** @type {any} */ e) => e.orderId !== 'buy-b');
+        return { cancelled: true, filled: false, filledSize: 0 };
+      },
+    };
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b'] });
+    assert.equal(res.success, false);
+    assert.match(res.message, /Split aborted/);
+    assert.match(res.message, /could not be re-placed and is pending reconciliation/);
+    assert.doesNotMatch(res.message, /was re-placed/);
+    assert.equal(positionState.celestialBodies.length, 1);
+  });
+
   it('refuses a TP backed by a single buy, an unknown buy, and a body at the body limit', async () => {
     const { api, positionState } = splitHarness();
     const single = body('buy-1', 0.01, 100);

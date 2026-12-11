@@ -655,7 +655,8 @@ const createOperatorActions = ({
         if (snapshot.tpOrderId) completeMergeSnapshot(snapshot);
         await placeBodyTpWithRetry(body, 'Split aborted');
         saveLiveState();
-        return { success: false, message: `Split aborted: ${plan.error} — the original TP was re-placed` };
+        const replaced = body.tpOrderId ? 'the original TP was re-placed' : 'its TP could not be re-placed and is pending reconciliation';
+        return { success: false, message: `Split aborted: ${plan.error} — ${replaced}` };
       }
       created = applyBodySplit(body, plan.halves);
       positionState.celestialBodies.push(created);
@@ -683,18 +684,24 @@ const createOperatorActions = ({
     saveLiveState();
     fillLedger.persist();
 
+    // The old TP is gone, so the split stays saved even when a half's sell
+    // failed both attempts: report that half as pending reconciliation (the
+    // next reconcile re-places it) rather than as fully placed.
     const summary = (/** @type {Object} */ b) => ({
       id: b.id, tier: b.tier, assetQty: b.assetQty, costBasis: b.costBasis, avgPrice: b.avgPrice,
-      tpPrice: b.tpPrice, buyCount: b.buyOrders?.length || 0,
+      tpPrice: b.tpOrderId ? b.tpPrice : 0, tpPlaced: Boolean(b.tpOrderId), buyCount: b.buyOrders?.length || 0,
     });
-    const message = `Split ${body.id.slice(-8)}: ${created.buyOrders.length} buy(s) → ${created.id.slice(-8)} (sell at ${fmtPrice(created.tpPrice)}), ${body.buyOrders?.length || 0} kept (sell at ${fmtPrice(body.tpPrice)})`;
-    logger.info(`✂️ [${exchange}] ${message}`);
+    const sellText = (/** @type {Object} */ b) => (b.tpOrderId ? `sell at ${fmtPrice(b.tpPrice)}` : 'sell pending reconciliation');
+    const tpPending = !created.tpOrderId || !body.tpOrderId;
+    const message = `Split ${body.id.slice(-8)}: ${created.buyOrders.length} buy(s) → ${created.id.slice(-8)} (${sellText(created)}), ${body.buyOrders?.length || 0} kept (${sellText(body)})`;
+    if (tpPending) logger.warn(`⚠️ [${exchange}] ${message}`);
+    else logger.info(`✂️ [${exchange}] ${message}`);
     tradeEvents.emitTradeEvent('body_split', exchange, `✂️ ${message}`, {
       sourceBodyId: body.id, newBodyId: created.id,
-      kept: summary(body), moved: summary(created),
+      kept: summary(body), moved: summary(created), tpPending,
     });
     if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
-    return { success: true, message, bodies: [summary(created), summary(body)] };
+    return { success: true, tpPending, message, bodies: [summary(created), summary(body)] };
   });
 
   /**

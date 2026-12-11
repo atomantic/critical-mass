@@ -1,3 +1,4 @@
 - Open Orders has a ✂ Split button on each take-profit that covers two or more buys. It moves the cheaper buys to a new take-profit and keeps the rest on the original. Choose where the line falls with Half the value, Half the buys, Below avg cost, or the slider. The dialog previews both halves and their sell prices before you confirm.
 - After a split, each take-profit sells at its automatic target, held as a manual target. Change either one with ✎, or use "Use automatic target" to hand it back to the engine.
 - A new Body Split notification reports each split.
+- If a take-profit cannot be placed after a split, the confirmation warns that its sell is pending instead of reporting a clean split.

@@ -212,7 +212,10 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       const result = await post('split-body', { bodyId: splitTp.bodyId, movedOrderIds })
       const data = result.data ?? {}
       if (result.ok && data.success) {
-        addToast({ type: 'success', title: 'TP split', message: data.message || 'Split into two TPs' })
+        // A saved split can still have a half whose sell failed to place.
+        addToast(data.tpPending
+          ? { type: 'warning', title: 'TP split, a sell is pending', message: data.message || 'Split saved; a sell order is pending reconciliation' }
+          : { type: 'success', title: 'TP split', message: data.message || 'Split into two TPs' })
         fetchStatus()
         fetchFills()
         setSplitTp(null)
