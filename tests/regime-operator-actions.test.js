@@ -213,12 +213,13 @@ describe('createOperatorActions (issue #1978)', () => {
       },
     });
     live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
-    live.marketState = { ...live.marketState, lastPrice: 123 };
+    live.marketState = { ...live.marketState, lastPrice: 123, ath: 400 };
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
     assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100, undefined]]);
     assert.equal(res.preview.currentPrice, 123);
+    assert.equal(res.preview.ath, 400);
     assert.equal(res.preview.exchangeBalance, 250);
     assert.equal(res.preview.levelCount, 1);
   });

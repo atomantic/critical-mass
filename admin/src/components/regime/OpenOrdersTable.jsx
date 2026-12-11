@@ -8,8 +8,15 @@ import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/
 import { formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import TargetModeBadge from './TargetModeBadge'
+import { useNow } from '../../hooks/useNow'
 
 export const REGIME_ORDER_TOUCH_TARGET = 'min-h-11 min-w-11 inline-flex items-center justify-center regime-order-touch-target'
+
+/** Live-counting order age; ticks on its own so the memoized table never re-renders for it. */
+function OrderAge({ placedAt }) {
+  const now = useNow()
+  return formatDuration(now - placedAt)
+}
 
 /**
  * RegimeDashboard "Open Orders" tables (sell/TP orders with their related buys,
@@ -81,7 +88,7 @@ function OpenOrdersTable({
   }
 
   const ordersWithCalcs = deriveOpenOrderRows(pendingOrdersList, {
-    bodyLookup, index: relationIndex, now: Date.now(),
+    bodyLookup, index: relationIndex,
   })
 
   // Find highest body TP price for roll-up button visibility
@@ -218,7 +225,7 @@ function OpenOrdersTable({
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
-                    {formatDuration(order.age)}
+                    <OrderAge placedAt={order.placedAt} />
                   </td>
                   <td className="py-2 text-center">
                     {(() => {
@@ -338,7 +345,7 @@ function OpenOrdersTable({
               <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
                 {formatUsd(order.size * order.price)}
               </td>
-              <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">{formatDuration(order.age)}</td>
+              <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs"><OrderAge placedAt={order.placedAt} /></td>
             </tr>
           ))}
         </tbody>

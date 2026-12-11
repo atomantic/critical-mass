@@ -725,6 +725,9 @@ const createOperatorActions = ({
         exchangeBalance,
         maxUsdcDeployed: config.maxUsdcDeployed,
         currentPrice: ctx.marketState.lastPrice,
+        // The ATH the floor is measured from, so an empty preview can say which
+        // ATH Drop % would reach the current price.
+        ath: ctx.marketState.ath > 0 ? ctx.marketState.ath : null,
       },
     };
   };

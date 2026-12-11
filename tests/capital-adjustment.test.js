@@ -92,6 +92,25 @@ test('deposited-capital clamp is reported ahead of a simultaneous max clamp', as
   assert.match(result.error, /deposited capital/);
 });
 
+test('a typed available target covers a position that is already above max', async () => {
+  const { computeCapitalAdjustment } = await load();
+  // Display clamps available to 0. The position costs 5000 more than max.
+  const apy = { availableCapital: 0, deployedInPosition: 15000, capitalBasis: 8000, maxUsdcDeployed: 10000 };
+
+  const result = computeCapitalAdjustment(apy, 1000);
+  assert.equal(result.ok, true);
+  assert.equal(result.noop, false);
+  assert.equal(result.delta, 6000);
+  assert.deepEqual(result.updates, { depositedCapital: 14000, maxUsdcDeployed: 16000 });
+});
+
+test('submitting the current over-max headroom changes nothing', async () => {
+  const { computeCapitalAdjustment } = await load();
+  const apy = { availableCapital: 0, deployedInPosition: 15000, capitalBasis: 8000, maxUsdcDeployed: 10000 };
+
+  assert.deepEqual(computeCapitalAdjustment(apy, -5000), { ok: true, noop: true, delta: 0 });
+});
+
 test('requires a server capital basis before producing a write', async () => {
   const { computeCapitalAdjustment } = await load();
   const result = computeCapitalAdjustment({ availableCapital: 500, maxUsdcDeployed: 1000 }, 750);
