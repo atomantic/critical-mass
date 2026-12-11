@@ -7,14 +7,18 @@ const util = require('node:util');
 
 /** @param {AsyncIterable<any>} source */
 module.exports = async function* quietReporter(source) {
-  /** @type {Map<number, { name: string, parentId: number, file?: string }>} */
+  // testId counts from 1 inside each test file's own subprocess, so ids from
+  // different files collide. Key every lookup by file as well as id.
+  /** @type {Map<string, { name: string, parentId: number, file?: string }>} */
   const tests = new Map();
   /** @type {Map<string, string>} */
   const stderr = new Map();
+  /** @param {any} data @param {number} [id] */
+  const keyOf = (data, id = data.testId) => `${data.entryFile || data.file || ''}\0${id}`;
   for await (const event of source) {
     const data = event.data;
     if (event.type === 'test:enqueue') {
-      tests.set(data.testId, {
+      tests.set(keyOf(data), {
         name: data.name,
         parentId: data.parentId,
         file: data.entryFile || data.file,
@@ -26,14 +30,14 @@ module.exports = async function* quietReporter(source) {
     } else if (event.type === 'test:stdout' && process.env.TEST_CONSOLE) {
       yield data.message;
     } else if (event.type === 'test:fail') {
-      const test = tests.get(data.testId);
+      const test = tests.get(keyOf(data));
       const file = data.entryFile || data.file || test?.file || 'unknown test file';
       // A failing parent suite only repeats its failing children.
       if (data.details?.error?.failureType === 'subtestsFailed') continue;
       const names = [data.name];
       let parentId = data.parentId;
-      while (parentId && tests.has(parentId)) {
-        const parent = tests.get(parentId);
+      while (parentId && tests.has(keyOf(data, parentId))) {
+        const parent = tests.get(keyOf(data, parentId));
         names.unshift(parent.name);
         parentId = parent.parentId;
       }
