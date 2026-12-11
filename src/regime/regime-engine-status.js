@@ -148,6 +148,11 @@ const buildRegimeEngineStatus = ({
     : []);
   const { pendingOrders, expectedGainAtTarget } = buildPendingOrderFinancials(orders, positionState, config);
   const autoSwitch = getLadderAutoSwitch(config, marketState);
+  const effectiveStaleMs = orderExecutor.capabilities?.liveReconciliation
+    ? orderExecutor.getEffectiveStaleMs()
+    : config.orderStaleMs;
+  // Same timeout the Fill Time Stats card shows, so "Stale" matches "Timeout".
+  const fillStaleMs = pendingEntry?.staleMs ?? effectiveStaleMs;
   return {
     isRunning,
     isDryRun,
@@ -173,8 +178,8 @@ const buildRegimeEngineStatus = ({
     dryRun: dryRunState ? { ...dryRunState, pendingOrders } : null,
     tpOptimizer: tpOptimizer.getStatus(),
     sizeOptimizer: sizeOptimizer.getStatus(),
-    fillTimeStats: fillLedger.getFillTimeStats ? fillLedger.getFillTimeStats(7) : null,
-    effectiveStaleMs: orderExecutor.capabilities?.liveReconciliation ? orderExecutor.getEffectiveStaleMs() : config.orderStaleMs,
+    fillTimeStats: fillLedger.getFillTimeStats ? fillLedger.getFillTimeStats(7, fillStaleMs) : null,
+    effectiveStaleMs,
     pendingEntryStaleMs: pendingEntry?.staleMs ?? null,
     // Include current config for real-time dashboard updates
     config: {

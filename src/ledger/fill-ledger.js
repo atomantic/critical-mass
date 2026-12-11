@@ -931,20 +931,28 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    */
   const getAllFills = () => Array.from(fills.values());
 
+  /** Fallback stale threshold when the caller does not supply the fund's timeout. */
+  const DEFAULT_FILL_STALE_MS = 30000;
   /**
    * Get fill time statistics for entry orders
    * @param {number} [sinceDays=7] - Only include fills from the last N days
+   * @param {number} [staleThresholdMs=30000] - An order is stale when its fill time exceeds this
    * @returns {{count: number, avgMs: number, minMs: number, maxMs: number, p50Ms: number, p90Ms: number, staleCount: number, staleRate: number}}
    */
-  const getFillTimeStatsUncached = (sinceDays = 7) => {
+  const getFillTimeStatsUncached = (sinceDays = 7, staleThresholdMs = DEFAULT_FILL_STALE_MS) => {
     const cutoff = Date.now() - (sinceDays * 24 * 60 * 60 * 1000);
 
-    // Get buy fills with fill time data
-    const fillsWithTime = Array.from(fills.values())
-      .filter(f => f.side === 'buy' && f.timestamp >= cutoff)
-      .map(f => f.fillTimeMs)
-      .filter(time => time != null)
-      .sort((a, b) => a - b);
+    // One sample per buy order: partial fills of the same order share an
+    // orderId, so keep the latest partial's fill time (when the order finished
+    // filling). Fills without an orderId stay one sample each.
+    const perOrder = new Map();
+    for (const [tradeId, f] of fills) {
+      if (f.side !== 'buy' || f.timestamp < cutoff || f.fillTimeMs == null) continue;
+      const key = f.orderId ? `order:${f.orderId}` : `trade:${tradeId}`;
+      const prev = perOrder.get(key);
+      if (prev === undefined || f.fillTimeMs > prev) perOrder.set(key, f.fillTimeMs);
+    }
+    const fillsWithTime = Array.from(perOrder.values()).sort((a, b) => a - b);
 
     if (fillsWithTime.length === 0) {
       return {
@@ -966,9 +974,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     const p50Index = Math.floor(fillsWithTime.length / 2);
     const p90Index = Math.floor(fillsWithTime.length * 0.9);
 
-    // Count "stale" fills (took longer than 30s default)
-    const staleThreshold = 30000; // 30 seconds
-    const staleCount = fillsWithTime.filter(t => t > staleThreshold).length;
+    // Count "stale" orders against the fund's effective stale timeout
+    const staleCount = fillsWithTime.filter(t => t > staleThresholdMs).length;
 
     return {
       count: fillsWithTime.length,
@@ -992,24 +999,25 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // `sinceDays` cutoff it approximates and keeps the 1Hz status-tick caller
   // (getState()) hitting cache on every call in between.
   const FILL_TIME_STATS_BUCKET_MS = 60 * 1000;
-  /** @type {{sinceDays: number, bucket: number, version: number, result: ReturnType<typeof getFillTimeStatsUncached>}|null} */
+  /** @type {{sinceDays: number, staleThresholdMs: number, bucket: number, version: number, result: ReturnType<typeof getFillTimeStatsUncached>}|null} */
   let cachedFillTimeStats = null;
   // Test-only: counts actual (non-cached) recomputations, mirroring
   // realizedRecomputeCount above.
   let fillTimeStatsRecomputeCount = 0;
-  const getFillTimeStats = (sinceDays = 7) => {
+  const getFillTimeStats = (sinceDays = 7, staleThresholdMs = DEFAULT_FILL_STALE_MS) => {
     const bucket = Math.floor(Date.now() / FILL_TIME_STATS_BUCKET_MS);
     if (
       cachedFillTimeStats &&
       cachedFillTimeStats.sinceDays === sinceDays &&
+      cachedFillTimeStats.staleThresholdMs === staleThresholdMs &&
       cachedFillTimeStats.bucket === bucket &&
       cachedFillTimeStats.version === ledgerVersion
     ) {
       return { ...cachedFillTimeStats.result };
     }
-    const result = getFillTimeStatsUncached(sinceDays);
+    const result = getFillTimeStatsUncached(sinceDays, staleThresholdMs);
     fillTimeStatsRecomputeCount += 1;
-    cachedFillTimeStats = { sinceDays, bucket, version: ledgerVersion, result };
+    cachedFillTimeStats = { sinceDays, staleThresholdMs, bucket, version: ledgerVersion, result };
     return { ...result };
   };
 
