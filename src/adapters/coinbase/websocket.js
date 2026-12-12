@@ -41,7 +41,7 @@ const MAX_USER_RETRIES = 3;
 const createCoinbaseWebSocketFeed = (exchange, config) => {
   const logger = createContextLogger({ exchange, pair: config.productId });
 
-  const userEnabled = Boolean(!config.publicOnly && ((config.apiKey && config.apiSecret) || config.getCredentials));
+  const userEnabled = Boolean(!config.publicOnly && config.apiKey && config.apiSecret);
   /** @type {'subscribed' | 'degraded' | null} null when the user channel is not configured */
   let userChannel = userEnabled ? 'degraded' : null;
   let userSocket = null;

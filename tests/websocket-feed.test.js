@@ -184,7 +184,12 @@ describe('coinbase user-channel credential refresh (#2980)', () => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     FakeWebSocket.reset();
     let current = { apiKey: 'organizations/o/apiKeys/old', apiSecret: privateKey };
-    const feed = createWebSocketFeed('coinbase', { productId: 'BTC-USD', getCredentials: () => current });
+    const feed = createWebSocketFeed('coinbase', {
+      productId: 'BTC-USD',
+      apiKey: 'organizations/o/apiKeys/old',
+      apiSecret: privateKey,
+      getCredentials: () => current,
+    });
     feed.connect();
     const sock = FakeWebSocket.instances[0];
     sock.open();
@@ -205,7 +210,12 @@ describe('coinbase user-channel credential refresh (#2980)', () => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     FakeWebSocket.reset();
     let current = null;
-    const feed = createWebSocketFeed('coinbase', { productId: 'BTC-USD', getCredentials: () => current });
+    const feed = createWebSocketFeed('coinbase', {
+      productId: 'BTC-USD',
+      apiKey: 'organizations/o/apiKeys/old',
+      apiSecret: privateKey,
+      getCredentials: () => current,
+    });
     feed.connect();
     const sock = FakeWebSocket.instances[0];
     sock.open();
@@ -217,6 +227,23 @@ describe('coinbase user-channel credential refresh (#2980)', () => {
     assert.equal(userSubs(sock).length, 1);
     assert.equal(kidOf(userSubs(sock)[0].jwt), 'organizations/o/apiKeys/recovered');
     assert.equal(feed.getStatus().userChannel, 'subscribed');
+    feed.disconnect();
+  });
+
+  it('keeps the user channel off when getCredentials is given without static keys', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    FakeWebSocket.reset();
+    const feed = createWebSocketFeed('coinbase', {
+      productId: 'BTC-USD',
+      getCredentials: () => ({ apiKey: 'organizations/o/apiKeys/new', apiSecret: privateKey }),
+    });
+    feed.connect();
+    const sock = FakeWebSocket.instances[0];
+    sock.open();
+    t.mock.timers.tick(USER_RETRY * 10);
+    assert.equal(userSubs(sock).length, 0, 'no user subscription without static keys');
+    assert.equal(feed.getStatus().userChannel, null);
+    assert.equal(FakeWebSocket.instances.length, 1, 'public feed is not disrupted by reconnects');
     feed.disconnect();
   });
 });
