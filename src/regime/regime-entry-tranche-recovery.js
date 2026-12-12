@@ -4,6 +4,7 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice, isFilledStatus } = require('../shared-utils');
 const { isBuyAlreadyCommitted, isUnsettledBuyRow, measureUnbookedOrderQty } = require('./regime-pure-helpers');
 const celestialHierarchy = require('./celestial-hierarchy');
+const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {object} EntryTrancheRecoveryDeps
@@ -252,7 +253,7 @@ const createEntryTrancheRecovery = ({
       // gone body's share mixed in) and its tranche records are sane (a
       // fill-price spread bounds the residual). Otherwise the order's average
       // stands in.
-      const rowUnitCosts = buyRows.map(f => ((f.quoteAmount || 0) + (f.netFee || 0)) / f.size);
+      const rowUnitCosts = buyRows.map(f => ((f.quoteAmount || 0) + quoteFeeOf(f, baseCurrency)) / f.size);
       const residualQty = ledger.size - measure.trancheQty;
       const residualUnit = Math.abs(residualQty - qty) <= EPS ? (ledger.cost - measure.trancheCost) / residualQty : NaN;
       const unitCost = residualUnit >= Math.min(...rowUnitCosts) * (1 - 1e-6) && residualUnit <= Math.max(...rowUnitCosts) * (1 + 1e-6)

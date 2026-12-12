@@ -397,6 +397,42 @@ describe('startup recovery of an unbooked tranche of a body-owned entry (issue #
   });
 });
 
+describe('a base-asset fee never counts as quote dollars in a recovered tranche cost (#2979)', () => {
+  // The body holds t1 at a lower cost than the market price, so the residual
+  // unit cost (~50667) sits above every row's quote cost (50000). Only a row
+  // cost that wrongly adds the base-asset fee as dollars (up to 51000) would
+  // accept that residual as the tranche's cost.
+  const bookRecoveredCost = async (pair, feeAsset) => {
+    const row = (t) => ({ ...t, netFee: 4, commissionAsset: feeAsset });
+    writePreFixFund(pair, {
+      ledger: (seed) => {
+        seed.ingestFill(row(T1), Date.now() - 60000);
+        seed.annotateFillsByOrderId(ORDER_ID, { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP });
+        seed.ingestFill(row(T2));
+      },
+      bodies: [legacyBody(0.004, { costBasis: 0.004 * 49000, avgPrice: 49000,
+        buyOrders: [{ orderId: ORDER_ID, price: 49000, assetQty: 0.004, sizeUsdc: 0.004 * 49000, filledAt: Date.now() - 45000 }] })],
+      entry: { orderId: ORDER_ID, price: PRICE, assetQty: 0.016, sizeUsdc: 800, placedAt: Date.now() - 60000 },
+    });
+    const { eng } = await bootEngine(pair, { openOrders: [OPEN_ENTRY], orders: {}, fills: [T1, T2] });
+    return eng._getPositionState().celestialBodies.find(b => b.id !== 'body-b-756');
+  };
+
+  it('ignores a base-asset fee when bounding the residual unit cost', async () => {
+    const recovered = await bookRecoveredCost('XTEST-USDC', 'XTEST');
+    assert.ok(recovered, 'the unbooked tranche becomes a body');
+    assert.ok(near(recovered.costBasis, 300), `falls back to the order average (got ${recovered.costBasis})`);
+  });
+
+  it('still counts a quote-currency fee in the row unit cost', async () => {
+    const recovered = await bookRecoveredCost('YTEST-USDC', 'USDC');
+    assert.ok(recovered, 'the unbooked tranche becomes a body');
+    // Ledger cost is 500 + 8 fees; the residual (508 - 196) / 0.006 = 52000 is
+    // outside every row's bounds, so the order average (50800) stands in.
+    assert.ok(near(recovered.costBasis, 0.006 * 50800), `got ${recovered.costBasis}`);
+  });
+});
+
 describe('the #607 seal and an unowned entry\'s ledger-only rows (issue #756)', () => {
   it('counts rows the old startup ingest left unbooked as open, not as sold', async () => {
     const pair = '__teststartupowned756_g__';

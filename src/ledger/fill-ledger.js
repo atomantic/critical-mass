@@ -561,7 +561,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // Synthetic coverage reconciliation (issue #1613): planners and mutators
   // bound to this ledger's maps; dirty flag, persistence and version stay here.
   const coverage = createSyntheticCoverage({
-    fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds,
+    fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds, baseCurrency,
   });
 
   /**

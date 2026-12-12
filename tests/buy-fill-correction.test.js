@@ -69,6 +69,18 @@ describe('terminal buy economic reconciliation (#836)', () => {
     return { ledger, cycleId };
   };
 
+  it('does not turn a base-asset fee on the real execution into a dollar cost correction (#2979)', () => {
+    const { ledger } = seed();
+    ledger.ingestFill({ ...real('base-fee', 1, 100, 0.5), commissionAsset: 'BTC' });
+    near(position().celestialBodies[0].costBasis, 100);
+  });
+
+  it('still corrects cost by a quote-currency fee on the real execution (#2979)', () => {
+    const { ledger } = seed();
+    ledger.ingestFill({ ...real('quote-fee', 1, 100, 0.5), commissionAsset: 'USDC' });
+    near(position().celestialBodies[0].costBasis, 100.5);
+  });
+
   it('replaces higher then lower economics, preserving quantity, residual and TP identity across reload', () => {
     let { ledger, cycleId } = seed();
     ledger.ingestFill(real('higher', 0.4, 110, 1), null, { skipPersist: true });
@@ -326,5 +338,21 @@ describe('terminal buy economic reconciliation (#836)', () => {
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });
     ledger = createLedger();
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });
+  });
+});
+
+describe('planBuyCorrection fee currency (#2979)', () => {
+  const { planBuyCorrection } = require('../src/ledger/buy-fill-correction');
+  const plan = (feeAsset, bodyCostBasis) => planBuyCorrection([
+    { tradeId: 'b1', orderId: 'buy', side: 'buy', size: 1, quoteAmount: 100, netFee: 0.5, feeAsset, consumedBy: { sale: 1 } },
+    { tradeId: 's1', orderId: 'sale', side: 'sell', size: 1, quoteAmount: 110, bodyCostBasis, bodyPnl: 10 },
+  ], 'buy', 2, 'correction', 'BTC');
+
+  it('excludes a base-asset fee from the linked buy cost, so the full consumption keeps its whole delta', () => {
+    near(plan('BTC', 100).sells[0].costDelta, 2);
+  });
+
+  it('still adds a quote-currency fee to the linked buy cost', () => {
+    near(plan('USDC', 100.5).sells[0].costDelta, 2);
   });
 });

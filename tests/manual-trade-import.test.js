@@ -2143,6 +2143,32 @@ describe('Manual Trade Import', () => {
       assert.equal(store.getAll().length, 1);
     });
 
+    it('excludes a base-asset fee from body cost basis on create and extend (#2979)', async () => {
+      const baseFee = (tradeId, size, price) => makeFill({ tradeId, side: 'buy', price, size,
+        commission: 0.00001, totalCommission: 0.00001, commissionAsset: 'BTC' });
+      const first = baseFee('base-fee-1', 0.002, 90000);
+      const second = baseFee('base-fee-2', 0.001, 92000);
+      const fillsByOrder = { 'buy-1': [first] };
+      const bodies = [];
+      const extendCalls = [];
+      const importer = createImporter({
+        adapter: createFakeAdapter({ fillsByOrder }),
+        injectBody: async (body) => { bodies.push(body); return { tpPlaced: true }; },
+        extendBody: (bodyId, totals) => {
+          extendCalls.push(totals);
+          bodies[0].costBasis = totals.costBasis;
+          return { success: true, bodyId, tier: bodies[0].tier };
+        },
+      });
+
+      assert.equal((await importer.importBuy({ buyOrderId: 'buy-1', createBody: true })).success, true);
+      assert.ok(Math.abs(bodies[0].costBasis - 180) < 1e-9, `created cost basis ${bodies[0].costBasis} must be notional only`);
+
+      fillsByOrder['buy-1'] = [first, second];
+      assert.equal((await importer.importBuy({ buyOrderId: 'buy-1', createBody: true })).extended, true);
+      assert.ok(Math.abs(extendCalls[0].costBasis - (180 + 92)) < 1e-9, `extended cost basis ${extendCalls[0].costBasis} must be notional only`);
+    });
+
     // Issue #726: the top-of-function retry guard only checks whether a body
     // already exists for this buyOrderId — it never asks whether MORE of the
     // order has filled since. If the order was still filling when first

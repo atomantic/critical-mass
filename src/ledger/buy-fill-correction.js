@@ -5,7 +5,7 @@
  * between files resumes without applying a dollar delta twice.
  */
 const { roundUSDC } = require('../regime/volatility-utils');
-const { isBodyOwnedFill } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const { syncPositionState } = require('../regime/celestial-hierarchy');
 
 const pendingError = (reason) => Object.assign(new Error(`Buy economic correction pending: ${reason}`), {
@@ -14,13 +14,13 @@ const pendingError = (reason) => Object.assign(new Error(`Buy economic correctio
 });
 
 /** Plan consumed cost from per-order links, never from global FIFO. */
-const planBuyCorrection = (allFills, orderId, costDelta, id) => {
+const planBuyCorrection = (allFills, orderId, costDelta, id, baseCurrency) => {
   const orders = new Map();
   for (const fill of allFills) {
     if (fill.side !== 'buy') continue;
     const order = orders.get(fill.orderId) || { size: 0, cost: 0, consumedBy: {}, owned: false, legacy: false };
     order.size += fill.size;
-    order.cost += fill.quoteAmount + fill.netFee;
+    order.cost += fill.quoteAmount + quoteFeeOf(fill, baseCurrency);
     order.owned ||= isBodyOwnedFill(fill);
     order.legacy ||= !fill.consumedBy && Number(fill.consumedCostFraction) > 0;
     for (const [sell, qty] of Object.entries(fill.consumedBy || {})) {

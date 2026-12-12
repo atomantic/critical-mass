@@ -27,13 +27,14 @@
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { planBuyCorrection } = require('./buy-fill-correction');
 const { planSellCorrection } = require('./sell-fill-correction');
-const { isBodyOwnedFill } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const { ORDER_LEVEL_FIELDS } = require('./fill-ledger-recalc');
 
 /**
  * @typedef {import('../types').Fill} Fill
  * @typedef {Object} CoverageState
  * @property {Map<string, Fill>} fills - tradeId -> fill
+ * @property {string} [baseCurrency] - Fund base asset; a fee charged in it is not quote dollars
  * @property {Map<string, Set<string>>} cycleIndex - cycleId -> tradeIds
  * @property {Map<string, number>} orderSizeIndex - orderId -> recorded size
  * @property {Map<string, Set<string>>} orderIdIndex - orderId -> tradeIds
@@ -85,13 +86,16 @@ const isUnresolvedSyntheticCoverage = (fill) =>
 /**
  * @param {Map<string, Fill>} fills
  */
-const planCorrectionIfEconomicsDiffer = (fills, fill, covered, executionTotals, allocations) => {
+const planCorrectionIfEconomicsDiffer = (fills, fill, covered, executionTotals, allocations, baseCurrency) => {
   let buyCorrection;
   let sellCorrection;
   if (!ECONOMIC_FIELDS.every(key => equivalent(executionTotals[key], covered[key]))) {
     if (fill.side === 'buy') {
+      // The cost delta is quote dollars: a base-asset fee on either side is not part of it.
+      const executionFee = quoteFeeOf({ ...fill, netFee: executionTotals.netFee }, baseCurrency);
+      const coveredFee = allocations.reduce((sum, a) => sum + quoteFeeOf({ ...a.row, ...a.priorEconomics }, baseCurrency), 0);
       buyCorrection = planBuyCorrection(Array.from(fills.values()), fill.orderId,
-        executionTotals.quoteAmount + executionTotals.netFee - covered.quoteAmount - covered.netFee, fill.tradeId);
+        executionTotals.quoteAmount + executionFee - covered.quoteAmount - coveredFee, fill.tradeId, baseCurrency);
     } else {
       sellCorrection = planSellCorrection(allocations, fill.tradeId);
     }
@@ -102,7 +106,7 @@ const planCorrectionIfEconomicsDiffer = (fills, fill, covered, executionTotals, 
 /**
  * @param {Map<string, Fill>} fills
  */
-const planPreservedCoverage = (fills, fill, covered, coveredSize) => {
+const planPreservedCoverage = (fills, fill, covered, coveredSize, baseCurrency) => {
   let remaining = coveredSize;
   const allocations = [];
   const reported = {
@@ -129,7 +133,7 @@ const planPreservedCoverage = (fills, fill, covered, coveredSize) => {
   }
   const syntheticTotals = sumEconomics(allocations.map(allocation => allocation.priorEconomics));
   const executionTotals = sumEconomics(allocations);
-  const corrections = planCorrectionIfEconomicsDiffer(fills, fill, syntheticTotals, executionTotals, allocations);
+  const corrections = planCorrectionIfEconomicsDiffer(fills, fill, syntheticTotals, executionTotals, allocations, baseCurrency);
   const newSize = roundAsset(Math.max(0, reported.size - coveredSize));
   const newQuote = Math.max(0, reported.quoteAmount - executionTotals.quoteAmount);
   const newFee = Math.max(0, reported.fee - executionTotals.fee);
@@ -170,7 +174,7 @@ const planPreservedCoverage = (fills, fill, covered, coveredSize) => {
 /**
  * @param {Map<string, Fill>} fills
  */
-const planReplacedCoverage = (fills, fill, covered, annotations) => {
+const planReplacedCoverage = (fills, fill, covered, annotations, baseCurrency) => {
   let remaining = fill.size;
   const replacements = [];
   const allocations = [];
@@ -195,7 +199,7 @@ const planReplacedCoverage = (fills, fill, covered, annotations) => {
     remaining = roundAsset(remaining - quantity);
   }
   const syntheticTotals = sumEconomics(allocations.map(allocation => allocation.priorEconomics));
-  const corrections = planCorrectionIfEconomicsDiffer(fills, fill, syntheticTotals, fill, allocations);
+  const corrections = planCorrectionIfEconomicsDiffer(fills, fill, syntheticTotals, fill, allocations, baseCurrency);
   const inheritedAnnotations = {};
   const anchor = covered[0];
   for (const key of annotations) {
@@ -232,9 +236,9 @@ const coverageRequiresPreservation = (fill, covered, total, annotations) => {
  * only excess quantity becomes a new tranche. Both plans publish correction
  * journals before their accounting targets are updated.
  * @param {Fill} fill - the normalized real execution
- * @param {{fills: Map<string, Fill>, syntheticOrders: Set<string>}} state
+ * @param {{fills: Map<string, Fill>, syntheticOrders: Set<string>, baseCurrency?: string}} state
  */
-const reconcileSyntheticCoverage = (fill, { fills, syntheticOrders }) => {
+const reconcileSyntheticCoverage = (fill, { fills, syntheticOrders, baseCurrency }) => {
   if (isSyntheticCoverage(fill) || !syntheticOrders.has(fill.orderId)) return null;
   const covered = Array.from(fills.values())
     .filter(row => row.orderId === fill.orderId && row.side === fill.side && isUnresolvedSyntheticCoverage(row))
@@ -250,8 +254,8 @@ const reconcileSyntheticCoverage = (fill, { fills, syntheticOrders }) => {
     'cycleId', 'bodyBooked', 'capitalCredited', 'capitalCreditedSize'];
   const preserveCoverage = coverageRequiresPreservation(fill, covered, total, annotations);
   return preserveCoverage
-    ? planPreservedCoverage(fills, fill, covered, Math.min(fill.size, total))
-    : planReplacedCoverage(fills, fill, covered, annotations);
+    ? planPreservedCoverage(fills, fill, covered, Math.min(fill.size, total), baseCurrency)
+    : planReplacedCoverage(fills, fill, covered, annotations, baseCurrency);
 };
 
 /**
