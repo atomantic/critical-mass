@@ -17,7 +17,7 @@ export const REGIME_TOOLTIPS = {
       <div className="font-semibold text-gray-200 mb-1">Micro Regime</div>
       <div className="mb-1">Short-term market state derived from 1m ATR, realized volatility vs baseline, and VWAP distance.</div>
       <div><span className="text-green-400">HARVEST</span>: calm / mean-reverting → uses Harvest Scale (default 1.0x). The <em>most aggressive</em> buy/sell cycling mode — &quot;harvest&quot; refers to harvesting micro cycles, NOT selling out.</div>
-      <div><span className="text-yellow-400">CAUTION</span>: volatility expanding → sizing scaled by Caution Scale.</div>
+      <div><span className="text-yellow-400">CAUTION</span>: volatility expanding → sizing scaled by Caution Scale, take-profit widened by Caution TP Multiplier.</div>
       <div><span className="text-red-400">TREND</span>: strong directional move → entries blocked unless <code>Trend Scale &gt; 0</code>.</div>
     </>
   ),

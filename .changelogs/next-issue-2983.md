@@ -1,0 +1,1 @@
+- Added a **Caution TP Multiplier** setting (Regime Scaling card, default 1.5, range 0.5 to 5). It replaces the fixed 1.5x take-profit widening the engine applied in CAUTION, so existing funds behave exactly as before until you change it. Presets leave it alone.

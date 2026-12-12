@@ -74,6 +74,11 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     preset: { order: 8, conservative: 0.15, moderate: 0.35, aggressive: 0.6, maximum: 1 },
   },
   {
+    key: 'cautionTpMult', default: 1.5, type: 'number', min: 0.5, max: 5,
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Caution TP Multiplier',
+    hint: 'Widens the take-profit % while the regime is CAUTION (1 = no widening)',
+  },
+  {
     key: 'trendScale', default: 0, type: 'number', min: 0, max: 10,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Trend Scale',
     hint: 'Size multiplier in strong trends (0 = no entries)',

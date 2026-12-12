@@ -90,6 +90,25 @@ describe('createTpPlacement (issue #1980)', () => {
     ]);
   });
 
+  it('cautionTpMult widens only the CAUTION take-profit and falls back to 1.5 when absent or invalid', () => {
+    let mode = 'CAUTION';
+    const { api, live, config } = make({ regimeDetector: { getMode: () => mode } });
+    live.marketState = { recentSwing: 2, lastPrice: 100 };
+    config.tpMaxPercent = 20;
+    assert.equal(config.cautionTpMult, 1.5); // shared default reaches the config
+    assert.equal(api.calculateDynamicTpPercent(), 3);
+    delete config.cautionTpMult;
+    assert.equal(api.calculateDynamicTpPercent(), 3);
+    config.cautionTpMult = NaN;
+    assert.equal(api.calculateDynamicTpPercent(), 3);
+    config.cautionTpMult = 2;
+    assert.equal(api.calculateDynamicTpPercent(), 4);
+    mode = 'HARVEST';
+    assert.equal(api.calculateDynamicTpPercent(), 2);
+    mode = 'TREND';
+    assert.equal(api.calculateDynamicTpPercent(), 1.6);
+  });
+
   it('the dynamic TP percent reads market state at call time, scales by regime and macro, and clamps', () => {
     let mode = 'HARVEST';
     const { api, live } = make({ regimeDetector: { getMode: () => mode } });
