@@ -1,11 +1,11 @@
 // @ts-check
 /**
  * #424 — tpAutoManaged writes tpMinPercent/tpMaxPercent/holdbackRatio straight
- * into live config.json (src/regime-engine.js:776-795), and nothing guarded
+ * into live config.json (src/regime/regime-engine.js:776-795), and nothing guarded
  * that write-back: the safety bounds (tpAbsoluteMin/tpAbsoluteMax), the
  * minimum-spread rule (tpMax >= tpMin * 1.5), the per-adjustment rate limiter
  * (tpMaxChangePercent), and the empty-histogram/no-op refusal all lived in
- * src/tp-optimizer.js:calculateAdjustment with zero test coverage. This pins
+ * src/regime/tp-optimizer.js:calculateAdjustment with zero test coverage. This pins
  * the exact clamp boundaries and the refuse-to-write cases.
  */
 const { describe, it } = require('node:test');
@@ -19,7 +19,7 @@ const { createRegimeEngine } = require('../src/regime/regime-engine');
 // ============================================================================
 
 /**
- * Baseline config mirroring src/tp-optimizer.js's defaults. `tpAutoManaged`
+ * Baseline config mirroring src/regime/tp-optimizer.js's defaults. `tpAutoManaged`
  * is off by default so recordBodyFill()'s internal evaluate() never fires
  * mid-loop while feeding synthetic data — clamp behavior is asserted via the
  * exposed `_calculateAdjustment` test hook instead, so it isn't entangled
@@ -69,7 +69,7 @@ describe('tp-optimizer absolute bounds (tpAbsoluteMin / tpAbsoluteMax)', () => {
     assert.ok(adjustment, 'expected an adjustment to be proposed');
     assert.ok(adjustment.tpMinPercent >= 0.05, `tpMinPercent ${adjustment.tpMinPercent} must be >= tpAbsoluteMin`);
     assert.ok(adjustment.tpMaxPercent <= 5.0, `tpMaxPercent ${adjustment.tpMaxPercent} must be <= tpAbsoluteMax`);
-    // Pin the exact clamp math (src/tp-optimizer.js:453-455): min is capped
+    // Pin the exact clamp math (src/regime/tp-optimizer.js:453-455): min is capped
     // at half of tpAbsoluteMax, max is capped at tpAbsoluteMax itself.
     assert.equal(adjustment.tpMinPercent, 2.5);
     assert.equal(adjustment.tpMaxPercent, 5.0);
@@ -107,7 +107,7 @@ describe('tp-optimizer minimum spread (tpMaxPercent >= tpMinPercent * 1.5)', () 
     // (a healthy 4.5x natural ratio). But an operator-configured tpAbsoluteMin
     // of 0.2 floors tpMin to 0.2, which would leave tpMax (still 0.225) BELOW
     // 1.5x the floored tpMin (0.3) — this is the "raw percentiles invert"
-    // case the code's explicit re-check (src/tp-optimizer.js:457-460) guards
+    // case the code's explicit re-check (src/regime/tp-optimizer.js:457-460) guards
     // against.
     const optimizer = makeOptimizer({ tpAbsoluteMin: 0.2 });
     feedCycles(optimizer, 0.01, 15);

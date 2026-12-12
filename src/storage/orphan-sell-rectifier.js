@@ -4,7 +4,7 @@
  * that no celestial body tracks (an "untracked" sell).
  *
  * Ownership is proven only by the fund-scoped client order id every regime
- * placement carries (src/engine-client-order-id.js). The cases, first match
+ * placement carries (src/engine/engine-client-order-id.js). The cases, first match
  * wins:
  *
  *   1. Engine tag, unfilled, and exactly one body without a TP would be given

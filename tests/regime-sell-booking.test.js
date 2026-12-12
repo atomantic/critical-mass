@@ -1,7 +1,7 @@
 // @ts-check
 // Issue #1607: the fill-booking decisions in regime-engine's sell handlers
 // (handleBodyTpFill, commitMergedSnapshotSell, handleUntrackedSellFill,
-// ingestOrderFillEvidence) live in src/regime-sell-booking.js as pure
+// ingestOrderFillEvidence) live in src/regime/regime-sell-booking.js as pure
 // planners. These tests pin them two ways: named holdback / partial fixtures
 // (the P&L model in AGENTS.md), and a property sweep against reference
 // copies of the pre-extraction inline code, so any drift in a formula, a

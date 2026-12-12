@@ -208,7 +208,7 @@
  * @property {string} createdTime - ISO timestamp
  * @property {string|null} [clientOrderId] - Client order id the order was placed with
  *   (Coinbase/Gemini `client_order_id`, Crypto.com `client_oid`); null when absent.
- *   Regime-engine orders carry a fund-scoped id (src/engine-client-order-id.js).
+ *   Regime-engine orders carry a fund-scoped id (src/engine/engine-client-order-id.js).
  */
 
 /**

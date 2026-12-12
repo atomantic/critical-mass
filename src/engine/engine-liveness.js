@@ -12,7 +12,7 @@
  *
  * `regime-engine-running.json` looks like a heartbeat and is not one: it is
  * written once on start (`{"running":true,...}`) and once on stop
- * (`engine-lifecycle-handlers.js:119,190`), so its mtime is the *start* time.
+ * (the engine writes it on start and again on stop), so its mtime is the *start* time.
  * Treating a stale mtime as "stopped" green-lights a repair under an engine
  * that has simply been up a while, and treating an ABSENT file as "stopped" is
  * worse still — the file is missing on any fund whose directory was recreated,
@@ -168,7 +168,7 @@ const checkGatewayStopped = async ({ defaultPort = PORTS.API } = {}) => {
 /**
  * Hold the gateway's listen addresses for the whole CLI write. A probe alone
  * is a point-in-time answer; the gateway binds before it starts any writer and
- * exits when a bind fails (src/gateway-app.js), so while these listeners are held no
+ * exits when a bind fails (src/gateway/gateway-app.js), so while these listeners are held no
  * gateway can start a DCA cycle, and a second CLI write is refused too. Binds
  * every host the gateway could pick (remote listening allowed: a superset) on
  * $PORT and the PM2 port. Call after checkGatewayStopped — a held loopback

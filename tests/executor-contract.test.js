@@ -291,7 +291,7 @@ describe('Required methods stay live-called (issue #678)', () => {
   // behavior) in both executors, but nothing in src/ or scripts/ ever called
   // them — only this test file and order-executor.test.js did. This test
   // guards against that recurring: every REQUIRED_EXECUTOR_METHODS entry
-  // must be reachable from src/regime-engine.js, the only production caller
+  // must be reachable from src/regime/regime-engine.js, the only production caller
   // of the executor contract, unless explicitly carved out below. The engine's
   // extracted sub-modules (src/regime-*.js) reach the executor through a
   // `getOrderExecutor()` accessor; startup recovery (issue #1601) is the only

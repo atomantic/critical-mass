@@ -1,5 +1,5 @@
 // @ts-check
-// issue #1973 — fund data-directory resolution lives in src/fund-paths.js.
+// issue #1973 — fund data-directory resolution lives in src/config/fund-paths.js.
 //
 // About 124 test sites redirect the data directory by patching
 // `fundPaths.getExchangeDataDir`. That only works because the resolvers call it

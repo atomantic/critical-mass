@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Contract for the admin realtime bus (src/realtime-bus.js) over a real HTTP
+ * Contract for the admin realtime bus (src/gateway/realtime-bus.js) over a real HTTP
  * server, real operator authentication and Node's global WebSocket client:
  * the upgrade-time operator check, room delivery, broadcast, unsubscribe,
  * client events, shutdown refusal, credential revocation, heartbeats and

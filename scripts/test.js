@@ -170,7 +170,7 @@ function runOwned(options = {}) {
   // CI only: on a dev box the PM2 engines legitimately write data/ while tests run.
   const liveBefore = !options.childArgs && process.env.CI ? listLiveData() : null;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), ROOT_PREFIX));
-  // Disposable data root: src/paths.js resolves DATA_DIR from this, so the
+  // Disposable data root: src/config/paths.js resolves DATA_DIR from this, so the
   // suite can never reach the checkout's live data/.
   const dataRoot = path.join(root, 'data');
   fs.mkdirSync(dataRoot);

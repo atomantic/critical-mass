@@ -108,7 +108,7 @@ const createGateway = () => {
   const ALLOW_REMOTE_LISTEN = operatorAuth.hasPassword() || operatorAuth.hasRemoteBootstrap();
   const LISTEN_HOSTS = resolveListenHosts(process.env.HOST, undefined, { allowRemote: ALLOW_REMOTE_LISTEN });
 
-  // Admin realtime bus (src/realtime-bus.js). Upgrades are refused while the
+  // Admin realtime bus (src/gateway/realtime-bus.js). Upgrades are refused while the
   // gateway drains and need an operator session or bearer password from this
   // gateway's own origin or a configured CORS_ORIGINS entry; inbound client
   // events are dropped while stopping.
@@ -307,7 +307,7 @@ const createGateway = () => {
 
   // ============ Error Handling ============
 
-  // Centralized JSON error boundary (issue #530) — see src/error-middleware.js
+  // Centralized JSON error boundary (issue #530) — see src/gateway/error-middleware.js
   // for the implementation (kept in its own module so it can be unit-tested
   // directly). Registered here, after every route registration, the static
   // file server, and the SPA catch-all, as a 4-arity function so Express

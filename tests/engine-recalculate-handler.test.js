@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Tests for src/engine-recalculate-handler.js (issue #505): the extracted
+ * Tests for src/engine/engine-recalculate-handler.js (issue #505): the extracted
  * `regime:recalculate` IPC handler.
  *
  * These invoke the real, unmodified `registerEngineRecalculateHandler`

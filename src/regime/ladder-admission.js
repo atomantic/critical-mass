@@ -3,9 +3,9 @@
 
 /**
  * Shared ladder admission, risk-cap planning, and post-cancel state sync used
- * by both automatic ladder entry (`src/regime-entry.js`), manual ladder
- * rebuild/cancel (`src/regime-operator-actions.js`), and cycle resets
- * (`src/regime-engine.js`) so the entry and operator paths cannot diverge.
+ * by both automatic ladder entry (`src/regime/regime-entry.js`), manual ladder
+ * rebuild/cancel (`src/regime/regime-operator-actions.js`), and cycle resets
+ * (`src/regime/regime-engine.js`) so the entry and operator paths cannot diverge.
  */
 
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');

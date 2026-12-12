@@ -289,7 +289,7 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
 
 /**
  * Both registrations share one convertingFunds set and the lifecycle's
- * isStartInFlight, exactly as src/engine-main.js wires them.
+ * isStartInFlight, exactly as src/engine/engine-main.js wires them.
  */
 const createEngineProcess = ({ fence }) => {
   const calls = [];

@@ -8,9 +8,9 @@
  * state the operator was trying to replace.
  *
  * Covers:
- *  - src/migration.js: normalizeExchangeTreeToPairs as a root-relative,
+ *  - src/config/migration.js: normalizeExchangeTreeToPairs as a root-relative,
  *    idempotent, skip-on-conflict relocation of staged files.
- *  - src/backup-service.js: the translation running inside the staging tree
+ *  - src/backup/backup-service.js: the translation running inside the staging tree
  *    (so the rollback journal covers the translated destinations), the pair
  *    coming from the archive's snapshot, the pre-write abort when no pair can
  *    be resolved, and inspectBackup's pre-flight disclosure.

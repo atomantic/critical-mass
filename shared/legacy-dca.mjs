@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * What counts as an unconverted Simple DCA record. Shared by the gateway's
- * startup inventory (src/dca-deprecation.js, GET /api/legacy-dca) and the fund
+ * startup inventory (src/dca-legacy/dca-deprecation.js, GET /api/legacy-dca) and the fund
  * dashboard's Convert DCA panel, so both report the same counts.
  * Pure counting: nothing here reads or writes files.
  */

@@ -9,10 +9,10 @@
  * marker telling the next start that the data directory was a mixed generation.
  *
  * Covers:
- *  - src/restore-apply.js: whole-set validation, atomic (temp+rename) replacement,
+ *  - src/backup/restore-apply.js: whole-set validation, atomic (temp+rename) replacement,
  *    rollback on an injected mid-apply failure, incomplete-recovery status when
  *    the rollback itself fails, and restart recovery from the retained journal.
- *  - src/backup-service.js: an end-to-end create → corrupt → restore where the
+ *  - src/backup/backup-service.js: an end-to-end create → corrupt → restore where the
  *    application fails leaves state/config/ledger coherent at their pre-restore
  *    generation.
  *

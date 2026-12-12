@@ -1,7 +1,7 @@
 // @ts-check
 //
 // Issue #1335: cycle recalculation is planned by a pure function
-// (src/fill-ledger-recalc.js) and applied by the ledger. recalculateCycles
+// (src/ledger/fill-ledger-recalc.js) and applied by the ledger. recalculateCycles
 // applies the plan; previewRecalculateCycles returns it without applying.
 //
 // The pinned snapshot below was produced by the pre-extraction

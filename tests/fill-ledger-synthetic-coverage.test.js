@@ -2,7 +2,7 @@
 //
 // Issue #1613 (seam 1): synthetic coverage reconciliation — matching a real
 // exchange execution against the terminal order-status fallback row that
-// stood in for it — lives in src/fill-ledger-synthetic-coverage.js. The
+// stood in for it — lives in src/ledger/fill-ledger-synthetic-coverage.js. The
 // planners are pure over the ledger's fills; the mutators take the ledger's
 // maps and sets explicitly. createFillLedger keeps the same ingestFill
 // behavior and the same `_test.reconcileSyntheticCoverage` hook.

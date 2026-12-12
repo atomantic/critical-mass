@@ -807,7 +807,7 @@ describe('dca-converter fund routing (issue #414)', () => {
   // state one file at a time, so a failure at the last write left the import
   // committed on one side and retryable on the other; each retry appended a
   // duplicate body and attributed the DCA allocation again. The import is now
-  // one recoverable transaction (src/dca-conversion-transaction.js).
+  // one recoverable transaction (src/dca-legacy/dca-conversion-transaction.js).
   describe('DCA imports are recoverable and idempotent (issue #860)', () => {
     const txn = require('../src/dca-legacy/dca-conversion-transaction');
     const FILES = ['fill-ledger.json', 'regime-state.json', 'state.json'];

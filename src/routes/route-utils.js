@@ -153,7 +153,7 @@ const sendIpcFailure = (res, result) => {
 /**
  * Wrap an async route handler so a thrown error or rejected promise is
  * forwarded to Express's error pipeline via `next(err)` — funneled into the
- * JSON error-handling middleware registered in src/gateway-app.js — instead of
+ * JSON error-handling middleware registered in src/gateway/gateway-app.js — instead of
  * becoming an unhandled rejection or falling through to Express's built-in
  * HTML error page (issue #530). Express 5 already forwards a rejected
  * handler promise to `next(err)` automatically, but wrapping keeps each

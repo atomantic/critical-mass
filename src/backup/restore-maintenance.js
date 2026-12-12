@@ -3,14 +3,14 @@
  * Restore Maintenance Lock
  *
  * A backup restore overwrites the same files that the gateway's own writers
- * (UpDown, sentinel, scheduled DCA) and the operator API mutate. While a
+ * (UpDown, sentinel) and the operator API mutate. While a
  * restore is in flight the gateway must behave as a single writer: no other
  * mutation may land between "writers confirmed stopped" and "restored files
  * applied", or the restored snapshot is silently partially overwritten.
  *
  * The lock is process-local (the gateway is a single process) and deliberately
  * dumb: acquire, release, ask. Engine processes are quiesced separately over
- * IPC — see `src/restore-coordinator.js`.
+ * IPC — see `src/backup/restore-coordinator.js`.
  */
 
 /** @type {{reason: string, startedAt: number, guardWrites: boolean} | null} */

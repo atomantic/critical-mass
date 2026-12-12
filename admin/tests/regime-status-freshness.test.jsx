@@ -42,7 +42,7 @@ function runningStatus(lastPrice = 60000) {
   }
 }
 
-// Shape of src/regime-status.js buildStoppedRegimeStatus (market service while stopped).
+// Shape of src/regime/regime-status.js buildStoppedRegimeStatus (market service while stopped).
 function stoppedStatus(lastPrice = 60100, extra = {}) {
   return {
     isRunning: false, health: { mode: 'STOPPED' },

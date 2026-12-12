@@ -436,7 +436,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   /**
    * Build the manual-trade importer for one fund. All import behavior lives in
-   * src/manual-trade-import.js; this resolves the fund's live dependencies.
+   * src/ledger/manual-trade-import.js; this resolves the fund's live dependencies.
    * Throws on cold-start ledger corruption (via getActiveLedger) — callers
    * convert that into the structured {success:false} IPC response.
    * @returns {Object} importSell / importBuy / importPair / checkPendingBuy / retryRecovery / resumeBodyImport

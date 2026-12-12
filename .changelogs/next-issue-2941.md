@@ -1,0 +1,1 @@
+- Internal source comments and test headers now point at the current module locations after the source-tree regroup; no behavior change.
