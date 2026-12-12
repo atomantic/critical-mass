@@ -1,1 +1,0 @@
-- Manual trade import now prices sub-dollar assets accurately. Average fill prices were rounded to cents, so a sell at $0.0951 showed as $0.10 and its default recovery buy could land above the sell. The default recovery buy is now 3% below the actual average, and pair previews show the real spread.

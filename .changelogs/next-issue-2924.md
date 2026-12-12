@@ -1,1 +1,0 @@
-- An UpDown composite hold now exits at its profit target even when the price touched it while the gateway was restarting or paused, instead of staying long until the 48-hour limit.

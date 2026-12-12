@@ -1,3 +1,0 @@
-- A failed or rejected available-capital change now keeps the amount you typed in the field, so you can correct it or press Apply again without retyping it.
-- Reactivate a draining fund in one click, with no confirmation dialog, matching Reopen. It changes no orders and can be reversed.
-- "Reset cycle & resume buying" on the Buys Paused banner now resumes buying in one click, with no second confirmation, and the button is disabled while the request is pending.

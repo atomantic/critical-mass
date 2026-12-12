@@ -1,1 +1,0 @@
-- Removed finished planning documents and duplicate screenshots from the repository's docs folder; the README screenshots now use the Umbrel gallery images.

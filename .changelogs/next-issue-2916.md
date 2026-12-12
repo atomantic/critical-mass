@@ -1,1 +1,0 @@
-- A saved entry or ladder rung that the exchange reports as not found is now cleared once a complete open-order listing confirms it is gone (any known partial fill is booked first), so it no longer blocks ladder rebuild or fund close; an incomplete listing or a network error still keeps it.

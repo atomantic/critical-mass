@@ -1,1 +1,0 @@
-- Internal cleanup only: removed unused imports and locals left over from earlier refactors, and the project now flags unused locals in the application typecheck so they cannot return. No change to trading behavior.
