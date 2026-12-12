@@ -517,6 +517,22 @@ describe('Body split', () => {
     assert.equal(half.moved.tp.tpPrice, 96.9);
   });
 
+  it('keeps the preview of a body with hundreds of buys far below the IPC frame limit', async () => {
+    const { api, positionState } = splitHarness();
+    const target = body('00000000-0000-4000-8000-000000000000', 0.01, 100);
+    for (let i = 1; i < 800; i++) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      celestialHierarchy.mergeIntoBody(target, { assetQty: 0.01, costBasis: 0.01 * (100 + i / 100), avgPrice: 100 + i / 100 }, 500, id);
+    }
+    positionState.celestialBodies = [target];
+    const res = await api.previewBodySplit(target.id);
+    assert.equal(res.success, true, res.message);
+    assert.equal(res.cuts.length, 799);
+    assert.equal(res.cuts[399].moved.buyCount, 400);
+    assert.equal('orderIds' in res.cuts[399].moved, false);
+    assert.ok(JSON.stringify(res).length < 1024 * 1024, `preview is ${JSON.stringify(res).length} bytes`);
+  });
+
   it('moves the chosen cheaper buys to a new body and pins both TPs at their automatic targets', async () => {
     const { api, positionState, annotated, placed, calls } = splitHarness();
     const target = fourBuyBody();

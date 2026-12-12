@@ -570,10 +570,19 @@ const createOperatorActions = ({
     const found = findSplittableBody(bodyId);
     if ('refusal' in found) return found.refusal;
     const { body, units } = found;
+    // A cut's order ids are the first `k` of `units`, so they are not repeated
+    // per cut: on a body with hundreds of buys that list alone outgrew the IPC
+    // frame limit and the engine dropped the gateway connection.
+    /** @param {{orderIds: string[]}|null} half */
+    const withoutOrderIds = (half) => {
+      if (!half) return half;
+      const { orderIds, ...summary } = half;
+      return summary;
+    };
     const cuts = [];
     for (let k = 1; k < units.length; k++) {
       const { error, moved, kept } = planSplit(body, units, new Set(units.slice(0, k).map(u => u.orderId)));
-      cuts.push({ cut: k, error, moved, kept });
+      cuts.push({ cut: k, error, moved: withoutOrderIds(moved), kept: withoutOrderIds(kept) });
     }
     return {
       success: true,
