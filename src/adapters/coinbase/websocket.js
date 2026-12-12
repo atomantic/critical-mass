@@ -41,7 +41,7 @@ const MAX_USER_RETRIES = 3;
 const createCoinbaseWebSocketFeed = (exchange, config) => {
   const logger = createContextLogger({ exchange, pair: config.productId });
 
-  const userEnabled = Boolean(!config.publicOnly && config.apiKey && config.apiSecret);
+  const userEnabled = Boolean(!config.publicOnly && ((config.apiKey && config.apiSecret) || config.getCredentials));
   /** @type {'subscribed' | 'degraded' | null} null when the user channel is not configured */
   let userChannel = userEnabled ? 'degraded' : null;
   let userSocket = null;
@@ -84,7 +84,11 @@ const createCoinbaseWebSocketFeed = (exchange, config) => {
   const subscribeUser = (ws) => {
     let jwtToken;
     try {
-      jwtToken = generateJWT(config.apiKey, config.apiSecret);
+      // Read credentials at signing time so a key saved in the admin UI takes
+      // effect on the next subscribe without restarting the engine (issue #2980).
+      const credentials = config.getCredentials ? config.getCredentials() : { apiKey: config.apiKey, apiSecret: config.apiSecret };
+      if (!credentials?.apiKey) throw new Error('no API key available');
+      jwtToken = generateJWT(credentials.apiKey, credentials.apiSecret);
     } catch (err) {
       logger.warn(`⚠️ [${exchange}] Failed to subscribe to user channel (JWT error): ${err.message}`, { error: err.message, channel: 'user' });
       handleUserFailure(ws, `JWT error: ${err.message}`);

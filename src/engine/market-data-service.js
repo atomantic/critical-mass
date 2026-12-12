@@ -190,6 +190,7 @@ const createMarketDataService = (exchange, pair) => {
       productId,
       apiKey: credentials.apiKey,
       apiSecret: credentials.apiSecret,
+      getCredentials: () => adapter.loadCredentials(),
       onTicker: handleTicker,
       onTrade: handleTrade,
       onOrderUpdate: handleOrderUpdate,

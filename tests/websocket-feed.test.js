@@ -169,6 +169,58 @@ describe('coinbase user-channel recovery (#1382)', () => {
   });
 });
 
+describe('coinbase user-channel credential refresh (#2980)', () => {
+  const crypto = require('node:crypto');
+  const { privateKey } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  const USER_RETRY = 30000;
+  const userSubs = (sock) => sock.frames.filter(message => message.channel === 'user');
+  const kidOf = (jwtToken) => JSON.parse(Buffer.from(jwtToken.split('.')[0], 'base64url').toString('utf8')).kid;
+
+  it('signs the retried user subscription with the key returned by getCredentials at that time', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    FakeWebSocket.reset();
+    let current = { apiKey: 'organizations/o/apiKeys/old', apiSecret: privateKey };
+    const feed = createWebSocketFeed('coinbase', { productId: 'BTC-USD', getCredentials: () => current });
+    feed.connect();
+    const sock = FakeWebSocket.instances[0];
+    sock.open();
+    assert.equal(userSubs(sock).length, 1);
+    assert.equal(kidOf(userSubs(sock)[0].jwt), 'organizations/o/apiKeys/old');
+
+    // The operator saves a new key; the next subscribe must sign with it.
+    current = { apiKey: 'organizations/o/apiKeys/new', apiSecret: privateKey };
+    sock.receive(JSON.stringify({ type: 'error', message: 'authentication failure' }));
+    t.mock.timers.tick(USER_RETRY);
+    assert.equal(userSubs(sock).length, 2, 'user subscription retried on the same socket');
+    assert.equal(kidOf(userSubs(sock)[1].jwt), 'organizations/o/apiKeys/new');
+    assert.equal(feed.getStatus().userChannel, 'subscribed');
+    feed.disconnect();
+  });
+
+  it('treats a getCredentials that returns no key like a JWT error and retries', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    FakeWebSocket.reset();
+    let current = null;
+    const feed = createWebSocketFeed('coinbase', { productId: 'BTC-USD', getCredentials: () => current });
+    feed.connect();
+    const sock = FakeWebSocket.instances[0];
+    sock.open();
+    assert.equal(userSubs(sock).length, 0);
+    assert.equal(feed.getStatus().userChannel, 'degraded');
+
+    current = { apiKey: 'organizations/o/apiKeys/recovered', apiSecret: privateKey };
+    t.mock.timers.tick(USER_RETRY);
+    assert.equal(userSubs(sock).length, 1);
+    assert.equal(kidOf(userSubs(sock)[0].jwt), 'organizations/o/apiKeys/recovered');
+    assert.equal(feed.getStatus().userChannel, 'subscribed');
+    feed.disconnect();
+  });
+});
+
 describe('coinbase ticker bid/ask guard (#1336)', () => {
   it('withholds ticks with a missing, zero, or crossed side', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
