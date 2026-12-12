@@ -1385,6 +1385,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       productId,
       apiKey: credentials.apiKey,
       apiSecret: credentials.apiSecret,
+      getCredentials: () => adapter.loadCredentials(),
       onTicker: (data) => { if (isRunning) handleTicker(data); },
       onTrade: (data) => { if (isRunning) handleTrade(data); },
       onOrderUpdate: (data) => onWsOrderUpdate(data),

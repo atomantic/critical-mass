@@ -84,7 +84,11 @@ const createCoinbaseWebSocketFeed = (exchange, config) => {
   const subscribeUser = (ws) => {
     let jwtToken;
     try {
-      jwtToken = generateJWT(config.apiKey, config.apiSecret);
+      // Read credentials at signing time so a key saved in the admin UI takes
+      // effect on the next subscribe without restarting the engine (issue #2980).
+      const credentials = config.getCredentials ? config.getCredentials() : { apiKey: config.apiKey, apiSecret: config.apiSecret };
+      if (!credentials?.apiKey) throw new Error('no API key available');
+      jwtToken = generateJWT(credentials.apiKey, credentials.apiSecret);
     } catch (err) {
       logger.warn(`⚠️ [${exchange}] Failed to subscribe to user channel (JWT error): ${err.message}`, { error: err.message, channel: 'user' });
       handleUserFailure(ws, `JWT error: ${err.message}`);
