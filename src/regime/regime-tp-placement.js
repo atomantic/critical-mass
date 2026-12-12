@@ -28,6 +28,7 @@
 
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const celestialHierarchy = require('./celestial-hierarchy');
+const { REGIME_DEFAULTS } = require('../../shared/regime-fields.mjs');
 const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('../trade-events');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
@@ -50,7 +51,7 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('../timing-constants');
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('../types').OrderExecutor, 'placeBodyTpOrder'|'cancelBodyTpOrder'>} TpPlacementExecutor */
-/** @typedef {Pick<import('../types').RegimeStrategyConfig, 'tpMinPercent'|'tpMaxPercent'|'tpMult'|
+/** @typedef {Pick<import('../types').RegimeStrategyConfig, 'tpMinPercent'|'tpMaxPercent'|'tpMult'|'cautionTpMult'|
  *   'feeRate'|'holdbackRatio'|'recoveryTargetsEnabled'|'recoveryStrandedPct'|'longTermBiasEnabled'>} TpPlacementConfig */
 /** @typedef {Pick<FundContext, 'exchange'|'baseCurrency'|'isDryRun'|'logger'|
  *   'positionState'|'fillLedger'|'tpPlacementInFlight'|'getPriceIncrement'> & {
@@ -100,7 +101,11 @@ const createTpPlacement = ({
       : config.tpMinPercent;
 
     const regime = regimeDetector.getMode();
-    if (regime === 'CAUTION') tpPercent *= 1.5;
+    if (regime === 'CAUTION') {
+      tpPercent *= Number.isFinite(config.cautionTpMult) && config.cautionTpMult > 0
+        ? config.cautionTpMult
+        : REGIME_DEFAULTS.cautionTpMult;
+    }
     else if (regime === 'TREND') tpPercent *= 0.8;
 
     const macroTpMult = ctx.macroRegime?.getMultipliers().tpMult ?? 1.0;
