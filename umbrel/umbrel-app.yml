@@ -4,7 +4,7 @@ name: Critical Mass
 tagline: Multi-exchange BTC accumulation engine
 icon: https://raw.githubusercontent.com/atomantic/critical-mass/main/admin/public/icon-512.png
 category: bitcoin
-version: "3.7.0"
+version: "3.8.0"
 port: 5570
 description: >-
   Critical Mass is a multi-exchange BTC accumulation engine with celestial
@@ -21,12 +21,14 @@ gallery:
   - https://raw.githubusercontent.com/atomantic/critical-mass/main/umbrel/gallery/screenshot-2.png
   - https://raw.githubusercontent.com/atomantic/critical-mass/main/umbrel/gallery/screenshot-3.png
 releaseNotes: >-
-  Updates Critical Mass to v3.7.0. Highlights since v3.4.0: a 3D celestial
-  view and Systems page restored, ladder and take-profit controls (Split
-  take-profits, Rebuild Ladder target price, Single/Ladder switching), reactive
-  buys for draining funds, fund-level outside-account handling, Swing Dip and
-  HOLD signals on UpDown, and more reliable exchange fill reconciliation.
-  Check Max Cycle Buys before restarting: unset limits now default to 500.
+  Updates Critical Mass to v3.8.0. Volatility thresholds now react to a
+  sustained rise in volatility, take-profit sells clear break-even on higher
+  fee tiers, and a new Caution TP Multiplier setting replaces the fixed
+  take-profit widening in CAUTION. Also: Coinbase partial fills are booked as
+  they arrive, APY accounts for deposits and withdrawals, fees charged in the
+  fund's own asset are no longer counted as dollars, and UpDown repairs candle
+  gaps and keeps running when the Coinbase engine is stopped. Review the
+  volatility and take-profit changes in the release notes before restarting.
 dependencies: []
 path: ""
 defaultUsername: ""

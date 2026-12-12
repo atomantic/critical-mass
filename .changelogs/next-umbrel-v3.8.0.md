@@ -1,0 +1,1 @@
+- The Umbrel app now installs Critical Mass v3.8.0.
