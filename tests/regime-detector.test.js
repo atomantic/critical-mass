@@ -1,5 +1,5 @@
 // @ts-check
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createRegimeDetector, createInitialRegimeState } = require('../src/regime/regime-detector');
@@ -67,7 +67,7 @@ describe('createRegimeDetector - factory and accessors', () => {
     const det = createRegimeDetector('test-exchange', createTestConfig());
     const keys = Object.keys(det);
     for (const k of ['classify', 'forceTransition', 'getState', 'getMode',
-      'getSummary', 'getRegimeScale', 'allowsEntries', 'reset', 'restoreState']) {
+      'allowsEntries', 'restoreState']) {
       assert.ok(keys.includes(k), `missing method: ${k}`);
     }
   });
@@ -379,28 +379,6 @@ describe('forceTransition', () => {
 });
 
 // ============================================================================
-// getRegimeScale
-// ============================================================================
-describe('getRegimeScale', () => {
-  it('returns harvestScale for HARVEST', () => {
-    const det = createRegimeDetector('test', createTestConfig({ harvestScale: 1.0 }));
-    assert.equal(det.getRegimeScale(), 1.0);
-  });
-
-  it('returns cautionScale for CAUTION', () => {
-    const det = createRegimeDetector('test', createTestConfig({ cautionScale: 0.5 }));
-    det.forceTransition('CAUTION', 'test');
-    assert.equal(det.getRegimeScale(), 0.5);
-  });
-
-  it('returns trendScale for TREND', () => {
-    const det = createRegimeDetector('test', createTestConfig({ trendScale: 0.0 }));
-    det.forceTransition('TREND', 'test');
-    assert.equal(det.getRegimeScale(), 0.0);
-  });
-});
-
-// ============================================================================
 // allowsEntries
 // ============================================================================
 describe('allowsEntries', () => {
@@ -425,23 +403,6 @@ describe('allowsEntries', () => {
     const det = createRegimeDetector('test', createTestConfig({ trendScale: 0.1 }));
     det.forceTransition('TREND', 'test');
     assert.equal(det.allowsEntries(), true);
-  });
-});
-
-// ============================================================================
-// reset
-// ============================================================================
-describe('reset', () => {
-  it('returns detector to initial HARVEST state', () => {
-    const det = createRegimeDetector('test', createTestConfig());
-    det.forceTransition('TREND', 'test');
-    assert.equal(det.getMode(), 'TREND');
-    assert.equal(det.getState().transitionCount, 1);
-
-    det.reset();
-    assert.equal(det.getMode(), 'HARVEST');
-    assert.equal(det.getState().transitionCount, 0);
-    assert.equal(det.getState().trendDirection, null);
   });
 });
 
@@ -482,38 +443,6 @@ describe('restoreState', () => {
     assert.equal(det.getMode(), 'HARVEST');
     det.restoreState(undefined);
     assert.equal(det.getMode(), 'HARVEST');
-  });
-});
-
-// ============================================================================
-// getSummary
-// ============================================================================
-describe('getSummary', () => {
-  it('includes mode and transition count', () => {
-    const det = createRegimeDetector('test', createTestConfig());
-    const summary = det.getSummary();
-    assert.ok(summary.includes('mode=HARVEST'));
-    assert.ok(summary.includes('transitions=0'));
-  });
-
-  it('includes trend direction when in TREND mode', () => {
-    const det = createRegimeDetector('test', createTestConfig());
-    det.restoreState({
-      mode: 'TREND',
-      trendDirection: 'up',
-      lastVolExpansion: 2.0,
-      lastMomentumMag: 300,
-      transitionCount: 1,
-    });
-    const summary = det.getSummary();
-    assert.ok(summary.includes('mode=TREND'));
-    assert.ok(summary.includes('direction=up'));
-  });
-
-  it('does not include direction when in HARVEST', () => {
-    const det = createRegimeDetector('test', createTestConfig());
-    const summary = det.getSummary();
-    assert.ok(!summary.includes('direction='));
   });
 });
 
@@ -779,16 +708,5 @@ describe('restored regime warmup (#1298)', () => {
     }
     det.restoreState({ mode: 'HARVEST' });
     assert.equal(det.classify(createMarketState({ realizedVol: 2, lastPrice: 101000 })), 'TREND');
-  });
-
-  it('allows CAUTION to tighten to TREND and reset ends restore warmup', () => {
-    const det = createRegimeDetector('test', createTestConfig());
-    det.restoreState({ mode: 'CAUTION' });
-    for (let i = 0; i < 5; i++) det.classify(trending());
-    assert.equal(det.getMode(), 'TREND');
-    det.restoreState({ mode: 'TREND' });
-    det.reset();
-    det.forceTransition('TREND', 'test');
-    assert.equal(det.classify(createMarketState()), 'CAUTION');
   });
 });

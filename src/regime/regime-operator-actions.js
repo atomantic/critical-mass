@@ -1161,8 +1161,6 @@ const createOperatorActions = ({
       if (!config.autoAggressivenessEnabled && previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
         const previewRaw = targetPreview ?? ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
           atr: m.atr1m,
-          volBaseline: m.volBaseline,
-          realizedVol: m.realizedVol,
           athDistance: m.athDistance || 0,
           ath: m.ath || 0,
           priceIncrement: getPriceIncrement(),

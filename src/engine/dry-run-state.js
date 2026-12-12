@@ -37,8 +37,8 @@ const pendingStates = new Map();
  * @typedef {Object} DryRunExecutorState
  * @property {Array} pendingOrders - Pending orders array
  * @property {Array} filledOrders - Filled orders array
- * @property {number} simulatedRealizedPnL - Realized USD P&L
- * @property {number} simulatedRealizedAssetPnL - Realized BTC P&L (holdback)
+ * @property {number} [simulatedRealizedPnL] - Legacy pre-body USD realized, folded into simulatedBodyRealizedPnL on import; never written
+ * @property {number} [simulatedRealizedAssetPnL] - Legacy pre-body BTC realized (holdback), folded into simulatedBodyRealizedBtcPnL on import; never written
  * @property {number} simulatedTotalBought - Total BTC bought
  * @property {number} simulatedTotalSold - Total BTC sold
  * @property {number} orderIdCounter - Order ID counter

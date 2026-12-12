@@ -72,8 +72,4 @@ module.exports = {
   computeAutoSizeMultiplier,
   getDeployedCapitalRatio,
   capitalGovernor,
-  DEFAULT_MIN_MULT,
-  DEFAULT_MAX_MULT,
-  DEFAULT_GOVERNOR_START,
-  DEFAULT_GOVERNOR_END,
 };

@@ -49,7 +49,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
       'refreshRealizedFromCyclePairs', 'syncActiveCycleIdAfterRecalc', 'resyncLiveCycleCountersAfterRecalc',
       'saveLiveState', 'saveLiveStateGuarded', 'describeReloadBlocker', 'reloadStateFromDisk', 'loadLiveState',
     ]) assert.equal(typeof api[name], 'function', name);
-    assert.deepEqual([...RELOADABLE_STATE_FIELDS], ['realizedPnL', 'realizedAssetPnL', 'celestialState']);
+    assert.deepEqual([...RELOADABLE_STATE_FIELDS], ['celestialState']);
   });
 
   it('refreshRealizedFromCyclePairs assigns (never accumulates) the ledger-derived P&L', () => {

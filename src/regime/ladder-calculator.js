@@ -104,10 +104,8 @@ const trimLadderToLimits = (ladder, { maxRungs, fitsAssetCap }) => {
 /**
  * @typedef {Object} MarketContext
  * @property {number} atr - Current ATR value
- * @property {number} volBaseline - Baseline volatility
  * @property {number} athDistance - Distance from ATH (negative when below, e.g., -0.43 for 43% below)
  * @property {number} [ath] - All-time high price
- * @property {number} [realizedVol] - Current realized volatility
  * @property {number} [priceIncrement] - Price tick size for rounding (e.g. 0.00001 for CRO_USD)
  * @property {number} [floorPrice] - One-off operator floor; replaces the ATH floor for this ladder only
  */

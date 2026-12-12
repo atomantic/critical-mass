@@ -47,9 +47,7 @@ describe('#213D dry-run P&L includes body-TP realized P&L', () => {
     assert.ok(filled.pnl > 0, 'body TP should be profitable');
 
     const pnl = exec.getSimulatedPnL();
-    // Legacy counter is untouched; the body pnl is now in the headline figure.
-    assert.equal(pnl.legacyRealizedPnL, 0);
-    assert.ok(Math.abs(pnl.bodyRealizedPnL - filled.pnl) < 1e-9);
+    // The body pnl is the headline figure.
     assert.ok(
       Math.abs(pnl.realizedPnL - filled.pnl) < 1e-9,
       `realizedPnL ${pnl.realizedPnL} should include the body TP pnl ${filled.pnl}`,

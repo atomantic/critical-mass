@@ -26,7 +26,7 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const { deriveCycleBuys, remapCycleBuysBaseline } = require('../ledger/cycle-buys-baseline');
 
 // Position fields a SIGUSR1 reload merges from disk into memory.
-const RELOADABLE_STATE_FIELDS = Object.freeze(['realizedPnL', 'realizedAssetPnL', 'celestialState']);
+const RELOADABLE_STATE_FIELDS = Object.freeze(['celestialState']);
 
 /**
  * @typedef {object} EngineStatePersistenceDeps

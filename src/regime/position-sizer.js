@@ -31,7 +31,7 @@ const createPositionSizer = (exchange, config) => {
    * @param {number} params.totalCostBasis - Current cost basis
    * @param {number} [params.currentPrice] - Current asset price
    * @param {number} [params.avgCostBasis] - Average cost per unit
-   * @returns {{sizeUsdc: number, sizeBTC: number, factors: Object}}
+   * @returns {{sizeUsdc: number, factors: Object}}
    */
   const calculateEntrySize = (params) => {
     const { regime, cycleBuys, totalCostBasis, currentPrice, avgCostBasis } = params;
@@ -54,7 +54,6 @@ const createPositionSizer = (exchange, config) => {
 
     return {
       sizeUsdc,
-      sizeBTC: 0, // Will be calculated after price is known
       factors: {
         base: config.baseSizeUsdc,
         regimeScale,

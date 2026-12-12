@@ -261,54 +261,11 @@ const createRegimeDetector = (exchange, config, callbacks = {}, productId) => {
   const getMode = () => state.mode;
 
   /**
-   * Get regime summary for logging
-   * @returns {string}
-   */
-  const getSummary = () => {
-    const { mode, transitionCount, lastVolExpansion, lastMomentumMag, trendDirection } = state;
-    const duration = Math.round((Date.now() - state.since) / 1000);
-
-    let summary = `mode=${mode} duration=${duration}s transitions=${transitionCount}`;
-    summary += ` vol_exp=${lastVolExpansion.toFixed(2)} momentum=${lastMomentumMag.toFixed(1)}bps`;
-
-    if (mode === 'TREND' && trendDirection) {
-      summary += ` direction=${trendDirection}`;
-    }
-
-    return summary;
-  };
-
-  /**
-   * Get scale factor for current regime
-   * @returns {number}
-   */
-  const getRegimeScale = () => {
-    switch (state.mode) {
-      case 'HARVEST':
-        return config.harvestScale;
-      case 'CAUTION':
-        return config.cautionScale;
-      case 'TREND':
-        return config.trendScale;
-      default:
-        return 1.0;
-    }
-  };
-
-  /**
    * Check if entries are allowed in current regime
    * @returns {boolean}
    */
   const allowsEntries = () => {
     return state.mode !== 'TREND' || config.trendScale > 0;
-  };
-
-  /**
-   * Reset to initial state
-   */
-  const reset = () => {
-    state = createInitialRegimeState();
-    warmupReadingsRemaining = 0;
   };
 
   /**
@@ -338,10 +295,7 @@ const createRegimeDetector = (exchange, config, callbacks = {}, productId) => {
     forceTransition,
     getState,
     getMode,
-    getSummary,
-    getRegimeScale,
     allowsEntries,
-    reset,
     restoreState,
   };
 };

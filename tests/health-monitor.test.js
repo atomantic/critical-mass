@@ -431,34 +431,6 @@ describe('SAFE mode recovery', () => {
 });
 
 // ============================================================================
-// getSummary
-// ============================================================================
-describe('getSummary', () => {
-  it('includes mode and ws status', () => {
-    const monitor = createHealthMonitor('test', createTestConfig());
-    const summary = monitor.getSummary();
-    assert.ok(summary.includes('mode=ACTIVE'));
-    assert.ok(summary.includes('ws=disconnected'));
-  });
-
-  it('includes reason, latency, errors, and rate limits when present', () => {
-    const monitor = createHealthMonitor('test', createTestConfig());
-    monitor.enterSafeMode('bad_things');
-    monitor.recordWsStatus(true);
-    monitor.recordRestLatency(150);
-    monitor.recordRestError();
-    monitor.recordRateLimit();
-    const summary = monitor.getSummary();
-    assert.ok(summary.includes('mode=SAFE'));
-    assert.ok(summary.includes('reason=bad_things'));
-    assert.ok(summary.includes('ws=connected'));
-    assert.ok(summary.includes('latency=150ms'));
-    assert.ok(summary.includes('errors=1'));
-    assert.ok(summary.includes('ratelimits=1'));
-  });
-});
-
-// ============================================================================
 // Edge cases
 // ============================================================================
 describe('Edge cases', () => {

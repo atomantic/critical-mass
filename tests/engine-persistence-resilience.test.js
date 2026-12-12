@@ -112,7 +112,6 @@ describe('health monitor treats unpersistable state as a health condition', () =
     assert.equal(monitor.canPlaceEntry().allowed, false, 'no new entries while state cannot be persisted');
     assert.equal(safeReasons.length, 1);
     assert.match(safeReasons[0], /^persistence_failed:3 \(ENOSPC/);
-    assert.match(monitor.getSummary(), /savefailures=3/);
   });
 
   it('holds SAFE mode while saves keep failing, instead of self-healing on the recovery timer', () => {

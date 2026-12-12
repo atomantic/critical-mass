@@ -268,11 +268,9 @@ const retryBudgetsFor = (adapter) => (adapter.capabilities?.durableOrderFills
  *
  * Unlike the FILLED path, a terminally-cancelled order will not produce
  * follow-up WS events, so a transient adapter failure or empty-fills race
- * during the catch-up has no future event to retry against. Engine-restart
- * reconciliation does NOT recover cancelled-with-partials either — the
- * regime engine's startup branch for cancelled TPs (regime-engine.js
- * around line 1004) clears the saved orderId without ingesting fills. So
- * if we don't catch the partials here, they're lost permanently.
+ * during the catch-up has no future event to retry against. Startup recovery
+ * (regime-startup-recovery.js) ingests cancelled-with-partials body TPs after
+ * a restart, but a live cancel is only caught here.
  *
  * Behavior:
  *   1. Synchronously flip trackedOrder.status to 'cancelled'/'failed' so
@@ -417,14 +415,10 @@ const settleCancelledOrder = async (deps, orderId, trackedOrder, status, filledS
   // clears these timers so they can't outlive the service instance and
   // overwrite a replacement service's ledger.
   //
-  // KNOWN LIMITATION: this retry state is in-memory only. If the API
-  // process restarts before a retry succeeds, stop() cancels the timer
-  // and the chain is lost — there is no durable marker for engine
-  // startup to resume from. Combined with the engine's
-  // cancelled-with-partials gap (see regime-engine.js KNOWN LIMITATION),
-  // a transient adapter outage right around a cancel can permanently
-  // drop the partials. Persisted retry markers + engine-side
-  // reconciliation are deferred follow-ups.
+  // This retry state is in-memory only. If the API process restarts before a
+  // retry succeeds, stop() cancels the timer and the chain is lost; startup
+  // recovery (regime-startup-recovery.js) is the only path that picks up
+  // cancelled-with-partials body TPs after a restart.
   const nextDelay = Math.min(retryDelayBaseMs * Math.pow(2, attempt), retryDelayMaxMs);
   logger.info(`⏳ [${exchange}] Scheduling cancel catch-up retry ${attempt + 1} for ${orderId} in ${Math.round(nextDelay / 1000)}s`, {
     orderId,
@@ -637,9 +631,8 @@ const createStoppedFundOrderTracker = ({
   // Coinbase is not guaranteed to emit another WS update, so without
   // this path the order would stay tracked forever.
   //
-  // Earlier iterations of this PR fell back to synthesizing a fill from
-  // the WS order-status data after one retry. That created a hazard: if
-  // the engine later restarted before getOrderFills returned the real
+  // Synthesizing a fill from the WS order-status data after one retry would
+  // create a hazard: if the engine later restarted before getOrderFills returned the real
   // exchange fills, startup reconciliation would ingest them with their
   // genuine tradeIds, leaving the ledger with both the synthetic and
   // the real records for one execution (overstating size/P&L). Indefinite
@@ -1024,7 +1017,7 @@ const createStoppedFundOrderTracker = ({
     //
     // Eagerly CREATE the target for first-seen 'filled' terminals. Without
     // this, two FILLED events delivered in the same WS batch race:
-    // websocket-feed.js:316-336 iterates `event.orders` synchronously
+    // websocket-feed iterates `event.orders` synchronously
     // without awaiting, so both handleOrderUpdate calls run before any
     // queued processOrderUpdate executes. Both find no target in the
     // prelude, and the first processOrderUpdate to dequeue creates the
@@ -1035,7 +1028,7 @@ const createStoppedFundOrderTracker = ({
     // target before processOrderUpdate runs. We don't eagerly create for
     // 'cancelled' — settleCancelledOrder needs to run cancelPartialRetry
     // and own the initial pendingTerminalRetries set inside the queued
-    // processOrderUpdate (line 1376+), and the cancel branch already
+    // processOrderUpdate, and the cancel branch already
     // handles re-arrival via the existingTarget restart path.
     const terminalKind = classifyTerminal(data);
     if (terminalKind) {
@@ -1069,7 +1062,7 @@ const createStoppedFundOrderTracker = ({
         // 60s untrack TTL deletes the trackedOrders entry). Without this
         // guard, a duplicate FILLED replay arriving in that window would
         // recreate pendingTerminalRetries; processOrderUpdate would then
-        // see inRetryChain=true (line 1295) and bypass the settled-status
+        // see inRetryChain=true and bypass the settled-status
         // guard, re-running finalizeFilledOrder for the same execution.
         const tracked = trackedOrders.get(orderId);
         const alreadySettled = tracked && isTerminalStatus({ status: tracked.status });
