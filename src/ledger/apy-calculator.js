@@ -93,7 +93,9 @@ const decomposeReturns = (positionState, config, marketState) => {
   const unrealizedReturn = priceUnknown ? 0 : held.unrealizedPnL + reservesValue;
   const totalReturn = realizedReturn + unrealizedReturn;
   const capitalBasis = depositedCapital || initialCapital;
-  const averageCapital = averageDepositedCapital(positionState.capitalHistory, positionState.engineStartTime, Date.now());
+  const averageCapital = averageDepositedCapital(
+    positionState.capitalHistory, positionState.engineStartTime, Date.now(), depositedCapital
+  );
   const denom = averageCapital || capitalBasis || 1;
   return {
     ...(averageCapital ? { averageCapital: roundUSDC(averageCapital) } : {}),

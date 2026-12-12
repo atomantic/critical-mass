@@ -165,6 +165,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const RESTORED_STALE_MIN_MS = 5_000;
   // Fixed delay before re-running a stale check that left its entry resting (#2911).
   const STALE_RETRY_MS = 15_000;
+  // Bumped by clearTimers so a stale check still in flight cannot re-arm afterwards.
+  let timerGeneration = 0;
 
   const LOOKUP_FAILURE_LOG_INTERVAL_MS = 60_000;
   /** @type {Map<string, number>} lookup context -> last time its failure was logged */
@@ -619,13 +621,16 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const order = pendingOrders.get(orderId);
     if (!order || order.type !== 'entry') return;
 
+    const armedGeneration = timerGeneration;
     await runStaleCheckOnce(orderId, order, staleMs);
     // The one-shot timer is spent. A check that left the bid resting (read or
     // cancel failed, unknown status) would otherwise strand it and block every
     // reactive entry, so re-arm a single fixed-delay retry (#2911). The timer
     // map guard keeps it to one timer per order; fill, cancel and clearTimers
-    // clear it through the same paths as the original.
-    if (pendingOrders.get(orderId) === order && !staleTimerByOrder.has(orderId)) {
+    // clear it through the same paths as the original. A check that was
+    // mid-request when clearTimers ran (the fund stopped) must not re-arm.
+    if (armedGeneration === timerGeneration
+      && pendingOrders.get(orderId) === order && !staleTimerByOrder.has(orderId)) {
       scheduleStaleOrderTimeout(orderId, STALE_RETRY_MS);
     }
   };
@@ -1470,7 +1475,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     cancelAllLadderOrders,
     getPendingLadderOrders,
     // Timer cleanup
-    clearTimers: () => { for (const t of staleTimers) clearTimeout(t); staleTimers.clear(); staleTimerByOrder.clear(); },
+    clearTimers: () => { timerGeneration++; for (const t of staleTimers) clearTimeout(t); staleTimers.clear(); staleTimerByOrder.clear(); },
     // Price precision
     setPriceIncrement: (inc) => { priceIncrement = inc; },
   };

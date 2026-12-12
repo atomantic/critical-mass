@@ -965,3 +965,46 @@ describe('recordCapitalChange (#2920)', () => {
     assert.equal(averageDepositedCapital([{ at: 1, depositedCapital: 5 }], 10, 10), null);
   });
 });
+
+describe('capitalHistory that no longer describes the fund (second-pass review of #2920)', () => {
+  const { averageDepositedCapital } = require('../src/ledger/deposited-capital');
+  const start = Date.now() - 100 * MS_PER_DAY;
+  const position = (overrides) => ({
+    ...basePositionState(), engineStartTime: start, realizedPnL: 500, ...overrides,
+  });
+
+  it('falls back to the current principal once deposited capital was set to auto-derive', () => {
+    const capitalHistory = [
+      { at: start, depositedCapital: 10000 },
+      { at: start + 50 * MS_PER_DAY, depositedCapital: 0 },
+    ];
+    const withHistory = calculateApyMetrics(position({ depositedCapital: 0, capitalHistory }), { maxUsdcDeployed: 2000 }, baseMarketState());
+    const without = calculateApyMetrics(position({ depositedCapital: 0 }), { maxUsdcDeployed: 2000 }, baseMarketState());
+    assert.equal('averageCapital' in withHistory, false);
+    assert.equal(withHistory.estimatedApy, without.estimatedApy);
+    assert.equal(withHistory.capitalBasis, without.capitalBasis);
+  });
+
+  it('falls back when the principal changed without a history entry (Convert DCA merge)', () => {
+    const capitalHistory = [
+      { at: start, depositedCapital: 4000 },
+      { at: start + 50 * MS_PER_DAY, depositedCapital: 5000 },
+    ];
+    const config = { maxUsdcDeployed: 8000, depositedCapital: 8000 };
+    const withHistory = calculateApyMetrics(position({ depositedCapital: 8000, capitalHistory }), config, baseMarketState());
+    const without = calculateApyMetrics(position({ depositedCapital: 8000 }), config, baseMarketState());
+    assert.equal('averageCapital' in withHistory, false);
+    assert.equal(withHistory.estimatedApy, without.estimatedApy);
+  });
+
+  it('still weights the history when its newest entry is the current principal', () => {
+    const capitalHistory = [
+      { at: start, depositedCapital: 4000 },
+      { at: start + 50 * MS_PER_DAY, depositedCapital: 8000 },
+    ];
+    const now = start + 100 * MS_PER_DAY;
+    assert.ok(Math.abs(averageDepositedCapital(capitalHistory, start, now, 8000) - 6000) < 1e-6);
+    assert.equal(averageDepositedCapital(capitalHistory, start, now, 8000.004) !== null, true);
+    assert.equal(averageDepositedCapital(capitalHistory, start, now, 9000), null);
+  });
+});

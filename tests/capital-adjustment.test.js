@@ -1,10 +1,10 @@
 // @ts-check
 // Regression test for issue #701: RegimeDashboard's "Available capital" form
 // silently clamped the depositedCapital/maxUsdcDeployed it sent to the server
-// (0 below $100, floored at $1000) while the toast reported the operator's
-// full, unclamped delta. computeCapitalAdjustment (admin/src/utils/capitalAdjustment.mjs)
-// is the pure calculation RegimeDashboard.jsx now uses to detect that drift
-// up front and block the save instead of silently rewriting the numbers.
+// while the toast reported the operator's full, unclamped delta.
+// computeCapitalAdjustment (admin/src/utils/capitalAdjustment.mjs) computes the
+// raw values and blocks an out-of-range save instead of rewriting the numbers.
+// Its bounds are the ones the settings accept: deposited >= $0, max > $0.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -51,15 +51,13 @@ test('withdrawing all the way to exactly $0 deposited is the intentional auto-de
   assert.deepEqual(result.updates, { depositedCapital: 0, maxUsdcDeployed: 1000 });
 });
 
-test('under-$100 edge: a withdrawal that would land deposited capital between $0 and $100 is blocked, not silently zeroed', async () => {
+test('a withdrawal that leaves deposited capital between $0 and $100 is allowed, matching the Deposited Capital setting', async () => {
   const { computeCapitalAdjustment } = await load();
-  // currentDeposited 1000, delta -950 -> raw 50, which the OLD code silently wrote as 0.
   const apy = { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 2000 };
 
   const result = computeCapitalAdjustment(apy, 50);
-  assert.equal(result.ok, false);
-  assert.match(result.error, /\$50\.00/);
-  assert.match(result.error, /\$100/);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.updates, { depositedCapital: 50, maxUsdcDeployed: 1050 });
 });
 
 test('a withdrawal that would drive deposited capital negative is blocked, not silently zeroed', async () => {
@@ -71,23 +69,29 @@ test('a withdrawal that would drive deposited capital negative is blocked, not s
   assert.match(result.error, /-500\.00/);
 });
 
-test('under-$1000 edge: a withdrawal that would drop max deployed below $1000 is blocked, not floored', async () => {
+test('a small fund can lower max deployed below $1000', async () => {
   const { computeCapitalAdjustment } = await load();
-  // currentMax 1200, delta -300 -> raw 900, which the OLD code silently floored to 1000.
   const apy = { availableCapital: 1200, capitalBasis: 1200, maxUsdcDeployed: 1200 };
 
   const result = computeCapitalAdjustment(apy, 900);
-  assert.equal(result.ok, false);
-  assert.match(result.error, /\$900\.00/);
-  assert.match(result.error, /\$1000/);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.updates, { depositedCapital: 900, maxUsdcDeployed: 900 });
 });
 
-test('deposited-capital clamp is reported ahead of a simultaneous max clamp', async () => {
+test('a withdrawal that would drop max deployed to $0 is blocked, because a $0 max reads as the default', async () => {
   const { computeCapitalAdjustment } = await load();
-  // Both would clamp; deposited's check runs first.
-  const apy = { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 1000 };
+  const apy = { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 500 };
 
-  const result = computeCapitalAdjustment(apy, 40);
+  const result = computeCapitalAdjustment(apy, 0);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /max deployed capital/);
+});
+
+test('the deposited-capital error is reported ahead of a simultaneous max error', async () => {
+  const { computeCapitalAdjustment } = await load();
+  const apy = { availableCapital: 1000, capitalBasis: 500, maxUsdcDeployed: 1000 };
+
+  const result = computeCapitalAdjustment(apy, 0);
   assert.equal(result.ok, false);
   assert.match(result.error, /deposited capital/);
 });

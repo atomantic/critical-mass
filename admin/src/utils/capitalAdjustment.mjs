@@ -2,20 +2,21 @@
 // form (issue #701).
 //
 // handleCapitalAdjust turns the operator's typed "available" figure into a
-// depositedCapital/maxUsdcDeployed delta, then silently clamped the computed
-// values to their valid minimums (depositedCapital: 0 or >= 100;
-// maxUsdcDeployed: >= 1000) while the toast reported the full, unclamped
-// delta the operator typed — so the UI said one thing while the server
-// received (and the APY denominator used) another.
+// depositedCapital/maxUsdcDeployed delta. It used to clamp the computed
+// values silently while the toast reported the unclamped delta the operator
+// typed, so the UI said one thing while the server received another.
 //
-// This module computes the raw (unclamped) values and reports when they
-// would actually need clamping, so the caller can block the save with an
-// explicit error instead of silently rewriting the numbers. Writing exactly
-// 0 for depositedCapital is the intentional "auto-derive" sentinel (see
-// regime-engine.js's config.depositedCapital handling) and is never blocked.
+// This module computes the raw values and blocks the save with an explicit
+// error when they are out of range, using the bounds the settings accept
+// (shared/regime-fields.mjs): deposited capital may be any amount from $0 up,
+// and max deployed capital must stay above its minimum (a $0 max reads as
+// "use the default"). Writing exactly 0 for depositedCapital is the
+// intentional "auto-derive" sentinel (see regime-engine.js's
+// config.depositedCapital handling).
+
+import { MAX_USDC_DEPLOYED_MIN } from '../../../shared/regime-fields.mjs'
 
 const EPSILON = 1e-6
-const closeEnough = (a, b) => Math.abs(a - b) < EPSILON
 
 /**
  * Budget room before the display clamp. Available capital is shown as $0 once
@@ -74,19 +75,17 @@ export function computeCapitalAdjustment(apy, newAvailable) {
   const rawDeposited = currentDeposited + delta
   const rawMax = currentMax + delta
 
-  const clampedDeposited = rawDeposited < 100 ? 0 : rawDeposited
-  if (!closeEnough(clampedDeposited, rawDeposited)) {
+  if (rawDeposited < -EPSILON) {
     return {
       ok: false,
-      error: `Would set deposited capital to $${rawDeposited.toFixed(2)} — must be $0 (auto-derive) or at least $100. Adjust to a smaller change or drop all the way to $0.`,
+      error: `Would set deposited capital to $${rawDeposited.toFixed(2)} — it cannot go below $0. Adjust to a smaller change.`,
     }
   }
 
-  const clampedMax = Math.max(1000, rawMax)
-  if (!closeEnough(clampedMax, rawMax)) {
+  if (!(rawMax > MAX_USDC_DEPLOYED_MIN + EPSILON)) {
     return {
       ok: false,
-      error: `Would drop max deployed capital to $${rawMax.toFixed(2)} — the minimum is $1000.`,
+      error: `Would drop max deployed capital to $${rawMax.toFixed(2)} — it must stay above $${MAX_USDC_DEPLOYED_MIN}.`,
     }
   }
 
@@ -94,6 +93,6 @@ export function computeCapitalAdjustment(apy, newAvailable) {
     ok: true,
     noop: false,
     delta,
-    updates: { depositedCapital: rawDeposited, maxUsdcDeployed: rawMax },
+    updates: { depositedCapital: Math.max(0, rawDeposited), maxUsdcDeployed: rawMax },
   }
 }
