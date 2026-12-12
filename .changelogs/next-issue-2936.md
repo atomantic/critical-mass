@@ -1,0 +1,1 @@
+- Contributor guide (`AGENTS.md`) now points to each module's entry files instead of listing every file, and covers the test layout, the port table, the operator CLI and the push-with-explicit-refspec rule.
