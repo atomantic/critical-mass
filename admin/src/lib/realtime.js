@@ -1,5 +1,5 @@
 // Owned replacement for the slice of socket.io-client the admin uses: one
-// WebSocket to the gateway's realtime bus (src/realtime-bus.js, which also
+// WebSocket to the gateway's realtime bus (src/gateway/realtime-bus.js, which also
 // documents the wire protocol) with socket.io-style on/off/emit/connected/id.
 //
 // - Room subscriptions are reference counted (two consumers of 'updown' share

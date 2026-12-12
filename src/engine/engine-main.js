@@ -258,7 +258,7 @@ const runEngine = ({ proc = process } = {}) => {
   // ============ IPC Request Handlers ============
 
   // Regime engine control — regime:start / regime:stop
-  // Extracted to src/engine-lifecycle-handlers.js (issue #504) so the
+  // Extracted to src/engine/engine-lifecycle-handlers.js (issue #504) so the
   // fill-consumer handover ordering around engine stop/start can be tested
   // directly against these production callbacks. Ledger ownership transfers
   // exclusively between the engine and the standalone service (issue #1008).
@@ -317,7 +317,7 @@ const runEngine = ({ proc = process } = {}) => {
     logger: engineLogger, label: fundLabel, setRunningFlag: saveRegimeRunningFlag,
   }));
 
-  // regime:recalculate — extracted to src/engine-recalculate-handler.js
+  // regime:recalculate — extracted to src/engine/engine-recalculate-handler.js
   // (issue #505) so the preview-vs-apply / live-vs-stopped selection it
   // enforces can be tested directly against these production callbacks.
   registerEngineRecalculateHandler(ipcServer, {

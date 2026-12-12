@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Tests for src/regime-status.js — the canonical "regime engine not
+ * Tests for src/regime/regime-status.js — the canonical "regime engine not
  * running" status synthesizer (issue #357). Before this, the engine's
  * IPC handler, the HTTP gateway's offline fallback, and the realtime
  * stream each rebuilt this payload independently and drifted; these

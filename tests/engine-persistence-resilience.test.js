@@ -17,14 +17,14 @@
  * orders left on the exchange and no notification to the operator.
  *
  * Covers:
- *  - src/health-monitor.js: consecutive save failures escalate to SAFE mode and
+ *  - src/engine/health-monitor.js: consecutive save failures escalate to SAFE mode and
  *    hold it, while a pure persistence fault is distinguishable from a market
  *    one so resting orders are not cancelled.
- *  - src/regime-engine.js: the guarded background save, the guarded SIGUSR1
+ *  - src/regime/regime-engine.js: the guarded background save, the guarded SIGUSR1
  *    reload (including a REAL signal delivery), and a boot against a corrupt
  *    state file returning a structured failure instead of throwing.
- *  - src/regime-state-store.js: loadRegimeStateSafe surfaces the repair message.
- *  - src/process-guard.js: last-resort reporters log, notify, flush, exit(1).
+ *  - src/regime/regime-state-store.js: loadRegimeStateSafe surfaces the repair message.
+ *  - src/engine/process-guard.js: last-resort reporters log, notify, flush, exit(1).
  *
  * No PM2 and no live data files: the engine uses a throwaway pair whose data
  * dir is deleted afterwards, and the adapter / order executor are stubs.

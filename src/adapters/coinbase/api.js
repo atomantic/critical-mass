@@ -180,7 +180,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   // Shared keys-file loader. Only ever reads `resolvedKeysPath` — no legacy
   // root-`keys.json` fallback (issue #688: a fallback here meant deleting the
   // configured key via the API left the engine signing with the old credential).
-  // `src/migration.js`'s one-time migration is the only way a legacy file is consumed.
+  // `src/config/migration.js`'s one-time migration is the only way a legacy file is consumed.
   const keyLoader = createKeyFileLoader({
     keysPath: resolvedKeysPath,
     label: 'Coinbase',

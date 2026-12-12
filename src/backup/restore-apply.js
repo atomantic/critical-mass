@@ -124,7 +124,7 @@ const attempt = (fn) => {
 };
 
 /**
- * Restore ownership uses the shared owner-directory lock (src/file-lock.js):
+ * Restore ownership uses the shared owner-directory lock (src/storage/file-lock.js):
  * ESRCH is the only proof of death, and live or reused PIDs never expire with
  * time. Candidates use the restore bookkeeping prefix so archives skip them.
  */

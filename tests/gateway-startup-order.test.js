@@ -8,7 +8,7 @@
  * or sent a notification — the gateway-side counterpart of the engines'
  * bind-first rule (issue #816).
  *
- * Drives the production createGateway()/start() from src/gateway-app.js with
+ * Drives the production createGateway()/start() from src/gateway/gateway-app.js with
  * fakes, seeded through require.cache, for the bind and every service it starts;
  * no socket, file or exchange is reachable.
  */

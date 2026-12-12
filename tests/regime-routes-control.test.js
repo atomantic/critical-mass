@@ -7,7 +7,7 @@
  * These mock the IPC boundary (`exchangeIPCMap[exchange].request`) rather
  * than starting a real engine, mirroring tests/regime-routes-config.test.js.
  * The offline-status tests additionally mock `buildStoppedRegimeStatus`
- * (src/regime-status.js) at the module boundary — that function's own
+ * (src/regime/regime-status.js) at the module boundary — that function's own
  * derivation logic (fill-ledger P&L re-derivation, disk-state fallback) is
  * already covered by tests/regime-status.test.js; here we only verify the
  * route wires the IPC-down branch to it correctly.
@@ -80,7 +80,7 @@ const setupFsMocks = (base) => {
 const reqFor = (body) => ({ params: { exchange: 'cryptocom' }, query: { pair: 'CRO_USD' }, body });
 
 // Re-requires regime-routes.js with a clean module cache so it re-destructures
-// `buildStoppedRegimeStatus` from src/regime-status.js at its *current*
+// `buildStoppedRegimeStatus` from src/regime/regime-status.js at its *current*
 // (possibly mocked) value. Needed because regime-routes.js destructures that
 // import once at module-load time, so a mock applied after the module was
 // already loaded would never be observed otherwise.

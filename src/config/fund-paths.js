@@ -75,7 +75,7 @@ const resolveFundDataDir = (exchange, pair) => {
 /**
  * Scoped, synchronous redirection of ONE fund's data directory (issue #860).
  *
- * The DCA import transaction (src/dca-conversion-transaction.js) runs the
+ * The DCA import transaction (src/dca-legacy/dca-conversion-transaction.js) runs the
  * converter's ordinary load/save code against a private staging copy of the
  * fund's files, so the complete target generation (ledger, regime position,
  * consumed DCA source state) exists and is validated before any live file is

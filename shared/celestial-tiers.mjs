@@ -4,7 +4,7 @@
  *
  * Single source of truth for tier names, capital-percentage boundaries, TP/holdback
  * parameters and display identity (emoji/color/label). Consumed by the engine
- * (src/celestial-hierarchy.js, via require(esm)) and the admin client (Vite).
+ * (src/regime/celestial-hierarchy.js, via require(esm)) and the admin client (Vite).
  * Dependency-free and ESM-only. Visual-only geometry stays client-owned.
  *
  * Tiers are classified by cost basis as a % of maxUsdcDeployed, NOT by multiples

@@ -1,8 +1,8 @@
 // @ts-check
 /**
  * #424 — sizeAutoManaged writes baseSizeUsdc/maxUsdcDeployed straight into
- * live config.json (src/regime-engine.js:802-827). maxUsdcDeployed is the
- * capital cap src/risk-manager.js enforces, so the size optimizer can raise
+ * live config.json (src/regime/regime-engine.js:802-827). maxUsdcDeployed is the
+ * capital cap src/regime/risk-manager.js enforces, so the size optimizer can raise
  * the very limit that's supposed to bound it. None of the clamps that guard
  * this write-back — the absolute base-size bounds, the per-adjustment rate
  * limiter, and the maxUsdcDeployed formula — had
@@ -20,7 +20,7 @@ const { roundUSDC } = require('../src/regime/volatility-utils');
 // ============================================================================
 
 /**
- * Baseline config mirroring src/size-optimizer.js's defaults.
+ * Baseline config mirroring src/regime/size-optimizer.js's defaults.
  * `sizeAutoManaged` is off by default so recordCycle()'s internal evaluate()
  * calls never fire unexpectedly while seeding cycle data — clamp behavior is
  * asserted via the exposed `_calculateAdjustment` test hook instead,

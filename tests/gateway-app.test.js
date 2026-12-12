@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * src/gateway-app.js builds the whole gateway without starting it: requiring
+ * src/gateway/gateway-app.js builds the whole gateway without starting it: requiring
  * the module and calling createGateway() binds no socket, connects no engine
  * IPC client and arms no timer. Only start() asks for the listeners.
  */

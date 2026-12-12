@@ -45,7 +45,7 @@ const seenSourceKey = (source) => source === null || source === undefined
 
 /**
  * Create the Sentinel service
- * @param {Object} io - realtime bus (src/realtime-bus.js)
+ * @param {Object} io - realtime bus (src/gateway/realtime-bus.js)
  * @param {Object} deps
  * @param {import('../engine/poll-monitor').MonitorOptions['readJSON']} deps.readJSON - Read JSON file
  * @param {import('../engine/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON - Write JSON file

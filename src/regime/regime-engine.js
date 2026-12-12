@@ -661,7 +661,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const recentlyProcessedSellFills = createTtlStore(FILL_DEDUP_TTL_MS); // Dedup guard: prevents sell orders from being processed twice across WS/reconcile/polling
   const recentlyProcessedBuyFills = createTtlStore(FILL_DEDUP_TTL_MS); // Dedup guard: prevents buy orders from being processed twice across WS/polling (would duplicate the body at full size)
   const tpPlacementInFlight = new Set(); // Dedup guard: prevents concurrent placeBodyTp calls for the same body
-  // Orphan gate (persisted in positionState.orphanGate; see src/orphan-gate.js):
+  // Orphan gate (persisted in positionState.orphanGate; see src/storage/orphan-gate.js):
   // no TP, TP replacement or merge for a body a gated orphan may be selling.
   const orphanGate = createOrphanGate({ positionState, logger, exchange, productId, baseCurrency });
   const recheckOrphanGate = async () => {

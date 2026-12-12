@@ -3,7 +3,7 @@
  * Regression tests for issue #530 — route rejections must reach the caller
  * as JSON (never Express's built-in HTML final handler, which leaks a stack
  * trace and the install's filesystem path), and the pre-auth rate-limit
- * path (src/operator-auth.js) must return JSON with a Retry-After header.
+ * path (src/gateway/operator-auth.js) must return JSON with a Retry-After header.
  */
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');

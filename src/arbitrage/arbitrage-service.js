@@ -37,7 +37,7 @@ const fmtUsd = (value) => Number.isFinite(value) ? `$${Math.round(value).toLocal
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : 'n/a';
 
 /**
- * @param {Object} io - realtime bus (src/realtime-bus.js)
+ * @param {Object} io - realtime bus (src/gateway/realtime-bus.js)
  * @param {Object} deps
  * @param {import('../engine/poll-monitor').MonitorOptions['readJSON']} deps.readJSON
  * @param {import('../engine/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON

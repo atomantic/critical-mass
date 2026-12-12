@@ -7,7 +7,7 @@
  * documented source of truth for realized P&L — see AGENTS.md) and, on the
  * sell-first recovery path, place a live exchange order.
  *
- * Extracted from the engine (now src/engine-main.js) so the behavior is
+ * Extracted from the engine (now src/engine/engine-main.js) so the behavior is
  * testable in isolation from the engine's startup and signal handlers. The
  * engine keeps only the IPC wiring that resolves the fund's adapter/ledger/store and delegates here.
  *

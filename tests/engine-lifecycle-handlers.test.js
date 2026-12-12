@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Tests for src/engine-lifecycle-handlers.js (issue #504): the extracted
+ * Tests for src/engine/engine-lifecycle-handlers.js (issue #504): the extracted
  * `regime:start` / `regime:stop` IPC handlers.
  *
  * These invoke the real, unmodified `registerEngineLifecycleHandlers`

@@ -4,14 +4,14 @@
  * writer has CONFIRMED it stopped.
  *
  * Covers:
- *  - src/restore-coordinator.js: rejected / timed-out / negative / malformed
+ *  - src/backup/restore-coordinator.js: rejected / timed-out / negative / malformed
  *    stop acknowledgements block the restore with zero destination writes.
- *  - src/engine-stop-all.js: a fund whose stop() rejects is reported failed and
+ *  - src/engine/engine-stop-all.js: a fund whose stop() rejects is reported failed and
  *    stays owned by the engine process.
- *  - src/restore-maintenance.js: concurrent mutations and a second restore
+ *  - src/backup/restore-maintenance.js: concurrent mutations and a second restore
  *    cannot slip through while a restore holds the lock.
  *  - src/routes/settings-routes.js: the route is wired to the gate.
- *  - src/regime-engine.js: stop() still tears down timers when a state save throws.
+ *  - src/regime/regime-engine.js: stop() still tears down timers when a state save throws.
  *
  * No PM2, no live data files: IPC, the archive applier and UpDown are stubs,
  * and the one real engine uses a throwaway pair whose dir is deleted after.

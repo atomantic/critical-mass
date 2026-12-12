@@ -108,7 +108,7 @@ test('non-body (legacy/core) TP falls back to the ratio formula with tier scale 
 });
 
 test('body TP sold at full qty with zero holdback (exchange-minimum guard) reports exact 0, not a ratio-formula guess', () => {
-  // Mirrors src/regime-engine.js placeBodyTp's exchange-minimum fallback: when the
+  // Mirrors src/regime/regime-engine.js placeBodyTp's exchange-minimum fallback: when the
   // holdback-reduced sellQty rounds below the exchange minimum, the engine sells the
   // FULL body with zero holdback (sellQty = fullQty = body.assetQty, holdbackQty = 0),
   // so assetOnOrder === body.assetQty exactly. bodyData.assetQty and order.size are

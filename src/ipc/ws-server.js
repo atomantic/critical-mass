@@ -19,7 +19,7 @@
  *    `terminate()`, `readyState` and `bufferedAmount`.
  *
  * `handshakeRefusal`, `refuseUpgrade` and `acceptUpgrade` are exported for the
- * gateway's realtime bus (src/realtime-bus.js), which upgrades on the
+ * gateway's realtime bus (src/gateway/realtime-bus.js), which upgrades on the
  * gateway's own HTTP listeners instead of a dedicated server.
  */
 const http = require('node:http');

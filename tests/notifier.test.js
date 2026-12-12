@@ -130,7 +130,7 @@ describe('formatFundSummaryLines multi-fund daily summary (issue #397)', () => {
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 
-// Mirrors src/notifier.js MAX_MESSAGE_LENGTH (not exported: it's an internal
+// Mirrors src/gateway/notifier.js MAX_MESSAGE_LENGTH (not exported: it's an internal
 // batching constant, not part of the module's public contract).
 const MAX_MESSAGE_LENGTH = 4000;
 

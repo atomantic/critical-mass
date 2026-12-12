@@ -3,7 +3,7 @@
 // scenarios in tests/dca-converter.test.js (synthetic test values only).
 //
 // Each state was generated, not hand-written, by replaying the removed
-// src/dca-state.js transitions exactly as the converter test used to build
+// Simple DCA state transitions exactly as the converter test used to build
 // them, under a fixed clock (2026-01-15T12:00:00.000Z), before that module was
 // deleted in issue #2697:
 //   - every scenario starts from 10 units bought for `usdc` (fee usdc/1000),

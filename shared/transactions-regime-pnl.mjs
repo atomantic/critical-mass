@@ -4,14 +4,14 @@ import { sellPairKey, quoteOf, pairCycleFills } from './cycle-pairing.mjs';
 //
 // Every number here comes from the shared cycle pairing (shared/cycle-pairing.mjs
 // pairCycleFills), the same rule set behind the server's
-// computeRealizedFromCyclePairs (src/fill-ledger-realized.js) and the Filled
+// computeRealizedFromCyclePairs (src/ledger/fill-ledger-realized.js) and the Filled
 // Orders totals. This module prices nothing itself: no running position, no
 // average cost, no cost-basis fallback, and no untracked-sell check of its own
 // (pairCycleFills already zeroes a sell flagged untrackedSell).
 //
 // The engine writes server-annotated bodyPnl/satellitePnl/bodyHoldbackAsset
 // identically to EVERY partial-fill row of the same orderId (see
-// src/fill-ledger-booking.js and the project AGENTS.md P&L section:
+// src/ledger/fill-ledger-booking.js and the project AGENTS.md P&L section:
 // "don't sum bodyPnl across an orderId's partial fill rows — it multiplies
 // pnl by N"). Summing per row would therefore multiply Total P&L and
 // Holdback by the number of partial fills for any TP that filled in N

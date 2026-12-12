@@ -1,7 +1,7 @@
 // @ts-check
 //
 // Issue #1613: the realized-P&L derivation (cycle-pair source of truth and the
-// cycle-pair derivation) lives in the pure src/fill-ledger-realized.js;
+// cycle-pair derivation) lives in the pure src/ledger/fill-ledger-realized.js;
 // createFillLedger keeps the same method names and only memoizes.
 //
 // The pinned values below were produced by the pre-extraction ledger methods

@@ -1,7 +1,7 @@
 // @ts-check
 // Regression test for issue #204: TransactionsRegime's Total P&L / Holdback
 // summary multiplied per-order P&L annotations by the number of partial
-// fills. The engine (src/fill-ledger.js annotateFillsByOrderId)
+// fills. The engine (src/ledger/fill-ledger.js annotateFillsByOrderId)
 // writes bodyPnl/satellitePnl/bodyHoldbackAsset identically to EVERY
 // partial-fill row of the same orderId, so summing across rows inflates
 // Total P&L and Holdback by Nx for any TP that filled in N partials.

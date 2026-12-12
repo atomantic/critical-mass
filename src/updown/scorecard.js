@@ -596,7 +596,7 @@ const predictionSummary = ({ ts, price, compositeDirection, signalType }) =>
 /**
  * Create a scorecard instance
  * @param {Object} opts
- * @param {Object} opts.io - realtime bus (src/realtime-bus.js)
+ * @param {Object} opts.io - realtime bus (src/gateway/realtime-bus.js)
  * @param {Function} opts.lastPriceFn - Returns current BTC price
  * @param {Function} [opts.contractFn] - Returns current contract config
  * @param {() => Array<{price: number, timestamp: number}>} [opts.recentTicksFn] - Ticks received during hydration

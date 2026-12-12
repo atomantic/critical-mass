@@ -5,7 +5,7 @@
  * Test files run concurrently, and several write fixed names under DATA_DIR or
  * remove it in an after() hook (backup-service.test.js). Give each test-file
  * process its own data root under the runner's disposable one, before
- * src/paths.js resolves DATA_DIR, so files cannot see or delete each other's
+ * src/config/paths.js resolves DATA_DIR, so files cannot see or delete each other's
  * fixtures. Subprocesses a test spawns inherit the narrowed root.
  */
 const fs = require('fs');

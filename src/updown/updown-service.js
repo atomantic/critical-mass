@@ -174,7 +174,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
 
 /**
  * Create the UpDown service
- * @param {Object} io - realtime bus (src/realtime-bus.js)
+ * @param {Object} io - realtime bus (src/gateway/realtime-bus.js)
  * @param {Object} deps
  * @param {Function} deps.readJSON - Read JSON file
  * @param {Function} deps.writeJSON - Write JSON file

@@ -18,11 +18,11 @@
  *    history/paper book) and Sentinel (alerts/seen items) — each stopped before
  *    the copy and reloaded from the restored files afterwards
  *  - Gateway work that was ALREADY running when the lock was taken (a scheduled
- *    DCA cycle), joined via `src/pending-writes.js`
+ *    DCA cycle), joined via `src/storage/pending-writes.js`
  *
  * Engine processes are additionally put into a maintenance window over IPC so
  * they refuse mutating requests for the duration; other in-gateway mutations are
- * held off by the maintenance lock in `src/restore-maintenance.js`.
+ * held off by the maintenance lock in `src/backup/restore-maintenance.js`.
  */
 
 const { beginMaintenance, endMaintenance } = require('./restore-maintenance');

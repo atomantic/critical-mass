@@ -2,7 +2,7 @@
 /**
  * Pending Gateway Writes
  *
- * The maintenance lock (`src/restore-maintenance.js`) stops NEW mutating work
+ * The maintenance lock (`src/backup/restore-maintenance.js`) stops NEW mutating work
  * from starting, but it says nothing about work that was already running when
  * the lock was taken. A scheduled DCA cycle that began one tick before a
  * restore keeps writing state files while the archive is being applied, so the

@@ -370,7 +370,7 @@ const createOperatorAuth = ({
     next();
   };
 
-  // Realtime bus upgrade check (src/realtime-bus.js): the same session cookie
+  // Realtime bus upgrade check (src/gateway/realtime-bus.js): the same session cookie
   // or bearer password as requireAuth. A browser always sends Origin on a
   // WebSocket handshake, and it must name this gateway or an explicitly
   // configured CORS origin — the same rule as a session-authenticated API

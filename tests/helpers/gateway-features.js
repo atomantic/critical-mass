@@ -1,4 +1,4 @@
-// Load the production gateway (src/gateway-app.js) and its feature factories
+// Load the production gateway (src/gateway/gateway-app.js) and its feature factories
 // with fakes seeded into require.cache. Production code takes no test hooks.
 const Module = require('node:module');
 const path = require('node:path');

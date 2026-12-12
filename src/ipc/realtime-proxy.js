@@ -2,7 +2,7 @@
 /**
  * Realtime Proxy
  *
- * Stand-in for the gateway's realtime bus (src/realtime-bus.js) inside an
+ * Stand-in for the gateway's realtime bus (src/gateway/realtime-bus.js) inside an
  * engine process: .emit() and .to(room).emit() are forwarded over IPC to the
  * gateway, which re-emits them on the bus.
  *

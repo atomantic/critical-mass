@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Regression tests for issue #1329 — UpDown trade-store failures are forwarded
- * to the shared error middleware (src/error-middleware.js) via next(err) rather
+ * to the shared error middleware (src/gateway/error-middleware.js) via next(err) rather
  * than answering 500 with the raw message, which embedded the trades file path.
  */
 const { describe, it } = require('node:test');

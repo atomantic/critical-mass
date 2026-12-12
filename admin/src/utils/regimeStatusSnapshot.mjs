@@ -6,7 +6,7 @@ import { shareStructure } from './structuralShare.mjs'
 // Status reaches the dashboard from two sources: `regime:status` socket emits
 // and HTTP reads of /regime/status (initial load, Retry, post-action refresh).
 
-// The fields a stopped/offline status carries (src/regime-status.js
+// The fields a stopped/offline status carries (src/regime/regime-status.js
 // buildStoppedRegimeStatus). Everything else (risk, pause, macro, ladder,
 // entryMode, autoSwitch, optimizers, fillTimeStats, dryRun, ...) describes a
 // running engine only.

@@ -2,7 +2,7 @@
 /**
  * Single catalog of every notification event type the app can emit.
  *
- * Pure ESM so the backend (src/notifier.js, src/config-settings/notification.js)
+ * Pure ESM so the backend (src/gateway/notifier.js, src/config/settings/notification.js)
  * loads it with `require` and the admin UI (NotificationsConfig.jsx) imports it.
  * The emoji, the critical (quiet-hours bypass) set, the settings defaults and
  * schema keys, the alias map, the opt-in rule and the UI groups and labels are

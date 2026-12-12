@@ -122,7 +122,7 @@ const createCorsMiddleware = (allowlist = []) => (req, res, next) => {
  * closing every listener that did bind, so a caller that exits on rejection
  * leaves no half-bound gateway behind. Callers start writers only after the
  * resolution: a port already owned by another gateway must stop this one
- * before it touches any state (see src/gateway-app.js).
+ * before it touches any state (see src/gateway/gateway-app.js).
  *
  * @param {{hosts: string[], port: number|string, server: import('http').Server, createServer: () => import('http').Server, onExtra?: (server: import('http').Server) => void, log?: (level: string, message: string) => void}} options
  * @returns {Promise<import('http').Server[]>} the extra servers (hosts after the first), in host order
