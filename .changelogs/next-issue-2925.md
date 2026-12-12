@@ -1,1 +1,0 @@
-- UpDown Scorecard now shows each indicator's training accuracy and sample count beside its adaptive weight, and labels the By Indicator bars as UP calls only, so the two populations are no longer confused.

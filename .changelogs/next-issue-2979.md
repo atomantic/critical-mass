@@ -1,1 +1,0 @@
-- A buy fee charged in the base asset is no longer added as dollars to cost basis when correcting a buy against its real execution, importing a manual buy, or recovering a missed entry tranche, so take-profit targets and realized P&L stay accurate.

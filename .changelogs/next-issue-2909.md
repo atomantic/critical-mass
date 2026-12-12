@@ -1,1 +1,0 @@
-- Crypto.com fill lookups for long-resting orders now stop as soon as the order's fills add up to its executed quantity, instead of scanning its whole lifetime one day per request. A take-profit that rested more than about 64 days no longer fails every lookup, so its fill is booked.

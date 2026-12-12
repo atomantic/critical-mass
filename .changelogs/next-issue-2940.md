@@ -1,1 +1,0 @@
-- Fee conversion for Gemini and Crypto.com fills now runs through one shared helper, and unused adapter, IPC and engine exports were removed. Fee pricing behaviour is unchanged.

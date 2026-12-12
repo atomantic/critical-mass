@@ -1,1 +1,0 @@
-- A Gemini market feed rejected by the exchange now reconnects with backoff instead of sitting in SAFE mode with no prices until restarted.

@@ -1,1 +1,0 @@
-- Fill Time Stats now judges "Stale" against the fund's own stale timeout, so a buy that fills within that timeout is no longer flagged stale. Each order counts once, so a buy filled in several partials no longer inflates the fill count and averages.

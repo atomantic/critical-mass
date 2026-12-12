@@ -1,1 +1,0 @@
-- The Umbrel app now installs Critical Mass v3.7.0 instead of v3.4.0, and its release checklist reminds maintainers to publish the matching Umbrel update.

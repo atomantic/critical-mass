@@ -1,1 +1,0 @@
-- Coinbase live fill detection now uses the API key you saved most recently. After you save new Coinbase keys, the next user-channel subscription signs with them, so fills no longer fall back to polling until the engine restarts.

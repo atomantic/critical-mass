@@ -1,1 +1,0 @@
-- Gemini funds quoted in USDC now read the USD balance, matching the USD book they trade on, so a fund no longer sees a zero budget when the account holds USD but an empty USDC row.

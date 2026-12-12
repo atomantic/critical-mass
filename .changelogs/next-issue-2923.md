@@ -1,1 +1,0 @@
-- UpDown contract-aware accuracy no longer scores UP calls against a Down contract, so a BUY call no longer counts as a win when BTC falls.

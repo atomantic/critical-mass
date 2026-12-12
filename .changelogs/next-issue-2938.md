@@ -1,1 +1,0 @@
-- Internal cleanup: removed unused code paths in the regime engine, health monitor, market-data service and dry-run executor. No trading behavior changes. A dry-run state file saved by an older version keeps its legacy realized P&L counters: they are added into the dry-run realized totals on the next load.
