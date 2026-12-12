@@ -41,16 +41,24 @@ const CAPITAL_HISTORY_LIMIT = 32;
  * first extends back to startTime. Entries at 0 (auto-derive) carry no known
  * principal and are left out of the weighting.
  * Returns null when there is no history or nothing to weigh, so callers fall
- * back to the current principal exactly as before.
+ * back to the current principal exactly as before. The history is also set
+ * aside when it no longer describes the fund: its newest entry is 0
+ * (auto-derive, so it does not know the principal in effect), or differs from
+ * `currentCapital` because something changed the principal without recording
+ * it (a Convert DCA merge, the auto-derive rewrite at engine start).
  *
  * @param {Array<{at: number, depositedCapital: number}>|undefined} history
  * @param {number|null|undefined} startTime
  * @param {number} now
+ * @param {number} [currentCapital] - Principal in effect now; omit to skip the agreement check
  * @returns {number|null}
  */
-const averageDepositedCapital = (history, startTime, now) => {
+const averageDepositedCapital = (history, startTime, now, currentCapital) => {
   const start = Number(startTime);
   if (!Array.isArray(history) || history.length === 0 || !(start > 0) || !(now > start)) return null;
+  const latest = Number(history[history.length - 1]?.depositedCapital);
+  if (!(latest > 0)) return null;
+  if (currentCapital !== undefined && Math.abs(latest - Number(currentCapital)) > 0.005) return null;
   let weighted = 0;
   let span = 0;
   history.forEach((entry, i) => {
@@ -91,7 +99,8 @@ const recordCapitalChange = (positionState, prevCapital, nextCapital, now = Date
   history.push({ at: now, depositedCapital: nextCapital });
   if (history.length > CAPITAL_HISTORY_LIMIT) {
     const [a, b, c] = history;
-    const heldA = a.depositedCapital > 0 ? b.at - a.at : 0;
+    // The oldest entry holds from engineStartTime, as averageDepositedCapital weighs it.
+    const heldA = a.depositedCapital > 0 ? b.at - (start > 0 ? Math.min(a.at, start) : a.at) : 0;
     const heldB = b.depositedCapital > 0 ? c.at - b.at : 0;
     const merged = heldA + heldB > 0
       ? (a.depositedCapital * heldA + b.depositedCapital * heldB) / (heldA + heldB)

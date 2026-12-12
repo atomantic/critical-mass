@@ -1,0 +1,4 @@
+- Fixed APY and return percentages staying on an old principal after deposited capital was set to $0 (auto-derive) or changed by a Convert DCA merge.
+- A saved buy order the exchange reports as not found is now cleared only when it never filled. If any of it filled, the row is kept for a Manual Trades import instead of being booked without a fee, and it can no longer leave a fund unable to place new entries.
+- A fund that is stopping no longer keeps re-checking a stale buy order every 15 seconds.
+- The available-capital editor accepts the same amounts as the Deposited Capital and Max Deployed settings, so small funds can use it.

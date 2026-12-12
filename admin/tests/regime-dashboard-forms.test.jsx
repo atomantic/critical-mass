@@ -106,18 +106,18 @@ describe('RegimeDashboard expanded operational forms', () => {
     expect(await payloads(calls)).toEqual([{ regime: { depositedCapital: 14000, maxUsdcDeployed: 16000 } }])
   })
 
-  it('blocks a capital adjust that would drop max deployed below $1000 (#701)', async () => {
-    const { calls } = await mount({ apy: { availableCapital: 1200, capitalBasis: 5000, maxUsdcDeployed: 1200 } })
-    await adjustCapital('900')
+  it('blocks a capital adjust that would drop max deployed to $0 (#701)', async () => {
+    const { calls } = await mount({ apy: { availableCapital: 500, capitalBasis: 5000, maxUsdcDeployed: 500 } })
+    await adjustCapital('0')
     expect(await payloads(calls)).toHaveLength(0)
-    expect(screen.getByRole('alert').textContent).toMatch(/\$1000/)
+    expect(screen.getByRole('alert').textContent).toMatch(/max deployed capital/)
   })
 
-  it('blocks a capital adjust that would land deposited capital between $0 and $100 (#701)', async () => {
-    const { calls } = await mount({ apy: { availableCapital: 1000, capitalBasis: 1000, maxUsdcDeployed: 1000 } })
-    await adjustCapital('50')
+  it('blocks a capital adjust that would land deposited capital below $0 (#701)', async () => {
+    const { calls } = await mount({ apy: { availableCapital: 1000, capitalBasis: 500, maxUsdcDeployed: 2000 } })
+    await adjustCapital('0')
     expect(await payloads(calls)).toHaveLength(0)
-    expect(screen.getByRole('alert').textContent).toMatch(/\$100/)
+    expect(screen.getByRole('alert').textContent).toMatch(/cannot go below \$0/)
   })
 
   it('reports the server-applied deposited and max values in the success toast (#701)', async () => {

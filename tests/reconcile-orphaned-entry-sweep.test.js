@@ -524,23 +524,32 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
       assert.equal(pos.pendingEntryOrders.length, 1);
     });
 
-    it('books knownFilledSize when the order is confirmed absent', async () => {
-      const orderId = 'nf6';
-      const eng = makeEngine({
-        getOrderFills: async () => { throw new Error('trade scan unavailable'); },
-        getOrder: async () => { throw notFound(); },
-        getOpenOrders: async () => [],
+    // A not-found order has no status and no fee to book with, and re-arming
+    // executor tracking for it would block every new entry, so any sign of
+    // execution keeps the row untouched for a Manual Trades import.
+    for (const [name, rowExtra, getOrderFills] of [
+      ['a known partial', { knownFilledSize: 0.4 }, async () => []],
+      ['fills the exchange still reports', {}, async () => [{ size: 0.4, price: 2000 }]],
+      ['fills that cannot be read', {}, async () => { throw new Error('trade scan unavailable'); }],
+    ]) {
+      it(`keeps the row and books nothing with ${name}`, async () => {
+        const orderId = 'nf6';
+        let rearmed = 0;
+        const eng = makeEngine({
+          getOrderFills,
+          getOrder: async () => { throw notFound(); },
+          getOpenOrders: async () => [],
+        }, { restorePendingOrder: () => { rearmed++; } });
+        const pos = eng._getPositionState();
+        pos.pendingEntryOrders = [row(orderId, rowExtra)];
+
+        await sweepWithoutFallback(eng);
+
+        assert.equal(pos.pendingEntryOrders.length, 1, 'the row must stay');
+        assert.equal(pos.celestialBodies.length, 0, 'nothing may be booked without a status or a fee');
+        assert.equal(rearmed, 0, 'executor tracking must not be re-armed');
       });
-      const pos = eng._getPositionState();
-      pos.pendingEntryOrders = [row(orderId, { knownFilledSize: 0.4 })];
-
-      await sweep(eng);
-
-      assert.equal(pos.pendingEntryOrders.length, 0);
-      const bodies = pos.celestialBodies.filter(b => (b.sourceOrderIds || []).includes(orderId));
-      assert.equal(bodies.length, 1);
-      assert.ok(Math.abs(bodies[0].assetQty - 0.4) < 1e-8, `got ${bodies[0].assetQty}`);
-    });
+    }
 
     it('keeps the row on a plain network error from getOrder', async () => {
       const orderId = 'nf7';

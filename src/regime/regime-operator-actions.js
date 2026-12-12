@@ -138,7 +138,7 @@ const createOperatorActions = ({
     // Each run plans against the bodies as they are when it starts; extendBody
     // re-finds the body and recomputes its shortfall after any park.
     const runGrowth = async () => {
-      const { plans, skipped } = planBodyGrowthFromRecoveredBuyRows({ fillLedger, celestialBodies: positionState.celestialBodies });
+      const { plans, skipped } = planBodyGrowthFromRecoveredBuyRows({ fillLedger, celestialBodies: positionState.celestialBodies, baseCurrency });
       for (const { buyOrderId, reason } of skipped) {
         logger.warn(`⚠️ [${exchange}] Recovered buy rows of ${String(buyOrderId).slice(0, 8)} not merged into a body (${reason}) — manual review`, { buyOrderId, reason });
       }

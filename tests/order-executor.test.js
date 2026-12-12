@@ -1374,6 +1374,37 @@ describe('stale check retry — a failed check re-arms one timer (issue #2911)',
     await clock.advance(60_000);
     assert.equal(cancels, afterClear, 'clearTimers cleared the retry timer');
   });
+
+  it('does not re-arm when clearTimers ran while the check was still in flight', async (t) => {
+    const clock = useVirtualClock(t);
+    let reads = 0;
+    const hanging = [];
+    let stalling = false;
+    const { exec } = build({
+      cancelOrder: async () => ({ success: false }),
+      // While stalling, a read hangs until released, as a slow exchange would during a stop.
+      getOrder: () => {
+        reads++;
+        if (!stalling) return Promise.resolve({ status: 'OPEN', filledSize: 0, completionPercentage: 0 });
+        return new Promise((_, reject) => { hanging.push(() => reject(new Error('timeout'))); });
+      },
+    }, 'retry-after-stop');
+
+    await clock.run(exec.placeEntryBid(1000, 30000, 30010, 0, null, 60));
+    stalling = true;
+    await clock.advance(2500);
+    assert.ok(hanging.length > 0, 'the stale check is waiting on the exchange');
+
+    exec.clearTimers();
+    stalling = false;
+    for (const release of hanging) release();
+    await clock.advance(10_000); // the in-flight check finishes, leaving the bid resting
+    const settled = reads;
+    assert.equal(exec.getPendingCounts().entries, 1, 'still tracked');
+
+    await clock.advance(60_000);
+    assert.equal(reads, settled, 'a check that finished after clearTimers must not schedule another');
+  });
 });
 
 describe('cancelAllLadderOrders — partial fill during a successful cancel (issue #674)', () => {

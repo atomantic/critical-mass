@@ -224,26 +224,31 @@ const createReconcileLoop = ({
 
   /**
    * A saved entry/ladder order the exchange no longer knows (confirmed absent
-   * from a complete open-order listing). Book any known partial as a cancelled
-   * fill; with none, purge the row so ladder rebuild and fund close unblock.
-   * @param {{orderId: string, price?: number, knownFilledSize?: number}} savedEntry
+   * from a complete open-order listing). Only an order with no execution is
+   * retired, so ladder rebuild and fund close unblock. A known partial, or
+   * fills the exchange still reports, are not booked here: there is no order
+   * status and no fee to book them with, and re-arming executor tracking for an
+   * order the exchange cannot look up would block every new entry. That row
+   * stays for the operator to import through Manual Trades.
+   * @param {{orderId: string, knownFilledSize?: number}} savedEntry
    * @param {'entry'|'ladder_entry'} entryType
    * @param {Error} err
    */
   const retireAbsentSavedEntry = async (savedEntry, entryType, err) => {
+    const { orderId } = savedEntry;
     const knownFilledSize = savedEntry.knownFilledSize || 0;
-    logger.warn(
-      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${savedEntry.orderId.slice(0, 8)} not found on exchange — ${knownFilledSize > 0 ? `booking known fill ${knownFilledSize}` : 'purging row'}`,
-      { orderId: savedEntry.orderId, entryType, knownFilledSize, error: err.message }
+    const keep = (why) => logger.warn(
+      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange, but ${why} — keeping the row; import the fill through Manual Trades`,
+      { orderId, entryType, knownFilledSize, error: err.message }
     );
-    if (knownFilledSize > 0) {
-      const price = savedEntry.price || 0;
-      const result = await catchUpTerminalEntry(savedEntry, {
-        status: 'CANCELLED',
-        filledSize: knownFilledSize, filledValue: knownFilledSize * price, averageFilledPrice: price, totalFees: 0,
-      }, entryType);
-      if (result.outcome === 'failed') return; // catch-up re-armed tracking; the row stays
-    }
+    if (knownFilledSize > 0) return keep(`${knownFilledSize} of it is known to have filled`);
+    const fills = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId));
+    if (!Array.isArray(fills)) return keep('its fills could not be read');
+    if (fills.some(fill => fill?.size > 0)) return keep('the exchange still reports fills for it');
+    logger.warn(
+      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange and never filled — purging row`,
+      { orderId, entryType, error: err.message }
+    );
     purgeSavedEntry(savedEntry, entryType);
   };
 
