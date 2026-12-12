@@ -28,6 +28,8 @@ const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-s
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
+const { getBaseCurrency } = require('../config/config-utils');
+const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const { hasOrderExecution } = require('../engine/order-status');
 const { isFilledStatus, isCancelledStatus, sleep } = require('../shared-utils');
 const { parseSellImport, parseBuyImport, parsePairImport, parseTradeIdPayload, parseRetryRecovery } = require('./manual-trade-input');
@@ -210,6 +212,7 @@ const createManualTradeImporter = ({
   recoveryLookupRetryDelaysMs = RECOVERY_LOOKUP_RETRY_DELAYS_MS,
 }) => {
   const log = logger || NOOP_LOGGER;
+  const baseCurrency = getBaseCurrency(pair);
   const ok = (extra) => ({ success: true, exchange, pair, ...extra });
   const fail = (error) => ({ success: false, error });
 
@@ -1076,7 +1079,7 @@ const createManualTradeImporter = ({
       // fee, so a shortfall computed as `totals.costBasis - recorded.cost`
       // could absorb that mismatch and go negative on a tiny extra fill.
       const fullQuote = orderRows.reduce((sum, r) => sum + r.quoteAmount, 0);
-      const fullCostBasis = orderRows.reduce((sum, r) => sum + r.quoteAmount + r.netFee, 0);
+      const fullCostBasis = orderRows.reduce((sum, r) => sum + r.quoteAmount + quoteFeeOf(r, baseCurrency), 0);
       const totals = { assetQty: fullQty, costBasis: fullCostBasis, avgPrice: averagePrice(fullQuote, fullQty) };
       const growthQty = fullQty - priorRecordedQty; // for logging only
 
@@ -1149,7 +1152,7 @@ const createManualTradeImporter = ({
     // absorb the gross/net difference on these very first fills, and could
     // go negative on a small extra fill.
     const createdRows = fillLedger.getFillsForOrder(buyOrderId);
-    const costBasis = createdRows.reduce((sum, r) => sum + r.quoteAmount + r.netFee, 0);
+    const costBasis = createdRows.reduce((sum, r) => sum + r.quoteAmount + quoteFeeOf(r, baseCurrency), 0);
     const body = createNewBody({
       assetQty: totalSize,
       costBasis,
