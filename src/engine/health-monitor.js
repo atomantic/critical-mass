@@ -430,25 +430,6 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
    */
   const getState = () => state;
 
-  /**
-   * Get health summary for logging
-   * @returns {string}
-   */
-  const getSummary = () => {
-    const { mode, reason, healthChecks } = state;
-    const parts = [`mode=${mode}`];
-
-    if (reason) parts.push(`reason=${reason}`);
-    if (healthChecks.wsConnected) parts.push('ws=connected');
-    else parts.push('ws=disconnected');
-    if (healthChecks.avgLatencyMs > 0) parts.push(`latency=${healthChecks.avgLatencyMs}ms`);
-    if (healthChecks.restErrorCount > 0) parts.push(`errors=${healthChecks.restErrorCount}`);
-    if (healthChecks.rateLimitCount > 0) parts.push(`ratelimits=${healthChecks.rateLimitCount}`);
-    if (healthChecks.persistenceFailureCount > 0) parts.push(`savefailures=${healthChecks.persistenceFailureCount}`);
-
-    return parts.join(' ');
-  };
-
   return {
     recordWsStatus,
     recordTickerUpdate,
@@ -466,7 +447,6 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     checkHealth,
     canPlaceEntry,
     getState,
-    getSummary,
   };
 };
 
@@ -587,6 +567,4 @@ module.exports = {
   instrumentAdapterForHealth,
   isRateLimitError,
   isAuthDeniedError,
-  INSTRUMENTED_REST_METHODS,
-  AUTHENTICATED_REST_METHODS,
 };

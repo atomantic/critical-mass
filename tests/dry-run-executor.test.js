@@ -271,7 +271,7 @@ describe('dry-run drops the retired legacy take-profit state (#2577)', () => {
 
     assert.equal(exec.getPendingCounts().total, 1, 'only the entry order survives');
     assert.equal(exec.getFilledOrders().length, 1, 'historical filled rows stay');
-    assert.equal(exec.getSimulatedPnL().legacyRealizedPnL, 12);
+    assert.equal(exec.getSimulatedPnL().realizedPnL, 12, 'saved legacy realized P&L is folded into the headline figure');
     const saved = exec.exportState();
     for (const key of ['activeTpOrderId', 'lastTpPrice', 'lastTpSize', 'currentCycleTracking', 'cycleAnalytics']) {
       assert.ok(!(key in saved), `${key} is no longer saved`);
@@ -295,7 +295,7 @@ describe('dry-run drops the retired legacy take-profit state (#2577)', () => {
     assert.equal(sells.length, 1);
     assert.equal(sells[0][0], tp.orderId);
     assert.ok(sells[0][4] > 0, 'body pnl is positive');
-    assert.ok(bodyExec.getSimulatedPnL().bodyRealizedPnL > 0);
+    assert.ok(bodyExec.getSimulatedPnL().realizedPnL > 0);
     assert.equal(bodyExec.isBodyTpOrder(tp.orderId), false, 'body tracking removed after the fill');
   });
 });

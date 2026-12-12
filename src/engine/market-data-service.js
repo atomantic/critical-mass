@@ -30,10 +30,7 @@ const { fundKey } = require('../shared-utils');
 const { buildStoppedRegimeStatus } = require('../regime/regime-status');
 const { createContextLogger } = require('../logger');
 const { createMarketDataRegistry } = require('./market-data-registry');
-const { createTimerTracker, createOrderMailbox, ORDER_CONSUMER_CONCURRENCY } = require('./order-mailbox');
-const {
-  createStoppedFundOrderTracker, ingestNewFillsForOrder, INGEST_RETRY_REASON, settleCancelledOrder,
-} = require('./stopped-fund-order-tracker');
+const { createStoppedFundOrderTracker } = require('./stopped-fund-order-tracker');
 
 /** Interval between periodic REST metrics updates (ms) */
 const METRICS_INTERVAL_MS = 60000;
@@ -602,10 +599,4 @@ module.exports = {
   fenceMarketDataService,
   getMarketDataService,
   stopAllMarketDataServices,
-  ingestNewFillsForOrder,
-  INGEST_RETRY_REASON,
-  settleCancelledOrder,
-  createTimerTracker,
-  createOrderMailbox,
-  ORDER_CONSUMER_CONCURRENCY,
 };

@@ -120,8 +120,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   let simulatedBodyRealizedBtcPnL = 0;
 
   // Simulated P&L tracking
-  let simulatedRealizedPnL = 0;
-  let simulatedRealizedAssetPnL = 0;
   let simulatedTotalBought = 0;
   let simulatedTotalSold = 0;
 
@@ -597,14 +595,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     // The celestial-body TP flow is the PRIMARY take-profit path; its fills
     // accumulate into simulatedBodyRealizedPnL/…BtcPnL. Omitting them (the old
     // behavior) made a body-trading dry-run report realizedPnL: 0 no matter how
-    // many profitable cycles completed (#213D). Fold both legacy and body
-    // counters into the headline figures, and expose the components too.
-    realizedPnL: simulatedRealizedPnL + simulatedBodyRealizedPnL,
-    realizedAssetPnL: simulatedRealizedAssetPnL + simulatedBodyRealizedBtcPnL,
-    legacyRealizedPnL: simulatedRealizedPnL,
-    legacyRealizedAssetPnL: simulatedRealizedAssetPnL,
-    bodyRealizedPnL: simulatedBodyRealizedPnL,
-    bodyRealizedAssetPnL: simulatedBodyRealizedBtcPnL,
+    // many profitable cycles completed (#213D). Saved legacy counters are
+    // folded into these on import, so they are the whole figure.
+    realizedPnL: simulatedBodyRealizedPnL,
+    realizedAssetPnL: simulatedBodyRealizedBtcPnL,
     assetOnOrder: getAssetOnOrder(),
     totalBought: simulatedTotalBought,
     totalSold: simulatedTotalSold,
@@ -630,8 +624,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     pendingOrders.clear();
     bodyTpOrders.clear();
     filledOrders.length = 0;
-    simulatedRealizedPnL = 0;
-    simulatedRealizedAssetPnL = 0;
     simulatedBodyRealizedPnL = 0;
     simulatedBodyRealizedBtcPnL = 0;
     simulatedTotalBought = 0;
@@ -645,8 +637,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   const exportState = () => ({
     pendingOrders: Array.from(pendingOrders.values()),
     filledOrders: [...filledOrders],
-    simulatedRealizedPnL,
-    simulatedRealizedAssetPnL,
     simulatedBodyRealizedPnL,
     simulatedBodyRealizedBtcPnL,
     simulatedTotalBought,
@@ -684,11 +674,13 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       filledOrders.push(...restored);
     }
 
-    // Restore P&L tracking
-    simulatedRealizedPnL = state.simulatedRealizedPnL || 0;
-    simulatedRealizedAssetPnL = state.simulatedRealizedAssetPnL || 0;
-    simulatedBodyRealizedPnL = state.simulatedBodyRealizedPnL || state.simulatedSatelliteRealizedPnL || 0;
-    simulatedBodyRealizedBtcPnL = state.simulatedBodyRealizedBtcPnL || state.simulatedSatelliteRealizedBtcPnL || 0;
+    // Restore P&L tracking. Pre-body saves carry a legacy simulatedRealizedPnL /
+    // simulatedRealizedAssetPnL that nothing accrues any more; fold it into the
+    // body counters so a saved value still counts toward the headline figures.
+    simulatedBodyRealizedPnL = (state.simulatedBodyRealizedPnL || state.simulatedSatelliteRealizedPnL || 0)
+      + (state.simulatedRealizedPnL || 0);
+    simulatedBodyRealizedBtcPnL = (state.simulatedBodyRealizedBtcPnL || state.simulatedSatelliteRealizedBtcPnL || 0)
+      + (state.simulatedRealizedAssetPnL || 0);
     simulatedTotalBought = state.simulatedTotalBought || 0;
     simulatedTotalSold = state.simulatedTotalSold || 0;
 
@@ -714,8 +706,8 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     }
 
     logger.info(
-      `🧪 [${exchange}] [DRY-RUN] State restored: ${filledOrders.length} filled, ${pendingOrders.size} pending, ${bodyTpOrders.size} bodies, PnL=$${simulatedRealizedPnL.toFixed(2)}`,
-      { action: 'state_restored', filledCount: filledOrders.length, pendingCount: pendingOrders.size, bodyCount: bodyTpOrders.size, realizedPnL: simulatedRealizedPnL }
+      `🧪 [${exchange}] [DRY-RUN] State restored: ${filledOrders.length} filled, ${pendingOrders.size} pending, ${bodyTpOrders.size} bodies, PnL=$${simulatedBodyRealizedPnL.toFixed(2)}`,
+      { action: 'state_restored', filledCount: filledOrders.length, pendingCount: pendingOrders.size, bodyCount: bodyTpOrders.size, realizedPnL: simulatedBodyRealizedPnL }
     );
   };
 

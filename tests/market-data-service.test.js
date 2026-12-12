@@ -2,9 +2,9 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const {
-  ingestNewFillsForOrder, INGEST_RETRY_REASON, settleCancelledOrder, createTimerTracker, createOrderMailbox, ORDER_CONSUMER_CONCURRENCY, createMarketDataService,
-} = require('../src/engine/market-data-service');
+const { createMarketDataService } = require('../src/engine/market-data-service');
+const { ingestNewFillsForOrder, INGEST_RETRY_REASON, settleCancelledOrder } = require('../src/engine/stopped-fund-order-tracker');
+const { createTimerTracker, createOrderMailbox, ORDER_CONSUMER_CONCURRENCY } = require('../src/engine/order-mailbox');
 const { createHealthMonitor, instrumentAdapterForHealth, isRateLimitError } = require('../src/engine/health-monitor');
 const { getPendingWrites } = require('../src/storage/pending-writes');
 const { deferred } = require('./helpers/deferred');
@@ -3440,16 +3440,8 @@ describe('passive trade flow cursor (issue #1735)', () => {
 // market-data-service.js keeps its public exports after its order mailbox,
 // stopped-fund order tracker and registry moved to their own files.
 describe('market-data-service module split (issue #1975)', () => {
-  it('re-exports the moved helpers as the same functions', () => {
+  it('exports the service API (moved helpers are imported from their owning modules)', () => {
     const mds = require('../src/engine/market-data-service');
-    const mailbox = require('../src/engine/order-mailbox');
-    const tracker = require('../src/engine/stopped-fund-order-tracker');
-    assert.equal(mds.createTimerTracker, mailbox.createTimerTracker);
-    assert.equal(mds.createOrderMailbox, mailbox.createOrderMailbox);
-    assert.equal(mds.ORDER_CONSUMER_CONCURRENCY, mailbox.ORDER_CONSUMER_CONCURRENCY);
-    assert.equal(mds.ingestNewFillsForOrder, tracker.ingestNewFillsForOrder);
-    assert.equal(mds.settleCancelledOrder, tracker.settleCancelledOrder);
-    assert.equal(mds.INGEST_RETRY_REASON, tracker.INGEST_RETRY_REASON);
     for (const name of [
       'createMarketDataService', 'getActiveMarketDataFunds', 'drainMarketDataStarts', 'startMarketDataService',
       'stopMarketDataService', 'fenceMarketDataService', 'getMarketDataService', 'stopAllMarketDataServices',

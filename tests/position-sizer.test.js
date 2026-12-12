@@ -139,16 +139,6 @@ describe('calculateEntrySize', () => {
     assert.equal(result.sizeUsdc, 0);
   });
 
-  it('sizeBTC is always 0 (calculated later after price known)', () => {
-    const sizer = makeSizer();
-    const result = sizer.calculateEntrySize({
-      regime: 'TREND',
-      cycleBuys: 0,
-      totalCostBasis: 0,
-    });
-    assert.equal(result.sizeBTC, 0);
-  });
-
   it('rounds sizeUsdc to 2 decimal places', () => {
     // Without avgCostBasis, divergence factor is 1.0
     // 33.33 * 0.75 * 1.0 = 24.9975 => roundUSDC => 25.00

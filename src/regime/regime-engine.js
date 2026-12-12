@@ -72,12 +72,10 @@ const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
-require('../config/config-schema');
 const { createEngineLocks, FILL_DRAIN_MS } = require('../engine/engine-locks');
 const { classifyResetSupersession, selectCarryForwardBuys } = require('./regime-cycle-reset');
 const { createTtlStore } = require('../storage/ttl-store');
 const { normalizeOrderStatusToFillData, makeFillDedupKey, isBuyAlreadyCommitted, isStrandedDustBody } = require('./regime-pure-helpers');
-require('./regime-fill-annotations');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
 const { createFillHandler } = require('./regime-fill-handler');
@@ -492,8 +490,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const calculator = settings ? createLadderCalculator(exchange, { ...config, ...settings }) : ladderCalculator;
     const ladder = calculator.buildLadder(marketState.lastPrice, budget, {
       atr: marketState.atr1m,
-      volBaseline: marketState.volBaseline,
-      realizedVol: marketState.realizedVol,
       athDistance: marketState.athDistance || 0,
       ath: marketState.ath || 0,
       priceIncrement,
