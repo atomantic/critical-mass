@@ -212,9 +212,10 @@ const MACRO_STALE_MIN_MS = 6 * 3600 * 1000;
  * @param {Partial<RegimeStrategyConfig>} config - Mutable regime configuration; omitted macro settings use their defaults
  * @param {Pick<ExchangeAdapter, 'getCandles'>} adapter - Exchange candle reader
  * @param {string} productId - Trading pair ID (e.g., 'BTC-USDC')
+ * @param {() => number} [getLivePrice] - Current market price, or 0 when none is fresh (falls back to the last hourly close)
  * @returns {Object} Macro regime instance
  */
-const createMacroRegime = (exchange, config, adapter, productId) => {
+const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = () => 0) => {
   const logger = createContextLogger({ exchange, pair: productId });
 
   /** @type {MacroRegimeMode} */
@@ -319,8 +320,8 @@ const createMacroRegime = (exchange, config, adapter, productId) => {
 
     emas = { h21, h50, h200, d20 };
 
-    // Use provided price or latest candle close
-    const price = currentPrice || hourlyCandles[hourlyCandles.length - 1].close;
+    // Hourly closes can trail the market by up to an hour; prefer a live price.
+    const price = currentPrice || getLivePrice() || hourlyCandles[hourlyCandles.length - 1].close;
     lastObservedPrice = price;
 
     // Compute component scores

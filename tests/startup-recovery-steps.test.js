@@ -21,6 +21,7 @@ const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createMacroRegime } = require('../src/regime/macro-regime');
 
 const engines = [];
 after(async () => {
@@ -396,4 +397,26 @@ describe('startup cycle accounting', () => {
       }
     });
   }
+});
+
+describe('startup macro state', () => {
+  it('keeps the saved macro mode through startup recovery when candles are unavailable (#3056)', async () => {
+    const pair = '__startup_macro_restore__';
+    const macroRegime = { mode: 'DECLINE', score: -52, lastUpdate: Date.now() - 60000 };
+    fs.mkdirSync(isolatedData.fundDir('coinbase', pair), { recursive: true });
+    fs.writeFileSync(path.join(isolatedData.fundDir('coinbase', pair), 'regime-state.json'),
+      JSON.stringify({ position: { macroRegime } }));
+    const eng = makeEngine(pair, {}, {}, {}, { macroEnabled: false });
+    const detector = createMacroRegime('coinbase', { longTermBiasEnabled: false },
+      { getCandles: async () => { throw new Error('candle API down'); } }, pair);
+    eng._getConfig().macroEnabled = true;
+    eng._test.setMacroRegime(detector);
+
+    assert.equal((await eng.start()).success, true);
+
+    assert.equal(detector.getMode(), 'DECLINE');
+    const persisted = persistedPosition(pair).macroRegime;
+    assert.equal(persisted.mode, 'DECLINE');
+    assert.equal(persisted.score, -52);
+  });
 });

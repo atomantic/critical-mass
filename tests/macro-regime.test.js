@@ -848,3 +848,22 @@ describe('getRecoveryLevels', () => {
     } finally { regime.stop(); }
   });
 });
+
+describe('createMacroRegime: live price', () => {
+  it('scores a live price over closed-only hourly candles, falling back to the last close', async () => {
+    const adapter = exchangeAdapterFixture(createMockAdapter({
+      hourlyCandles: generateCandles(200, 100000, 0),
+      dailyCandles: generateCandles(25, 100000, 0),
+    }));
+    let livePrice = 0;
+    const regime = createMacroRegime('test', defaultConfig(), adapter, 'BTC-USDC', () => livePrice);
+
+    await regime.update();
+    const atClose = regime.getState().score;
+    livePrice = 95000;
+    await regime.update();
+
+    assert.equal(atClose, 0);
+    assert.ok(regime.getState().score < atClose);
+  });
+});
