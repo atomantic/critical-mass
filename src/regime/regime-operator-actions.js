@@ -215,10 +215,15 @@ const createOperatorActions = ({
   const byTpThenPrice = (a, b) => (a.tpPrice || 0) - (b.tpPrice || 0) || a.avgPrice - b.avgPrice || a.id.localeCompare(b.id);
 
   /**
-   * A body's TP as a percentage above its average price; null without a TP.
-   * @param {any} body
+   * TP% cap for a merged body, from the target as it was before the merge:
+   * never above the target's TP%, and, when dearer buys raised the average,
+   * never above its sell price (the planner's fee floor still wins). Null
+   * without a prior TP.
+   * @param {any} target @param {number} mergedAvgPrice
    */
-  const tpPctOf = (body) => (body.tpPrice > 0 && body.avgPrice > 0 ? (body.tpPrice / body.avgPrice - 1) * 100 : null);
+  const mergeTpCap = (target, mergedAvgPrice) => (target.tpPrice > 0 && target.avgPrice > 0
+    ? (target.tpPrice / Math.max(target.avgPrice, mergedAvgPrice) - 1) * 100
+    : null);
 
   /**
    * Manually merge a body into the next-highest body by TP price.
@@ -302,15 +307,6 @@ const createOperatorActions = ({
     const targetSnapshot = snapshotBody(target);
     if (source.tpOrderId) pendingMergeTpOrders.set(source.tpOrderId, sourceSnapshot);
     if (target.tpOrderId) pendingMergeTpOrders.set(target.tpOrderId, targetSnapshot);
-
-    // Capture pre-merge TP% so the merged body's TP% can only decrease, never increase.
-    // Merging cheaper buys lowers avgPrice; capping at prevTpPct ensures the absolute
-    // sell price also decreases (new tpPrice = lowerAvgPrice × cappedTpPct < oldTpPrice).
-    // Tied sells: measure from the higher average, so a dearer source cannot
-    // lift the combined sell above the shared price (the fee floor still wins).
-    const prevTargetTpPct = tpPctOf(sourceSnapshot.tpPrice === targetSnapshot.tpPrice
-      ? { tpPrice: targetSnapshot.tpPrice, avgPrice: Math.max(sourceSnapshot.avgPrice, targetSnapshot.avgPrice) }
-      : targetSnapshot);
 
     // Snapshot holders are read after cancellation: the source's live TP ID
     // is cleared before the target leg, so that leg uses sourceSnapshot.
@@ -403,9 +399,10 @@ const createOperatorActions = ({
     annotateMergedSourceBuys(source, merged);
 
     // Place new combined TP (handles holdback, annotation for ALL source buy fills).
-    // Cap TP% at the pre-merge target level so the sell price can only go down after merge.
+    // Cap TP% from the pre-merge target so the merge does not push the sell price up.
     if (!deferPlacement) {
-      if (prevTargetTpPct != null) merged._maxTpPct = prevTargetTpPct;
+      const cap = mergeTpCap(targetSnapshot, merged.avgPrice);
+      if (cap != null) merged._maxTpPct = cap;
       await placeBodyTpWithRetry(merged, 'Roll-up');
     }
 
@@ -477,7 +474,7 @@ const createOperatorActions = ({
       const sources = [...(positionState.celestialBodies || [])].sort(byTpThenPrice);
       const target = sources.pop();
       // Captured before the first merge cancels the target's TP.
-      const capTpPct = target ? tpPctOf(target) : null;
+      const targetBefore = { tpPrice: target?.tpPrice, avgPrice: target?.avgPrice };
       let mergedCount = 0;
       let lastResult = null;
       let refusal = null;
@@ -496,8 +493,10 @@ const createOperatorActions = ({
         }
       } finally {
         const merged = (positionState.celestialBodies || []).find(b => b.id === target?.id);
-        if (mergedCount > 0 && merged && !merged.tpOrderId) {
-          if (capTpPct != null) merged._maxTpPct = capTpPct;
+        // Not gated on mergedCount: a merge can throw after it cancelled the sells.
+        if (merged && !merged.tpOrderId) {
+          const cap = mergeTpCap(targetBefore, merged.avgPrice);
+          if (cap != null) merged._maxTpPct = cap;
           await placeBodyTpWithRetry(merged, 'Collapse all');
           unsold = !merged.tpOrderId;
           saveLiveState();

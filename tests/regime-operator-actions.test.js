@@ -224,6 +224,20 @@ describe('createOperatorActions (issue #1978)', () => {
       assert.ok(105 * (1 + placed[0].cap / 100) <= 120, `cap ${placed[0].cap}`);
     });
 
+    it('still places the combined sell when persisting a merge throws', async () => {
+      let saves = 0;
+      const placed = [];
+      const { api, positionState, live } = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        saveLiveState: () => { if (++saves === 1) throw new Error('disk full'); },
+        placeBodyTpWithRetry: async (/** @type {any} */ b) => { placed.push(b.id); b.tpOrderId = 'tp-new'; return true; },
+      });
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      positionState.celestialBodies = [tied('buy-1', 100, 120), tied('buy-2', 100, 120)];
+      await assert.rejects(api.rollupAllBodies(), /disk full/);
+      assert.equal(placed.length, 1);
+    });
+
     it('a manual roll-up merges into a tied body when none is higher', async () => {
       const { api, positionState } = harness();
       const source = tied('buy-1', 100, 120);
