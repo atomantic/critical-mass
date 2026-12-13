@@ -31,6 +31,7 @@
  */
 
 const { calculateRSI } = require('./indicators');
+const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('./perp-contract');
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
@@ -307,6 +308,51 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS, { dropBatchedEntri
   return { update, getState, setState };
 };
 
+const round3 = (n) => Math.round(n * 1000) / 1000;
+
+/**
+ * Percentage points one round trip of a single contract loses to costs, using
+ * the paper book's model: adverse slippage on both fills, a USD fee per side.
+ * @param {number} entryPrice
+ * @param {number} exitPrice
+ * @param {{feePerContract: number, slippageBps: number}} costs
+ */
+const roundTripCostPct = (entryPrice, exitPrice, { feePerContract, slippageBps }) => {
+  const slip = slippageBps / 10000;
+  const net = calculatePerpPnl(entryPrice * (1 + slip), exitPrice * (1 - slip), 1) - 2 * feePerContract;
+  const gross = calculatePerpPnl(entryPrice, exitPrice, 1);
+  return (gross - net) / (entryPrice * PERP_CONTRACT_SIZE_BTC) * 100;
+};
+
+/**
+ * Totals over replayed entries. Averages cover closed entries only;
+ * `netAvgPnlPct` is `avgPnlPct - avgCostPct`.
+ * @param {Array<{entryPrice: number, exit: FlushSetupState['lastExit']}>} entries
+ * @param {{feePerContract?: number, slippageBps?: number}} [costs]
+ */
+const summarizeFlushEntries = (entries, { feePerContract = 0, slippageBps = 0 } = {}) => {
+  if (![feePerContract, slippageBps].every(n => Number.isFinite(n) && n >= 0) || slippageBps >= 10000) {
+    throw new Error('feePerContract and slippageBps must be non-negative (slippageBps below 10000)');
+  }
+  const closed = entries.flatMap(e => (e.exit ? [{ entryPrice: e.entryPrice, exit: e.exit }] : []));
+  const count = (reason) => closed.filter(e => e.exit.reason === reason).length;
+  const mean = (values) => round3(values.reduce((a, v) => a + v, 0) / values.length);
+  const avgPnlPct = closed.length ? mean(closed.map(e => e.exit.pnlPct)) : null;
+  const avgCostPct = closed.length
+    ? mean(closed.map(e => roundTripCostPct(e.entryPrice, e.exit.price, { feePerContract, slippageBps })))
+    : null;
+  return {
+    entries: entries.length,
+    target: count('target'),
+    stop: count('stop'),
+    timeout: count('timeout'),
+    open: entries.length - closed.length,
+    avgPnlPct,
+    avgCostPct,
+    netAvgPnlPct: avgPnlPct == null || avgCostPct == null ? null : round3(avgPnlPct - avgCostPct),
+  };
+};
+
 /**
  * Offline replay over contiguous-or-gapped 1m history (oldest first). Windows
  * are by timestamp, so exchange gaps (minutes with no trades) are tolerated;
@@ -314,9 +360,10 @@ const createFlushSetupTracker = (params = FLUSH_SETUP_PARAMS, { dropBatchedEntri
  * its exit — the same state machine the live engine runs.
  * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
  * @param {typeof FLUSH_SETUP_PARAMS} [params]
- * @returns {{entries: Array<{enteredAt: number, entryPrice: number, flushLow: number|null, armedMetrics: FlushSetupState['armedMetrics'], exit: FlushSetupState['lastExit']}>, summary: {entries: number, target: number, stop: number, timeout: number, open: number, avgPnlPct: number|null}}}
+ * @param {{feePerContract?: number, slippageBps?: number}} [costs] - free by default
+ * @returns {{entries: Array<{enteredAt: number, entryPrice: number, flushLow: number|null, armedMetrics: FlushSetupState['armedMetrics'], exit: FlushSetupState['lastExit']}>, summary: ReturnType<typeof summarizeFlushEntries>}}
  */
-const replayFlushSetup = (candles, params = FLUSH_SETUP_PARAMS) => {
+const replayFlushSetup = (candles, params = FLUSH_SETUP_PARAMS, costs = {}) => {
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     if (!c || !Number.isSafeInteger(c.timestamp) || c.timestamp % MINUTE_MS !== 0 ||
@@ -373,19 +420,7 @@ const replayFlushSetup = (candles, params = FLUSH_SETUP_PARAMS) => {
     dailyClose.set(dayStart, c.close);
   }
 
-  const closed = entries.filter(e => e.exit);
-  const count = (reason) => closed.filter(e => e.exit.reason === reason).length;
-  return {
-    entries,
-    summary: {
-      entries: entries.length,
-      target: count('target'),
-      stop: count('stop'),
-      timeout: count('timeout'),
-      open: entries.length - closed.length,
-      avgPnlPct: closed.length ? round2(closed.reduce((a, e) => a + e.exit.pnlPct, 0) / closed.length) : null,
-    },
-  };
+  return { entries, summary: summarizeFlushEntries(entries, costs) };
 };
 
 module.exports = {
@@ -395,4 +430,5 @@ module.exports = {
   stepFlushSetup,
   createFlushSetupTracker,
   replayFlushSetup,
+  summarizeFlushEntries,
 };

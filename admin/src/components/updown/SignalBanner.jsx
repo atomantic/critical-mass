@@ -138,9 +138,9 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
         {flushSetup?.phase === 'active' && (
           <div
             className="px-2 py-1 rounded-sm text-xs font-bold bg-green-900/50 text-green-300 border border-green-600/50"
-            title={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}.`}
+            title={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}. Unproven: replays of past prices have not shown it makes money after costs.`}
           >
-            DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
+            DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)} · UNPROVEN
           </div>
         )}
 

@@ -56,6 +56,13 @@ it('shows the held composite long and its target on the banner', () => {
   expect(screen.queryByText(/HOLDING →/)).toBeNull()
 })
 
+it('labels an active flush-setup buy unproven on the banner', () => {
+  const dipBuy = { type: 'BUY', action: 'OPEN', source: 'flush-setup', score: 4, confidence: 0.4, timeframes: {},
+    flushSetup: { phase: 'active', flushLow: 59000, entryPrice: 60000, targetPrice: 60600, stopPrice: 59400 } }
+  render(<SignalBanner signal={null} indicators={dipBuy} />)
+  expect(screen.getByText(/DIP BUY .*UNPROVEN/)).toBeTruthy()
+})
+
 it('keeps PriceChart and TimeframeGrid aligned on canonical TF sentiment thresholds', () => {
   // Score +20 is bullish (> +15) in both TimeframeGrid and PriceChart (was previously NEUTRAL in PriceChart).
   expect(getTfDirection(20)).toBe('up')
