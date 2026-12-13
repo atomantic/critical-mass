@@ -55,14 +55,23 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
   )
 }
 
-// Total cost, average entry and average exit of one cycle's own fills.
+// One cycle's sales reconciled to their P&L (net proceeds − the cost charged
+// to those sales), then the cycle's own buys and average prices. The buys a
+// cycle made are not always the ones its sales sold, so the two are separate.
 function CycleCostLine({ cost, quoteCurrency }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   if (!cost || !(cost.totalBought > 0 || cost.totalSold > 0)) return null
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-0.5 px-3 pb-2 -mt-1 text-2xs font-mono text-gray-400">
+      {cost.soldProceeds > 0 && (
+        <span className="basis-full" title="Net of fees. Cost is what these sales were charged for the buys they closed.">
+          Sold <span className="text-gray-300">{formatMoney(cost.soldProceeds)}</span>
+          {' − '}cost of sold <span className="text-gray-300">{formatMoney(cost.soldProceeds - cost.totalPnl)}</span>
+          {' = '}<span className={pnlColorClass(cost.totalPnl)}>{formatMoney(cost.totalPnl, { signed: true })}</span>
+        </span>
+      )}
       {cost.totalBought > 0 && <>
-        <span>Total cost <span className="text-gray-300">{formatMoney(cost.totalCost)}</span></span>
+        <span title="Every buy made in this cycle, including any still open or sold in another cycle">Bought in cycle <span className="text-gray-300">{formatMoney(cost.totalCost)}</span></span>
         <span>Avg entry <span className="text-gray-300">{formatPrice(cost.totalCost / cost.totalBought)}</span></span>
       </>}
       {cost.totalSold > 0 && <span>Avg exit <span className="text-gray-300">{formatPrice(cost.totalProceeds / cost.totalSold)}</span></span>}
@@ -278,13 +287,17 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
               const sellPnl = sell.pnl ?? null
               const sellHoldback = isDryRun ? sell.holdbackAsset : sell.holdback
               const sellTime = sell.filledAt || sell.timestamp
+              // Net proceeds and the cost this sale was charged, so the row's
+              // P&L can be checked: proceeds − cost = P&L.
+              const netProceeds = !isDryRun && sellPnl !== null && Number.isFinite(sell.pnlProceeds) ? sell.pnlProceeds : null
+              const costOfSold = netProceeds === null ? null : netProceeds - sellPnl
 
               return (
                 <React.Fragment key={group.key}>
                   <tbody>
                   <tr className="border-b border-gray-700 hover:bg-gray-700/40 transition-colors">
                     <td className="py-1.5 pr-1 text-gray-400 text-xs">
-                      {(buys.length > 0 || sell.duplicateTpNote || sell.untrackedSell) && (
+                      {(buys.length > 0 || sell.duplicateTpNote || sell.untrackedSell || costOfSold !== null) && (
                         // eslint-disable-next-line no-restricted-syntax -- row expander
                         <button type="button" aria-label={`Buy details for filled sell ${sell.orderId} (${group.key})`}
                           aria-expanded={isExpanded} aria-controls={detailsId}
@@ -328,6 +341,19 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       <td colSpan={6} className="py-1.5 pl-5 text-xs text-yellow-600/70 italic">
                         {sell.duplicateTpNote || 'Untracked sell — buy orders linked to original TP'}
                         {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: {formatMoney(sell.bodyCostBasis ?? sell.satelliteCostBasis)}</span>}
+                      </td>
+                    </tr>
+                  )}
+                  {isExpanded && costOfSold !== null && (
+                    <tr className="border-b border-gray-700/30 bg-gray-700/20">
+                      <td className="py-1 pr-1"></td>
+                      <td colSpan={6} className="py-1.5 pl-5 text-xs font-mono text-gray-400">
+                        Net proceeds <span className="text-gray-300">{formatMoney(netProceeds)}</span>
+                        {' − '}cost <span className="text-gray-300">{formatMoney(costOfSold)}</span>
+                        {' = '}<span className={pnlColorClass(sellPnl)}>{formatMoney(sellPnl, { signed: true })}</span>
+                        {buys.length === 0 && !sell.duplicateTpNote && !sell.untrackedSell && (
+                          <span className="ml-2 font-sans italic text-yellow-600/70">No buys are linked to this sale. They are listed under another sale of the same position.</span>
+                        )}
                       </td>
                     </tr>
                   )}

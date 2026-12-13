@@ -181,7 +181,7 @@ test('#2603: sumPairedSellsByCycle books each sell in its first fill\'s cycle an
   const totals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId);
 
   assert.deepStrictEqual([...totals.keys()].sort(), ['c1', 'c3']);
-  assert.deepStrictEqual(totals.get('c1'), { cycleId: 'c1', sells: 1, buys: 2, size: 2, pnl: 7, holdbackAsset: 0.5 });
+  assert.deepStrictEqual(totals.get('c1'), { cycleId: 'c1', sells: 1, buys: 2, size: 2, pnl: 7, proceeds: 220, holdbackAsset: 0.5 });
   assert.equal(totals.get('c3').sells, 2, 'the foreign sell is counted but priced at zero');
   assert.equal(totals.get('c3').pnl, 4);
   assert.ok(Math.abs(totals.get('c3').holdbackAsset - 0.15) < 1e-12);
@@ -381,4 +381,16 @@ test('#3052: realized P&L is cash in minus cash out once every buy is closed', (
   assert.ok(Math.abs(p.realizedPnL - (cashIn - cashOut)) < 1e-9, `${p.realizedPnL} vs ${cashIn - cashOut}`);
   assert.ok(Math.abs(p.realizedAssetPnL - 0.1) < 1e-12);
   for (const b of p.buys.values()) assert.equal(b.openQty, 0);
+});
+
+test('per-cycle sell totals carry net proceeds, so proceeds − pnl is the cost charged', () => {
+  const { sumPairedSellsByCycle } = require(MODULE);
+  const rows = [
+    buy('b', { sellOrderId: 's', cycleId: 'cycle-1' }),
+    sell('s', { size: 0.9, quoteAmount: 108, netFee: 1, cycleId: 'cycle-1' }),
+    sell('unpaired', { cycleId: 'cycle-1' }),
+  ];
+  const totals = sumPairedSellsByCycle(pairCycleFills(rows), rows, row => row.cycleId).get('cycle-1');
+  assert.equal(totals?.proceeds, 107, 'the unpriced sell adds no proceeds');
+  assert.equal(totals?.pnl, 7);
 });

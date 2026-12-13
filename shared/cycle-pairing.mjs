@@ -572,6 +572,7 @@ export function displayBuyKeysBySell(pairing) {
  * @property {number} buys - buy orders displayed against those sells
  * @property {number} size - Σ sold quantity
  * @property {number} pnl - Σ sell.pnl, null skipped (unrounded)
+ * @property {number} proceeds - Σ net proceeds behind that pnl, so proceeds − pnl is the cost charged to those sells
  * @property {number} holdbackAsset - Σ (holdback − reservesSold) (unrounded)
  */
 
@@ -607,7 +608,7 @@ export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.se
     let cycle = totals.get(cycleId);
     let seenBuyKeys = seenBuyKeysByCycle.get(cycleId);
     if (!cycle || !seenBuyKeys) {
-      cycle = { cycleId, sells: 0, buys: 0, size: 0, pnl: 0, holdbackAsset: 0 };
+      cycle = { cycleId, sells: 0, buys: 0, size: 0, pnl: 0, proceeds: 0, holdbackAsset: 0 };
       seenBuyKeys = new Set();
       totals.set(cycleId, cycle);
       seenBuyKeysByCycle.set(cycleId, seenBuyKeys);
@@ -617,6 +618,7 @@ export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.se
     cycle.buys = seenBuyKeys.size;
     cycle.size += sell.size;
     cycle.pnl += sell.pnl || 0;
+    if (sell.pnl != null) cycle.proceeds += sell.pnlProceeds;
     cycle.holdbackAsset += sell.holdback - sell.reservesSold;
   }
   return totals;

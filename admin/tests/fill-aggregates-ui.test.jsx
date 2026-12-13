@@ -48,7 +48,7 @@ it('shows each cycle row\'s total cost, average entry and average exit from the 
       totalPnl: 8, totalHoldback: 0,
       cycles: [
         { cycleId: 'cycle-2', entryCount: 1, exitCount: 0, totalBought: 0.5, totalCost: 52, totalSold: 0, totalProceeds: 0 },
-        { cycleId: 'cycle-1', entryCount: 2, exitCount: 1, totalBought: 2, totalCost: 200, totalSold: 1.5, totalProceeds: 165 },
+        { cycleId: 'cycle-1', entryCount: 2, exitCount: 1, totalBought: 2, totalCost: 200, totalSold: 1.5, totalProceeds: 165, soldProceeds: 165, totalPnl: 8 },
       ],
       fillCycleGroups: [
         { cycleId: 'cycle-2', sellCount: 0, buyCount: 1, totalSize: 0, totalPnl: 0, totalHoldback: 0, minTs: 3, maxTs: 3 },
@@ -61,8 +61,10 @@ it('shows each cycle row\'s total cost, average entry and average exit from the 
   />)
   const line = label => [...document.querySelectorAll('span')].filter(span => span.firstChild?.textContent === label)
     .map(span => span.lastChild.textContent)
-  expect(line('Total cost ')).toEqual(['$52.00', '$200.00'])
+  expect(line('Bought in cycle ')).toEqual(['$52.00', '$200.00'])
   expect(line('Avg entry ')).toEqual(['$104.00', '$100.00'])
   // The open cycle has no sells, so only the closed cycle shows an exit.
   expect(line('Avg exit ')).toEqual(['$110.00'])
+  // The closed cycle's sales reconcile to its P&L: proceeds − cost of sold.
+  expect(screen.getByText(/^Sold/).textContent).toBe('Sold $165.00 − cost of sold $157.00 = +$8.00')
 })
