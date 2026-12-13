@@ -48,7 +48,11 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
   // bounds instead of the caller's fixed camera.
   const aspect = useThree(s => s.size.width / s.size.height)
   const fov = useThree(s => s.camera.fov)
-  const bounds = useMemo(() => getSystemBounds(bodies, maxUsdcDeployed), [bodies, maxUsdcDeployed])
+  const incomingCount = buyOrders.length
+  const bounds = useMemo(
+    () => getSystemBounds(bodies, maxUsdcDeployed, { incomingCount }),
+    [bodies, maxUsdcDeployed, incomingCount],
+  )
   const fit = useMemo(
     () => (fitCamera ? fitCameraToBounds(bounds, { aspect, fov }) : null),
     [fitCamera, bounds, aspect, fov],
@@ -124,6 +128,9 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
           order={order}
           index={i}
           total={buyOrders.length}
+          // With orders, the fitted bounds end at their ring. The unfitted
+          // showcase keeps the default: its camera cannot see that far out.
+          radius={fitCamera ? bounds.radius : undefined}
         />
       ))}
 

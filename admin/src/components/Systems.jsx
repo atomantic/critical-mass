@@ -176,7 +176,7 @@ const Systems = () => {
             dpr={[1, 1.5]}
             camera={SHOWCASE_CAMERA}
             frameloop={paused ? 'demand' : 'always'}
-            gl={{ antialias: true, alpha: false }}
+            gl={{ antialias: false, alpha: false }}
             onCreated={({ gl }) => gl.setClearColor(CANVAS_BG)}
           >
             <Suspense fallback={null}>
