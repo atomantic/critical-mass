@@ -109,24 +109,22 @@ describe('stopped-fund ledger write fence (issue #3057)', () => {
     service.stop();
   });
 
-  it('runs writes for one fund one at a time and holds the claim until the last ends', async () => {
-    const events = [];
+  it('refuses a second write for the fund until the first ends, rather than queueing it', async () => {
     const gate = deferred();
-    const fence = createFence({ startMarketDataService: async () => { events.push('restart'); return { success: true }; } });
+    const fence = createFence();
+    const untouched = () => assert.fail('must not write');
 
-    const first = fence.run(EXCHANGE, PAIR, 'first', async () => { await gate.promise; events.push('first'); return 1; });
-    const second = fence.run(EXCHANGE, PAIR, 'second', () => { events.push('second'); return 2; });
+    const first = fence.run(EXCHANGE, PAIR, 'recalculate', async () => { await gate.promise; return 1; });
     assert.equal(fence.isWriting(fundKey(EXCHANGE, PAIR)), true);
-    await flush();
-    assert.deepEqual(events, []);
+    const second = await fence.run(EXCHANGE, PAIR, 'recalculate', untouched);
+    assert.equal(second.retryable, true);
     gate.resolve(undefined);
 
-    assert.deepEqual(await Promise.all([first, second]), [1, 2]);
-    assert.deepEqual(events, ['first', 'restart', 'second', 'restart']);
+    assert.equal(await first, 1);
     assert.equal(fence.isWriting(fundKey(EXCHANGE, PAIR)), false);
   });
 
-  it('writes directly on a running engine, and refuses while one is starting or stopping', async () => {
+  it('writes directly on a running engine, and refuses while the files are not free', async () => {
     const regimeEngines = new Map([[fundKey(EXCHANGE, PAIR), {}]]);
     const untouched = () => assert.fail('must not fence or write');
     const running = createFence({ regimeEngines, fenceMarketDataService: untouched });
@@ -136,6 +134,7 @@ describe('stopped-fund ledger write fence (issue #3057)', () => {
       createFence({ regimeEngines, isStopInFlight: () => true, fenceMarketDataService: untouched }),
       createFence({ isStartInFlight: () => true, fenceMarketDataService: untouched }),
       createFence({ convertingFunds: new Set([fundKey(EXCHANGE, PAIR)]), fenceMarketDataService: untouched }),
+      createFence({ isDcaImportPending: () => true, fenceMarketDataService: untouched }),
     ]) {
       const result = await fence.run(EXCHANGE, PAIR, 'recalculate', untouched);
       assert.equal(result.success, false);

@@ -38,8 +38,8 @@ const createStoppedFundWriteFence = (deps) => {
     isDcaImportPending = hasPendingDcaImport,
   } = deps;
 
-  /** @type {Map<string, {tail: Promise<unknown>, count: number}>} Queued and running writes per fund */
-  const writes = new Map();
+  /** @type {Set<string>} Funds with a fenced write running */
+  const writes = new Set();
 
   const refusal = (exchange, pair, error) => ({ success: false, exchange, pair, error, retryable: true });
 
@@ -94,7 +94,8 @@ const createStoppedFundWriteFence = (deps) => {
   /**
    * Run a ledger write for a fund whose engine may or may not be running. A
    * running engine's ledger is the only copy, so the write runs directly on it;
-   * otherwise writes queue per fund and each runs fenced.
+   * otherwise one fenced write runs per fund and others are refused rather than
+   * queued, so none applies after the gateway has already reported a timeout.
    * @param {string} exchange
    * @param {string} pair
    * @param {string} action - Operator-facing name of the write
@@ -110,21 +111,20 @@ const createStoppedFundWriteFence = (deps) => {
     if (stopping || isStartInFlight(exchange, pair)) {
       return refusal(exchange, pair, `Regime engine is starting or stopping — try the ${action} again once it finishes`);
     }
-    if (convertingFunds.has(key)) {
-      return refusal(exchange, pair, `A DCA import is running for this fund — try the ${action} again once it finishes`);
+    if (convertingFunds.has(key) || writes.has(key)) {
+      return refusal(exchange, pair, `Another write to this fund's files is running — try the ${action} again once it finishes`);
+    }
+    // Recovery compares the files against the journal's bytes: leave them be.
+    if (isDcaImportPending(exchange, pair)) {
+      return refusal(exchange, pair, `An interrupted DCA import must be recovered first (retry the DCA import) — ${action} not run`);
     }
     // Claimed synchronously, before the first await, so a start sees it.
-    const entry = writes.get(key) || { tail: Promise.resolve(), count: 0 };
-    writes.set(key, entry);
-    entry.count += 1;
-    const turn = entry.tail
-      .then(() => fenced(exchange, pair, { action }, write))
-      .finally(() => {
-        entry.count -= 1;
-        if (entry.count === 0) writes.delete(key);
-      });
-    entry.tail = turn.catch(() => {});
-    return turn;
+    writes.add(key);
+    try {
+      return await fenced(exchange, pair, { action }, write);
+    } finally {
+      writes.delete(key);
+    }
   };
 
   /** @param {string} key - fundKey of the fund */
