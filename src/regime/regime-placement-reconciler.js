@@ -66,6 +66,11 @@ const createPlacementReconciler = ({
   let placementIntentCache = { at: 0, intents: [] };
   // intentId -> last exchange-evidence search, bounding the fill-history scans.
   const placementEvidenceCheckedAt = new Map();
+  // intentId -> when the evidence search that was absent only by the
+  // settle-window rule finished. A second such search, started a full evidence
+  // interval after that, is needed before the intent is cleared.
+  /** @type {Map<string, number>} */
+  const settleArmedAt = new Map();
 
   /**
    * Unresolved placement intents for this fund, with rate-limited logging so a
@@ -190,6 +195,7 @@ const createPlacementReconciler = ({
   const releasePlacementIntent = async (intentId) => {
     const removed = await resolvePlacementIntentAsync(exchange, pair, intentId);
     placementEvidenceCheckedAt.delete(intentId);
+    settleArmedAt.delete(intentId);
     placementIntentCache = { at: 0, intents: [] };
     return removed;
   };
@@ -291,7 +297,7 @@ const createPlacementReconciler = ({
     if (classification === 'clear-unfilled-terminal') return clearUnfilledTerminalIntent(intentId);
     if (classification === 'status-unknown') return { success: false, error: 'Exchange order status remains unknown; retrying automatically' };
     // An empty lookup may only reflect bounded history; corroborate it.
-    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent);
+    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent, { clientIdLookupEmpty: true });
     return adoptFoundPlacement(intentId, intent, lookup.found, { automatic: true });
   };
 
@@ -321,17 +327,22 @@ const createPlacementReconciler = ({
    * clears the intent, and an ambiguous or failed search retries later.
    * @param {string} intentId
    * @param {Object} intent
+   * @param {{clientIdLookupEmpty?: boolean}} [lookup] - Whether the exchange positively reported no order for the client order id
    * @returns {Promise<{success: boolean, deferred?: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
-  const resolveFromExchangeEvidence = async (intentId, intent) => {
+  const resolveFromExchangeEvidence = async (intentId, intent, { clientIdLookupEmpty = false } = {}) => {
     const lastChecked = placementEvidenceCheckedAt.get(intentId) ?? 0;
     if (Date.now() - lastChecked < PLACEMENT_EVIDENCE_INTERVAL_MS) {
       return { success: false, deferred: true, error: 'Exchange evidence search ran recently; retrying automatically' };
     }
-    placementEvidenceCheckedAt.set(intentId, Date.now());
+    const searchStartedAt = Date.now();
+    placementEvidenceCheckedAt.set(intentId, searchStartedAt);
 
-    const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, ...ownedExchangeActivity() })
+    const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, clientIdLookupEmpty, ...ownedExchangeActivity() })
       .catch(err => ({ verdict: /** @type {const} */ ('inconclusive'), reason: `exchange search failed (${err.message})` }));
+    const settled = evidence.verdict === 'absent' && 'settledByClientIdLookup' in evidence && evidence.settledByClientIdLookup === true;
+    // Any other outcome restarts the confirmation.
+    if (!settled) settleArmedAt.delete(intentId);
     if (evidence.verdict === 'inconclusive') {
       return { success: false, error: `Exchange evidence inconclusive: ${evidence.reason}; retrying automatically` };
     }
@@ -339,6 +350,17 @@ const createPlacementReconciler = ({
       return { success: false, error: `Placement intent ${intentId} was already resolved` };
     }
     if (evidence.verdict === 'absent') {
+      // No trade dated this pass's fill history, so a fill indexed late could
+      // still be missing. Clear only when a search started a full evidence
+      // interval after the first one finished agrees; by then a lagging fill
+      // would show as a match. A search that overlapped the first never counts.
+      if (settled) {
+        const armedAt = settleArmedAt.get(intentId);
+        if (armedAt === undefined || searchStartedAt - armedAt < PLACEMENT_EVIDENCE_INTERVAL_MS) {
+          if (armedAt === undefined) settleArmedAt.set(intentId, Date.now());
+          return { success: false, error: 'No matching order on the exchange past the settle window; confirming on a later exchange search before clearing' };
+        }
+      }
       // Evidence skips orders this fund already tracks, so an adoption that is
       // tracked in memory but failed to save would read as absent here. Make
       // tracking durable first; a failed save throws and keeps the intent.
@@ -347,7 +369,11 @@ const createPlacementReconciler = ({
         fillLedger.persist();
       }
       const removed = await releasePlacementIntent(intentId);
-      logger.warn(`🧹 [${exchange}] Cleared placement intent ${intentId} (${intent.action ?? 'order'}) — no matching open order or untracked fill on the exchange; placements resume`, {
+      const why = settled
+        ? `the exchange has no order for client id ${intent.clientOrderId} and, past the settle window, two exchange searches of open orders and a complete fill history show no match`
+        : 'no matching open order or untracked fill on the exchange';
+      logger.warn(`🧹 [${exchange}] Cleared placement intent ${intentId} (${intent.action ?? 'order'}) — ${why}; placements resume`, {
+        settledByClientIdLookup: settled,
         intentId,
         action: intent.action ?? null,
         clientOrderId: intent.clientOrderId ?? null,

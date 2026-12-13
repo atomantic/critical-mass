@@ -508,6 +508,61 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
   });
 });
 
+describe('placeWithUnknownReconcile — a body TP is not held by a stuck buy (#3051)', () => {
+  /** Leave a crash-stranded intent from a dead process. */
+  const strand = async (action, side) => {
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action, side, price: 100, size: 0.5, clientOrderId: `stranded-${action}` });
+    simulateRestart();
+  };
+  const tpScope = () => ({ intent: { ...scope('body_tp', 'sell').intent, bodyId: 'body-1' } });
+  const attempt = async (placeScope) => {
+    let submitted = 0;
+    const result = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => {
+      submitted++;
+      return placed('tp-1');
+    }, placeScope);
+    return { result, submitted };
+  };
+
+  it('places a body TP while every blocking intent is a buy, and leaves those intents blocking', async () => {
+    await strand('entry_bid', 'buy');
+    await strand('ladder_entry', 'buy');
+    const { result, submitted } = await attempt(tpScope());
+    assert.equal(submitted, 1);
+    assert.equal(result.success, true);
+    assert.deepEqual(readIntents().map(i => i.action).sort(), ['entry_bid', 'ladder_entry'], 'only the TP\'s own intent is cleared');
+  });
+
+  it('still refuses a new entry buy while the buy intent is unresolved', async () => {
+    await strand('entry_bid', 'buy');
+    const { result, submitted } = await attempt(scope('entry_bid', 'buy'));
+    assert.equal(submitted, 0);
+    assert.equal(result.pending, true);
+  });
+
+  for (const [label, action, side] of [
+    ['a sell-side body TP', 'body_tp', 'sell'],
+    ['a legacy take-profit', 'take_profit', 'sell'],
+    ['a buy action recorded as a sell', 'entry_bid', 'sell'],
+  ]) {
+    it(`still refuses a body TP behind ${label} intent`, async () => {
+      await strand('entry_bid', 'buy');
+      await strand(action, side);
+      const { result, submitted } = await attempt(tpScope());
+      assert.equal(submitted, 0);
+      assert.equal(result.pending, true);
+    });
+  }
+
+  it('still refuses a body TP when the intent file cannot be read', async () => {
+    fs.mkdirSync(path.dirname(intentsFile()), { recursive: true });
+    fs.writeFileSync(intentsFile(), '{not json');
+    const { result, submitted } = await attempt(tpScope());
+    assert.equal(submitted, 0);
+    assert.equal(result.pending, true);
+  });
+});
+
 describe('operator adoption is exactly once', () => {
   const executorFor = () => createOrderExecutor(EXCHANGE, executorConfig, exchangeAdapterFixture({ name: EXCHANGE }), PRODUCT, {}, PAIR);
 
