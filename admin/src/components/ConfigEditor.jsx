@@ -33,9 +33,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [errorKeys, setErrorKeys] = useState([])
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
-  // The payload written to disk that the live engine did not take. While it is
-  // set, the draft stays dirty so Save can send it again.
-  const unapplied = useRef(null)
+  // Per config URL, the payload written to disk that the live engine did not
+  // take. While one is held, that draft stays dirty so Save can send it again.
+  const unapplied = useRef(new Map())
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
   const configUrl = `/api/${exchange}/config${pairQuery}`
   const {
@@ -48,7 +48,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     saved: editableFund(savedConfig),
     save: saveFund,
     scope: configUrl,
-    equals: (a, b) => !unapplied.current && equalSettings(a, b),
+    equals: (a, b) => !unapplied.current.has(configUrl) && equalSettings(a, b),
     // Not applied keeps the draft by throwing, but the values are on disk: warn.
     feedback: (type, message) => notify(message === NOT_APPLIED_WARNING ? 'warning' : type, message),
   })
@@ -103,7 +103,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
 
   async function saveFund(draft, baseline) {
-    const savePayload = buildSavePayload(draft, baseline, unapplied.current)
+    const savePayload = buildSavePayload(draft, baseline, unapplied.current.get(configUrl))
     if (!Object.keys(savePayload).length) return draft
     writing.current = true
     setErrorKeys([])
@@ -113,14 +113,14 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       const confirmed = savedFund ?? config
       if (kind === 'notApplied') {
         // Leaving the saved baseline alone keeps these fields in the next diff.
-        unapplied.current = savePayload
+        unapplied.current.set(configUrl, savePayload)
         onSave?.()
         throw new Error(NOT_APPLIED_WARNING)
       } else if (kind !== 'applied') {
         setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
         throw new Error(message)
       }
-      unapplied.current = null
+      unapplied.current.delete(configUrl)
       setSavedConfig(confirmed)
       onSave?.()
       return editableFund(confirmed)
@@ -137,8 +137,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     setErrorKeys([])
     reset()
     // Disk already holds the unapplied values; show them rather than the old baseline.
-    if (unapplied.current) {
-      unapplied.current = null
+    if (unapplied.current.delete(configUrl)) {
       loadConfig()
     }
   }
