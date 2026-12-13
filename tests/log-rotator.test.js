@@ -166,6 +166,21 @@ test('stop cancels an active copy before it can truncate the log', async t => {
   assert.deepEqual(warnings, []);
 });
 
+test('keeps seven day-rollover archives with the default retention', async t => {
+  const { file, create, archives } = await fixture(t);
+  // Small writes stay under the size limit, so each archive is a day-rollover rotation.
+  let date = new Date(2025, 11, 31, 12);
+  const rotator = create({ now: () => date });
+  await writeFile(file, 'seed');
+  await rotator.tick();
+  for (let day = 1; day <= 7; day++) {
+    date = new Date(2026, 0, day, 12);
+    await appendFile(file, `day ${day}\n`);
+    await rotator.tick();
+  }
+  assert.equal((await archives()).length, 7);
+});
+
 test('retains the latest five archives through same-second collisions', async t => {
   const { root, file, create, archives } = await fixture(t);
   const date = new Date(2026, 0, 1, 12);
@@ -175,7 +190,7 @@ test('retains the latest five archives through same-second collisions', async t 
   await writeFile(stale, 'interrupted run');
   await utimes(stale, new Date(0), new Date(0));
   await writeFile(path.join(root, 'other.log__2026-01-01_12-00-00.gz'), 'unrelated');
-  const rotator = create({ maxSizeBytes: 1, now: () => date });
+  const rotator = create({ maxSizeBytes: 1, retain: 5, now: () => date });
   for (let i = 1; i <= 12; i++) {
     await writeFile(file, String(i));
     await rotator.tick();

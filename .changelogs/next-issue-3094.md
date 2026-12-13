@@ -1,0 +1,1 @@
+- Gateway process logs now keep the newest 90 rotated archives per file by default (previously 5), so investigating fills or reconciles from several days back still has the logs. The 21 MB of archives on a typical install stays well under 1 GB.
