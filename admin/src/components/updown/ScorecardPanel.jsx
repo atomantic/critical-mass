@@ -135,7 +135,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
           />
         </div>
         <div className="flex justify-between text-xs text-gray-400">
-          <span title="Recent outcome buffer only. Each call is evaluated at 1m, 5m, 15m, and 1h windows">{totalEvaluated} outcomes{ringPredictions != null && ` / ${ringPredictions} recent calls`}</span>
+          <span title="Recent outcome buffer only. Each entry is evaluated at 1m, 5m, 15m, and 1h windows">{totalEvaluated} outcomes{ringPredictions != null && ` / ${ringPredictions} entries`}</span>
           <span className="text-green-400">{overall?.correct ?? 0}W</span>
           <span className="text-red-400">{overall?.incorrect ?? 0}L</span>
         </div>
@@ -180,12 +180,18 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
               const isPrimary = primarySet.has(w)
               const perpDetail = data?.perpTotal > 0 ? ` p${data.perpCorrect}/${data.perpTotal}` : ''
               return (
-                <AccuracyBar
-                  key={w}
-                  label={isPrimary ? `${w}*` : w}
-                  accuracy={data?.accuracy}
-                  detail={data?.total > 0 ? `${data.correct}/${data.total}${perpDetail}` : null}
-                />
+                <div key={w}>
+                  <AccuracyBar
+                    label={isPrimary ? `${w}*` : w}
+                    accuracy={data?.accuracy}
+                    detail={data?.total > 0 ? `${data.correct}/${data.total}${perpDetail}` : null}
+                  />
+                  {data?.baseline != null && (
+                    <div className="text-2xs text-gray-400 text-right" title="Base: how often any sample rose past the same floor, UP call or not">
+                      UP {data.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'} vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
+                    </div>
+                  )}
+                </div>
               )
             })}
           </div>

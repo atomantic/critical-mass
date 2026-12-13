@@ -1,0 +1,1 @@
+- UpDown scorecard: an open flush trade now counts as one UP call instead of one per minute, and each window shows its accuracy next to the base rate and the number of entries. Past journal files are not rewritten.

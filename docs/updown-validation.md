@@ -82,3 +82,6 @@ retention, journal health, adaptive weights, and realtime lifecycle.
 Live ring-buffer windows, prediction-hour buckets, and weighted indicator training
 remain distinct from historical date ranges, settlement-hour buckets, and raw trends.
 Existing scorecard scoring exports and the route heatmap export remain compatibility aliases.
+A flush trade is one UP call: its first sample (keyed by the setup's `enteredAt`, journaled as `flushEnteredAt`) is UP
+and later samples of the same trade are neutral. Each live window's `baseline` is the share of all sampled outcomes,
+UP call or not, that rose past that window's noise floor.
