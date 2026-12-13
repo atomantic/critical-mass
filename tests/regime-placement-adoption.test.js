@@ -351,10 +351,33 @@ describe('automatic placement recovery from exchange evidence', () => {
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1, 'the first settled search only arms the confirmation');
 
-    offsetMs += 5 * 60_000;
+    offsetMs += 6 * 60_000;
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.equal(executor.getPendingCounts().total, 1, 'only the TP is tracked; nothing was adopted for the bid');
+  });
+
+  it('times the confirming search from when a slow first search finished (#3051)', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+    await strandBid();
+    offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
+    adapter.findOrderByClientOrderId = async () => null;
+    withExchange({ fills: [] });
+    let slow = true;
+    adapter.getReconciliationFills = async () => {
+      if (slow) offsetMs += 4 * 60_000;
+      slow = false;
+      return [];
+    };
+    await engine._test.reconcilePendingPlacements();
+    offsetMs += 60_000 + 1_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1, 'a search started under an interval after the first finished does not confirm');
+    offsetMs += 6 * 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
   });
 
   it('adopts a settled-window bid whose fill was indexed only after the first quiet search (#3051)', async () => {
@@ -371,7 +394,7 @@ describe('automatic placement recovery from exchange evidence', () => {
 
     // The bid filled just before the first open-order read; the history indexes it late.
     adapter.getReconciliationFills = async () => [{ tradeId: 'late', orderId: 'late-fill', side: 'buy', price: 120, size: 0.9, timestamp: seeded.createdAt + 60_000 }];
-    offsetMs += 5 * 60_000;
+    offsetMs += 6 * 60_000;
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.ok(diskPosition().pendingEntryOrders.some(o => o.orderId === 'late-fill'), 'the filled bid is adopted, not cleared');
