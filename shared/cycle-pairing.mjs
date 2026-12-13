@@ -32,7 +32,8 @@
  *     proceeds by linked size / sold and count the excess as unpairedSellQty.
  *     Without links or a P&L annotation the whole sell is unpaired (pnl null).
  *   - Per-sell holdback: 0 for the partly covered sale above. Otherwise
- *     use bodyHoldbackAsset/satelliteHoldbackAsset whenever non-null, else
+ *     use bodyHoldbackAsset/satelliteHoldbackAsset (or the legacy
+ *     bodyHoldbackBtc/satelliteHoldbackBtc) whenever non-null, else
  *     max(0, linked size − sold). A negative annotation is clamped to 0.
  *   - Per-sell reserves sold: the bodyReservesSoldAsset annotation (issue
  *     #770), taken once per orderId. A stale TP that sold more than its body
@@ -273,7 +274,8 @@ function sellOrderOf(fill, baseCurrency) {
     bodyId: fill.bodyId || null,
     timestamp: fill.timestamp || 0,
     pnl: fill.bodyPnl ?? fill.satellitePnl ?? null,
-    holdback: fill.bodyHoldbackAsset ?? fill.satelliteHoldbackAsset ?? null,
+    // The *Btc names are on sells booked 8-14 Feb 2026; the rows are never rewritten.
+    holdback: fill.bodyHoldbackAsset ?? fill.satelliteHoldbackAsset ?? fill.bodyHoldbackBtc ?? fill.satelliteHoldbackBtc ?? null,
     reservesSold: Number(fill.bodyReservesSoldAsset) > 0 ? Number(fill.bodyReservesSoldAsset) : 0,
     costBasis: fill.bodyCostBasis ?? fill.satelliteCostBasis ?? null,
     untrackedSell: Boolean(fill.untrackedSell),
