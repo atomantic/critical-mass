@@ -106,6 +106,22 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(fillsCalls).toHaveLength(1)
   })
 
+  it('a price-only push during the fills refresh delay still lets the refresh fire', async () => {
+    await settle()
+    const fillsCount = () => api.calls.filter(call => new URL(call.url).pathname.endsWith('/regime/fills/cycles')).length
+    const baseline = fillsCount()
+
+    // A fill changes the marker (cycleBuys), scheduling a refresh 1.5s out.
+    const filled = statusAt(60000)
+    filled.position = { ...filled.position, cycleBuys: 2 }
+    await push(filled)
+    // A price-only push lands inside that delay and must not cancel the refresh.
+    await push({ ...statusAt(61000), position: filled.position })
+
+    await act(async () => { await new Promise(r => setTimeout(r, 1700)) })
+    expect(fillsCount()).toBe(baseline + 1)
+  })
+
   it('a price-only push re-renders neither the fills table, nor the other charts, orders or config, yet price still updates', async () => {
     await settle()
     const before = snapshot()

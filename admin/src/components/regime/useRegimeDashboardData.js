@@ -136,18 +136,21 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // triggers a single refetch (#111). Declared AFTER fetchFills to avoid a TDZ
   // ReferenceError on the dep array at render (#111 review).
   const fillMarker = deriveFillMarker(status)
+  // A boolean, not the status object: price-only pushes replace `status` every
+  // second and would otherwise re-run this effect and cancel a pending refresh.
+  const hasStatus = Boolean(status)
   const fillRefreshRef = useRef(null)
   useEffect(() => {
     // Wait for the first status snapshot: a null status derives '' and would
     // latch the ref, so the first real marker would trigger a redundant fetch.
-    if (!status) return
+    if (!hasStatus) return
     // Skip the very first run (mount already fetched fills).
     if (fillRefreshRef.current === null) { fillRefreshRef.current = fillMarker; return }
     if (fillRefreshRef.current === fillMarker) return
     fillRefreshRef.current = fillMarker
     const t = setTimeout(() => { fetchFills() }, 1500)
     return () => clearTimeout(t)
-  }, [status, fillMarker, fetchFills])
+  }, [hasStatus, fillMarker, fetchFills])
 
   const isRunning = status?.isRunning
   // First paint waits only for status + config. A socket snapshot that lands
