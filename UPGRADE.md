@@ -401,11 +401,11 @@ generations of the same file (for example a root `state.json` and a different
 
 2. **Data-only restore.** Click **Restore Data Only** in the restore dialog, which appears for legacy archives (or send `{"acceptLegacyWithoutBase": true}`). Your state files are recovered, but **you must configure the destination's funds yourself** so their pair identities match the restored state directories.
 
-Archives created by this release and later need neither step.
+Archives with a supported manifest need neither step.
 
-### Future archives
+### Manifest and configuration compatibility
 
-An archive whose **manifest version** differs from the one this build supports is rejected with an actionable error and no destination changes — upgrade critical-mass before restoring it.
+Restore rejects an archive with an unsupported **manifest version** before changing any destination files. For a newer manifest, upgrade to a release that supports that version. For an older manifest, use a release that supports it and follow that release’s upgrade steps after restoring. For archives without a manifest, use the legacy restore steps above.
 
 Inside the manifest, the configuration snapshot carries **two** markers, and they answer different questions:
 
@@ -416,7 +416,7 @@ Inside the manifest, the configuration snapshot carries **two** markers, and the
 
 Additions and backward-compatible field retirements advance the field revision. Reserve snapshot version changes for incompatible changes.
 
-This makes restoring *across* builds work in both directions:
+When both builds support the manifest and snapshot versions, the field revision allows cross-build restores in both directions:
 
 - **Older archive → newer build.** The reader restores supported fields and discards any known retired fields.
 - **Newer archive → older build** (the multi-machine and rollback cases). Because the archive's field revision is strictly greater than the running build's, a setting the build has no concept of is **ignored rather than fatal**: it is dropped from the reconstructed configuration, the machine keeps its own default for it, and the restore dialog lists the dropped settings as a pre-restore warning (`droppedFields`). The restore itself proceeds. Upgrade the destination first if you need those settings applied.
