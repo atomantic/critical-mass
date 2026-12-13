@@ -135,8 +135,31 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   };
 };
 
+/**
+ * Per-sell realized P&L from the same cycle pairing, for the named sell
+ * orders (issue #3088). The value is the one Filled Orders shows for that sell
+ * (net of fees); null when the pairing prices no P&L for it (unpaired or a
+ * foreign/manual sell). Sells absent from the ledger are omitted.
+ * @param {Map<string, Fill>|Fill[]} fills
+ * @param {Iterable<string>} sellOrderIds
+ * @param {string} [baseCurrency]
+ * @returns {Map<string, number|null>}
+ */
+const realizedPnlBySell = (fills, sellOrderIds, baseCurrency) => {
+  const { sells } = pairCycleFills(fills.values(), baseCurrency);
+  /** @type {Map<string, number|null>} */
+  const result = new Map();
+  for (const orderId of sellOrderIds) {
+    const sell = sells.get(orderId);
+    // Unrounded, like the Filled Orders row, so both format the same number.
+    if (sell) result.set(orderId, sell.pnl);
+  }
+  return result;
+};
+
 module.exports = {
   sumConsumedBy,
   mergeConsumedBy,
   computeRealizedFromCyclePairs,
+  realizedPnlBySell,
 };

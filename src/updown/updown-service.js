@@ -584,12 +584,15 @@ const createUpDownService = (io, deps) => {
     // Paper-trade the published type against the single-lot 0.01-BTC perp book.
     // BUY while already long and NO_TRADE_ZONE while long are HOLD (no fill).
     const fillResult = lastPrice > 0
-      ? perpBook.applySignal(result.type, lastPrice, result.timestamp)
+      ? perpBook.applySignal(result.type, lastPrice, result.timestamp, result.source ?? 'composite')
       : { action: perpBook.actionFor(result.type), fill: null, trade: null };
     const action = fillResult.action;
     const perpSnap = perpBook.snapshot(lastPrice);
     if (fillResult.fill) {
+      // A CLOSE reports the setup that opened the round, not the one that closed it.
+      const openedBy = fillResult.trade ? fillResult.trade.openedBy : perpSnap.lots[0]?.openedBy;
       scorecard.recordPerpFill({
+        ...(openedBy ? { openedBy } : {}),
         action,
         signalType: result.type,
         price: fillResult.fill.price,

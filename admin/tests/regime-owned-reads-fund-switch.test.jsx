@@ -15,7 +15,7 @@ it('drops the previous fund DCA state when the fund changes mid-read and recover
       : { fund: 'eth' }),
   })
   const props = pair => ({
-    exchange: 'coinbase', pairQuery: `?pair=${pair}`, isRunning: false,
+    exchange: 'coinbase', pairQuery: `?pair=${pair}`, status: {}, isRunning: false,
     addToast: () => {}, fetchStatus: () => {}, fetchFills: () => {},
   })
   const { result, rerender } = renderHook(({ pair }) => useDcaConversion(props(pair)), { initialProps: { pair: 'BTC-USD' } })

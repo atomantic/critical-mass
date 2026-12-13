@@ -384,9 +384,12 @@ When reviewing changes that touch P&L code, verify:
    and `position.unrealizedPnL` comes from `valueHeldPosition`.
    Never `realizedReturn + asset_market_value`.
 10. **APY uses time-weighted compounding**: `(1 + totalReturn)^(1/years) − 1`,
-    not `(1 + daily_rate)^365`.
+    not `(1 + daily_rate)^365`. Below 30 days it is simple annualisation
+    (`totalReturn × 365 / days`, `apyBasis: 'simple'`). A closed fund's window
+    ends at `lifecycleChangedAt`.
 11. **Don't conflate `body.assetQty` with the planned TP size.** The TP is
     placed for `body.assetOnOrder = body.assetQty − planned_holdback`. A
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
     equal to `body.assetQty`.
 12. **A fee charged in the base asset is never quote dollars.** `isBaseAssetFee` / `quoteFeeOf` in `shared/cycle-pairing.mjs` is the one rule (the same one `baseFeeCashflow` uses, so it needs the fund's `baseCurrency`): such a row contributes its fee to reserves only. Cycle pairing (buy cost, sell proceeds), fee totals, position rebuild, `getBuyOrderConsumption`, buy-side synthetic-coverage correction (`src/ledger/buy-fill-correction.js`), manual-trade import (`src/ledger/manual-trade-import.js`), and entry-tranche recovery (`src/regime/regime-entry-tranche-recovery.js`) all read it. Stored `bodyPnl` annotations written before this rule are frozen history and are not rewritten; only the unannotated pairing path and displays change.
+13. **A manual pair never turns a size mismatch into reserves by default.** `importPair` in `src/ledger/manual-trade-import.js` links the buy to the sell and, when the two sizes differ, records `consumedBy: { [sellOrderId]: min(buy, sell) }` on the buy. A buy larger than its sell keeps the unsold remainder in `heldOpenAssetQty` instead of booking it as zero-cost holdback. Only the operator's explicit `remainderAsReserves` choice keeps the plain link and the reserves outcome. The Manual Trades P&L column reads the same per-sell pairing figure as Filled Orders (`getSellRealizedPnL`).

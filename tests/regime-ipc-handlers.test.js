@@ -485,6 +485,48 @@ describe('regime manual-trade IPC', () => {
     assert.deepEqual(argsOf(getAll), [[]]);
   });
 
+  it('attaches the cycle-pairing P&L to completed trades (#3088)', async () => {
+    const stored = [
+      { id: 'paired', status: 'completed', sellOrderId: 'sell-1' },
+      { id: 'unpriced', status: 'completed', sellOrderId: 'sell-2' },
+      { id: 'open', status: 'buy_pending', sellOrderId: 'sell-3' },
+    ];
+    const getSellRealizedPnL = mock.fn(() => new Map([['sell-1', 12.34], ['sell-2', null]]));
+    const call = register({
+      getManualTradeStore: () => ({ getAll: () => stored }),
+      getStandaloneLedger: () => ({ getSellRealizedPnL }),
+    });
+
+    const reply = await call(IPC_CHANNELS.REGIME_MANUAL_TRADES);
+    assert.deepEqual(reply.trades, [
+      { id: 'paired', status: 'completed', sellOrderId: 'sell-1', realizedPnl: 12.34 },
+      { id: 'unpriced', status: 'completed', sellOrderId: 'sell-2', realizedPnl: null },
+      { id: 'open', status: 'buy_pending', sellOrderId: 'sell-3' },
+    ]);
+    assert.deepEqual(argsOf(getSellRealizedPnL), [[['sell-1', 'sell-2']]]);
+  });
+
+  it('marks completed trades when the ledger cannot price them (#3088)', async () => {
+    const warn = mock.fn();
+    const call = register({
+      getManualTradeStore: () => ({ getAll: () => [
+        { id: 'paired', status: 'completed', sellOrderId: 'sell-1' },
+        { id: 'open', status: 'buy_pending', sellOrderId: 'sell-3' },
+      ] }),
+      getStandaloneLedger: () => { throw new Error('ledger corrupt'); },
+      logger: () => ({ warn }),
+      fundLabel: () => 'test',
+    });
+
+    const reply = await call(IPC_CHANNELS.REGIME_MANUAL_TRADES);
+    assert.equal(reply.success, true);
+    assert.deepEqual(reply.trades, [
+      { id: 'paired', status: 'completed', sellOrderId: 'sell-1', realizedPnlUnavailable: true },
+      { id: 'open', status: 'buy_pending', sellOrderId: 'sell-3' },
+    ]);
+    assert.equal(warn.mock.callCount(), 1);
+  });
+
   it('rejects invalid checks and retries before constructing the importer or sweeping intents', async () => {
     const getAdapter = mock.fn(() => assert.fail('invalid recovery request reached the exchange'));
     const createManualTradeImporter = mock.fn(() => assert.fail('invalid recovery request reached the importer'));

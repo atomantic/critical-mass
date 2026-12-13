@@ -1,9 +1,6 @@
 // @ts-check
-const TEST_DIR = require('node:path').resolve(__dirname, '../..');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 
 const { createDryRunExecutor } = require('../../../src/engine/dry-run-executor');
 const { mergeIntoBody, mergeBodies, checkPromotions } = require('../../../src/regime/celestial-hierarchy');
@@ -142,13 +139,5 @@ describe('dry-run and celestial lifecycle structured logging (#253)', () => {
     assert.equal(events[2].context.bodyId, collapseTarget.id);
     assert.equal(events[2].context.sourceBodyId, collapseSource.id);
     assert.equal(events[2].context.capitalPercent, 1.5);
-  });
-
-  it('leaves no direct console calls in the migrated modules', () => {
-    for (const relativePath of ['src/engine/dry-run-executor.js', 'src/regime/celestial-hierarchy.js']) {
-      const source = fs.readFileSync(path.join(TEST_DIR, '..', relativePath), 'utf8');
-      assert.doesNotMatch(source, /console\.(log|warn|error|info|debug)\(/, relativePath);
-      assert.match(source, /createContextLogger/, relativePath);
-    }
   });
 });

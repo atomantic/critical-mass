@@ -104,31 +104,15 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
           ALPINE_IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
           NODE_IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
+        # Recovery runs check out older tags that predate the launcher script.
         run: |
-          set -euo pipefail
-          logs="$(mktemp -d)"
-          trap 'rm -rf "$logs"' EXIT
-          tests=(seed boot storage stop-order)
-          pids=()
-          for test in "${tests[@]}"; do
-            npm run "test:docker-${test}" > "$logs/$test.log" 2>&1 &
-            pids+=("$!")
-          done
-
-          failed=0
-          for i in "${!tests[@]}"; do
-            test="${tests[i]}"
-            status=0
-            wait "${pids[i]}" || status=$?
-            echo "::group::Docker $test smoke test (exit $status)"
-            cat "$logs/$test.log"
-            echo '::endgroup::'
-            if (( status != 0 )); then
-              echo "::error::Docker $test smoke test failed (exit $status)"
-              failed=1
-            fi
-          done
-          exit "$failed"
+          if [[ -f scripts/docker-smoke-all.sh ]]; then
+            bash scripts/docker-smoke-all.sh
+          else
+            failed=0
+            for test in seed boot storage stop-order; do npm run "test:docker-${test}" || failed=1; done
+            exit "$failed"
+          fi
 
       - name: Record image digest and revision
         env:

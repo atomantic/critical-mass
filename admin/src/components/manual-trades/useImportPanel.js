@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
-import { computeMatchSuggestions } from './tradeRules'
+import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 
 // Default to 3% below avg price, rounded to a precision appropriate for
 // the price magnitude. Math.floor() destroyed sub-dollar prices (CRO etc.)
@@ -18,6 +18,7 @@ const newImportDraft = (order) => ({
   order,
   importTab: 'orphan', // 'orphan' | 'pair'
   selectedMatch: null, // paired order
+  remainderAsReserves: false, // pair: book a larger buy's unsold remainder as reserves (#3088)
   importMode: 'place', // orphan sell: 'place' or 'link'
   recoveryBuyPrice: defaultRecoveryBuyPrice(order),
   existingBuyOrderId: '',
@@ -70,7 +71,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
 
   const submit = () => {
     if (!importDraft) return
-    const { importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = importDraft
+    const { importTab, selectedMatch, remainderAsReserves, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = importDraft
     if (importTab === 'pair') {
       if (!selectedMatch) return
       const buyOrder = order.side === 'buy' ? order : selectedMatch
@@ -79,6 +80,8 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         buyOrderId: buyOrder.orderId,
         sellOrderId: sellOrder.orderId,
         note: importNote,
+        // Only a buy larger than its sell has a remainder to book.
+        ...(remainderAsReserves && pairRemainder(order, selectedMatch).buyRemainder > 0 && { remainderAsReserves: true }),
       }, [buyOrder.orderId, sellOrder.orderId])
     }
     if (order.side === 'buy') {
@@ -133,6 +136,8 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     toggleMatch: (suggestion) => setImportDraft(draft => ({
       ...draft,
       selectedMatch: draft.selectedMatch?.orderId === suggestion.orderId ? null : suggestion,
+      // The reserves choice belongs to one pair; a new match starts from the default.
+      remainderAsReserves: false,
     })),
     editRecoveryPrice: (recoveryBuyPrice) => {
       updateDraft({ recoveryBuyPrice })

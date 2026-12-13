@@ -1,7 +1,9 @@
 import React from 'react'
 import * as THREE from 'three'
 import { act, createRoot, extend, flushSync } from '@react-three/fiber'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import BloomEffect from '../src/components/celestial/BloomEffect'
 
 // Issue #3007: these run the real R3F reconciler (only the WebGL renderer is a
 // stub), because the bugs were in how R3F applies props to live three objects.
@@ -19,7 +21,7 @@ beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   root = createRoot(document.createElement('canvas'))
   await root.configure({
-    gl: { render() {}, setSize() {}, setPixelRatio() {}, xr: { addEventListener() {}, removeEventListener() {} } },
+    gl: { render() {}, setSize() {}, setPixelRatio() {}, getPixelRatio: () => 1, xr: { addEventListener() {}, removeEventListener() {} } },
     frameloop: 'never',
     size: { width: 100, height: 100, top: 0, left: 0 },
   })
@@ -87,6 +89,15 @@ const LAYERS = [
   'position', // galaxy orbit ring
   'position', // nebula orbit ring
 ]
+
+it('renders the bloom pass into multisampled targets', async () => {
+  const addPass = vi.spyOn(EffectComposer.prototype, 'addPass')
+  await show(<BloomEffect />)
+  const composer = addPass.mock.contexts[0]
+  addPass.mockRestore()
+  expect(composer.renderTarget1.samples).toBe(4)
+  expect(composer.renderTarget2.samples).toBe(4)
+})
 
 it('advances the accretion disk and rebuilds vertex buffers when bodies are resized', async () => {
   await show(<HierarchicalOrbit bodies={system(100)} onBodyHover={() => {}} maxUsdcDeployed={1000} />)

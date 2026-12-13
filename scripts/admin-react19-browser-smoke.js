@@ -53,13 +53,16 @@ async function main() {
     // Every rendered body of each celestial preview must project inside the frame (issue #1812),
     // at several orbit-clock phases so nested motion cannot carry a body out of view.
     const PADDING_LIMIT = 1; // NDC; fitting adds its own padding on top
-    for (const id of ['celestial-five-desktop', 'celestial-five-mobile', 'celestial-single', 'celestial-siblings']) {
+    for (const id of ['celestial-five-desktop', 'celestial-five-mobile', 'celestial-single', 'celestial-siblings', 'celestial-incoming']) {
       // Previews mount their canvas only near the viewport, so bring each one into view first.
       await browser.evaluate('(document.querySelector("#' + id + '").scrollIntoView({ block: "center" }), true)');
-      await waitFor('!!document.querySelector("#' + id + ' canvas")');
+      // The canvas element appears before fiber has configured its root.
+      await waitFor('(async () => !!(await window.__celestialProjection("#' + id + '", 0))?.count)()');
       for (const elapsed of [0, 35, 90, 210, 480, 1300]) {
         const projection = await browser.evaluate('window.__celestialProjection("#' + id + '", ' + elapsed + ')');
-        const { count, bounds, camera } = projection;
+        const { count, wireframes, bounds, camera } = projection;
+        // Two orders of four wireframe meshes each (issue #3079).
+        assert.equal(wireframes, id === 'celestial-incoming' ? 8 : 0, id + ': incoming order meshes');
         assert.ok(count > 0 && camera.every(Number.isFinite), id + ': scene must have finite camera and meshes');
         for (const [edge, value] of Object.entries(bounds)) {
           assert.ok(Number.isFinite(value) && Math.abs(value) <= PADDING_LIMIT, id + ' t=' + elapsed + ': projected ' + edge + '=' + value + ' falls outside the preview');
@@ -79,7 +82,7 @@ async function main() {
     })()`);
     const initial = await geometry();
     assert.equal(initial.cloudCount, 2);
-    assert.deepEqual(initial.markers, ['OPEN', 'ADD', 'CLOSE']);
+    assert.deepEqual(initial.markers, ['OPEN', 'CLOSE', 'OPEN']);
     assert.ok(initial.xs.every((x, i) => Number.isFinite(x) && (!i || x > initial.xs[i - 1])), 'repeated time labels must occupy distinct coordinates');
     assert.equal(initial.invalid, false);
     // Exercise the actual BTCPriceChart + hook, not only standalone layers.

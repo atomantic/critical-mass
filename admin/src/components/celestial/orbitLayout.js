@@ -57,14 +57,22 @@ const chainReach = (bodies, depth, maxUsdcDeployed) => {
   return Math.max(ownExtent, childOrbitRadius + deepest)
 }
 
+/** Gap between the outermost body and the ring of incoming buy orders. */
+const INCOMING_ORBIT_GAP = 1.2
+
+/** Orbit radius of the incoming buy orders, just outside the bodies' bounds. */
+export const getIncomingOrbitRadius = (bounds) => bounds.radius + INCOMING_ORBIT_GAP
+
 /**
  * Bounding envelope of the whole system around the scene origin: `radius` is
- * the in-plane (XZ) reach, `height` the largest vertical half-extent.
+ * the in-plane (XZ) reach, `height` the largest vertical half-extent. With
+ * incoming orders, `radius` is their ring, so the camera frames them too.
  */
-export const getSystemBounds = (bodies, maxUsdcDeployed) => {
+export const getSystemBounds = (bodies, maxUsdcDeployed, { incomingCount = 0 } = {}) => {
   const sorted = sortCelestialBodies(bodies || [])
+  const radius = chainReach(sorted, 0, maxUsdcDeployed)
   return {
-    radius: chainReach(sorted, 0, maxUsdcDeployed),
+    radius: incomingCount > 0 ? getIncomingOrbitRadius({ radius }) : radius,
     height: sorted.reduce((max, b) => Math.max(max, getBodyVisualExtent(b, maxUsdcDeployed)), 0),
   }
 }
