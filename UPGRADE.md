@@ -145,18 +145,10 @@ installation.
   startup copies the root `config.json`, or `config.example.json` when there is
   none, into it, readable only by its owner (mode `0600`). Change settings in the
   admin UI from then on.
-- **Upgrading from a release that did not store the complete configuration.** The first start writes
-  the configuration that release would have run on into `data/config.json`: your
-  saved settings, if any, applied to the base recorded in
-  `data/config-base.snapshot.json` (or to the current root config when there is no
-  snapshot), plus any setting the root config added since that record. Deleted funds
-  stay deleted and restored settings stay as restored. Startup then deletes the
-  snapshot and logs `Upgraded data/config.json to store the complete configuration`.
-- **Root config values changed since the last start.** The previous release
-  applied a root `config.json` edit while running, but its next start pinned
-  any changed value back to the recorded one, and this upgrade does the same.
-  If you changed a value in the root config since the last start and want to
-  keep it, set it again in the admin UI after upgrading.
+- **Upgrading from before v3.2.0.** The first start writes the configuration the
+  previous release ran on into `data/config.json` automatically. If you changed a
+  value in the root config since that release's last start and want to keep it,
+  set it again in the admin UI after upgrading.
 - **Root config edits no longer apply.** Changes to `config.json` or
   `config.example.json`, including those an upgrade brings, never change an
   existing installation. To edit a setting by hand, stop the gateway and then
@@ -237,21 +229,15 @@ sold, do steps 1, 4 and 5 only.
 ## UpDown Price Source (Coinbase or Crypto.com)
 
 UpDown can run on the Crypto.com index instead of Coinbase. The default is Coinbase,
-and switching does not touch engines. Deploy as usual: drain the gateway, then restart
-it (see [Docker ordered stop](docs/pm2-architecture.md#docker-ordered-stop)). Do not
-stop or restart engines. Rebuild the admin UI (`admin/dist`). To switch, wait for the Crypto.com candles to
-seed (the UpDown source control shows the archive and candle status), then change the
-source in the UpDown dashboard. The switch archives the scorecard and paper history to
-`data/updown/archive/source-<from>-<ts>/` and starts fresh on the new source; trades,
-position, contract and app quotes are kept. Start recording app quotes before the
-observation period (from an Up select screenshot in Contract Setup, or typed in on the
-Up Dip panel; nothing is recorded without **Record quote**). After about a week of
-recording and trading, `node scripts/research-app-price-source.js` shows which venue
-the app's prices match.
-
-The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it could no longer read the candle cache. Live journal appends no longer take the scorecard `.maintenance-lock`; a leftover one is removed at the next cold start.
-
-The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
+and switching does not touch engines: do not stop or restart them. To switch, wait
+for the Crypto.com candles to seed (the UpDown source control shows the archive and
+candle status), then change the source in the UpDown dashboard. The switch archives
+the scorecard and paper history to `data/updown/archive/source-<from>-<ts>/` and
+starts fresh on the new source; trades, position, contract and app quotes are kept.
+Start recording app quotes before the observation period (from an Up select
+screenshot in Contract Setup, or typed in on the Up Dip panel; nothing is recorded
+without **Record quote**). After about a week of recording and trading,
+`node scripts/research-app-price-source.js` shows which venue the app's prices match.
 
 The gateway writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` and `data/updown/archive/` out; only the recovery point taken automatically before a restore includes them.
 
