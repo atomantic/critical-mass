@@ -1399,10 +1399,8 @@ const createStartupRecovery = ({
       logger.warn(`⚠️ [${exchange}] ${err.message} — skipping post-restart re-evaluation`, { productId });
       return null;
     });
-    // A skipped price is null, which the `> 0` test rejects.
-    const price = /** @type {number} */ (currentPrice);
-    if (price > 0 && positionState.totalAsset > 0) {
-      reEvaluateAfterDowntime(price);
+    if (currentPrice !== null && currentPrice > 0 && positionState.totalAsset > 0) {
+      reEvaluateAfterDowntime(currentPrice);
     }
 
     // Fetch the open book only if a saved body TP looks terminal, once per pass.
