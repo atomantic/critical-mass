@@ -151,7 +151,8 @@ const realizedPnlBySell = (fills, sellOrderIds, baseCurrency) => {
   const result = new Map();
   for (const orderId of sellOrderIds) {
     const sell = sells.get(orderId);
-    if (sell) result.set(orderId, sell.pnl == null ? null : roundUSDC(sell.pnl));
+    // Unrounded, like the Filled Orders row, so both format the same number.
+    if (sell) result.set(orderId, sell.pnl);
   }
   return result;
 };

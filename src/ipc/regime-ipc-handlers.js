@@ -527,15 +527,17 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   /**
    * Attach each completed trade's realized P&L under the cycle pairing
    * (issue #3088): `realizedPnl` is the figure Filled Orders shows for the
-   * trade's sell, net of fees, or null when the pairing prices none. An
-   * unreadable ledger leaves the trades as they are; the table falls back.
+   * trade's sell, net of fees, or null when the pairing prices none. When the
+   * ledger cannot be read, completed trades carry `realizedPnlUnavailable`
+   * so the table says so instead of showing an unpriced dash.
    * @param {string} exchange
    * @param {string} resolvedPair
    * @param {Object[]} trades
    * @returns {Object[]}
    */
   const withRealizedPnl = (exchange, resolvedPair, trades) => {
-    const sellIds = trades.filter((t) => t.status === 'completed' && t.sellOrderId).map((t) => t.sellOrderId);
+    const isPriceable = (t) => t.status === 'completed' && t.sellOrderId;
+    const sellIds = trades.filter(isPriceable).map((t) => t.sellOrderId);
     if (sellIds.length === 0) return trades;
     let pnlBySell;
     try {
@@ -544,9 +546,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       pnlBySell = ledger.getSellRealizedPnL(sellIds);
     } catch (err) {
       logger(exchange, resolvedPair).warn(`⚠️ [${fundLabel(exchange, resolvedPair)}] Manual trades: realized P&L unavailable (${err.message})`);
-      return trades;
+      return trades.map((t) => (isPriceable(t) ? { ...t, realizedPnlUnavailable: true } : t));
     }
-    return trades.map((t) => (t.status === 'completed' && pnlBySell.has(t.sellOrderId)
+    return trades.map((t) => (isPriceable(t) && pnlBySell.has(t.sellOrderId)
       ? { ...t, realizedPnl: pnlBySell.get(t.sellOrderId) }
       : t));
   };

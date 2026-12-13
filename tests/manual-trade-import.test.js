@@ -1075,12 +1075,17 @@ describe('Manual Trade Import', () => {
       });
 
       it('reports the tracked P&L Filled Orders shows for the same sell', async () => {
-        assert.equal((await createImporter({ adapter: mismatchAdapter() }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' })).success, true);
+        // Odd sizes and fees allocate a fractional-cent cost to the sale.
+        const adapter = createFakeAdapter({ fillsByOrder: {
+          'buy-1': [makeFill({ tradeId: 'odd-buy', side: 'buy', price: 100000.37, size: 0.7, commission: 0.333, totalCommission: 0.333 })],
+          'sell-1': [makeFill({ tradeId: 'odd-sell', side: 'sell', price: 101234.57, size: 0.3, commission: 0.177, totalCommission: 0.177 })],
+        } });
+        assert.equal((await createImporter({ adapter }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' })).success, true);
 
         const filledOrdersPnl = pairCycleFills(fillLedger.getAllFills(), 'BTC').sells.get('sell-1').pnl;
         const tracked = fillLedger.getSellRealizedPnL(['sell-1', 'missing-sell']);
-        assert.equal(tracked.get('sell-1'), SOLD_PNL);
-        assert.ok(Math.abs(tracked.get('sell-1') - filledOrdersPnl) < 1e-6);
+        assert.notEqual(Math.round(filledOrdersPnl * 100) / 100, filledOrdersPnl, 'fixture must exercise a fractional cent');
+        assert.equal(tracked.get('sell-1'), filledOrdersPnl);
         assert.equal(tracked.has('missing-sell'), false);
       });
     });

@@ -110,7 +110,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                       {trade.sellPrice ? formatPrice(trade.sellPrice) : '-'}
                     </td>
                     <td className={`px-2 py-1 text-right font-medium ${pnl === null ? 'text-gray-400' : pnlColorClass(pnl)}`} title={pnlTitle}>
-                      {pnl !== null ? formatMoney(pnl, { signed: true }) : '-'}
+                      {pnl !== null ? formatMoney(pnl, { signed: true }) : trade.realizedPnlUnavailable ? 'n/a' : '-'}
                     </td>
                     <td className="px-2 py-1 text-gray-400 max-w-[120px] truncate" title={note}>
                       {note || '-'}

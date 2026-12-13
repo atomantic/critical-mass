@@ -152,6 +152,12 @@ it('shows the server cycle-pairing P&L for a tracked pair (#3088)', async () => 
   expect(screen.queryByText('+$1.00')).toBeNull()
 })
 
+it('says when the server could not price a tracked trade (#3088)', async () => {
+  await mount({ [tradesRead]: trades({ ...completedTrade, realizedPnlUnavailable: true }) })
+  await act(async () => { click(/Manual Trades/) })
+  expect(screen.getByTitle(/Realized P&L unavailable/).textContent).toBe('n/a')
+})
+
 it('imports an orphan buy with its create-body choice', async () => {
   const api = await openImport([buyOrder], { [`POST ${base}/manual-trade-buy${pair}`]: { success: true } })
   await act(async () => { click('Import & Create Body') })

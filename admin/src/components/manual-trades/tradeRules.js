@@ -24,6 +24,7 @@ export const truncId = (id) => id ? id.slice(0, 8) + '...' : '-'
  */
 export const trackedTradePnl = (trade) => {
   if (trade.status !== 'completed') return { pnl: null, pnlTitle: undefined }
+  if (trade.realizedPnlUnavailable) return { pnl: null, pnlTitle: 'Realized P&L unavailable: the fill ledger could not be read' }
   if (typeof trade.realizedPnl === 'number') return { pnl: trade.realizedPnl, pnlTitle: 'Realized P&L after fees, as in Filled Orders' }
   if (trade.tradeType === 'paired' || !trade.buyPrice || !trade.sellPrice) return { pnl: null, pnlTitle: undefined }
   return {
