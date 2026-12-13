@@ -243,7 +243,8 @@ function OpenOrdersTable({
                           .sort((a, b) => a.tpPrice - b.tpPrice)[0]
                         : null
                       // A partially filled target cannot be merged into.
-                      const targetOrder = targetBody ? sellOrders.find(o => o.orderId === targetBody.tpOrderId) : null
+                      // Look up unfiltered: an active order-ID search must not hide the target's fill state.
+                      const targetOrder = targetBody ? ordersWithCalcs.find(o => o.orderId === targetBody.tpOrderId) : null
                       const showRollUp = Boolean(targetBody) && !(targetOrder?.filledSize > 0)
                       const tgtLabel = targetBody ? `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})` : ''
                       return (

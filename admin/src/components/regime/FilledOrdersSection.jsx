@@ -354,7 +354,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                           {formatUsd(buyValue)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                          {fillTimeMs !== null ? formatDuration(fillTimeMs) : ''}
+                          {Number.isFinite(fillTimeMs) ? formatDuration(fillTimeMs) : ''}
                         </td>
                         <td className="text-right py-1 font-mono text-xs text-gray-400">
                           {formatTimestamp(buyTime)}

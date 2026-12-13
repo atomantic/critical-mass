@@ -86,7 +86,10 @@ function resolveSeries(series, data) {
 function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sampleCount, axesLayer, children }) {
   const [active, setActive] = useState(null)
   const { plot, x, layers, categoryOf } = geometry
-  const index = active?.index
+  // sampleCount can shrink while a keyboard-focused tooltip holds an old index.
+  const index = active?.index == null || sampleCount === 0
+    ? undefined
+    : Math.min(active.index, sampleCount - 1)
 
   const onMouseMove = (event) => {
     if (!sampleCount) return

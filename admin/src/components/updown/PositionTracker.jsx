@@ -21,10 +21,15 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
   const prevPositionRef = useRef(null)
   useEffect(() => {
     if (!initialPosition?.entryPrice) {
+      // Only wipe the form when the server position was actually cleared.
+      // After a local Clear the ref is already null, so a late null status
+      // must not clobber a new entry the operator has started typing.
+      if (prevPositionRef.current !== null) {
+        setEntryPrice('')
+        setAmount('')
+        setDirection('Up')
+      }
       prevPositionRef.current = null
-      setEntryPrice('')
-      setAmount('')
-      setDirection('Up')
       setHasPosition(false)
       return
     }
@@ -77,6 +82,7 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
     try {
       const res = await apiDelete('/api/updown/position')
       if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to clear tracker'))
+      prevPositionRef.current = null
       setEntryPrice('')
       setAmount('')
       setDirection('Up')
