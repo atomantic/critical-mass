@@ -290,7 +290,7 @@ describe('terminal fill gap', () => {
 
   it('does not turn a booked base-asset fee into a quote fee (#2990)', () => {
     const gap = planTerminalFillGap({
-      fillData: { orderId: 'o', side: 'sell', filledSize: 1, filledValue: 100, totalFees: 0 },
+      fillData: { filledSize: 1, filledValue: 100, totalFees: 0 },
       recordedSize: 0.4,
       loadExistingFills: () => [{ size: 0.4, quoteAmount: 40, netFee: -0.5, feeAsset: 'BTC' }],
       isTerminalFill: true,
