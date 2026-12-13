@@ -113,7 +113,7 @@ const createStartupRecovery = ({
     const offlineBodies = positionState.celestialBodies || [];
     const bodiesToCheck = offlineBodies.filter(b => b.tpOrderId && !openOrderIds.has(b.tpOrderId));
     const bodyStatuses = await Promise.all(
-      bodiesToCheck.map(b => lookupOrNull('getOrder', b.tpOrderId, getAdapter().getOrder(b.tpOrderId)))
+      bodiesToCheck.map(b => lookupOrNull('getOrder', /** @type {string} */ (b.tpOrderId), getAdapter().getOrder(/** @type {string} */ (b.tpOrderId))))
     );
     const bodyStatusByOrderId = new Map(
       bodiesToCheck.map((b, i) => [b.tpOrderId, bodyStatuses[i]])
@@ -128,7 +128,7 @@ const createStartupRecovery = ({
         // the order lookup failed or the CANCELLED status omits or understates
         // the filled size.
         const knownExecution = orderStatus === null || isCancelledStatus(orderStatus)
-          ? knownTpCancelExecution(body, orderStatus)
+          ? knownTpCancelExecution(body, /** @type {import('../types').OrderDetails|null} */ (orderStatus))
           : null;
         if (knownExecution) {
           getOrderExecutor().markSettled(body.tpOrderId);
@@ -141,7 +141,7 @@ const createStartupRecovery = ({
         // Catch CANCELLED-with-partials at startup (Gemini heartbeat-cancels
         // open orders during downtime). The interval reconciler would catch
         // this too, but only after reconcileIntervalMs.
-        if (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0) {
+        if (orderStatus && isCancelledStatus(orderStatus) && orderStatus.filledSize > 0) {
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
             `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} ${orderStatus.status} while offline with ${orderStatus.filledSize} partial fill — routing through handleOrderFill`,
@@ -167,7 +167,7 @@ const createStartupRecovery = ({
         }
 
         // A truncated listing cannot corroborate an empty cancellation.
-        if (isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
+        if (orderStatus && isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
           if (isIncomplete(openOrders)) continue;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
@@ -189,7 +189,7 @@ const createStartupRecovery = ({
         }
 
         // Coinbase can report completion=100 before status flips to FILLED (#155).
-        if (isFilledStatus(orderStatus)) {
+        if (orderStatus && isFilledStatus(orderStatus)) {
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
             `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} filled while offline — routing through handleOrderFill`,
@@ -221,7 +221,7 @@ const createStartupRecovery = ({
       if (!openOrderIds.has(orderId)) {
         const orderStatus = await lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId));
         const full = isFilledStatus(orderStatus);
-        if (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0)) {
+        if (orderStatus && (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0))) {
           logger.info(
             `✅ [${exchange}] Entry order ${orderId} filled while offline — routing through handleOrderFill`,
             { orderId, orderType: 'entry', status: orderStatus.status }
@@ -307,7 +307,7 @@ const createStartupRecovery = ({
     // and build the body from only the newer tranches, so commit them into a
     // body first, on their own. Rows a body already booked are settled and
     // never rebooked.
-    const legacyRows = isBuyAlreadyCommitted(positionState.celestialBodies, order.orderId)
+    const legacyRows = isBuyAlreadyCommitted(/** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies), order.orderId)
       ? []
       : fillLedger.getFillsForOrder(order.orderId)
         .filter(isUnsettledBuyRow);
@@ -632,7 +632,7 @@ const createStartupRecovery = ({
 
       for (const order of openEntries) {
         if (savedLadderIds.has(order.orderId)) {
-          const savedOrder = savedLadderOrders.find(o => o.orderId === order.orderId);
+          const savedOrder = /** @type {typeof savedLadderOrders[number]} */ (savedLadderOrders.find(o => o.orderId === order.orderId));
           getOrderExecutor().restorePendingOrder(order.orderId, {
             type: 'ladder_entry',
             price: savedOrder.price,
@@ -778,6 +778,7 @@ const createStartupRecovery = ({
       for (const body of [...savedBodies]) {
         if (!body.tpOrderId) continue;
 
+        /** @type {import('../types').OrderDetails|null} */
         let bodyStatus = null;
         let bodyLookupFailed = false;
         try {
@@ -939,7 +940,7 @@ const createStartupRecovery = ({
     const placedAt = order.createdTime ? new Date(order.createdTime).getTime() : Date.now();
     getOrderExecutor().restoreBodyTpOrder(body.id, order.orderId, size, order.price, placedAt);
     linkBodyBuysToTp(body, order.orderId);
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
     logger.info(
       `${tierCfg.emoji} [${exchange}] Adopted orphaned engine TP ${order.orderId.slice(0, 8)} for body ${body.id.slice(-8)}: ${size} ${baseCurrency} @ ${fmtPrice(order.price)}`,
@@ -1060,6 +1061,8 @@ const createStartupRecovery = ({
   };
 
   /** An owed re-run: {failures, ticksLeft}, or null when none is owed. */
+  /** @typedef {{failures: number, ticksLeft: number}} OwedRectification */
+  /** @type {OwedRectification|null} */
   let rectifyRetry = null;
   const scheduleRetry = (failures) => {
     rectifyRetry = { failures, ticksLeft: Math.min(RECTIFY_RETRY_BASE_TICKS * 2 ** failures, RECTIFY_RETRY_MAX_TICKS) };
@@ -1095,13 +1098,14 @@ const createStartupRecovery = ({
       if (!orphanGate.entries().some(e => orphanGate.isUnknown(e.orderId))) return;
       scheduleRetry(0); // a sentinel with no re-run owed (cannot normally happen)
     }
-    rectifyRetry.ticksLeft--;
-    if (rectifyRetry.ticksLeft > 0) return;
+    const owed = /** @type {OwedRectification} */ (rectifyRetry);
+    owed.ticksLeft--;
+    if (owed.ticksLeft > 0) return;
     if (isRectificationUnsafe()) {
-      rectifyRetry.ticksLeft = 1;
+      owed.ticksLeft = 1;
       return;
     }
-    const { failures } = rectifyRetry;
+    const { failures } = owed;
     // A TP the fund tracks now can fill (or be cancelled for a re-place)
     // while the listing and the pass are awaited, and leave tracking with its
     // order still in the listing. It is the fund's own, never an orphan.
@@ -1391,7 +1395,7 @@ const createStartupRecovery = ({
       logger.warn(`⚠️ [${exchange}] ${err.message} — skipping post-restart re-evaluation`, { productId });
       return null;
     });
-    if (currentPrice > 0 && positionState.totalAsset > 0) {
+    if (currentPrice !== null && currentPrice > 0 && positionState.totalAsset > 0) {
       reEvaluateAfterDowntime(currentPrice);
     }
 

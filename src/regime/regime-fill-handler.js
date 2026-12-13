@@ -455,7 +455,7 @@ const createFillHandler = ({
    * @type {import('./regime-engine-context').HandleOrderFill}
    */
   const handleOrderFill = (fillData) => fencedWrite(`engine-booking:${fundLabel}`, async () => {
-    const dedupRef = { set: null, key: null };
+    const dedupRef = /** @type {{set: Set<unknown>|null, key: unknown}} */ ({ set: null, key: null });
     try {
       // withFillGate increments the in-flight fill count (so dust consolidation
       // will not START a merge mid-fill) and waits out an already-running merge
@@ -569,7 +569,7 @@ const createFillHandler = ({
   const knownTpCancelExecution = (body, status) => {
     const known = body.pendingTpCancelExecution;
     if (!known || !body.tpOrderId || known.orderId !== body.tpOrderId) return null;
-    return (parseFloat(String(status?.filledSize)) || 0) > known.filledSize ? null : known;
+    return (parseFloat(String(status?.filledSize)) || 0) > /** @type {number} */ (known.filledSize) ? null : known;
   };
 
   const cancelExecutionMarker = (orderId, execution) => ({
@@ -607,7 +607,7 @@ const createFillHandler = ({
     // exchange's status carries no completionPercentage.
     // Merge snapshots classify their own final fills and require the
     // exchange-confirmed fill set even for a full execution.
-    const executedFullTp = !merge && isFullTpExecution(body, execution.filledSize);
+    const executedFullTp = !merge && isFullTpExecution(body, /** @type {number} */ (execution.filledSize));
     const fillData = normalizeOrderStatusToFillData(orderId, 'sell', {
       status: executedFullTp ? 'FILLED' : 'CANCELLED',
       filledSize: execution.filledSize,
@@ -622,7 +622,7 @@ const createFillHandler = ({
         // for its full window, so run the
         // handler directly and release its dedup key on failure ourselves,
         // exactly as the wrapper would.
-        const dedupRef = { set: null, key: null };
+        const dedupRef = /** @type {{set: Set<unknown>|null, key: unknown}} */ ({ set: null, key: null });
         try {
           await handleOrderFillImpl(fillData, dedupRef);
         } catch (err) {
@@ -638,7 +638,7 @@ const createFillHandler = ({
         // A placement or notification can fail after the synchronous body
         // deduction and ledger commit. Keep that remainder and its current TP.
         const booking = fillLedger.getSellBooking(orderId);
-        if (booking?.hasMarker && booking.bookedSize + 1e-9 >= execution.filledSize) {
+        if (booking?.hasMarker && booking.bookedSize + 1e-9 >= /** @type {number} */ (execution.filledSize)) {
           saveLiveState();
           fillLedger.persist();
           logger.warn(`⚠️ [${exchange}] ${context}: TP ${orderId} execution booked, follow-up failed: ${err.message}`);

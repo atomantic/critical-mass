@@ -32,6 +32,13 @@ const PLACEMENT_INTENT_CACHE_MS = 1_000;
 // How often one intent may be searched for in open orders and fill history.
 const PLACEMENT_EVIDENCE_INTERVAL_MS = 5 * 60_000;
 
+// Optional on the shared executor contract (the dry-run executor omits some), so
+// each use names only the method it needs. Adoption is guarded by
+// adoptFoundPlacement's capability check.
+/** @typedef {Required<Pick<import('../types').OrderExecutor, 'adoptPlacement'>>} AdoptingExecutor */
+/** @typedef {Required<Pick<import('../types').OrderExecutor, 'getPendingOrdersList'>>} ListingExecutor */
+/** @typedef {Required<Pick<import('../types').OrderExecutor, 'isBodyTpOrder'>>} BodyTpExecutor */
+
 /** @typedef {{success?: true, tracked: boolean, message: string} | {success: false, error: string, tracked?: never, message?: never}} PlacementAdoption */
 
 /**
@@ -55,6 +62,7 @@ const createPlacementReconciler = ({
   // read immediately before each dispatch — so this can only delay the
   // engine-side skip (and the operator's unblock) by up to a second, never let
   // a duplicate order through.
+  /** @type {{at: number, intents: ReturnType<typeof getBlockingPlacementIntents>}} */
   let placementIntentCache = { at: 0, intents: [] };
   // intentId -> last exchange-evidence search, bounding the fill-history scans.
   const placementEvidenceCheckedAt = new Map();
@@ -103,7 +111,7 @@ const createPlacementReconciler = ({
   };
 
   const adoptEntryPlacement = (intent, found) => {
-    const adopted = getOrderExecutor().adoptPlacement(found, intent);
+    const adopted = /** @type {AdoptingExecutor} */ (getOrderExecutor()).adoptPlacement(found, intent);
     if (!positionState.pendingEntryOrders) positionState.pendingEntryOrders = [];
     if (!positionState.pendingEntryOrders.some(e => e.orderId === found.orderId)) {
       positionState.pendingEntryOrders.push({
@@ -119,7 +127,7 @@ const createPlacementReconciler = ({
   };
 
   const adoptLadderPlacement = (intent, found) => {
-    const adopted = getOrderExecutor().adoptPlacement(found, intent);
+    const adopted = /** @type {AdoptingExecutor} */ (getOrderExecutor()).adoptPlacement(found, intent);
     positionState.pendingLadderOrders ||= [];
     if (!positionState.pendingLadderOrders.some(o => o.orderId === found.orderId)) {
       positionState.pendingLadderOrders.push({
@@ -153,11 +161,11 @@ const createPlacementReconciler = ({
       ?? (body.tpOrderId === found.orderId && Number.isFinite(body.assetOnOrder) && body.assetOnOrder > 0 ? body.assetOnOrder : null)
       ?? intent.size
       ?? 0;
-    const adopted = getOrderExecutor().adoptPlacement(found, intent);
+    const adopted = /** @type {AdoptingExecutor} */ (getOrderExecutor()).adoptPlacement(found, intent);
     body.tpOrderId = found.orderId;
     body.tpPrice = intent.price ?? 0;
     body.assetOnOrder = resolvedSize;
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
     const sourceIds = placementBodySourceIds(body);
     fillLedger.annotateFillsByOrderIds(sourceIds, {
       sellOrderId: found.orderId, bodyId: body.id, bodyTier: body.tier,
@@ -299,10 +307,10 @@ const createPlacementReconciler = ({
    */
   const ownedExchangeActivity = () => {
     const ledgerOrderIds = new Set(fillLedger.getAllFills().map(f => f.orderId));
-    const pendingOrderIds = new Set(getOrderExecutor().getPendingOrdersList().map(o => o.orderId));
+    const pendingOrderIds = new Set(/** @type {ListingExecutor} */ (getOrderExecutor()).getPendingOrdersList().map(o => o.orderId));
     return {
       isKnownOrder: (orderId) => pendingOrderIds.has(orderId) || ledgerOrderIds.has(orderId)
-        || getOrderExecutor().isBodyTpOrder(orderId),
+        || /** @type {BodyTpExecutor} */ (getOrderExecutor()).isBodyTpOrder(orderId),
       isKnownTrade: (tradeId) => fillLedger.hasProcessedTrade(tradeId),
     };
   };

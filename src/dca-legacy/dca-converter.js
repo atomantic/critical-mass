@@ -132,7 +132,7 @@ const unsoldBuyQuantity = (order) => Math.max(0, (order.buyQuantity || 0) - (ord
  * Preview DCA-to-Regime conversion without making changes
  * @param {string} exchange
  * @param {string} [pair] - Fund pair; defaults to the exchange's default pair
- * @returns {{ pending: number, filled: number, skipped: number, totalBaseQty: number, totalCostBasis: number, pendingBaseQty: number, pendingCostBasis: number, sellOrderIds: string[], totalAllocated: number, assetReserves: number, productId: string, merge: boolean, existingBodies: number, existingAsset: number, existingCostBasis: number }}
+ * @returns {{ pending: number, filled: number, skipped: number, totalBaseQty: number, totalCostBasis: number, pendingBaseQty: number, pendingCostBasis: number, sellOrderIds: (string|null)[], totalAllocated: number, assetReserves: number, productId: string, merge: boolean, existingBodies: number, existingAsset: number, existingCostBasis: number }}
  */
 const previewConversion = (exchange, pair) => {
   pair = requireFundPair(exchange, pair);
@@ -145,7 +145,7 @@ const previewConversion = (exchange, pair) => {
   const totalCostBasis = filled.reduce((sum, o) => sum + (o.buyCostBasis || o.buyUSDC || 0), 0);
   const pendingBaseQty = pending.reduce((sum, o) => sum + unsoldBuyQuantity(o), 0);
   const pendingCostBasis = pending.reduce((sum, o) => {
-    const heldFraction = o.executedSellQuantity > 0 ? unsoldBuyQuantity(o) / o.buyQuantity : 1;
+    const heldFraction = /** @type {number} */ (o.executedSellQuantity) > 0 ? unsoldBuyQuantity(o) / o.buyQuantity : 1;
     return sum + (o.buyCostBasis || o.buyUSDC || 0) * heldFraction;
   }, 0);
 
@@ -241,12 +241,12 @@ const syntheticBuyFill = (order) => ({
  * @param {import('../types').TrackedOrder} order
  */
 const syntheticSellFill = (order) => {
-  const hasPartials = order.executedSellQuantity > 0;
+  const hasPartials = /** @type {number} */ (order.executedSellQuantity) > 0;
   return {
     tradeId: `dca-convert-sell-${order.orderId}`,
     orderId: order.orderId,
     side: 'sell',
-    price: hasPartials ? order.actualFillValue / order.sellQuantity : order.sellPrice,
+    price: hasPartials ? /** @type {number} */ (order.actualFillValue) / order.sellQuantity : order.sellPrice,
     size: order.sellQuantity,
     totalCommission: order.sellFees || 0,
     rebate: order.sellRebates || 0,
@@ -273,13 +273,13 @@ const syntheticSellFill = (order) => {
 const bookExecutedSells = (fillLedger, order, body) => {
   const sellOrderId = order.partialSellOrderIds?.at(-1) || `dca-partial-sell-${order.buyOrderId}`;
   const summary = {
-    totalSize: order.executedSellQuantity,
-    totalValue: order.executedSellValue,
+    totalSize: /** @type {number} */ (order.executedSellQuantity),
+    totalValue: /** @type {number} */ (order.executedSellValue),
     totalFees: order.executedSellNetFees || 0,
   };
   const fill = classifyTpFill({ body, summary, isPartialFill: true });
   const { consumption, sellBooking } = planBodyTpBooking({ body, summary, fill, sellOrderId, additive: false });
-  body.buyOrders[0].consumedQty = consumption.qty;
+  /** @type {NonNullable<typeof body.buyOrders>} */ (body.buyOrders)[0].consumedQty = consumption.qty;
 
   const [buyRow] = fillLedger.getFillsForOrder(order.buyOrderId);
   const { ingested } = fillLedger.ingestFill({
@@ -328,7 +328,7 @@ const createPendingOrderBody = (fillLedger, order, maxUsdcDeployed) => {
   body.createdAt = Date.parse(order.createdAt) || Date.now();
   body.tier = classifyTier(body.costBasis, maxUsdcDeployed).name;
 
-  if (order.executedSellQuantity > 0) {
+  if (/** @type {number} */ (order.executedSellQuantity) > 0) {
     bookExecutedSells(fillLedger, order, body);
     if (body.assetQty <= 0) return null;
     body.tier = classifyTier(body.costBasis, maxUsdcDeployed).name;
@@ -601,7 +601,7 @@ const sourceIdentities = (orders) => orders.map((o) => ({ orderId: o.orderId, bu
  */
 const persistDepositedCapital = (exchange, pair, summary) => {
   const deposited = summary?.depositedCapital;
-  if (!(deposited > 0)) return;
+  if (!(/** @type {number} */ (deposited) > 0)) return;
   updateRegimeConfig(exchange, pair, { depositedCapital: deposited });
 };
 
@@ -723,7 +723,7 @@ const stageConversion = (exchange, pair, importId) => {
     // Old DCA order IDs may not be valid for exchange lookup (e.g. crypto.com returns 40003).
     // NOTE: Old DCA sell orders may still be active on the exchange and should be cancelled
     // manually before starting the regime engine to avoid duplicate sells.
-    body.tpPrice = order.sellPrice;
+    body.tpPrice = /** @type {number} */ (order.sellPrice);
 
     celestialBodies.push(body);
   }
@@ -769,7 +769,7 @@ const stageConversion = (exchange, pair, importId) => {
     lastVolatilityCheck: null,
   };
 
-  saveFundRegimeState(exchange, pair, { position, regime });
+  saveFundRegimeState(exchange, /** @type {string} */ (pair), { position, regime });
   log('INFO', `🚀 [${fundLabel(exchange, pair)}] Regime state created: ${celestialBodies.length} celestial bodies, ${recalcResult.cyclesCompleted} completed cycles`);
 
   // 6. Consume the converted orders in the same staged generation.
@@ -937,7 +937,7 @@ const stageMerge = (exchange, pair, importId) => {
     // Save the corrected boundary alongside the ledger write. This lands in
     // the staged generation; the import transaction publishes ledger and
     // regime state together, so no reader ever sees one without the other.
-    saveFundRegimeState(exchange, pair, { ...existingState, position });
+    saveFundRegimeState(exchange, /** @type {string} */ (pair), { ...existingState, position });
   }
 
   fillLedger.persist();
@@ -993,13 +993,13 @@ const stageMerge = (exchange, pair, importId) => {
   // watermark is added. The watermark publishes in the same transaction as
   // the source consumption below.
   const allocation = state.totalAllocated || 0;
-  const alreadyAttributed = Number.isFinite(position.dcaImportedAllocation) ? position.dcaImportedAllocation : 0;
+  const alreadyAttributed = Number.isFinite(position.dcaImportedAllocation) ? /** @type {number} */ (position.dcaImportedAllocation) : 0;
   const capitalAttributed = Math.max(0, allocation - alreadyAttributed);
   position.depositedCapital = (position.depositedCapital || 0) + capitalAttributed;
   position.dcaImportedAllocation = Math.max(alreadyAttributed, allocation);
 
   // 10. Save regime state (preserving existing regime, tpOptimizer, sizeOptimizer)
-  saveFundRegimeState(exchange, pair, { ...existingState, position });
+  saveFundRegimeState(exchange, /** @type {string} */ (pair), { ...existingState, position });
   log('INFO', `🔗 [${fundLabel(exchange, pair)}] Regime state merged: +${newBodies.length} celestial bodies (total: ${position.celestialBodies.length})`);
 
   // 11. Consume the imported orders in the same staged generation.
