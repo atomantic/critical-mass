@@ -1,0 +1,3 @@
+- The Overview summary bar no longer adds different quote currencies together: with funds in more than one currency, each tile shows its figures per currency (USD-pegged quotes still share one total), with no conversion.
+- Fund dashboard panels, charts and celestial tooltips now name the pair's quote currency instead of printing `$` on non-USD pairs.
+- The Transactions page says "No transactions match this filter." when a filter finds nothing.

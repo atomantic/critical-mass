@@ -118,14 +118,14 @@ describe('composite hold in the signal engine', () => {
     engine.setStabilityState({ publishedType: 'BUY', publishedAt: enteredAt })
     engine.setFlushSetupState({ phase: 'active', lastBarTs: T0 - 2 * MIN, enteredAt, lastEntryAt: enteredAt,
       entryPrice: 59_405, targetPrice: 60_002, stopPrice: 58_811 })
-    const active = engine.computeSignals(null, null, { direction: 'up' })
+    const active = engine.computeSignals(null, { direction: 'up' })
     assert.ok(active.score > 15)
     assert.equal(active.source, 'flush-setup')
     assert.equal(active.compositeHold, null)
 
     now += MIN
     candles.push({ timestamp: T0, open: 60_000, high: 60_005, low: 59_999, close: 60_004, volume: 1 })
-    const exit = engine.computeSignals(null, null, { direction: 'up' })
+    const exit = engine.computeSignals(null, { direction: 'up' })
     assert.equal(exit.flushSetup.lastExit?.reason, 'target')
     assert.equal(exit.type, 'NEUTRAL')
     assert.equal(exit.source, 'flush-setup')

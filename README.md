@@ -31,9 +31,9 @@ Each exchange fund runs the **Regime strategy**:
 A real-time, volatility-aware strategy that adapts to market conditions:
 
 - **Regime Detection** - Classifies the market as TREND, HARVEST, or CAUTION using ATR and momentum indicators
-- **Adaptive Sizing** - Scales position sizes based on volatility, VWAP, and the current regime
-- **Fibonacci Laddering** - Spreads entries across Fibonacci-spaced price levels for better fills
-- **Dynamic Take-Profit** - Adjusts sell targets based on ATR multiples with configurable min/max bounds
+- **Adaptive Sizing** - Scales each entry by the current regime and by how far price has fallen below average cost, within the remaining budget
+- **Fibonacci Laddering** - Spreads entries down a price ladder (sqrt-spaced by default) with Fibonacci-weighted sizes
+- **Dynamic Take-Profit** - Sets sell targets from a multiple of the recent swing range (last three 5-minute candles), within configurable min/max bounds
 - **Macro Overlay** - Factors in ATH distance and broader market context
 - **Aggressiveness Presets** - Conservative, Moderate, Aggressive, and Maximum profiles
 

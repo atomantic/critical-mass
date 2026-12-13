@@ -150,6 +150,6 @@ function walkForward(candles, { warmup = 7 * 1440, folds = 3, feePerContract, sl
   }
   return { schemaVersion: 1, assumptions: { ...costs, warmup, folds, candidates,
     execution: 'next-minute open, adverse slippage; terminal close with costs',
-    limitations: 'Spot proxy; excludes funding, margin/liquidation, live adaptive weights and tick momentum. Minute-close drawdown. No automatic promotion.' }, folds: results }
+    limitations: 'Spot proxy; excludes funding, margin/liquidation and tick momentum. Minute-close drawdown. No automatic promotion.' }, folds: results }
 }
 module.exports = { validateCandles, aggregateComplete, generateDecisions, evaluatePolicy, scoreDirections, walkForward }

@@ -270,6 +270,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     const own = netDrift(classified.own);
     fillDrift = {
       checkedAt: Date.now(),
+      since: startDate,
       fills: result.unaccountedCount,
       orders: orders.length,
       netAsset: asset,

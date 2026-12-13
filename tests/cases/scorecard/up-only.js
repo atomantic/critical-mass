@@ -3,10 +3,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  evaluateDirection, buildOutcomeRecord, emptyTrainingCounts, tallyTrainingOutcome, trainingMetricsFromCounts,
-  computeAdaptiveWeights, tallyHistory, collectRecoveryJournal, classifyUnsettledWindows, scorecardDirection,
+  evaluateDirection, buildOutcomeRecord,
+  tallyHistory, collectRecoveryJournal, classifyUnsettledWindows, scorecardDirection,
 } = require('../../../src/updown/scorecard');
-const { INDICATOR_WEIGHTS } = require('../../../src/updown/indicator-config');
 
 describe('scorecardDirection treats a gated long as a skip, not an UP call', () => {
   it('maps score=+25 with a closed trend gate to neutral', () => {
@@ -93,26 +92,16 @@ describe('buildOutcomeRecord records both options and perp correctness', () => {
     assert.equal(outcome.predictionTs, upPred.ts);
   });
 
-  it('learns from a skipped composite with matching timeframe data and ignores legacy mismatches', () => {
+  it('settles a skipped composite as a price-only baseline outcome', () => {
     const timeframe = { score: -25, scores: { rsi: -25 } };
     const outcome = buildOutcomeRecord({
       ...upPred, compositeDirection: 'down',
       timeframes: { '1m': timeframe, '5m': timeframe, '1d': timeframe },
-    }, 60_000, 99);
-    assert.equal(outcome.trainingOnly, true);
-    assert.equal(outcome.compositeCorrect, null);
-    assert.deepEqual(Object.keys(outcome.tfResults), ['1m']);
-    assert.deepEqual(Object.keys(outcome.indicatorTfResults.rsi), ['1m']);
-    const legacy = { window: '5m', indicatorTfResults: { rsi: { '1h': { correct: false } } } };
-    const counts = emptyTrainingCounts();
-    tallyTrainingOutcome(counts, outcome);
-    tallyTrainingOutcome(counts, legacy);
-    assert.deepEqual(trainingMetricsFromCounts(counts).rsi, { accuracy: 100, predictions: 1 });
-  });
-
-  it('keeps a selective indicator at its relative base weight without enough directional samples', () => {
-    const weights = computeAdaptiveWeights({ rsi: { predictions: 500, accuracy: 50 } }, INDICATOR_WEIGHTS, INDICATOR_WEIGHTS, 1);
-    assert.ok(Math.abs(weights.stochastic / weights.rsi - INDICATOR_WEIGHTS.stochastic / INDICATOR_WEIGHTS.rsi) < 0.002);
+    }, 60_000, 99, { ts: '2026-01-01T00:01:00.000Z' });
+    assert.deepEqual(outcome, {
+      type: 'outcome', predictionId: upPred.id, ts: '2026-01-01T00:01:00.000Z', window: '1m',
+      baselineOnly: true, compositeDirection: 'down', exitPrice: 99, priceChangeBps: -100,
+    });
   });
 });
 
@@ -162,5 +151,18 @@ describe('classifyUnsettledWindows ignores DOWN the way it ignores NEUTRAL', () 
     const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
     assert.equal(pending.length, 0);
     assert.equal(elapsed.length, 0);
+  });
+
+  it('recovers the base-rate windows of a flagged sample, including an older trainIndicators row', () => {
+    const t0 = '2026-01-01T00:00:00.000Z';
+    const records = [
+      { type: 'prediction', id: 'p-new', ts: t0, price: 100, compositeDirection: 'neutral', baselineWindows: true },
+      { type: 'prediction', id: 'p-old', ts: t0, price: 100, compositeDirection: 'down', trainIndicators: true },
+    ];
+    const now = Date.parse(t0) + 10 * 60_000;
+    const { pending, elapsed } = classifyUnsettledWindows(collectRecoveryJournal(records, now), now);
+    for (const id of ['p-new', 'p-old']) {
+      assert.equal(pending.filter(p => p.prediction.id === id).length + elapsed.filter(e => e.prediction.id === id).length, 4, id);
+    }
   });
 });

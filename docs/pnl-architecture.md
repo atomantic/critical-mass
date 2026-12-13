@@ -30,7 +30,7 @@ A body buys `body.assetQty` of asset, then places a TP for
 - The remainder, `body.assetQty − summary.totalSize`, is intentionally
   retained as asset-side profit (reserves).
 - Cost basis attributed to this sell is prorated:
-  `proratedCostBasis = body.costBasis × (summary.totalSize / body.assetQty)`.
+  `proratedCostBasis = roundUSDC(body.costBasis × min(summary.totalSize / body.assetQty, 1))`.
   Both this proration and the partial-vs-holdback classification below live
   in `classifyTpFill` (`src/regime/regime-sell-booking.js`), shared by the live
   body path and the merge-snapshot path.
@@ -73,7 +73,8 @@ realizedAssetPnL` holds only with the drawdown subtracted.
 position.realizedPnL       ← Σ per-sell bodyPnl across the fill ledger, over sells
                               not flagged untrackedSell
 position.realizedAssetPnL  ← Σ per-sell bodyHoldbackAsset − Σ bodyReservesSoldAsset
-                              (same sells)
+                              (same sells) + base-asset fee cashflow (negative when
+                              the exchange took a fee in the base asset)
 position.unrealizedPnL     ← held_qty × price − held_cost, where the held
                               position is Σ body.assetQty and Σ body.costBasis
                               (totalAsset/totalCostBasis with no bodies);
@@ -103,7 +104,8 @@ using the body's prorated cost basis at sell time. They reflect the engine's
 own ledger of "what this cycle netted." Reading them back is a true cycle-pair
 derivation.
 
-**Crucial detail:** `annotateFillsByOrderId` writes the same metadata to
+**Crucial detail:** `commitSellBooking` (and `annotateFillsByOrderId` in the
+startup annotation repair) writes the same order-level values to
 **every partial-fill row** of the same `orderId`. The cycle-pair derivation
 takes ONE bodyPnl value per orderId — summing across partials would multiply
 the pnl by N. See the dedup logic in `computeRealizedFromCyclePairs`.
@@ -200,7 +202,7 @@ that ledger is not a self-healing operation and can cause P&L drift.
 | Delete or truncate a leftover `closed-trades.json` | ✅ (nothing to heal) | Retired: no code reads or writes it (#2736, #2777), and new backups leave it out. Restoring an older backup that holds one copies it back unchanged |
 | Rebuild the ledger from raw exchange executions | ❌ | Exchange exports do not contain cycle ownership, buy-to-sell pairing, `consumedBy`, `bodyPnl`, or holdback annotations. Preserve the annotated ledger and relevant state before any rebuild; use the [targeted repair steps](#step-4-prepare-a-targeted-repair) to investigate and verify a recovery |
 | Bodies removed/added | ✅ | Cycle-pair derivation reads ledger annotations, not body state |
-| WS drops fills | ❌ until ingested | Underlying data integrity problem; rectification scripts pull from exchange API |
+| WS drops fills | ❌ until ingested | Underlying data integrity problem; the drift sweep reports them and Manual Trades import ingests them |
 
 ## Regression catalog
 
@@ -266,8 +268,9 @@ The old FIFO replay inflated `realizedAssetPnL` when a manual sell predated bot 
   `positionState.capitalHistory` via `averageDepositedCapital` when valid and
   matching current principal, falling back to `depositedCapital` /
   `initialCapital`). Decompose (now the pure `decomposeReturns` in
-  `src/ledger/apy-calculator.js`; the status payload no longer carries these
-  return keys) into `realizedReturn` (USD profit), `unrealizedReturn`
+  `src/ledger/apy-calculator.js`; `status.apy` carries `realizedReturn`,
+  `unrealizedReturn` and `totalReturn`, and the percentage keys stay inside
+  `decomposeReturns`) into `realizedReturn` (USD profit), `unrealizedReturn`
   (`position.unrealizedPnL + reserves × current_price`), and
   `totalReturn = realized + unrealized`. Use time-weighted APY formula.
 - **Don't**: re-introduce
@@ -367,16 +370,19 @@ When reviewing changes that touch P&L code, verify:
    reached the ledger another way (startup recovery) is booked as new
    execution; a pass with no unbooked rows (a crash replay) still replaces.
 4. **Exchange balance is never used to compute bot metrics.** Only for
-   reality-check logging or by rectification scripts.
+   reality-check logging (position coverage) and quote-balance checks before
+   placing orders.
 5. **`closed-trades.json` is retired** (issues #2736, #2777). No code reads or
    writes it, and new backups leave it out; a leftover copy stays on disk
    untouched. Entry-tranche recovery no longer takes a closed-trade record as
    proof: an entry order it cannot prove from the ledger and live bodies is
    reported for manual review and left unbooked.
-6. **UI summary totals are summed from per-cycle pnl**, not sourced
-   independently. Cycle rows and grand total agree by construction.
-7. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy
-   were all sources of bugs). Use a separate state field for baselines.
+6. **UI summary totals and per-cycle rows are both sums of the one pairing's
+   per-sell pnl.** Cycle rows and grand total agree by construction.
+7. **The ledger holds two kinds of synthetic rows**: Convert DCA's
+   `dca-convert-*` fills and terminal-order synthetic coverage rows. Do not add
+   any other synthetic or position-snapshot fills (consolidated and dry-run-buy
+   rows were sources of bugs). Use a separate state field for baselines.
 8. **Return percentages use time-weighted `averageCapital` (falling back to `depositedCapital`) as denominator**,
    not `initialCapital`/`maxUsdcDeployed`/`currentCapital`.
 9. **`totalReturn = realizedReturn + unrealizedReturn`**, where

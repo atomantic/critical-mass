@@ -3,7 +3,7 @@ import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
-import { formatUsd, formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
+import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
@@ -17,6 +17,83 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+
+// Summary-bar figures for the funds of one quote label (USD-pegged quotes share
+// one). Money is never summed across labels: there is no FX conversion.
+function summarizeQuoteGroup(quoteLabel, cards) {
+  const totals = cards.reduce((acc, c) => ({
+    deployed: acc.deployed + c.totalCostBasis,
+    available: acc.available + c.availableCapital,
+    unrealized: acc.unrealized + c.unrealizedPnL,
+    realized: acc.realized + c.realizedPnL,
+    totalReturn: acc.totalReturn + c.totalReturn,
+    priceUnknown: acc.priceUnknown || c.priceUnknown,
+    unrealizedPriceUnknown: acc.unrealizedPriceUnknown || c.unrealizedPriceUnknown,
+    reservesPriceUnknown: acc.reservesPriceUnknown || c.reservesPriceUnknown,
+    expectedCycleGain: acc.expectedCycleGain + c.expectedCycleGain,
+  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, totalReturn: 0, priceUnknown: false, unrealizedPriceUnknown: false, reservesPriceUnknown: false, expectedCycleGain: 0 })
+
+  // Keep quote profits grouped by currency alongside the per-asset breakdown.
+  const quoteBreakdown = cards.reduce((acc, card) => {
+    const quote = card.quoteCurrency
+    if (!acc[quote]) acc[quote] = { realized: 0, annual: 0 }
+    acc[quote].realized += card.realizedUsdcPnL
+    acc[quote].annual += card.estimatedDailyUsdc * 365
+    return acc
+  }, {})
+  const assetBreakdown = cards.reduce((acc, c) => {
+    if (c.realizedAssetPnL !== 0) {
+      const asset = acc[c.baseCurrency] ??= { qty: 0, usd: 0, priceUnknown: false }
+      asset.qty += c.realizedAssetPnL
+      asset.usd += c.reservesValue
+      asset.priceUnknown ||= c.reservesPriceUnknown
+    }
+    return acc
+  }, {})
+
+  const projectedCards = cards.filter(c => c.projectionReady && !c.priceUnknown && c.returnBasis > 0)
+  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.returnBasis, 0)
+  const weightedApy = projectedCapital > 0
+    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.returnBasis, 0) / projectedCapital
+    : null
+
+  // Aggregate annual yield projections
+  const totalAnnualUsdc = cards.reduce((sum, c) => sum + (c.estimatedDailyUsdc * 365), 0)
+  const annualAssetBreakdown = cards.reduce((acc, c) => {
+    if (c.estimatedDailyAsset !== 0) {
+      const key = c.baseCurrency
+      const asset = acc[key] ??= { qty: 0, usd: 0, priceUnknown: false }
+      asset.qty += c.estimatedDailyAsset * 365
+      asset.usd += c.estimatedDailyAsset * 365 * c.lastPrice
+      asset.priceUnknown ||= c.reservesPriceUnknown
+    }
+    return acc
+  }, {})
+  const annualAssets = Object.values(annualAssetBreakdown)
+
+  return {
+    quoteLabel,
+    formatMoney: quoteFormatters(quoteLabel).formatMoney,
+    totals,
+    quoteBreakdown,
+    assetBreakdown,
+    projectedCards,
+    weightedApy,
+    annualAssetBreakdown,
+    annualPriceUnknown: annualAssets.some(a => a.priceUnknown),
+    totalAnnualLiquid: totalAnnualUsdc + annualAssets.reduce((sum, a) => sum + a.usd, 0),
+  }
+}
+
+// Separates and names the currencies inside a summary tile. `truncates` marks a
+// tile whose amounts can lose their trailing unit, so a lone non-USD quote is
+// named there too. A USD-only tile adds no markup.
+const QuoteSection = ({ label, mixed, truncates, children }) => mixed || (truncates && label !== 'USD') ? (
+  <div className="mt-2">
+    <div className="text-2xs font-medium text-gray-400">{label}</div>
+    {children}
+  </div>
+) : children
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
@@ -299,58 +376,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const pendingCount = cards.filter(c => c.statusPending).length
   const closedCards = cards.filter(c => c.lifecycle === 'closed' && !c.statusPending && !c.statusUnavailable)
   const activeCards = cards.filter(c => c.lifecycle !== 'closed' || c.statusPending || c.statusUnavailable)
-  const totals = availableCards.reduce((acc, c) => ({
-    deployed: acc.deployed + c.totalCostBasis,
-    available: acc.available + c.availableCapital,
-    unrealized: acc.unrealized + c.unrealizedPnL,
-    realized: acc.realized + c.realizedPnL,
-    totalReturn: acc.totalReturn + c.totalReturn,
-    priceUnknown: acc.priceUnknown || c.priceUnknown,
-    unrealizedPriceUnknown: acc.unrealizedPriceUnknown || c.unrealizedPriceUnknown,
-    reservesPriceUnknown: acc.reservesPriceUnknown || c.reservesPriceUnknown,
-    expectedCycleGain: acc.expectedCycleGain + c.expectedCycleGain,
-  }), { deployed: 0, available: 0, unrealized: 0, realized: 0, totalReturn: 0, priceUnknown: false, unrealizedPriceUnknown: false, reservesPriceUnknown: false, expectedCycleGain: 0 })
-
-  // Keep quote profits grouped by currency alongside the per-asset breakdown.
-  const quoteBreakdown = availableCards.reduce((acc, card) => {
-    const quote = card.quoteCurrency
-    if (!acc[quote]) acc[quote] = { realized: 0, annual: 0 }
-    acc[quote].realized += card.realizedUsdcPnL
-    acc[quote].annual += card.estimatedDailyUsdc * 365
-    return acc
-  }, {})
-  const assetBreakdown = availableCards.reduce((acc, c) => {
-    if (c.realizedAssetPnL !== 0) {
-      const asset = acc[c.baseCurrency] ??= { qty: 0, usd: 0, priceUnknown: false }
-      asset.qty += c.realizedAssetPnL
-      asset.usd += c.reservesValue
-      asset.priceUnknown ||= c.reservesPriceUnknown
-    }
-    return acc
-  }, {})
-
-  const projectedCards = availableCards.filter(c => c.projectionReady && !c.priceUnknown && c.returnBasis > 0)
-  const projectedCapital = projectedCards.reduce((sum, c) => sum + c.returnBasis, 0)
-  const weightedApy = projectedCapital > 0
-    ? projectedCards.reduce((sum, c) => sum + c.estimatedApy * c.returnBasis, 0) / projectedCapital
-    : null
-
-  // Aggregate annual yield projections
-  const totalAnnualUsdc = availableCards.reduce((sum, c) => sum + (c.estimatedDailyUsdc * 365), 0)
-  const annualAssetBreakdown = availableCards.reduce((acc, c) => {
-    if (c.estimatedDailyAsset !== 0) {
-      const key = c.baseCurrency
-      const asset = acc[key] ??= { qty: 0, usd: 0, priceUnknown: false }
-      asset.qty += c.estimatedDailyAsset * 365
-      asset.usd += c.estimatedDailyAsset * 365 * c.lastPrice
-      asset.priceUnknown ||= c.reservesPriceUnknown
-    }
-    return acc
-  }, {})
-  const annualAssets = Object.values(annualAssetBreakdown)
-  const annualPriceUnknown = annualAssets.some(a => a.priceUnknown)
-  const totalAnnualAssetUsd = annualAssets.reduce((sum, a) => sum + a.usd, 0)
-  const totalAnnualLiquid = totalAnnualUsdc + totalAnnualAssetUsd
+  const cardsByQuote = availableCards.reduce((groups, card) => {
+    const { quoteLabel } = quoteFormatters(card.quoteCurrency)
+    return groups.set(quoteLabel, [...(groups.get(quoteLabel) ?? []), card])
+  }, new Map())
+  // With nothing loaded the tiles still show zeroes.
+  if (!cardsByQuote.size) cardsByQuote.set('USD', [])
+  const quoteGroups = [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
+  const mixed = quoteGroups.length > 1
 
   if (!fundsLoaded && !fundsError) {
     return (
@@ -391,63 +424,79 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Capital</div>
-          <div className="text-base sm:text-lg font-bold text-white truncate">{formatUsd(totals.deployed)}</div>
-          <div className="text-xs text-gray-400">deployed</div>
-          <div className="text-sm text-cyan-400 truncate">{formatUsd(totals.available)}</div>
-          <div className="text-xs text-gray-400">available</div>
+          {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
+              <div className="text-base sm:text-lg font-bold text-white truncate">{formatMoney(totals.deployed)}</div>
+              <div className="text-xs text-gray-400">deployed</div>
+              <div className="text-sm text-cyan-400 truncate">{formatMoney(totals.available)}</div>
+              <div className="text-xs text-gray-400">available</div>
+            </QuoteSection>
+          ))}
         </div>
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
-          <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
-            {formatUsd(totals.unrealized, { signed: true })}
-          </div>
-          <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
-          {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
-          {totals.expectedCycleGain !== 0 && (
-            <div className="mt-1">
-              <div className="text-xs text-cyan-400 font-mono truncate">{formatUsd(totals.expectedCycleGain, { signed: true })}</div>
-              <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
-            </div>
-          )}
+          {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
+              <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
+                {formatMoney(totals.unrealized, { signed: true })}
+              </div>
+              <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
+              {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
+              {totals.expectedCycleGain !== 0 && (
+                <div className="mt-1">
+                  <div className="text-xs text-cyan-400 font-mono truncate">{formatMoney(totals.expectedCycleGain, { signed: true })}</div>
+                  <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
+                </div>
+              )}
+            </QuoteSection>
+          ))}
         </div>
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
-          <div className="text-xs text-gray-400 mb-1">Total Realized (USD + Reserves)</div>
-          <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
-            {totals.reservesPriceUnknown ? 'Price unavailable' : formatUsd(totals.realized, { signed: true })}
-          </div>
-          {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-            <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.realized, quote, { includeUnit: true })}</div>
+          <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
+          {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+              <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
+                {totals.reservesPriceUnknown ? 'Price unavailable' : formatMoney(totals.realized, { signed: true })}
+              </div>
+              {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
+                <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.realized, quote, { includeUnit: true })}</div>
+              ))}
+              {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
+                <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})</div>
+              ))}
+              <div className="text-xs text-gray-400 mt-1">Total Return</div>
+              <div className={`text-sm font-mono ${totals.priceUnknown ? 'text-amber-400' : pnlColorClass(totals.totalReturn)}`}>
+                {totals.priceUnknown ? 'Price unavailable' : formatMoney(totals.totalReturn, { signed: true })}
+              </div>
+            </QuoteSection>
           ))}
-          {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
-            <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatUsd(usd)})</div>
-          ))}
-          <div className="text-xs text-gray-400 mt-1">Total Return</div>
-          <div className={`text-sm font-mono ${totals.priceUnknown ? 'text-amber-400' : pnlColorClass(totals.totalReturn)}`}>
-            {totals.priceUnknown ? 'Price unavailable' : formatUsd(totals.totalReturn, { signed: true })}
-          </div>
         </div>
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
-          <div className={`text-base sm:text-lg font-bold ${pnlColorClass(weightedApy)}`}>
-            {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
-          </div>
-          {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
-          {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
-          {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
-            <div className="mt-1">
-              <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
-                Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatUsd(totalAnnualLiquid)}/yr`}
+          {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+              <div className={`text-base sm:text-lg font-bold ${pnlColorClass(weightedApy)}`}>
+                {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
               </div>
-              {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-                <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
-              ))}
-              {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
-                <div key={asset} className="text-xs text-orange-400 font-mono truncate">
-                  {signedPrefix(qty)}{formatAsset(qty)} {asset} ({priceUnknown ? 'price unavailable' : formatUsd(usd)})
+              {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
+              {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
+              {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
+                <div className="mt-1">
+                  <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
+                    Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatMoney(totalAnnualLiquid)}/yr`}
+                  </div>
+                  {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
+                    <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
+                  ))}
+                  {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
+                    <div key={asset} className="text-xs text-orange-400 font-mono truncate">
+                      {signedPrefix(qty)}{formatAsset(qty)} {asset} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
+            </QuoteSection>
+          ))}
         </div>
       </div>
       {unavailableCount > 0 && (
@@ -575,6 +624,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
                   celestial={card.celestial}
                   maxUsdcDeployed={card.maxUsdcDeployed}
                   baseCurrency={card.baseCurrency}
+                  quoteCurrency={card.quoteCurrency}
                 />
               </Suspense>
             </div>

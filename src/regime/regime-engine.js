@@ -127,7 +127,7 @@ const createInitialMarketState = () => ({
 
 /**
  * Create initial position state
- * Alias for createInitialRegimePositionState (unified factory in state-tracker.js)
+ * Alias for createInitialRegimePositionState (unified factory in regime-state-store.js)
  * @returns {RegimePositionState}
  */
 const createInitialPositionState = createInitialRegimePositionState;
@@ -2402,6 +2402,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     cancelLadder,
     injectBody,
     extendBody,
+    getFillDrift: driftMonitor.getFillDrift,
     // Dry-run specific methods
     isDryRun,
     isStateRestored: () => !isStarting || stateRestored,

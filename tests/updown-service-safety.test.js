@@ -32,7 +32,6 @@ const signalResult = (type) => ({
 
 const engineFactory = (computeSignals) => () => ({
   computeSignals,
-  setIndicatorWeights: () => {},
   getStabilityState: () => ({}),
   setStabilityState: () => {},
 })
@@ -40,7 +39,7 @@ const engineFactory = (computeSignals) => () => ({
 const scorecardStub = (overrides = {}) => ({
   start: () => Promise.resolve(),
   stop: () => {},
-  getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+  getMetrics: () => ({ byWindow: {} }),
   recordPrediction: () => {},
   recordPerpFill: () => {},
   ...overrides,
@@ -266,9 +265,9 @@ const CYCLE_START = Date.UTC(2026, 0, 1)
 // Observe public boundaries without exporting private cycle steps or replacing the book.
 // structuredClone retains undefined-valued fields and freezes each write at call time.
 /** @param {import('node:test').TestContext} t
- * @param {{saved?: object|null, metrics?: {adaptiveWeights: Record<string, number>|null, byWindow: object}, failAt?: string}} [options]
+ * @param {{saved?: object|null, metrics?: {byWindow: object}, failAt?: string}} [options]
  */
-const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null, byWindow: {} }, failAt } = {}) => {
+const cycleHarness = async (t, { saved = null, metrics = { byWindow: {} }, failAt } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: CYCLE_START })
   const calls = []
   const results = []
@@ -278,7 +277,7 @@ const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null
     calls.push({ name, payload: structuredClone(payload) })
     if (name === failAt) throw new Error(`test failure: ${name}`)
   }
-  let engineIndex = 0
+  let metricsReads = 0
   service = createUpDownService({ to: room => ({ emit: (name, payload) => {
     assert.equal(room, 'updown')
     record(name, payload)
@@ -288,21 +287,22 @@ const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null
     DATA_DIR: '/tmp/updown-cycle-in-memory',
     ...coinbase(),
     createSignalEngine: () => {
-      const index = engineIndex++
       return {
-        computeSignals: (expiry, weights, position) => {
-          record('compute', { expiry, weights, position })
+        computeSignals: (expiry, position) => {
+          record('compute', { expiry, position })
           const result = { ...signalResult('NEUTRAL'), ...next }
           results.push(result)
           return result
         },
-        setIndicatorWeights: weights => record(`weights:${index}`, weights),
         getStabilityState: () => ({ publishedType: 'NEUTRAL' }),
         setStabilityState: () => {},
       }
     },
     createScorecard: () => scorecardStub({
-      getMetrics: () => metrics,
+      getMetrics: () => {
+        metricsReads++
+        return metrics
+      },
       recordPerpFill: fill => {
         // A completed fill must already be visible when journaling starts.
         record('fill-book', service.getStatus().perp)
@@ -328,7 +328,7 @@ const cycleHarness = async (t, { saved = null, metrics = { adaptiveWeights: null
     t.mock.timers.tick(5_000)
     return calls
   }
-  return { service, calls, results, cycle }
+  return { service, calls, results, cycle, metricsReads: () => metricsReads }
 }
 
 const historyRow = (type, timestamp, score = 0) => ({
@@ -395,11 +395,11 @@ describe('UpDown cycle momentum characterization', () => {
 
 describe('UpDown cycle history and side-effect characterization', () => {
   it('writes the filled book and signal history together before publishing the events', async t => {
-    const metrics = { adaptiveWeights: { rsi: 0.8 }, byWindow: {} }
-    const { cycle, service } = await cycleHarness(t, { metrics })
+    const metrics = { byWindow: { '1m': { accuracy: 80, total: 10 } } }
+    const { cycle, service, metricsReads } = await cycleHarness(t, { metrics })
     const calls = cycle({ type: 'BUY', score: 30, confidence: 0.5, noTradeZone: false, warningZone: null })
     assert.deepEqual(calls.map(c => c.name), [
-      'weights:0', 'compute', 'fill-book', 'recordPerpFill', 'persist',
+      'compute', 'fill-book', 'recordPerpFill', 'persist',
       'updown:scorecard', 'updown:indicators', 'prediction', 'updown:signal',
     ])
     const ts = CYCLE_START + 5_000
@@ -426,7 +426,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
       type: 'BUY', action: 'OPEN', score: 30, confidence: 0.5, noTradeZone: false, warningZone: null,
       timeframes: {}, timestamp: ts, trendFilter: { trendBias: /** @type {const} */ ('neutral') }, weeklyTrend: undefined,
       dailySMA: undefined, adxRegime: undefined, volatility: { ratio: 1 }, pivotPoints: undefined,
-      horizonPrediction: undefined, trendGate: { open: true }, perp: book,
+      trendGate: { open: true }, perp: book,
       source: 'composite', flushSetup: null, compositeHold: null,
     }
     assert.deepEqual(calls.find(c => c.name === 'updown:indicators').payload, {
@@ -437,10 +437,13 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(calls.find(c => c.name === 'prediction').payload, {
       result: { ...signalResult('BUY'), timestamp: ts, noTradeZone: false, warningZone: null }, source: 'signal_change',
     })
-    assert.deepEqual(calls.slice(0, 2).map(c => c.payload), [metrics.adaptiveWeights, { expiry: null, weights: metrics, position: null }])
+    // The signal never reads scorecard metrics (#3069).
+    assert.deepEqual(calls[0].payload, { expiry: null, position: null })
 
+    const reads = metricsReads()
     const repeated = cycle({ type: 'BUY', score: 30, confidence: 0.5 })
-    assert.deepEqual(repeated.map(c => c.name), ['weights:0', 'compute', 'updown:indicators'])
+    assert.deepEqual(repeated.map(c => c.name), ['compute', 'updown:indicators'])
+    assert.equal(metricsReads(), reads, 'a cycle without a fill reads no scorecard metrics')
     assert.equal(repeated.at(-1).payload.action, 'HOLD')
     assert.equal(service.getTradeContext().latestSignal.action, 'HOLD')
     assert.equal(service.getStatus().action, 'HOLD', 'live status action reflects perpBook.actionFor rather than stale history OPEN')

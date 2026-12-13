@@ -12,7 +12,6 @@ const analysis = {
   catalog: { indicators: [], timeframes: [] },
   accuracyOverTime: [],
   indicatorAccuracyOverTime: [],
-  weightEvolution: [],
   failurePatterns: [],
 }
 

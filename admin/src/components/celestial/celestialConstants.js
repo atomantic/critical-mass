@@ -183,7 +183,8 @@ export const bodyPropsEqual = (prev, next) =>
   prev.body.mergeCount === next.body.mergeCount &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
-  prev.baseCurrency === next.baseCurrency
+  prev.baseCurrency === next.baseCurrency &&
+  prev.quoteCurrency === next.quoteCurrency
 
 // Tier descriptions for the showcase page
 export const TIER_DESCRIPTIONS = {

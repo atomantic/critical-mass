@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import useCandleData, { evictOldest } from '../src/hooks/useCandleData'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 import { mockApi } from './fixtures/vitestApi'
+
+// Charts with live ticks watch the shared socket for reconnects.
+beforeEach(() => { fakeRealtime({ shared: true }) })
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -621,6 +625,105 @@ describe('useCandleData display limit and live candle preservation', () => {
     // Changing display limit must NOT replay any previous tick onto candle t=60_000
     const bucket60kAfter = result.current.chartData.find(c => c.time === 60_000)
     expect(bucket60kAfter.price).toBe(118)
+  })
+})
+
+describe('silent history re-reads', () => {
+  // Bucket 600_000 is open at load; history holds the closed 540_000 candle.
+  const bar = (timestamp, close, volume) => ({ timestamp, open: close, high: close + 5, low: close - 5, close, volume })
+  const answer = candles => Response.json({ success: true, candles: { '1m': candles } })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(605_000)
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  const mount = async (fetchMock) => {
+    const realtime = fakeRealtime({ shared: true })
+    mockApi(['GET /api/updown/candles'], fetchMock)
+    const loading = []
+    const view = renderHook(tick => {
+      const data = useCandleDataWithTicks('coinbase', tick?.price, tick?.timestamp, { defaultInterval: '1m' })
+      loading.push(data.isLoading)
+      return data
+    }, { initialProps: null })
+    await act(async () => {})
+    const tick = async (price, timestamp) => {
+      vi.setSystemTime(timestamp)
+      view.rerender({ price, timestamp })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    }
+    return { ...view, realtime, tick, loading }
+  }
+
+  it('re-reads once per new bucket, filling volume and VWAP without a loading state', async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => answer([bar(540_000, 100, 10)]))
+      .mockImplementation(async () => answer([bar(540_000, 100, 10), bar(600_000, 200, 30)]))
+    const { result, tick, loading } = await mount(fetchMock)
+    const settled = loading.length
+
+    await tick(150, 610_000) // still the bucket the load was made in
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const before = result.current.chartData.find(c => c.time === 600_000)
+    expect(before.volume).toBe(0)
+    expect(before.vwap).toBe(100)
+
+    await tick(200, 661_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const closed = result.current.chartData.find(c => c.time === 600_000)
+    expect(closed.volume).toBe(30)
+    // typical price keeps the live low of 150: (205 + 150 + 200) / 3 = 185
+    expect(closed.vwap).toBe(163.75)
+
+    await tick(201, 670_000)
+    await tick(199, 659_000) // late tick from the previous bucket
+    await tick(202, 680_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await tick(203, 721_000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(loading.slice(settled)).not.toContain(true)
+  })
+
+  it('re-reads once on reconnect and stays silent when a re-read fails', async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => answer([bar(540_000, 100, 10)]))
+      .mockImplementation(async () => Response.json({ error: 'down' }, { status: 500 }))
+    const { result, realtime, tick } = await mount(fetchMock)
+
+    await act(async () => { realtime.reconnect() })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await tick(150, 610_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    await tick(160, 661_000)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(result.current.error).toBeNull()
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.chartData[0].price).toBe(100)
+
+    // A reconnect in a new bucket leaves that bucket's delayed read in place.
+    vi.setSystemTime(721_000)
+    await act(async () => { realtime.reconnect() })
+    await tick(170, 722_000)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it('ignores a slow initial read that fails after a newer re-read succeeded', async () => {
+    let failFirst
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { failFirst = resolve }))
+      .mockImplementation(async () => answer([bar(540_000, 100, 10)]))
+    const { result, tick } = await mount(fetchMock)
+
+    await tick(150, 601_000) // a first tick, in the load's own bucket
+    await tick(160, 661_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.isLoading).toBe(false)
+    await act(async () => { failFirst(Response.json({ error: 'down' }, { status: 500 })) })
+    expect(result.current.error).toBeNull()
   })
 })
 

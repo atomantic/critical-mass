@@ -59,6 +59,12 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
               {/* Existing sell orphan flow */}
               <div className="flex gap-2 mb-3">
                 <Button
+                  onClick={() => updateDraft({ importMode: 'record' })}
+                  variant={importMode === 'record' ? 'soft-purple' : 'secondary'} size="xs"
+                >
+                  Record Only
+                </Button>
+                <Button
                   onClick={() => updateDraft({ importMode: 'place' })}
                   variant={importMode === 'place' ? 'soft-purple' : 'secondary'} size="xs"
                 >
@@ -72,7 +78,11 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
                 </Button>
               </div>
 
-              {importMode === 'place' ? (
+              {importMode === 'record' ? (
+                <div className="text-2xs text-gray-400 mb-3">
+                  Records the sell without placing or linking a buy. You can add a recovery buy later from the tracked trade.
+                </div>
+              ) : importMode === 'place' ? (
                 <div className="mb-3">
                   <FormInput
                     id="recovery-buy-price"

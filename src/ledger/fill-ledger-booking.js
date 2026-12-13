@@ -200,6 +200,65 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
   };
 
   /**
+   * Undo a paired manual import's link (issue #3089): no buy row names the sell
+   * in `sellOrderId` or `consumedBy` afterwards. The paired buy also loses a
+   * legacy seal, which could only have been derived from that link. The fill
+   * rows themselves stay. Persists when anything changed.
+   * @param {string} sellOrderId
+   * @param {string} pairedBuyOrderId
+   * @returns {() => void} Puts the cleared links back and persists, for a
+   *   caller whose own write fails afterwards
+   */
+  const unlinkSell = (sellOrderId, pairedBuyOrderId) => {
+    /** @type {Array<{row: import('../types').Fill, sellOrderId: string|undefined, consumedBy: Object<string, number>|undefined}>} */
+    const prior = [];
+    for (const f of fills.values()) {
+      if (f.side !== 'buy') continue;
+      const before = { row: f, sellOrderId: f.sellOrderId, consumedBy: f.consumedBy };
+      let changed = false;
+      if (f.sellOrderId === sellOrderId) {
+        delete f.sellOrderId;
+        changed = true;
+      }
+      if (f.consumedBy) {
+        const consumedBy = { ...f.consumedBy };
+        delete consumedBy[sellOrderId];
+        if (f.orderId === pairedBuyOrderId) delete consumedBy[LEGACY_CONSUMPTION_KEY];
+        const left = Object.keys(consumedBy).length;
+        if (left !== Object.keys(f.consumedBy).length) {
+          if (left) f.consumedBy = consumedBy;
+          else delete f.consumedBy;
+          changed = true;
+        }
+      }
+      if (changed) prior.push(before);
+    }
+    const publish = () => {
+      setDirty();
+      bumpLedgerVersion();
+      persist();
+    };
+    const relink = () => {
+      for (const { row, ...links } of prior) {
+        if (links.sellOrderId !== undefined) row.sellOrderId = links.sellOrderId;
+        if (links.consumedBy !== undefined) row.consumedBy = links.consumedBy;
+      }
+    };
+    if (prior.length === 0) return () => {};
+    try {
+      publish();
+    } catch (err) {
+      relink();
+      bumpLedgerVersion();
+      throw err;
+    }
+    return () => {
+      relink();
+      publish();
+    };
+  };
+
+  /**
    * One-time seal of legacy closure (issue #607). A buy order no sell has
    * recorded consumption against, whose sellOrderId names a sell WITH fills,
    * is "closed" under the legacy boolean rule. That linkage is fragile: the
@@ -299,6 +358,7 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
     getUnbookedSellFills,
     getBuyOrderConsumption,
     recordBuyConsumption,
+    unlinkSell,
     sealLegacyClosedBuys,
     claimCapitalCredit,
   };

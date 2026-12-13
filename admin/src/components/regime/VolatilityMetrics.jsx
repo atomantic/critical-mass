@@ -1,8 +1,9 @@
 import Card from '../ui/Card'
-import { formatPrice } from '../../utils/format.mjs'
+import { quoteFormatters } from '../../utils/format.mjs'
 import React from 'react'
 
-export default function VolatilityMetrics({ market }) {
+export default function VolatilityMetrics({ market, quoteCurrency }) {
+  const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <>
       <Card padding="p-3">

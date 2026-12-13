@@ -41,6 +41,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_MANUAL_TRADE: 'regime:manual-trade',
   REGIME_MANUAL_TRADE_BUY: 'regime:manual-trade-buy',
   REGIME_MANUAL_TRADE_CHECK: 'regime:manual-trade-check',
+  REGIME_MANUAL_TRADE_DELETE: 'regime:manual-trade-delete',
   REGIME_MANUAL_TRADE_PAIR: 'regime:manual-trade-pair',
   REGIME_MANUAL_TRADE_RESUME: 'regime:manual-trade-resume',
   REGIME_MANUAL_TRADE_RETRY: 'regime:manual-trade-retry',
@@ -62,6 +63,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_STOP_ALL: 'regime:stop-all',
   REGIME_UNACCOUNTED_FILLS: 'regime:unaccounted-fills',
   REGIME_UNACCOUNTED_FILLS_STATUS: 'regime:unaccounted-fills-status',
+  REGIME_UNDISMISS_FILLS: 'regime:undismiss-fills',
   REGIME_UPDATE_CONFIG: 'regime:update-config',
 });
 

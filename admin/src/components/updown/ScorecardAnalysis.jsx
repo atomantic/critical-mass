@@ -258,30 +258,6 @@ export default function ScorecardAnalysis() {
             </div>
           )}
 
-          {/* Weight Evolution */}
-          {data.weightEvolution?.length > 0 && (
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-sm font-semibold mb-3">Weight Evolution</h2>
-              <div className="h-48">
-                <CartesianChart
-                  ariaLabel="Weight Evolution chart"
-                  data={data.weightEvolution}
-                  height="100%"
-                  grid={GRID}
-                  xAxis={{ dataKey: 'ts', tick: AXIS_TICK, tickFormatter: (v) => v?.slice(11, 16) || '' }}
-                  yAxes={[{ tick: AXIS_TICK, domain: [0, 'auto'] }]}
-                  tooltip={{
-                    contentStyle: TOOLTIP_STYLE,
-                    labelFormatter: (v) => v?.slice(0, 16)?.replace('T', ' ') || '',
-                    formatter: (v, name) => [(v * 100).toFixed(1) + '%', indicatorLabels[name] || name],
-                  }}
-                  legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
-                  series={indicatorSeries}
-                />
-              </div>
-            </div>
-          )}
-
           {/* Failure Patterns */}
           {data.failurePatterns?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">

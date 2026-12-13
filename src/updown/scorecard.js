@@ -14,7 +14,7 @@ const path = require('path')
 const { createContextLogger } = require('../logger')
 const { UPDOWN_DATA_DIR } = require('../config/paths')
 const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')
-const { INDICATORS, INDICATOR_WEIGHTS } = require('./indicator-config')
+const { INDICATORS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
 const { settlementProceeds } = require('./app-order-history')
 const { entryCost } = require('./app-pricing')
@@ -24,6 +24,7 @@ const {
   evaluateDirection,
   resolvePerpCorrect,
   dedupeScorecardRecords,
+  isBaselineOutcome,
   WINDOW_MS,
 } = require('./scorecard-analytics')
 
@@ -45,9 +46,8 @@ const PRIMARY_WINDOWS = ['1m', '5m']
 /** One window, so a single call moves the streak by one, not once per window it settles. */
 const STREAK_WINDOW = '5m'
 /**
- * Newest fixed-window outcomes kept for live accuracy and adaptive weights. At
- * four training windows per 60 s sample this spans roughly 8 hours, so the
- * time-of-day table keeps its own per-hour tallies instead.
+ * Newest fixed-window outcomes kept for live accuracy and the base rate. At four
+ * windows per 60 s sample this spans roughly 8 hours.
  */
 const BUFFER_SIZE = 2000
 /** Newest contract settlements kept for `contractAware`, apart from the window ring. */
@@ -56,82 +56,19 @@ const CONTRACT_BUFFER_SIZE = 2000
 const SCORECARD_RETENTION_DAYS = 30
 const EMIT_THROTTLE_MS = 5_000
 const DEDUP_WINDOW_MS = 55_000
-const WEIGHT_UPDATE_INTERVAL_MS = 30 * 60_000
 const MAX_KNOCKOUT_CLOCK_SKEW_MS = 5_000
 const EVAL_RETRY_MS = 5_000
 // How long start() lets an append from before a stop() land before it hydrates.
 // Bounded so a stalled write cannot hold startup (or a refused switch's restart).
 const APPEND_SETTLE_WAIT_MS = 5_000
 const MAX_EVAL_LAG_MS = 60_000
-/**
- * UTC days of window outcomes behind the per-hour tallies: the daily journals
- * hydrated on restart, and the rolling window the live tallies keep.
- */
-const HOUR_TALLY_DAYS = 7
-const DAY_MS = 86_400_000
+/** Newest daily journals hydrated on restart. */
+const HISTORY_DAYS = 7
 
-const BASE_WEIGHTS = INDICATOR_WEIGHTS
 /** A journal record or state file with no `priceSource` predates stamping and is Coinbase. */
 const DEFAULT_PRICE_SOURCE = 'coinbase'
 /** @param {{priceSource?: string}|null} record */
 const recordSource = (record) => record?.priceSource ?? DEFAULT_PRICE_SOURCE
-
-/**
- * Compute adaptive indicator weights based on recent accuracy
- * @param {Record<string, {accuracy: number|null, predictions: number}>} byIndicator
- * @param {Record<string, number>} baseWeights - Original indicator weights
- * @param {Record<string, number>} prevWeights - Previous adaptive weights
- * @param {number} [alpha=0.15] - Exponential smoothing factor
- * @returns {Record<string, number>} Normalized adaptive weights summing to 1.0
- */
-const computeAdaptiveWeights = (byIndicator, baseWeights, prevWeights, alpha = 0.15) => {
-  const rawWeights = {}
-  for (const ind of INDICATORS) {
-    const base = baseWeights[ind] ?? 0.1
-    const prev = prevWeights[ind] ?? base
-    const data = byIndicator[ind]
-    let rawWeight = base
-
-    // Accuracy-based adjustment
-    if (data?.accuracy != null && data.predictions >= 10) {
-      if (data.accuracy > 55) rawWeight = base * 1.3
-      else if (data.accuracy < 45) rawWeight = base * 0.7
-    }
-
-    rawWeights[ind] = alpha * rawWeight + (1 - alpha) * prev
-  }
-
-  // Floor at 0.03
-  for (const ind of INDICATORS) {
-    if (rawWeights[ind] < 0.03) rawWeights[ind] = 0.03
-  }
-
-  // Normalize to sum to 1.0
-  const total = Object.values(rawWeights).reduce((s, v) => s + v, 0)
-  const result = {}
-  for (const ind of INDICATORS) {
-    result[ind] = Math.round((rawWeights[ind] / total) * 10000) / 10000
-  }
-  return result
-}
-
-const emptyTrainingCounts = () => Object.fromEntries(INDICATORS.map(ind => [ind, { correct: 0, predictions: 0 }]))
-
-/** Add (delta 1) or remove (delta -1) one outcome's timeframe/window matches, including in older journal rows. */
-const tallyTrainingOutcome = (counts, outcome, delta = 1) => {
-  if (!WINDOW_MS[outcome.window]) return
-  for (const ind of INDICATORS) {
-    const hit = outcome.indicatorTfResults?.[ind]?.[outcome.window]?.correct
-    if (hit == null) continue
-    counts[ind].predictions += delta
-    if (hit) counts[ind].correct += delta
-  }
-}
-
-const trainingMetricsFromCounts = (counts) => Object.fromEntries(INDICATORS.map(ind => {
-  const { correct, predictions } = counts[ind]
-  return [ind, { predictions, accuracy: predictions ? Math.round(correct / predictions * 10000) / 100 : null }]
-}))
 
 let predictionCounter = 0
 
@@ -182,18 +119,31 @@ const getJournalPath = (directory) => path.join(directory, `${utcDay(Date.now())
  * @param {{ts?: string}} [opts] - Historical backfill must pass the settlement
  *   candle's ISO timestamp. Default `new Date()` is wall-clock now, which
  *   collapses accuracyOverTime into the hour the script ran.
- * @returns {Object} Outcome record
+ * @returns {Object} Outcome record. A sample that is not an UP call gets only the
+ *   price move (`baselineOnly`), which feeds the per-window base rate.
  */
 const buildOutcomeRecord = (prediction, windowMs, exitPrice, opts = {}) => {
   const priceChangeBps = ((exitPrice - prediction.price) / prediction.price) * 10000
-  // compositeCorrect = options (flat = miss). perpCorrect = scratch on no-move.
-  const trainingOnly = prediction.compositeDirection !== 'up'
-  const compositeCorrect = trainingOnly ? null : evaluateDirection('up', priceChangeBps, windowMs, 'options')
-  const perpCorrect = trainingOnly ? null : evaluateDirection('up', priceChangeBps, windowMs, 'perp')
-
-  // Per-timeframe / per-indicator use perp mode so adaptive weights skip chops
-  // instead of treating every no-move as "every indicator was wrong."
   const window = WINDOW_LABELS[windowMs]
+  const ts = opts.ts ?? new Date().toISOString()
+  if (prediction.compositeDirection !== 'up') {
+    return {
+      type: 'outcome',
+      predictionId: prediction.id,
+      ts,
+      window,
+      baselineOnly: true,
+      compositeDirection: prediction.compositeDirection,
+      exitPrice,
+      priceChangeBps: Math.round(priceChangeBps * 100) / 100,
+    }
+  }
+  // compositeCorrect = options (flat = miss). perpCorrect = scratch on no-move.
+  const compositeCorrect = evaluateDirection('up', priceChangeBps, windowMs, 'options')
+  const perpCorrect = evaluateDirection('up', priceChangeBps, windowMs, 'perp')
+
+  // Per-timeframe / per-indicator use perp mode so a no-move is a scratch
+  // instead of "every indicator was wrong."
   const tfData = prediction.timeframes?.[window]
   const tfResults = {}
   if (tfData) {
@@ -220,14 +170,11 @@ const buildOutcomeRecord = (prediction, windowMs, exitPrice, opts = {}) => {
   return {
     type: 'outcome',
     predictionId: prediction.id,
-    ts: opts.ts ?? new Date().toISOString(),
-    // predictionTs (issue #212D): byHour must bucket by the hour the PREDICTION was
-    // made, not the settlement/evaluation hour (`ts` above, up to 1h later) — the
-    // time-of-day multiplier in signal-engine.js applies byHour[predictionHour].
+    ts,
+    // When the call was made; `ts` is the settlement, up to 1h later.
     predictionTs: prediction.ts,
     window,
     alignedIndicators: true,
-    ...(trainingOnly ? { trainingOnly } : {}),
     entryPrice: prediction.price,
     exitPrice,
     priceChangeBps: Math.round(priceChangeBps * 100) / 100,
@@ -354,7 +301,7 @@ const tallyHistory = (records) => {
   let skipCount = 0
   for (const record of records) {
     if (!record) continue
-    if (record.type === 'outcome' && (record.trainingOnly || (record.compositeDirection !== 'down' &&
+    if (record.type === 'outcome' && (isBaselineOutcome(record) || (record.compositeDirection !== 'down' &&
         (record.compositeCorrect != null || (record.window === 'contract' && record.contractOutcome != null))))) {
       outcomes.push(record)
     } else if (record.type === 'prediction') {
@@ -442,7 +389,8 @@ const classifyUnsettledWindows = ({ predictions, fixedPrices, settledWindows }, 
   const pending = []
   const elapsed = []
   for (const { prediction: record, ts } of predictions) {
-    if (record.compositeDirection !== 'up' && record.trainIndicators !== true) continue
+    // Samples that are not UP calls settle baseline windows; `trainIndicators` marks older ones.
+    if (record.compositeDirection !== 'up' && record.baselineWindows !== true && record.trainIndicators !== true) continue
     const prediction = { ...record, _ts: ts }
     for (const windowMs of EVAL_WINDOWS) {
       if (settledWindows.has(`${prediction.id}:${WINDOW_LABELS[windowMs]}`)) continue
@@ -540,39 +488,6 @@ const knockoutRecord = (contract, ts, price) => ({
 })
 
 /**
- * Count one outcome by UTC prediction hour, the bucket used by the signal engine.
- * Older journal rows without a prediction timestamp use the settlement timestamp.
- * @param {Record<number, {correct: number, total: number}>} tally
- * @param {Object} o
- * @param {(outcome: Object) => (boolean|null|undefined)} getCorrect
- */
-const addToHourTally = (tally, o, getCorrect) => {
-  const bucketTs = o.predictionTs ?? o.ts
-  const correct = getCorrect(o)
-  if (correct == null || !bucketTs) return
-  const hour = new Date(bucketTs).getUTCHours()
-  if (!tally[hour]) tally[hour] = { correct: 0, total: 0 }
-  tally[hour].total++
-  if (correct) tally[hour].correct++
-}
-
-/** Oldest UTC day the rolling per-hour tallies keep at `now`. */
-const hourTallyCutoffDay = (now) => utcDay(now - (HOUR_TALLY_DAYS - 1) * DAY_MS)
-
-/**
- * Fresh `byHour` copy of the tallies with accuracy (minimum 5 samples).
- * @param {Record<number, {correct: number, total: number}>} tally
- * @returns {Record<number, {correct: number, total: number, accuracy: number|null}>}
- */
-const hourTallyAccuracy = (tally) => {
-  const byHour = {}
-  for (const [h, { correct, total }] of Object.entries(tally)) {
-    byHour[h] = { correct, total, accuracy: total >= 5 ? Math.round(correct / total * 10000) / 100 : null }
-  }
-  return byHour
-}
-
-/**
  * Order outcomes by settlement time in place (stable, so equal times keep journal order).
  * @param {Array<{ts?: string}>} outcomes
  */
@@ -582,7 +497,7 @@ const sortBySettlement = (outcomes) => {
 }
 
 /** Window outcome of a published UP call: the set the live accuracy metrics score. */
-const isScoredOutcome = (o) => !o.trainingOnly && o.compositeDirection !== 'down'
+const isScoredOutcome = (o) => !isBaselineOutcome(o) && o.compositeDirection !== 'down'
 
 /**
  * What contract settlement reads from a prediction. The pending list lives until
@@ -624,14 +539,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   const outcomeBuffer = []
   /** @type {Array<Object>} Ring buffer of contract settlements, kept out of outcomeBuffer */
   const contractOutcomes = []
-  /**
-   * Per-UTC-hour perp accuracy of scored window outcomes, kept per UTC settlement
-   * day for the newest HOUR_TALLY_DAYS days. The ring spans only hours, too short
-   * for the time-of-day multiplier in signal-engine.js; per-day buckets let the
-   * live tallies age out on the same window a restart hydrates.
-   * @type {Map<string, Record<number, {correct: number, total: number}>>}
-   */
-  const hourTallyByDay = new Map()
   let outcomeVersion = 0
   let cachedOutcomeMetrics = null
 
@@ -651,15 +558,12 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   let lastSampleTs = 0
   // Monotonic clock: throttles real emit cost, independent of the (mockable) wall clock.
   let lastEmitTs = -Infinity
-  let lastWeightUpdateTs = -Infinity
   let lastPrediction = null
   // Entry times of flush trades already journaled as an UP call: the setup keeps
   // publishing BUY for hours, and one trade is one call.
   const countedFlushEntries = new Set()
   let totalPredictions = 0
   let totalSkipped = 0
-  /** @type {Record<string, number>} */
-  let adaptiveWeights = { ...BASE_WEIGHTS }
   let running = false
   let lifecycleGeneration = 0
   const journal = {
@@ -716,8 +620,11 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     if (flushEnteredAt != null) countedFlushEntries.add(flushEnteredAt)
     const id = `pred_${Date.now()}_${++predictionCounter}`
 
+    // Only an UP call's outcomes score timeframes and indicators. Any other
+    // sample settles price-only baseline windows, so it carries no scores.
+    const isUpCall = compositeDirection === 'up'
     const timeframes = {}
-    for (const tf of ALL_TFS) {
+    for (const tf of isUpCall ? ALL_TFS : []) {
       const tfData = result.timeframes?.[tf]
       if (!tfData) continue
       timeframes[tf] = {
@@ -754,91 +661,40 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       signalType: result.type,
       confidence: result.confidence,
       trigger,
-      trainIndicators: true,
+      // Tells restart recovery to settle this sample's base-rate windows.
+      ...(isUpCall ? {} : { baselineWindows: true }),
       // Lets a restart recognise a flush trade it already counted.
       ...(flushEnteredAt != null ? { flushEnteredAt } : {}),
-      timeframes,
+      ...(isUpCall ? { timeframes } : {}),
       regime,
       contract,
       ...substituteFlag(),
     }
   }
 
-  // Running tally of outcomeBuffer for adaptive-weight training, so each outcome
-  // costs O(indicators) instead of rescanning the whole ring.
-  let trainingCounts = emptyTrainingCounts()
-
-  const trimRing = (ring, size, onEvict) => {
-    if (ring.length <= size) return
-    const evicted = ring.splice(0, ring.length - size)
-    if (onEvict) for (const o of evicted) onEvict(o)
+  const trimRing = (ring, size) => {
+    if (ring.length > size) ring.splice(0, ring.length - size)
   }
-  const trimOutcomeBuffer = () => trimRing(outcomeBuffer, BUFFER_SIZE, o => tallyTrainingOutcome(trainingCounts, o, -1))
-
-  const addToHourTallies = (o) => {
-    const settledAt = Date.parse(o.ts ?? o.predictionTs)
-    if (!Number.isFinite(settledAt)) return
-    const day = utcDay(settledAt)
-    if (day < hourTallyCutoffDay(Date.now())) return
-    let tally = hourTallyByDay.get(day)
-    if (!tally) hourTallyByDay.set(day, tally = {})
-    addToHourTally(tally, o, resolvePerpCorrect)
-  }
-
-  /** Drop days that left the rolling window; true when any did. */
-  const evictStaleHourTallies = () => {
-    const cutoff = hourTallyCutoffDay(Date.now())
-    let evicted = false
-    for (const day of hourTallyByDay.keys()) {
-      if (day < cutoff) {
-        hourTallyByDay.delete(day)
-        evicted = true
-      }
-    }
-    return evicted
-  }
-
-  const mergedHourTally = () => {
-    /** @type {Record<number, {correct: number, total: number}>} */
-    const merged = {}
-    for (const tally of hourTallyByDay.values()) {
-      for (const [hour, { correct, total }] of Object.entries(tally)) {
-        if (!merged[hour]) merged[hour] = { correct: 0, total: 0 }
-        merged[hour].correct += correct
-        merged[hour].total += total
-      }
-    }
-    return merged
-  }
+  const trimOutcomeBuffer = () => trimRing(outcomeBuffer, BUFFER_SIZE)
 
   /** Route outcomes to their store: contract settlements never evict window outcomes. */
   const addOutcomes = (outcomes) => {
     for (const o of outcomes) {
-      if (o.window === 'contract') {
-        contractOutcomes.push(o)
-        continue
-      }
-      outcomeBuffer.push(o)
-      tallyTrainingOutcome(trainingCounts, o)
-      if (isScoredOutcome(o)) addToHourTallies(o)
+      (o.window === 'contract' ? contractOutcomes : outcomeBuffer).push(o)
     }
   }
 
   const clearOutcomes = () => {
     outcomeBuffer.length = 0
-    trainingCounts = emptyTrainingCounts()
     contractOutcomes.length = 0
-    hourTallyByDay.clear()
     outcomeVersion++
   }
 
-  const recordOutcomesAndEmit = (outcomes, train = false) => {
+  const recordOutcomesAndEmit = (outcomes) => {
     addOutcomes(outcomes)
     trimOutcomeBuffer()
     trimRing(contractOutcomes, CONTRACT_BUFFER_SIZE)
     outcomeVersion++
-
-    if (train) updateAdaptiveWeights()
 
     // Throttled emit
     const now = performance.now()
@@ -859,7 +715,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
 
     const outcome = buildOutcomeRecord(prediction, windowMs, exitPrice)
     persistRecord(outcome)
-    recordOutcomesAndEmit([outcome], true)
+    recordOutcomesAndEmit([outcome])
     return true
   }
 
@@ -982,8 +838,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     // code only refreshed when ALREADY within the window — so a signal_change
     // landing 56s+ after the last sample didn't suppress the interval tick
     // seconds later, recording two near-duplicate predictions that
-    // double-count in accuracy/byWindow/byIndicator and the adaptive-weight
-    // loop (issue #108).
+    // double-count in accuracy/byWindow/byIndicator (issue #108).
     if (trigger === 'signal_change') {
       lastSampleTs = Date.now()
     }
@@ -1004,7 +859,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     // Persist prediction to JSONL
     persistRecord(prediction)
 
-    // Schedule evaluations for each window
+    // Schedule each window: an UP call is scored, any other sample is a base-rate price move.
     const predictionTs = Date.parse(prediction.ts)
     for (const windowMs of EVAL_WINDOWS) {
       scheduleEvaluation(
@@ -1043,23 +898,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       }
     }
     return byIndicator
-  }
-
-  /** Blend once per interval using the outcomes accumulated since the last update. */
-  const updateAdaptiveWeights = (persist = true) => {
-    const now = Date.now()
-    if (now - lastWeightUpdateTs < WEIGHT_UPDATE_INTERVAL_MS) return
-    const byIndicator = trainingMetricsFromCounts(trainingCounts)
-    adaptiveWeights = computeAdaptiveWeights(byIndicator, BASE_WEIGHTS, adaptiveWeights)
-    lastWeightUpdateTs = now
-    if (persist) {
-      persistRecord({
-        type: 'weights',
-        ts: new Date(now).toISOString(),
-        weights: { ...adaptiveWeights },
-        byIndicator,
-      })
-    }
   }
 
   const computeOutcomeStreak = (evaluatedOutcomes) => {
@@ -1137,7 +975,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   }
 
   const getMetrics = () => {
-    if (evictStaleHourTallies()) outcomeVersion++
     if (cachedOutcomeMetrics?.version !== outcomeVersion) {
       const scored = outcomeBuffer.filter(isScoredOutcome)
       const evaluated = scored.filter(o => o.compositeCorrect != null)
@@ -1175,7 +1012,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
         byWindow: computeWindowMetrics(scored),
         byTimeframe: computeTimeframeMetrics(scored),
         byIndicator: computeIndicatorMetrics(scored),
-        byHour: hourTallyAccuracy(mergedHourTally()),
         contractAware: computeContractMetrics(contractOutcomes),
       }
     }
@@ -1194,11 +1030,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       byWindow: outcomeMetrics.byWindow,
       byTimeframe: outcomeMetrics.byTimeframe,
       byIndicator: outcomeMetrics.byIndicator,
-      // All-prediction, unweighted population the adaptive weights train on.
-      trainingByIndicator: trainingMetricsFromCounts(trainingCounts),
-      byHour: outcomeMetrics.byHour,
       contractAware: outcomeMetrics.contractAware,
-      adaptiveWeights,
       journal: { ...journal },
       lastPrediction,
       perp,
@@ -1221,8 +1053,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   }
 
   /**
-   * Load recent outcomes from JSONL files into the outcome buffers and per-hour
-   * tallies. Reads the newest 7 daily journals to hydrate metrics on restart.
+   * Load recent outcomes from JSONL files into the outcome buffers. Reads the
+   * newest HISTORY_DAYS daily journals to hydrate metrics on restart.
    */
   const loadHistory = async (generation) => {
     /** @type {Array<Object>} */
@@ -1234,17 +1066,15 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
         totalSkipped = 0
         lastPrediction = null
         countedFlushEntries.clear()
-        lastWeightUpdateTs = -Infinity
-        adaptiveWeights = { ...BASE_WEIGHTS }
       }
       return recoveryRecords
     }
 
     const files = await readdir(scorecardDir)
     const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
-    // Newest daily journals: seed the multi-day per-hour tallies. The outcome
-    // ring keeps only the newest BUFFER_SIZE (~8 hours) of them.
-    const recentFiles = jsonlFiles.slice(-HOUR_TALLY_DAYS)
+    // The prediction totals span these days; the outcome ring keeps only the
+    // newest BUFFER_SIZE (~8 hours) of their outcomes.
+    const recentFiles = jsonlFiles.slice(-HISTORY_DAYS)
 
     // Neutrals are skips, not predictions — tallyHistory excludes them from
     // totalPredictions so reload mirrors live counting (issue #158).
@@ -1370,16 +1200,6 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       latestPredictionTs = ts
       lastPrediction = predictionSummary(prediction)
     }
-
-    // Resume the recorded blend so restarting does not jump to the target weights.
-    const weightSnapshot = allRecords.reduce((latest, record) => {
-      if (record.type !== 'weights' || !INDICATORS.every(ind => Number.isFinite(record.weights?.[ind]) && record.weights[ind] > 0)) return latest
-      const ts = Date.parse(record.ts)
-      return ts <= now && ts >= (latest?.ts ?? -Infinity) ? { ts, weights: record.weights } : latest
-    }, null)
-    adaptiveWeights = weightSnapshot?.weights ?? { ...BASE_WEIGHTS }
-    lastWeightUpdateTs = weightSnapshot?.ts ?? -Infinity
-    if (!weightSnapshot && outcomeBuffer.length > 0) updateAdaptiveWeights(false)
 
     // Paper book lives in updown-state.json. Do not rebuild it from the
     // scorecard journal — a 0-lot reset would otherwise come back as a
@@ -1521,9 +1341,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   }
 
   /**
-   * Forget every outcome, tally and pending prediction, and start the adaptive
-   * weights from the engine defaults again: a price source switch archived the
-   * journal this history came from.
+   * Forget every outcome, tally and pending prediction: a price source switch
+   * archived the journal this history came from.
    */
   const resetHistory = () => {
     for (const t of pendingTimeouts) clearTimeout(t)
@@ -1535,10 +1354,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     totalSkipped = 0
     lastPrediction = null
     countedFlushEntries.clear()
-    lastWeightUpdateTs = -Infinity
     lastSampleTs = 0
     lastEmitTs = -Infinity
-    adaptiveWeights = { ...BASE_WEIGHTS }
   }
 
   return { recordPrediction, recordPerpFill, observePrice, getMetrics, start, stop, resetHistory }
@@ -1548,10 +1365,6 @@ module.exports = {
   createScorecard,
   SCORECARD_DIR,
   recordSource,
-  computeAdaptiveWeights,
-  emptyTrainingCounts,
-  tallyTrainingOutcome,
-  trainingMetricsFromCounts,
   evaluateContractOutcome,
   buildContractOutcomeRecord,
   pendingContractEntry,
@@ -1563,8 +1376,6 @@ module.exports = {
   collectRecoveryJournal,
   classifyUnsettledWindows,
   planContractRecovery,
-  addToHourTally,
-  hourTallyAccuracy,
   PRIMARY_WINDOWS,
   WINDOW_MS,
   ALL_TFS,

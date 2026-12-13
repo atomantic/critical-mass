@@ -98,7 +98,8 @@ it('SignalBanner shows the action and strength label for a live signal', async (
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(screen.getByText('Strength 64%')).toBeTruthy()
   expect(screen.getByTitle(/Heuristic signal strength: 64%/)).toBeTruthy()
-  expect(screen.getByText('Best: 5m')).toBeTruthy()
+  // The best-horizon chip is gone, even for an older payload that still carries it.
+  expect(screen.queryByText(/^Best:/)).toBeNull()
 })
 
 it('annotates and plays audio for consecutive fills once per event', async () => {

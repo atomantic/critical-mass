@@ -1,11 +1,12 @@
-import { formatUsd, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
-export default function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast }) {
+export default function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency }) {
+  const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
 
@@ -91,9 +92,9 @@ export default function FillRecalculation({ asset, exchange, pairQuery, fetchSta
             </div>
 
             <div className="text-gray-300">P&L</div>
-            <div className="text-gray-400">{formatUsd(recalcPreview.changes?.realizedPnL?.before)}</div>
+            <div className="text-gray-400">{formatMoney(recalcPreview.changes?.realizedPnL?.before)}</div>
             <div className={recalcPreview.changes?.realizedPnL?.before !== recalcPreview.changes?.realizedPnL?.after ? 'text-yellow-400' : 'text-gray-400'}>
-              {formatUsd(recalcPreview.changes?.realizedPnL?.after)}
+              {formatMoney(recalcPreview.changes?.realizedPnL?.after)}
             </div>
 
             <div className="text-gray-300">{asset} Reserves</div>
@@ -114,7 +115,7 @@ export default function FillRecalculation({ asset, exchange, pairQuery, fetchSta
               <div className="text-xs text-gray-400 mb-1">Completed Cycles:</div>
               {recalcPreview.cycleDetails.map((cycle, i) => (
                 <div key={i} className="text-xs text-gray-400 pl-2">
-                  {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: {formatUsd(cycle.pnl)}, holdback: {formatAsset(cycle.holdbackAsset)} {asset}
+                  {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: {formatMoney(cycle.pnl)}, holdback: {formatAsset(cycle.holdbackAsset)} {asset}
                 </div>
               ))}
             </div>
