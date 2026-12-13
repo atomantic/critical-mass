@@ -232,6 +232,14 @@ describe('tp-optimizer refuses to propose an adjustment', () => {
     assert.notEqual(optimizer._calculateAdjustment(), null);
   });
 
+  it('treats a proposal exactly 5% away as unchanged', () => {
+    // Proposal is (0.85, 1.425): exactly 5% above current tpMin
+    const optimizer = makeOptimizer({ tpMinPercent: 0.85 / 1.05, tpMaxPercent: 1.425 });
+    feedCycles(optimizer, 1.0, 15);
+
+    assert.equal(optimizer._calculateAdjustment(), null);
+  });
+
   it('still adjusts when the rate limit equals the 5% noise threshold', () => {
     const optimizer = makeOptimizer({ tpMaxChangePercent: 5, tpMinPercent: 0.1, tpMaxPercent: 1.0 });
     feedCycles(optimizer, 4.9, 15);

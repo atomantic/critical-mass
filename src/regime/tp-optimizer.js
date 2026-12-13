@@ -469,7 +469,8 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
 
     // Judge noise on the proposal, before rate limiting: a 5% rate limit must
     // not cap a real move down to "unchanged".
-    const moved = (proposed, current) => Math.abs(proposed - current) > current * MIN_RELATIVE_CHANGE;
+    // The 1e-9 keeps float error from counting an exact 5% as more than 5%.
+    const moved = (proposed, current) => Math.abs(proposed - current) > current * MIN_RELATIVE_CHANGE + 1e-9;
     const currentBoundsValid = currentTpMin >= absoluteMin && currentTpMax <= absoluteMax
       && currentTpMax >= currentTpMin * 1.5;
     if (currentBoundsValid && !moved(proposedTpMin, currentTpMin) && !moved(proposedTpMax, currentTpMax)) {
