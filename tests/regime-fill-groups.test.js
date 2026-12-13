@@ -75,6 +75,23 @@ test('cycle groups sort by latest activity, with cycle number breaking timestamp
   ]);
 });
 
+test('server detail rows list a buy under every sell that consumed it', async () => {
+  const { deriveRegimeFillGroups } = await load();
+  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+  const rows = [
+    buy('B', { sellOrderId: 'S2', consumedBy: { S1: 1, S2: 1 } }),
+    sell('S1', { timestamp: 2 }), sell('S1', { timestamp: 2 }), sell('S2'),
+  ];
+  const { detailFills } = aggregateRegimeFills(rows);
+  // Only the first partial carries the list, to bound the payload.
+  assert.deepEqual(detailFills.filter(row => row.orderId === 'S1').map(row => row.buyKeys), [['B'], undefined]);
+  for (const input of [rows, detailFills]) {
+    const { sellGroups, orphanCandidates } = deriveRegimeFillGroups(input);
+    assert.deepEqual(sellGroups.map(g => [g.sell.orderId, g.buys.map(b => b.orderId)]).sort(), [['S1', ['B']], ['S2', ['B']]]);
+    assert.deepEqual(orphanCandidates, []);
+  }
+});
+
 test('search recomputes visible totals and pending TP visibility never mutates cached history', async () => {
   const { deriveRegimeFillGroups, searchRegimeFillGroups, visibleOrphanBuys } = await load();
   const history = deriveRegimeFillGroups([buy('BUY-A', { sellOrderId: 's1' }), sell('s1'), sell('s2', { bodyPnl: 50 }), buy('orphan', { bodyId: 'open' })]);

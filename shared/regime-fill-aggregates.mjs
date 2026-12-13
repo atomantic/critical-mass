@@ -133,6 +133,9 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       if (paired.pnl != null) display.bodyPnl = paired.pnl
       display.bodyHoldbackAsset = paired.holdback
       display.bodyReservesSoldAsset = paired.reservesSold
+      // The projection drops consumedBy, so the client cannot re-link buys.
+      // Once per order: repeating the list on every partial bloats the payload.
+      if (row === sellsByOrder.get(paired.orderId)[0]) display.buyKeys = displayBuyKeys.get(paired.orderId)
     }
     detail.set(row, display)
   }

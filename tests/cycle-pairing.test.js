@@ -99,6 +99,14 @@ test('P&L annotations and untracked sells keep precedence over partial coverage'
   }
 });
 
+test('legacy *Btc holdback names are read, with the *Asset names taking precedence', () => {
+  for (const name of ['bodyHoldbackBtc', 'satelliteHoldbackBtc']) {
+    assert.equal(pairCycleFills([sell('s', { [name]: 0.001 })]).realizedAssetPnL, 0.001, name);
+  }
+  const p = pairCycleFills([sell('s', { bodyHoldbackAsset: 0.002, bodyHoldbackBtc: 0.001 })]);
+  assert.equal(p.realizedAssetPnL, 0.002);
+});
+
 test('a shortfall within the recovery size tolerance keeps all net proceeds paired', () => {
   const p = pairCycleFills([buy('b', { sellOrderId: 's' }), sell('s', { size: 1 + 1e-8 })]);
   assert.equal(p.sells.get('s')?.pnl, 10);

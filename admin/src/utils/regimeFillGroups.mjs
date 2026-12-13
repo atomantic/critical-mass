@@ -30,6 +30,7 @@ export function deriveRegimeFillGroups(filteredFills, baseCurrency = '') {
         // Preserve linkage from any partial fill that has it
         if (f.sellOrderId && !ex.sellOrderId) ex.sellOrderId = f.sellOrderId
         if (f.bodyId && !ex.bodyId) ex.bodyId = f.bodyId
+        if (f.buyKeys && !ex.buyKeys) ex.buyKeys = f.buyKeys
       } else m.set(key, { ...f, pairKey: key, partialCount: 1 })
     })
     return m
@@ -50,7 +51,9 @@ export function deriveRegimeFillGroups(filteredFills, baseCurrency = '') {
   aggSellsAll.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
   aggSellsAll.forEach(order => {
     const priced = pairing.sells.get(sellPairKey(order))
-    const linkedBuys = (priced?.buyKeys || []).map(key => aggBuys.get(key)).filter(Boolean)
+    // Server detail rows name their buys (their consumedBy is projected away);
+    // raw ledger rows do not, so pairing links those here.
+    const linkedBuys = (order.buyKeys ?? priced?.buyKeys ?? []).map(key => aggBuys.get(key)).filter(Boolean)
     const buys = linkedBuys.length > 0
       ? linkedBuys
       : (order.bodyId ? buysByBodyId.get(order.bodyId) || [] : [])
