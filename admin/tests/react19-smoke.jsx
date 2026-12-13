@@ -49,6 +49,7 @@ const FIVE_TIER_BODIES = [['sun', 2000], ['planet', 800], ['moon', 300], ['aster
   .map(([tier, costBasis]) => ({ id: 'five-' + tier, tier, costBasis, assetQty: 0.01, tpPrice: 51000 }))
 const SAME_TIER_BODIES = [['sun', 2000], ['moon', 300], ['moon', 280], ['moon', 260], ['satellite', 50]]
   .map(([tier, costBasis], i) => ({ id: 'sib-' + i, tier, costBasis, assetQty: 0.01, tpPrice: 51000 }))
+const INCOMING_ORDERS = ['a', 'b'].map(orderId => ({ orderId, side: 'buy', status: 'open' }))
 const celestialOf = bodies => ({ enabled: true, bodies })
 
 // Projects every visible mesh's world bounding sphere through the scene's real camera into
@@ -106,6 +107,8 @@ function Fixture() {
     <CelestialVisualization celestial={celestial} maxUsdcDeployed={10000} />
     {/* Overview-card (379px) and 390px-viewport (326px) previews of the tier-valid system. */}
     <div id="celestial-five-desktop" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} /></div>
+    {/* Incoming orders circle outside the bodies and must stay in frame too (issue #3079). */}
+    <div id="celestial-incoming" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} pendingOrders={INCOMING_ORDERS} maxUsdcDeployed={10000} /></div>
     <div id="celestial-five-mobile" style={{ width: 326 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES)} maxUsdcDeployed={10000} /></div>
     <div id="celestial-single" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(FIVE_TIER_BODIES.slice(0, 1))} maxUsdcDeployed={10000} /></div>
     <div id="celestial-siblings" style={{ width: 379 }}><CelestialVisualization celestial={celestialOf(SAME_TIER_BODIES)} maxUsdcDeployed={10000} /></div>

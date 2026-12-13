@@ -8,12 +8,12 @@ const { pathToFileURL } = require('node:url')
 // These cover the pure framing math; the browser smoke projects the real scene.
 
 const celestialDir = path.join(__dirname, '..', 'admin', 'src', 'components', 'celestial')
-let getSystemBounds, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius
+let getSystemBounds, getIncomingOrbitRadius, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius
 let fitCameraToBounds, DEFAULT_CAMERA_DIRECTION
 let getHierarchicalSpeed, getHierarchicalRadius, getBodyVisualExtent, TIER_ORDER
 
 before(async () => {
-  ;({ getSystemBounds, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius } = await import(pathToFileURL(path.join(celestialDir, 'orbitLayout.js')).href))
+  ;({ getSystemBounds, getIncomingOrbitRadius, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius } = await import(pathToFileURL(path.join(celestialDir, 'orbitLayout.js')).href))
   ;({ fitCameraToBounds, DEFAULT_CAMERA_DIRECTION } = await import(pathToFileURL(path.join(celestialDir, 'cameraFit.js')).href))
   ;({ getHierarchicalSpeed, getHierarchicalRadius, getBodyVisualExtent, TIER_ORDER } = await import(pathToFileURL(path.join(celestialDir, 'celestialConstants.js')).href))
 })
@@ -153,5 +153,28 @@ describe('fitCameraToBounds (issue #1812)', () => {
   it('pulls back further for narrower viewports', () => {
     const bounds = getSystemBounds(FIVE_TIERS, MAX)
     assert.ok(fitCameraToBounds(bounds, { aspect: 0.5, fov: 45 }).distance > fitCameraToBounds(bounds, { aspect: 2, fov: 45 }).distance)
+  })
+})
+
+describe('incoming buy order ring (issue #3079)', () => {
+  it('extends the bounds to the ring only when orders are incoming', () => {
+    const bodiesOnly = getSystemBounds(FIVE_TIERS, MAX)
+    assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 0 }), bodiesOnly)
+    assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 2 }), { radius: getIncomingOrbitRadius(bodiesOnly), height: bodiesOnly.height })
+  })
+
+  it('stays inside the fitted frustum all the way round', () => {
+    for (const systemRadius of [4, 9, 20]) {
+      const ring = getIncomingOrbitRadius({ radius: systemRadius })
+      assert.ok(ring > systemRadius)
+      for (const aspect of ASPECTS) {
+        const fit = fitCameraToBounds({ radius: ring, height: 1 }, { aspect, fov: 45 })
+        for (let i = 0; i < 64; i++) {
+          const angle = (i / 64) * Math.PI * 2
+          const p = project(fit, [Math.cos(angle) * ring, 0, Math.sin(angle) * ring], aspect)
+          assert.ok(p.depth > 0 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1, `radius ${systemRadius}, aspect ${aspect}, point ${i} is off-screen`)
+        }
+      }
+    }
   })
 })

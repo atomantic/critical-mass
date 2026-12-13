@@ -13,7 +13,7 @@ export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, m
     <Canvas
       dpr={[1, 1.5]}
       camera={{ position: [0, 8, 12], fov: 45, near: 0.1, far: 100 }}
-      gl={{ antialias: true, alpha: false }}
+      gl={{ antialias: false, alpha: false }}
       frameloop={frameloop}
       onCreated={({ gl }) => {
         gl.setClearColor('#0f0f14')
