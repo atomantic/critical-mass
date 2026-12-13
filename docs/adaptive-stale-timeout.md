@@ -63,7 +63,7 @@ Use a dry-run regime fund to observe adaptive entry behavior without placing liv
 
 ## Preset changes
 
-`DEFAULT_AGGRESSIVENESS_PRESETS` (`src/config/regime-preset-contract.js`, built from the `preset` values on each field in `shared/regime-fields.mjs`) pins all three offsets plus the stale floor per level. Each preset sets its up-momentum offset to 0.5× and its down-momentum offset to 1.5× its own neutral offset, so the up bid sits closer to mid and the down bid farther away. The per-level values are in that contract file, not repeated here.
+`DEFAULT_AGGRESSIVENESS_PRESETS` (`src/config/regime-preset-contract.js`, built from the `preset` values on each field in `shared/regime-fields.mjs`) pins all three offsets plus the stale floor per level. Each preset sets its up-momentum offset to 0.5× and its down-momentum offset to 1.5× its own neutral offset, rounded to whole basis points, so the up bid sits closer to mid and the down bid farther away. The exact per-level values are pinned in that contract file, not repeated here.
 
 Presets are stamped into the pair's regime config when selected on the
 dashboard — existing pairs keep their current values until a preset is

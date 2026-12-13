@@ -117,7 +117,7 @@ installation.
   startup copies the root `config.json`, or `config.example.json` when there is
   none, into it, readable only by its owner (mode `0600`). Change settings in the
   admin UI from then on.
-- **Upgrading from a release without `data/config.json`.** The first start writes
+- **Upgrading from a release that did not store the complete configuration.** The first start writes
   the configuration that release would have run on into `data/config.json`: your
   saved settings, if any, applied to the base recorded in
   `data/config-base.snapshot.json` (or to the current root config when there is no
@@ -215,9 +215,11 @@ stop or restart engines. Rebuild the admin UI (`admin/dist`). To switch, wait fo
 seed (the UpDown source control shows the archive and candle status), then change the
 source in the UpDown dashboard. The switch archives the scorecard and paper history to
 `data/updown/archive/source-<from>-<ts>/` and starts fresh on the new source; trades,
-position, contract and app quotes are kept. After about a week of recording app quotes
-and trading, `node scripts/research-app-price-source.js` shows which venue the app's
-prices match.
+position, contract and app quotes are kept. Start recording app quotes before the
+observation period (from an Up select screenshot in Contract Setup, or typed in on the
+Up Dip panel; nothing is recorded without **Record quote**). After about a week of
+recording and trading, `node scripts/research-app-price-source.js` shows which venue
+the app's prices match.
 
 The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it could no longer read the candle cache. Live journal appends no longer take the scorecard `.maintenance-lock`; a leftover one is removed at the next cold start.
 
