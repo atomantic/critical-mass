@@ -195,7 +195,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             </PanelErrorBoundary>
           </div>
 
-          {/* Middle Column: Celestial System & Position */}
+          {/* Middle Column: Celestial System, Position & Cumulative P&L */}
           <div className="space-y-4">
             {/* 3D Celestial Visualization */}
             {status?.celestial && (
@@ -228,6 +228,17 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                 fetchConfig={fetchConfig}
                 fetchStatus={fetchStatus}
                 addToast={addToast}
+              />
+            </PanelErrorBoundary>
+
+            <PanelErrorBoundary title="Cumulative P&L">
+              <CumulativePnlCard
+                quoteCurrency={quoteCurrency}
+                isDryRun={Boolean(isDryRun)}
+                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
+                fillAggregates={fillAggregates}
+                fillsLoading={fillsLoading}
+                fillsUnavailable={fillsUnavailable}
               />
             </PanelErrorBoundary>
           </div>
@@ -269,17 +280,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                 kFactor={config?.kFactor}
                 height={280}
               />}
-            </PanelErrorBoundary>
-
-            <PanelErrorBoundary title="Cumulative P&L">
-              <CumulativePnlCard
-                quoteCurrency={quoteCurrency}
-                isDryRun={Boolean(isDryRun)}
-                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
-                fillAggregates={fillAggregates}
-                fillsLoading={fillsLoading}
-                fillsUnavailable={fillsUnavailable}
-              />
             </PanelErrorBoundary>
 
             {/* Configuration Summary */}
