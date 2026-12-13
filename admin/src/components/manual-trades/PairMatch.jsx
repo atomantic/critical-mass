@@ -1,10 +1,13 @@
 import Button from '../ui/Button'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
-import { truncId } from './tradeRules'
+import { pairRemainder, truncId } from './tradeRules'
 
-/** The Pair with Match tab: opposite-side suggestions and the P&L of the selected pair. */
-function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency, quoteCurrency }) {
+/**
+ * The Pair with Match tab: opposite-side suggestions, the P&L of the selected
+ * pair and, for a buy larger than its sell, where the unsold remainder goes.
+ */
+function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsReserves, onRemainderAsReservesChange, baseCurrency, quoteCurrency }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <div>
@@ -87,36 +90,51 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency, 
       )}
 
       {/* P&L preview when a match is selected */}
-      {selectedMatch && (
-        <div className="mb-3 p-2 rounded-sm bg-gray-800/50 border border-gray-700">
-          <div className="text-xs text-gray-400 flex items-center gap-3">
-            {(() => {
-              const buyPrice = order.side === 'buy' ? order.avgPrice : selectedMatch.avgPrice
-              const sellPrice = order.side === 'sell' ? order.avgPrice : selectedMatch.avgPrice
-              const size = Math.min(order.totalBtc, selectedMatch.totalBtc)
-              const pnl = (sellPrice - buyPrice) * size
-              return (
-                <>
-                  <span>Buy @ {formatPrice(buyPrice)}</span>
-                  {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
-                  <span className="text-gray-600">&rarr;</span>
-                  <span>Sell @ {formatPrice(sellPrice)}</span>
-                  {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
-                  <span className="text-gray-600">=</span>
-                  <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                    {formatMoney(pnl, { signed: true })} P&L
-                  </span>
-                  {Math.abs(order.totalBtc - selectedMatch.totalBtc) > 0.000001 && (
-                    <span className="text-2xs text-yellow-500">
-                      (size mismatch: {formatAsset(order.totalBtc)} vs {formatAsset(selectedMatch.totalBtc)})
-                    </span>
-                  )}
-                </>
-              )
-            })()}
+      {selectedMatch && (() => {
+        const buyPrice = order.side === 'buy' ? order.avgPrice : selectedMatch.avgPrice
+        const sellPrice = order.side === 'sell' ? order.avgPrice : selectedMatch.avgPrice
+        const size = Math.min(order.totalBtc, selectedMatch.totalBtc)
+        const pnl = (sellPrice - buyPrice) * size
+        const { buyRemainder, sellExcess } = pairRemainder(order, selectedMatch)
+        return (
+          <div className="mb-3 p-2 rounded-sm bg-gray-800/50 border border-gray-700">
+            <div className="text-xs text-gray-400 flex items-center gap-3">
+              <span>Buy @ {formatPrice(buyPrice)}</span>
+              {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
+              <span className="text-gray-600">&rarr;</span>
+              <span>Sell @ {formatPrice(sellPrice)}</span>
+              {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
+              <span className="text-gray-600">=</span>
+              <span className={`font-medium ${pnlColorClass(pnl)}`} title={`On ${formatAsset(size, baseCurrency)}, before fees`}>
+                {formatMoney(pnl, { signed: true })} P&L
+              </span>
+            </div>
+            {buyRemainder > 0 && (
+              <div className="mt-2 text-xs text-yellow-500">
+                <p>
+                  {remainderAsReserves
+                    ? `${formatAsset(buyRemainder, baseCurrency)} of the buy is booked as zero-cost reserves and counts as profit.`
+                    : `${formatAsset(buyRemainder, baseCurrency)} of the buy stays open.`}
+                </p>
+                <label className="mt-1 flex items-center gap-2 text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={remainderAsReserves}
+                    onChange={(e) => onRemainderAsReservesChange(e.target.checked)}
+                    className="rounded-sm border-gray-600 bg-gray-700"
+                  />
+                  Book the remainder as reserves
+                </label>
+              </div>
+            )}
+            {sellExcess > 0 && (
+              <p className="mt-2 text-xs text-yellow-500">
+                {formatAsset(sellExcess, baseCurrency)} of the sell has no buy in this pair and earns no P&L.
+              </p>
+            )}
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

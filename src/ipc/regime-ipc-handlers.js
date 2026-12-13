@@ -524,10 +524,37 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { exchange, pair: resolvedPair, ...unaccountedFillsJobs.status(jobId) };
   });
 
+  /**
+   * Attach each completed trade's realized P&L under the cycle pairing
+   * (issue #3088): `realizedPnl` is the figure Filled Orders shows for the
+   * trade's sell, net of fees, or null when the pairing prices none. An
+   * unreadable ledger leaves the trades as they are; the table falls back.
+   * @param {string} exchange
+   * @param {string} resolvedPair
+   * @param {Object[]} trades
+   * @returns {Object[]}
+   */
+  const withRealizedPnl = (exchange, resolvedPair, trades) => {
+    const sellIds = trades.filter((t) => t.status === 'completed' && t.sellOrderId).map((t) => t.sellOrderId);
+    if (sellIds.length === 0) return trades;
+    let pnlBySell;
+    try {
+      const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+      const ledger = engine ? engine.getFillLedger() : getStandaloneLedger(exchange, resolvedPair);
+      pnlBySell = ledger.getSellRealizedPnL(sellIds);
+    } catch (err) {
+      logger(exchange, resolvedPair).warn(`⚠️ [${fundLabel(exchange, resolvedPair)}] Manual trades: realized P&L unavailable (${err.message})`);
+      return trades;
+    }
+    return trades.map((t) => (t.status === 'completed' && pnlBySell.has(t.sellOrderId)
+      ? { ...t, realizedPnl: pnlBySell.get(t.sellOrderId) }
+      : t));
+  };
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_MANUAL_TRADES, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const store = getManualTradeStore(exchange, resolvedPair);
-    return { success: true, exchange, pair: resolvedPair, trades: store.getAll() };
+    return { success: true, exchange, pair: resolvedPair, trades: withRealizedPnl(exchange, resolvedPair, store.getAll()) };
   });
 
   // The importer owns trade accounting and order placement.

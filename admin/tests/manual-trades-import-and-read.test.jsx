@@ -115,6 +115,43 @@ it('imports a pair with the same request body', async () => {
   expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
 })
 
+it('says a larger buy keeps its remainder open and sends the reserves choice only when made (#3088)', async () => {
+  const bigBuy = { ...buyOrder, totalBtc: 1 }
+  const halfSell = { ...sellOrder, totalBtc: 0.5 }
+  const api = await openImport([bigBuy, halfSell], {
+    [`POST ${base}/manual-trade-pair${pair}`]: { success: true },
+  })
+  click(/Pair with Match/)
+  click(`Select order ${halfSell.orderId}`)
+  expect(screen.getByText('0.50000000 BTC of the buy stays open.')).toBeTruthy()
+
+  const reserves = screen.getByLabelText('Book the remainder as reserves')
+  expect(reserves.checked).toBe(false)
+  fireEvent.click(reserves)
+  expect(screen.getByText('0.50000000 BTC of the buy is booked as zero-cost reserves and counts as profit.')).toBeTruthy()
+  await act(async () => { click('Import Pair') })
+  expect(await posts(api, 'manual-trade-pair')[0].json()).toEqual({
+    buyOrderId: bigBuy.orderId, sellOrderId: halfSell.orderId, note: '', remainderAsReserves: true,
+  })
+})
+
+it('offers no reserves choice for an equal-size pair', async () => {
+  await openImport([buyOrder, sellOrder])
+  click(/Pair with Match/)
+  click(`Select order ${sellOrder.orderId}`)
+  expect(screen.queryByLabelText('Book the remainder as reserves')).toBeNull()
+  expect(screen.queryByText(/stays open/)).toBeNull()
+})
+
+it('shows the server cycle-pairing P&L for a tracked pair (#3088)', async () => {
+  await mount({ [tradesRead]: trades({ ...completedTrade, realizedPnl: 0.75 }, { ...completedTrade, id: 'trade-2', sellOrderId: 'sell-2' }) })
+  await act(async () => { click(/Manual Trades/) })
+  const cells = screen.getAllByTitle(/./).filter(cell => cell.tagName === 'TD')
+  expect(cells.map(cell => cell.textContent)).toContain('+$0.75')
+  // Without a server figure a pair shows no P&L, never the fee-free spread (+$1.00).
+  expect(screen.queryByText('+$1.00')).toBeNull()
+})
+
 it('imports an orphan buy with its create-body choice', async () => {
   const api = await openImport([buyOrder], { [`POST ${base}/manual-trade-buy${pair}`]: { success: true } })
   await act(async () => { click('Import & Create Body') })

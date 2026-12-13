@@ -1000,6 +1000,75 @@ describe('Manual Trade Import', () => {
       assert.equal(store.getAll().length, 1, 'only one paired trade must exist across the retry');
     });
 
+    // Issue #3088: a buy larger than its sell must keep the unsold remainder
+    // held open, not book it as zero-cost reserves, unless the operator asks.
+    describe('size-mismatched pair (#3088)', () => {
+      const { pairCycleFills } = require('../shared/cycle-pairing.mjs');
+      const mismatchAdapter = () => createFakeAdapter({ fillsByOrder: {
+        'buy-1': [makeFill({ tradeId: 'mm-buy', side: 'buy', price: 100000, size: 1 })],
+        'sell-1': [makeFill({ tradeId: 'mm-sell', side: 'sell', price: 102000, size: 0.5 })],
+      } });
+      // Fees are 0.1 per fill: 0.5 × 102000 − 0.1 − (100000 + 0.1) × 0.5.
+      const SOLD_PNL = 999.85;
+
+      it('holds the unsold remainder open by default', async () => {
+        const result = await createImporter({ adapter: mismatchAdapter() }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
+        assert.equal(result.success, true, result.error);
+
+        for (const row of fillLedger.getFillsForOrder('buy-1')) {
+          assert.equal(row.sellOrderId, 'sell-1');
+          assert.deepEqual(row.consumedBy, { 'sell-1': 0.5 });
+        }
+        const realized = fillLedger.getDerivedRealizedPnL();
+        assert.equal(realized.realizedAssetPnL, 0);
+        assert.equal(realized.heldOpenAssetQty, 0.5);
+        assert.equal(realized.realizedPnL, SOLD_PNL);
+      });
+
+      it('books the remainder as reserves when the operator chooses it', async () => {
+        const result = await createImporter({ adapter: mismatchAdapter() })
+          .importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1', remainderAsReserves: true });
+        assert.equal(result.success, true, result.error);
+
+        for (const row of fillLedger.getFillsForOrder('buy-1')) assert.equal(row.consumedBy, undefined);
+        const realized = fillLedger.getDerivedRealizedPnL();
+        assert.equal(realized.realizedAssetPnL, 0.5);
+        assert.equal(realized.heldOpenAssetQty, 0);
+        assert.equal(realized.realizedPnL, SOLD_PNL);
+      });
+
+      it('rejects a non-boolean remainderAsReserves before fetching', async () => {
+        const adapter = mismatchAdapter();
+        const result = await createImporter({ adapter })
+          .importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1', remainderAsReserves: 'yes' });
+        assert.deepEqual(result, { success: false, error: 'remainderAsReserves must be a boolean' });
+        assert.deepEqual(adapter.calls.getOrderFills, []);
+      });
+
+      it('leaves an equal-size pair as a plain sell link', async () => {
+        const adapter = createFakeAdapter({ fillsByOrder: { 'buy-1': buyFills, 'sell-1': sellFills } });
+        assert.equal((await createImporter({ adapter }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' })).success, true);
+
+        for (const row of fillLedger.getFillsForOrder('buy-1')) {
+          assert.equal(row.sellOrderId, 'sell-1');
+          assert.equal(row.consumedBy, undefined);
+        }
+        const realized = fillLedger.getDerivedRealizedPnL();
+        assert.equal(realized.realizedAssetPnL, 0);
+        assert.equal(realized.heldOpenAssetQty, 0);
+      });
+
+      it('reports the tracked P&L Filled Orders shows for the same sell', async () => {
+        assert.equal((await createImporter({ adapter: mismatchAdapter() }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' })).success, true);
+
+        const filledOrdersPnl = pairCycleFills(fillLedger.getAllFills(), 'BTC').sells.get('sell-1').pnl;
+        const tracked = fillLedger.getSellRealizedPnL(['sell-1', 'missing-sell']);
+        assert.equal(tracked.get('sell-1'), SOLD_PNL);
+        assert.ok(Math.abs(tracked.get('sell-1') - filledOrdersPnl) < 1e-6);
+        assert.equal(tracked.has('missing-sell'), false);
+      });
+    });
+
     // Issue #726: addPairedTrade's (buyOrderId, sellOrderId) dedup matched
     // ANY existing record, including one importSell's sell-first recovery
     // flow left at BUY_PENDING while waiting on the recovery buy to fill. An

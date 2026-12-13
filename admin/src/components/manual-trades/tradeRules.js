@@ -1,3 +1,5 @@
+import { SIZE_EPSILON } from '../../../../shared/cycle-pairing.mjs'
+
 // A sell-first recovery the operator still has to see through (issue #1034):
 // its buy is live, or it left the book before covering the whole sell.
 export const isOutstandingRecovery = (trade) => trade.status === 'buy_pending' || trade.status === 'buy_cancelled'
@@ -11,6 +13,39 @@ export const recoveredSize = (trade) =>
   (trade.recoveryAttempts || []).filter(a => a.outcome).reduce((sum, a) => sum + (a.filledSize || 0), 0)
 
 export const truncId = (id) => id ? id.slice(0, 8) + '...' : '-'
+
+/**
+ * A tracked trade's P&L cell (issue #3088). `realizedPnl` is the server's
+ * cycle-pairing figure for the trade's sell, net of fees: the number Filled
+ * Orders shows. A paired trade shows only that. A trade the pairing does not
+ * price (a sell-first recovery's foreign sell) keeps the price spread, marked
+ * as before fees.
+ * @returns {{pnl: number|null, pnlTitle: string|undefined}}
+ */
+export const trackedTradePnl = (trade) => {
+  if (trade.status !== 'completed') return { pnl: null, pnlTitle: undefined }
+  if (typeof trade.realizedPnl === 'number') return { pnl: trade.realizedPnl, pnlTitle: 'Realized P&L after fees, as in Filled Orders' }
+  if (trade.tradeType === 'paired' || !trade.buyPrice || !trade.sellPrice) return { pnl: null, pnlTitle: undefined }
+  return {
+    pnl: (trade.sellPrice - trade.buyPrice) * (trade.sellSize || trade.buySize),
+    pnlTitle: 'Price spread before fees',
+  }
+}
+
+/**
+ * Sizes of a candidate pair (issue #3088), with the same tolerance the server
+ * uses to decide the pair is mismatched. `buyRemainder` is what a larger buy
+ * keeps after the sale; `sellExcess` is what a larger sell sold beyond the buy.
+ */
+export const pairRemainder = (order, match) => {
+  const buy = order.side === 'buy' ? order : match
+  const sell = order.side === 'sell' ? order : match
+  const diff = (buy.totalBtc || 0) - (sell.totalBtc || 0)
+  return {
+    buyRemainder: diff > SIZE_EPSILON ? diff : 0,
+    sellExcess: -diff > SIZE_EPSILON ? -diff : 0,
+  }
+}
 
 /**
  * Compute match suggestions for an order from the unaccounted list.

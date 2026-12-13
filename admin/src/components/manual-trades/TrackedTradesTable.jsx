@@ -4,7 +4,7 @@ import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
-import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, truncId } from './tradeRules'
+import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, trackedTradePnl, truncId } from './tradeRules'
 
 const STATUS_COLORS = {
   sell_recorded: 'bg-blue-600/30 text-blue-400 border-blue-500/30',
@@ -82,9 +82,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                 const anchorSize = isBuyFirst ? trade.buySize : trade.sellSize
                 const note = typeof trade.note === 'string' ? trade.note : ''
 
-                const pnl = trade.status === 'completed' && trade.buyPrice && trade.sellPrice
-                  ? (trade.sellPrice - trade.buyPrice) * (trade.sellSize || trade.buySize)
-                  : null
+                const { pnl, pnlTitle } = trackedTradePnl(trade)
 
                 const notice = rowNotices[trade.id] || (isOutstandingRecovery(trade) ? trade.lastCheck : null)
                 const formOpen = recoveryForm?.tradeId === trade.id
@@ -111,7 +109,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                     <td className="px-2 py-1 text-right text-red-400">
                       {trade.sellPrice ? formatPrice(trade.sellPrice) : '-'}
                     </td>
-                    <td className={`px-2 py-1 text-right font-medium ${pnl === null ? 'text-gray-400' : pnlColorClass(pnl)}`}>
+                    <td className={`px-2 py-1 text-right font-medium ${pnl === null ? 'text-gray-400' : pnlColorClass(pnl)}`} title={pnlTitle}>
                       {pnl !== null ? formatMoney(pnl, { signed: true }) : '-'}
                     </td>
                     <td className="px-2 py-1 text-gray-400 max-w-[120px] truncate" title={note}>
