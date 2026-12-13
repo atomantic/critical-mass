@@ -1,0 +1,3 @@
+- Collapse All now works when bodies share a sell price (or have none), and places a single sell order instead of one per merge step.
+- Body split preview and preflight now price each half with the fees its own buys actually paid, so an unprofitable split is refused before the current sell is cancelled.
+- Setting or clearing a manual sell target that cannot be placed now leaves the current sell order untouched.

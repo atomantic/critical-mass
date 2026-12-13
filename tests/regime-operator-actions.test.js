@@ -164,6 +164,90 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.equal(positionState.celestialBodies.length, 2);
   });
 
+  describe('tied take-profits', () => {
+    const tied = (orderId, price, tpPrice) => ({ ...body(orderId, 0.01, price), tpOrderId: tpPrice ? `tp-${orderId}` : null, tpPrice });
+    const harness = (lookup = async (/** @type {string} */ _id) => ({ filledSize: 0 })) => {
+      const placed = [];
+      const h = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        placeBodyTpWithRetry: async (/** @type {any} */ b) => { placed.push({ id: b.id, cap: b._maxTpPct }); b.tpOrderId = 'tp-new'; return true; },
+      });
+      h.live.adapter = { getOrder: lookup };
+      h.live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      return { ...h, placed };
+    };
+
+    for (const tpPrice of [0, 120]) {
+      it(`Collapse All merges bodies tied at tpPrice ${tpPrice} and places one TP`, async () => {
+        const { api, positionState, placed } = harness();
+        positionState.celestialBodies = [tied('buy-1', 100, tpPrice), tied('buy-2', 100, tpPrice), tied('buy-3', 100, tpPrice), tied('buy-4', 100, tpPrice)];
+        const res = await api.rollupAllBodies();
+        assert.equal(res.success, true, res.message);
+        assert.equal(res.mergedCount, 3);
+        assert.equal(positionState.celestialBodies.length, 1);
+        assert.equal(placed.length, 1);
+        assert.equal(placed[0].id, positionState.celestialBodies[0].id);
+      });
+    }
+
+    it('places one capped TP over what was merged when a later body aborts the collapse', async () => {
+      const { api, positionState, placed } = harness(async (id) => ({ filledSize: id === 'tp-buy-2' ? 0.001 : 0 }));
+      positionState.celestialBodies = [tied('buy-1', 100, 110), tied('buy-2', 100, 111), tied('buy-3', 100, 120)];
+      const target = positionState.celestialBodies[2];
+      const res = await api.rollupAllBodies();
+      assert.equal(res.success, false);
+      assert.equal(res.mergedCount, 1);
+      assert.equal(positionState.celestialBodies.length, 2);
+      assert.equal(placed.length, 1);
+      assert.equal(placed[0].id, target.id);
+      assert.ok(Math.abs(placed[0].cap - 20) < 1e-9, `cap ${placed[0].cap}`);
+    });
+
+    it('reports a collapse whose combined sell could not be placed', async () => {
+      const { api, positionState, live } = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        placeBodyTpWithRetry: async () => false,
+      });
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      positionState.celestialBodies = [tied('buy-1', 100, 120), tied('buy-2', 100, 120)];
+      const res = await api.rollupAllBodies();
+      assert.equal(res.success, false);
+      assert.equal(res.mergedCount, 1);
+      assert.match(res.message, /combined sell could not be placed/);
+    });
+
+    it('caps a tied roll-up at the shared sell price when the source cost more', async () => {
+      const { api, positionState, placed } = harness();
+      const source = tied('buy-1', 110, 120);
+      positionState.celestialBodies = [source, tied('buy-2', 100, 120)];
+      await api.manualMergeBody(source.id);
+      assert.ok(105 * (1 + placed[0].cap / 100) <= 120, `cap ${placed[0].cap}`);
+    });
+
+    it('still places the combined sell when persisting a merge throws', async () => {
+      let saves = 0;
+      const placed = [];
+      const { api, positionState, live } = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        saveLiveState: () => { if (++saves === 1) throw new Error('disk full'); },
+        placeBodyTpWithRetry: async (/** @type {any} */ b) => { placed.push(b.id); b.tpOrderId = 'tp-new'; return true; },
+      });
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      positionState.celestialBodies = [tied('buy-1', 100, 120), tied('buy-2', 100, 120)];
+      await assert.rejects(api.rollupAllBodies(), /disk full/);
+      assert.equal(placed.length, 1);
+    });
+
+    it('a manual roll-up merges into a tied body when none is higher', async () => {
+      const { api, positionState } = harness();
+      const source = tied('buy-1', 100, 120);
+      positionState.celestialBodies = [source, tied('buy-2', 100, 120)];
+      const res = await api.manualMergeBody(source.id);
+      assert.equal(res.success, true, res.message);
+      assert.equal(positionState.celestialBodies.length, 1);
+    });
+  });
+
   describe('stranded bodies through a roll-up (recovery targets)', () => {
     const strandedBody = (orderId, qty, price, recovery) => ({ ...body(orderId, qty, price), recovery });
     const rollUp = async (source, target) => {
@@ -445,6 +529,25 @@ describe('Body take-profit edits', () => {
     assert.equal(target.manualTpPct, 12);
   });
 
+  for (const skip of /** @type {const} */ (['negative_pnl', 'dust'])) {
+    it(`leaves the resting TP untouched when the new target would skip (${skip})`, async () => {
+      const { api, positionState } = make({
+        planBodyTp: () => ({ skip, tpPrice: 101 }),
+        cancelBodyTpForReplace: async () => assert.fail('must not cancel'),
+        placeBodyTp: async () => assert.fail('must not place'),
+      });
+      const target = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-1', tpPrice: 112, assetOnOrder: 0.009, manualTpPct: 12 };
+      positionState.celestialBodies = [target];
+      const before = structuredClone(target);
+
+      for (const res of [await api.setBodyTpPercent(target.id, 4), await api.clearBodyManualTp(target.id)]) {
+        assert.equal(res.success, false);
+        assert.match(res.message, skip === 'dust' ? /minimum order size/ : /no profitable TP/);
+      }
+      assert.deepEqual(target, before);
+    });
+  }
+
   it('setBodyTpPercent clears recovery', async () => {
     const { api, positionState } = make({ cancelBodyTpForReplace: cancelClean(), placeBodyTp: async () => true });
     const target = {
@@ -531,6 +634,32 @@ describe('Body split', () => {
     assert.equal(res.cuts[399].moved.buyCount, 400);
     assert.equal('orderIds' in res.cuts[399].moved, false);
     assert.ok(JSON.stringify(res).length < 1024 * 1024, `preview is ${JSON.stringify(res).length} bytes`);
+  });
+
+  it('prices both halves with their own buys and refuses an unprofitable half before cancelling the TP', async () => {
+    const seen = [];
+    const { api, positionState, live } = splitHarness({
+      planBodyTp: (/** @type {any} */ b) => {
+        seen.push({ sourceOrderIds: b.sourceOrderIds, tranches: b.buyOrders.map((/** @type {any} */ e) => e.orderId) });
+        return b.sourceOrderIds.includes('buy-b')
+          ? { skip: 'negative_pnl', tpPrice: 91 }
+          : { tpPrice: 120, finalTpPct: 2, sellQty: 0.01, holdbackQty: 0.001 };
+      },
+    });
+    live.orderExecutor = { cancelBodyTpOrder: async () => assert.fail('must not cancel') };
+    const target = fourBuyBody();
+    positionState.celestialBodies = [target];
+    const before = structuredClone(target);
+
+    const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b', 'buy-d'] });
+
+    assert.equal(res.success, false);
+    assert.match(res.message, /cheaper half has no profitable TP/);
+    assert.deepEqual(seen, [
+      { sourceOrderIds: ['buy-b', 'buy-d'], tranches: ['buy-b', 'buy-d'] },
+      { sourceOrderIds: ['buy-a', 'buy-c'], tranches: ['buy-a', 'buy-c'] },
+    ]);
+    assert.deepEqual(target, before);
   });
 
   it('moves the chosen cheaper buys to a new body and pins both TPs at their automatic targets', async () => {
