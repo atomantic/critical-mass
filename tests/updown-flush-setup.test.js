@@ -124,6 +124,23 @@ describe('flush-reversal setup state machine', () => {
   })
 })
 
+describe('flush-reversal replay costs', () => {
+  it('reports gross and net of the fee and slippage on both sides', () => {
+    const series = buildSeries()
+    const free = replayFlushSetup(series).summary
+    assert.equal(free.avgCostPct, 0)
+    assert.equal(free.netAvgPnlPct, free.avgPnlPct)
+
+    const { entries, summary } = replayFlushSetup(series, FLUSH_SETUP_PARAMS, { feePerContract: 0.5, slippageBps: 2 })
+    const [{ entryPrice, exit }] = entries
+    // $0.50 a side on 0.01 BTC, plus 2 bps of each fill price, over the entry notional.
+    const cost = Math.round(((1 + 0.01 * (entryPrice + exit.price) * 0.0002) / (0.01 * entryPrice)) * 100 * 1000) / 1000
+    assert.equal(summary.avgPnlPct, free.avgPnlPct)
+    assert.equal(summary.avgCostPct, cost)
+    assert.equal(summary.netAvgPnlPct, Math.round((summary.avgPnlPct - cost) * 1000) / 1000)
+  })
+})
+
 describe('flush-reversal live tracker', () => {
   it('matches the offline replay entry and exit minute for minute', () => {
     const series = buildSeries()
