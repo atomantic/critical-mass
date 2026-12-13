@@ -446,19 +446,29 @@ const createTpPlacement = ({
   };
 
   /**
+   * Drop the one-shot merge hints once a TP is adopted or the body is consumed.
+   * @param {import('./celestial-hierarchy').CelestialBody} body
+   */
+  const clearPlacementHints = (body) => {
+    delete body._maxTpPct;
+    delete body._overrideTpPct;
+  };
+
+  /**
    * Place or update TP order for a celestial body
    * Calculates tier-specific TP, applies holdback, places via executor
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @returns {Promise<boolean>} Whether TP was successfully placed
    */
   const placeBodyTp = async (body) => {
-    // Extract hints immediately so they never leak if we return early
+    // Read the hints without consuming them: an early return (in-flight guard,
+    // orphan gate, failed POST) must leave them for the retry or the reconcile
+    // tick. They are cleared once a TP is actually adopted or the body is gone.
     const mergeMaxTpPct = body._maxTpPct ?? null;
     const overrideTpPct = body._overrideTpPct ?? null;
-    delete body._maxTpPct;
-    delete body._overrideTpPct;
 
     if (body.tpOrderId) {
+      clearPlacementHints(body);
       logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} already has TP ${body.tpOrderId.slice(0, 8)}, skipping duplicate placement`);
       return false;
     }
@@ -554,6 +564,7 @@ const createTpPlacement = ({
     const prevNeedsTpReprice = body.needsTpReprice;
     const isAttached = () => (positionState.celestialBodies || []).includes(body);
     const adoptTpOrder = (orderId, placedSize = sellQty, placedPrice = tpPrice) => {
+      clearPlacementHints(body);
       body.tpOrderId = orderId;
       body.tpPrice = placedPrice;
       body.assetOnOrder = placedSize;
@@ -612,6 +623,7 @@ const createTpPlacement = ({
     }
 
     if (result.success && !isAttached()) {
+      clearPlacementHints(body);
       await cancelDetachedBodyTp(body, result.orderId);
       return false;
     }

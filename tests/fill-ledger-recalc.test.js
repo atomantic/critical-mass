@@ -444,3 +444,27 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
   });
 });
 
+describe('live cycle completion count (issue #3099)', () => {
+  // Four 1.0 buys and three 0.99 sells: 74% of the cycle has sold, over the 0.5 completion ratio.
+  const shapedCycle = (cycleId, start) => [
+    fill(`${cycleId}-b1`, 'buy', `${cycleId}-ob1`, 1, 100, start + 1, cycleId),
+    fill(`${cycleId}-b2`, 'buy', `${cycleId}-ob2`, 1, 100, start + 2, cycleId),
+    fill(`${cycleId}-b3`, 'buy', `${cycleId}-ob3`, 1, 100, start + 3, cycleId),
+    fill(`${cycleId}-b4`, 'buy', `${cycleId}-ob4`, 1, 100, start + 4, cycleId),
+    fill(`${cycleId}-s1`, 'sell', `${cycleId}-os1`, 0.99, 102, start + 5, cycleId),
+    fill(`${cycleId}-s2`, 'sell', `${cycleId}-os2`, 0.99, 102, start + 6, cycleId),
+    fill(`${cycleId}-s3`, 'sell', `${cycleId}-os3`, 0.99, 102, start + 7, cycleId),
+  ];
+
+  it('does not count the live cycle as completed once half of it has sold', () => {
+    const plan = planCycleRecalculation({ fills: shapedCycle('cycle-7', 1000), liveCycleId: 'cycle-7', liveCycleStartedAt: 1000 });
+    assert.equal(plan.activeCycleId, 'cycle-7');
+    assert.deepStrictEqual(plan.cycleDetails, []);
+  });
+
+  it('still counts a non-live cycle of the same shape as completed', () => {
+    const plan = planCycleRecalculation({ fills: shapedCycle('cycle-7', 1000), liveCycleId: 'cycle-9', liveCycleStartedAt: 5000 });
+    assert.ok(plan.cycleDetails.some(d => d.cycleId === 'cycle-7'));
+  });
+});
+
