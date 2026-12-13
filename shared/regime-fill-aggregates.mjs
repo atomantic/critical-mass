@@ -39,7 +39,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
     let cycle = cycles.get(id)
     if (!cycle) {
       cycle = { cycleId: id, entryCount: 0, exitCount: 0, totalBought: 0, totalSold: 0,
-        totalCost: 0, totalProceeds: 0, totalPnl: 0, totalHoldback: 0,
+        totalCost: 0, totalProceeds: 0, soldProceeds: 0, totalPnl: 0, totalHoldback: 0,
         buyCount: 0, sellCount: 0, minTs: null, maxTs: null }
       cycles.set(id, cycle)
     }
@@ -91,6 +91,8 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
     cycle.sellCount = totals.sells
     cycle.buyCount = totals.buys
     cycle.totalPnl = totals.pnl
+    // Net proceeds of the sells behind totalPnl; minus totalPnl it is their cost.
+    cycle.soldProceeds = totals.proceeds
     cycle.totalHoldback += totals.holdbackAsset
   }
   const fillCycleMap = new Map()

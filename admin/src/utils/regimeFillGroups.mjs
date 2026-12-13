@@ -57,7 +57,7 @@ export function deriveRegimeFillGroups(filteredFills, baseCurrency = '') {
     const buys = linkedBuys.length > 0
       ? linkedBuys
       : (order.bodyId ? buysByBodyId.get(order.bodyId) || [] : [])
-    const sell = { ...order, pnl: priced?.pnl ?? null, holdback: priced?.holdback ?? 0, reservesSold: priced?.reservesSold ?? 0 }
+    const sell = { ...order, pnl: priced?.pnl ?? null, pnlProceeds: priced?.pnlProceeds, holdback: priced?.holdback ?? 0, reservesSold: priced?.reservesSold ?? 0 }
     sellGroups.push({ sell, buys, key: `fill-${order.pairKey ?? order.orderId}` })
   })
   sellGroups.reverse()
