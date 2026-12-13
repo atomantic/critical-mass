@@ -18,8 +18,8 @@ const NOTIFICATION_CONFIG_SCHEMA = notifications.schema;
  * @param {Parameters<typeof createSection>[1]} deps
  */
 const createNotificationSettings = (deps) => {
-  const { get, update, updateAsync } = createSection({ key: 'notifications', ...notifications }, deps);
-  return { getNotificationConfig: get, updateNotificationConfig: update, updateNotificationConfigAsync: updateAsync };
+  const { get, updateAsync } = createSection({ key: 'notifications', ...notifications }, deps);
+  return { getNotificationConfig: get, updateNotificationConfigAsync: updateAsync };
 };
 
 module.exports = { createNotificationSettings, NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA };

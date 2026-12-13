@@ -913,7 +913,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
     // #1809 — restoring a snapshot under a retained publishing journal let the
     // next fund start roll the superseded import forward over the restore.
-    it('a publishing journal blocks snapshots and restores until recovery; then the older snapshot stays restored (#1809)', () => {
+    it('a publishing journal blocks snapshots and restores until recovery; then the older snapshot stays restored (#1809)', async () => {
       const backup = require('../src/backup/backup-service');
       seedIssueFund();
       const baseConfigFile = path.join(tmpDir, 'base-config.json');
@@ -944,14 +944,14 @@ describe('dca-converter fund routing (issue #414)', () => {
       const preflight = backup.checkFundStateRestorePreconditions(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
       assert.equal(preflight.ok, false);
       assert.equal(preflight.code, 'dca-import-pending');
-      assert.equal(backup.restoreFundStateBackup(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths }).code, 'dca-import-pending');
+      assert.equal((await backup.restoreFundStateBackupAsync(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths })).code, 'dca-import-pending');
       assert.deepEqual(withJournal(), mixed, 'journal and accounting byte-identical');
 
       // Ordinary recovery completes the import; the older snapshot now restores
       // and a later fund start has nothing to replay over it.
       assert.equal(txn.recoverDcaImport(EXCHANGE, DEFAULT_PAIR).action, 'rolled-forward');
       assertSingleImport();
-      const restored = backup.restoreFundStateBackup(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
+      const restored = await backup.restoreFundStateBackupAsync(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
       assert.equal(restored.success, true, JSON.stringify(restored));
       assert.deepEqual(snapshot(), original);
       assert.deepEqual(txn.recoverDcaImport(EXCHANGE, DEFAULT_PAIR), { recovered: false });

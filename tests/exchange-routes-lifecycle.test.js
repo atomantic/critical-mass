@@ -56,7 +56,7 @@ const realFs = {
 };
 
 // Two funds on coinbase so DELETE tests can remove one and leave the other
-// (removeFund refuses to remove an exchange's last remaining fund).
+// (removeFundAsync refuses to remove an exchange's last remaining fund).
 const BASE_CONFIG = {
   exchanges: {
     coinbase: {
@@ -239,12 +239,12 @@ describe('fund lifecycle routes', () => {
       assert.equal(res.body.success, true);
     });
 
-    it('guards direct addFund callers when durable state remains', () => {
+    it('guards direct addFundAsync callers when durable state remains', async () => {
       const { fsMocks } = setup();
       writeRegimeState('coinbase', 'DIRECT-USD', { lifecycle: 'closed' });
 
-      assert.throws(
-        () => configUtils.addFund('coinbase', 'DIRECT-USD'),
+      await assert.rejects(
+        () => configUtils.addFundAsync('coinbase', 'DIRECT-USD'),
         { code: 'FUND_STATE_EXISTS', message: /Move or archive that directory/ },
       );
       assert.ok(!fsMocks.user(), 'direct refusal must not write config');

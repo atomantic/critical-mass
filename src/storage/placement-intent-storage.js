@@ -225,43 +225,15 @@ const buildPlacementIntentRecord = (descriptor) => {
 };
 
 /**
- * Persist a pending placement intent BEFORE the order POST is dispatched.
+ * Persist a pending placement intent BEFORE the order POST is dispatched,
+ * atomically verifying under one async lock acquisition that no blocking intent
+ * exists. Prevents a concurrent caller from marking an intent unresolved between
+ * the pre-check and the persist write across an `await` boundary. Callers should
+ * flush deferred removals beforehand so they never re-enter the lock.
  *
  * THROWS if the write fails, and the caller must let that propagate without
  * submitting: an order dispatched with no durable record is precisely the case
  * (crash between dispatch and response) this guards against.
- * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor - What we are about to place
- * @returns {Object} The persisted intent (carries the generated `id`)
- */
-const recordPlacementIntent = (descriptor) => {
-  const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
-  const file = getPlacementIntentsFile(exchange, pair);
-  withPlacementIntentsLock(file, () => {
-    savePlacementIntents([...loadPlacementIntentsFresh(file), intent], exchange, pair);
-  });
-  return intent;
-};
-
-/**
- * Async counterpart of `recordPlacementIntent` using `acquireLockAsync`.
- * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor
- * @returns {Promise<Object>}
- */
-const recordPlacementIntentAsync = async (descriptor) => {
-  const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
-  const file = getPlacementIntentsFile(exchange, pair);
-  await withPlacementIntentsLockAsync(file, () => {
-    savePlacementIntents([...loadPlacementIntentsFresh(file), intent], exchange, pair);
-  });
-  return intent;
-};
-
-/**
- * Atomically verify no blocking placement intents exist and persist a new
- * intent under one async lock acquisition. Prevents a concurrent caller from
- * marking an intent unresolved between the pre-check and the persist write
- * across an `await` boundary. Callers should flush deferred removals beforehand
- * so they never re-enter the lock.
  * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor
  * @returns {Promise<{blocked: true, blocking: Array<Object>} | {blocked: false, intent: Object}>}
  */
@@ -293,20 +265,7 @@ const applyIntentPatchLocked = (file, exchange, pair, intentId, patch) => {
  * @param {string|undefined} pair - Pair name
  * @param {string} intentId - Intent id
  * @param {Object} patch - Fields to merge
- * @returns {Object|null} Updated intent, or null when it no longer exists
- */
-const updatePlacementIntent = (exchange, pair, intentId, patch) => {
-  const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLock(file, () => applyIntentPatchLocked(file, exchange, pair, intentId, patch));
-};
-
-/**
- * Async counterpart of `updatePlacementIntent` using `acquireLockAsync`.
- * @param {string} exchange
- * @param {string|undefined} pair
- * @param {string} intentId
- * @param {Object} patch
- * @returns {Promise<Object|null>}
+ * @returns {Promise<Object|null>} Updated intent, or null when it no longer exists
  */
 const updatePlacementIntentAsync = (exchange, pair, intentId, patch) => {
   const file = getPlacementIntentsFile(exchange, pair);
@@ -330,18 +289,7 @@ const buildUnresolvedPatch = (details = {}) => ({
  * @param {string|undefined} pair - Pair name
  * @param {string} intentId - Intent id
  * @param {{clientOrderId?: string|null, reason?: string|null, orderId?: string|null, baseSize?: number}} [details] - What we know about the dispatch
- * @returns {Object|null} Updated intent, or null when it no longer exists
- */
-const markPlacementIntentUnresolved = (exchange, pair, intentId, details = {}) =>
-  updatePlacementIntent(exchange, pair, intentId, buildUnresolvedPatch(details));
-
-/**
- * Async counterpart of `markPlacementIntentUnresolved` using `acquireLockAsync`.
- * @param {string} exchange
- * @param {string|undefined} pair
- * @param {string} intentId
- * @param {{clientOrderId?: string|null, reason?: string|null, orderId?: string|null, baseSize?: number}} [details]
- * @returns {Promise<Object|null>}
+ * @returns {Promise<Object|null>} Updated intent, or null when it no longer exists
  */
 const markPlacementIntentUnresolvedAsync = (exchange, pair, intentId, details = {}) =>
   updatePlacementIntentAsync(exchange, pair, intentId, buildUnresolvedPatch(details));
@@ -550,12 +498,8 @@ module.exports = {
   loadPlacementIntents,
   invalidatePlacementIntentsCache,
   savePlacementIntents,
-  recordPlacementIntent,
-  recordPlacementIntentAsync,
   recordPlacementIntentIfUnblockedAsync,
-  updatePlacementIntent,
   updatePlacementIntentAsync,
-  markPlacementIntentUnresolved,
   markPlacementIntentUnresolvedAsync,
   retainPlacementIntentInProcess,
   resolvePlacementIntent,

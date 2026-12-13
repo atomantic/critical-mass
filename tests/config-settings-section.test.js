@@ -15,7 +15,7 @@ const harness = (key, declaration, stored) => {
   const warnings = [];
   const section = createSection({ key, ...declaration }, {
     loadConfig: () => state.config,
-    mutateConfig: (mutator) => {
+    mutateConfigAsync: async (mutator) => {
       const next = structuredClone(state.config);
       mutator(next);
       state.config = next;
@@ -208,14 +208,14 @@ describe('createSection array fields', () => {
 });
 
 describe('createSection update', () => {
-  it('merges nested objects and keeps stored siblings and invalid values untouched', () => {
+  it('merges nested objects and keeps stored siblings and invalid values untouched', async () => {
     const { section, state } = harness('notifications', sections.notifications, {
       enabled: true,
       rateLimitMs: 10,
       telegram: { botToken: 'secret', chatId: '1' },
       events: { buy_filled: false, entry_filled: true },
     });
-    section.update({ telegram: { chatId: '2' }, events: { tp_filled: false } });
+    await section.updateAsync({ telegram: { chatId: '2' }, events: { tp_filled: false } });
     assert.deepEqual(state.config.global.notifications, {
       enabled: true,
       rateLimitMs: 10,
@@ -224,18 +224,18 @@ describe('createSection update', () => {
     });
   });
 
-  it('a stored 60 Max Backups survives an unrelated edit', () => {
+  it('a stored 60 Max Backups survives an unrelated edit', async () => {
     const { section, state } = harness('backup', sections.backup, { maxBackups: 60 });
-    section.update({ enabled: false });
+    await section.updateAsync({ enabled: false });
     assert.deepEqual(state.config.global.backup, { maxBackups: 60, enabled: false });
     assert.equal(section.get().maxBackups, 60);
-    section.update({ maxBackups: 100 });
+    await section.updateAsync({ maxBackups: 100 });
     assert.equal(section.get().maxBackups, 100);
   });
 
-  it('creates the section when none is stored', () => {
+  it('creates the section when none is stored', async () => {
     const { section, state } = harness('backup', sections.backup, undefined);
-    section.update({ includePriceCache: true });
+    await section.updateAsync({ includePriceCache: true });
     assert.deepEqual(state.config.global.backup, { includePriceCache: true });
   });
 });

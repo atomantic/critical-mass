@@ -117,7 +117,7 @@ for (const code of ['EINVAL', 'EPERM']) {
   });
 }
 
-test('restore preserves staged permissions for a new destination under a stricter umask', (t) => {
+test('restore preserves staged permissions for a new destination under a stricter umask', async (t) => {
   const root = fixture(t);
   const dataDir = path.join(root, 'data');
   const stageDir = path.join(root, 'stage');
@@ -126,14 +126,14 @@ test('restore preserves staged permissions for a new destination under a stricte
   const source = path.join(stageDir, 'new.json');
   fs.writeFileSync(source, '{"restored":true}');
   fs.chmodSync(source, 0o640);
-  const { applyStagedFiles } = require('../src/backup/restore-apply');
+  const { applyStagedFilesAsync } = require('../src/backup/restore-apply');
   const mask = process.umask(0o077);
   try {
     // Characterize copyFileSync's original permission behavior independently.
     const copied = path.join(root, 'copy');
     fs.copyFileSync(source, copied);
     assert.equal(fs.statSync(copied).mode & 0o777, 0o640);
-    assert.equal(applyStagedFiles({ dataDir, stageDir }).success, true);
+    assert.equal((await applyStagedFilesAsync({ dataDir, stageDir })).success, true);
   } finally {
     process.umask(mask);
   }

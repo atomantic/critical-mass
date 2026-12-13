@@ -259,7 +259,7 @@ describe('issue #694 (codex P1) — recordCycleForSizeOptimizer skips the shared
     // getRegimeConfig()) is never falsy — it silently reads back
     // DEFAULTS.productId ('BTC-USDC') for a fund whose raw block never set
     // an explicit productId at all (legacy/hand-edited config, or anything
-    // not created through the addFund API path), which would misclassify
+    // not created through the addFundAsync API path), which would misclassify
     // this fund as quoting USDC regardless of its real pair. The fix reads
     // the RAW block and falls back to the pair itself (`?? pair`), not a
     // DEFAULTS-merged result.

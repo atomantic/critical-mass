@@ -25,7 +25,7 @@ const ARBITRAGE_CONFIG_SCHEMA = arbitrage.schema;
  * @param {Parameters<typeof createSection>[1]} deps
  */
 const createArbitrageSettings = (deps) => {
-  const { get, update, updateAsync } = createSection({ key: 'arbitrage', ...arbitrage }, deps);
+  const { get, updateAsync } = createSection({ key: 'arbitrage', ...arbitrage }, deps);
   return {
     // homeCurrency is hand-edit only (the PUT schema does not declare it), so
     // it is checked here rather than by the section's schema.
@@ -34,7 +34,6 @@ const createArbitrageSettings = (deps) => {
       if (!isCurrencyCode(config.homeCurrency)) config.homeCurrency = ARBITRAGE_DEFAULTS.homeCurrency;
       return config;
     },
-    updateArbitrageConfig: update,
     updateArbitrageConfigAsync: updateAsync,
   };
 };

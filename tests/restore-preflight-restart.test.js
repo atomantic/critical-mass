@@ -30,9 +30,9 @@ const {
   createFundStateBackup,
   inspectBackup,
   stageRestore,
-  applyStaged,
+  applyStagedAsync,
   checkFundStateRestorePreconditions,
-  restoreFundStateBackup,
+  restoreFundStateBackupAsync,
   MANIFEST_FILENAME,
 } = require('../src/backup/backup-service');
 
@@ -1048,7 +1048,7 @@ describe('full restore stages and validates before quiescence', () => {
     const prepared = await stageRestore(filename, { paths: dest.paths, acceptLegacyWithoutBase: true });
     assert.equal(prepared.ok, true);
     archiveWithMembers(archive, [{ name: rel, content: '{"generation":"replacement"}' }]);
-    assert.equal(applyStaged(prepared.handle).success, true);
+    assert.equal((await applyStagedAsync(prepared.handle)).success, true);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, rel), 'utf8')), {generation: 'original'});
     assert.ok(!fs.readdirSync(dest.dataDir).some(name => name.startsWith('.restore-temp-')));
   });
@@ -1114,7 +1114,7 @@ describe('full restore stages and validates before quiescence', () => {
           change(dest);
           changedConfig = fs.readFileSync(path.join(dest.dataDir, 'config.json'));
         }}],
-        restore: (_name, handle) => applyStaged(handle), logger: silentLogger,
+        restore: (_name, handle) => applyStagedAsync(handle), logger: silentLogger,
       });
       assert.equal(result.status, 500);
       assert.equal(result.body.code, code);
@@ -1211,7 +1211,7 @@ describe('full restore stages and validates before quiescence', () => {
       const prepared = await stageRestore(created.filename, { paths: dest.paths });
       assert.equal(prepared.ok, true);
       writeJson(intentsPath(dest), intentsDoc(intent('intent-live-unresolved', 'unresolved')));
-      const restored = applyStaged(prepared.handle);
+      const restored = await applyStagedAsync(prepared.handle);
       assert.equal(restored.success, true, 'error' in restored ? restored.error : undefined);
       const ids = JSON.parse(fs.readFileSync(intentsPath(dest), 'utf8')).intents.map((row) => row.id).sort();
       assert.deepEqual(ids, ['intent-archived', 'intent-live-unresolved']);
@@ -1332,7 +1332,7 @@ describe('full restore stages and validates before quiescence', () => {
     assert.match(body.error, /not an array/);
     assert.deepEqual(calls, []);
     assert.equal(fs.readFileSync(liveLedger, 'utf8'), before);
-    const direct = restoreFundStateBackup(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths });
+    const direct = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths });
     assert.equal(direct.success, false);
     assert.equal(fs.readFileSync(liveLedger, 'utf8'), before);
   });

@@ -21,6 +21,7 @@ const fundPaths = require('../src/config/fund-paths');
 const configReader = require('../src/config/config-reader');
 const configUtils = require('../src/config/config-utils');
 const placementIntents = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { createRealtimeBus } = require('../src/gateway/realtime-bus');
 const { createKeyFileLoader, validateStandardExchangeKeys } = require('../src/adapters/key-validation');
 const { generateJWT, getAuthHeaders } = require('../src/adapters/coinbase/auth');
@@ -179,8 +180,8 @@ describe('placement-intents caching (#2825)', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('does not re-read or re-parse placement-intents.json while unchanged', () => {
-    const intent = placementIntents.recordPlacementIntent({
+  it('does not re-read or re-parse placement-intents.json while unchanged', async () => {
+    const intent = await seedPlacementIntent({
       exchange: 'coinbase',
       pair: 'BTC-USDC',
       action: 'entry_bid',

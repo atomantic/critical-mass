@@ -167,6 +167,14 @@ describe('placement-intent ownership portability (#1793)', () => {
   const readIntentsAt = (dest, callback) => require('../src/config/fund-paths').withFundDataDirOverride(
     'coinbase', 'ETH-USDC', path.join(dest.dataDir, fundPath), callback,
   );
+  // This process's own dispatch adds no blocker, and the restored fund's intent
+  // lock can still be taken (synchronously: the override rejects promises).
+  const writeOwnDispatch = (storage, unresolved) => {
+    const own = { id: 'own-dispatch', instanceId: storage.PROCESS_INSTANCE_ID, status: storage.PLACEMENT_INTENT_STATUS.DISPATCHING };
+    storage.savePlacementIntents([unresolved, own], 'coinbase', 'ETH-USDC');
+    assert.deepEqual(storage.getBlockingPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
+    assert.equal(storage.resolvePlacementIntent('coinbase', 'ETH-USDC', own.id)?.id, own.id);
+  };
 
   it('omits only fund ownership artifacts while preserving unresolved intent data', async () => {
     const source = seedSource();
@@ -189,9 +197,7 @@ describe('placement-intent ownership portability (#1793)', () => {
     const storage = require('../src/storage/placement-intent-storage');
     readIntentsAt(dest, () => {
       assert.deepEqual(storage.loadPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
-      storage.recordPlacementIntent({ exchange: 'coinbase', pair: 'ETH-USDC', side: 'buy' });
-      assert.deepEqual(storage.getBlockingPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
-      assert.equal(storage.loadPlacementIntents('coinbase', 'ETH-USDC').length, 2);
+      writeOwnDispatch(storage, unresolved);
     });
   });
 
@@ -223,8 +229,7 @@ describe('placement-intent ownership portability (#1793)', () => {
       if (hasDestinationOwner) assert.deepEqual(JSON.parse(fs.readFileSync(ownerFile, 'utf8')), destinationOwner);
       else readIntentsAt(dest, () => {
         const storage = require('../src/storage/placement-intent-storage');
-        storage.recordPlacementIntent({ exchange: 'coinbase', pair: 'ETH-USDC', side: 'buy' });
-        assert.deepEqual(storage.getBlockingPlacementIntents('coinbase', 'ETH-USDC'), [unresolved]);
+        writeOwnDispatch(storage, unresolved);
       });
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, fundPath, 'placement-intents.json.lock.notes', 'keep.json'), 'utf8')), { keep: true });
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dest.dataDir, fundPath, 'notes', 'placement-intents.json.lock', 'keep.json'), 'utf8')), { keep: true });
@@ -467,7 +472,7 @@ describe('backup config portability — global settings (#2181)', () => {
         inBase ? { ...SOURCE_BASE, global: { ...SOURCE_BASE.global, updown: settings.updown } } : SOURCE_BASE,
         inBase ? {} : { global: { updown: settings.updown } },
       );
-      const { getUpDownConfig } = createUpDownSettings({ loadConfig: () => effectiveConfig(dest), mutateConfig: () => assert.fail("unexpected configuration write") });
+      const { getUpDownConfig } = createUpDownSettings({ loadConfig: () => effectiveConfig(dest), mutateConfigAsync: () => assert.fail("unexpected configuration write") });
       assert.equal(getUpDownConfig().priceSource, 'cryptocom');
       transferArchive(source, dest, created.filename);
 
@@ -556,7 +561,7 @@ describe('backup config portability — global settings (#2181)', () => {
       assert.equal(restored.success, true, restored.error);
       const global = effectiveConfig(dest).global;
       const { getArbitrageConfig } = createArbitrageSettings({
-        loadConfig: () => ({ global }), mutateConfig: () => assert.fail("unexpected configuration write"), logger: { warn: () => {} },
+        loadConfig: () => ({ global }), mutateConfigAsync: () => assert.fail("unexpected configuration write"), logger: { warn: () => {} },
       });
       assert.equal(global.simpleDcaEnabled ?? GLOBAL_DEFAULTS.simpleDcaEnabled, false);
       assert.equal(getArbitrageConfig().enabled, false);

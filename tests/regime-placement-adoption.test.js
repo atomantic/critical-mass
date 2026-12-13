@@ -11,6 +11,7 @@ configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 configUtils.updateRegimeConfig = originalUpdate;
 const placementIntents = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const PAIR = 'BTC-USDC';
 let root;
@@ -36,9 +37,9 @@ afterEach(() => {
   mock.restoreAll();
   fs.rmSync(root, { recursive: true, force: true });
 });
-const makeIntent = (action, extra = {}) => {
-  const intent = placementIntents.recordPlacementIntent({ exchange: 'coinbase', pair: PAIR, action, price: 120, size: 0.9, sizeUsdc: 108, ...extra });
-  placementIntents.markPlacementIntentUnresolved('coinbase', PAIR, intent.id, { clientOrderId: 'client-1' });
+const makeIntent = async (action, extra = {}) => {
+  const intent = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action, price: 120, size: 0.9, sizeUsdc: 108, ...extra });
+  await placementIntents.markPlacementIntentUnresolvedAsync('coinbase', PAIR, intent.id, { clientOrderId: 'client-1' });
   return intent.id;
 };
 const diskPosition = () => JSON.parse(fs.readFileSync(path.join(root, 'coinbase', PAIR, 'regime-state.json'), 'utf8')).position;
@@ -51,7 +52,7 @@ const seedBody = () => {
 
 describe('regime operator placement adoption', () => {
   it('persists an entry once when two operator lookups overlap', async () => {
-    const id = makeIntent('entry_bid');
+    const id = await makeIntent('entry_bid');
     const results = await Promise.all([
       engine.reconcilePlacementIntent(id, 'adopt'),
       engine.reconcilePlacementIntent(id, 'adopt'),
@@ -63,7 +64,7 @@ describe('regime operator placement adoption', () => {
   });
   it('persists body ownership and buy-to-sell linkage before releasing the intent', async () => {
     const body = seedBody();
-    const id = makeIntent('body_tp', { bodyId: body.id });
+    const id = await makeIntent('body_tp', { bodyId: body.id });
     assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, true);
     assert.equal(body.tpOrderId, 'adopted');
     assert.equal(body.assetOnOrder, 0.9);
@@ -75,7 +76,7 @@ describe('regime operator placement adoption', () => {
     assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, false);
   });
   it('persists an adopted ladder rung for restart and post-poll fill classification', async () => {
-    const id = makeIntent('ladder_entry', { ladderIndex: 3 });
+    const id = await makeIntent('ladder_entry', { ladderIndex: 3 });
     await engine.reconcilePlacementIntent(id, 'adopt');
     assert.equal(diskPosition().ladderActive, true);
     assert.deepEqual(diskPosition().pendingLadderOrders.map(o => [o.orderId, o.ladderIndex, o.assetQty]), [['adopted', 3, 0.9]]);
@@ -86,7 +87,7 @@ describe('regime operator placement adoption', () => {
     it(`leaves a live legacy ${action} intent blocking: nothing adopts it (#2576)`, async () => {
       engine.getFillLedger().startNewCycle();
       engine.getFillLedger().ingestFill({ tradeId: 'legacy-fill', orderId: 'legacy-buy', side: 'buy', price: 100, size: 1, tradeTime: new Date().toISOString() });
-      const id = makeIntent(action);
+      const id = await makeIntent(action);
       const result = await engine.reconcilePlacementIntent(id, 'adopt');
       assert.equal(result.success, false);
       assert.match(result.error, /No position owner exists/);
@@ -98,14 +99,14 @@ describe('regime operator placement adoption', () => {
     });
   }
   it('clears a legacy take_profit intent once the exchange shows it terminal with nothing filled', async () => {
-    makeIntent('take_profit');
+    await makeIntent('take_profit');
     adapter.findOrderByClientOrderId = async () => ({ orderId: 'cancelled', status: 'CANCELLED', filledSize: 0 });
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.equal(executor.getPendingCounts().total, 0);
   });
   it('keeps an intent blocked when its body has disappeared or owns another TP', async () => {
-    const id = makeIntent('body_tp', { bodyId: 'body-1' });
+    const id = await makeIntent('body_tp', { bodyId: 'body-1' });
     assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, false);
     const body = seedBody();
     body.tpOrderId = 'different-live-order';
@@ -115,7 +116,7 @@ describe('regime operator placement adoption', () => {
   });
   it('retains the intent after persistence failure and permits an idempotent retry', async () => {
     seedBody();
-    const id = makeIntent('body_tp', { bodyId: 'body-1' });
+    const id = await makeIntent('body_tp', { bodyId: 'body-1' });
     const originalRename = fs.renameSync;
     const rename = mock.method(fs, 'renameSync', (from, to) => {
       if (String(to).endsWith('regime-state.json')) throw new Error('disk failure');
@@ -134,13 +135,13 @@ describe('regime operator placement adoption', () => {
 describe('automatic placement recovery', () => {
   it('adopts a body TP and persists ownership without operator input', async () => {
     const body = seedBody();
-    makeIntent('body_tp', { bodyId: body.id });
+    await makeIntent('body_tp', { bodyId: body.id });
     await engine._test.reconcilePendingPlacements();
     assert.equal(diskPosition().celestialBodies[0].tpOrderId, 'adopted');
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
   });
   it('clears a confirmed unfilled cancellation automatically', async () => {
-    makeIntent('body_tp', { bodyId: 'body-1' });
+    await makeIntent('body_tp', { bodyId: 'body-1' });
     adapter.findOrderByClientOrderId = async () => ({ orderId: 'cancelled', status: 'CANCELLED', filledSize: 0 });
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
@@ -148,7 +149,7 @@ describe('automatic placement recovery', () => {
   });
   it('retries a failed lookup and retains partial fills for normal accounting', async () => {
     seedBody();
-    makeIntent('body_tp', { bodyId: 'body-1' });
+    await makeIntent('body_tp', { bodyId: 'body-1' });
     adapter.findOrderByClientOrderId = async () => { throw new Error('timeout'); };
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
@@ -158,13 +159,13 @@ describe('automatic placement recovery', () => {
     assert.equal(executor.getPendingCounts().total, 1);
   });
   it('keeps an empty history lookup blocked', async () => {
-    makeIntent('entry_bid');
+    await makeIntent('entry_bid');
     adapter.findOrderByClientOrderId = async () => null;
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
   });
   it('keeps unknown statuses blocked', async () => {
-    makeIntent('entry_bid');
+    await makeIntent('entry_bid');
     adapter.findOrderByClientOrderId = async () => ({ orderId: 'unknown', status: 'UNKNOWN' });
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
@@ -180,8 +181,8 @@ describe('automatic placement recovery from exchange evidence', () => {
     placementIntents.savePlacementIntents(intents, 'coinbase', PAIR);
     return intents.find(i => i.id === intentId);
   };
-  const strandedEntry = () => {
-    const intent = placementIntents.recordPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108 });
+  const strandedEntry = async () => {
+    const intent = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108 });
     return ageIntent(intent.id, { instanceId: 'a-process-that-died' });
   };
   const withExchange = ({ openOrders = [], fills = undefined, order = null } = {}) => {
@@ -192,7 +193,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   };
 
   it('clears an intent with no client order id when the exchange shows no matching order or fill', async () => {
-    strandedEntry();
+    await strandedEntry();
     withExchange();
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
@@ -200,14 +201,14 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('keeps a stranded intent on disk while the exchange has no indexed fills', async () => {
-    const intent = strandedEntry();
+    const intent = await strandedEntry();
     withExchange({ fills: [] });
     await engine._test.reconcilePendingPlacements();
     assert.ok(placementIntents.loadPlacementIntents('coinbase', PAIR).some(i => i.id === intent.id));
   });
 
   it('adopts the one resting order that matches an intent with no client order id', async () => {
-    const intent = strandedEntry();
+    const intent = await strandedEntry();
     withExchange({ openOrders: [{ orderId: 'resting', side: 'BUY', price: 120, size: 0.9, originalSize: 0.9, createdTime: new Date(intent.createdAt + 500).toISOString() }] });
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
@@ -216,7 +217,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('corroborates an empty client-id lookup before clearing it', async () => {
-    ageIntent(makeIntent('entry_bid', { side: 'buy' }));
+    ageIntent(await makeIntent('entry_bid', { side: 'buy' }));
     adapter.findOrderByClientOrderId = async () => null;
     withExchange();
     await engine._test.reconcilePendingPlacements();
@@ -230,7 +231,7 @@ describe('automatic placement recovery from exchange evidence', () => {
 
   it('clears a stuck body TP from exchange evidence when the client-id lookup cannot finish', async () => {
     seedBody();
-    const intent = ageIntent(makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
+    const intent = ageIntent(await makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
     let lookupOptions;
     adapter.findOrderByClientOrderId = (...args) => { lookupOptions = args[2]; return historyBudgetExceeded(); };
     withExchange();
@@ -242,7 +243,7 @@ describe('automatic placement recovery from exchange evidence', () => {
 
   it('adopts the resting TP that matches a stuck intent when the client-id lookup cannot finish', async () => {
     seedBody();
-    const intent = ageIntent(makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
+    const intent = ageIntent(await makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
     adapter.findOrderByClientOrderId = historyBudgetExceeded;
     const resting = { orderId: 'resting-tp', side: 'SELL', price: 120, size: 0.9, originalSize: 0.9, createdTime: new Date(intent.createdAt + 500).toISOString() };
     withExchange({ openOrders: [resting], order: { ...resting, status: 'OPEN', filledSize: 0 } });
@@ -253,7 +254,7 @@ describe('automatic placement recovery from exchange evidence', () => {
 
   it('keeps the intent when a resting match reports a terminal unfilled status', async () => {
     seedBody();
-    const intent = ageIntent(makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
+    const intent = ageIntent(await makeIntent('body_tp', { bodyId: 'body-1', side: 'sell' }));
     adapter.findOrderByClientOrderId = historyBudgetExceeded;
     const resting = { orderId: 'resting-tp', side: 'SELL', price: 120, size: 0.9, originalSize: 0.9, createdTime: new Date(intent.createdAt + 500).toISOString() };
     withExchange({ openOrders: [resting], order: { ...resting, status: 'CANCELLED', filledSize: 0 } });
@@ -262,7 +263,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('keeps the intent when tracking cannot be saved before an absent verdict releases it', async () => {
-    strandedEntry();
+    await strandedEntry();
     withExchange();
     const originalRename = fs.renameSync;
     const rename = mock.method(fs, 'renameSync', (from, to) => {
@@ -275,7 +276,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('keeps the intent when both the client-id lookup and the exchange search fail', async () => {
-    ageIntent(makeIntent('entry_bid', { side: 'buy' }));
+    ageIntent(await makeIntent('entry_bid', { side: 'buy' }));
     adapter.findOrderByClientOrderId = historyBudgetExceeded;
     withExchange();
     adapter.getReconciliationFills = async () => { throw new Error('rate limited'); };
@@ -284,8 +285,8 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('never clears an intent from an operator adopt, which does not search exchange evidence', async () => {
-    const stranded = strandedEntry();
-    ageIntent(makeIntent('entry_bid', { side: 'buy' }));
+    const stranded = await strandedEntry();
+    ageIntent(await makeIntent('entry_bid', { side: 'buy' }));
     adapter.findOrderByClientOrderId = async () => null;
     withExchange();
     for (const intent of placementIntents.loadPlacementIntents('coinbase', PAIR)) {
@@ -297,7 +298,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('keeps the intent when the exchange evidence is ambiguous, and does not rescan immediately', async () => {
-    const intent = strandedEntry();
+    const intent = await strandedEntry();
     const resting = (orderId) => ({ orderId, side: 'BUY', price: 120, size: 0.9, originalSize: 0.9, createdTime: new Date(intent.createdAt + 500).toISOString() });
     withExchange({ openOrders: [resting('a'), resting('b')] });
     let scans = 0;
@@ -310,7 +311,7 @@ describe('automatic placement recovery from exchange evidence', () => {
   });
 
   it('keeps the intent when the exchange search fails', async () => {
-    strandedEntry();
+    await strandedEntry();
     withExchange();
     adapter.getReconciliationFills = async () => { throw new Error('rate limited'); };
     await engine._test.reconcilePendingPlacements();
@@ -320,7 +321,7 @@ describe('automatic placement recovery from exchange evidence', () => {
 
 // Exercise the production scheduler entry point, including its overlap guard.
 it('periodic reconciliation holds its lock through recovery and adopts before fill polling', async () => {
-  makeIntent('entry_bid');
+  await makeIntent('entry_bid');
   let finishLookup;
   let lookups = 0;
   adapter.findOrderByClientOrderId = () => {

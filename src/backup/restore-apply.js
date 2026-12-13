@@ -702,13 +702,7 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
   return { success: true, filesRestored: files.length };
 };
 
-/** Keep the public API synchronous for restore handlers and startup callers. */
-const applyStagedFiles = (params) => {
-  const result = withRestoreOwnership(params.dataDir, params.ownershipWaitMs ?? OWNER_WAIT_MS, () => applyStagedFilesOwned(params));
-  return result.ok ? result.value : { success: false, code: 'restore-ownership-unavailable', error: result.error, rolledBack: false };
-};
-
-/** Async counterpart of `applyStagedFiles` that acquires restore ownership without blocking the event loop. */
+/** Apply a staged tree, acquiring restore ownership without blocking the event loop. */
 const applyStagedFilesAsync = async (params) => {
   const result = await withRestoreOwnershipAsync(params.dataDir, params.ownershipWaitMs ?? OWNER_WAIT_MS, () => applyStagedFilesOwned(params));
   return result.ok ? result.value : { success: false, code: 'restore-ownership-unavailable', error: result.error, rolledBack: false };
@@ -865,7 +859,6 @@ const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, owne
 };
 
 module.exports = {
-  applyStagedFiles,
   applyStagedFilesAsync,
   recoverIncompleteRestore,
   isRestoreBookkeeping,

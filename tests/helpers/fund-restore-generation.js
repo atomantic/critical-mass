@@ -52,7 +52,7 @@ const exerciseFundRestoreGeneration = async (t, format) => {
   const originals = protectedFiles.map(file => fs.readFileSync(file));
 
   const restored = 'snapshotId' in saved
-    ? backup.restoreFundStateBackup(saved.snapshotId, 'coinbase', 'BTC-USDC', { paths })
+    ? await backup.restoreFundStateBackupAsync(saved.snapshotId,'coinbase', 'BTC-USDC', { paths })
     : await restoreBackup('filename' in saved ? saved.filename : assert.fail('Expected a saved archive'), { paths });
   assert.equal(restored.success, true, JSON.stringify(restored));
   const ledger = JSON.parse(fs.readFileSync(path.join(fund, 'fill-ledger.json'), 'utf8'));

@@ -23,6 +23,7 @@ const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
 const placementIntents = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 
@@ -72,8 +73,10 @@ const simulateRestart = () => {
 };
 
 describe('placement intent store', () => {
-  it('persists an intent as dispatching, owned by this process', () => {
-    const intent = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
+  it('persists an intent as dispatching, owned by this process', async () => {
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
+    assert.ok('intent' in recorded);
+    const intent = /** @type {any} */ (recorded.intent);
 
     assert.ok(fs.existsSync(intentsFile()), 'the intent file exists immediately');
     const [persisted] = readIntents();
@@ -83,14 +86,14 @@ describe('placement intent store', () => {
     assert.equal(persisted.action, 'entry_bid');
   });
 
-  it('does not block on this process\'s own in-flight dispatch', () => {
-    placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell' });
+  it('does not block on this process\'s own in-flight dispatch', async () => {
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell' });
     assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR), [],
       'a concurrent placement in the same process must not be blocked by an in-flight sibling');
   });
 
-  it('blocks on a dispatching intent left behind by a dead process (restart)', () => {
-    placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
+  it('blocks on a dispatching intent left behind by a dead process (restart)', async () => {
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
     simulateRestart();
 
     const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
@@ -98,17 +101,17 @@ describe('placement intent store', () => {
     assert.equal(blocking[0].status, placementIntents.PLACEMENT_INTENT_STATUS.DISPATCHING);
   });
 
-  it('blocks on an unresolved intent regardless of which process wrote it', () => {
-    const intent = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
-    placementIntents.markPlacementIntentUnresolved(EXCHANGE, PAIR, intent.id, { clientOrderId: 'coid-1', reason: 'lookup failed' });
+  it('blocks on an unresolved intent regardless of which process wrote it', async () => {
+    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
+    await placementIntents.markPlacementIntentUnresolvedAsync(EXCHANGE, PAIR, intent.id, { clientOrderId: 'coid-1', reason: 'lookup failed' });
 
     const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
     assert.equal(blocking.length, 1);
     assert.equal(blocking[0].clientOrderId, 'coid-1');
   });
 
-  it('resolves exactly once — a second resolve is a no-op', () => {
-    const intent = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
+  it('resolves exactly once — a second resolve is a no-op', async () => {
+    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
 
     assert.equal(placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, intent.id)?.id, intent.id);
     assert.equal(placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, intent.id), null,
@@ -116,15 +119,15 @@ describe('placement intent store', () => {
     assert.deepEqual(readIntents(), []);
   });
 
-  it('scopes intents per fund — one fund never blocks another', () => {
-    placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
+  it('scopes intents per fund — one fund never blocks another', async () => {
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
     simulateRestart();
 
     assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).length, 1);
     assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, 'ETH-USDC'), []);
   });
 
-  it('fails closed on a corrupt intent file instead of reading it as empty', () => {
+  it('fails closed on a corrupt intent file instead of reading it as empty', async () => {
     fs.mkdirSync(path.dirname(intentsFile()), { recursive: true });
     fs.writeFileSync(intentsFile(), '{ not json');
 
@@ -134,10 +137,10 @@ describe('placement intent store', () => {
     assert.equal(blocking[0].id, 'unreadable-intent-file');
   });
 
-  it('annotates unresolved intents for the operator with a recovery instruction', () => {
-    const withId = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', size: 0.5, price: 100 });
-    placementIntents.markPlacementIntentUnresolved(EXCHANGE, PAIR, withId.id, { clientOrderId: 'coid-7', reason: 'lookup failed' });
-    const noId = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell', size: 0.4, price: 120 });
+  it('annotates unresolved intents for the operator with a recovery instruction', async () => {
+    const withId = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', size: 0.5, price: 100 });
+    await placementIntents.markPlacementIntentUnresolvedAsync(EXCHANGE, PAIR, withId.id, { clientOrderId: 'coid-7', reason: 'lookup failed' });
+    const noId = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell', size: 0.4, price: 120 });
 
     const described = placementIntents.describePlacementIntents(EXCHANGE, PAIR);
     const unresolved = described.find(i => i.id === withId.id);
@@ -149,8 +152,8 @@ describe('placement intent store', () => {
     assert.match(dispatching.recoveryHint, /No client order id/);
   });
 
-  it('flags a crash-leftover dispatch for the operator immediately, not after a grace period', () => {
-    placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
+  it('flags a crash-leftover dispatch for the operator immediately, not after a grace period', async () => {
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy' });
     simulateRestart();
 
     // A crash-and-restart can complete in under a second, so an age-based rule
@@ -274,7 +277,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
   it('still returns the successful placement when clearing the intent afterward fails', async () => {
     const originalWriteFileSync = fs.writeFileSync.bind(fs);
     let writeCalls = 0;
-    // Call 1 is the pre-dispatch recordPlacementIntent write — let it succeed
+    // Call 1 is the pre-dispatch intent record write — let it succeed
     // normally so the placement can actually be attempted. Every write after
     // that (i.e. the post-success clearIntent -> resolvePlacementIntent ->
     // savePlacementIntents write) simulates a disk failure.
@@ -475,7 +478,7 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
   it('a crash inside the dispatch window blocks the restarted process', async () => {
     // Simulate the crash: the intent is written, the POST goes out, and the
     // process dies before any response is processed.
-    placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
+    await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
     simulateRestart();
 
     let submitted = 0;
@@ -508,7 +511,7 @@ describe('placeWithUnknownReconcile — unreconcilable outcomes stay pending', (
 describe('operator adoption is exactly once', () => {
   const executorFor = () => createOrderExecutor(EXCHANGE, executorConfig, exchangeAdapterFixture({ name: EXCHANGE }), PRODUCT, {}, PAIR);
 
-  it('adopts an entry order into pending tracking, then refuses to adopt it twice', () => {
+  it('adopts an entry order into pending tracking, then refuses to adopt it twice', async () => {
     const executor = executorFor();
     const intent = { action: 'entry_bid', price: 100, size: 0.5, sizeUsdc: 50, createdAt: 1000 };
 
@@ -535,20 +538,20 @@ describe('operator adoption is exactly once', () => {
       }
     };
 
-    it('re-arms with the adaptive staleMs carried on the intent, not the floor', () => {
+    it('re-arms with the adaptive staleMs carried on the intent, not the floor', async () => {
       const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, { staleMs: 300_000 });
       assert.equal(delays.length, 1);
       assert.ok(delays[0] > 290_000 && delays[0] <= 300_000, `expected ~300s window, got ${delays[0]}`);
     });
 
-    it('falls back to max(orderStaleMs, maxIntervalMs) for an intent without staleMs', () => {
+    it('falls back to max(orderStaleMs, maxIntervalMs) for an intent without staleMs', async () => {
       const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, {});
       assert.equal(delays.length, 1);
       assert.ok(delays[0] > 590_000 && delays[0] <= 600_000, `expected ~600s window, got ${delays[0]}`);
     });
   });
 
-  it('adopts a body TP through the same tracking a normal placement uses', () => {
+  it('adopts a body TP through the same tracking a normal placement uses', async () => {
     const executor = executorFor();
     const result = executor.adoptPlacement({ orderId: 'tp-9' }, { action: 'body_tp', bodyId: 'body-1', price: 120, size: 0.4 });
 
@@ -557,7 +560,7 @@ describe('operator adoption is exactly once', () => {
     assert.equal(executor._test.getBodyByTpOrderId('tp-9')?.bodyId, 'body-1');
   });
 
-  it('refuses to track an intent whose action maps to no order type', () => {
+  it('refuses to track an intent whose action maps to no order type', async () => {
     const executor = executorFor();
     const result = executor.adoptPlacement({ orderId: 'x-1' }, { action: 'dca_buy' });
     assert.equal(result.tracked, false);
@@ -643,7 +646,7 @@ describe('placeWithUnknownReconcile — a failed unresolved-write still holds th
     let writeCalls = 0;
     let diskHealthy = false;
     // Call 1 is the pre-dispatch intent record. Every later write (the
-    // markPlacementIntentUnresolved update) simulates ENOSPC until the disk
+    // markPlacementIntentUnresolvedAsync update) simulates ENOSPC until the disk
     // recovers; mock.restoreAll() would also drop the fund-path mock, so the
     // failure is toggled rather than unmocked.
     mock.method(fs, 'writeFileSync', (...args) => {

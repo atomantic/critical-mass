@@ -31,17 +31,20 @@ afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-// A child that records COUNT intents (tagged with its label) and resolves every
-// second one, so records and resolves interleave with the other child's.
+// A child that walks its own COUNT seeded rows, resolving every second one and
+// patching the rest, so its writes interleave with the other child's.
 const CHILD = `
 const path = require('path');
 const fundPaths = require(path.join(process.env.REPO_ROOT, 'src/config/fund-paths'));
 fundPaths.getExchangeDataDir = () => path.join(process.env.TMP_ROOT, process.env.EXCHANGE);
 const st = require(path.join(process.env.REPO_ROOT, 'src/storage/placement-intent-storage'));
-for (let i = 0; i < Number(process.env.COUNT); i++) {
-  const intent = st.recordPlacementIntent({ exchange: process.env.EXCHANGE, pair: process.env.PAIR, action: process.env.LABEL + '-' + i });
-  if (i % 2 === 0) st.resolvePlacementIntent(process.env.EXCHANGE, process.env.PAIR, intent.id);
-}
+(async () => {
+  for (let i = 0; i < Number(process.env.COUNT); i++) {
+    const id = process.env.LABEL + '-' + i;
+    if (i % 2 === 0) st.resolvePlacementIntent(process.env.EXCHANGE, process.env.PAIR, id);
+    else await st.updatePlacementIntentAsync(process.env.EXCHANGE, process.env.PAIR, id, { reason: 'patched' });
+  }
+})();
 `;
 
 /** @returns {Promise<void>} */
@@ -56,22 +59,32 @@ const runChild = (label, count) => new Promise((resolve, reject) => {
 });
 
 describe('placement intents cross-process lock', () => {
-  it('two processes recording and resolving concurrently end with exactly the surviving rows', async () => {
+  it('two processes updating and resolving concurrently end with exactly the surviving rows', async () => {
+    placementIntents.savePlacementIntents(['a', 'b'].flatMap(l => Array.from({ length: INTENTS_PER_CHILD }, (_, i) => ({ id: `${l}-${i}`, reason: null }))), EXCHANGE, PAIR);
+
     await Promise.all([runChild('a', INTENTS_PER_CHILD), runChild('b', INTENTS_PER_CHILD)]);
 
-    const actions = placementIntents.loadPlacementIntents(EXCHANGE, PAIR).map(i => i.action).sort();
-    const expected = ['a', 'b'].flatMap(l => Array.from({ length: INTENTS_PER_CHILD / 2 }, (_, n) => `${l}-${n * 2 + 1}`)).sort();
-    assert.deepEqual(actions, expected);
+    const survivors = placementIntents.loadPlacementIntents(EXCHANGE, PAIR).map(i => `${i.id}:${i.reason}`).sort();
+    const expected = ['a', 'b'].flatMap(l => Array.from({ length: INTENTS_PER_CHILD / 2 }, (_, n) => `${l}-${n * 2 + 1}:patched`)).sort();
+    assert.deepEqual(survivors, expected);
     assert.equal(fs.existsSync(`${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`), false);
   });
 
-  it('reclaims a lock left by a dead process from another hostname', () => {
+  it('reclaims a lock left by a dead process from another hostname', async () => {
     const lock = `${placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR)}.lock`;
     fs.mkdirSync(lock, { recursive: true });
     const deadPid = spawnSync(process.execPath, ['-e', '0']).pid;
     fs.writeFileSync(path.join(lock, `${deadPid}-${randomUUID()}`), JSON.stringify({ host: 'old-container' }));
 
-    const intent = placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'x' });
+    // The synchronous lock path, still used by resolvePlacementIntent.
+    placementIntents.savePlacementIntents([{ id: 'stale' }], EXCHANGE, PAIR);
+    assert.equal(placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, 'stale')?.id, 'stale');
+    assert.equal(fs.existsSync(lock), false);
+
+    fs.mkdirSync(lock, { recursive: true });
+    fs.writeFileSync(path.join(lock, `${deadPid}-${randomUUID()}`), JSON.stringify({ host: 'old-container' }));
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'x' });
+    const intent = /** @type {any} */ (recorded).intent;
     assert.equal(placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0].id, intent.id);
     assert.equal(fs.existsSync(lock), false);
   });
@@ -84,10 +97,10 @@ describe('placement intents cross-process lock', () => {
     let skew = 0;
     mock.method(Date, 'now', () => (skew += 4000, realNow() + skew));
 
-    assert.throws(() => placementIntents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'x' }), /still held/);
+    assert.throws(() => placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, 'x'), /still held/);
   });
 
-  it('recordPlacementIntentAsync and resolvePlacementIntentAsync wait without blocking the event loop', async () => {
+  it('recordPlacementIntentIfUnblockedAsync and resolvePlacementIntentAsync wait without blocking the event loop', async () => {
     const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
     const lock = `${file}.lock`;
     const { tryLock } = require('../src/storage/file-lock');
@@ -100,8 +113,10 @@ describe('placement intents cross-process lock', () => {
       release();
     }, 15);
 
-    const intent = await placementIntents.recordPlacementIntentAsync({ exchange: EXCHANGE, pair: PAIR, action: 'async-test' });
-    assert.equal(timerFired, true, 'timer must run while recordPlacementIntentAsync waits for the lock');
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'async-test' });
+    assert.equal(timerFired, true, 'timer must run while recordPlacementIntentIfUnblockedAsync waits for the lock');
+    assert.ok('intent' in recorded);
+    const intent = /** @type {any} */ (recorded.intent);
     assert.equal(placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0].id, intent.id);
 
     const release2 = tryLock(lock);

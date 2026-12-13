@@ -11,7 +11,7 @@
 const fs = require('fs');
 const { isDeepStrictEqual } = require('node:util');
 const path = require('path');
-const { applyStagedFiles, applyStagedFilesAsync, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
+const { applyStagedFilesAsync, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('../config/legacy-namespace-migration');
 const { RUNNING_FLAG } = require('../engine/engine-liveness');
 const {
@@ -381,7 +381,7 @@ const checkLiveDestination = ({ dataDir, restoredFunds }) => {
 /**
  * Report the transaction outcome and finish post-commit work.
  * @param {Object} options
- * @param {ReturnType<typeof applyStagedFiles>} options.applied
+ * @param {Awaited<ReturnType<typeof applyStagedFilesAsync>>} options.applied
  * @param {string} options.filename
  * @param {{warn: Function}} options.logger
  * @param {Object|null} options.restoredConfig
@@ -436,7 +436,7 @@ const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => 
 
 /**
  * Extract, translate and validate a private generation before any writer stops.
- * The caller owns the handle until it either discards it or passes it to applyStaged.
+ * The caller owns the handle until it either discards it or passes it to applyStagedAsync.
  * @param {string} filename
  * @param {RestoreOptions} [options]
  * @returns {Promise<{ ok: true, handle: { tempDir: string, live: Object, absent: Array<Object>,
@@ -544,21 +544,6 @@ const handleStagedApplyError = (handle, handedOff, error) => {
 };
 
 /** Commit the validated staging tree under the existing rollback journal. */
-const applyStaged = (handle) => {
-  const { filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
-  let handedOff = false;
-  try {
-    const prepared = prepareStagedApply(handle);
-    if ('refusal' in prepared) return prepared.refusal;
-    handedOff = true;
-    const applied = applyStagedFiles(prepared.applyParams);
-    return finishRestore({ applied, filename, logger, restoredConfig, legacy, droppedFields, cleanStage: discard });
-  } catch (error) {
-    return handleStagedApplyError(handle, handedOff, error);
-  }
-};
-
-/** Async counterpart of `applyStaged` that acquires restore ownership without blocking the event loop. */
 const applyStagedAsync = async (handle) => {
   const { filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
   let handedOff = false;
@@ -573,4 +558,4 @@ const applyStagedAsync = async (handle) => {
   }
 };
 
-module.exports = { inspectBackup, stageRestore, applyStaged, applyStagedAsync };
+module.exports = { inspectBackup, stageRestore, applyStagedAsync };
