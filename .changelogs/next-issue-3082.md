@@ -1,0 +1,1 @@
+- The release build and the Docker check now run their smoke tests through one shared launcher, and the release-workflow tests cover only release safety rules. Recovering an older tag without the launcher runs the smoke tests one at a time.
