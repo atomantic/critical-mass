@@ -29,7 +29,7 @@ export function describeConfigSaveError(status, body) {
   // only message; keep the response-shape contract independent of HTTP status.
   const kind = data.persisted === true ? 'notApplied' : hasValidationErrors ? 'rejected' : 'failed'
   const reason = readActionFailureReason(data) ||
-    (kind === 'notApplied' ? 'Settings were saved but not applied to the live engine. Restart the engine to apply them.' :
+    (kind === 'notApplied' ? 'Settings were saved but not applied to the live engine. Save again to retry.' :
       status ? `Could not save settings (HTTP ${status})` : 'Could not save settings. Check your connection and retry.')
   return { kind, message: humanizeConfigError(reason) }
 }

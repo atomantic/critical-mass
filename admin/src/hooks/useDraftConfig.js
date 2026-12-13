@@ -4,7 +4,7 @@ import { useUnsavedChanges } from '../lib/routerContext'
 
 // Drafts contain immutable JSON settings from the API. Compare by value so
 // reordering fields in a response or recreating a snapshot does not mark it dirty.
-function equalSettings(a, b) {
+export function equalSettings(a, b) {
   if (Object.is(a, b)) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
   const keys = Object.keys(a)
@@ -61,6 +61,9 @@ export function useDraftConfig({
     if (!current.current.saving) commit(pristine(current.current.latest))
   }
 
+  // Replace the form with a read the caller has just confirmed.
+  const adopt = value => commit(pristine(value))
+
   const getDraftState = useCallback(() => current.current, [])
   const submit = async ({ edit, patch, context } = {}) => {
     const form = current.current
@@ -95,5 +98,5 @@ export function useDraftConfig({
     }
   }
 
-  return { draft: state.draft, baseline: state.baseline, setField, dirty: state.dirty, saving: state.saving, reset, submit, getDraftState }
+  return { draft: state.draft, baseline: state.baseline, setField, dirty: state.dirty, saving: state.saving, reset, adopt, submit, getDraftState }
 }
