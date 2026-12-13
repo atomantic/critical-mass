@@ -26,7 +26,7 @@ const supportConfigDescriptors = (file) => {
       return fd;
     }
     if (target === path.dirname(file)) return real.openSync(root, flags, mode);
-    // saveConfig takes the real config write lock. Where a fixture's mkdirSync
+    // config writes take the real config write lock. Where a fixture's mkdirSync
     // is virtual, its owner file lives in disposable storage too.
     if (typeof target === 'string' && path.basename(path.dirname(target)).startsWith(`${CONFIG_LOCK_DIR}.new-`)
       && !real.existsSync(path.dirname(target))) {

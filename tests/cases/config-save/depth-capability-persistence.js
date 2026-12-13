@@ -23,10 +23,10 @@ it('full UI saves retain stored depth values while explicit legacy API edits sti
   tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'depth-capability-'))
   paths.DATA_DIR = tempRoot
   configUtils._resetConfigCacheForTests()
-  configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'BTC-USDC',
+  await configUtils.updateFundConfigAsync('coinbase', 'BTC-USDC', { productId: 'BTC-USDC',
     regime: { minDepthUsdc: 4321, depthPauseMs: 0, maxSpreadBps: 40, flashMoveMult: 2 } })
-  configUtils.updateFundConfig('coinbase', 'LTC-USDC', { productId: 'LTC-USDC', regime: { maxSpreadBps: 40 } })
-  configUtils.updateFundConfig('coinbase', 'LTC-USDC', { regime: { maxSpreadBps: 35 } })
+  await configUtils.updateFundConfigAsync('coinbase', 'LTC-USDC', { productId: 'LTC-USDC', regime: { maxSpreadBps: 40 } })
+  await configUtils.updateFundConfigAsync('coinbase', 'LTC-USDC', { regime: { maxSpreadBps: 35 } })
   const withoutDepth = configUtils.getFundConfig('coinbase', 'LTC-USDC').regime
   assert.ok(!('minDepthUsdc' in withoutDepth) && !('depthPauseMs' in withoutDepth), 'absent legacy keys are not invented')
   await configUtils.updateNotificationConfigAsync({ events: { depth_pause: false, spread_pause: true } })

@@ -266,24 +266,11 @@ const createStartupRecovery = ({
     if (lastEntryPrice <= 0) return;
 
     const priceChange = ((currentPrice - lastEntryPrice) / lastEntryPrice) * 100;
-    const priceChangeAbs = Math.abs(priceChange);
 
-    logger.info(`📊 [${exchange}] Re-evaluating position: price moved ${priceChange.toFixed(2)}% since last entry (${fmtPrice(lastEntryPrice)} -> ${fmtPrice(currentPrice)})`);
+    logger.info(`📊 [${exchange}] Re-evaluating position: price moved ${priceChange.toFixed(2)}% since last entry (${fmtPrice(lastEntryPrice)} -> ${fmtPrice(currentPrice)}); re-anchored for volatility triggers`);
 
     // Re-anchor price for volatility triggers
     positionState.anchorPrice = currentPrice;
-    logger.info(`⚓ [${exchange}] Re-anchored price to ${fmtPrice(currentPrice)}`);
-
-    // If price dropped significantly (>5%), consider the position may need attention
-    if (priceChange < -5) {
-      logger.warn(`⚠️ [${exchange}] Price dropped ${priceChangeAbs.toFixed(2)}% while offline - position unrealized P&L affected`);
-    }
-
-    // If price rose significantly and we have a position, TP might need updating
-    if (priceChange > 3 && positionState.totalAsset > 0) {
-      logger.info(`📈 [${exchange}] Price rose ${priceChangeAbs.toFixed(2)}% while offline - TP order may need adjustment`);
-      // TP order will be re-evaluated naturally on next metrics update
-    }
   };
 
   /**

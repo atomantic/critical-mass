@@ -79,6 +79,7 @@ const makeEngine = (adapter, executor = {}) => {
     removeBodyTracking: () => {},
     handleOrderFill: () => {},
     getPendingCounts: () => ({ total: 0 }),
+    getPendingLadderOrders: () => [],
     getOrderPlacedAt: () => null,
     isLadderOrder: () => false,
     ...executor,

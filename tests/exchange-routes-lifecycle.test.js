@@ -616,7 +616,7 @@ describe('fund lifecycle routes', () => {
       // Fund modal -> POST /funds), then close and delete it. A fund created
       // through this route lives entirely in the data/config.json diff layer,
       // so its removal is unambiguous. The harder case — a fund defined in the
-      // BASE config.json, which saveConfig's diff persistence used to
+      // BASE config.json, which the old diff persistence used to
       // resurrect — is covered by the base-config-fund test below (#441).
       mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
       const { app, fsMocks } = setup();

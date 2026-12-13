@@ -306,5 +306,4 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
 
 module.exports = {
   createTailEventsMonitor,
-  createInitialPauseState,
 };

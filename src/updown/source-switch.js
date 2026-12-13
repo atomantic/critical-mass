@@ -106,18 +106,6 @@ const summarizeScorecardDir = async (scorecardDir, from) => {
 }
 
 /**
- * Counts and per-window hit rates over one venue's journal, scored the way the
- * live scorecard scores them (UP calls only, deduped, training-only rows excluded).
- * @param {Array<Object>} records
- * @param {string} from
- */
-const summarizeJournal = (records, from) => {
-  const summarizer = createJournalSummarizer(from)
-  for (const record of records) summarizer.observe(record)
-  return summarizer.finish()
-}
-
-/**
  * Archive the paper history built on `from` and empty the scorecard directory.
  * The caller stops UpDown and drains its journal appends first, so nothing writes
  * the directory meanwhile. The directory itself stays and everything in it moves.
@@ -200,4 +188,4 @@ const readLastArchive = (DATA_DIR) => {
   return newest
 }
 
-module.exports = { archiveAndReset, readLastArchive, summarizeJournal }
+module.exports = { archiveAndReset, readLastArchive }

@@ -71,6 +71,7 @@ const makeExecutor = (over = {}) => {
     // Force findMergeTarget down the "order budget full" branch so the single
     // existing body is deterministically selected as the merge target.
     getPendingCounts: () => ({ total: 1_000_000 }),
+    getPendingLadderOrders: () => [],
     getOrderPlacedAt: () => null,
     isLadderOrder: () => false,
     ...over,

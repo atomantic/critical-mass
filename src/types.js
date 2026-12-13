@@ -242,34 +242,6 @@
  */
 
 // ============================================================================
-// Buy/Sell Result Types
-// ============================================================================
-
-/**
- * @typedef {Object} BuyResult
- * @property {string} orderId - Order ID
- * @property {number} price - Average fill price
- * @property {number} assetAmount - Amount of BTC purchased
- * @property {number} usdcAmount - Amount of USDC spent
- * @property {number} fees - Fees paid
- * @property {number} rebates - Rebates received
- * @property {number} netFees - Net fees
- * @property {number} actualCost - Actual cost including fees
- * @property {string} status - Order status
- * @property {OrderFill[]} fills - Individual fills
- */
-
-/**
- * @typedef {Object} SellOrder
- * @property {string} orderId - Order ID
- * @property {string} clientOrderId - Client order ID
- * @property {boolean} success - Whether order was placed successfully
- * @property {string} [errorMessage] - Error message if failed
- * @property {number} baseSize - Amount of BTC to sell
- * @property {number} limitPrice - Limit price for sell
- */
-
-// ============================================================================
 // Candle Types
 // ============================================================================
 

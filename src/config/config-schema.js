@@ -309,7 +309,7 @@ const normalizeExchangeBlock = (exchangeBlock) => {
   if (exchangeBlock.pairs && typeof exchangeBlock.pairs === 'object') {
     // Already in nested form. Clone each pair block too: loadRawConfig
     // returns the shared cache, and updateRegimeConfig assigns
-    // `normalized.pairs[pair].regime` in place, so a saveConfig throw must not
+    // `normalized.pairs[pair].regime` in place, so a config write throw must not
     // leave the cache showing a value disk doesn't have (#113).
     const pairsCopy = {};
     for (const [p, block] of Object.entries(exchangeBlock.pairs)) {

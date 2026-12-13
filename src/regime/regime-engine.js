@@ -426,7 +426,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const removed = positionState.pendingLadderOrders.length < before;
       const isDrainingOrClosed = Boolean(positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE);
       if (removed && positionState.pendingLadderOrders.length === 0
-        && (orderExecutor.getPendingCounts?.().ladderEntries || 0) === 0
+        && (orderExecutor.getPendingCounts().ladderEntries || 0) === 0
         && (isDrainingOrClosed || !(positionState.totalAsset > 0))) {
         positionState.ladderActive = false;
         positionState.ladderPlacedAt = null;
@@ -1007,7 +1007,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   /**
    * Stop the regime engine
    */
-  const stop = async ({ keepHeartbeat = false } = {}) => {
+  const stop = async () => {
     // Close entry admission before any await: an entry still in its balance
     // preflight must not submit once stop() has been requested (#1009).
     invalidateEntryAdmission();
@@ -1097,7 +1097,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // clears the timer when no other fund still needs it). Mirrors the
       // !isDryRun condition in start() so a dry-run engine can never
       // deregister a live fund's heartbeat.
-      if (!isDryRun && !keepHeartbeat && adapter.stopHeartbeat) {
+      if (!isDryRun && adapter.stopHeartbeat) {
         adapter.stopHeartbeat(fundLabel);
       }
 
@@ -1137,18 +1137,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // Clear engine-owned retry timers; expiring records own their own timers.
       for (const t of ttlTimers) clearTimeout(t);
       ttlTimers.clear();
-      if (!keepHeartbeat) {
-        recentlyProcessedFills.clear();
-        recentlyProcessedSellFills.clear();
-        recentlyProcessedBuyFills.clear();
-        pendingMergeTpOrders.clear();
-        completedMergeTpOrders.clear();
-      } else {
-        recentlyProcessedFills.cancelTimers();
-        recentlyProcessedSellFills.cancelTimers();
-        recentlyProcessedBuyFills.cancelTimers();
-        completedMergeTpOrders.cancelTimers();
-      }
+      recentlyProcessedFills.clear();
+      recentlyProcessedSellFills.clear();
+      recentlyProcessedBuyFills.clear();
+      pendingMergeTpOrders.clear();
+      completedMergeTpOrders.clear();
 
       // Clear order executor stale timers
       if (orderExecutor.clearTimers) orderExecutor.clearTimers();

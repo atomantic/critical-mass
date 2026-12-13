@@ -49,10 +49,6 @@ function createTtlStore(ttlMs) {
       timers.clear();
       entries.clear();
     },
-    cancelTimers() {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    },
     get size() {
       return entries.size;
     },

@@ -20,7 +20,7 @@ const {
  * @property {(orderId: string) => boolean} isBodyTpSellOrder
  * @property {import('./regime-engine-context').BookTpCancelExecution} bookTpCancelExecution
  * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
- * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {(cycle: {stepsUsed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {() => void} resaveAfterSizeOptimizerLive
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => object} getState
@@ -752,8 +752,8 @@ const createSellFillBooking = ({
       const cycleBuysAtClose = positionState.cycleBuys;
       // try/finally: resetCycle()'s only network call (ladder cancel)
       // runs before any state mutation, so a throw there means nothing
-      // else in resetCycle() ran either — but capitalDeployed/stepsUsed
-      // above are already committed facts about this fill, independent
+      // else in resetCycle() ran either — but stepsUsed
+      // above is already a committed fact about this fill, independent
       // of whether the ladder cleanup succeeds. Recording them in
       // `finally` means a resetCycle() failure (the sell itself is
       // already booked and persisted above, so it is never re-booked)
@@ -785,10 +785,8 @@ const createSellFillBooking = ({
           positionState.cyclesCompleted -= 1;
         } else {
           recordBodyFillForOptimizer({ entryPrice: body.avgPrice, fillPrice: summary.avgPrice, closesCycle });
-          recordCycleForSizeOptimizer({
-            stepsUsed: cycleBuysAtClose,
-            capitalDeployed: body.costBasis,
-          }).catch(() => {}).finally(resaveAfterSizeOptimizerLive);
+          recordCycleForSizeOptimizer({ stepsUsed: cycleBuysAtClose })
+            .catch(() => {}).finally(resaveAfterSizeOptimizerLive);
         }
       }
     } else if (!isPartial) {

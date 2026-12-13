@@ -57,6 +57,7 @@ const setup = ({ score = 0, ready = true, fresh = true, enabled = true, sizeMult
   const placed = [];
   eng._test.setOrderExecutor({
     getPendingCounts: () => ({ total: 0 }),
+    getPendingLadderOrders: () => [],
     cancelAllLadderOrders: cancel || (async () => ({ cancelled: 0 })),
     placeLadderOrders: async levels => {
       placed.push(levels);

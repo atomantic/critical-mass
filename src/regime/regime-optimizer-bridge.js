@@ -141,7 +141,7 @@ const createOptimizerBridge = ({
    * commitments. Feeding the configured cap back in would shrink it on every
    * evaluation (#694).
    *
-   * @param {{stepsUsed: number, capitalDeployed: number}} cycleData
+   * @param {{stepsUsed: number}} cycleData
    * @returns {Promise<void>}
    */
   const recordCycleForSizeOptimizer = (cycleData) => fencedWrite(`engine-size-optimizer:${fundLabel}`, async () => {
@@ -227,7 +227,6 @@ const createOptimizerBridge = ({
       }
       const adjustment = sizeOptimizer.recordCycle({
         stepsUsed: cycleData.stepsUsed || 0,
-        capitalDeployed: cycleData.capitalDeployed || 0,
         completedAt: Date.now(),
         availableBalance: fundEquity,
       });

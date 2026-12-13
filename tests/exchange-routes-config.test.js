@@ -44,7 +44,7 @@ const BASE_CONFIG = {
 // configuration to data/config.json.
 const setupFsMocks = (base, legacyState = null) => {
   const stateFile = getStateFile('coinbase', 'BTC-USDC');
-  let userData = null; // the complete configuration written by saveConfig
+  let userData = null; // the complete configuration written to data/config.json
   configUtils._resetConfigCacheForTests();
 
   mock.method(fs, 'existsSync', (filePath) => {
@@ -123,7 +123,7 @@ describe('PUT /api/:exchange/config tolerates stale regime keys', () => {
     assert.equal(after.body.regime.enabled, true, 'known regime field must survive');
 
     // The dropped keys must never reach the stored configuration (or, through
-    // it, the engine). Assert against what saveConfig actually wrote to disk.
+    // it, the engine). Assert against what the config write actually wrote to disk.
     const written = JSON.stringify(fsMocks.user());
     assert.ok(!written.includes('satelliteTpEnabled'), 'dead key must not be saved');
     assert.ok(!written.includes('tpMergeMinImprovementPct'), 'dead key must not be saved');
