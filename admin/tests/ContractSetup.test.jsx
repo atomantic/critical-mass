@@ -877,7 +877,7 @@ describe('ContractSetup app quote', () => {
   })
 
   // Shared by the Apply tests: records every call so each test can count quote POSTs and contract PUTs.
-  const uploadWithWrites = async ({ quoteStatus = 200 } = {}) => {
+  const uploadWithWrites = async ({ quoteStatus = 200, quoteGate = null } = {}) => {
     const calls = []
     const values = new Map([['updown-screenshot-provider', 'provider-a'], ['updown-screenshot-model', 'model-a']])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
@@ -892,6 +892,7 @@ describe('ContractSetup app quote', () => {
         const body = JSON.parse(options.body)
         calls.push({ url, preview: Boolean(body.preview) })
         if (body.preview) return Response.json({ success: true, quote: { halfSpread: 49 } })
+        if (quoteGate) await quoteGate
         return quoteStatus === 200
           ? Response.json({ success: true, quote: { halfSpread: 49 } })
           : Response.json({ success: false, error: 'Max Loss should be about 486' }, { status: quoteStatus })
@@ -915,6 +916,22 @@ describe('ContractSetup app quote', () => {
     expect(recorded).toHaveLength(1)
     expect(calls.filter(c => c.url === '/api/updown/contract')).toEqual([{ url: '/api/updown/contract', method: 'PUT' }])
     expect(calls.indexOf(recorded[0])).toBeLessThan(calls.findIndex(c => c.url === '/api/updown/contract'))
+  })
+
+  it('holds the preview while the quote POST is pending: no second quote, no cancel', async () => {
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const calls = await uploadWithWrites({ quoteGate: gate })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply and record quote' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply and record quote' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Recording quote...' }).disabled).toBe(true))
+    expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Recording quote...' }))
+    expect(calls.filter(c => c.url === '/api/updown/app-quotes' && !c.preview)).toHaveLength(1)
+    await act(async () => { release() })
+    await waitFor(() => expect(calls.filter(c => c.url === '/api/updown/contract')).toHaveLength(1))
+    expect(calls.filter(c => c.url === '/api/updown/app-quotes' && !c.preview)).toHaveLength(1)
   })
 
   it('keeps the preview open and writes no contract when the quote POST is refused', async () => {

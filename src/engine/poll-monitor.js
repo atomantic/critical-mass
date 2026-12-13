@@ -241,9 +241,11 @@ const createPollMonitor = ({
     return true;
   };
 
-  // One state write and one broadcast for the whole batch.
-  const dismissAllAlerts = () => {
-    const pending = alerts.filter((entry) => !entry.dismissed);
+  // One state write and one broadcast for the whole batch. With `ids`, only those alerts
+  // are dismissed, so the caller dismisses exactly the set it displayed.
+  const dismissAllAlerts = (ids) => {
+    const wanted = Array.isArray(ids) ? new Set(ids) : null;
+    const pending = alerts.filter((entry) => !entry.dismissed && (!wanted || wanted.has(entry.id)));
     if (!pending.length) return 0;
     for (const entry of pending) entry.dismissed = true;
     persistState();

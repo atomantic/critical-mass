@@ -56,6 +56,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState(null) // extracted data from AI
   const [quoteDraft, setQuoteDraft] = useState(null) // quote body that the app accepted for this preview
+  const [recordingQuote, setRecordingQuote] = useState(false)
+  const recordingRef = useRef(false) // synchronous guard against a double click before the state update lands
   const [screenshotError, setScreenshotError] = useState('')
   const [screenshotNotice, setScreenshotNotice] = useState('')
   const [dragOver, setDragOver] = useState(false)
@@ -180,17 +182,23 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   }, [analyzeScreenshot, dropZoneRef])
 
   const applyPreview = async ({ withQuote = false } = {}) => {
-    if (saving || !preview) return
+    if (saving || !preview || recordingRef.current) return
     const extracted = preview
     setScreenshotError('')
     if (withQuote) {
       // Record the quote first: if the app refuses it, keep the preview open so nothing is lost.
+      // While the POST is pending the preview's buttons stay disabled, so no second click can start another.
       if (!quoteDraft) return
+      recordingRef.current = true
+      setRecordingQuote(true)
       try {
         await recordAppQuote(quoteDraft)
       } catch (err) {
         setScreenshotError(`Quote not recorded, contract not applied: ${err.message}`)
         return
+      } finally {
+        recordingRef.current = false
+        setRecordingQuote(false)
       }
     }
     setPreview(null)
@@ -455,14 +463,14 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 <>
                   <Button
                     onClick={() => applyPreview({ withQuote: true })}
-                    disabled={saving || !quoteDraft}
+                    disabled={saving || recordingQuote || !quoteDraft}
                     variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
                   >
-                    <Check size={12} /> Apply and record quote
+                    <Check size={12} /> {recordingQuote ? 'Recording quote...' : 'Apply and record quote'}
                   </Button>
                   <Button
                     onClick={() => applyPreview()}
-                    disabled={saving}
+                    disabled={saving || recordingQuote}
                     variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
                   >
                     Apply contract only
@@ -479,6 +487,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
               )}
               <Button
                 onClick={() => setPreview(null)}
+                disabled={recordingQuote}
                 variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
               >
                 <X size={12} /> Cancel

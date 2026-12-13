@@ -131,7 +131,8 @@ export default function AlertBanner() {
   const dismissAll = async () => {
     setDismissing(true)
     try {
-      const result = await apiPost('/api/sentinel/dismiss-all')
+      // Only the alerts the banner counts: older alerts outside the window were never shown here.
+      const result = await apiPost('/api/sentinel/dismiss-all', { ids: activeAlerts.map(alert => alert.id) })
       await reload()
       setDismissError(result.ok ? null : 'Could not dismiss alerts.')
     } finally {

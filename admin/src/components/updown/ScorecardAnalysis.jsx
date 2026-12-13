@@ -190,7 +190,7 @@ export default function ScorecardAnalysis() {
                     contentStyle: TOOLTIP_STYLE,
                     labelFormatter: formatHour,
                     formatter: (v, _name, entry) => {
-                      const point = entry?.payload
+                      const point = entry?.datum
                       return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
                     },
                   }}

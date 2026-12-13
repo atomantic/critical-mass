@@ -72,9 +72,11 @@ it('dismisses every active alert with one request, labelled with the count', asy
   apiPost.mockImplementation(async () => { dismissed = true; return { ok: true, data: { dismissed: 2 } } })
   render(<AlertBanner />)
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss all (2)' }))
-  await waitFor(() => expect(screen.queryByRole('button', { name: /Dismiss all/ })).toBeNull())
+  // Wait for the reload to clear the alerts, not just for the button to change to "Dismissing...".
+  await waitFor(() => expect(screen.queryAllByText(/First warning/)).toHaveLength(0))
+  expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull()
   expect(apiPost).toHaveBeenCalledTimes(1)
-  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all')
+  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all', { ids: ['w1', 'w2'] })
 })
 
 it('counts only alerts detected within the last 48 hours', async () => {

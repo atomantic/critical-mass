@@ -267,8 +267,10 @@ const registerMonitorRoutes = (app, prefix, monitor, {
     res.json({ success: true });
   });
 
+  // Optional body `{ ids: string[] }` limits the batch to the alerts the caller shows.
   app.post(`${prefix}/dismiss-all`, (req, res) => {
-    res.json({ success: true, dismissed: monitor.dismissAllAlerts() });
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : undefined;
+    res.json({ success: true, dismissed: monitor.dismissAllAlerts(ids) });
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {
