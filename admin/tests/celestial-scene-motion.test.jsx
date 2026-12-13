@@ -4,11 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 // Issue #539: the scene stops auto-rotating under reduced motion, and the
 // starfield layers are static (no per-frame animation hook).
-const fiber = vi.hoisted(() => ({ controls: [], useFrame: null }))
+const fiber = vi.hoisted(() => ({ controls: [], useFrame: null, invalidate: null }))
 fiber.useFrame = vi.fn()
+fiber.invalidate = vi.fn()
 vi.mock('@react-three/fiber', () => ({
   useFrame: (...args) => fiber.useFrame(...args),
-  useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate() {} }),
+  useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate: fiber.invalidate }),
 }))
 vi.mock('../src/components/celestial/OrbitControlsLite', () => ({
   default: React.forwardRef((props, _ref) => { fiber.controls.push(props.autoRotate); return null }),
@@ -19,6 +20,7 @@ vi.mock('../src/components/celestial/IncomingOrder', () => ({ default: () => nul
 
 import CelestialScene from '../src/components/celestial/CelestialScene'
 import Starfield from '../src/components/celestial/Starfield'
+import { createLivePrice } from '../src/components/celestial/livePrice'
 
 afterEach(() => { fiber.controls.length = 0; vi.restoreAllMocks() })
 
@@ -28,6 +30,21 @@ it('auto-rotates only when motion is not reduced', () => {
   expect(fiber.controls.at(-1)).toBe(true)
   render(<CelestialScene bodies={[]} reducedMotion />)
   expect(fiber.controls.at(-1)).toBe(false)
+})
+
+// Issue #3080: a paused (demand-rendered) canvas redraws once per price tick so
+// the TP glow updates; motion clocks do not advance on those redraws.
+it('redraws a demand-rendered scene once per live price change, and stops after unmount', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const live = createLivePrice(100)
+  const { unmount } = render(<CelestialScene bodies={[]} reducedMotion livePrice={live} />)
+  fiber.invalidate.mockClear()
+  live.set(101)
+  live.set(101)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
+  unmount()
+  live.set(102)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
 })
 
 it('renders the starfield without subscribing to the frame loop', () => {

@@ -4,6 +4,7 @@ import { motionStep } from './frameMotion'
 import { AdditiveBlending, Color } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import CelestialTooltip from './CelestialTooltip'
+import { useTpGlowScale } from './livePrice'
 import FresnelGlow from './FresnelGlow'
 
 const CLOUD_LAYERS = 3
@@ -95,7 +96,8 @@ const buildNebulaGeometry = (size) => {
   return { positions, colors }
 }
 
-const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
+const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
+  const tpGlowScale = useTpGlowScale(body, livePrice)
   const pointsRef = useRef()
 
   const size = getBodySize(body.costBasis, maxUsdcDeployed)
@@ -124,7 +126,7 @@ const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
       </mesh>
 
       {/* Core glow + ellipsoid gas envelopes — fresnel so density reads at the limbs */}
-      <FresnelGlow size={size * 0.3} scale={2.0} color="#06B6D4" power={1.8} intensity={hasTP ? 0.6 : 0.5} pulse={hasTP ? 0 : 0.15} pulseSpeed={1.5} segments={12} />
+      <FresnelGlow size={size * 0.3} scale={2.0} color="#06B6D4" power={1.8} intensity={hasTP ? 0.6 : 0.5} pulse={hasTP ? 0 : 0.15} pulseSpeed={1.5} segments={12} intensityScale={tpGlowScale} />
       <group rotation={[0.25, 0.2, 0]}>
         <FresnelGlow size={size * 0.7} scale={[1.9, 1.15, 1.45]} color="#22D3EE" power={2.0} intensity={0.45} pulse={0.08} pulseSpeed={1.1} segments={18} />
       </group>
@@ -147,7 +149,7 @@ const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
         />
       </points>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} livePrice={livePrice} />}
     </group>
   )
 }, bodyPropsEqual)

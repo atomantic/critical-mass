@@ -1,4 +1,4 @@
-import { useRef, useMemo } from 'react'
+import { useRef, useMemo, useLayoutEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { motionTime } from './frameMotion'
 import CelestialBody from './CelestialBody'
@@ -6,17 +6,19 @@ import BlackHole from './BlackHole'
 import GalaxyBody from './GalaxyBody'
 import NebulaBody from './NebulaBody'
 import {
-  getHierarchicalRadius, getHierarchicalSpeed,
-  TIER_COLORS, RING_OPACITY,
+  getHierarchicalRadius, getHierarchicalSpeed, getTargetMarkerReach, isClickWithoutDrag,
+  TIER_COLORS, RING_OPACITY, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR, MANUAL_MARKER_LIFT, MANUAL_MARKER_SIZE,
 } from './celestialConstants'
 import { splitOrbitChain, getSiblingOrbitRadius } from './orbitLayout'
 
 /**
- * Orbital path ring rendered relative to a parent body
+ * Orbital path ring rendered relative to a parent body. `dashed` with its own
+ * `color`/`opacity` draws the recovery ring around a body instead.
  */
-const ChildOrbitRing = ({ radius, tier }) => {
-  const color = TIER_COLORS[tier] || TIER_COLORS.satellite
-  const opacity = RING_OPACITY[tier] || 0.08
+const ChildOrbitRing = ({ radius, tier, color: colorOverride, opacity: opacityOverride, dashed = false }) => {
+  const color = colorOverride || TIER_COLORS[tier] || TIER_COLORS.satellite
+  const opacity = opacityOverride ?? (RING_OPACITY[tier] || 0.08)
+  const lineRef = useRef()
 
   const points = useMemo(() => {
     const segments = 128
@@ -28,14 +30,41 @@ const ChildOrbitRing = ({ radius, tier }) => {
     return new Float32Array(pts)
   }, [radius])
 
+  // Dashes are laid out along the line's cumulative distances.
+  useLayoutEffect(() => {
+    if (dashed) lineRef.current?.computeLineDistances?.()
+  }, [dashed, points])
+
   return (
-    <line>
+    <line ref={lineRef}>
       {/* Keyed so a new radius gets fresh GPU buffers and bounds */}
       <bufferGeometry key={radius}>
         <bufferAttribute attach="attributes-position" args={[points, 3]} />
       </bufferGeometry>
-      <lineBasicMaterial color={color} transparent opacity={opacity} />
+      {dashed ? (
+        <lineDashedMaterial color={color} transparent opacity={opacity} dashSize={radius * 0.12} gapSize={radius * 0.08} />
+      ) : (
+        <lineBasicMaterial color={color} transparent opacity={opacity} />
+      )}
     </line>
+  )
+}
+
+/**
+ * Static marks for bodies whose take-profit is not the default markup: a cool
+ * dashed ring around a recovery body, a small amber diamond above a manual one.
+ */
+const TargetModeMarker = ({ body, maxUsdcDeployed }) => {
+  if (body.targetMode !== 'recovery' && body.targetMode !== 'manual') return null
+  const { markerAt } = getTargetMarkerReach(body, maxUsdcDeployed)
+  if (body.targetMode === 'recovery') {
+    return <ChildOrbitRing radius={markerAt} color={RECOVERY_RING_COLOR} opacity={0.6} dashed />
+  }
+  return (
+    <mesh position={[0, markerAt + MANUAL_MARKER_LIFT, 0]} name="manual-target-marker">
+      <octahedronGeometry args={[MANUAL_MARKER_SIZE, 0]} />
+      <meshBasicMaterial color={MANUAL_MARKER_COLOR} />
+    </mesh>
   )
 }
 
@@ -66,7 +95,7 @@ const OrbitingGroup = ({ radius, speed, angleOffset = 0, children }) => {
  *   Same-tier group after body[0] → all orbit body[0] as siblings
  *   Next tier group → orbits first sibling of previous tier, etc.
  */
-const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, parentOrbitRadius, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, angleOffset = 0 }) => {
+const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBodySelect, parentOrbitRadius, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, angleOffset = 0 }) => {
   if (bodies.length === 0) return null
 
   const { current, siblings, descendants } = splitOrbitChain(bodies)
@@ -77,7 +106,7 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, paren
   // Shared orbit radius for siblings (use max to prevent any overlap)
   const childOrbitRadius = getSiblingOrbitRadius(depth, current, siblings, maxUsdcDeployed)
 
-  const bodyProps = { body: current, showTooltip: activeBodyId === current.id, onHover: onBodyHover, maxUsdcDeployed, baseCurrency, quoteCurrency }
+  const bodyProps = { body: current, showTooltip: activeBodyId === current.id, onHover: onBodyHover, maxUsdcDeployed, baseCurrency, quoteCurrency, livePrice }
   const bodyElement = current.tier === 'black_hole' ? (
     <BlackHole {...bodyProps} />
   ) : current.tier === 'galaxy' ? (
@@ -90,7 +119,15 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, paren
 
   return (
     <OrbitingGroup radius={radius} speed={speed} angleOffset={angleOffset}>
-      {bodyElement}
+      {/* Clicks on the body (not its orbiting children) select it; a drag that
+          rotates the camera and ends over the body does not. */}
+      <group onClick={onBodySelect ? (e) => {
+        e.stopPropagation()
+        if (isClickWithoutDrag(e)) onBodySelect(current)
+      } : undefined}>
+        {bodyElement}
+      </group>
+      <TargetModeMarker body={current} maxUsdcDeployed={maxUsdcDeployed} />
       {siblings.length > 0 && (
         <ChildOrbitRing radius={childOrbitRadius} tier={siblings[0].tier} />
       )}
@@ -105,10 +142,12 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, paren
             depth={depth + 1}
             activeBodyId={activeBodyId}
             onBodyHover={onBodyHover}
+            onBodySelect={onBodySelect}
             parentOrbitRadius={childOrbitRadius}
             maxUsdcDeployed={maxUsdcDeployed}
             baseCurrency={baseCurrency}
             quoteCurrency={quoteCurrency}
+            livePrice={livePrice}
             angleOffset={childAngleOffset}
           />
         )

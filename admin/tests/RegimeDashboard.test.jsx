@@ -21,9 +21,17 @@ vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => {
 } }))
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
-vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => {
+// Stands in for clicking a body in the 3D scene: one button per body calls onBodySelect.
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: ({ celestial, onBodySelect }) => {
   if (fixture.failingPanel === 'Celestial visualization') throw new Error('Invalid orbit data')
-  return <div>Celestial visualization</div>
+  return (
+    <div>
+      Celestial visualization
+      {onBodySelect && celestial?.bodies?.map(body => (
+        <button key={body.id} type="button" onClick={() => onBodySelect(body)}>Select {body.id}</button>
+      ))}
+    </div>
+  )
 } }))
 
 function runningStatus() {
@@ -320,6 +328,34 @@ describe('RegimeDashboard behavior pin', () => {
     expect(collapseAll.className).toContain('min-h-11')
     expect(collapseAll.parentElement.className).toContain('flex-wrap')
     expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
+  })
+
+  // Issue #3080: clicking a celestial body filters Open Orders to its take-profit.
+  it('filters Open Orders to a clicked body\'s take-profit and clears on a second click', async () => {
+    fixture.status.celestial = {
+      bodiesActive: 2,
+      bodies: [
+        { id: 'body-1', tier: 'moon', tpOrderId: 'tp-order-aaa', tpPrice: 61000, avgPrice: 59000, assetQty: 0.01, costBasis: 590 },
+        { id: 'body-2', tier: 'satellite', tpOrderId: 'tp-order-bbb', tpPrice: 62000, avgPrice: 60000, assetQty: 0.01, costBasis: 600 },
+      ],
+    }
+    fixture.status.pendingOrders = [
+      ...fixture.status.pendingOrders,
+      { orderId: 'tp-order-aaa', type: 'body_tp', side: 'sell', status: 'open', size: 0.009, price: 61000, bodyId: 'body-1' },
+      { orderId: 'tp-order-bbb', type: 'body_tp', side: 'sell', status: 'open', size: 0.009, price: 62000, bodyId: 'body-2' },
+    ]
+    await renderDashboard()
+    const filter = screen.getByRole('textbox', { name: 'Filter open orders by ID' })
+    expect(screen.getByText('tp-order-bbb')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select body-1' }))
+    expect(filter.value).toBe('tp-order-aaa')
+    expect(screen.getByText('tp-order-aaa')).toBeTruthy()
+    expect(screen.queryByText('tp-order-bbb')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select body-1' }))
+    expect(filter.value).toBe('')
+    expect(screen.getByText('tp-order-bbb')).toBeTruthy()
   })
 
   it('confirms a placement adoption before dispatch and preserves its fund payload', async () => {

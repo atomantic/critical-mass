@@ -8,12 +8,12 @@ const { pathToFileURL } = require('node:url')
 // These cover the pure framing math; the browser smoke projects the real scene.
 
 const celestialDir = path.join(__dirname, '..', 'admin', 'src', 'components', 'celestial')
-let getSystemBounds, getIncomingOrbitRadius, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius
+let getSystemBounds, getIncomingOrbitRadius, getIncomingOrderExtent, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius
 let fitCameraToBounds, DEFAULT_CAMERA_DIRECTION
 let getHierarchicalSpeed, getHierarchicalRadius, getBodyVisualExtent, TIER_ORDER
 
 before(async () => {
-  ;({ getSystemBounds, getIncomingOrbitRadius, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius } = await import(pathToFileURL(path.join(celestialDir, 'orbitLayout.js')).href))
+  ;({ getSystemBounds, getIncomingOrbitRadius, getIncomingOrderExtent, sortCelestialBodies, splitOrbitChain, getSiblingOrbitRadius } = await import(pathToFileURL(path.join(celestialDir, 'orbitLayout.js')).href))
   ;({ fitCameraToBounds, DEFAULT_CAMERA_DIRECTION } = await import(pathToFileURL(path.join(celestialDir, 'cameraFit.js')).href))
   ;({ getHierarchicalSpeed, getHierarchicalRadius, getBodyVisualExtent, TIER_ORDER } = await import(pathToFileURL(path.join(celestialDir, 'celestialConstants.js')).href))
 })
@@ -160,7 +160,32 @@ describe('incoming buy order ring (issue #3079)', () => {
   it('extends the bounds to the ring only when orders are incoming', () => {
     const bodiesOnly = getSystemBounds(FIVE_TIERS, MAX)
     assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 0 }), bodiesOnly)
-    assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 2 }), { radius: getIncomingOrbitRadius(bodiesOnly), height: bodiesOnly.height })
+    const ring = getIncomingOrbitRadius(bodiesOnly)
+    assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 2 }), { radius: ring, height: bodiesOnly.height, incomingRadius: ring })
+  })
+
+  // Issue #3080: a recovery ring widens and a manual marker raises the framed envelope.
+  it('frames target-mode markers past the body they mark', () => {
+    const solo = [body('planet', 800)]
+    const plain = getSystemBounds(solo, MAX)
+    const recovery = getSystemBounds([{ ...solo[0], targetMode: 'recovery' }], MAX)
+    const manual = getSystemBounds([{ ...solo[0], targetMode: 'manual' }], MAX)
+    assert.ok(recovery.radius > plain.radius)
+    assert.equal(recovery.height, plain.height)
+    assert.equal(manual.radius, plain.radius)
+    assert.ok(manual.height > plain.height)
+  })
+
+  // Issue #3080: markers are sized by order notional, so the frame reaches past the ring by the largest one.
+  it('frames the largest incoming marker past its ring', () => {
+    const bodiesOnly = getSystemBounds(FIVE_TIERS, MAX)
+    const order = { size: '0.05', price: '60000' }
+    const extent = getIncomingOrderExtent(order, MAX)
+    assert.ok(extent > getIncomingOrderExtent({ size: '0.001', price: '60000' }, MAX))
+    const bounds = getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 1, incomingExtent: extent })
+    // The marker's inner edge keeps the full gap from the outermost body.
+    assert.ok(Math.abs(bounds.incomingRadius - extent - getIncomingOrbitRadius(bodiesOnly)) < 1e-9)
+    assert.equal(bounds.radius, bounds.incomingRadius + extent)
   })
 
   it('stays inside the fitted frustum all the way round', () => {

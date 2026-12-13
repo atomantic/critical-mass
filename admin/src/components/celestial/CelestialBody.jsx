@@ -2,8 +2,9 @@ import { useRef, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   TIER_COLORS, CORE_COLORS,
-  GLOW_INTENSITY, EMISSIVE_INTENSITY, MIN_GLOW_OPACITY, STELLAR_TIERS, getBodySize,
+  GLOW_INTENSITY, EMISSIVE_INTENSITY, MIN_GLOW_OPACITY, STELLAR_TIERS, getBodySize, bodyPropsEqual,
 } from './celestialConstants'
+import { useTpGlowScale } from './livePrice'
 import CelestialTooltip from './CelestialTooltip'
 import FresnelGlow from './FresnelGlow'
 import MoonGeometry from './MoonGeometry'
@@ -24,8 +25,10 @@ import { motionStep } from './frameMotion'
  *   Bright MeshBasicMaterial (unlit, full brightness -> bloom does the glow)
  *   + one thin BackSide halo for color tint. Bloom handles the rest.
  */
-const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
+const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const meshRef = useRef()
+  // Brightens the halo as the price nears this body's take-profit.
+  const tpGlowScale = useTpGlowScale(body, livePrice)
 
   const color = TIER_COLORS[body.tier] || TIER_COLORS.satellite
   const glowInt = GLOW_INTENSITY[body.tier] || 0.3
@@ -98,25 +101,30 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
           intensity={hasTP ? Math.max(minGlowOpacity * 4, glowInt * 0.5) : minGlowOpacity * 4}
           pulse={hasTP ? 0 : 0.1}
           segments={16}
+          intensityScale={tpGlowScale}
+        />
+      )}
+
+      {/* Satellites and asteroids carry no halo of their own; this one is dark
+          until the price nears their take-profit, then lights up. */}
+      {!usesSphericalHalo && hasTP && (
+        <FresnelGlow
+          size={size}
+          scale={glowScale}
+          color={color}
+          power={2.4}
+          intensity={glowInt * 0.5}
+          segments={16}
+          intensityScale={() => tpGlowScale() - 1}
+          interactive={false}
         />
       )}
 
       {/* Pinned tooltip */}
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} livePrice={livePrice} />}
     </group>
   )
-}, (prev, next) =>
-  prev.body.id === next.body.id &&
-  prev.body.tier === next.body.tier &&
-  prev.body.costBasis === next.body.costBasis &&
-  prev.body.tpPrice === next.body.tpPrice &&
-  prev.body.tpOrderId === next.body.tpOrderId &&
-  prev.body.mergeCount === next.body.mergeCount &&
-  prev.showTooltip === next.showTooltip &&
-  prev.maxUsdcDeployed === next.maxUsdcDeployed &&
-  prev.baseCurrency === next.baseCurrency &&
-  prev.quoteCurrency === next.quoteCurrency
-)
+}, bodyPropsEqual)
 
 CelestialBody.displayName = 'CelestialBody'
 

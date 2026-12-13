@@ -3,7 +3,7 @@
  * camera framing in cameraFit.js, so the framing can never drift from the
  * radii and grouping the scene actually uses.
  */
-import { TIER_RANK, getDynamicOrbitRadius, getBodyVisualExtent } from './celestialConstants.js'
+import { TIER_RANK, getDynamicOrbitRadius, getBodyVisualExtent, getOrderNotional, getTargetMarkerReach } from './celestialConstants.js'
 
 /**
  * Largest-first order: tier rank ascending (higher tier = closer to center),
@@ -49,7 +49,8 @@ export const getSiblingOrbitRadius = (depth, current, siblings, maxUsdcDeployed)
 const chainReach = (bodies, depth, maxUsdcDeployed) => {
   if (bodies.length === 0) return 0
   const { current, siblings, descendants } = splitOrbitChain(bodies)
-  const ownExtent = getBodyVisualExtent(current, maxUsdcDeployed)
+  // A recovery ring reaches a little past the body itself.
+  const ownExtent = getTargetMarkerReach(current, maxUsdcDeployed).radius
   if (siblings.length === 0) return ownExtent
   const childOrbitRadius = getSiblingOrbitRadius(depth, current, siblings, maxUsdcDeployed)
   const deepest = Math.max(...siblings.map((child, i) =>
@@ -63,16 +64,27 @@ const INCOMING_ORBIT_GAP = 1.2
 /** Orbit radius of the incoming buy orders, just outside the bodies' bounds. */
 export const getIncomingOrbitRadius = (bounds) => bounds.radius + INCOMING_ORBIT_GAP
 
+/** Visual reach of an incoming order's marker: a satellite of the order's notional. */
+export const getIncomingOrderExtent = (order, maxUsdcDeployed) =>
+  getBodyVisualExtent({ tier: 'satellite', costBasis: getOrderNotional(order) }, maxUsdcDeployed)
+
 /**
  * Bounding envelope of the whole system around the scene origin: `radius` is
  * the in-plane (XZ) reach, `height` the largest vertical half-extent. With
- * incoming orders, `radius` is their ring, so the camera frames them too.
+ * incoming orders, `incomingRadius` is their ring, set out by the largest
+ * marker's extent so no marker can touch a body, and `radius` reaches past it
+ * by that extent again, so the camera frames them too.
  */
-export const getSystemBounds = (bodies, maxUsdcDeployed, { incomingCount = 0 } = {}) => {
+export const getSystemBounds = (bodies, maxUsdcDeployed, { incomingCount = 0, incomingExtent = 0 } = {}) => {
   const sorted = sortCelestialBodies(bodies || [])
-  const radius = chainReach(sorted, 0, maxUsdcDeployed)
+  const bodyRadius = chainReach(sorted, 0, maxUsdcDeployed)
+  const bodyHeight = sorted.reduce((max, b) => Math.max(max, getTargetMarkerReach(b, maxUsdcDeployed).height), 0)
+  if (incomingCount === 0) return { radius: bodyRadius, height: bodyHeight }
+  // The largest marker clears the outermost body by the gap, and the frame clears the marker.
+  const incomingRadius = getIncomingOrbitRadius({ radius: bodyRadius + incomingExtent })
   return {
-    radius: incomingCount > 0 ? getIncomingOrbitRadius({ radius }) : radius,
-    height: sorted.reduce((max, b) => Math.max(max, getBodyVisualExtent(b, maxUsdcDeployed)), 0),
+    radius: incomingRadius + incomingExtent,
+    height: Math.max(bodyHeight, incomingExtent),
+    incomingRadius,
   }
 }

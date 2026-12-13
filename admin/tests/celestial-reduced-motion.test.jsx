@@ -138,6 +138,33 @@ it('names the real canvas element from the tier and order counts', async () => {
   expect(canvas.getAttribute('aria-label')).toBe('Celestial system: 1 sun, 2 planet, 1 incoming buy order')
 })
 
+// Issue #3080: the click-to-filter has a keyboard path: a body picker under the scene.
+it('lets the keyboard pick a body to filter Open Orders, and clear it', async () => {
+  const withTps = { bodies: [
+    { id: 'a', tier: 'sun', costBasis: 100, tpOrderId: 'tp-a', avgPrice: 100, tpPrice: 110 },
+    { id: 'b', tier: 'planet', costBasis: 50, tpOrderId: 'tp-b', avgPrice: 90, tpPrice: 99 },
+    { id: 'c', tier: 'planet', costBasis: 40 },
+  ] }
+  const onBodySelect = vi.fn()
+  const { rerender } = render(<CelestialVisualization celestial={withTps} onBodySelect={onBodySelect} selectedTpOrderId="" />)
+  const picker = screen.getByRole('combobox', { name: 'Filter Open Orders by body' })
+  // Only bodies with a resting TP are offered.
+  expect([...picker.options].map(o => o.value)).toEqual(['', 'tp-a', 'tp-b'])
+  fireEvent.change(picker, { target: { value: 'tp-b' } })
+  expect(onBodySelect).toHaveBeenLastCalledWith(withTps.bodies[1])
+
+  rerender(<CelestialVisualization celestial={withTps} onBodySelect={onBodySelect} selectedTpOrderId="tp-b" />)
+  expect(picker.value).toBe('tp-b')
+  fireEvent.change(picker, { target: { value: '' } })
+  // Toggling the selected body off clears the filter.
+  expect(onBodySelect).toHaveBeenLastCalledWith(withTps.bodies[1])
+})
+
+it('offers no body picker where bodies are not selectable (Overview cards)', () => {
+  render(<CelestialVisualization celestial={celestial} />)
+  expect(screen.queryByRole('combobox')).toBeNull()
+})
+
 it('does not use window.confirm or alert when toggling', () => {
   const confirm = vi.spyOn(window, 'confirm').mockImplementation(() => true)
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})

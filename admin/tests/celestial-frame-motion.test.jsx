@@ -1,5 +1,5 @@
 import React from 'react'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Issue #3008: celestial rotation advances by frame time, not frame count, so
@@ -23,6 +23,9 @@ import { motionStep, motionTime, seekMotionTime } from '../src/components/celest
 import CelestialBody from '../src/components/celestial/CelestialBody'
 import IncomingOrder from '../src/components/celestial/IncomingOrder'
 import SatelliteGeometry from '../src/components/celestial/SatelliteGeometry'
+import HierarchicalOrbit from '../src/components/celestial/HierarchicalOrbit'
+import { createLivePrice } from '../src/components/celestial/livePrice'
+import { TP_GLOW_BOOST, getBodySize, getIncomingOrderSize, getTpProximity, isClickWithoutDrag } from '../src/components/celestial/celestialConstants'
 
 beforeEach(() => {
   fiber.frames.length = 0
@@ -100,6 +103,130 @@ it('spins a body the same amount per second at 60 Hz and 144 Hz, and not at all 
   expect(at144).toBeCloseTo(at60)
   fiber.frames.length = 0
   expect(spinFor(paused, 60, 60)).toBe(0)
+})
+
+// Issue #3080: a body's glow brightens as the live price nears its take-profit.
+// The price reaches the glow through a stable cell read per frame, so a tick
+// writes the shader uniform without a React render.
+const tpBody = { id: 'tp', tier: 'nebula', costBasis: 10, avgPrice: 100, tpPrice: 110, tpOrderId: 'tp-1' }
+
+function mountGlowingBody(body, live) {
+  let renders = 0
+  const { container } = render(
+    <React.Profiler id="body" onRender={() => { renders += 1 }}>
+      <CelestialBody body={body} onHover={() => {}} maxUsdcDeployed={100} livePrice={live} />
+    </React.Profiler>,
+  )
+  // jsdom elements stand in for the meshes the geometry's frame callbacks animate.
+  container.querySelectorAll('mesh, group').forEach(el => { el.rotation = { x: 0, y: 0, z: 0 }; el.material = {} })
+  const [halo] = container.querySelectorAll('shadermaterial')
+  halo.uniforms = { uIntensity: { value: 0 } }
+  return { halo, renderCount: () => renders }
+}
+
+const runFrames = (state) => fiber.frames.forEach(frame => frame(state, 1 / 60))
+
+it('tracks the live price in the glow uniform without re-rendering the body', () => {
+  const live = createLivePrice(100)
+  const { halo, renderCount } = mountGlowingBody(tpBody, live)
+  const rendersAfterMount = renderCount()
+
+  runFrames(running)
+  const atCost = halo.uniforms.uIntensity.value
+  expect(atCost).toBeGreaterThan(0)
+
+  live.set(105)
+  runFrames(running)
+  expect(halo.uniforms.uIntensity.value).toBeCloseTo(atCost * (1 + TP_GLOW_BOOST * 0.5))
+
+  live.set(125)
+  runFrames(running)
+  expect(halo.uniforms.uIntensity.value).toBeCloseTo(atCost * (1 + TP_GLOW_BOOST))
+
+  expect(renderCount()).toBe(rendersAfterMount)
+})
+
+it('lights a satellite only as the price nears its take-profit', () => {
+  const live = createLivePrice(90)
+  const { halo } = mountGlowingBody({ ...tpBody, tier: 'satellite' }, live)
+  runFrames(running)
+  expect(halo.uniforms.uIntensity.value).toBe(0)
+  live.set(110)
+  runFrames(running)
+  expect(halo.uniforms.uIntensity.value).toBeGreaterThan(0)
+})
+
+it('holds a paused glow steady between price ticks', () => {
+  const live = createLivePrice(104)
+  const { halo } = mountGlowingBody({ ...tpBody, tpOrderId: null }, live)
+  const seen = new Set()
+  // Without a TP the halo pulses on scene time, which a paused canvas never advances.
+  for (const elapsedTime of [1, 5, 30]) {
+    runFrames({ frameloop: 'demand', clock: { elapsedTime } })
+    seen.add(halo.uniforms.uIntensity.value)
+  }
+  expect(seen.size).toBe(1)
+})
+
+it('scales the TP proximity from cost to target and ignores bodies without a live TP', () => {
+  expect(getTpProximity(tpBody, 100)).toBe(0)
+  expect(getTpProximity(tpBody, 95)).toBe(0)
+  expect(getTpProximity(tpBody, 107.5)).toBeCloseTo(0.75)
+  expect(getTpProximity(tpBody, 200)).toBe(1)
+  expect(getTpProximity({ ...tpBody, tpOrderId: null }, 109)).toBe(0)
+  expect(getTpProximity(tpBody, 0)).toBe(0)
+  // A target at or below cost has no cost-to-target path: full brightness once reached.
+  for (const tpPrice of [100, 95]) {
+    const below = { ...tpBody, tpPrice }
+    expect(getTpProximity(below, tpPrice - 1)).toBe(0)
+    expect(getTpProximity(below, tpPrice)).toBe(1)
+  }
+})
+
+it('sizes an incoming order by its notional on the body-size curve', () => {
+  const small = getIncomingOrderSize({ size: '0.001', price: '50000' }, 1000)
+  const large = getIncomingOrderSize({ size: '0.01', price: '50000' }, 1000)
+  expect(small).toBeCloseTo(getBodySize(50, 1000))
+  expect(large).toBeCloseTo(getBodySize(500, 1000))
+  expect(getIncomingOrderSize({ sizeUsdc: 500 }, 1000)).toBeCloseTo(large)
+})
+
+it('marks recovery and manual targets with static shapes that add no motion', () => {
+  const sat = { id: 's', tier: 'satellite', costBasis: 10, tpOrderId: 'tp-s', tpPrice: 110, avgPrice: 100 }
+  const framesFor = (body) => {
+    fiber.frames.length = 0
+    const { container, unmount } = render(<HierarchicalOrbit bodies={[body]} onBodyHover={() => {}} maxUsdcDeployed={100} />)
+    const marks = {
+      dashed: container.querySelectorAll('linedashedmaterial').length,
+      manual: container.querySelectorAll('mesh[name="manual-target-marker"]').length,
+    }
+    unmount()
+    return { frames: fiber.frames.length, ...marks }
+  }
+  const markup = framesFor({ ...sat, targetMode: 'markup' })
+  expect(markup).toMatchObject({ dashed: 0, manual: 0 })
+  expect(framesFor({ ...sat, targetMode: 'recovery', recovery: { source: 'stranded' } })).toEqual({ ...markup, dashed: 1 })
+  expect(framesFor({ ...sat, targetMode: 'manual' })).toEqual({ ...markup, manual: 1 })
+})
+
+it('selects a body on click, not its orbiting children', () => {
+  const onBodySelect = vi.fn()
+  const parent = { id: 'p', tier: 'satellite', costBasis: 20, tpOrderId: 'tp-p' }
+  const child = { id: 'c', tier: 'satellite', costBasis: 10, tpOrderId: 'tp-c' }
+  const { container } = render(<HierarchicalOrbit bodies={[parent, child]} onBodyHover={() => {}} onBodySelect={onBodySelect} maxUsdcDeployed={100} />)
+  // Each orbit level wraps its own body in a clickable group.
+  const clickable = [...container.querySelectorAll('group')].filter(g => g.parentElement?.tagName === 'GROUP' && g === g.parentElement.firstElementChild)
+  fireEvent.click(clickable[0])
+  expect(onBodySelect).toHaveBeenLastCalledWith(parent)
+  expect(onBodySelect).toHaveBeenCalledTimes(1)
+})
+
+it('treats a camera drag that ends over a body as a drag, not a selection', () => {
+  // R3F reports the pointer travel between press and release as `delta` (px).
+  expect(isClickWithoutDrag({ delta: 0 })).toBe(true)
+  expect(isClickWithoutDrag({ delta: 3 })).toBe(true)
+  expect(isClickWithoutDrag({ delta: 40 })).toBe(false)
+  expect(isClickWithoutDrag({})).toBe(true)
 })
 
 it('builds outline edges for a solid satellite but none for the wireframe one', () => {

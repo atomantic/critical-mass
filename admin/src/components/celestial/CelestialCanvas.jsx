@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Canvas } from '@react-three/fiber'
 import CelestialScene from './CelestialScene'
 
-export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused }) {
+export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect }) {
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   useEffect(() => {
@@ -22,7 +22,17 @@ export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, m
         gl.domElement.setAttribute('aria-label', label)
       }}
     >
-      <CelestialScene bodies={bodies} buyOrders={buyOrders} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} reducedMotion={motionPaused} fitCamera />
+      <CelestialScene
+        bodies={bodies}
+        buyOrders={buyOrders}
+        maxUsdcDeployed={maxUsdcDeployed}
+        baseCurrency={baseCurrency}
+        quoteCurrency={quoteCurrency}
+        reducedMotion={motionPaused}
+        fitCamera
+        livePrice={livePrice}
+        onBodySelect={onBodySelect}
+      />
     </Canvas>
   )
 }

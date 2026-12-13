@@ -1,11 +1,11 @@
-import { useMemo, useState, useCallback, useRef, useLayoutEffect } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef, useLayoutEffect } from 'react'
 import { useThree } from '@react-three/fiber'
 import BloomEffect from './BloomEffect'
 import OrbitControlsLite from './OrbitControlsLite'
 import Starfield from './Starfield'
 import HierarchicalOrbit from './HierarchicalOrbit'
 import IncomingOrder from './IncomingOrder'
-import { sortCelestialBodies, getSystemBounds } from './orbitLayout'
+import { sortCelestialBodies, getSystemBounds, getIncomingOrderExtent } from './orbitLayout'
 import { fitCameraToBounds } from './cameraFit'
 
 /**
@@ -41,17 +41,27 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, fitCamera = false }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, fitCamera = false, livePrice, onBodySelect }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
+
+  // A price tick changes only what frame callbacks read; a demand-rendered
+  // (paused or off-screen) canvas needs one redraw to show it. That redraw
+  // moves nothing: motion advances only while the loop is running.
+  const invalidate = useThree(s => s.invalidate)
+  useEffect(() => livePrice?.subscribe(() => invalidate()), [livePrice, invalidate])
 
   // Opt-in framing (previews): derive the camera from the actual hierarchy
   // bounds instead of the caller's fixed camera.
   const aspect = useThree(s => s.size.width / s.size.height)
   const fov = useThree(s => s.camera.fov)
   const incomingCount = buyOrders.length
+  const incomingExtent = useMemo(
+    () => buyOrders.reduce((max, order) => Math.max(max, getIncomingOrderExtent(order, maxUsdcDeployed)), 0),
+    [buyOrders, maxUsdcDeployed],
+  )
   const bounds = useMemo(
-    () => getSystemBounds(bodies, maxUsdcDeployed, { incomingCount }),
-    [bodies, maxUsdcDeployed, incomingCount],
+    () => getSystemBounds(bodies, maxUsdcDeployed, { incomingCount, incomingExtent }),
+    [bodies, maxUsdcDeployed, incomingCount, incomingExtent],
   )
   const fit = useMemo(
     () => (fitCamera ? fitCameraToBounds(bounds, { aspect, fov }) : null),
@@ -117,9 +127,11 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
         bodies={sortedBodies}
         activeBodyId={activeBodyId}
         onBodyHover={onBodyHover}
+        onBodySelect={onBodySelect}
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}
         quoteCurrency={quoteCurrency}
+        livePrice={livePrice}
       />
 
       {/* Incoming buy orders as wireframe satellites */}
@@ -129,9 +141,10 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
           order={order}
           index={i}
           total={buyOrders.length}
-          // With orders, the fitted bounds end at their ring. The unfitted
-          // showcase keeps the default: its camera cannot see that far out.
-          radius={fitCamera ? bounds.radius : undefined}
+          maxUsdcDeployed={maxUsdcDeployed}
+          // With orders, the fitted bounds end just past their ring. The
+          // unfitted showcase keeps the default: its camera cannot see that far out.
+          radius={fitCamera ? bounds.incomingRadius : undefined}
         />
       ))}
 

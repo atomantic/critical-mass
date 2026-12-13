@@ -30,11 +30,17 @@ const FRAG = /* glsl */`
   }
 `
 
+const NOT_INTERACTIVE = { raycast: () => {} }
+
 /**
  * View-dependent atmospheric rim glow (fresnel), additively blended.
  * Replaces flat BackSide opacity spheres. `scale` may be a number or
  * [x, y, z] array for ellipsoid glows (nebula clouds).
- * `pulse` > 0 adds a sine wobble on intensity.
+ * `pulse` > 0 adds a sine wobble on intensity. `intensityScale`, when given,
+ * is called every frame and multiplies the intensity, so a value that changes
+ * outside React (the live price) can drive the glow without a re-render.
+ * `interactive={false}` keeps a glow that is often invisible out of pointer
+ * hit-testing, so clicks on empty space around a body do not select it.
  */
 const FresnelGlow = ({
   size,
@@ -45,6 +51,8 @@ const FresnelGlow = ({
   pulse = 0,
   pulseSpeed = 2,
   segments = 24,
+  intensityScale,
+  interactive = true,
 }) => {
   const materialRef = useRef()
   // A new object on prop change makes R3F re-apply it, which also requests a
@@ -58,13 +66,15 @@ const FresnelGlow = ({
   useFrame((state) => {
     if (!materialRef.current) return
     // R3F copies each uniform onto the material, so write to the material's own
-    materialRef.current.uniforms.uIntensity.value = pulse > 0
+    const base = pulse > 0
       ? intensity + Math.sin(motionTime(state) * pulseSpeed) * pulse
       : intensity
+    materialRef.current.uniforms.uIntensity.value = intensityScale ? base * intensityScale() : base
   })
 
   return (
-    <mesh scale={scale}>
+    // Spread so an interactive glow keeps three's own raycast, never an undefined one.
+    <mesh scale={scale} {...(interactive ? null : NOT_INTERACTIVE)}>
       <sphereGeometry args={[size, segments, segments]} />
       <shaderMaterial
         ref={materialRef}

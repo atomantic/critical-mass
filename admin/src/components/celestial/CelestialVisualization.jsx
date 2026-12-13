@@ -3,10 +3,12 @@ import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { lazy, memo, useMemo, useRef, Suspense } from 'react'
 import { Pause, Play } from '../icons'
-import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from './celestialConstants'
+import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR } from './celestialConstants'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
+import { quoteFormatters } from '../../utils/format.mjs'
+import { FormSelect } from '../ui/FormControls'
 
 const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
 
@@ -14,9 +16,13 @@ const EMPTY_BODIES = []
 const EMPTY_ORDERS = []
 
 /**
- * Card wrapper: header, 3D canvas container, and legend
+ * Card wrapper: header, 3D canvas container, and legend.
+ * `livePrice` (from useLivePrice) is a stable cell, so price ticks reach the
+ * scene's glow and tooltip without re-rendering this card. `onBodySelect`
+ * makes bodies clickable (and adds a body picker for the keyboard); it toggles
+ * the filter, whose current value is `selectedTpOrderId`.
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, onBodySelect, selectedTpOrderId }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -37,14 +43,30 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
     (pendingOrders || []).filter(o => o.side === 'buy' && o.status === 'open'),
   [pendingOrders])
 
-  // Count bodies per tier for legend
-  const tierSummary = useMemo(() => {
+  // Count bodies per tier (and non-markup targets) for legend
+  const { tierSummary, targetModeCounts } = useMemo(() => {
     const counts = {}
+    const modes = { recovery: 0, manual: 0 }
     for (const body of bodies) {
       counts[body.tier] = (counts[body.tier] || 0) + 1
+      if (body.targetMode in modes) modes[body.targetMode] += 1
     }
-    return counts
+    return { tierSummary: counts, targetModeCounts: modes }
   }, [bodies])
+
+  // Bodies with a resting TP can filter Open Orders; `selectedTpOrderId` is the active filter.
+  const selectableBodies = useMemo(() => bodies.filter(b => b.tpOrderId), [bodies])
+  const selectedBody = selectableBodies.find(b => b.tpOrderId === selectedTpOrderId) ?? null
+  const bodyOptions = useMemo(() => {
+    const { formatPrice } = quoteFormatters(quoteCurrency)
+    return [
+      { value: '', label: 'All orders' },
+      ...selectableBodies.map(b => ({
+        value: b.tpOrderId,
+        label: `${TIER_EMOJIS[b.tier] || ''} ${b.tier.replace('_', ' ')} · avg ${formatPrice(b.avgPrice)} · TP ${formatPrice(b.tpPrice)}`,
+      })),
+    ]
+  }, [selectableBodies, quoteCurrency])
 
   // Accessible name for the canvas, since a 3D scene has no text content of
   // its own — mirrors the tier legend below it.
@@ -102,6 +124,8 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
               baseCurrency={baseCurrency}
               quoteCurrency={quoteCurrency}
               motionPaused={motionPaused}
+              livePrice={livePrice}
+              onBodySelect={onBodySelect}
             />
           </Suspense>
         )}
@@ -127,7 +151,35 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
             <span className="text-gray-400">incoming ×{buyOrders.length}</span>
           </div>
         )}
+        {targetModeCounts.recovery > 0 && (
+          <div className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full border border-dashed" style={{ borderColor: RECOVERY_RING_COLOR }} />
+            <span className="text-gray-400">recovery target ×{targetModeCounts.recovery}</span>
+          </div>
+        )}
+        {targetModeCounts.manual > 0 && (
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rotate-45" style={{ backgroundColor: MANUAL_MARKER_COLOR }} />
+            <span className="text-gray-400">manual target ×{targetModeCounts.manual}</span>
+          </div>
+        )}
       </div>
+      {onBodySelect && selectableBodies.length > 0 && (
+        <>
+          <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
+          {/* The same filter without a pointer: keyboard and screen reader users pick the body here. */}
+          <FormSelect
+            className="mt-2 max-w-xs"
+            label="Filter Open Orders by body"
+            value={selectedBody?.tpOrderId ?? ''}
+            options={bodyOptions}
+            onChange={(tpOrderId) => {
+              const target = tpOrderId ? selectableBodies.find(b => b.tpOrderId === tpOrderId) : selectedBody
+              if (target) onBodySelect(target)
+            }}
+          />
+        </>
+      )}
     </Card>
   )
 }

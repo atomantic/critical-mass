@@ -4,6 +4,7 @@ import { motionStep, motionTime } from './frameMotion'
 import { AdditiveBlending, Color, DoubleSide } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import CelestialTooltip from './CelestialTooltip'
+import { useTpGlowScale } from './livePrice'
 import FresnelGlow from './FresnelGlow'
 
 const ARM_COUNT = 3
@@ -159,7 +160,8 @@ const buildDustGeometry = (size) => {
 /**
  * Spiral galaxy body — particle-based spiral arms + bright core + dust layer.
  */
-const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
+const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
+  const tpGlowScale = useTpGlowScale(body, livePrice)
   const mainRef = useRef()
   const dustRef = useRef()
   const discGlow1Ref = useRef()
@@ -209,7 +211,7 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
       </mesh>
 
       {/* Core glow halo — fresnel + additive so it never depth-occludes the arm particles */}
-      <FresnelGlow size={size * 0.3} scale={2.2} color="#EC4899" power={1.8} intensity={hasTP ? 0.7 : 0.55} pulse={hasTP ? 0 : 0.18} segments={16} />
+      <FresnelGlow size={size * 0.3} scale={2.2} color="#EC4899" power={1.8} intensity={hasTP ? 0.7 : 0.55} pulse={hasTP ? 0 : 0.18} segments={16} intensityScale={tpGlowScale} />
 
       {/* Layered disc glows — inner hot, mid warm, outer faint */}
       <mesh ref={discGlow1Ref} rotation={[Math.PI / 2, 0, 0]}>
@@ -261,7 +263,7 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
         />
       </points>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} livePrice={livePrice} />}
     </group>
   )
 }, bodyPropsEqual)
