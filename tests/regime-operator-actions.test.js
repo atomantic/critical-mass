@@ -203,6 +203,27 @@ describe('createOperatorActions (issue #1978)', () => {
       assert.ok(Math.abs(placed[0].cap - 20) < 1e-9, `cap ${placed[0].cap}`);
     });
 
+    it('reports a collapse whose combined sell could not be placed', async () => {
+      const { api, positionState, live } = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        placeBodyTpWithRetry: async () => false,
+      });
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      positionState.celestialBodies = [tied('buy-1', 100, 120), tied('buy-2', 100, 120)];
+      const res = await api.rollupAllBodies();
+      assert.equal(res.success, false);
+      assert.equal(res.mergedCount, 1);
+      assert.match(res.message, /combined sell could not be placed/);
+    });
+
+    it('caps a tied roll-up at the shared sell price when the source cost more', async () => {
+      const { api, positionState, placed } = harness();
+      const source = tied('buy-1', 110, 120);
+      positionState.celestialBodies = [source, tied('buy-2', 100, 120)];
+      await api.manualMergeBody(source.id);
+      assert.ok(105 * (1 + placed[0].cap / 100) <= 120, `cap ${placed[0].cap}`);
+    });
+
     it('a manual roll-up merges into a tied body when none is higher', async () => {
       const { api, positionState } = harness();
       const source = tied('buy-1', 100, 120);

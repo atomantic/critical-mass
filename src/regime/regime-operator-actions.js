@@ -306,7 +306,11 @@ const createOperatorActions = ({
     // Capture pre-merge TP% so the merged body's TP% can only decrease, never increase.
     // Merging cheaper buys lowers avgPrice; capping at prevTpPct ensures the absolute
     // sell price also decreases (new tpPrice = lowerAvgPrice × cappedTpPct < oldTpPrice).
-    const prevTargetTpPct = tpPctOf(targetSnapshot);
+    // Tied sells: measure from the higher average, so a dearer source cannot
+    // lift the combined sell above the shared price (the fee floor still wins).
+    const prevTargetTpPct = tpPctOf(sourceSnapshot.tpPrice === targetSnapshot.tpPrice
+      ? { tpPrice: targetSnapshot.tpPrice, avgPrice: Math.max(sourceSnapshot.avgPrice, targetSnapshot.avgPrice) }
+      : targetSnapshot);
 
     // Snapshot holders are read after cancellation: the source's live TP ID
     // is cleared before the target leg, so that leg uses sourceSnapshot.
@@ -476,37 +480,40 @@ const createOperatorActions = ({
       const capTpPct = target ? tpPctOf(target) : null;
       let mergedCount = 0;
       let lastResult = null;
+      let refusal = null;
+      let unsold = false;
       try {
         for (const source of sources) {
           // A TP fill may have closed it since the collapse began.
           if (!(positionState.celestialBodies || []).some(b => b.id === source.id)) continue;
           const result = await manualMergeBody(source.id, { targetId: target?.id, deferPlacement: true });
           if (!result.success) {
-            return {
-              success: false,
-              message: `Collapse aborted after ${mergedCount} merges: ${result.message}`,
-              mergedCount,
-            };
+            refusal = result.message;
+            break;
           }
           mergedCount++;
           lastResult = result;
         }
-
-        return {
-          success: true,
-          message: `Collapsed ${startCount} bodies into 1 (${mergedCount} merges)`,
-          mergedCount,
-          finalBody: lastResult?.mergedBody || null,
-        };
       } finally {
         const merged = (positionState.celestialBodies || []).find(b => b.id === target?.id);
         if (mergedCount > 0 && merged && !merged.tpOrderId) {
           if (capTpPct != null) merged._maxTpPct = capTpPct;
           await placeBodyTpWithRetry(merged, 'Collapse all');
+          unsold = !merged.tpOrderId;
           saveLiveState();
           if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
         }
       }
+
+      const outcome = refusal
+        ? `Collapse aborted after ${mergedCount} merges: ${refusal}`
+        : `Collapsed ${startCount} bodies into 1 (${mergedCount} merges)`;
+      return {
+        success: !refusal && !unsold,
+        message: unsold ? `${outcome} — the combined sell could not be placed and is pending reconciliation` : outcome,
+        mergedCount,
+        ...(!refusal && { finalBody: lastResult?.mergedBody || null }),
+      };
     });
   };
 
