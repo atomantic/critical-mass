@@ -180,7 +180,8 @@ const createMarketDataRegistry = ({ createMarketDataService, isSupported, servic
    * @param {string} exchange
    * @param {string} [pair]
    * @param {number} [timeoutMs]
-   * @returns {Promise<{drained: boolean}>} drained:false when the join timed out
+   * @returns {Promise<{drained: boolean, settled?: Promise<unknown>}>} drained:false
+   *   when the join timed out; `settled` resolves when it does finish
    */
   const fenceMarketDataService = async (exchange, pair, timeoutMs = FENCE_TIMEOUT_MS) => {
     const key = serviceKey(exchange, pair);
@@ -198,7 +199,7 @@ const createMarketDataRegistry = ({ createMarketDataService, isSupported, servic
     const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
     const drained = await Promise.race([joined, expired]);
     clearTimeout(timer);
-    return { drained: drained === true };
+    return drained === true ? { drained: true } : { drained: false, settled: joined };
   };
 
   /**

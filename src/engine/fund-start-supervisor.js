@@ -135,11 +135,14 @@ const createFundStartSupervisor = ({
   const isStarting = (exchange, pair) => Boolean(entries.get(fundKey(exchange, pair))?.promise);
   /** Wait for in-flight attempts (boot/retry) so a backup captures settled ownership. */
   const settle = () => Promise.allSettled([...entries.values()].map((entry) => entry.promise).filter(Boolean));
+  // A stop keeps its engine registered until the standalone consumer has the
+  // ledger, so ledger writers must not treat that engine as the owner (#3057).
+  const isStopping = (exchange, pair) => stopping.has(fundKey(exchange, pair));
   return { startFund: (payload, exchange, pair) => begin(payload, exchange, pair, false),
     autoResumeFund: (exchange, pair) => begin({}, exchange, pair, true),
     // Backup resume restores funds that were running before the pause, so they
     // keep automatic desired-running supervision (transient failures retry).
     resumeAfterBackup: (exchange, pair) => begin({}, exchange, pair, true, true),
-    wrapStop, cancelAll, getStatus, isStarting, settle };
+    wrapStop, cancelAll, getStatus, isStarting, isStopping, settle };
 };
 module.exports = { createFundStartSupervisor, isTransientStartError };

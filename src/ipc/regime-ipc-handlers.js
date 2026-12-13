@@ -43,9 +43,6 @@ const validateUnaccountedFillsStartDate = (startDate) => {
   return { success: true, startTimestampMs };
 };
 
-/** Upper bound on joining the standalone consumer before an import; matches the start handover fence. */
-const CONVERSION_FENCE_TIMEOUT_MS = 30_000;
-
 /**
  * @param {Object} ipcServer - IPC server exposing onRequest(channel, handler)
  * @param {Object} deps - Engine-owned state and collaborators (all injected so
@@ -56,7 +53,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   const {
     regimeEngines, resolvePair, fundKey, fundLabel, logger, ioProxy,
     getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore,
-    invalidateStandaloneLedger, unaccountedFillsJobs,
+    unaccountedFillsJobs,
     getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe = regimeStateStore.loadRegimeStateSafe,
     loadFundRegimeState,
@@ -65,7 +62,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
-    fenceMarketDataService, startMarketDataService,
+    stoppedFundWrites,
     isStartInFlight, convertingFunds, isDcaImportPending = hasPendingDcaImport,
     isDryRunFund = configUtils.isDryRunFund,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
@@ -468,25 +465,29 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       const parsed = parse?.(payload);
       if (parsed && !parsed.payload) return { success: false, statusCode: 400, error: parsed.error };
       const resolvedPair = resolvePair(exchange, pair);
-      let importer;
-      try {
-        importer = getManualTradeImporter(exchange, resolvedPair);
-      } catch (err) {
-        return { success: false, error: err.message };
-      }
-      // A row's Resume action owns only that intent. Do not sweep unrelated
-      // imports or require an exchange lookup before returning its outcome.
-      if (method === 'resumeBodyImport') return importer.resumeBodyImport(payload || {});
-      // Heal body creations a crash or failed publication interrupted (issue
-      // #1022) before any new import work. Failures are logged by the importer
-      // and leave the intent pending for the next request.
-      await importer.recoverPendingBodyIntents();
-      // Likewise reconcile recovery buys whose placement outcome a crash or
-      // transport error left unrecorded (issue #1058): adopt an order the
-      // exchange holds, release one it positively never received. A failed
-      // lookup keeps that sell blocked from placing another buy.
-      await importer.recoverPendingRecoveryIntents();
-      return importer[method](parsed?.payload ?? (payload || {}));
+      // On a stopped fund the passive consumer is fenced, so the importer's
+      // ledger is the only copy until the write is on disk (issue #3057).
+      return stoppedFundWrites.run(exchange, resolvedPair, 'manual trade import', async () => {
+        let importer;
+        try {
+          importer = getManualTradeImporter(exchange, resolvedPair);
+        } catch (err) {
+          return { success: false, error: err.message };
+        }
+        // A row's Resume action owns only that intent. Do not sweep unrelated
+        // imports or require an exchange lookup before returning its outcome.
+        if (method === 'resumeBodyImport') return importer.resumeBodyImport(payload || {});
+        // Heal body creations a crash or failed publication interrupted (issue
+        // #1022) before any new import work. Failures are logged by the importer
+        // and leave the intent pending for the next request.
+        await importer.recoverPendingBodyIntents();
+        // Likewise reconcile recovery buys whose placement outcome a crash or
+        // transport error left unrecorded (issue #1058): adopt an order the
+        // exchange holds, release one it positively never received. A failed
+        // lookup keeps that sell blocked from placing another buy.
+        await importer.recoverPendingRecoveryIntents();
+        return importer[method](parsed?.payload ?? (payload || {}));
+      });
     });
   };
 
@@ -550,45 +551,11 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 
   /**
-   * Hand a fund whose files a DCA import just rewrote to a fresh standalone
-   * consumer, which loads the post-import ledger and regime state. Not
-   * awaited: the start registers synchronously (so any later start, stop or
-   * import fences it), while its candle fetch and gap recovery can outlast the
-   * gateway's IPC deadline and report a completed import as a failure.
-   */
-  const restartStandaloneConsumer = (exchange, pair) => {
-    const fundLogger = logger(exchange, pair);
-    const label = fundLabel(exchange, pair);
-    const warn = (error) => fundLogger.warn(`⚠️ [${label}] Standalone market-data-service not available after DCA import (${error || 'unknown'}) — fund has no WS service while stopped`, { error: error || 'unknown' });
-    void startMarketDataService(exchange, pair).then((result) => {
-      if (!result?.success) warn(result?.error);
-    }).catch((err) => warn(err.message));
-  };
-
-  /**
    * Run one DCA import with the fund's standalone fill consumer fenced (issue
-   * #2100). That consumer keeps its own in-memory ledger and rewrites the
-   * whole file on its next fill, so a consumer that outlives the import would
-   * erase every imported fill. Caller holds `convertingFunds` for the fund.
+   * #2100). Caller holds `convertingFunds` for the fund.
    */
-  const runFencedImport = async (exchange, pair, { merge, deadlineAt }) => {
-    const label = fundLabel(exchange, pair);
-    const refuse = (error) => ({ success: false, exchange, pair, error, retryable: true });
-    const remaining = () => (deadlineAt === undefined ? Infinity : deadlineAt - Date.now());
-    const expired = () => refuse('The DCA import could not start before the gateway deadline — nothing was changed; try again');
-    if (remaining() <= 0) return expired();
-    const fence = await fenceMarketDataService(exchange, pair, Math.min(CONVERSION_FENCE_TIMEOUT_MS, remaining()));
-    if (!fence?.drained) {
-      // Its old work may still persist: starting a second consumer now would
-      // overlap the writers, exactly as an engine start refuses to.
-      logger(exchange, pair).error(`❌ [${label}] Standalone fill consumer did not finish its in-flight work; DCA import not run`);
-      return refuse('The passive fill monitor is still finishing in-flight work — try the import again in a few seconds');
-    }
-    try {
-      // The gateway serializes its own DCA writers only until its request
-      // deadline; past it, nothing may write state.json from here.
-      if (remaining() <= 0) return expired();
-      invalidateStandaloneLedger(exchange, pair);
+  const runFencedImport = (exchange, pair, { merge, deadlineAt }) =>
+    stoppedFundWrites.fenced(exchange, pair, { action: 'DCA import', deadlineAt }, () => {
       const { executeConversion, mergeToRegime } = require('../dca-legacy/dca-converter');
       // Both entrypoints run as one recoverable transaction (issue #860): an
       // abort before publication leaves every file untouched (executeConversion
@@ -602,13 +569,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       } catch (err) {
         return { success: false, exchange, pair, error: err.message, recoveryPending: err.recoveryPending === true };
       }
-    } finally {
-      // A retained journal still owns these files. Don't let a fill rewrite
-      // the ledger before recovery verifies the original or published bytes.
-      invalidateStandaloneLedger(exchange, pair);
-      if (!isDcaImportPending(exchange, pair)) restartStandaloneConsumer(exchange, pair);
-    }
-  };
+    });
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_CONVERT_DCA, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
@@ -641,6 +602,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     // cancelled — may still build an engine or restore the old consumer.
     if (convertingFunds.has(key)) {
       return { success: false, exchange, pair: resolvedPair, error: 'A DCA import is already running for this fund', retryable: true };
+    }
+    if (stoppedFundWrites.isWriting(key)) {
+      return { success: false, exchange, pair: resolvedPair, error: 'A manual trade import or recalculate is writing this fund\'s files — try again in a few seconds', retryable: true };
     }
     if (isStartInFlight(exchange, resolvedPair)) {
       return { success: false, exchange, pair: resolvedPair, error: 'Regime engine is starting — stop it before converting DCA orders', retryable: true };

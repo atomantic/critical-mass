@@ -317,6 +317,7 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
       saveFundRegimeState: () => { calls.push('saveFundRegimeState'); },
       invalidateStandaloneLedger: () => {},
       getStandaloneLedger: ledgerFor,
+      runStoppedFundWrite: async (_exchange, _pair, _action, write) => write(),
     });
     return { call: handlers.get('regime:recalculate'), calls };
   };

@@ -161,6 +161,7 @@ const createHarness = () => {
     saveFundRegimeState,
     invalidateStandaloneLedger,
     getStandaloneLedger,
+    runStoppedFundWrite: async (_exchange, _pair, _action, write) => write(),
   };
 
   const registry = createFakeRegistry();

@@ -20,6 +20,7 @@ const dcaConverter = require('../src/dca-legacy/dca-converter');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
+const { createStoppedFundWriteFence } = require('../src/engine/stopped-fund-write-fence');
 const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
 const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const { deferred } = require('./helpers/deferred');
@@ -30,6 +31,12 @@ const CONVERT = 'regime:convert-dca';
 
 const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+const createFence = ({ regimeEngines = new Map(), convertingFunds, isStartInFlight, ...deps }) => createStoppedFundWriteFence({
+  regimeEngines, fundKey, fundLabel, logger: silentLogger, convertingFunds, isStartInFlight,
+  isStopInFlight: () => false, invalidateStandaloneLedger: () => {}, isDcaImportPending: () => false,
+  .../** @type {any} */ (deps),
+});
 
 const createFakeRegistry = () => {
   const handlers = new Map();
@@ -44,10 +51,9 @@ const createHarness = ({ fence = async (_exchange, _pair, _timeout) => ({ draine
   const calls = [];
   const fenceTimeouts = [];
   const registry = createFakeRegistry();
-  registerRegimeIpcHandlers(registry, {
-    regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-    readBooleanFlag,
-    invalidateStandaloneLedger: () => calls.push('invalidate'),
+  const invalidateStandaloneLedger = () => calls.push('invalidate');
+  const stoppedFundWrites = createFence({
+    regimeEngines, convertingFunds, isStartInFlight, isDcaImportPending, invalidateStandaloneLedger,
     fenceMarketDataService: (exchange, pair, timeoutMs) => {
       calls.push('fence');
       fenceTimeouts.push(timeoutMs);
@@ -57,6 +63,10 @@ const createHarness = ({ fence = async (_exchange, _pair, _timeout) => ({ draine
       calls.push('start-standalone');
       return start(exchange, pair);
     },
+  });
+  registerRegimeIpcHandlers(registry, {
+    regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
+    readBooleanFlag, stoppedFundWrites,
     isStartInFlight, isDcaImportPending, convertingFunds,
   });
   mock.method(dcaConverter, 'executeConversion', () => {
@@ -313,8 +323,10 @@ const createEngineProcess = ({ fence }) => {
   });
   registerRegimeIpcHandlers(registry, {
     regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-    readBooleanFlag, invalidateStandaloneLedger: () => {},
-    fenceMarketDataService, startMarketDataService,
+    readBooleanFlag,
+    stoppedFundWrites: createFence({
+      regimeEngines, convertingFunds, isStartInFlight: lifecycle.isStartInFlight, fenceMarketDataService, startMarketDataService,
+    }),
     isStartInFlight: lifecycle.isStartInFlight, isDcaImportPending: () => false, convertingFunds,
   });
   mock.method(dcaConverter, 'executeConversion', () => { calls.push('executeConversion'); return { success: true }; });
@@ -333,7 +345,7 @@ describe('regime:convert-dca vs regime:start (issue #2100)', () => {
 
     assert.equal(started.success, false);
     assert.equal(started.retryable, true);
-    assert.match(started.error, /DCA import is in progress/);
+    assert.match(started.error, /DCA import or ledger write is in progress/);
     assert.deepEqual(p.calls, ['fence'], 'the start neither fenced nor restored a consumer');
 
     gate.resolve();
@@ -387,9 +399,12 @@ describe('regime:convert-dca with the real market-data registry (issue #2100)', 
     const regime = createFakeRegistry();
     registerRegimeIpcHandlers(regime, {
       regimeEngines: new Map(), resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-      readBooleanFlag, invalidateStandaloneLedger: () => {},
-      fenceMarketDataService: registry.fenceMarketDataService,
-      startMarketDataService: registry.startMarketDataService,
+      readBooleanFlag,
+      stoppedFundWrites: createFence({
+        convertingFunds: new Set(), isStartInFlight: () => false,
+        fenceMarketDataService: registry.fenceMarketDataService,
+        startMarketDataService: registry.startMarketDataService,
+      }),
       isStartInFlight: () => false, isDcaImportPending: () => false, convertingFunds: new Set(),
     });
     mock.method(dcaConverter, 'executeConversion', () => {

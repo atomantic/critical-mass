@@ -45,7 +45,7 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string, pair: string, isRunning: boolean) => void} saveRegimeRunningFlag - Persists the fund's running flag to disk
  * @property {(exchange: string, pair: string) => {recovered: boolean}} [recoverPendingImport] - Completes/discards an interrupted DCA import; throws when the fund must stay offline (issue #860)
  * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} [drainFundWrites] - Waits for accepted fund callbacks before releasing ownership
- * @property {(exchange: string, pair: string) => boolean} [isConverting] - Whether a DCA-to-Regime import owns the fund's files right now (issue #2100)
+ * @property {(exchange: string, pair: string) => boolean} [isConverting] - Whether a DCA import or stopped-fund ledger write owns the fund's files right now (issues #2100, #3057)
  * @property {(fundKey: string) => unknown} [beforeStop] - Cancel/join retained backup recovery before fund stop
  * @property {() => unknown} [beforeCancelAll] - Cancel/join backup recovery before restore or shutdown
  * @property {() => ReturnType<typeof import('./engine-maintenance').refuseDuringMaintenance>} [isPaused] - Retry maintenance gate
@@ -123,11 +123,11 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
       return { success: false, error: 'Regime engine already running for this fund' };
     }
 
-    // A DCA import is rewriting this fund's files and will hand them to a
-    // fresh standalone consumer when it finishes (issue #2100). Refuse before
+    // A DCA import or stopped-fund write is rewriting this fund's files and
+    // will hand them to a fresh standalone consumer when it finishes (#2100). Refuse before
     // the fence: neither the engine nor a restored consumer may load them now.
     if (isConverting(exchange, resolvedPair)) {
-      return { success: false, error: 'A DCA import is in progress for this fund — click Start again once it finishes', retryable: true };
+      return { success: false, error: 'A DCA import or ledger write is in progress for this fund — click Start again once it finishes', retryable: true };
     }
 
     // Never trade on a mixed DCA-import generation (issue #860): complete or
@@ -308,7 +308,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
   };
   registry.onRequest(IPC_CHANNELS.REGIME_STOP, supervisor.wrapStop(stopFund));
   return { startFund, autoResumeFund, resumeAfterBackup, getStartStatus: supervisor.getStatus,
-    isStartInFlight: supervisor.isStarting, cancelStarts: supervisor.cancelAll, settleStarts: supervisor.settle };
+    isStartInFlight: supervisor.isStarting, isStopInFlight: supervisor.isStopping, cancelStarts: supervisor.cancelAll, settleStarts: supervisor.settle };
 
 };
 

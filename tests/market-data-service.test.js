@@ -3298,7 +3298,7 @@ describe('fenceMarketDataService + handover gap recovery (issue #1008)', () => {
     const accepted = feedConfig.onOrderUpdate(filled);
     await settle();
 
-    assert.deepEqual(await mds.fenceMarketDataService(EXCHANGE, undefined, 20), { drained: false });
+    assert.equal((await mds.fenceMarketDataService(EXCHANGE, undefined, 20)).drained, false);
 
     fetch.open();
     await accepted;
