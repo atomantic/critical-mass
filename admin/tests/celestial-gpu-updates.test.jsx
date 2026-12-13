@@ -77,6 +77,17 @@ const system = (costBasis) => [
 
 const vertexGeometries = () => collect(o => o.isPoints || o.isLine).map(o => o.geometry)
 
+// Names each vertex layer by object type and the attributes it carries
+const layerNames = (geometries) => geometries.map(g => Object.keys(g.attributes).sort().join('+')).sort()
+const LAYERS = [
+  'color+position', // galaxy dust
+  'color+position', // nebula cloud
+  'color+position', // nebula cloud
+  'color+position+size', // galaxy arms
+  'position', // galaxy orbit ring
+  'position', // nebula orbit ring
+]
+
 it('advances the accretion disk and rebuilds vertex buffers when bodies are resized', async () => {
   await show(<HierarchicalOrbit bodies={system(100)} onBodyHover={() => {}} maxUsdcDeployed={1000} />)
   await tick(3)
@@ -84,8 +95,8 @@ it('advances the accretion disk and rebuilds vertex buffers when bodies are resi
   expect(disk.uniforms.uTime.value).toBe(3)
 
   const before = vertexGeometries()
-  // Orbit ring(s), galaxy arms and dust, nebula cloud(s)
-  expect(before.some(g => g.attributes.size)).toBe(true)
+  expect(layerNames(before)).toEqual(LAYERS)
+  expect(collect(o => o.isLine)).toHaveLength(2)
   const spans = before.map(g => { g.computeBoundingSphere(); return g.boundingSphere.radius })
   let disposed = 0
   before.forEach(g => g.addEventListener('dispose', () => { disposed += 1 }))
@@ -93,7 +104,7 @@ it('advances the accretion disk and rebuilds vertex buffers when bodies are resi
   await show(<HierarchicalOrbit bodies={system(900)} onBodyHover={() => {}} maxUsdcDeployed={1000} />)
 
   const after = vertexGeometries()
-  expect(after).toHaveLength(before.length)
+  expect(layerNames(after)).toEqual(LAYERS)
   after.forEach((geometry, i) => {
     expect(geometry).not.toBe(before[i])
     geometry.computeBoundingSphere()
