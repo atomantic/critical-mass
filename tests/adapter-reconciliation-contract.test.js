@@ -11,7 +11,6 @@ const { ORDER_STATUS, normalizeOrderStatus, isOpenStatus, isTerminalStatus } = r
 const { useVirtualClock } = require('./virtual-clock');
 const { createCoinbaseAdapter, RECONCILIATION_MAX_PAGES } = require('../src/adapters/coinbase/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
-const { retryBudgetsFor } = require('../src/engine/stopped-fund-order-tracker');
 const { validateAdapter } = require('../src/adapters/base-adapter');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 
@@ -123,7 +122,7 @@ const mockCryptocomTradeReads = (now, trades) => {
 
 describe('adapter fill reconciliation contract (issue #252)', () => {
   for (const testCase of cases) {
-    it(`${testCase.name} returns normalized fills and reports whether order fills are durable`, async () => {
+    it(`${testCase.name} returns normalized fills`, async () => {
       const calls = [];
       global.fetch = fetchFixture(async (url, options = {}) => {
         calls.push({ url: String(url), options });
@@ -131,7 +130,6 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
       });
 
       const adapter = testCase.create(writeKeys(testCase.name));
-      assert.equal(adapter.capabilities.durableOrderFills, testCase.name === 'coinbase');
 
       const fills = await adapter.getReconciliationFills(testCase.pair, Date.now() - 1000);
       assert.deepEqual(fills, [testCase.expected]);
@@ -466,14 +464,6 @@ describe('adapter order status contract', () => {
       }
     });
   }
-
-  it('keeps the stopped-fund retry budgets: unbounded for Coinbase, 6 hours for Gemini and Crypto.com', () => {
-    const SIX_HOURS = 6 * 60 * 60 * 1000;
-    const budgets = Object.fromEntries(cases.map(c => [c.name, retryBudgetsFor(c.create(writeKeys(c.name)))]));
-    assert.deepEqual(budgets.coinbase, { filledMs: Infinity, cancelMs: Infinity });
-    assert.deepEqual(budgets.gemini, { filledMs: SIX_HOURS, cancelMs: SIX_HOURS });
-    assert.deepEqual(budgets.cryptocom, { filledMs: SIX_HOURS, cancelMs: SIX_HOURS });
-  });
 
   it('validateAdapter requires every order and market-data method on all three adapters', () => {
     const methods = [

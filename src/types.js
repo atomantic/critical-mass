@@ -590,7 +590,6 @@
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
- * @property {{durableOrderFills: boolean}} [capabilities] - True when getOrderFills never ages fills out (Coinbase); false when fills are rebuilt from recent-trade windows (Gemini, Crypto.com)
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[] & {incomplete?: boolean, coveredThrough?: number}>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
  * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member

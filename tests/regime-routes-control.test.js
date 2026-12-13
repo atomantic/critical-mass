@@ -536,59 +536,28 @@ describe('POST /api/:exchange/regime/convert-dca', () => {
 describe('POST /api/:exchange/regime/convert-dca import admission and deadlines', () => {
   afterEach(() => mock.restoreAll());
 
-  it('forwards concurrent imports so the engine can refuse a second import for the fund', async () => {
-    const { deferred } = require('./helpers/deferred');
-    const { setImmediate: nextTurn } = require('node:timers/promises');
+  it('runs an import through the real engine handler and relays its result', async () => {
     const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
     const dcaConverter = require('../src/dca-legacy/dca-converter');
-    const fenceEntered = deferred();
-    const finishFence = deferred();
     const handlers = new Map();
     const execute = mock.method(dcaConverter, 'executeConversion', () => ({ imported: 1 }));
     const deps = {
       fundKey, fundLabel,
       regimeEngines: new Map(),
-      convertingFunds: new Set(),
       logger: () => ({ warn() {}, error() {} }),
       isStartInFlight: () => false,
       isDcaImportPending: () => false,
-    };
-    const stoppedFundWrites = createStoppedFundWriteFence({
-      ...deps,
-      isStopInFlight: () => false,
       invalidateStandaloneLedger() {},
-      fenceMarketDataService: () => {
-        fenceEntered.resolve();
-        return finishFence.promise;
-      },
-      startMarketDataService: async () => ({ success: true }),
-    });
+    };
+    const stoppedFundWrites = createStoppedFundWriteFence({ ...deps, isStopInFlight: () => false });
     registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
       resolvePair: (_exchange, pair) => pair,
       readBooleanFlag, stoppedFundWrites, ...deps,
     });
     const app = setupApp((channel, payload, exchange, pair) => handlers.get(channel)(payload, exchange, pair));
-    const endpoint = 'POST /api/:exchange/regime/convert-dca';
-    const req = reqFor({ preview: false });
-    const first = invoke(app, endpoint, req);
-    let second;
-    try {
-      await Promise.race([fenceEntered.promise, first.then(() => assert.fail('import settled before entering the fence'))]);
-      second = invoke(app, endpoint, req);
-      const refusal = await Promise.race([
-        second,
-        nextTurn().then(() => assert.fail('the second import waited for the first import to finish')),
-      ]);
-      assert.equal(refusal.statusCode, 400);
-      assert.deepEqual(refusal.body, {
-        success: false, exchange: 'cryptocom', pair: 'CRO_USD',
-        error: 'A DCA import is already running for this fund', retryable: true,
-      });
-    } finally {
-      finishFence.resolve({ drained: true });
-      await Promise.all([first, second]);
-    }
-    const res = await first;
+
+    const res = await invoke(app, 'POST /api/:exchange/regime/convert-dca', reqFor({ preview: false }));
+
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.deepEqual(res.body, { success: true, preview: false, exchange: 'cryptocom', pair: 'CRO_USD', imported: 1 });
     assert.equal(execute.mock.callCount(), 1);

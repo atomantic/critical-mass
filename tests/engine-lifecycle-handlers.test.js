@@ -8,15 +8,13 @@
  * src/ipc/ipc-server.js's `onRequest(channel, handler)` surface) — no
  * handler source is copied or re-evaluated here. Only the handlers'
  * *dependencies* (engine factory, market-data functions, persistence,
- * callbacks) are faked, so the exclusive fill-ledger handover (issue #1008)
- * — engine drained and flushed before the standalone consumer starts, and
- * the standalone consumer fenced and joined before an engine is built — is
- * exercised directly instead of only through HTTP-proxy tests (which stub
- * IPC entirely) or isolated market-data-service tests (which never invoke
- * these handlers). The final suite joins consumers that own real fill
- * ledgers over disposable storage.
+ * callbacks) are faked, so the handover — engine drained and flushed before
+ * the standalone market-data service starts, and that service stopped before
+ * an engine is built — is exercised directly instead of only through
+ * HTTP-proxy tests (which stub IPC entirely) or isolated market-data-service
+ * tests (which never invoke these handlers).
  */
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
@@ -81,7 +79,6 @@ const createHarness = (overrides = {}) => {
   const invalidKeysExchanges = new Set(); // exchanges whose adapter reports no valid keys
   const calls = []; // ordered log of side-effecting dependency calls
   const marketDataQueues = new Map(); // fundKey -> array of results, shifted per call
-  const fenceQueues = new Map(); // fundKey -> array of fence results, shifted per call
   const engineFactories = new Map(); // fundKey -> () => fake engine
 
   const resolvePair = (exchange, pair) => {
@@ -117,10 +114,8 @@ const createHarness = (overrides = {}) => {
     return next;
   };
 
-  const fenceMarketDataService = async (exchange, pair) => {
-    calls.push({ op: 'fenceMarketDataService', exchange, pair });
-    const queue = fenceQueues.get(fundKey(exchange, pair)) || [];
-    return queue.length ? queue.shift() : { drained: true };
+  const stopMarketDataService = (exchange, pair) => {
+    calls.push({ op: 'stopMarketDataService', exchange, pair });
   };
 
   const invalidateStandaloneLedger = (exchange, pair) => {
@@ -145,7 +140,7 @@ const createHarness = (overrides = {}) => {
     createRegimeEngine,
     createEngineCallbacks,
     startMarketDataService,
-    fenceMarketDataService,
+    stopMarketDataService,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
   };
@@ -163,7 +158,6 @@ const createHarness = (overrides = {}) => {
     invalidKeysExchanges,
     calls,
     marketDataQueues,
-    fenceQueues,
     engineFactories,
   };
 };
@@ -316,54 +310,15 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(result.pair, PAIR_A);
       assert.deepEqual(result.status, { mode: 'RUNNING' });
       assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), true);
-      const fenceIdx = firstIndex(h.calls, 'fenceMarketDataService', PAIR_A);
+      const stopIdx = firstIndex(h.calls, 'stopMarketDataService', PAIR_A);
       const createIdx = firstIndex(h.calls, 'createRegimeEngine', PAIR_A);
-      assert.ok(fenceIdx > -1 && fenceIdx < createIdx, 'standalone consumer fenced and joined before the engine loads the ledger');
-      assert.ok(firstIndex(h.calls, 'invalidateStandaloneLedger', PAIR_A) > fenceIdx);
+      assert.ok(stopIdx > -1 && stopIdx < createIdx, 'standalone service stopped before the engine starts');
+      assert.ok(firstIndex(h.calls, 'invalidateStandaloneLedger', PAIR_A) > stopIdx);
       assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 0, 'no standalone consumer while the engine owns the fund');
       assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_A)), true);
     });
 
-    it('uses the latest dry-run setting after the standalone consumer drains', async () => {
-      let dryRun = false;
-      /** @type {PromiseWithResolvers<void>} */
-      const fenceStarted = Promise.withResolvers();
-      const fenceCompleted = Promise.withResolvers();
-      const h = createHarness({
-        getFundConfig: () => ({ dryRun }),
-        fenceMarketDataService: () => {
-          fenceStarted.resolve();
-          return fenceCompleted.promise;
-        },
-      });
-      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
-
-      const start = h.start({}, EXCHANGE, PAIR_A);
-      await fenceStarted.promise;
-      dryRun = true;
-      fenceCompleted.resolve({ drained: true });
-
-      assert.equal((await start).success, true);
-      assert.equal(h.calls.find(({ op }) => op === 'createRegimeEngine').fundConfig.dryRun, true);
-    });
-
-    it('builds no engine and starts no writer when the standalone consumer cannot confirm its drain', async () => {
-      const h = createHarness();
-      h.fenceQueues.set(fundKey(EXCHANGE, PAIR_A), [{ drained: false }]);
-      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
-
-      const result = await h.start({}, EXCHANGE, PAIR_A);
-
-      assert.equal(result.success, false);
-      assert.equal(result.retryable, true);
-      assert.match(result.error, /passive fill monitor is still finishing in-flight work/);
-      assert.equal(firstIndex(h.calls, 'createRegimeEngine'), -1, 'the old writer may still persist — no engine may load the ledger');
-      assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 0, 'no replacement consumer either');
-      assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
-      assert.equal(firstIndex(h.calls, 'saveRegimeRunningFlag'), -1);
-    });
-
-    it('restores passive monitoring when the engine factory throws after the fence', async () => {
+    it('restores passive monitoring when the engine factory throws', async () => {
       const h = createHarness();
       h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => { throw new Error('corrupted ledger'); });
 
@@ -371,7 +326,7 @@ describe('engine-lifecycle-handlers', () => {
 
       assert.equal(result.success, false);
       assert.equal(result.needsOperator, true);
-      assert.ok(firstIndex(h.calls, 'startMarketDataService', PAIR_A) > firstIndex(h.calls, 'fenceMarketDataService', PAIR_A));
+      assert.ok(firstIndex(h.calls, 'startMarketDataService', PAIR_A) > firstIndex(h.calls, 'stopMarketDataService', PAIR_A));
     });
 
     it('keeps the failed engine as sole owner and starts no consumer when its cleanup fails', async () => {
@@ -421,7 +376,7 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(h.calls.length, 0);
     });
 
-    it('drains and flushes the engine before the standalone consumer loads the ledger, then releases ownership', async () => {
+    it('drains and flushes the engine before the standalone service starts, then releases ownership', async () => {
       const drains = [];
       const h = createHarness({ drainFundWrites: async (exchange, pair) => { drains.push(pair); return { drained: true }; } });
       h.regimeEngines.set(fundKey(EXCHANGE, PAIR_A), createFakeEngine(h.calls, EXCHANGE, PAIR_A));
@@ -436,7 +391,7 @@ describe('engine-lifecycle-handlers', () => {
       const flagIdx = firstIndex(h.calls, 'saveRegimeRunningFlag', PAIR_A);
 
       assert.ok(stopIdx > -1 && startIdx > -1 && flagIdx > -1);
-      assert.ok(stopIdx < startIdx, 'the consumer must not load the ledger until the engine has flushed it');
+      assert.ok(stopIdx < startIdx, 'the standalone service starts only after the engine has flushed');
       assert.ok(stopIdx < flagIdx && flagIdx < startIdx, 'stop intent is persisted before the handover (#1552)');
       assert.equal(h.calls[startIdx].engineRegistered, true, 'the engine keeps the fund until the transfer completes');
       assert.ok(firstIndex(h.calls, 'invalidateStandaloneLedger', PAIR_A) > startIdx);
@@ -803,166 +758,6 @@ it('defers retries during maintenance and backup pause even after the maintenanc
     setEngineBackupPaused(false);
     await h.cancelStarts({ shutdown: true });
   }
-});
-
-// Issue #1008: each consumer holds its own in-memory fill ledger and every
-// persist replaces the whole file, so an overlapping handover erases the
-// other owner's fills. These join consumers that own REAL ledgers over a
-// disposable data dir and assert that nothing either owner persisted is lost
-// on the replacement's next write.
-describe('exclusive fill-ledger handover over real ledgers (issue #1008)', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
-  const fundPaths = require('../src/config/fund-paths');
-  const { createFillLedger } = require('../src/ledger/fill-ledger');
-  const originalDir = fundPaths.getExchangeDataDir;
-  const LEDGER_EXCHANGE = 'test-1008';
-  let root;
-
-  const openLedger = () => createFillLedger(LEDGER_EXCHANGE, PAIR_A, PAIR_A, { quiet: true });
-  const fill = (tradeId, orderId, side = 'buy') => ({ tradeId, orderId, side, price: 100, size: 1, totalCommission: 0.1, timestamp: Date.now() });
-  const onDisk = () => new Map(openLedger().getAllFills().map((f) => [f.tradeId, f]));
-
-  /**
-   * Standalone consumer modelled on market-data-service: it loads its own
-   * ledger on start, its order work re-checks the stop fence after every
-   * await, and its fence joins that work before resolving.
-   */
-  const createStandaloneConsumer = () => {
-    const consumer = { ledger: null, stopped: true, inflight: new Set(), persisted: [] };
-    consumer.start = async () => {
-      consumer.ledger = openLedger();
-      consumer.stopped = false;
-      return { success: true };
-    };
-    consumer.fence = async () => {
-      consumer.stopped = true;
-      await Promise.allSettled([...consumer.inflight]);
-      return { drained: true };
-    };
-    /** Deliver an order fill; `gate` stands in for the REST fill fetch. */
-    consumer.deliver = (f, gate = Promise.resolve()) => {
-      if (consumer.stopped) return Promise.resolve(false);
-      const work = gate.then(() => {
-        if (consumer.stopped) return false;
-        consumer.ledger.ingestFill(f);
-        consumer.persisted.push(f.tradeId);
-        return true;
-      }).finally(() => consumer.inflight.delete(work));
-      consumer.inflight.add(work);
-      return work;
-    };
-    return consumer;
-  };
-
-  /** Lifecycle harness whose market-data deps drive one standalone consumer. */
-  const ledgerHarness = (consumer, overrides = {}) => createHarness({
-    startMarketDataService: async () => consumer.start(),
-    fenceMarketDataService: async () => consumer.fence(),
-    ...overrides,
-  });
-
-  beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-1008-'));
-    fundPaths.getExchangeDataDir = (exchange) => {
-      const dir = path.join(root, exchange);
-      fs.mkdirSync(dir, { recursive: true });
-      return dir;
-    };
-    openLedger().ingestFill(fill('A', 'buy-a'));
-  });
-
-  afterEach(() => {
-    fundPaths.getExchangeDataDir = originalDir;
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  it('stop: the engine\'s final admitted fill and booking survive the standalone consumer\'s next write', async () => {
-    const consumer = createStandaloneConsumer();
-    const h = ledgerHarness(consumer);
-    const engineLedger = openLedger();
-    h.regimeEngines.set(fundKey(EXCHANGE, PAIR_A), {
-      ...createFakeEngine(h.calls, EXCHANGE, PAIR_A),
-      // A fill handler already past the gate books B and its TP while stopping.
-      stop: async () => {
-        engineLedger.ingestFill(fill('B', 'buy-b'));
-        engineLedger.annotateFillsByOrderId('buy-b', { sellOrderId: 'tp-b' });
-        engineLedger.persist({ force: true });
-        return {};
-      },
-    });
-
-    const result = await h.stop({}, EXCHANGE, PAIR_A);
-    assert.equal(result.success, true);
-
-    // The consumer's next fill rewrites the file from its own snapshot.
-    assert.equal(await consumer.deliver(fill('C', 'buy-c')), true);
-
-    const disk = onDisk();
-    assert.deepEqual([...disk.keys()].sort(), ['A', 'B', 'C']);
-    assert.equal(disk.get('B').sellOrderId, 'tp-b', 'booking annotation survives too');
-  });
-
-  it('start: the engine loads only after the consumer\'s accepted work lands, and nothing the consumer persisted is lost', async () => {
-    const consumer = createStandaloneConsumer();
-    await consumer.start();
-    assert.equal(await consumer.deliver(fill('D', 'buy-d')), true);
-    const fetching = deferred();
-    const accepted = consumer.deliver(fill('E', 'buy-e'), fetching.promise);
-
-    const engineReady = deferred();
-    let engineLedger = null;
-    const h = ledgerHarness(consumer);
-    h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => {
-      engineLedger = openLedger();
-      return { ...createFakeEngine(h.calls, EXCHANGE, PAIR_A), start: () => engineReady.promise };
-    });
-
-    const started = h.start({}, EXCHANGE, PAIR_A);
-    await settle();
-    assert.equal(engineLedger, null, 'no engine ledger while the consumer still has work in flight');
-
-    fetching.resolve();
-    await accepted;
-    await settle();
-    assert.ok(engineLedger, 'engine built once the consumer was joined');
-
-    // The feed keeps delivering while engine startup awaits — fenced now.
-    assert.equal(await consumer.deliver(fill('F', 'buy-f')), false);
-    engineReady.resolve({ success: true });
-    assert.equal((await started).success, true);
-
-    engineLedger.ingestFill(fill('G', 'buy-g'));
-
-    const disk = onDisk();
-    for (const tradeId of ['A', 'D', ...consumer.persisted, 'G']) {
-      assert.ok(disk.has(tradeId), `${tradeId} must survive the engine's next persist`);
-    }
-    assert.equal(disk.has('F'), false, 'a fenced consumer writes nothing; the engine reconciles that fill');
-  });
-
-  it('start failure hands the fund back to a consumer that loads the released engine\'s final ledger', async () => {
-    const consumer = createStandaloneConsumer();
-    await consumer.start();
-    const h = ledgerHarness(consumer);
-    h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => {
-      const engineLedger = openLedger();
-      return {
-        ...createFakeEngine(h.calls, EXCHANGE, PAIR_A),
-        start: async () => {
-          engineLedger.ingestFill(fill('R', 'buy-r')); // startup recovery booked a fill
-          return { success: false, error: 'exchange unreachable' };
-        },
-      };
-    });
-
-    assert.equal((await h.start({}, EXCHANGE, PAIR_A)).success, false);
-    assert.equal(consumer.stopped, false, 'passive monitoring restored');
-    assert.equal(await consumer.deliver(fill('S', 'buy-s')), true);
-
-    assert.deepEqual([...onDisk().keys()].sort(), ['A', 'R', 'S']);
-  });
 });
 
 it('admits the internal backup-resume start while paused but defers its retries (#1025)', async () => {

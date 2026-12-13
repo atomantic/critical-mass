@@ -8,14 +8,16 @@ const { trackPendingWrite } = require('../storage/pending-writes');
  * - Real-time price updates
  * - ATR and volatility calculations
  * - Regime detection (passive, no trading)
+ * - The stopped fund's open orders, from its saved position
  *
  * This allows the UI to show live data before starting the engine.
  *
- * This file is the passive ticker / metrics service and its wiring. The rest
- * lives beside it and is re-exported from here: order-mailbox.js (timer
- * tracker, order mailbox), stopped-fund-order-tracker.js (fill ingestion,
- * cancelled-order settlement, order retry chains) and
- * market-data-registry.js (one service per fund; start / stop / fence).
+ * It never writes the fund's files. A fill that lands while the fund is
+ * stopped is booked once, when the fund next starts, by startup recovery
+ * (regime-startup-recovery.js), which asks the exchange about every saved
+ * take-profit and entry order (issue #3060). The registry (one service per
+ * fund; start / stop) lives in market-data-registry.js and is re-exported
+ * from here.
  */
 
 const { createWebSocketFeed } = require('../websocket-feed');
@@ -25,12 +27,11 @@ const { getAdapter, isSupported } = require('../adapters');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('./health-monitor');
 const { getRegimeConfig, getFundConfig, getDefaultPair } = require('../config/config-utils');
 const { loadFundRegimeState, evictFundRegimeStateReadOnly } = require('../regime/regime-state-store');
-const { createFillLedger } = require('../ledger/fill-ledger');
+const { isFilledStatus, isTerminalStatus } = require('./order-status');
 const { fundKey } = require('../shared-utils');
 const { buildStoppedRegimeStatus } = require('../regime/regime-status');
 const { createContextLogger } = require('../logger');
 const { createMarketDataRegistry } = require('./market-data-registry');
-const { createStoppedFundOrderTracker } = require('./stopped-fund-order-tracker');
 
 /** Interval between periodic REST metrics updates (ms) */
 const METRICS_INTERVAL_MS = 60000;
@@ -50,7 +51,6 @@ const createMarketDataService = (exchange, pair) => {
   let logger = createContextLogger({ exchange, pair: resolvedPair });
   let wsFeed = null;
   let regimeDetector = null;
-  let fillLedger = null;
   // Created in start() once config is available; instruments getActiveAdapter()'s
   // REST calls (issue #228). Null until start() runs, or until a test injects
   // one via _test.injectHealthMonitor — instrumentAdapterForHealth no-ops when
@@ -109,39 +109,9 @@ const createMarketDataService = (exchange, pair) => {
    * Start the market data service
    */
   const start = async () => {
-    // Initialize the fill ledger BEFORE credentials/config — createFillLedger
-    // auto-loads from disk and throws on cold-start corruption (refuses to
-    // boot empty so a subsequent persist can't overwrite a recoverable file
-    // with only post-start fills). Surfacing that as {success:false} early
-    // lets callers like the regime:stop IPC handler decide whether to
-    // proceed without WS handover. There is no point authenticating if we
-    // can't read the ledger anyway, and front-loading the throw makes the
-    // failure path testable without mocking credentials.
     const fundConfig = getFundConfig(exchange, resolvedPair);
     productId = fundConfig.productId || resolvedPair || 'BTC-USDC';
     logger = createContextLogger({ exchange, pair: resolvedPair || productId });
-    try {
-      fillLedger = createFillLedger(exchange, productId, resolvedPair);
-    } catch (err) {
-      // Log full detail (absolute path + parser error) server-side; return
-      // a sanitized message to the IPC client (regime:stop relays this
-      // back to the operator) so filesystem internals stay in engine logs.
-      logger.warn(`⚠️ [${exchange}] Market data service: Fill ledger init failed: ${err.message}`, {
-        error: err.message,
-      });
-      return { success: false, error: `Fill ledger init failed for ${exchange}/${resolvedPair} — see engine logs for details` };
-    }
-
-    // load() guesses the current cycle as the latest one with sells < buys, but
-    // holdback leaves every finished cycle in that state — so after a cycle
-    // closes (or an operator reset) it would pick the finished cycle and file
-    // fills recorded while stopped there. Anchor on the persisted boundary the
-    // engine itself restores at boot (regime-engine restorePersistedCycleId).
-    const persistedPosition = loadFundRegimeState(exchange, resolvedPair)?.position;
-    const persistedCycleId = persistedPosition?.activeCycleId;
-    if (typeof persistedCycleId === 'string' && /^cycle-\d+$/.test(persistedCycleId)) {
-      fillLedger.setCurrentCycleId(persistedCycleId, persistedPosition.activeCycleStartedAt ?? null);
-    }
 
     // Create the health monitor BEFORE the first adapter call so
     // getActiveAdapter() (used below and by every REST call site) wraps the
@@ -174,16 +144,8 @@ const createMarketDataService = (exchange, pair) => {
     // Create regime detector for passive monitoring
     regimeDetector = createRegimeDetector(exchange, config, {}, resolvedPair || productId);
 
-    // Load any tracked orders from saved regime state.
-    const savedState = loadFundRegimeState(exchange, resolvedPair);
-    trackPersistedOrders(savedState.position);
-    const bodyTpCount = (savedState.position?.celestialBodies || []).filter(b => b.tpOrderId).length;
-    if (bodyTpCount > 0) {
-      logger.info(`📋 [${exchange}] Market data service tracking ${bodyTpCount} body TP(s)`, {
-        orderType: 'body_tp',
-        orderCount: bodyTpCount,
-      });
-    }
+    // Seed the open orders shown on the stopped-fund status.
+    trackPersistedOrders(loadFundRegimeState(exchange, resolvedPair).position);
 
     // Create WebSocket feed
     wsFeed = createWebSocketFeed(exchange, {
@@ -239,16 +201,11 @@ const createMarketDataService = (exchange, pair) => {
 
     // Initial metrics fetch
     await runMetrics();
-    // A stop that landed during the fetch fenced this service: it must not
-    // touch the ledger again, not even to recover the handover gap below.
-    if (timerTracker.isStopped()) return { success: false, error: 'stopped during start' };
-
-    const gapRecovery = await recoverHandoverGap();
 
     logger.info(`📊 [${exchange}] Market data service started for ${productId}`, {
       productId,
     });
-    return { success: true, gapRecovery };
+    return { success: true };
   };
 
   /**
@@ -261,9 +218,8 @@ const createMarketDataService = (exchange, pair) => {
     lastStatusEmit = now;
 
     // Use cached regime state to avoid disk reads every second — only for
-    // seeding trackPersistedOrders (new body TPs created since startup so
-    // the WS feed can detect their fills/cancels while the engine is
-    // stopped). Status synthesis below always re-reads via
+    // re-seeding trackPersistedOrders (orders saved since startup, e.g. by a
+    // manual trade import). Status synthesis below always re-reads via
     // buildStoppedRegimeStatus so lifecycle/P&L changes (e.g. an operator
     // edit, or another process closing the fund) aren't held stale for up
     // to REGIME_STATE_CACHE_MS.
@@ -274,10 +230,9 @@ const createMarketDataService = (exchange, pair) => {
     // every tick, the same as the engine's own IPC handler and the HTTP
     // gateway fallback — previously
     // this path broadcast the un-rederived persisted position, drifting from
-    // the other two enrichment paths. Drops persisted TPs the WS feed has
-    // already confirmed are no longer open (filled/cancelled while the
-    // engine was stopped) via getOrderStatus — the engine can't refresh
-    // state until it restarts, but we should not show phantom rows.
+    // the other two enrichment paths. Drops persisted orders the WS feed has
+    // already reported filled or cancelled via getOrderStatus — the engine
+    // books them when it restarts, but we should not show phantom rows.
     //
     // This runs inside the WebSocket message listener, where a throw is an
     // uncaughtException that exits the whole engine process — every fund on
@@ -360,38 +315,65 @@ const createMarketDataService = (exchange, pair) => {
   // the require cache (market-data-service destructures getAdapter at
   // module load, so cache patches arrive too late).
   let _adapterOverride = null;
-  // Every call site goes through this getter (start()'s initial adapter,
-  // ingestNewFillsForOrder's ingestDeps, retry chains, cancel catch-up), so
-  // wrapping here instruments the full set of REST call sites in one place
-  // (issue #228) rather than at each individual call. instrumentAdapterForHealth
-  // no-ops (returns the adapter unwrapped) when healthMonitor is still null
-  // (pre-start, or in tests that don't inject one).
+  // start() and the metrics interval go through this getter, so wrapping here
+  // instruments every REST call site in one place (issue #228).
+  // instrumentAdapterForHealth no-ops (returns the adapter unwrapped) when
+  // healthMonitor is still null (pre-start, or in tests that don't inject one).
   const getActiveAdapter = () => instrumentAdapterForHealth(_adapterOverride || getAdapter(exchange), healthMonitor);
 
-  // Tracked orders, stopped-fund fill ingestion and the order retry chains
-  // (stopped-fund-order-tracker). logger, fillLedger and productId go in as
-  // accessors because start() and the _test injectors reassign them.
-  const {
-    trackedOrders, timerTracker, orderMailbox,
-    pendingTerminalRetries, pendingPartialRetries,
-    trackPersistedOrders, recoverHandoverGap, handleOrderUpdate,
-    getOpenOrders, getOrderStatus, trackOrder, untrackOrder,
-  } = createStoppedFundOrderTracker({
-    exchange,
-    resolvedPair,
-    getLogger: () => logger,
-    getFillLedger: () => fillLedger,
-    getProductId: () => productId,
-    getActiveAdapter,
-  });
+  // The stopped fund's open orders, from its saved position: body TPs (sell),
+  // pending entries and ladder entries (buy). orderId -> { type, price, size,
+  // placedAt, status }. Rebuilt from each fresh read of the saved position;
+  // an order keeps the status the WS feed last reported for it.
+  /** @type {Map<string, {type: string, price: number, size: number, placedAt: number, status: string, bodyId?: string, sizeUsdc?: number}>} */
+  let trackedOrders = new Map();
 
-  // The WS feed does not await this callback, and an unhandled rejection makes
-  // process-guard exit the whole exchange engine.
-  const onOrderUpdate = (order) => handleOrderUpdate(order).catch((err) =>
-    logger.error(`❌ [${exchange}] Stopped-fund order update failed: ${err.message}`, {
-      orderId: order?.orderId,
-      error: err.message,
-    }));
+  const trackPersistedOrders = (pos) => {
+    const next = new Map();
+    const add = (orderId, order) => {
+      if (!orderId || next.has(orderId)) return;
+      next.set(orderId, { ...order, status: trackedOrders.get(orderId)?.status || 'open' });
+    };
+    for (const body of (pos?.celestialBodies || [])) {
+      add(body.tpOrderId, {
+        type: 'body_tp',
+        price: body.tpPrice || 0,
+        size: body.assetOnOrder || body.assetQty || 0,
+        placedAt: body.lastMergedAt || body.createdAt || Date.now(),
+        bodyId: body.id,
+      });
+    }
+    for (const [entries, type] of [[pos?.pendingEntryOrders, 'entry'], [pos?.pendingLadderOrders, 'ladder_entry']]) {
+      for (const e of (entries || [])) {
+        add(e.orderId, { type, price: e.price || 0, size: e.assetQty || 0, sizeUsdc: e.sizeUsdc, placedAt: e.placedAt || Date.now() });
+      }
+    }
+    trackedOrders = next;
+  };
+
+  /**
+   * WS order update (the Coinbase user channel). Marks a tracked order that
+   * filled or was cancelled so the status stops listing it as open. Nothing is
+   * written: the next engine start books the fill from the exchange.
+   */
+  const onOrderUpdate = (data) => {
+    const order = trackedOrders.get(data?.orderId);
+    if (!order || !isTerminalStatus(data)) return;
+    order.status = isFilledStatus(data) ? 'filled' : 'cancelled';
+  };
+
+  /** Tracked orders still open. */
+  const getOpenOrders = () => [...trackedOrders]
+    .filter(([, order]) => order.status === 'open')
+    .map(([orderId, order]) => ({ orderId, ...order }));
+
+  /**
+   * A tracked order's status ('open' / 'filled' / 'cancelled'), or null when
+   * it is not tracked. The stopped-fund status uses it to drop orders the WS
+   * feed has reported closed.
+   * @param {string} orderId
+   */
+  const getOrderStatus = (orderId) => trackedOrders.get(orderId)?.status ?? null;
 
   /**
    * Update volatility metrics via REST API
@@ -450,14 +432,6 @@ const createMarketDataService = (exchange, pair) => {
       wsFeed.disconnect();
       wsFeed = null;
     }
-
-    // Cancel any pending cancel-retry / untrack timers so they can't fire
-    // against this service's now-stale fillLedger after a replacement
-    // service has taken over and overwrite its writes.
-    timerTracker.cancelAll();
-    // Drop pending order work and settle its callers; an in-flight pass
-    // settles its key (and pending-writes entry) once its await returns.
-    orderMailbox.stop();
 
     // This service is stopped when the fund's engine takes over (regime:start
     // handover) or the fund is torn down, so this is the "starts running"
@@ -548,8 +522,6 @@ const createMarketDataService = (exchange, pair) => {
     isConnected: () => isConnected,
     getOpenOrders,
     getOrderStatus,
-    trackOrder,
-    untrackOrder,
     setOnStatusUpdate,
     // Health state (issue #228) — null until start() creates the monitor (or
     // a test injects one via _test.injectHealthMonitor).
@@ -558,15 +530,10 @@ const createMarketDataService = (exchange, pair) => {
     getHealthState: () => (healthMonitor
       ? { ...healthMonitor.getState(), userChannel: wsFeed?.getStatus?.().userChannel ?? null }
       : null),
-    // Resolves once order work accepted before stop() has finished. Queued
-    // work re-checks the stopped flag after every await, so after stop()
-    // this only waits out REST calls already in flight.
-    whenIdle: orderMailbox.whenIdle,
-    // Test hooks. Expose enough surface to drive processOrderUpdate
-    // through a real factory instance without spinning up the WS feed.
+    // Test hooks: drive the feed callbacks without spinning up the WS feed.
     _test: {
-      handleOrderUpdate,
       onOrderUpdate,
+      trackPersistedOrders,
       handleTicker,
       handleTrade,
       computeTradeFlow,
@@ -578,28 +545,21 @@ const createMarketDataService = (exchange, pair) => {
       updateMetrics,
       marketState,
       regimeState,
-      injectFillLedger: (ledger) => { fillLedger = ledger; },
-      injectProductId: (id) => { productId = id; },
       injectAdapter: (a) => { _adapterOverride = a; },
       injectRegimeDetector: (d) => { regimeDetector = d; },
       injectHealthMonitor: (hm) => { healthMonitor = hm; },
       injectWsFeed: (feed) => { wsFeed = feed; },
       getActiveAdapter,
-      trackedOrders,
-      pendingTerminalRetries,
-      pendingPartialRetries,
-      timerTracker,
-      orderMailbox,
     },
   };
 };
 
-// The registry (one service per fund, start / stop / fence) is built once per
+// The registry (one service per fund, start / stop) is built once per
 // load of this module and re-exported, so callers and test stubs keep one
 // module to import from.
 const {
   getActiveMarketDataFunds, drainMarketDataStarts,
-  startMarketDataService, stopMarketDataService, fenceMarketDataService,
+  startMarketDataService, stopMarketDataService,
   getMarketDataService, stopAllMarketDataServices,
 } = createMarketDataRegistry({ createMarketDataService, isSupported, serviceKey });
 
@@ -609,7 +569,6 @@ module.exports = {
   drainMarketDataStarts,
   startMarketDataService,
   stopMarketDataService,
-  fenceMarketDataService,
   getMarketDataService,
   stopAllMarketDataServices,
 };

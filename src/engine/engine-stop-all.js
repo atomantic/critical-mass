@@ -53,7 +53,7 @@ const stopAllRegimeEngines = async (regimeEngines, { logger, label, setRunningFl
   }
 
   // stop() fences producers but only joins its fill gate. Other accepted
-  // callbacks (including standalone ledger writers) belong to the process
+  // callbacks (including stopped-fund ledger writes) belong to the process
   // drain. Keep every owner and resume flag until that drain confirms idle.
   const drain = await drainWrites();
   if (!drain.drained) {
@@ -105,7 +105,7 @@ const createEngineStopAllHandler = ({
     Promise.resolve().then(async () => {
       await cancelStarts({ clearDesired: true });
       // Join lifecycle commands before stopping owners: an accepted stop may
-      // still be handing its fund to a newly starting standalone consumer.
+      // still be handing its fund to a newly starting standalone service.
       // Exclude this coordinator (and duplicate calls) to avoid joining itself.
       await joinWrites(
         entry => entry.label.startsWith('ipc:') && entry.label !== 'ipc:regime:stop-all',

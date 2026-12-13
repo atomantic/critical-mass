@@ -63,8 +63,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
-    stoppedFundWrites,
-    isStartInFlight, convertingFunds, isDcaImportPending = hasPendingDcaImport,
+    stoppedFundWrites, invalidateStandaloneLedger,
+    isStartInFlight, isDcaImportPending = hasPendingDcaImport,
     isDryRunFund = configUtils.isDryRunFund,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
     isBlockingPlacementIntent = placementIntentStorage.isBlockingPlacementIntent,
@@ -317,9 +317,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         return { success: true, applied: true };
       }
 
-      const key = fundKey(exchange, resolvedPair);
-      if (convertingFunds?.has(key) || isDcaImportPending(exchange, resolvedPair)) {
-        return { success: false, applied: false, error: 'A DCA import is active or pending recovery — retry once it finishes' };
+      if (isDcaImportPending(exchange, resolvedPair)) {
+        return { success: false, applied: false, error: 'A DCA import is pending recovery — retry once it finishes' };
       }
       if (!hasRegimeStateFile(exchange, resolvedPair)) {
         return { success: true, applied: true };
@@ -466,8 +465,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       const parsed = parse?.(payload);
       if (parsed && !parsed.payload) return { success: false, statusCode: 400, error: parsed.error };
       const resolvedPair = resolvePair(exchange, pair);
-      // On a stopped fund the passive consumer is fenced, so the importer's
-      // ledger is the only copy until the write is on disk (issue #3057).
+      // On a stopped fund this is the only writer until the write is on disk
+      // (issue #3057).
       return stoppedFundWrites.run(exchange, resolvedPair, 'manual trade import', async () => {
         let importer;
         try {
@@ -619,25 +618,32 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 
   /**
-   * Run one DCA import with the fund's standalone fill consumer fenced (issue
-   * #2100). Caller holds `convertingFunds` for the fund.
+   * Run one DCA import (issue #2100). It runs synchronously, so once the
+   * caller's checks pass no engine start or other write can interleave.
    */
-  const runFencedImport = (exchange, pair, { merge, deadlineAt }) =>
-    stoppedFundWrites.fenced(exchange, pair, { action: 'DCA import', deadlineAt }, () => {
-      const { executeConversion, mergeToRegime } = require('../dca-legacy/dca-converter');
-      // Both entrypoints run as one recoverable transaction (issue #860): an
-      // abort before publication leaves every file untouched (executeConversion
-      // restores the DCA engine's original setting itself); an interruption
-      // during publication retains the journal, which keeps this fund from
-      // trading until recovery completes it. Either way the error becomes the
-      // structured {success:false} response the rest of the IPC API uses.
-      try {
-        const result = merge ? mergeToRegime(exchange, pair) : executeConversion(exchange, pair);
-        return { success: true, preview: false, exchange, pair, ...result };
-      } catch (err) {
-        return { success: false, exchange, pair, error: err.message, recoveryPending: err.recoveryPending === true };
-      }
-    });
+  const runImport = (exchange, pair, { merge, deadlineAt }) => {
+    // The gateway serializes its own DCA writers only until its request
+    // deadline; past it, nothing may write from here.
+    if (deadlineAt !== undefined && deadlineAt - Date.now() <= 0) {
+      return { success: false, exchange, pair, error: 'The DCA import could not start before the gateway deadline — nothing was changed; try again', retryable: true };
+    }
+    invalidateStandaloneLedger(exchange, pair);
+    const { executeConversion, mergeToRegime } = require('../dca-legacy/dca-converter');
+    // Both entrypoints run as one recoverable transaction (issue #860): an
+    // abort before publication leaves every file untouched (executeConversion
+    // restores the DCA engine's original setting itself); an interruption
+    // during publication retains the journal, which keeps this fund from
+    // trading until recovery completes it. Either way the error becomes the
+    // structured {success:false} response the rest of the IPC API uses.
+    try {
+      const result = merge ? mergeToRegime(exchange, pair) : executeConversion(exchange, pair);
+      return { success: true, preview: false, exchange, pair, ...result };
+    } catch (err) {
+      return { success: false, exchange, pair, error: err.message, recoveryPending: err.recoveryPending === true };
+    } finally {
+      invalidateStandaloneLedger(exchange, pair);
+    }
+  };
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_CONVERT_DCA, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
@@ -664,25 +670,15 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) {
       return { success: false, error: 'deadlineAt must be a finite epoch-millisecond number' };
     }
-    // Claim the fund synchronously, before the first await: a regime:start
-    // (manual, auto-resume retry or backup resume) checks this claim before
-    // its own fence, and an attempt already in flight — even one a stop has
-    // cancelled — may still build an engine or restore the old consumer.
-    if (convertingFunds.has(key)) {
-      return { success: false, exchange, pair: resolvedPair, error: 'A DCA import is already running for this fund', retryable: true };
-    }
+    // A manual-trade import or Recalculate awaiting the exchange, or a start
+    // whose engine has already loaded the ledger, would overwrite the import.
     if (stoppedFundWrites.isWriting(key)) {
       return { success: false, exchange, pair: resolvedPair, error: 'A manual trade import or recalculate is writing this fund\'s files — try again in a few seconds', retryable: true };
     }
     if (isStartInFlight(exchange, resolvedPair)) {
       return { success: false, exchange, pair: resolvedPair, error: 'Regime engine is starting — stop it before converting DCA orders', retryable: true };
     }
-    convertingFunds.add(key);
-    try {
-      return await runFencedImport(exchange, resolvedPair, { merge, deadlineAt });
-    } finally {
-      convertingFunds.delete(key);
-    }
+    return runImport(exchange, resolvedPair, { merge, deadlineAt });
   });
 };
 

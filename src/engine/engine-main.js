@@ -38,7 +38,6 @@ const {
   stopAllMarketDataServices,
   getMarketDataService,
   stopMarketDataService,
-  fenceMarketDataService,
 } = require('./market-data-service');
 const { getChartDataBuffer, getChartData, removeChartDataBuffer, shutdownAllBuffers, resumeAllBuffers, removeAllChartDataBuffers } = require('../storage/chart-data-buffer');
 const { createFillLedger, getFillLedgerPath } = require('../ledger/fill-ledger');
@@ -274,16 +273,9 @@ const runEngine = ({ proc = process } = {}) => {
 
   // Regime engine control — regime:start / regime:stop
   // Extracted to src/engine/engine-lifecycle-handlers.js (issue #504) so the
-  // fill-consumer handover ordering around engine stop/start can be tested
-  // directly against these production callbacks. Ledger ownership transfers
-  // exclusively between the engine and the standalone service (issue #1008).
+  // handover ordering around engine stop/start can be tested directly against
+  // these production callbacks.
   let backupRecovery;
-  // Funds whose files a DCA-to-Regime import (regime:convert-dca) owns right
-  // now, keyed by fundKey. A start refuses while its fund is listed, and an
-  // import refuses while a start is in flight, so neither the engine nor a
-  // restored standalone consumer can load a ledger the import is replacing
-  // (issue #2100).
-  const convertingFunds = new Set();
   const { autoResumeFund, getStartStatus, isStartInFlight, isStopInFlight, cancelStarts, settleStarts } = registerEngineLifecycleHandlers(ipcServer, {
     regimeEngines,
     beforeStop: (key) => backupRecovery?.cancelFund(key),
@@ -299,20 +291,19 @@ const runEngine = ({ proc = process } = {}) => {
     createRegimeEngine,
     createEngineCallbacks,
     startMarketDataService: startMarketDataServiceWithCallbacks,
-    fenceMarketDataService,
+    stopMarketDataService,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     recoverPendingImport: recoverDcaImport,
-    isConverting: (exchange, pair) => convertingFunds.has(fundKey(exchange, pair)) || stoppedFundWrites.isWriting(fundKey(exchange, pair)),
+    isFundWriting: (exchange, pair) => stoppedFundWrites.isWriting(fundKey(exchange, pair)),
     drainFundWrites: (exchange, pair) => drainPendingWrites(30_000,
       entry => entry.label.startsWith('engine-') && entry.label.endsWith(`:${fundLabel(exchange, pair)}`)),
   });
 
-  // Every writer of a stopped fund's files goes through this one fence.
+  // Every operator write to a stopped fund's files goes through this one fence.
   const stoppedFundWrites = createStoppedFundWriteFence({
-    regimeEngines, fundKey, fundLabel, logger: engineLogger,
-    fenceMarketDataService, startMarketDataService: startMarketDataServiceWithCallbacks,
-    invalidateStandaloneLedger, isStartInFlight, isStopInFlight, convertingFunds,
+    regimeEngines, fundKey, fundLabel,
+    invalidateStandaloneLedger, isStartInFlight, isStopInFlight,
   });
 
   // Stop all running regime engines (used by backup restore). The reply is the
@@ -386,8 +377,8 @@ const runEngine = ({ proc = process } = {}) => {
     loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
-    stoppedFundWrites,
-    isStartInFlight, convertingFunds,
+    stoppedFundWrites, invalidateStandaloneLedger,
+    isStartInFlight,
   });
 
   // ============ Startup ============

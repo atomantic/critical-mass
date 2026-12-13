@@ -1,16 +1,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { createEngineStopAllHandler } = require('../src/engine/engine-stop-all');
-const { performRestore } = require('../src/backup/restore-coordinator');
-const { createOrderMailbox } = require('../src/engine/order-mailbox');
 const { trackPendingWrite, drainPendingWrites } = require('../src/storage/pending-writes');
 const em = require('../src/engine/engine-maintenance');
 const gm = require('../src/backup/restore-maintenance');
-const { createIPCClient } = require('../src/ipc/ipc-client');
-const { startEngineIpc, until, deferred } = require('./helpers/ipc-command-harness');
+const { until, deferred } = require('./helpers/ipc-command-harness');
 const log = { info() {}, warn() {}, error() {} };
 const tick = () => new Promise(r => setImmediate(r));
 
@@ -39,46 +33,6 @@ const maintenance = (t) => {
 };
 
 describe('exchange restore process drain', () => {
-  it('joins a real standalone order mailbox before copying, then drops stale caches', async (t) => {
-    maintenance(t);
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-engine-restore-drain-'));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const file = path.join(root, 'fill-ledger.json');
-    fs.writeFileSync(file, 'old');
-    const mailbox = createOrderMailbox();
-    const gate = deferred();
-    const entered = deferred();
-    const writer = mailbox.post('order-1', 'fill', async () => {
-      entered.resolve();
-      await gate.promise;
-      fs.writeFileSync(file, 'late-old');
-    });
-    t.after(async () => { gate.resolve(); await writer; await mailbox.stop(); });
-    await entered.promise;
-    const h = setup({ stopMarketServices: () => { h.events.push('stop-market'); mailbox.stop(); } });
-    const { server, url } = await startEngineIpc(ipc => ipc.onRequest('regime:stop-all', h.handler));
-    t.after(() => server.stop());
-    const client = createIPCClient(url, 'restore-drain-test');
-    t.after(() => client.disconnect());
-    client.connect();
-    await until(() => client.isConnected(), 'restore client');
-    let copies = 0;
-    const restore = performRestore({
-      filename: 'test.zip', configuredExchanges: ['coinbase'], exchangeIPCMap: { coinbase: client }, logger: log,
-      restore: () => { copies++; fs.writeFileSync(file, 'restored'); return { success: true, filesRestored: 1 }; },
-    });
-    await until(() => h.events.includes('stop-market'), 'standalone fence');
-    assert.equal(copies, 0, 'no copy while the accepted fill is mid-await');
-    assert.equal(h.events.includes('clear-caches'), false);
-    gate.resolve();
-    assert.equal((await restore).status, 200);
-    await writer;
-    assert.equal(copies, 1);
-    assert.equal(fs.readFileSync(file, 'utf8'), 'restored');
-    assert.equal(h.events.at(-1), 'clear-caches');
-    assert.deepEqual(await drainPendingWrites(0), { drained: true, pending: [] }, 'stop-all does not join itself');
-  });
-
   it('waits for accepted IPC before stopping owners and refuses intake even after the gateway closes its window', async (t) => {
     maintenance(t);
     const gate = deferred();

@@ -501,7 +501,7 @@ describe('a startup booking that throws after committing (issue #756)', () => {
   });
 });
 
-describe('offline tranches the stopped-fund order tracker ingests (issue #756)', () => {
+describe('offline tranches, with or without rows the removed stopped-fund tracker ingested (issues #756, #3060)', () => {
   for (const trackerIngested of [false, true]) {
     const suffix = trackerIngested ? ' (rows already ingested by the stopped-fund tracker)' : '';
     it(`a tranche that filled while a current engine was down is booked on restart${suffix}`, async () => {

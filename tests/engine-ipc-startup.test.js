@@ -129,7 +129,6 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/engine/market-data-service': marketData || {
       getMarketDataService: () => null,
       stopMarketDataService: () => {},
-      fenceMarketDataService: async () => ({ drained: true }),
       startMarketDataService: async () => {},
     },
     '../src/storage/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },

@@ -1,28 +1,25 @@
 // @ts-check
 /**
- * Engine-side fencing of a DCA-to-Regime import (issue #2100).
+ * Engine-side guards around a DCA-to-Regime import (issue #2100).
  *
  * `regime:convert-dca` (preview:false) rewrites fill-ledger.json,
- * regime-state.json and state.json for a stopped fund. That fund's standalone
- * market-data-service keeps its own in-memory fill ledger and rewrites the
- * whole file on its next fill, so it must be fenced and joined before the
- * import, and replaced by a fresh consumer (which loads the post-import files)
- * afterwards. A regime:start must not overlap the import either.
+ * regime-state.json and state.json for a stopped fund. The import runs
+ * synchronously; it refuses while an engine owns the fund, while a start is in
+ * flight, or while another operator write to the fund awaits the exchange. The
+ * stopped fund's market-data service writes nothing, so it is left running
+ * (issue #3060).
  *
- * These drive the real registerRegimeIpcHandlers / registerEngineLifecycleHandlers
- * handlers through a fake registrar; only their collaborators (and the
- * dca-converter entrypoints) are faked.
+ * These drive the real registerRegimeIpcHandlers handlers through a fake
+ * registrar; only their collaborators (and the dca-converter entrypoints) are
+ * faked.
  */
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 
 const dcaConverter = require('../src/dca-legacy/dca-converter');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
-const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
-const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
 const { createStoppedFundWriteFence } = require('../src/engine/stopped-fund-write-fence');
 const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
-const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
@@ -30,13 +27,6 @@ const PAIR = 'BTC-USD';
 const CONVERT = 'regime:convert-dca';
 
 const silentLogger = () => ({ info: () => {}, warn: () => {}, error: () => {} });
-const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-const createFence = ({ regimeEngines = new Map(), convertingFunds, isStartInFlight, ...deps }) => createStoppedFundWriteFence({
-  regimeEngines, fundKey, fundLabel, logger: silentLogger, convertingFunds, isStartInFlight,
-  isStopInFlight: () => false, invalidateStandaloneLedger: () => {}, isDcaImportPending: () => false,
-  .../** @type {any} */ (deps),
-});
 
 const createFakeRegistry = () => {
   const handlers = new Map();
@@ -47,27 +37,18 @@ const createFakeRegistry = () => {
  * Register the real regime IPC handlers with fake collaborators that log
  * every side effect, in order, into `calls`.
  */
-const createHarness = ({ fence = async (_exchange, _pair, _timeout) => ({ drained: true }), start = async (_exchange, _pair) => ({ success: true }), isStartInFlight = () => Boolean(false), isDcaImportPending = () => Boolean(false), convertingFunds = new Set(), regimeEngines = new Map() } = {}) => {
+const createHarness = ({ isStartInFlight = () => Boolean(false), isDcaImportPending = () => Boolean(false), regimeEngines = new Map() } = {}) => {
   const calls = [];
-  const fenceTimeouts = [];
   const registry = createFakeRegistry();
   const invalidateStandaloneLedger = () => calls.push('invalidate');
-  const stoppedFundWrites = createFence({
-    regimeEngines, convertingFunds, isStartInFlight, isDcaImportPending, invalidateStandaloneLedger,
-    fenceMarketDataService: (exchange, pair, timeoutMs) => {
-      calls.push('fence');
-      fenceTimeouts.push(timeoutMs);
-      return fence(exchange, pair, timeoutMs);
-    },
-    startMarketDataService: (exchange, pair) => {
-      calls.push('start-standalone');
-      return start(exchange, pair);
-    },
+  const stoppedFundWrites = createStoppedFundWriteFence({
+    regimeEngines, fundKey, fundLabel, isStartInFlight, isDcaImportPending, invalidateStandaloneLedger,
+    isStopInFlight: () => false,
   });
   registerRegimeIpcHandlers(registry, {
     regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-    readBooleanFlag, stoppedFundWrites,
-    isStartInFlight, isDcaImportPending, convertingFunds,
+    readBooleanFlag, stoppedFundWrites, invalidateStandaloneLedger,
+    isStartInFlight, isDcaImportPending,
   });
   mock.method(dcaConverter, 'executeConversion', () => {
     calls.push('executeConversion');
@@ -81,42 +62,26 @@ const createHarness = ({ fence = async (_exchange, _pair, _timeout) => ({ draine
     calls.push('previewConversion');
     return { summary: {} };
   });
-  return { convert: registry.handlers.get(CONVERT), calls, fenceTimeouts, convertingFunds };
+  return { convert: registry.handlers.get(CONVERT), calls, stoppedFundWrites };
 };
 
-describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', () => {
+describe('regime:convert-dca guards (issue #2100)', () => {
   afterEach(() => mock.restoreAll());
 
   for (const merge of [false, true]) {
     const entry = merge ? 'mergeToRegime' : 'executeConversion';
-    it(`fences the consumer before ${entry} and restarts + rewires a fresh one after`, async () => {
+    it(`runs ${entry} with the cached standalone ledger dropped around it`, async () => {
       const h = createHarness();
 
       const result = await h.convert({ preview: false, merge }, EXCHANGE, PAIR);
-      await flush();
 
       assert.equal(result.success, true);
       assert.equal(result.preview, false);
-      assert.deepEqual(h.calls, ['fence', 'invalidate', entry, 'invalidate', 'start-standalone']);
-      assert.equal(h.convertingFunds.size, 0, 'the fund claim is released');
+      assert.deepEqual(h.calls, ['invalidate', entry, 'invalidate']);
     });
   }
 
-  it('refuses with a retryable error and imports nothing when the fence cannot drain', async () => {
-    const h = createHarness({ fence: async () => ({ drained: false }) });
-
-    const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
-    assert.equal(result.success, false);
-    assert.equal(result.retryable, true);
-    assert.match(result.error, /still finishing in-flight work/);
-    // No second consumer may start while the old one's work can still persist.
-    assert.deepEqual(h.calls, ['fence']);
-    assert.equal(h.convertingFunds.size, 0);
-  });
-
-  it('restarts the consumer after an import abort that left no journal', async () => {
+  it('reports an import abort as a structured failure', async () => {
     const h = createHarness();
     mock.method(dcaConverter, 'executeConversion', () => {
       h.calls.push('executeConversion');
@@ -124,13 +89,12 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
     });
 
     const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
 
     assert.deepEqual(result, { success: false, exchange: EXCHANGE, pair: PAIR, error: 'staging aborted', recoveryPending: false });
-    assert.deepEqual(h.calls, ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone']);
+    assert.deepEqual(h.calls, ['invalidate', 'executeConversion', 'invalidate']);
   });
 
-  it('keeps the consumer stopped while an interrupted publication is recoverable, then restarts after recovery', async () => {
+  it('flags an interrupted publication as recoverable, and a retry completes it', async () => {
     let journalPresent = false;
     const h = createHarness({ isDcaImportPending: () => journalPresent });
     mock.method(dcaConverter, 'executeConversion', () => {
@@ -146,49 +110,14 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
     });
 
     const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
     assert.deepEqual(result, { success: false, exchange: EXCHANGE, pair: PAIR, error: 'publish interrupted', recoveryPending: true });
-    assert.deepEqual(h.calls, ['fence', 'invalidate', 'executeConversion', 'invalidate']);
-    assert.equal(h.convertingFunds.size, 0, 'the fund can be recovered by a retry');
 
     const retried = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
     assert.equal(retried.success, true);
-    assert.deepEqual(h.calls.slice(4), ['fence', 'invalidate', 'executeConversion', 'invalidate', 'start-standalone']);
+    assert.equal(h.calls.filter((c) => c === 'executeConversion').length, 2);
   });
 
-  it('keeps the consumer stopped when published files still have a journal', async () => {
-    const h = createHarness({ isDcaImportPending: () => true });
-
-    const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
-    assert.equal(result.success, true);
-    assert.deepEqual(h.calls, ['fence', 'invalidate', 'executeConversion', 'invalidate']);
-  });
-
-  it('does not wire callbacks for a consumer that failed to start', async () => {
-    const h = createHarness({ start: async () => ({ success: false, error: 'No API credentials' }) });
-
-    const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
-    assert.equal(result.success, true);
-    assert.deepEqual(h.calls.slice(-2), ['invalidate', 'start-standalone']);
-  });
-
-  it('replies once the import is done without waiting for the new consumer to finish starting', async () => {
-    const h = createHarness({ start: () => new Promise(() => {}) });
-
-    const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
-
-    assert.equal(result.success, true);
-    assert.ok(h.calls.includes('start-standalone'));
-  });
-
-  it('keeps preview read-only: no fence and no consumer restart', async () => {
+  it('keeps preview read-only', async () => {
     const h = createHarness();
 
     for (const payload of [{}, { preview: true }, { preview: true, merge: true }]) {
@@ -196,58 +125,32 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
       assert.equal(result.success, true);
       assert.equal(result.preview, true);
     }
-    await flush();
 
     assert.deepEqual(h.calls, ['previewConversion', 'previewConversion', 'previewConversion']);
   });
 
   describe('gateway deadline', () => {
-    it('bounds the fence by the remaining deadline', async () => {
+    it('runs an import whose deadline has not passed', async () => {
       const h = createHarness();
 
-      await h.convert({ preview: false, deadlineAt: Date.now() + 5_000 }, EXCHANGE, PAIR);
+      const result = await h.convert({ preview: false, deadlineAt: Date.now() + 5_000 }, EXCHANGE, PAIR);
 
-      const [timeoutMs] = h.fenceTimeouts;
-      assert.ok(timeoutMs > 0 && timeoutMs <= 5_000, `fence timeout ${timeoutMs}`);
+      assert.equal(result.success, true);
     });
 
-    it('caps the fence at the handover bound without a deadline', async () => {
-      const h = createHarness();
-
-      await h.convert({ preview: false }, EXCHANGE, PAIR);
-
-      assert.deepEqual(h.fenceTimeouts, [30_000]);
-    });
-
-    it('refuses an import whose deadline already passed without touching the consumer', async () => {
+    it('refuses an import whose deadline already passed without touching anything', async () => {
       const h = createHarness();
 
       const result = await h.convert({ preview: false, deadlineAt: Date.now() - 1 }, EXCHANGE, PAIR);
-      await flush();
 
       assert.equal(result.success, false);
       assert.equal(result.retryable, true);
+      assert.match(result.error, /gateway deadline — nothing was changed/);
       assert.deepEqual(h.calls, []);
     });
 
-    it('writes nothing when the deadline passes during the fence, and restores the consumer', async () => {
-      const h = createHarness({
-        fence: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 30));
-          return { drained: true };
-        },
-      });
-
-      const result = await h.convert({ preview: false, deadlineAt: Date.now() + 10 }, EXCHANGE, PAIR);
-      await flush();
-
-      assert.equal(result.success, false);
-      assert.match(result.error, /gateway deadline — nothing was changed/);
-      assert.deepEqual(h.calls, ['fence', 'invalidate', 'start-standalone']);
-    });
-
     for (const deadlineAt of ['soon', null, Number.NaN, Infinity]) {
-      it(`rejects a non-finite deadlineAt (${String(deadlineAt)}) before fencing`, async () => {
+      it(`rejects a non-finite deadlineAt (${String(deadlineAt)}) before importing`, async () => {
         const h = createHarness();
 
         const result = await h.convert({ preview: false, deadlineAt }, EXCHANGE, PAIR);
@@ -281,148 +184,19 @@ describe('regime:convert-dca standalone fill-consumer fencing (issue #2100)', ()
       assert.deepEqual(h.calls, []);
     });
 
-    it('refuses a second import of the same fund while the first is fencing', async () => {
+    it('refuses while a manual-trade write to the fund awaits the exchange', async () => {
+      const h = createHarness();
       const gate = deferred();
-      const h = createHarness({ fence: () => gate.promise.then(() => ({ drained: true })) });
+      const writing = h.stoppedFundWrites.run(EXCHANGE, PAIR, 'manual trade import', () => gate.promise);
 
-      const first = h.convert({ preview: false }, EXCHANGE, PAIR);
-      const second = await h.convert({ preview: false }, EXCHANGE, PAIR);
-      gate.resolve();
+      const result = await h.convert({ preview: false }, EXCHANGE, PAIR);
+      gate.resolve(undefined);
+      await writing;
 
-      assert.equal(second.success, false);
-      assert.match(second.error, /already running/);
-      assert.equal((await first).success, true);
-      assert.equal(h.calls.filter((c) => c === 'executeConversion').length, 1);
+      assert.equal(result.success, false);
+      assert.equal(result.retryable, true);
+      assert.match(result.error, /manual trade import or recalculate is writing/);
+      assert.ok(!h.calls.includes('executeConversion'));
     });
-  });
-});
-
-/**
- * Both registrations share one convertingFunds set and the lifecycle's
- * isStartInFlight, exactly as src/engine/engine-main.js wires them.
- */
-const createEngineProcess = ({ fence }) => {
-  const calls = [];
-  const regimeEngines = new Map();
-  const convertingFunds = new Set();
-  const registry = createFakeRegistry();
-  const startMarketDataService = async () => { calls.push('start-standalone'); return { success: true }; };
-  const fenceMarketDataService = (exchange, pair, timeoutMs) => { calls.push('fence'); return fence(exchange, pair, timeoutMs); };
-  const lifecycle = registerEngineLifecycleHandlers(registry, {
-    regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-    getFundConfig: () => ({}), getAdapter: () => ({ hasValidKeys: () => true }),
-    loadFundRegimeState: () => ({ position: { lifecycle: LIFECYCLE.ACTIVE } }), LIFECYCLE,
-    createRegimeEngine: () => {
-      calls.push('createRegimeEngine');
-      return { start: async () => ({ success: true }), stop: async () => ({}), getStatus: () => ({ isRunning: true }) };
-    },
-    createEngineCallbacks: () => ({}),
-    startMarketDataService, fenceMarketDataService,
-    invalidateStandaloneLedger: () => {}, saveRegimeRunningFlag: () => {},
-    isConverting: (exchange, pair) => convertingFunds.has(fundKey(exchange, pair)),
-  });
-  registerRegimeIpcHandlers(registry, {
-    regimeEngines, resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-    readBooleanFlag,
-    stoppedFundWrites: createFence({
-      regimeEngines, convertingFunds, isStartInFlight: lifecycle.isStartInFlight, fenceMarketDataService, startMarketDataService,
-    }),
-    isStartInFlight: lifecycle.isStartInFlight, isDcaImportPending: () => false, convertingFunds,
-  });
-  mock.method(dcaConverter, 'executeConversion', () => { calls.push('executeConversion'); return { success: true }; });
-  return { calls, regimeEngines, start: registry.handlers.get('regime:start'), convert: registry.handlers.get(CONVERT) };
-};
-
-describe('regime:convert-dca vs regime:start (issue #2100)', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('refuses a start that arrives while an import is fencing, before it fences or builds anything', async () => {
-    const gate = deferred();
-    const p = createEngineProcess({ fence: () => gate.promise.then(() => ({ drained: true })) });
-
-    const importing = p.convert({ preview: false }, EXCHANGE, PAIR);
-    const started = await p.start({}, EXCHANGE, PAIR);
-
-    assert.equal(started.success, false);
-    assert.equal(started.retryable, true);
-    assert.match(started.error, /DCA import or ledger write is in progress/);
-    assert.deepEqual(p.calls, ['fence'], 'the start neither fenced nor restored a consumer');
-
-    gate.resolve();
-    assert.equal((await importing).success, true);
-    await flush();
-    assert.deepEqual(p.calls, ['fence', 'executeConversion', 'start-standalone']);
-
-    // Once the import has handed off, a start takes the fund normally.
-    const retried = await p.start({}, EXCHANGE, PAIR);
-    assert.equal(retried.success, true);
-    assert.deepEqual(p.calls.slice(3), ['fence', 'createRegimeEngine']);
-  });
-
-  it('refuses an import while a start attempt is still in flight', async () => {
-    const gate = deferred();
-    const p = createEngineProcess({ fence: () => gate.promise.then(() => ({ drained: true })) });
-
-    const starting = p.start({}, EXCHANGE, PAIR);
-    await flush();
-    const converted = await p.convert({ preview: false }, EXCHANGE, PAIR);
-
-    assert.equal(converted.success, false);
-    assert.match(converted.error, /starting/);
-    assert.ok(!p.calls.includes('executeConversion'));
-
-    gate.resolve();
-    assert.equal((await starting).success, true);
-  });
-});
-
-describe('regime:convert-dca with the real market-data registry (issue #2100)', () => {
-  afterEach(() => mock.restoreAll());
-
-  it('retires the pre-import consumer before the import and loads a fresh one after it', async () => {
-    const events = [];
-    let disk = 'pre-import ledger';
-    let created = 0;
-    const createMarketDataService = () => {
-      const id = ++created;
-      let snapshot = null;
-      return {
-        start: async () => { snapshot = disk; events.push(`service ${id} loaded ${snapshot}`); return { success: true }; },
-        stop: () => events.push(`service ${id} stopped`),
-        whenIdle: async () => {},
-        snapshot: () => snapshot,
-      };
-    };
-    const registry = createMarketDataRegistry({ createMarketDataService, isSupported: () => true, serviceKey: fundKey });
-    await registry.startMarketDataService(EXCHANGE, PAIR);
-
-    const regime = createFakeRegistry();
-    registerRegimeIpcHandlers(regime, {
-      regimeEngines: new Map(), resolvePair: (_exchange, pair) => pair, fundKey, fundLabel, logger: silentLogger,
-      readBooleanFlag,
-      stoppedFundWrites: createFence({
-        convertingFunds: new Set(), isStartInFlight: () => false,
-        fenceMarketDataService: registry.fenceMarketDataService,
-        startMarketDataService: registry.startMarketDataService,
-      }),
-      isStartInFlight: () => false, isDcaImportPending: () => false, convertingFunds: new Set(),
-    });
-    mock.method(dcaConverter, 'executeConversion', () => {
-      events.push('import');
-      disk = 'post-import ledger';
-      return { success: true };
-    });
-
-    const result = await regime.handlers.get(CONVERT)({ preview: false }, EXCHANGE, PAIR);
-    await flush();
-
-    assert.equal(result.success, true);
-    assert.deepEqual(events, [
-      'service 1 loaded pre-import ledger',
-      'service 1 stopped',
-      'import',
-      'service 2 loaded post-import ledger',
-    ]);
-    assert.equal(registry.getMarketDataService(EXCHANGE, PAIR).snapshot(), 'post-import ledger');
   });
 });

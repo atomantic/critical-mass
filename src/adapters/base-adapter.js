@@ -138,19 +138,12 @@ const validateAdapter = (adapter, name) => {
 };
 
 /**
- * Create a base adapter with default capabilities
+ * Create a base adapter
  * @param {string} exchangeName - Name of the exchange
- * @returns {{name: string, capabilities: {durableOrderFills: boolean}}} Base adapter object
+ * @returns {{name: string}} Base adapter object
  */
 const createBaseAdapter = (exchangeName) => ({
   name: exchangeName,
-  capabilities: {
-    // True only when getOrderFills still returns an order's fills however long
-    // ago it filled (Coinbase). Gemini and Crypto.com rebuild fills from
-    // recent-trade windows that age out, so the stopped-fund tracker bounds
-    // its catch-up retries for them.
-    durableOrderFills: false,
-  },
 });
 
 /**

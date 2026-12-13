@@ -130,13 +130,13 @@ const createFundStartSupervisor = ({
       nextRetryAt: entry.state === 'retrying' ? entry.nextRetryAt : null };
   };
   // An attempt still in flight may yet build an engine or hand the fund back
-  // to the standalone consumer, even after a stop cancelled it (state reads
+  // to the standalone service, even after a stop cancelled it (state reads
   // 'stopped' then). A DCA import must not overlap either (issue #2100).
   const isStarting = (exchange, pair) => Boolean(entries.get(fundKey(exchange, pair))?.promise);
   /** Wait for in-flight attempts (boot/retry) so a backup captures settled ownership. */
   const settle = () => Promise.allSettled([...entries.values()].map((entry) => entry.promise).filter(Boolean));
-  // A stop keeps its engine registered until the standalone consumer has the
-  // ledger, so ledger writers must not treat that engine as the owner (#3057).
+  // A stop keeps its engine registered until the standalone service has
+  // started, so ledger writers must not treat that engine as the owner (#3057).
   const isStopping = (exchange, pair) => stopping.has(fundKey(exchange, pair));
   return { startFund: (payload, exchange, pair) => begin(payload, exchange, pair, false),
     autoResumeFund: (exchange, pair) => begin({}, exchange, pair, true),

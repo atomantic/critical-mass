@@ -35,9 +35,9 @@ const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine/engine-locks');
  *   itself finishes well inside the same budget (engine-locks.js).
  * - Start runs startup reconciliation against the exchange for every open
  *   order; stop drains in-flight fills for up to FILL_DRAIN_MS, flushes state
- *   and ledger, then starts the standalone market-data consumer (candle fetch
- *   plus gap recovery). The 50s on top of the fill drain covers that handover
- *   on a paced exchange REST queue.
+ *   and ledger, then starts the standalone market-data service (candle fetch).
+ *   The 50s on top of the fill drain covers that handover on a paced exchange
+ *   REST queue.
  */
 const LADDER_SWEEP_TIMEOUT_MS = LADDER_WAIT_MS;
 const LIFECYCLE_TIMEOUT_MS = FILL_DRAIN_MS + 50_000;
@@ -45,11 +45,11 @@ const LIFECYCLE_TIMEOUT_MS = FILL_DRAIN_MS + 50_000;
 const BODY_TP_REPLACE_TIMEOUT_MS = 60_000;
 
 /**
- * A DCA import (convert-dca, preview:false) first fences the stopped fund's
- * standalone fill consumer — up to 30s — then rewrites state.json, the fill
- * ledger and regime state in one synchronous step (issue #2100). The engine
- * gets an earlier deadline that prevents a rewrite from starting after the
- * gateway times out waiting for the result.
+ * A DCA import (convert-dca, preview:false) rewrites state.json, the fill
+ * ledger and regime state in one synchronous step (issue #2100), which on a
+ * long ledger can outlast the default IPC deadline. The engine gets an earlier
+ * deadline that prevents a rewrite from starting after the gateway times out
+ * waiting for the result.
  */
 const CONVERT_DCA_TIMEOUT_MS = 50_000;
 const CONVERT_DCA_DEADLINE_MARGIN_MS = 10_000;
