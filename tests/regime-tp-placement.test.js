@@ -334,6 +334,26 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     assert.equal(plan.tpPrice, 50_500);
   });
 
+  for (const baseIncrement of ['1', '0.00000001']) {
+    it(`holdbackRatio 0 sells the whole body at the configured target (baseIncrement ${baseIncrement}, #2991)`, () => {
+      const { api, live, config } = make();
+      config.holdbackRatio = 0;
+      live.productDetails = { baseIncrement, baseMinSize: baseIncrement };
+      const b = body('buy-1', 100, 100);
+
+      const plan = api.planBodyTp(b);
+
+      assert.ok('sellQty' in plan);
+      assert.equal(plan.sellQty, 100);
+      assert.equal(plan.holdbackQty, 0);
+      assert.equal(plan.tpPrice, 101); // the 1% target, not bumped
+      const size = api.sizeBodyTpAt(b, plan.tpPrice);
+      assert.ok('sellQty' in size);
+      assert.equal(size.sellQty, 100);
+      assert.equal(size.holdbackQty, 0);
+    });
+  }
+
   it('sizeBodyTpAt reports dust when even the full body is below the exchange minimum', () => {
     const { api, live } = make();
     live.productDetails = { baseMinSize: '0.3', baseIncrement: '0.01' };

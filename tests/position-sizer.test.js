@@ -237,6 +237,13 @@ describe('calculateTakeProfitSize', () => {
       `holdbackQty >= 1 sat: ${result.holdbackQty}`);
   });
 
+  it('holds back nothing when holdbackRatio is 0, whatever the tier scale', () => {
+    const sizer = makeSizer({ holdbackRatio: 0 });
+    const result = sizer.calculateTakeProfitSize(100, 0.1, 0.11, 1.5);
+    assert.equal(result.holdbackQty, 0);
+    assert.equal(result.sellQty, 100);
+  });
+
   it('handles zero profit (sell price equals cost basis)', () => {
     const sizer = makeSizer({ holdbackRatio: 0.5 });
     const result = sizer.calculateTakeProfitSize(0.01, 100000, 100000);

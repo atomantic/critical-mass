@@ -138,11 +138,13 @@ const createPositionSizer = (exchange, config) => {
     const profitToHoldAsBtcValue = totalProfit * holdbackRatio;
 
     // Convert that profit value to BTC quantity at sell price
-    // Enforce minimum 1 satoshi holdback — if we can't hold back at least 1 sat,
-    // the TP price isn't high enough (caller should raise minTpPct)
+    // A zero ratio is cash-only profit: sell the whole quantity, or a 1e-8
+    // holdback would floor a whole baseIncrement off the sell (#2991).
+    // Otherwise enforce minimum 1 satoshi holdback — if we can't hold back at
+    // least 1 sat, the TP price isn't high enough (caller should raise minTpPct)
     const MIN_HOLDBACK = 0.00000001; // 1 satoshi
     const rawHoldback = profitToHoldAsBtcValue / sellPrice;
-    const holdbackQty = Math.max(roundAsset(rawHoldback), MIN_HOLDBACK);
+    const holdbackQty = holdbackRatio > 0 ? Math.max(roundAsset(rawHoldback), MIN_HOLDBACK) : 0;
     const sellQty = roundAsset(totalAsset - holdbackQty);
 
     // Calculate actual profit split
