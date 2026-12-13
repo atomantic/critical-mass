@@ -141,13 +141,11 @@ const createStartupRecovery = ({
         // Catch CANCELLED-with-partials at startup (Gemini heartbeat-cancels
         // open orders during downtime). The interval reconciler would catch
         // this too, but only after reconcileIntervalMs.
-        // The status predicates below are false for a null lookup.
-        const status = /** @type {import('../types').OrderDetails} */ (orderStatus);
-        if (isCancelledStatus(orderStatus) && status.filledSize > 0) {
+        if (orderStatus && isCancelledStatus(orderStatus) && orderStatus.filledSize > 0) {
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
-            `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} ${status.status} while offline with ${status.filledSize} partial fill — routing through handleOrderFill`,
-            { bodyId: body.id, orderId: body.tpOrderId, status: status.status, filledSize: status.filledSize }
+            `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} ${orderStatus.status} while offline with ${orderStatus.filledSize} partial fill — routing through handleOrderFill`,
+            { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status, filledSize: orderStatus.filledSize }
           );
           getOrderExecutor().markSettled(body.tpOrderId);
           // Contain per body. handleOrderFill THROWS when the partial sell's
@@ -158,7 +156,7 @@ const createStartupRecovery = ({
           // logging and moving on is the correct degradation (mirrors the
           // reconcile loop's terminal guard, issue #99).
           try {
-            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', status));
+            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', orderStatus));
           } catch (err) {
             logger.error(
               `❌ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} offline partial-fill recovery failed: ${err.message} — retrying on next reconcile`,
@@ -169,11 +167,11 @@ const createStartupRecovery = ({
         }
 
         // A truncated listing cannot corroborate an empty cancellation.
-        if (isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
+        if (orderStatus && isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
           if (isIncomplete(openOrders)) continue;
           logger.warn(
-            `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${status.status} while offline (no partials) — clearing for re-placement`,
-            { bodyId: body.id, orderId: body.tpOrderId, status: status.status }
+            `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
+            { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
           );
             getOrderExecutor().removeBodyTracking(body.tpOrderId);
             body.tpOrderId = null;
@@ -191,11 +189,11 @@ const createStartupRecovery = ({
         }
 
         // Coinbase can report completion=100 before status flips to FILLED (#155).
-        if (isFilledStatus(orderStatus)) {
+        if (orderStatus && isFilledStatus(orderStatus)) {
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
             `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} filled while offline — routing through handleOrderFill`,
-            { bodyId: body.id, orderId: body.tpOrderId, status: status.status }
+            { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
           );
           getOrderExecutor().markSettled(body.tpOrderId);
           // Contain per body (issue #316), same as the cancelled-with-partials
@@ -206,7 +204,7 @@ const createStartupRecovery = ({
           // inline — also picks up the cycle reset when
           // this was the last body, which the old inline path omitted entirely.
           try {
-            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', status));
+            await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', orderStatus));
           } catch (err) {
             logger.error(
               `❌ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} offline full-fill recovery failed: ${err.message} — retrying on next reconcile`,
@@ -223,12 +221,10 @@ const createStartupRecovery = ({
       if (!openOrderIds.has(orderId)) {
         const orderStatus = await lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId));
         const full = isFilledStatus(orderStatus);
-        // Both conditions are false for a null lookup.
-        const status = /** @type {import('../types').OrderDetails} */ (orderStatus);
-        if (full || (isCancelledStatus(orderStatus) && status.filledSize > 0)) {
+        if (orderStatus && (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0))) {
           logger.info(
             `✅ [${exchange}] Entry order ${orderId} filled while offline — routing through handleOrderFill`,
-            { orderId, orderType: 'entry', status: status.status }
+            { orderId, orderType: 'entry', status: orderStatus.status }
           );
           entriesFilled++;
 
@@ -239,7 +235,7 @@ const createStartupRecovery = ({
           // monolithic TP — creates/merges the proper celestial body and places
           // its dynamic TP, keeping the hierarchy in sync with position state.
           try {
-            await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'buy', status, {
+            await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'buy', orderStatus, {
               placedAt: getOrderExecutor().getOrderPlacedAt(orderId),
             }));
           } catch (err) {
