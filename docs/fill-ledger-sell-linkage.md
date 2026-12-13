@@ -65,7 +65,7 @@ gemini/ETHUSD:
 
 **1. Inventory that vanished from the position model.**
 `computeRealizedFromCyclePairs` counts a buy as held open only when `sellOrderId` is
-absent *or* names a sell with no fills (`src/ledger/fill-ledger-realized.js`). Orders whose TP was sized
+absent *or* names a sell with no fills (`computeBuyOpenQty` in `shared/cycle-pairing.mjs`). Orders whose TP was sized
 from only their first tranche — see the partial-fill leak below — therefore counted
 as fully closed, and their unsold remainder left the model: in no body, no
 take-profit, absent from the UI. 1.14 ETH sat in that state.

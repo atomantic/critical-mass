@@ -1,0 +1,1 @@
+- Held-open quantity in position coverage now uses the same rule as the Filled Orders view: invalid sell-consumption records are ignored, and leftovers of one satoshi or less count as closed.

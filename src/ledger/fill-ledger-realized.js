@@ -9,8 +9,8 @@
  * ledgerVersion memoization, and exposes both under its unchanged method
  * names.
  *
- * The `consumedBy` record helpers live here because the held-open
- * derivation reads them; the ledger's consumption store imports them back.
+ * The `consumedBy` record helpers are re-exported from shared/cycle-pairing.mjs
+ * for the ledger's consumption store.
  *
  * Accounting-critical: read the P&L model in AGENTS.md and
  * docs/pnl-architecture.md before changing anything here.
@@ -18,7 +18,7 @@
 
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = require('../../shared/cycle-pairing.mjs');
+const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = require('../../shared/cycle-pairing.mjs');
 
 /**
  * @typedef {import('../types').Fill} Fill
@@ -52,14 +52,19 @@ const { pairCycleFills, buyPairKey, mergeConsumedBy, sumConsumedBy, sumBaseFeeCa
  *                          more than its body held drew the excess out of
  *                          reserves — issue #770)
  *   heldOpenAssetQty     = per buy order, the open base quantity (used only by
- *                          position coverage):
+ *                          position coverage), Σ pairing.buys openQty:
  *                          - with a `consumedBy` record (issue #607):
  *                            size − Σ consumedBy — the unsold remainder of a
- *                            partly-sold order stays held
+ *                            partly-sold order stays held; invalid or negative
+ *                            entries are dropped (a record with none left is legacy)
  *                          - otherwise (legacy): full size × (1 − consumedCostFraction)
  *                            when sellOrderId is absent or has no sell fills yet,
  *                            unless the pairing redirected it onto an unannotated
- *                            sell (its quantity is then already booked on that sell)
+ *                            sell (its quantity is then already booked on that sell).
+ *                            sellOrderId is stamped at TP placement, so the stamp
+ *                            alone does not close a buy; consumedCostFraction is
+ *                            the share already realized by partial TP fills (#128)
+ *                          A consumed remainder of SIZE_EPSILON or less is dust (0).
  *   ledgerNetAsset       = Σ buy size − Σ sell size over the whole ledger,
  *                          plus base-asset fee cashflow (a CRO/BTC fee the
  *                          exchange took out of the fill; quote fees are not
@@ -93,82 +98,16 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // card and the Filled Orders grand total can never disagree.
   const pairing = pairCycleFills(fills.values(), baseCurrency);
 
-  // Held-open cost is a ledger-only concern: aggregate buys per order
-  // (keyed the same way as the pairing — tradeId for no-orderId rows, #108)
-  // with their consumption records.
-  const buyAggByOrderId = new Map();
-  let ledgerNetAsset = 0;
-  for (const f of fills.values()) {
-    if (f.side === 'buy') {
-      const aggKey = buyPairKey(f);
-      const ex = buyAggByOrderId.get(aggKey);
-      if (ex) {
-        ex.size += f.size || 0;
-        if (f.sellOrderId && !ex.sellOrderId) ex.sellOrderId = f.sellOrderId;
-        // consumedCostFraction is annotated identically on every row of the
-        // orderId (like bodyPnl) — take the latest non-null, not summed.
-        if (f.consumedCostFraction != null) ex.consumedCostFraction = f.consumedCostFraction;
-        // consumedBy is written to every row that existed when a sell was
-        // booked; later-ingested rows of the same order carry none. Union.
-        if (f.consumedBy && typeof f.consumedBy === 'object') ex.consumedBy = mergeConsumedBy(ex.consumedBy, f.consumedBy);
-      } else {
-        buyAggByOrderId.set(aggKey, {
-          size: f.size || 0,
-          sellOrderId: f.sellOrderId || null,
-          consumedCostFraction: f.consumedCostFraction ?? 0,
-          consumedBy: f.consumedBy && typeof f.consumedBy === 'object' ? { ...f.consumedBy } : null,
-        });
-      }
-      ledgerNetAsset += f.size || 0;
-    } else if (f.side === 'sell') {
-      ledgerNetAsset -= f.size || 0;
-    }
-  }
-
-  // sellOrderId is stamped at TP *placement* (crash-resilient buy→sell
-  // linkage), not at fill — so a stamp alone doesn't mean the buy closed.
-  // A buy is still open until its linked sell order has actual sell fills
-  // in this ledger. Without this check every buy in an active body counts
-  // as closed the moment its TP rests, zeroing heldOpenAssetQty.
+  // Held-open quantity is each paired buy's `openQty`
+  // (shared/cycle-pairing.mjs), so the server and the Filled Orders view
+  // close a buy by the same rule.
   let heldOpenAssetQty = 0;
-  for (const [aggKey, buy] of buyAggByOrderId) {
-    if (buy.consumedBy && Object.keys(buy.consumedBy).length > 0) {
-      // Quantity-aware closure (issue #607). Sells record what they consumed
-      // from each buy order, so a buy order can be PARTLY closed: its unsold
-      // remainder stays held at its own pro-rata cost. sellOrderId plays no
-      // part in closure here — it is a crash-resilience breadcrumb that is
-      // re-stamped across merges and TP replacements, and a partly-sold
-      // order carries it just like a fully-sold one.
-      const consumed = Math.min(sumConsumedBy(buy.consumedBy), buy.size);
-      const openQty = Math.max(0, buy.size - consumed);
-      heldOpenAssetQty += openQty;
-      continue;
-    }
-    const hasSellFills = !!buy.sellOrderId && pairing.sells.has(buy.sellOrderId);
-    if (hasSellFills) continue;
-    // A buy whose stamped TP id never filled but that the pairing redirected
-    // (via bodyId) to an UNANNOTATED sell had its cost charged to that sell's
-    // realized pnl — sold share as cost, the rest booked as holdback. Holding
-    // it open too would count its quantity twice. Redirects onto annotated sells
-    // never priced this buy (e.g. a partial TP whose buys were re-linked to a
-    // still-resting TP), so those keep the legacy rule below.
-    const pairedSellOrderId = pairing.buys.get(aggKey)?.pairedSellOrderId;
-    if (pairedSellOrderId && !pairing.sells.get(pairedSellOrderId)?.hasPnlAnnotation) continue;
-    // Legacy boolean closure for buy orders no sell has recorded
-    // consumption against (pre-#607 history, or a body whose tranches
-    // could not account for its quantity): open until the linked sell
-    // order has fills.
-    // Held quantity = the buy's size MINUS the fraction already realized via
-    // prior partial body-TP fills (issue #128). On a partial body-TP fill
-    // the engine re-links the buy to a fresh resting TP and stamps
-    // consumedCostFraction = realized-so-far / original. Counting the full
-    // size as held while that sold tranche is already booked on its sell
-    // overstates the open position until the residual TP fills.
-    // Subtracting the consumed fraction holds only the genuinely-open
-    // remainder.
-    const consumed = buy.consumedCostFraction > 0 ? Math.min(buy.consumedCostFraction, 1) : 0;
-    heldOpenAssetQty += buy.size * (1 - consumed);
+  let ledgerNetAsset = 0;
+  for (const buy of pairing.buys.values()) {
+    heldOpenAssetQty += buy.openQty;
+    ledgerNetAsset += buy.size;
   }
+  for (const sell of pairing.sells.values()) ledgerNetAsset -= sell.size;
 
   // Foreign sells (issues #672/#750): the pairing folds the flag per order (a
   // row ingested after annotateFillsByOrderId ran carries none, yet belongs to
