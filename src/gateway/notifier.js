@@ -9,6 +9,7 @@
 const { tradeEvents } = require('../trade-events');
 const { getNotificationConfig, getConfiguredFunds, getFundConfig, getBaseCurrency } = require('../config/config-utils');
 const { loadFundRegimeState } = require('../regime/regime-state-store');
+const dryRunState = require('../engine/dry-run-state');
 const { createContextLogger } = require('../logger');
 const { NOTIFIER_REQUEST_TIMEOUT_MS } = require('../timing-constants');
 
@@ -516,9 +517,22 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     // productId lives on the fund config block, not the regime config.
     const funds = getConfiguredFunds();
     for (const { exchange, pair } of funds) {
-      const state = loadFundRegimeState(exchange, pair);
       const fundConfig = getFundConfig(exchange, pair);
-      lines.push(...formatFundSummaryLines(exchange, pair, state, fundConfig));
+      // Each fund is isolated: one unreadable regime-state.json yields a warning
+      // line instead of aborting the summary (and the stats reset below).
+      try {
+        const state = fundConfig.dryRun === true
+          ? dryRunState.peekState(exchange, pair)
+          : loadFundRegimeState(exchange, pair);
+        lines.push(...formatFundSummaryLines(exchange, pair, state ?? {}, fundConfig));
+      } catch (err) {
+        // The exception text can carry local paths or fragments of the state
+        // file, so the chat gets a fixed line and the detail stays in the log.
+        notifierLogger.warn(`⚠️ 📨 Daily summary could not read ${exchange}/${pair}: ${err.message}`, {
+          action: 'daily-summary', exchange, pair, error: err.message,
+        });
+        lines.push(`*${exchange}* ${escapeTelegramMarkdown(pair)}: state unreadable (see server log)`, '');
+      }
     }
 
     // Add notification stats

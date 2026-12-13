@@ -857,6 +857,43 @@ describe('backup-service — pruneBackups retention', () => {
       assert.equal(integrityTests(), 10);
     });
 
+    it('prunes by testing only up to the retained count, deleting older archives untested (#3005)', async () => {
+      const oldCorrupt = path.join(BACKUP_DIR, `backup-${prefix}-old-corrupt.zip`);
+      fs.writeFileSync(oldCorrupt, 'partial archive');
+      created.push(oldCorrupt);
+      const longAgo = new Date(Date.now() - 30 * 86400 * 1000);
+      fs.utimesSync(oldCorrupt, longAgo, longAgo);
+
+      assert.deepEqual(await pruneBackups(2), { pruned: 4, remaining: 2 });
+      assert.equal(integrityTests(), 2, 'archives slated for deletion are never tested');
+      assert.equal(fs.existsSync(oldCorrupt), false);
+    });
+
+    it('deletes nothing until enough newer archives are confirmed valid (#3005)', async () => {
+      for (const i of [2, 3, 4]) fs.writeFileSync(path.join(BACKUP_DIR, `backup-${prefix}-${i}.zip`), 'partial archive');
+      // Rewriting refreshed their mtimes, so they stay the three newest; only two valid ones remain.
+      assert.deepEqual(await pruneBackups(3), { pruned: 0, remaining: 2 });
+      assert.equal(fs.readdirSync(BACKUP_DIR).filter((name) => name.includes(prefix)).length, 5);
+    });
+
+    it('reads every accounting payload with one extraction, however many funds (#3005)', async (t) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-batch-payloads-'));
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      const paths = { dataDir: path.join(root, 'data'), baseConfigFile: path.join(root, 'base.json') };
+      fs.writeFileSync(paths.baseConfigFile, '{}');
+      for (const pair of ['BTC-USDC', 'ETH-USDC', 'SOL-USDC']) {
+        const fundDir = path.join(paths.dataDir, 'coinbase', pair);
+        fs.mkdirSync(fundDir, { recursive: true });
+        for (const name of ['fill-ledger.json', 'manual-trades.json']) {
+          fs.writeFileSync(path.join(fundDir, name), name === 'fill-ledger.json' ? '[]' : '{"trades":[]}');
+        }
+      }
+      const result = await createBackup({ paths });
+      assert.equal(result.success, true, result.error);
+      assert.equal(memberReads(), 1, 'only the manifest is piped');
+      assert.equal(fs.readFileSync(logFile, 'utf8').split('\n').filter((line) => line === '-q').length, 1);
+    });
+
     it('keeps the event loop running through a cold listing, and concurrent listings share one test per archive', async () => {
       // Slow every integrity test so a synchronous listing would starve the timer.
       const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
@@ -1074,6 +1111,29 @@ describe('backup-service — unrestorable archives never displace usable recover
     const pruned = await pruneBackups(1);
     assert.equal(pruned.pruned, 0);
     assert.deepEqual(archives(), [usable, journaled, badLedger].sort(), 'invalid archives kept for inspection');
+  });
+
+  it('retries, rather than remembering, a check that temporary storage made impossible (#3005)', async (t) => {
+    const usable = await makeUsable();
+    const tmpdir = t.mock.method(os, 'tmpdir', () => path.join(DATA_DIR, '__no_such_tmp__'));
+    assert.deepEqual(await listBackups({ deep: true }), []);
+    tmpdir.mock.restore();
+    assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename), [usable]);
+  });
+
+  it('does not follow an accounting member stored as a symlink while validating (#3005)', async (t) => {
+    await makeUsable();
+    const created = await createBackup({ paths });
+    assert.equal(created.success, true, created.error);
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-3005-link-'));
+    t.after(() => fs.rmSync(staging, { recursive: true, force: true }));
+    const outside = path.join(staging, 'outside.json');
+    fs.writeFileSync(outside, JSON.stringify(ledgerOf('outside')));
+    fs.mkdirSync(path.join(staging, 'coinbase', 'BTC-USDC'), { recursive: true });
+    fs.symlinkSync(outside, path.join(staging, 'coinbase', 'BTC-USDC', 'fill-ledger.json'));
+    assert.equal(spawnSync('zip', ['-q', '-y', path.join(BACKUP_DIR, created.filename), 'coinbase/BTC-USDC/fill-ledger.json'], { cwd: staging }).status, 0);
+
+    assert.equal((await listBackups({ deep: true })).some((b) => b.filename === created.filename), false);
   });
 
   it('lists without reading accounting payloads, yet restore still refuses an unreadable payload (#2530)', async () => {

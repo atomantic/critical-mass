@@ -40,8 +40,8 @@
  *     are already in the sell's pnl, so it is subtracted from
  *     realizedAssetPnL — never booked as a negative holdback.
  *
- * Pure: never mutates its input. Held-open cost (consumedBy / legacy closure)
- * is a server concern and stays in fill-ledger.js.
+ * Pure: never mutates its input. Each paired buy's `openQty` is the held-open
+ * quantity (consumedBy / legacy closure) the server sums as heldOpenAssetQty.
  */
 
 /** One satoshi of tolerance for fill pairing and manual trade recovery. */
@@ -395,7 +395,7 @@ function computeBuyOpenQty(buy, sells) {
   }
   if (buy.sellOrderId && sells.has(buy.sellOrderId)) return 0;
   // An unannotated redirect booked 100% of this buy (sold share as cost,
-  // remainder as holdback) — mirror computeRealizedFromCyclePairs and close it.
+  // remainder as holdback), so holding it open would count it twice.
   // Redirects onto annotated sells never priced this buy (e.g. a buy whose
   // sellOrderId is still resting), so fall through to the consumedCostFraction rule.
   if (buy.pairedSellOrderId && !sells.get(buy.pairedSellOrderId)?.hasPnlAnnotation) return 0;

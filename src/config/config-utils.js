@@ -560,10 +560,10 @@ const updateFundConfigAsync = (exchange, pair, updates) => mutateFundBlockAsync(
  */
 const applyAddFund = (exchange, pair, initialConfig = {}) => {
   if (!exchange || typeof exchange !== 'string') {
-    throw new Error('exchange is required');
+    throw Object.assign(new Error('exchange is required'), { code: 'FUND_INVALID' });
   }
   if (!pair || typeof pair !== 'string') {
-    throw new Error('pair is required');
+    throw Object.assign(new Error('pair is required'), { code: 'FUND_INVALID' });
   }
   // Accept three formats:
   //   BASE-QUOTE (Coinbase, e.g. BTC-USDC)
@@ -571,7 +571,7 @@ const applyAddFund = (exchange, pair, initialConfig = {}) => {
   //   BASEQUOTE  (Gemini, e.g. BTCUSD)
   // The actual product validity is checked downstream via adapter.getProductIncrements.
   if (!STRICT_PAIR_RE.test(pair)) {
-    throw new Error(`Invalid pair format: ${pair} (expected e.g. BTC-USDC, ETHUSD, BTC_USD)`);
+    throw Object.assign(new Error(`Invalid pair format: ${pair} (expected e.g. BTC-USDC, ETHUSD, BTC_USD)`), { code: 'FUND_INVALID' });
   }
   // Defensive invariant: a fund's pair IS its identity, so a supplied
   // productId must trade the same base asset (quote-only differences, e.g.
@@ -593,7 +593,7 @@ const applyAddFund = (exchange, pair, initialConfig = {}) => {
 
   return (config) => {
     if (Object.hasOwn(getExchangePairs(config.exchanges?.[exchange]), pair)) {
-      throw new Error(`Fund ${exchange}/${pair} already exists`);
+      throw Object.assign(new Error(`Fund ${exchange}/${pair} already exists`), { code: 'FUND_EXISTS' });
     }
     // Removing a fund deliberately preserves its financial history. Refuse to
     // reuse that identity while durable fund state remains, even for callers
