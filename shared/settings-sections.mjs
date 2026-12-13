@@ -95,7 +95,7 @@ export const clampToRule = (rule, value) => {
 // 60s floor keeps a bad pollIntervalMs from hammering every configured RSS
 // feed back-to-back, a 24h ceiling keeps it from effectively never running.
 export const SENTINEL_POLL_INTERVAL_BOUNDS = { min: 60000, max: 86400000 }
-// alerts.slice(-maxAlerts) (sentinel-service.js) needs a small positive
+// alerts.slice(-maxAlerts) (sentinel-service.js) needs a positive
 // integer: 0/negative/non-finite would keep the wrong tail (or none).
 export const SENTINEL_MAX_ALERTS_BOUNDS = { min: 1 }
 
