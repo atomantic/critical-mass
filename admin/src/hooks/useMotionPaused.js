@@ -6,15 +6,29 @@ export const MOTION_PAUSED_STORAGE_KEY = 'celestial-motion-paused'
 const listeners = new Set()
 const notify = () => listeners.forEach(listener => listener())
 // The choice made in this tab when storage refused to save it (quota, private
-// mode); it still applies to every card here until a later save succeeds.
+// mode, storage blocked); it still applies to every card here until a later
+// save succeeds.
 let unsavedPreference = null
+
+// Browser policy can make merely touching localStorage throw.
+function getLocalStorage() {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
 
 // Explicit operator choice wins over the OS preference; null means "follow
 // the media query" (the default until the operator touches the toggle).
 function readStoredMotionPreference() {
   if (unsavedPreference !== null) return unsavedPreference
-  if (typeof window === 'undefined') return null
-  const raw = window.localStorage.getItem(MOTION_PAUSED_STORAGE_KEY)
+  let raw
+  try {
+    raw = getLocalStorage()?.getItem(MOTION_PAUSED_STORAGE_KEY) ?? null
+  } catch {
+    return null
+  }
   if (raw === 'true') return true
   if (raw === 'false') return false
   return null
@@ -22,9 +36,10 @@ function readStoredMotionPreference() {
 
 function subscribe(listener) {
   listeners.add(listener)
-  // Another tab changing the preference updates this one too.
+  // Another tab changing the saved preference updates this one too.
   const onStorage = (e) => {
     if (e.key !== MOTION_PAUSED_STORAGE_KEY && e.key !== null) return
+    if (e.storageArea && e.storageArea !== getLocalStorage()) return
     unsavedPreference = null
     listener()
   }
@@ -37,7 +52,9 @@ function subscribe(listener) {
 
 export function setMotionPaused(paused) {
   try {
-    window.localStorage.setItem(MOTION_PAUSED_STORAGE_KEY, String(paused))
+    const storage = getLocalStorage()
+    if (!storage) throw new Error('localStorage unavailable')
+    storage.setItem(MOTION_PAUSED_STORAGE_KEY, String(paused))
     unsavedPreference = null
   } catch {
     unsavedPreference = paused

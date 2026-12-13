@@ -118,6 +118,19 @@ it('still pauses every card when storage refuses to save the choice', async () =
   expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
 })
 
+it('renders and pauses when the browser blocks localStorage, ignoring sessionStorage events', async () => {
+  const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new Error('SecurityError') })
+  render(<><CelestialVisualization celestial={celestial} /><CelestialVisualization celestial={celestial} /></>)
+  await screen.findAllByTestId('canvas-host')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Pause motion' })[0])
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: window.sessionStorage })) })
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  blocked.mockRestore()
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: window.localStorage })) })
+  expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
+})
+
 it('names the real canvas element from the tier and order counts', async () => {
   render(<CelestialVisualization celestial={celestial} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
   const canvas = await screen.findByRole('img', { name: /^Celestial system:/ })
