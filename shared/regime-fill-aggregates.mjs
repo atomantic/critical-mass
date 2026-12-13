@@ -134,8 +134,11 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       display.bodyHoldbackAsset = paired.holdback
       display.bodyReservesSoldAsset = paired.reservesSold
       // The projection drops consumedBy, so the client cannot re-link buys.
-      // Once per order: repeating the list on every partial bloats the payload.
-      if (row === sellsByOrder.get(paired.orderId)[0]) display.buyKeys = displayBuyKeys.get(paired.orderId)
+      // Once per order and cycle: repeating the list on every partial bloats the
+      // payload, and the client's cycle filter must not drop the only copy.
+      if (row === sellsByOrder.get(paired.orderId).find(other => other.cycleId === row.cycleId)) {
+        display.buyKeys = displayBuyKeys.get(paired.orderId)
+      }
     }
     detail.set(row, display)
   }

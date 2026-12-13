@@ -83,9 +83,11 @@ test('server detail rows list a buy under every sell that consumed it', async ()
     sell('S1', { timestamp: 2 }), sell('S1', { timestamp: 2 }), sell('S2'),
   ];
   const { detailFills } = aggregateRegimeFills(rows);
-  // Only the first partial carries the list, to bound the payload.
+  // Only the first partial of a cycle carries the list, to bound the payload.
   assert.deepEqual(detailFills.filter(row => row.orderId === 'S1').map(row => row.buyKeys), [['B'], undefined]);
-  for (const input of [rows, detailFills]) {
+  // A cycle filter that drops one partial keeps the list on the others.
+  const split = aggregateRegimeFills([rows[0], sell('S1', { timestamp: 2, cycleId: 'cycle-0' }), rows[2], rows[3]]).detailFills;
+  for (const input of [rows, detailFills, split.filter(row => row.cycleId === 'cycle-1')]) {
     const { sellGroups, orphanCandidates } = deriveRegimeFillGroups(input);
     assert.deepEqual(sellGroups.map(g => [g.sell.orderId, g.buys.map(b => b.orderId)]).sort(), [['S1', ['B']], ['S2', ['B']]]);
     assert.deepEqual(orphanCandidates, []);
