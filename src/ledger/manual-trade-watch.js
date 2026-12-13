@@ -24,8 +24,9 @@ const CHECK_INTERVAL_MS = 60_000;
 const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = Date.now }) => {
   /** @type {Map<string, number>} tradeId -> when it was last checked */
   const checkedAt = new Map();
+  let running = false;
 
-  return async () => {
+  const checkDue = async () => {
     const due = getStore().getAll().filter((trade) => (trade.status === STATUS.BUY_PENDING || trade.status === STATUS.TP_PENDING)
       && now() - (checkedAt.get(trade.id) ?? -Infinity) >= CHECK_INTERVAL_MS);
     for (const { id } of due) {
@@ -35,6 +36,18 @@ const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = 
       } catch (err) {
         logger.warn(`⚠️ Manual trade ${id} check failed (will retry): ${err.message}`, { tradeId: id, error: err.message });
       }
+    }
+  };
+
+  // A pass slowed by the exchange outlasts the reconcile interval; the next
+  // tick skips it rather than queueing a second lookup of the same order.
+  return async () => {
+    if (running) return;
+    running = true;
+    try {
+      await checkDue();
+    } finally {
+      running = false;
     }
   };
 };

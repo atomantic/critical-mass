@@ -116,4 +116,25 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
     assert.equal(t.store.getById(t.tradeId)?.status, STATUS.BUY_PENDING);
     assert.equal(t.events.length, 0);
   });
+
+  it('does not start a second lookup while a slow pass is still running', async () => {
+    let lookups = 0;
+    /** @type {() => void} */
+    let release = () => {};
+    const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+    let clock = 0;
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => [{ id: 'slow', status: STATUS.BUY_PENDING }] }),
+      getImporter: () => ({ checkPendingBuy: () => { lookups += 1; return gate; } }),
+      logger,
+      now: () => clock,
+    });
+    const first = settle();
+    clock += 61_000;
+    await settle();
+    release();
+    await first;
+
+    assert.equal(lookups, 1);
+  });
 });
