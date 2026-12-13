@@ -6,6 +6,8 @@ const os = require('os')
 const path = require('path')
 
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
+const { UP_DIP_RULE } = require('../src/updown/up-dip-paper')
+const { UP_DIP_PARAMS } = require('../src/updown/up-dip-setup')
 const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('../src/updown/swing-dip-setup')
 
 const MIN = 60_000
@@ -122,7 +124,7 @@ describe('Up dip paper book with the swing rule', () => {
   it('omits legacy Swing backtests that truncated cycles or used held-out prices in training', () => {
     const backtestPath = path.join(dir, 'swing-report.json')
     const paper = make(stubRule(), { backtestPath, backtestMethod: SWING_BACKTEST_METHOD })
-    const report = { defaults: { train: { cycles: 50 }, test: { cycles: 15 } } }
+    const report = { spread: 35, defaults: { train: { cycles: 50 }, test: { cycles: 15 } } }
     fs.writeFileSync(backtestPath, JSON.stringify(report))
     assert.equal(paper.getStatus().backtest, null)
 
@@ -137,6 +139,33 @@ describe('Up dip paper book with the swing rule', () => {
     assert.equal(s.needsReset, true)
     assert.equal(s.position, null)
     assert.equal(s.latest.decision.action, 'STAND_ASIDE')
+  })
+})
+
+describe('Up dip default rule: listing', () => {
+  const features = { price: 64_000, dropPct: 1, vs15m: 0, rsi1m: 45, green1m: true, vs1m: 0, vs1h: 0 }
+  const decide = (/** @type {() => any} */ pick) => UP_DIP_RULE.decide({ features, position: null, now: T0, halfSpread: 35, params: UP_DIP_PARAMS, pick })
+
+  it('enters on an assumed $100-grid floor when no quote is recorded', () => {
+    const d = decide(() => null)
+    assert.equal(d.action, 'ENTER')
+    assert.equal(d.contract.assumedListing, true)
+    assert.equal(d.contract.floor, 62_500)
+  })
+
+  it('takes a recorded quote over the assumption', () => {
+    const listed = { floor: 62_600, ceiling: 64_600, range: 2000, maxPayout: 1000, expiry: Date.parse('2026-11-21T09:00:00Z'), expiryDate: '2026-11-21' }
+    const d = decide(() => listed)
+    assert.equal(d.contract, listed)
+    assert.ok(!d.reasons.some((r) => r.startsWith('assumed listing')))
+  })
+
+  it('totals assumed and listed cycles apart', () => {
+    const cycle = (/** @type {number} */ pnl, assumedListing = false) => ({ pnl, contract: { assumedListing } })
+    fs.writeFileSync(file, JSON.stringify({ pricing: { spread: true, source: 'cryptocom-index' }, cycles: [cycle(10), cycle(-4, true), cycle(6, true)] }))
+    const { summary } = make(stubRule()).getStatus()
+    assert.deepEqual(summary.assumed, { cycles: 2, wins: 1, losses: 1, pnl: 2 })
+    assert.deepEqual(summary.listed, { cycles: 1, wins: 1, losses: 0, pnl: 10 })
   })
 })
 

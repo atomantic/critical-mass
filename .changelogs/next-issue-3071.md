@@ -1,0 +1,2 @@
+- The Up-dip and shadow paper books now trade when no app quote is recorded for the week, on an assumed $100-grid listing with the default spread. The dashboard totals assumed and listed cycles separately.
+- A saved Up-dip backtest priced without the spread is now hidden, with the command to regenerate it.

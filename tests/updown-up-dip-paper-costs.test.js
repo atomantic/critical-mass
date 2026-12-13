@@ -375,11 +375,12 @@ describe('decisions', () => {
     assert.equal(hit.latest.decision.contract.floor, 63000);
   });
 
-  it('stand aside when no contract has been seen this week', () => {
+  it('assumes the listing when no contract has been seen this week', () => {
     pickResult = null;
-    const seen = run();
-    assert.ok(seen.every((s) => s.latest.decision.action !== 'ENTER' && s.latest.signal.action !== 'ENTER'));
-    assert.ok(seen.some((s) => s.latest.signal.reasons[0] === 'no listed contract seen this week'));
+    const hit = run().find((s) => s.latest.decision.action === 'ENTER');
+    assert.equal(hit.latest.decision.contract.assumedListing, true);
+    assert.equal(hit.latest.decision.contract.floor % 100, 0);
+    assert.ok(hit.latest.decision.reasons.includes('assumed listing: no quote recorded this week'));
   });
 
   it('are not made on substitute bars', () => {
@@ -575,6 +576,16 @@ describe('paper persistence', () => {
   });
 });
 
+describe('backtest report pricing', () => {
+  it('reports a pre-spread report as stale for a spread-priced book', () => {
+    const backtestPath = path.join(dir, 'up-dip-report.json');
+    for (const spread of [undefined, 0]) {
+      fs.writeFileSync(backtestPath, JSON.stringify({ spread, defaults: { test: { cycles: 223, pnl: 791.43 } } }));
+      assert.deepEqual(make({ backtestPath }).getStatus().backtest, { stale: 'pricing' });
+    }
+  });
+});
+
 describe('backtest report cache', () => {
   it('reuses unchanged reports and catches replacements and removals', (t) => {
     const backtestPath = path.join(dir, 'up-dip-report.json');
@@ -585,7 +596,7 @@ describe('backtest report cache', () => {
       return readFileSync(p, ...args);
     });
     const writeReport = (from, mtime) => {
-      fs.writeFileSync(backtestPath, JSON.stringify({ from }));
+      fs.writeFileSync(backtestPath, JSON.stringify({ from, spread: 35 }));
       fs.utimesSync(backtestPath, mtime, mtime);
     };
     const paper = make({ backtestPath });

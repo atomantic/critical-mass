@@ -23,7 +23,8 @@
  * optional `entryFilter` post-processes each decision (the shadow book's
  * daily-trend filter in up-dip-trend-filter.js); without it the book is the
  * plain rule. An optional `rule` replaces decideUpDip itself (the swing book's
- * swing-dip-setup.js); the main and shadow books use the default.
+ * swing-dip-setup.js); the main and shadow books use the default, which assumes the
+ * listing when no contract is known (`assumedListing`, totalled apart).
  *
  * Two outputs, never conflated: `latest.decision` is what the PAPER BOOK does given
  * its own position and cooldown; `latest.signal` is what the rule says about the
@@ -61,9 +62,26 @@ const r2 = (n) => Math.round(n * 100) / 100;
  *   decide: (args: any) => any, getState?: () => object, setState?: (saved: any) => void}} UpDipRule
  */
 /** @type {UpDipRule} */
-const UP_DIP_RULE = Object.freeze({ computeFeatures: computeUpDipFeatures, decide: decideUpDip });
+const UP_DIP_RULE = Object.freeze({
+  computeFeatures: computeUpDipFeatures,
+  // With no contract known for the week, assume the listing so the book can still trade.
+  decide: (args) => decideUpDip({ ...args, pick: (price, now, params) => args.pick(price, now, params)
+    ?? { ...pickContract(price, now, params), assumedListing: true } }),
+});
 
 const emptyState = () => ({ pricing: { ...PRICING }, position: null, pending: null, lastExitAt: null, lastBarTs: 0, lastClose: null, cycles: [], events: [], latest: null, lastEntrySignal: null, startedAt: null, totals: null, gaps: 0 });
+
+/** Count and P&L of a set of closed cycles. */
+const tally = (cycles) => ({ cycles: cycles.length, wins: cycles.filter(c => c.pnl > 0).length,
+  losses: cycles.filter(c => c.pnl <= 0).length, pnl: r2(cycles.reduce((a, c) => a + c.pnl, 0)) });
+/** Running totals over every closed cycle; `assumed` is the share on an assumed listing. */
+const totalsOf = (cycles) => ({ ...tally(cycles), worst: cycles.length ? Math.min(...cycles.map(c => c.pnl)) : null,
+  assumed: tally(cycles.filter(c => c.contract?.assumedListing)) });
+const count = (t, pnl) => {
+  t.cycles++;
+  if (pnl > 0) t.wins++; else t.losses++;
+  t.pnl = r2(t.pnl + pnl);
+};
 
 /** Whether anything in this book was priced. */
 const hasTraded = (state) => Boolean(state.cycles?.length || state.position || state.pending || state.totals?.cycles);
@@ -145,10 +163,10 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     // State saved before running aggregates existed: seed them from the retained cycles.
     if (!state.totals) {
       durableChange = true;
-      const pnls = state.cycles.map(c => c.pnl);
-      state.totals = { cycles: pnls.length, wins: pnls.filter(x => x > 0).length, losses: pnls.filter(x => x <= 0).length,
-        pnl: r2(pnls.reduce((a, b) => a + b, 0)), worst: pnls.length ? Math.min(...pnls) : null };
+      state.totals = totalsOf(state.cycles);
     }
+    // Saved before assumed listings were totalled apart; written with the next save.
+    state.totals.assumed ??= totalsOf(state.cycles).assumed;
   };
   load();
 
@@ -175,9 +193,8 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     state.cycles.push(cycle);
     // Running aggregates survive the MAX_CYCLES trim below, so book totals never drop history.
     const t = state.totals;
-    t.cycles++;
-    if (cycle.pnl > 0) t.wins++; else t.losses++;
-    t.pnl = r2(t.pnl + cycle.pnl);
+    count(t, cycle.pnl);
+    if (cycle.contract.assumedListing) count(t.assumed, cycle.pnl);
     t.worst = t.worst === null ? cycle.pnl : Math.min(t.worst, cycle.pnl);
     if (state.cycles.length > MAX_CYCLES) state.cycles.splice(0, state.cycles.length - MAX_CYCLES);
     event({ at, action: 'CLOSED', reason, pnl: cycle.pnl, btc });
@@ -374,9 +391,14 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
         backtestCache = { signature, summary: null };
         return null;
       }
+      // A report priced without the spread must not sit beside a book that charges it.
+      if (PRICING.spread && !(r.spread > 0)) {
+        backtestCache = { signature, summary: { stale: 'pricing' } };
+        return backtestCache.summary;
+      }
       const pick = (s) => s && ({ cycles: s.cycles, winRate: s.winRate, pnl: s.pnl, worst: s.worst, maxDrawdown: s.maxDrawdown,
         adamEntries: s.adamEntries, adamEntriesWithSignal: s.adamEntriesWithSignal });
-      const summary = { from: r.from, split: r.split, to: r.to, spread: r.spread ?? null, listing: r.listing ?? null, train: pick(r.defaults?.train), test: pick(r.defaults?.test) };
+      const summary = { from: r.from, split: r.split, to: r.to, spread: r.spread, listing: r.listing ?? null, train: pick(r.defaults?.train), test: pick(r.defaults?.test) };
       backtestCache = { signature, summary };
       return summary;
     } catch {
@@ -410,7 +432,9 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       pending: state.pending ? { action: state.pending.action } : null,
       position: state.position ? { ...state.position, cost: r2(state.position.cost),
         ...(price ? { markBtc: price, pnl: r2(markPosition(state.position, price, markSpread()).pnl) } : {}) } : null,
-      summary: { cycles: t.cycles, wins: t.wins, losses: t.losses, pnl: t.pnl, worst: t.worst, gaps: state.gaps || 0 },
+      summary: { cycles: t.cycles, wins: t.wins, losses: t.losses, pnl: t.pnl, worst: t.worst, gaps: state.gaps || 0,
+        assumed: { ...t.assumed }, listed: { cycles: t.cycles - t.assumed.cycles, wins: t.wins - t.assumed.wins,
+          losses: t.losses - t.assumed.losses, pnl: r2(t.pnl - t.assumed.pnl) } },
       cycles: cycles.slice(-50).reverse(),
       events: state.events.slice(-30).reverse(),
       backtest: readBacktest(),
@@ -474,7 +498,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     const archivePath = path.join(archiveDir, `${book}-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
     fs.mkdirSync(archiveDir, { recursive: true });
     atomicWriteSync(archivePath, JSON.stringify(snapshot ? { summary, state: snapshot } : { summary, raw }, null, 2), { exclusive: true });
-    state = { ...emptyState(), totals: { cycles: 0, wins: 0, losses: 0, pnl: 0, worst: null } };
+    state = { ...emptyState(), totals: totalsOf([]) };
     needsReset = false;
     rule.setState?.(null);
     frozen = { lastBarTs: 0, latest: null, lastEntrySignal: null };
@@ -492,4 +516,4 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   return { step, getStatus, getPosition, start, stop, reload, reset, isRunning: () => timer !== null };
 };
 
-module.exports = { createUpDipPaper, emptyState, hasTraded, isStamped };
+module.exports = { createUpDipPaper, UP_DIP_RULE, emptyState, hasTraded, isStamped };
