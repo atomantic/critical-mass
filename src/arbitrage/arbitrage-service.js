@@ -231,11 +231,13 @@ const createArbitrageService = (io, deps) => {
       let unread = false;
       let rereads = 0;
       for (const candidate of candidates) {
+        // A re-read can re-rank: go on while a later scan profit could beat it.
+        if (route && candidate.alertBest.profitUsd <= route.alertBest.profitUsd) break;
         // The cap is on venue requests; an already fresh candidate costs none.
         if (candidate.stale && rereads++ >= MAX_CONFIRM_ROUTES) continue;
         const confirmed = candidate.stale ? await confirmRoute(candidate) : candidate;
         if (confirmed === undefined) unread = true;
-        if (confirmed) { route = confirmed; break; }
+        if (confirmed && !(route?.alertBest.profitUsd >= confirmed.alertBest.profitUsd)) route = confirmed;
       }
       if (!route) {
         if (unread) unknownKeys.push(`opportunity:${venueResult.id}:${anomaly}`);

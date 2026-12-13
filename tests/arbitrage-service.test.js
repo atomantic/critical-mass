@@ -179,12 +179,12 @@ describe('arbitrage service episodes', () => {
 
   // Kraken-shaped pacing on a fake clock: 1100ms between books, and 14 more BTC
   // pairs (reference FX only, so no conversion books) between USDCAD and BTCUSD.
-  const slowPoll = ({ onFetch = /** @type {(symbol: string, count: number) => number|void} */ (() => {}) } = {}) => {
+  const slowPoll = ({ onFetch = /** @type {(symbol: string, count: number) => number|void} */ (() => {}), moreMarkets = [] } = {}) => {
     let time = Date.UTC(2026, 0, 1);
     const requests = [];
     const extra = ['AUD', 'CHF', 'DAI', 'EUR', 'EURC', 'GBP', 'GUSD', 'JPY', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG', 'USDT'];
     const made = makeService({
-      markets: [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote }))],
+      markets: [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote })), ...moreMarkets],
       configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
       spacingMs: 1100,
       now: () => time,
@@ -216,6 +216,25 @@ describe('arbitrage service episodes', () => {
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
     ({ analysis } = service.getSnapshot().venues.kraken);
     assert.equal(analysis.routes.find((r) => r.id === 'BTCCAD>BTCUSD').stale, true);
+  });
+
+  it('alerts on the route that is most profitable after the re-fetch, not before it', async () => {
+    let scan = 0;
+    const books = { ...SLIPPED, BTCMUSDT: { bids: [[95_000, 2]], asks: [[96_100, 2]] }, USDTUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] } };
+    const made = slowPoll({
+      moreMarkets: [{ symbol: 'USDTUSD', base: 'USDT', quote: 'USD' }],
+      onFetch: (_symbol, count) => {
+        if (scan && count > scan) made.setBooks({ ...books, BTCUSD: { bids: [[49_000, 2]], asks: [[96_010, 2]] } });
+      },
+    });
+    made.setBooks({ ...books, BTCCAD: HEALTHY.BTCCAD });
+    await made.service.forcePoll();
+    scan = made.requests.length;
+    made.requests.length = 0;
+    made.setBooks(books);
+    await made.service.forcePoll();
+    const [alert] = made.service.getAlerts({ status: 'open' });
+    assert.equal(alert.current.routeId, 'BTCCAD>BTCMUSDT');
   });
 
   it('raises nothing when the re-fetch shows the edge is gone', async () => {
