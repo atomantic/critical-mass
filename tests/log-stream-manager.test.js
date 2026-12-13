@@ -339,9 +339,23 @@ describe('log-stream-manager flush handler (#451)', () => {
     assert.equal(spawned.length, 1, 'no second child while the killed one is alive');
     assert.deepEqual(results(socket), [timedOut, timedOut]);
 
+    spawned[0].emit('error', new Error('kill EPERM'));
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    assert.equal(spawned.length, 1, 'a failed kill does not release the child');
+
     spawned[0].emit('exit', null, 'SIGKILL');
     spawned[0].emit('close', null);
-    assert.equal(results(socket).length, 2);
+    assert.equal(results(socket).length, 3, 'the late exit reports nothing');
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    assert.equal(spawned.length, 2);
+  });
+
+  it('settles on exit while a descendant still holds the stdio pipes', () => {
+    const { socket, spawned } = setup();
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    spawned[0].emit('exit', 0);
+
+    assert.deepEqual(results(socket), [{ processName: 'critical-mass', success: true }]);
     socket.trigger('logs:flush', { processName: 'critical-mass' });
     assert.equal(spawned.length, 2);
   });

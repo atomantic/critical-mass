@@ -36,8 +36,8 @@ const createLogStreamRegistry = () => {
       entry.waiters.clear();
     };
     // The entry is held until the child is gone, so a killed child that has
-    // not exited yet is neither duplicated nor missed by stopAll(). A failed
-    // spawn can emit both 'error' and 'close' — only the first is reported.
+    // not exited yet is neither duplicated nor missed by stopAll(). One child
+    // can emit several of 'error', 'exit' and 'close' — only the first counts.
     const release = (success, reason) => {
       if (flushes.get(processName) !== entry) return;
       clearTimeout(entry.timer);
@@ -51,10 +51,14 @@ const createLogStreamRegistry = () => {
     }, FLUSH_TIMEOUT_MS);
     entry.timer.unref?.();
     flushes.set(processName, entry);
-    child.on('close', (code) => release(code === 0, code === 0 ? null : `exit code ${code}`));
-    child.on('error', (err) => release(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed'));
+    const exited = (code) => release(code === 0, code === 0 ? null : `exit code ${code}`);
     // 'close' also waits for the stdio pipes, which a descendant can hold open.
-    child.on('exit', () => { if (entry.timedOut) release(false, timeoutReason); });
+    child.on('exit', exited);
+    child.on('close', exited);
+    child.on('error', (err) => {
+      // After a timeout this is a failed kill, not proof the child is gone.
+      if (!entry.timedOut) release(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed');
+    });
   };
 
   const start = (key, processName, childProcess) => {
