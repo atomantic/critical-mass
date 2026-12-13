@@ -2483,7 +2483,28 @@ describe('updateMetrics + regime classification (issue #102)', () => {
     assert.equal(svc._test.marketState.atr5m, goodAtr5m, 'atr5m must be preserved on 5m fetch failure');
   });
 
-  it('handleTicker classifies via the REAL regime detector without throwing (no .update())', async () => {
+  it('classifies once per metrics refresh, not per ticker (#3061)', async () => {
+    const svc = createMarketDataService('coinbase');
+    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    let classifyCalls = 0;
+    svc._test.injectRegimeDetector({
+      classify: () => { classifyCalls += 1; return 'HARVEST'; },
+      getMode: () => 'HARVEST',
+    });
+
+    await svc._test.updateMetrics(adapter, 'BTC-USDC');
+    assert.equal(classifyCalls, 1, 'one classify per metrics refresh');
+
+    for (let i = 0; i < 50; i++) {
+      svc._test.handleTicker({ price: 100 + i * 0.01, bid: 99.9, ask: 100.1 });
+    }
+    assert.equal(classifyCalls, 1, '50 tickers between refreshes must not classify');
+
+    await svc._test.updateMetrics(adapter, 'BTC-USDC');
+    assert.equal(classifyCalls, 2, 'the next refresh classifies once more');
+  });
+
+  it('updateMetrics classifies via the REAL regime detector without throwing (no .update())', async () => {
     const svc = createMarketDataService('coinbase');
     const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
 
@@ -2510,10 +2531,9 @@ describe('updateMetrics + regime classification (issue #102)', () => {
       `regimeState.mode must be a valid mode, got ${svc._test.regimeState.mode}`);
   });
 
-  it('handleTicker passes the full marketState (with vwap) to classify', async () => {
+  it('updateMetrics passes the full marketState (with vwap) to classify', async () => {
     const svc = createMarketDataService('coinbase');
     const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
-    await svc._test.updateMetrics(adapter, 'BTC-USDC');
 
     let captured = null;
     svc._test.injectRegimeDetector({
@@ -2522,9 +2542,10 @@ describe('updateMetrics + regime classification (issue #102)', () => {
     });
 
     svc._test.handleTicker({ price: 101, bid: 100.9, ask: 101.1 });
+    await svc._test.updateMetrics(adapter, 'BTC-USDC');
 
     assert.ok(captured, 'classify must be invoked once atr1m > 0');
-    assert.equal(captured.lastPrice, 101, 'classify sees the fresh tick price');
+    assert.equal(captured.lastPrice, 101, 'classify sees the latest tick price');
     assert.ok(captured.vwap > 0, 'classify input must carry vwap (not vwapDistance-only)');
     assert.ok(captured.volBaseline > 0, 'classify input must carry volBaseline');
   });
