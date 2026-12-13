@@ -39,9 +39,9 @@ function main(args) {
       split = parseSplit(rest[++i])
       continue
     }
-    const [key, value] = rest[i].split('=')
+    const [key, value, extra] = rest[i].split('=')
     const target = Object.hasOwn(costs, key) ? costs : params
-    if (!Object.hasOwn(target, key) || !value || !Number.isFinite(Number(value))) throw new Error(`Unknown or non-numeric override: ${rest[i]}`)
+    if (!Object.hasOwn(target, key) || !value || extra !== undefined || !Number.isFinite(Number(value))) throw new Error(`Unknown or non-numeric override: ${rest[i]}`)
     target[key] = Number(value)
   }
   const bytes = fs.readFileSync(file)
