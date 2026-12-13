@@ -838,14 +838,22 @@ const createManualTradeStore = (exchange, pair) => {
 
   /**
    * Restore dismissed fill order IDs, so the next unaccounted-fills scan and
-   * drift sweep report them again.
+   * drift sweep report them again. Only IDs getDismissedOrderIds offers are
+   * restored: a tracked trade's own orders stay dismissed.
    * @param {string[]} orderIds
+   * @returns {number} How many were restored
    */
   const undismissFills = (orderIds) => {
-    for (const id of orderIds) {
-      dismissedFillOrderIds.delete(id);
+    const restorable = new Set(getDismissedOrderIds());
+    const restored = orderIds.filter((id) => restorable.delete(id));
+    for (const id of restored) dismissedFillOrderIds.delete(id);
+    try {
+      persist();
+    } catch (err) {
+      for (const id of restored) dismissedFillOrderIds.add(id);
+      throw err;
     }
-    persist();
+    return restored.length;
   };
 
   /**

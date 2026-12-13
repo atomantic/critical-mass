@@ -613,9 +613,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const resolvedPair = resolvePair(exchange, pair);
     const { orderIds } = parsed.payload;
 
-    getManualTradeStore(exchange, resolvedPair).undismissFills(orderIds);
+    const restored = getManualTradeStore(exchange, resolvedPair).undismissFills(orderIds);
 
-    return { success: true, exchange, pair: resolvedPair, restored: orderIds.length };
+    return { success: true, exchange, pair: resolvedPair, restored };
   });
 
   /**

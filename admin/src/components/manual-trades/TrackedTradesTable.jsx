@@ -157,7 +157,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                           <span className="text-2xs text-gray-300">
                             {trade.tradeType === 'paired' ? 'Unpair and delete? Ledger fills stay.' : 'Delete this record? Ledger fills stay.'}
                           </span>
-                          <Button type="button" onClick={() => handleDelete(trade.id)} disabled={deleting === trade.id} variant="soft-warning" size="micro">
+                          <Button type="button" onClick={() => handleDelete(trade.id)} disabled={deleting !== null} variant="soft-warning" size="micro">
                             {deleting === trade.id ? 'Deleting...' : 'Confirm delete'}
                           </Button>
                           <Button type="button" onClick={() => setConfirmingDelete(null)} variant="secondary" size="micro">

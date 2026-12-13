@@ -20,8 +20,9 @@ import { needsAttention, truncId } from './tradeRules'
 
 function ManualTrades({ exchange = 'coinbase', pair }) {
   const [expanded, setExpanded] = useState(false)
-  // null until the operator edits the date; until then the last sweep's start applies.
-  const [typedStartDate, setStartDate] = useState(null)
+  // The operator's edit, tied to the fund it was typed for; otherwise the last
+  // sweep's start applies.
+  const [typedDate, setTypedDate] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
   const [restoring, setRestoring] = useState(null)
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
@@ -62,7 +63,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   }, { key: tradesUrl, errorMessage: 'Failed to load manual trades' })
   const manualTrades = tracked.data?.trades ?? []
   const dismissedOrderIds = tracked.data?.dismissedOrderIds ?? []
-  const startDate = typedStartDate ?? tracked.data?.scanStartDate?.slice(0, 10) ?? ''
+  const startDate = typedDate?.fund === tradesUrl ? typedDate.value : tracked.data?.scanStartDate?.slice(0, 10) ?? ''
 
   const fetchUnaccounted = useCallback(async () => {
     if (!startDate) return
@@ -200,7 +201,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                 aria-label="Start Date for Unaccounted Fills"
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => setTypedDate({ fund: tradesUrl, value: e.target.value })}
                 className={inputClassName('compact')}
               />
               <Button
@@ -237,7 +238,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                         <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
                         <Button
                           onClick={() => handleRestore(orderId)}
-                          disabled={restoring === orderId}
+                          disabled={restoring !== null}
                           variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
                         >
                           {restoring === orderId ? '...' : 'Restore'}

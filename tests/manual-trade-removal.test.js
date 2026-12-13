@@ -77,6 +77,26 @@ describe('manual trade removal', () => {
     assert.equal(store.isFillDismissed('sell-1'), false);
   });
 
+  it('keeps the pair linked when its record cannot be removed', async () => {
+    const imported = await importer().importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
+    assert.equal(imported.success, true, imported.error);
+    const before = ledger.computeRealizedFromCyclePairs();
+    const failing = { ...store, removeTrade: () => { throw new Error('disk full'); } };
+
+    await assert.rejects(removeManualTrade({ store: failing, getFillLedger: () => ledger, tradeId: imported.trade.id }), /disk full/);
+    reload();
+
+    assert.deepEqual(ledger.computeRealizedFromCyclePairs(), before);
+    assert.equal(store.getAll().length, 1);
+  });
+
+  it('leaves a tracked pair’s own orders dismissed when asked to restore them', async () => {
+    const imported = await importer().importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
+    assert.equal(imported.success, true, imported.error);
+    assert.equal(store.undismissFills(['buy-1', 'sell-1']), 0);
+    assert.equal(store.isFillDismissed('buy-1'), true);
+  });
+
   it('refuses a trade whose recovery buy may be pending', async () => {
     const trade = store.addManualSell({ sellOrderId: 'sell-1', sellPrice: 1, sellSize: 1, sellQuoteAmount: 1, sellTimestamp: 1, sellFillTradeIds: [] });
     store.linkExistingBuy(trade.id, 'buy-1');

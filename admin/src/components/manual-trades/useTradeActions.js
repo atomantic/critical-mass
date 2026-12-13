@@ -110,7 +110,8 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
       }
     } finally {
       setDeleting(null)
-      setConfirmingDelete(null)
+      // Another row's confirmation may have been opened meanwhile.
+      setConfirmingDelete(prev => (prev === tradeId ? null : prev))
     }
   }
 

@@ -206,29 +206,56 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
    * rows themselves stay. Persists when anything changed.
    * @param {string} sellOrderId
    * @param {string} pairedBuyOrderId
+   * @returns {() => void} Puts the cleared links back and persists, for a
+   *   caller whose own write fails afterwards
    */
   const unlinkSell = (sellOrderId, pairedBuyOrderId) => {
-    let changed = false;
+    /** @type {Array<{row: import('../types').Fill, sellOrderId: string|undefined, consumedBy: Object<string, number>|undefined}>} */
+    const prior = [];
     for (const f of fills.values()) {
       if (f.side !== 'buy') continue;
+      const before = { row: f, sellOrderId: f.sellOrderId, consumedBy: f.consumedBy };
+      let changed = false;
       if (f.sellOrderId === sellOrderId) {
         delete f.sellOrderId;
         changed = true;
       }
-      if (!f.consumedBy) continue;
-      const consumedBy = { ...f.consumedBy };
-      delete consumedBy[sellOrderId];
-      if (f.orderId === pairedBuyOrderId) delete consumedBy[LEGACY_CONSUMPTION_KEY];
-      const left = Object.keys(consumedBy).length;
-      if (left === Object.keys(f.consumedBy).length) continue;
-      if (left) f.consumedBy = consumedBy;
-      else delete f.consumedBy;
-      changed = true;
+      if (f.consumedBy) {
+        const consumedBy = { ...f.consumedBy };
+        delete consumedBy[sellOrderId];
+        if (f.orderId === pairedBuyOrderId) delete consumedBy[LEGACY_CONSUMPTION_KEY];
+        const left = Object.keys(consumedBy).length;
+        if (left !== Object.keys(f.consumedBy).length) {
+          if (left) f.consumedBy = consumedBy;
+          else delete f.consumedBy;
+          changed = true;
+        }
+      }
+      if (changed) prior.push(before);
     }
-    if (!changed) return;
-    setDirty();
-    bumpLedgerVersion();
-    persist();
+    const publish = () => {
+      setDirty();
+      bumpLedgerVersion();
+      persist();
+    };
+    const relink = () => {
+      for (const { row, ...links } of prior) {
+        if (links.sellOrderId !== undefined) row.sellOrderId = links.sellOrderId;
+        if (links.consumedBy !== undefined) row.consumedBy = links.consumedBy;
+      }
+    };
+    if (prior.length === 0) return () => {};
+    try {
+      publish();
+    } catch (err) {
+      relink();
+      bumpLedgerVersion();
+      throw err;
+    }
+    return () => {
+      relink();
+      publish();
+    };
   };
 
   /**

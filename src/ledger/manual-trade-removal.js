@@ -41,16 +41,22 @@ const removeManualTrade = async ({ store, getFillLedger, tradeId }) => {
 
     // Only a paired import links ledger rows. A recorded sell may name a sell
     // the engine booked itself, whose links are not this record's to clear.
-    // The ledger is written first: a failed store write leaves a record that
-    // can be deleted again.
+    // The ledger is written first, so a crash between the two leaves a record
+    // that can be deleted again; a failed store write puts the links back.
+    let relink = () => {};
     if (trade.tradeType === 'paired') {
       const fillLedger = getFillLedger();
       if (fillLedger.getFillsForOrder(trade.sellOrderId).some(isEngineBooked)) {
         return refuse(`Sell order ${trade.sellOrderId} was booked by the engine since this pair was imported; it cannot be unpaired`);
       }
-      fillLedger.unlinkSell(trade.sellOrderId, trade.buyOrderId);
+      relink = fillLedger.unlinkSell(trade.sellOrderId, trade.buyOrderId);
     }
-    store.removeTrade(tradeId);
+    try {
+      store.removeTrade(tradeId);
+    } catch (err) {
+      relink();
+      throw err;
+    }
     return { success: true, tradeId };
   };
 
