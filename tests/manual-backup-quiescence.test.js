@@ -142,7 +142,14 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     maintenance.endMaintenance();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { paths, fundDir, events, write, invoke, invokeRoute, copies: () => copies, prunes: () => prunes,
+  // Register a handler that stays in flight through the gateway's tracking wrapper.
+  const startHanging = (method, route, requestPath) => {
+    const gate = deferred();
+    gates.push(gate);
+    routes[method](route, () => gate.promise);
+    invokeRoute(`${method} ${route}`, { method: method.toUpperCase(), path: requestPath });
+  };
+  return { paths, fundDir, events, write, invoke, invokeRoute, startHanging, copies: () => copies, prunes: () => prunes,
     drainEntered: drainEntered.promise,
     pruneEntered: pruneEntered.promise, finishPrune: finishPrune.resolve,
     archiveJob: backupKinds.archive,
@@ -189,6 +196,33 @@ describe('manual backups use the server writer-quiescence gate', () => {
       assert.equal(maintenance.isMaintenanceActive(), false);
     });
   }
+
+  it('completes a backup while read-only POST requests are still in flight', async (t) => {
+    const w = setup(t);
+    w.write('regime-state.json', 1);
+    for (const [route, requestPath] of [
+      ['/api/updown/screenshot', '/api/updown/screenshot'],
+      ['/api/providers/:id/test', '/api/providers/ollama/test'],
+      ['/api/:exchange/test-connection', '/API/coinbase/test-connection/'],
+      ['/api/notifications/test', '/api/notifications/test'],
+      ['/api/auth/session', '/api/auth/session'],
+      ['/api/:exchange/regime/unaccounted-fills', '/api/coinbase/regime/unaccounted-fills'],
+    ]) w.startHanging('post', route, requestPath);
+    await nextTurn();
+    assert.deepEqual(getPendingWrites(), []);
+    const res = await w.invoke();
+    assert.equal(res.body.success, true, JSON.stringify(res.body));
+  });
+
+  it('still tracks mutating requests as writers', async (t) => {
+    const w = setup(t);
+    w.startHanging('post', '/api/providers', '/api/providers');
+    w.startHanging('post', '/api/providers/:id/refresh-models', '/api/providers/ollama/refresh-models');
+    w.startHanging('put', '/api/auth/password', '/api/auth/password');
+    w.startHanging('delete', '/api/auth/session', '/api/auth/session');
+    await nextTurn();
+    assert.equal(getPendingWrites().length, 4);
+  });
 
   it('waits for an in-flight Convert DCA import before capturing the archive', async (t) => {
     const importEntered = deferred();

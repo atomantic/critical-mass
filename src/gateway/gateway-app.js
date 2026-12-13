@@ -58,6 +58,11 @@ const tightenCredentialFileModes = (dataDir = DATA_DIR) => {
   }
 };
 
+// POST routes that never write under data/. Some wait minutes on a remote
+// service, so tracking them as writers would fail a backup after it had already
+// paused the live engines. Shutdown still waits for them.
+const READ_ONLY_POST_PATHS = /^\/api\/(updown\/screenshot|providers\/[^/]+\/test|notifications\/test|auth\/session|[^/]+\/test-connection|[^/]+\/regime\/unaccounted-fills)\/?$/i;
+
 /**
  * Ordered gateway feature factories. Shared sources register before the
  * features that subscribe to them: the BTC feed starts before its Up-dip
@@ -155,7 +160,8 @@ const createGateway = () => {
       // Maintenance owners drain this set themselves. Tracking their own handler
       // would make a manual backup or restore wait for itself until timeout.
       const ownsMaintenance = req.method === 'POST' && (/^\/api\/backups\/?$/i.test(req.path) || /\/backups\/.+\/restore\/?$/.test(req.path));
-      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || ownsMaintenance) return result;
+      const readOnly = req.method === 'POST' && READ_ONLY_POST_PATHS.test(req.path);
+      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || ownsMaintenance || readOnly) return result;
       return result && typeof result.then === 'function' ? trackPendingWrite(`api:${req.method}:${req.path}`, () => result) : result;
     })),
   ]))));
