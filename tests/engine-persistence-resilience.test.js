@@ -319,16 +319,19 @@ describe('regime engine survives persistence failures', () => {
     const events = await captureTradeEvents(async () => {
       process.on('SIGUSR1', engine._test.reloadStateFromDisk);
       let deadline;
+      let delivered = () => {};
       try {
         // Registered after the reload listener, so it resolves once that has run.
         // The timer only bounds a signal that never arrives and keeps the loop alive.
         await new Promise((resolve) => {
-          deadline = setTimeout(resolve, 5000);
-          process.once('SIGUSR1', resolve);
+          delivered = () => resolve(undefined);
+          deadline = setTimeout(delivered, 5000);
+          process.once('SIGUSR1', delivered);
           process.kill(process.pid, 'SIGUSR1');
         });
       } finally {
         clearTimeout(deadline);
+        process.removeListener('SIGUSR1', delivered);
         process.removeListener('SIGUSR1', engine._test.reloadStateFromDisk);
       }
     });

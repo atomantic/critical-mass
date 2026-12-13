@@ -126,8 +126,9 @@ const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => 
   if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats)) === true) return true;
   if (!pendingArchiveValidity.has(key)) {
     const pending = validateBackupArchiveAsync(filePath, { allowLegacy: true, deep })
-      .then(({ ok }) => {
-        archiveValidityCache.set(key, ok);
+      .then(({ ok, transient }) => {
+        // A failure of this machine is retried, not remembered against the archive.
+        if (!transient) archiveValidityCache.set(key, ok);
         return ok;
       })
       .finally(() => pendingArchiveValidity.delete(key));

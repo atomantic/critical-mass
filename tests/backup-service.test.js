@@ -1113,6 +1113,14 @@ describe('backup-service — unrestorable archives never displace usable recover
     assert.deepEqual(archives(), [usable, journaled, badLedger].sort(), 'invalid archives kept for inspection');
   });
 
+  it('retries, rather than remembering, a check that temporary storage made impossible (#3005)', async (t) => {
+    const usable = await makeUsable();
+    const tmpdir = t.mock.method(os, 'tmpdir', () => path.join(DATA_DIR, '__no_such_tmp__'));
+    assert.deepEqual(await listBackups({ deep: true }), []);
+    tmpdir.mock.restore();
+    assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename), [usable]);
+  });
+
   it('does not follow an accounting member stored as a symlink while validating (#3005)', async (t) => {
     await makeUsable();
     const created = await createBackup({ paths });

@@ -179,17 +179,27 @@ const archivePayloadMembers = (entries) => {
  * @param {string} zipPath
  * @param {Map<string, string>} members
  * @param {Array<{entry: string, target: string}>} payloads
- * @returns {Promise<{ok: true} | {ok: false, code: string, error: string}>}
+ * @returns {Promise<{ok: true} | {ok: false, code: string, error: string, transient?: boolean}>}
+ *   `transient` marks a failure of this machine, not a verdict on the archive.
  */
 const checkArchivePayloadsAsync = async (zipPath, members, payloads) => {
   // With no member arguments unzip would extract the whole archive.
   if (!payloads.length) return { ok: true };
   const unreadable = (what) => ({ ok: false, code: 'archive-corrupt', error: `Unable to read ${what} from the archive. No files were changed.` });
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cm-backup-verify-'));
+  const unverified = (detail) => ({ ok: false, code: 'verify-unavailable', transient: true, error: `Unable to check the archive's accounting files (temporary storage or unzip failed: ${detail}). No files were changed.` });
+  let dir;
+  try {
+    dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cm-backup-verify-'));
+  } catch (error) {
+    return unverified(error.message);
+  }
   try {
     const names = payloads.map(({ entry }) => unzipMember(members.get(entry)));
     const extracted = await spawnAsync('unzip', ['-q', '-n', zipPath, ...names, '-d', dir]);
-    if (extracted.error || extracted.status !== 0) return unreadable('the accounting files');
+    if (extracted.error) return unverified(extracted.error.message);
+    // Info-ZIP exit 50: the disk filled during extraction.
+    if (extracted.status === 50) return unverified('the disk is full');
+    if (extracted.status !== 0) return unreadable('the accounting files');
     for (const { entry, target } of payloads) {
       const file = path.join(dir, entry);
       // A member stored as a symlink must not be followed out of the archive.
@@ -230,7 +240,7 @@ const checkArchiveRestorableAsync = async (zipPath, { entries, members }, { deep
 
 /**
  * Validate an archive. Only listing may admit the supported pre-manifest format.
- * @returns {Promise<{ok: boolean, error?: string, code?: string}>}
+ * @returns {Promise<{ok: boolean, error?: string, code?: string, transient?: boolean}>}
  */
 const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep = true } = {}) => {
   const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
