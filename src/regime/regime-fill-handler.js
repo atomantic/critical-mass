@@ -185,6 +185,7 @@ const createFillHandler = ({
       recordedSize: fillLedger.getRecordedSizeForOrder(fillData.orderId),
       loadExistingFills: () => fillLedger.getFillsForOrder(fillData.orderId),
       isTerminalFill,
+      baseCurrency,
     });
     if (gap) {
       // Gemini order status has no cumulative fees. Only the trades covering

@@ -18,6 +18,7 @@
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { splitTpHoldback } = require('./regime-pure-helpers');
+const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 
 /**
  * Classify a body TP sale and price it against the body (or a merge snapshot
@@ -271,8 +272,8 @@ const isSellBookedAsBody = (existingFills) => existingFills.some(f => f.isBodyOw
  * `incompleteFills` error so the gap stays retryable); an explicitly supplied
  * invalid value never falls back to an average.
  *
- * The fee owed on just this gap is the cumulative status fee minus the fee the
- * order's prior rows already booked, never the whole cumulative fee again.
+ * The fee owed on just this gap is the cumulative status fee minus the quote fee
+ * the order's prior rows already booked, never the whole cumulative fee again.
  *
  * The gap is measured at asset precision (8dp): the recorded size is the
  * ledger's O(1) orderSizeIndex total (already roundAsset'd), so the gap is
@@ -283,12 +284,13 @@ const isSellBookedAsBody = (existingFills) => existingFills.some(f => f.isBodyOw
  * @param {number} args.recordedSize - fillLedger.getRecordedSizeForOrder(orderId)
  * @param {() => Array<Object>} args.loadExistingFills - Ledger rows for the order
  * @param {boolean} args.isTerminalFill
+ * @param {string} [args.baseCurrency] - Fund base asset; a fee charged in it is not quote dollars
  * @returns {null|{ledgerTotalForOrder: number, fillGap: number, cumulativeQuantity: number,
  *   cumulativeQuote: number, recordedQuote: number, remainingQuote: number, gapPrice: number,
  * } & ({valid: false, alreadyBookedFees?: never, feeDelta?: never} |
  *   {valid: true, alreadyBookedFees: number, feeDelta: number})}
  */
-const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerminalFill }) => {
+const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerminalFill, baseCurrency }) => {
   if (!isTerminalFill) return null;
   const ledgerTotalForOrder = Number(recordedSize) || 0;
   const filledSize = fillData.filledSize ?? 0;
@@ -309,7 +311,7 @@ const planTerminalFillGap = ({ fillData, recordedSize, loadExistingFills, isTerm
     || !Number.isFinite(gapPrice) || gapPrice <= 0);
   const plan = { ledgerTotalForOrder, fillGap, cumulativeQuantity, cumulativeQuote, recordedQuote, remainingQuote, gapPrice };
   if (!valid) return { ...plan, valid: false };
-  const alreadyBookedFees = existingFills.reduce((sum, f) => sum + Number(f.netFee || 0), 0);
+  const alreadyBookedFees = existingFills.reduce((sum, f) => sum + Number(quoteFeeOf(f, baseCurrency) || 0), 0);
   const feeDelta = Math.max(0, (fillData.totalFees || 0) - alreadyBookedFees);
   return { ...plan, valid: true, alreadyBookedFees, feeDelta };
 };

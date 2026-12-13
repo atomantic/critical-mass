@@ -97,7 +97,7 @@ const planCorrectionIfEconomicsDiffer = (fills, fill, covered, executionTotals, 
       buyCorrection = planBuyCorrection(Array.from(fills.values()), fill.orderId,
         executionTotals.quoteAmount + executionFee - covered.quoteAmount - coveredFee, fill.tradeId, baseCurrency);
     } else {
-      sellCorrection = planSellCorrection(allocations, fill.tradeId);
+      sellCorrection = planSellCorrection(allocations, fill.tradeId, { feeAsset: fill.feeAsset, baseCurrency });
     }
   }
   return { buyCorrection, sellCorrection };
@@ -121,13 +121,18 @@ const planPreservedCoverage = (fills, fill, covered, coveredSize, baseCurrency) 
     if (remaining <= 1e-9) break;
     const quantity = Math.min(remaining, unresolvedSyntheticSize(row));
     if (quantity <= 1e-9) continue;
-    const original = row.syntheticCoverage?.originalEconomics || row;
+    const originalEconomics = row.syntheticCoverage?.originalEconomics;
+    const original = originalEconomics || row;
     allocations.push({
       row,
       tradeId: row.tradeId,
       size: quantity,
       ...prorateEconomics(reported, quantity / reported.size),
-      priorEconomics: prorateEconomics({ ...original, rebate: original.rebate || 0 }, quantity / row.size),
+      priorEconomics: {
+        ...prorateEconomics({ ...original, rebate: original.rebate || 0 }, quantity / row.size),
+        // The row may since have taken a real fill's fee asset.
+        ...(originalEconomics?.feeAsset && { feeAsset: originalEconomics.feeAsset }),
+      },
     });
     remaining = roundAsset(Math.max(0, remaining - quantity));
   }
@@ -314,6 +319,14 @@ const createSyntheticCoverage = (state) => {
           allocation.row[key] += allocation[key] - allocation.priorEconomics[key];
         }
         allocation.row.price = allocation.row.quoteAmount / allocation.row.size;
+        // netFee now holds the real fill's units, so the row takes its asset.
+        // A zero real fee has no units and leaves the label alone. A partly
+        // covered placeholder cannot hold two assets: base-fee exchanges only
+        // synthesize zero-fee coverage (regime-fill-handler), so none is left.
+        if (allocation.netFee !== 0 && fill.feeAsset && fill.feeAsset !== allocation.row.feeAsset) {
+          originalEconomics.feeAsset ??= allocation.row.feeAsset || 'USDC';
+          allocation.row.feeAsset = fill.feeAsset;
+        }
       }
       const reconciledTrades = Array.isArray(prior.reconciledTrades)
         ? prior.reconciledTrades : [];
