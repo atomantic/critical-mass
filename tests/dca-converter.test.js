@@ -539,8 +539,8 @@ describe('dca-converter fund routing (issue #414)', () => {
 
       converter.executeConversion(EXCHANGE, DEFAULT_PAIR);
 
-      // (420 + 550 - 0.97 fees) - 1001 × 9/10
-      near(freshPairs().realizedPnL, 68.13, 'realizedPnL');
+      // (420 + 550 - 0.97 fees) - 1001: the unsold 1 is zero-cost holdback
+      near(freshPairs().realizedPnL, -31.97, 'realizedPnL');
     });
   });
 

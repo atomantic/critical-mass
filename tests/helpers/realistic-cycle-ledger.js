@@ -4,10 +4,10 @@
  * fill-ledger API — the shape a long-running engine leaves on disk.
  *
  * Every sell carries the engine's bodyPnl/satellitePnl AND holdback
- * annotations, so the realized totals must not depend on buy↔sell pairing
- * at all. Used as the parity fixture for the shared cycle-pairing module
- * (issue #697): its realized totals were captured from the pre-#697 server
- * implementation and must never move.
+ * annotations, written before `holdbackCostCharged` existed (issue #3052), so
+ * the pairing charges each closing sale's holdback cost from its linked buys.
+ * Used as the parity fixture for the shared cycle-pairing module (issue #697):
+ * the server and the Filled Orders view must agree on its totals.
  *
  * Covers: multi-partial buys and sells, holdback, per-buy consumedBy records
  * (#607), a partial body TP whose buys were re-linked to a still-resting TP

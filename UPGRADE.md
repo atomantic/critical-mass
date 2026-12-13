@@ -100,6 +100,34 @@ fund start.
 Update native Node.js installations to Node.js 26 or newer before upgrading
 Critical Mass. The production image and CI use Node.js 26.
 
+## Realized P&L Counts Only Cash Gained
+
+Expect each fund's realized P&L, and its Total P&L, to read lower after this
+upgrade. Nothing was lost: earlier releases counted part of the profit twice.
+
+A take-profit sells most of a body and holds the rest back as reserves. Earlier
+releases charged the sale only the cost of the quantity it sold, so the
+purchase cost of the held-back quantity was charged nowhere while the reserves
+were also valued in full. A take-profit now pays back the whole cost of its
+body. Realized P&L is the quote currency actually gained, and reserves are a
+zero-cost quantity valued at the current price.
+
+No migration runs and no file is rewritten. Past sales are corrected when they
+are read, from the buys the ledger links to each sale. An older sale whose buy
+links no longer add up to what it sold and held back keeps the figure it was
+booked with, so a fund with such sales still overstates realized profit by a
+smaller amount.
+
+Two things do not correct themselves:
+
+- **Fund capital.** Each take-profit added its booked profit to the fund's
+  `maxUsdcDeployed`, so that limit grew by the same overstated amounts. Lower
+  it in the fund's settings if you want it to match the cash the fund really
+  holds. New take-profits add only the cash gained.
+- **A manual trade pair imported with the remainder booked as reserves.** The
+  sale now pays back the whole buy, so its P&L is the cash difference and can
+  be a large negative number, with the remainder valued in reserves.
+
 ---
 
 ## `data/config.json` Holds the Complete Configuration

@@ -282,7 +282,13 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? honors an explicit 0 (zero-fee dry run)
       const bodyInfo = getBodyByTpOrderId(orderId);
       const avgBuyPrice = bodyInfo ? (bodyInfo.costBasis / bodyInfo.assetQty) : getAverageEntryPrice();
-      const costBasis = order.size * avgBuyPrice;
+      // A filled TP closes its body, so it pays back the body's whole cost —
+      // held-back quantity included — exactly as the live booking does
+      // (classifyTpFill). Tracking without the body's full quantity (legacy
+      // restored state) can only price the sold quantity.
+      const costBasis = Number.isFinite(bodyInfo?.bodyAssetQty)
+        ? bodyInfo.bodyAssetQty * avgBuyPrice
+        : order.size * avgBuyPrice;
       const grossProceeds = order.size * fillPrice;
       const proceeds = grossProceeds - (grossProceeds * feeRate);
       const pnl = proceeds - costBasis;

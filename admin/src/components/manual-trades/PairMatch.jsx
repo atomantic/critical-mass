@@ -94,8 +94,11 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
         const buyPrice = order.side === 'buy' ? order.avgPrice : selectedMatch.avgPrice
         const sellPrice = order.side === 'sell' ? order.avgPrice : selectedMatch.avgPrice
         const size = Math.min(order.totalBtc, selectedMatch.totalBtc)
-        const pnl = (sellPrice - buyPrice) * size
         const { buyRemainder, sellExcess } = pairRemainder(order, selectedMatch)
+        // Reserves are zero-cost, so a remainder booked as reserves leaves the
+        // sale paying back the whole buy.
+        const chargedSize = remainderAsReserves ? size + buyRemainder : size
+        const pnl = sellPrice * size - buyPrice * chargedSize
         return (
           <div className="mb-3 p-2 rounded-sm bg-gray-800/50 border border-gray-700">
             <div className="text-xs text-gray-400 flex items-center gap-3">
@@ -113,7 +116,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
               <div className="mt-2 text-xs text-yellow-500">
                 <p>
                   {remainderAsReserves
-                    ? `${formatAsset(buyRemainder, baseCurrency)} of the buy is booked as zero-cost reserves and counts as profit.`
+                    ? `${formatAsset(buyRemainder, baseCurrency)} of the buy is booked as zero-cost reserves, so the sale is charged the whole buy.`
                     : `${formatAsset(buyRemainder, baseCurrency)} of the buy stays open.`}
                 </p>
                 <label className="mt-1 flex items-center gap-2 text-gray-300 cursor-pointer">

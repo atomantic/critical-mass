@@ -353,9 +353,11 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
     assert.equal(sell.partialFill, undefined, 'a healthy full-of-assetOnOrder fill is NOT annotated as a partial fill');
     // holdback = 0.01 - 0.009 = 0.001, booked as reserves (not withheld to 0).
     assert.ok(Math.abs(sell.bodyHoldbackAsset - 0.001) < 1e-9, `full holdback is booked as reserves, got ${sell.bodyHoldbackAsset}`);
-    // soldRatio = 0.009/0.01 = 0.9 — bodyCostBasis is the prorated SOLD cost
-    // (450), not the full $500 snapshot cost.
-    assert.ok(Math.abs(sell.bodyCostBasis - 450) < 1e-6, `bodyCostBasis is the prorated sold cost, got ${sell.bodyCostBasis}`);
+    // The sale closed the snapshot body, so it pays back the whole $500 cost;
+    // the 0.001 holdback is zero-cost reserves (issue #3052).
+    assert.ok(Math.abs(sell.bodyCostBasis - 500) < 1e-6, `bodyCostBasis is the whole snapshot cost, got ${sell.bodyCostBasis}`);
+    assert.equal(sell.holdbackCostCharged, true);
+    assert.ok(Math.abs(sell.bodyPnl - (454.5 - 0.045 - 500)) < 0.01, `bodyPnl is the cash gained, got ${sell.bodyPnl}`);
     assert.equal(eng._getPositionState().celestialState.bodiesCompleted, 1, 'a healthy complete-of-assetOnOrder fill completes the cycle');
   });
 

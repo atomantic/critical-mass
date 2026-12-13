@@ -148,7 +148,9 @@ const createPositionSizer = (exchange, config) => {
     const sellQty = roundAsset(totalAsset - holdbackQty);
 
     // Calculate actual profit split
-    const profitUsdc = sellQty * profitPerAsset;  // USDC profit from selling
+    // Cash gained: the sale pays back the whole position cost, so the
+    // held-back quantity is zero-cost (matches classifyTpFill's booked pnl).
+    const profitUsdc = sellQty * sellPrice - totalAsset * avgCostBasis;
     const profitAssetValue = holdbackQty * sellPrice;  // BTC profit value kept
 
     return {

@@ -65,7 +65,10 @@ const fixture = () => [
 const coveredFixture = () => fixture().filter(f => f.tradeId !== 's-uncovered');
 
 const EXPECTED_PAIRS = {
-  realizedPnL: 23.62,
+  // s-plain pays back its buy's whole cost (95.9 − 100.1). s-body's annotation
+  // predates holdbackCostCharged, so its 0.1 holdback is charged from its
+  // linked buys: 3.5 − 47.6 × 0.1/0.5.
+  realizedPnL: -5.92,
   realizedAssetPnL: 0.3,
   heldOpenAssetQty: 2.7,
   ledgerNetAsset: -6.65,
@@ -184,7 +187,7 @@ describe('fill-ledger-realized (issue #1613)', () => {
       }),
     ];
     const partialDerived = realized.computeRealizedFromCyclePairs(toMap(partialRows));
-    assert.equal(partialDerived.realizedPnL, 7.6);
+    assert.equal(partialDerived.realizedPnL, 5.6);
     assert.equal(partialDerived.realizedAssetPnL, 0.02);
     assert.equal(partialDerived.heldOpenAssetQty, 0.6);
     assert.equal(partialDerived.unpairedSellQty, 0);
@@ -208,7 +211,7 @@ describe('fill-ledger-realized (issue #1613)', () => {
       }),
     ];
     const closedDerived = realized.computeRealizedFromCyclePairs(toMap(closedRows));
-    assert.equal(closedDerived.realizedPnL, 24.7);
+    assert.equal(closedDerived.realizedPnL, 19.7);
     assert.equal(closedDerived.realizedAssetPnL, 0.05);
     assert.equal(closedDerived.heldOpenAssetQty, 0);
     assert.equal(closedDerived.unpairedSellQty, 0);
