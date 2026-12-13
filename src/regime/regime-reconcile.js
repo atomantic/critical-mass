@@ -386,15 +386,17 @@ const createReconcileLoop = ({
     }
     const executed = (fills) => fills.filter(fill => Number(fill?.size) > 0);
     const totalSize = (fills) => fills.reduce((sum, fill) => sum + Number(fill.size), 0);
-    // Merge both sources by trade ID: the exchange may have aged out some
-    // trades the ledger holds, and the ledger may lack trades the exchange
-    // still reports. A synthetic coverage row stands in for real trades, so
-    // it only counts when the exchange reports none.
+    // Merge real trades from both sources by trade ID: the exchange may have
+    // aged out some the ledger holds, and the ledger may lack some the
+    // exchange still reports. A synthetic coverage row stands in for real
+    // trades it overlaps, so it is never added to them: the ledger's own rows
+    // are used instead when they cover more than the merged real trades.
     const remoteFills = executed(remote);
     const remoteIds = new Set(remoteFills.map(fill => fill.tradeId));
-    const localFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell'
-      && !remoteIds.has(fill.tradeId) && !(remoteFills.length > 0 && fill.syntheticCoverage));
-    const fills = [...remoteFills, ...localFills];
+    const ledgerFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell');
+    const ledgerOnlyTrades = ledgerFills.filter(fill => !fill.syntheticCoverage && !remoteIds.has(fill.tradeId));
+    const realFills = [...remoteFills, ...ledgerOnlyTrades];
+    const fills = totalSize(ledgerFills) > totalSize(realFills) ? ledgerFills : realFills;
     const filledSize = totalSize(fills);
     if (!(filledSize > 0)) return 'none';
     // The body moved on to another TP while the fills were read.
@@ -406,7 +408,7 @@ const createReconcileLoop = ({
     const fullTp = isFullTpExecution(body, filledSize);
     logger.warn(
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange but has ${filledSize} filled — booking it instead of re-placing`,
-      { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, exchangeTrades: remoteFills.length, ledgerOnlyTrades: localFills.length }
+      { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, source: fills === ledgerFills ? 'ledger' : 'merged trades' }
     );
     getOrderExecutor().markSettled(orderId);
     await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', {
