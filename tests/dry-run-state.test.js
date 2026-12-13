@@ -190,6 +190,18 @@ describe('dry-run-state structured logging', () => {
     assert.equal(quarantined.length, 1, 'the bytes are kept before the next save');
   });
 
+  for (const savedAt of [null, -1e16]) {
+    it(`quarantines a snapshot whose savedAt is ${savedAt}`, (t) => {
+      const { loadState, fileFor } = setup(t);
+      const stateFile = fileFor('coinbase', 'BTC-USD');
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify({ version: 1, state: { ...mkState('bad'), savedAt } }));
+
+      assert.equal(loadState('coinbase', 'BTC-USD'), null);
+      assert.equal(fs.existsSync(stateFile), false);
+    });
+  }
+
   it('loads a snapshot saved 8 days ago (#3098)', (t) => {
     const now = 8 * 24 * 60 * 60 * 1000;
     const { loadState, fileFor } = setup(t, now);

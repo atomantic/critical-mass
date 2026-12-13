@@ -199,8 +199,10 @@ const loadState = (exchange, pair) => {
   // Every save stamps `savedAt`, so a snapshot without one is damaged. Keep
   // the bytes aside (the next save would overwrite them) and start fresh. Age
   // is not checked: a paper position has no exchange orders that go stale.
-  const savedAt = Number(fundState.savedAt);
-  if (!Number.isFinite(savedAt)) {
+  const { savedAt } = fundState;
+  // `new Date` turns an out-of-range number into an invalid date, which
+  // toISOString() below would throw on.
+  if (typeof savedAt !== 'number' || Number.isNaN(new Date(savedAt).getTime())) {
     const quarantinePath = quarantineFile(stateFile, logger);
     logger.warn(`⚠️ [${key}] Dry-run state has no usable savedAt timestamp, starting fresh`, {
       fundKey: key,

@@ -206,7 +206,8 @@ describe('dry-run entries are sized against a paper balance (#3098)', () => {
       await enter();
       executor.checkEntryFills(1);
     }
-    // 100 less the 1% fee headroom leaves no room for a third $10 minimum order.
+    // Two $40 buys, then a third trimmed to the remainder less the 1% fee
+    // headroom. What is left is under the $10 minimum, so there is no fourth.
     assert.equal(sizes(executor).length, 3);
     assert.ok(allocated() <= 100, `allocated ${allocated()}`);
     assert.equal(balanceReads(), 0);
