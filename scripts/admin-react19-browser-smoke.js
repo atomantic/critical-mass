@@ -54,6 +54,8 @@ async function main() {
     // at several orbit-clock phases so nested motion cannot carry a body out of view.
     const PADDING_LIMIT = 1; // NDC; fitting adds its own padding on top
     for (const id of ['celestial-five-desktop', 'celestial-five-mobile', 'celestial-single', 'celestial-siblings']) {
+      // Previews mount their canvas only near the viewport, so bring each one into view first.
+      await browser.evaluate('(document.querySelector("#' + id + '").scrollIntoView({ block: "center" }), true)');
       await waitFor('!!document.querySelector("#' + id + ' canvas")');
       for (const elapsed of [0, 35, 90, 210, 480, 1300]) {
         const projection = await browser.evaluate('window.__celestialProjection("#' + id + '", ' + elapsed + ')');
@@ -99,4 +101,4 @@ async function main() {
     if (results.some(result => result.status === 'rejected')) throw new Error('Smoke fixture cleanup failed');
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

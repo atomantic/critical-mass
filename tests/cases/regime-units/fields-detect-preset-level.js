@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { detectPresetLevel } = require('../shared/regime-fields.mjs');
+const { detectPresetLevel } = require('../../../shared/regime-fields.mjs');
 
 const presets = {
   conservative: { size: 1, intervalMs: 1000 },

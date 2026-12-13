@@ -1,0 +1,1 @@
+- The app price-source research script no longer counts a knock-out touch seen only in a minute candle that extends past the window; that source is reported as `partial`.

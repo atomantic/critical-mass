@@ -95,16 +95,19 @@ const createSentinelService = (io, deps) => {
     enforceSeenGuidBudgets();
   };
 
-  // v1 state keyed items by digest, which can't be matched against raw guids;
-  // treat the first poll after upgrading like a long gap so nothing re-alerts.
-  let legacyDigestState = false;
+  // v1 state keyed items by digest, which can't be matched against raw guids. Items
+  // published before its last successful fetch were already seen: skip them until a
+  // poll has re-seen every enabled feed under the new keys.
+  /** @type {number | null} */
+  let legacyCutoff = null;
 
   const loadSeenGuids = (saved) => {
     const persisted = saved?.seenGuids;
     seenGuids = new Map();
     seenGuidsDirtySince = 0;
     seenGuidsAddedSinceSave = false;
-    legacyDigestState = saved?.seenGuidsVersion === 1;
+    const v1Cutoff = saved?.seenGuidsVersion === 1 ? Date.parse(saved.lastSuccessfulFetchAt) : saved?.legacyCutoff;
+    legacyCutoff = Number.isFinite(v1Cutoff) ? v1Cutoff : null;
     if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return;
     for (const rawGuid in persisted) {
       if (!Object.prototype.hasOwnProperty.call(persisted, rawGuid)) continue;
@@ -138,6 +141,7 @@ const createSentinelService = (io, deps) => {
   const saveExtraState = () => {
     return {
       seenGuidsVersion: SEEN_GUID_STATE_VERSION,
+      ...(legacyCutoff === null ? {} : { legacyCutoff }),
       seenGuids: Object.fromEntries(seenGuids),
       lastSuccessfulFetchAt,
       lastFullySuccessfulPollAt,
@@ -226,9 +230,6 @@ const createSentinelService = (io, deps) => {
     // them seen without alerting; likewise any item published before the retention window.
     const gapSinceFetch = lastSuccessfulFetchAt ? Date.now() - Date.parse(lastSuccessfulFetchAt) : 0;
     const afterLongGap = gapSinceFetch > MAX_SEEN_AGE_MS;
-    // v1 digests can't be matched; items published before the last successful fetch were already seen.
-    const legacyCutoff = legacyDigestState && lastSuccessfulFetchAt ? Date.parse(lastSuccessfulFetchAt) : -Infinity;
-    legacyDigestState = false;
     const staleBefore = Date.now() - MAX_SEEN_AGE_MS;
 
     // Pass 1 (synchronous): refresh/suppress already-known items and collect keyword matches.
@@ -246,7 +247,7 @@ const createSentinelService = (io, deps) => {
       }
 
       const publishedAt = Date.parse(item.pubDate);
-      if (afterLongGap || publishedAt < staleBefore || publishedAt <= legacyCutoff) {
+      if (afterLongGap || publishedAt < staleBefore || publishedAt <= (legacyCutoff ?? -Infinity)) {
         markSeen(seenKey, item);
         suppressed++;
         continue;
@@ -336,7 +337,10 @@ const createSentinelService = (io, deps) => {
     };
     feedFailureCount += fetched.failed;
     if (fetched.succeeded > 0) lastSuccessfulFetchAt = now;
-    if (fetched.enabled > 0 && fetched.failed === 0) lastFullySuccessfulPollAt = now;
+    if (fetched.enabled > 0 && fetched.failed === 0) {
+      lastFullySuccessfulPollAt = now;
+      legacyCutoff = null;
+    }
     const allFailed = fetched.enabled > 0 && fetched.succeeded === 0;
     if (allFailed) failedPollCount++;
     if (fetched.failed > 0) {

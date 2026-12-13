@@ -595,7 +595,8 @@ const applyRestoreUnderLock = async ({
  * thrown fs error inside the archive applier — a leaked lock would 503 every
  * mutating API request for the rest of the process lifetime, and a leaked
  * engine window would refuse trading until its TTL expired. An incomplete
- * rollback retains the gateway lock until startup recovery proves coherence.
+ * rollback retains the gateway lock until startup recovery proves coherence,
+ * and leaves the engine windows open until their TTL.
  *
  * @param {Object} params - As `applyRestoreUnderLock`, with defaults, plus `preflight` and `startTimeoutMs`
  * @param {string} params.filename - Backup archive filename
@@ -698,7 +699,12 @@ const performRestore = async ({
     staged?.discard();
   }
 
-  await setEngineMaintenanceWindows({ ...windowArgs, active: false });
+  // An incomplete rollback leaves a mixed generation, so the engines stay
+  // fenced. Their windows expire on their own; the retained journal keeps
+  // refusing mutations after that.
+  if (outcome.body?.rolledBack !== false) {
+    await setEngineMaintenanceWindows({ ...windowArgs, active: false });
+  }
 
   // Restart while the gateway lock is still held, so a second restore cannot
   // stop these funds again mid-start. The windows are closed by now — an

@@ -2,10 +2,10 @@ import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import { formatUsd, formatPrice, formatAsset, formatDateTime } from '../utils/format.mjs'
+import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
-import { getBaseCurrency } from '../utils/productId.mjs'
+import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { isBaseAssetFee } from '../../../shared/cycle-pairing.mjs'
 import ManualTrades from './manual-trades/ManualTrades'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
@@ -93,6 +93,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   })
 
   const baseCurrency = getBaseCurrency(productId || pair)
+  const { formatMoney, formatPrice } = quoteFormatters(getQuoteCurrency(productId || pair))
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
@@ -147,22 +148,22 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             </div>
             <div>
               <span className="text-gray-400">Total Fees:</span>
-              <span className="ml-2 text-gray-400">{formatUsd(totalFees)}</span>
+              <span className="ml-2 text-gray-400">{formatMoney(totalFees)}</span>
             </div>
             <div>
               <span className="text-gray-400">{baseCurrency} Holdback:</span>
-              <span className={`ml-2 font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatUsd(totalHoldbackValue)}`}>
+              <span className={`ml-2 font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatMoney(totalHoldbackValue)}`}>
                 {totalHoldbackBtc < 0 ? '−' : '+'}{formatAsset(Math.abs(totalHoldbackBtc))}
               </span>
             </div>
             <div>
               <span className="text-gray-400">Holdback Value:</span>
-              <span className="ml-2 text-cyan-400">{totalHoldbackValue == null ? '—' : formatUsd(totalHoldbackValue)}</span>
+              <span className="ml-2 text-cyan-400">{totalHoldbackValue == null ? '—' : formatMoney(totalHoldbackValue)}</span>
             </div>
             <div>
               <span className="text-gray-400">Total P&L:</span>
               <span className={`ml-2 font-medium ${pnlColorClass(totalPnL)}`}>
-                {formatUsd(totalPnL, { signed: true })}
+                {formatMoney(totalPnL, { signed: true })}
               </span>
             </div>
           </div>
@@ -300,18 +301,18 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       {formatPrice(fill.price)}
                     </td>
                     <td className="px-4 py-3">
-                      {formatUsd(fill.quoteAmount || fill.size * fill.price)}
+                      {formatMoney(fill.quoteAmount || fill.size * fill.price)}
                     </td>
                     <td className="px-4 py-3 text-gray-400">
                       {isBaseAssetFee(fill, baseCurrency)
                         ? `${formatAsset(Math.abs(fill.netFee ?? fill.fee ?? 0))} ${baseCurrency}`
-                        : formatUsd(fill.netFee ?? fill.fee ?? 0)}
+                        : formatMoney(fill.netFee ?? fill.fee ?? 0)}
                     </td>
                     <td className="px-4 py-3">
                       {fill.holdbackAsset !== null ? (
                         <span
                           className={fill.holdbackAsset < 0 ? 'text-amber-400' : 'text-cyan-400'}
-                          title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatUsd(fill.holdbackValue)})` : `≈${formatUsd(fill.holdbackValue)}`}
+                          title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatMoney(fill.holdbackValue)})` : `≈${formatMoney(fill.holdbackValue)}`}
                         >
                           {fill.holdbackAsset < 0 ? '−' : '+'}{formatAsset(Math.abs(fill.holdbackAsset))}
                         </span>
@@ -322,7 +323,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                     <td className="px-4 py-3">
                       {fill.pnl !== null ? (
                         <span className={pnlColorClass(fill.pnl)}>
-                          {formatUsd(fill.pnl, { signed: true })}
+                          {formatMoney(fill.pnl, { signed: true })}
                         </span>
                       ) : (
                         <span className="text-gray-400">—</span>

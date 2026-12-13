@@ -4,9 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createUpDipPaper } = require('../src/updown/up-dip-paper');
-const { createDailyTrendEntryFilter } = require('../src/updown/up-dip-trend-filter');
-const { pickContract } = require('../src/updown/up-dip-setup');
+const { createUpDipPaper } = require('../../../src/updown/up-dip-paper');
+const { createDailyTrendEntryFilter } = require('../../../src/updown/up-dip-trend-filter');
+const { pickContract } = require('../../../src/updown/up-dip-setup');
 
 const MIN = 60_000;
 const SUN = Date.parse('2026-11-15T18:00:00Z'); // 5.6 days before the Nov 21 expiry

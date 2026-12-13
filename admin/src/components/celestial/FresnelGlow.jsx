@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionTime } from './frameMotion'
 import { AdditiveBlending, BackSide, Color } from 'three'
 
 const VERT = /* glsl */`
@@ -58,7 +59,7 @@ const FresnelGlow = ({
     if (!materialRef.current) return
     // R3F copies each uniform onto the material, so write to the material's own
     materialRef.current.uniforms.uIntensity.value = pulse > 0
-      ? intensity + Math.sin(state.clock.elapsedTime * pulseSpeed) * pulse
+      ? intensity + Math.sin(motionTime(state) * pulseSpeed) * pulse
       : intensity
   })
 

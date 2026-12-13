@@ -1,10 +1,11 @@
-import { formatUsd } from '../../utils/format.mjs'
+import { quoteFormatters } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 
-export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAutoSwitch }) {
+export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAutoSwitch, quoteCurrency = 'USD' }) {
+  const { formatMoney } = quoteFormatters(quoteCurrency)
   return (
     <>
       <div className={`col-span-1 ${entryMode === 'ladder' ? 'bg-indigo-900/30 border-indigo-700/50' : 'bg-gray-800 border-gray-700'} border rounded-sm p-1.5`}>
@@ -21,7 +22,7 @@ export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAut
         </div>
         <div className="text-2xs text-gray-400">
           {ladder?.active
-            ? `${plural(ladder.pendingOrders, "order")} (${formatUsd(ladder.committedUsdc ?? 0)})`
+            ? `${plural(ladder.pendingOrders, "order")} (${formatMoney(ladder.committedUsdc ?? 0)})`
             : entryMode === 'ladder' ? 'Waiting for trigger' : 'Single order mode'}
         </div>
         {autoSwitch && (

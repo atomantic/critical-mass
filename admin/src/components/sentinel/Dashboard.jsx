@@ -192,6 +192,7 @@ export default function SentinelDashboard() {
     key: '/api/sentinel/status',
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
+    minIntervalMs: 2000,
     errorMessage: 'Could not load Sentinel status.',
     onData: data => {
       confirmedConfig.current = data.config
@@ -215,6 +216,7 @@ export default function SentinelDashboard() {
     key: alertsUrl,
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
+    minIntervalMs: 2000,
     errorMessage: 'Could not load alerts.',
   })
   const alerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))

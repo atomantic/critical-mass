@@ -1,10 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fixture = require('./helpers/regime-aggregate-fixture');
-const cumulativePnlPoints = require('./helpers/regime-cumulative-pnl');
+const fixture = require('../../helpers/regime-aggregate-fixture');
+const cumulativePnlPoints = require('../../helpers/regime-cumulative-pnl');
 
 test('legacy client cycle, chart and cost-basis calculations on linked partial fills', async () => {
-  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const { deriveRegimeFillGroups } = await import('../../../admin/src/utils/regimeFillGroups.mjs');
   const rows = fixture();
   const history = deriveRegimeFillGroups(rows);
   const points = cumulativePnlPoints(history);

@@ -1,5 +1,6 @@
 import { useRef, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionTime } from './frameMotion'
 import { DoubleSide } from 'three'
 import { getPlanetTexture } from './planetTexture'
 import FresnelGlow from './FresnelGlow'
@@ -14,7 +15,7 @@ const PlanetGeometry = ({ size, color, emissiveInt, mergeCount = 0 }) => {
 
   useFrame((state) => {
     if (atmosphereRingRef.current) {
-      atmosphereRingRef.current.material.opacity = 0.28 + Math.sin(state.clock.elapsedTime * 1.2) * 0.05
+      atmosphereRingRef.current.material.opacity = 0.28 + Math.sin(motionTime(state) * 1.2) * 0.05
     }
   })
 

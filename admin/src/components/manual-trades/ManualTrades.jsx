@@ -1,6 +1,6 @@
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import Card from '../ui/Card'
-import { formatUsd, formatPrice, formatDateTime, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { inputClassName } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
@@ -36,6 +36,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   // Orders are labelled with this fund's own asset and quote currency, not a fixed BTC/USD.
   const baseCurrency = getBaseCurrency(pair)
   const quoteCurrency = getQuoteCurrency(pair)
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
 
   // Each fetch takes a generation; a newer fetch, a fund switch or unmount
   // supersedes it so a stale scan never commits its result (issue #966).
@@ -226,7 +227,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                         </td>
                         <td className="px-2 py-1 text-right text-gray-300">{formatAsset(order.totalBtc)}</td>
                         <td className="px-2 py-1 text-right text-gray-300">{formatPrice(order.avgPrice)}</td>
-                        <td className="px-2 py-1 text-right text-gray-300">{formatUsd(order.totalUsdc)}</td>
+                        <td className="px-2 py-1 text-right text-gray-300">{formatMoney(order.totalUsdc)}</td>
                         <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{order.time ? formatDateTime(order.time, 'localStamp') : '-'}</td>
                         <td className="px-2 py-1 flex flex-wrap gap-2">
                           <Button

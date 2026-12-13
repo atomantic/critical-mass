@@ -1,10 +1,11 @@
 import Button from '../ui/Button'
-import { formatUsd, formatPrice, formatDateTime, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { truncId } from './tradeRules'
 
 /** The Pair with Match tab: opposite-side suggestions and the P&L of the selected pair. */
-function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }) {
+function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency, quoteCurrency }) {
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <div>
       {suggestions.length === 0 ? (
@@ -62,7 +63,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }
                     <td className="px-2 py-1 font-mono text-gray-400">{truncId(s.orderId)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatAsset(s.totalBtc)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatPrice(s.avgPrice)}</td>
-                    <td className="px-2 py-1 text-right text-gray-300">{formatUsd(s.totalUsdc)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatMoney(s.totalUsdc)}</td>
                     <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{s.time ? formatDateTime(s.time, 'localStamp') : '-'}</td>
                     <td className="px-2 py-1 text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -103,7 +104,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, baseCurrency }
                   {/* eslint-disable-next-line no-restricted-syntax -- decorative separator between text nodes */}
                   <span className="text-gray-600">=</span>
                   <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                    {formatUsd(pnl, { signed: true })} P&L
+                    {formatMoney(pnl, { signed: true })} P&L
                   </span>
                   {Math.abs(order.totalBtc - selectedMatch.totalBtc) > 0.000001 && (
                     <span className="text-2xs text-yellow-500">

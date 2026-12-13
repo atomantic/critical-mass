@@ -12,6 +12,7 @@ const {
   createFundStateBackup,
   listFundStateBackups,
   pruneFundStateBackups,
+  getNewestFundStateBackupTime,
   checkFundStateRestorePreconditions,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
@@ -237,6 +238,25 @@ const damagedSnapshots = {
   'unsupported file': ({ manifest }) => { manifest.funds[0].files.push('chart-data-buffer.json'); },
   'incomplete second fund': ({ manifest }) => { manifest.funds.push({ exchange: 'coinbase', pair: 'ETH-USDC', files: ['fill-ledger.json'] }); },
 };
+
+describe('newest snapshot lookup (#3005)', () => {
+  it('stops at the newest valid snapshot without sizing or reading older ones', (t) => {
+    const fixture = makeRecoveryFixture(t);
+    const olderDir = path.join(path.dirname(fixture.snapshotDir), fixture.older.snapshotId);
+    const statSync = t.mock.method(fs, 'statSync');
+    const lstatSync = t.mock.method(fs, 'lstatSync');
+    assert.equal(getNewestFundStateBackupTime({ paths: fixture.paths }), Date.parse(fixture.newer.createdAt));
+    const under = (spy, dir) => spy.mock.calls.filter((call) => String(call.arguments[0]).startsWith(dir + path.sep));
+    assert.equal(under(statSync, path.dirname(fixture.snapshotDir)).length, 0, 'no size walk');
+    assert.deepEqual(under(lstatSync, olderDir).map((call) => path.basename(String(call.arguments[0]))), ['fund-state-manifest.json']);
+  });
+
+  it('falls back past an invalid newer snapshot', (t) => {
+    const fixture = makeRecoveryFixture(t);
+    fs.rmSync(path.join(fixture.snapshotDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'));
+    assert.equal(getNewestFundStateBackupTime({ paths: fixture.paths }), Date.parse(fixture.older.createdAt));
+  });
+});
 
 describe('complete snapshot validation (#1703)', () => {
   for (const [name, damage] of Object.entries(damagedSnapshots)) {

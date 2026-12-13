@@ -125,8 +125,9 @@ const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => 
   if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats)) === true) return true;
   if (!pendingArchiveValidity.has(key)) {
     const pending = validateBackupArchiveAsync(filePath, { allowLegacy: true, deep })
-      .then(({ ok }) => {
-        archiveValidityCache.set(key, ok);
+      .then(({ ok, transient }) => {
+        // A failure of this machine is retried, not remembered against the archive.
+        if (!transient) archiveValidityCache.set(key, ok);
         return ok;
       })
       .finally(() => pendingArchiveValidity.delete(key));
@@ -320,18 +321,22 @@ const listArchiveCandidates = (backupsDir = BACKUPS_DIR) => {
   return candidates.sort(compareArchivesNewestFirst);
 };
 
+/** Archive candidates, with cached verdicts for vanished archive states dropped. */
+const refreshArchiveCandidates = () => {
+  const candidates = listArchiveCandidates();
+  pruneArchiveValidityCache(new Set(candidates.flatMap(({ filePath, stats }) => [
+    archiveValidityKey(filePath, stats), archiveValidityKey(filePath, stats, false),
+  ])));
+  return candidates;
+};
+
 /**
  * List all backups sorted newest-first. The default listing skips per-payload
  * validation (restore staging and creation always run it); `deep` re-enables it.
  * @returns {Promise<Array<{ filename: string, createdAt: string, sizeBytes: number }>>}
  */
 const listBackups = async ({ deep = false } = {}) => {
-  const candidates = listArchiveCandidates();
-  const liveKeys = new Set(candidates.flatMap(({ filePath, stats }) => [
-    archiveValidityKey(filePath, stats), archiveValidityKey(filePath, stats, false),
-  ]));
-  pruneArchiveValidityCache(liveKeys);
-
+  const candidates = refreshArchiveCandidates();
   const backups = [];
   // One archive at a time: a cold listing after a restart must not fan out an
   // unzip -tq per retained archive at once.
@@ -363,26 +368,28 @@ const deleteBackup = (filename) => {
  * Prune old backups to keep only maxBackups. Falls back to
  * `GLOBAL_DEFAULTS.backup.maxBackups` when `maxBackups` is not a positive
  * integer, so an invalid retain count can never delete every archive.
+ *
+ * Archives are deep-validated newest-first only until `maxBackups` valid ones
+ * are confirmed; everything older is deleted untested. Nothing is deleted while
+ * fewer are confirmed, and invalid archives newer than that cut are kept.
  * @param {unknown} maxBackups - Maximum number of backups to keep
- * @returns {Promise<{ pruned: number, remaining: number }>}
+ * @returns {Promise<{ pruned: number, remaining: number }>} `remaining` counts the confirmed valid backups kept
  */
 const pruneBackups = async (maxBackups) => {
   // A hand-edited config file (or a caller bypassing route validation) can
   // hand this a 0/null/-1/non-number. Falling back to the default retain
   // count keeps that from deleting every archive (#547).
   const keep = typeof maxBackups === 'number' && Number.isInteger(maxBackups) && maxBackups >= 1 ? maxBackups : GLOBAL_DEFAULTS.backup.maxBackups;
-  const backups = await listBackups({ deep: true }); // sorted newest-first
+  let confirmed = 0;
   let pruned = 0;
-
-  if (backups.length > keep) {
-    const toDelete = backups.slice(keep);
-    for (const backup of toDelete) {
-      const result = deleteBackup(backup.filename);
-      if (result.success) pruned++;
+  for (const { filename, filePath, stats } of refreshArchiveCandidates()) {
+    if (confirmed < keep) {
+      if (await isArchiveListableAsync(filePath, stats)) confirmed++;
+    } else if (deleteBackup(filename).success) {
+      pruned++;
     }
   }
-
-  return { pruned, remaining: backups.length - pruned };
+  return { pruned, remaining: confirmed };
 };
 
 /**

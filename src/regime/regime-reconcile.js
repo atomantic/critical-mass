@@ -185,7 +185,7 @@ const createReconcileLoop = ({
   const reconcileEntryFills = () => {
     // Check for entry fills that WebSocket might have missed
     if (!getOrderExecutor().capabilities?.liveReconciliation) return null;
-    return getOrderExecutor().checkPendingOrderFills()
+    return /** @type {Required<import('../types').OrderExecutor>} */ (getOrderExecutor()).checkPendingOrderFills()
       .then(result => {
         // A SUCCESSFUL order-status poll proves the order-status REST path
         // is alive even when no WS order event has arrived. lastOrderUpdateMs
@@ -273,7 +273,7 @@ const createReconcileLoop = ({
     if (!getOrderExecutor().capabilities?.liveReconciliation) return null;
     return (async () => {
       const trackedIds = new Set(
-        getOrderExecutor().getPendingOrdersList()
+        /** @type {Required<import('../types').OrderExecutor>} */ (getOrderExecutor()).getPendingOrdersList()
           .filter(o => o.type === 'entry' || o.type === 'ladder_entry')
           .map(o => o.orderId)
       );
@@ -423,7 +423,7 @@ const createReconcileLoop = ({
   /**
    * Reconcile step: check each celestial body TP for fills/cancellations the
    * WebSocket may have missed. Returns one dispatched chain per body with a TP.
-   * @param {import('../types').PolledOrderStatuses} [statuses]
+   * @param {import('../types').PolledOrderStatuses|null} [statuses]
    */
   const reconcileBodyTps = (statuses) => {
     const readOrder = (id) => {

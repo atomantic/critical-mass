@@ -1,5 +1,6 @@
 import { useRef, useMemo, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionTime } from './frameMotion'
 import { AdditiveBlending, DoubleSide } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import { NOISE_GLSL } from './noiseGLSL'
@@ -71,7 +72,7 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
   }), [size])
 
   useFrame((state) => {
-    const time = state.clock.elapsedTime
+    const time = motionTime(state)
     // R3F copies each uniform onto the material, so write to the material's own
     if (diskMaterialRef.current) diskMaterialRef.current.uniforms.uTime.value = time
 

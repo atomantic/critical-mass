@@ -309,6 +309,18 @@ const buildSnapshotListing = (snapshotDir, name) => {
 };
 
 /**
+ * Published snapshot directory names (staging and unsafe names excluded).
+ * @param {ReturnType<typeof resolvePaths>} paths
+ * @returns {string[]}
+ */
+const listSnapshotNames = (paths) => (!fs.existsSync(paths.fundStateBackupsDir) ? [] : fs
+  .readdirSync(paths.fundStateBackupsDir, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && isSafeFundStateSegment(entry.name) && !entry.name.startsWith('.'))
+  .map((entry) => entry.name));
+
+const newestSnapshotFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+
+/**
  * List the hourly fund-state snapshots, newest first.
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean}} [options]
  *   `cached` reuses validation of unchanged snapshot directories (read-only listing
@@ -317,21 +329,18 @@ const buildSnapshotListing = (snapshotDir, name) => {
  */
 const listFundStateBackups = ({ paths: pathOverrides, cached = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
-  if (!fs.existsSync(paths.fundStateBackupsDir)) return [];
-
-  const snapshotDirs = fs.readdirSync(paths.fundStateBackupsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && isSafeFundStateSegment(entry.name) && !entry.name.startsWith('.'));
+  const names = listSnapshotNames(paths);
   if (cached) {
     // Forget pruned snapshots so the cache cannot grow without bound.
-    const live = new Set(snapshotDirs.map((entry) => path.join(paths.fundStateBackupsDir, entry.name)));
+    const live = new Set(names.map((name) => path.join(paths.fundStateBackupsDir, name)));
     for (const dir of snapshotListingCache.keys()) {
       if (dir.startsWith(paths.fundStateBackupsDir + path.sep) && !live.has(dir)) snapshotListingCache.delete(dir);
     }
   }
-  return snapshotDirs
-    .map((entry) => {
-      const snapshotDir = path.join(paths.fundStateBackupsDir, entry.name);
-      if (!cached) return buildSnapshotListing(snapshotDir, entry.name);
+  return names
+    .map((name) => {
+      const snapshotDir = path.join(paths.fundStateBackupsDir, name);
+      if (!cached) return buildSnapshotListing(snapshotDir, name);
       let key;
       try {
         key = snapshotListingKey(snapshotDir);
@@ -341,22 +350,43 @@ const listFundStateBackups = ({ paths: pathOverrides, cached = false } = {}) => 
       }
       const hit = snapshotListingCache.get(snapshotDir);
       if (hit?.key === key) return hit.entry;
-      const built = buildSnapshotListing(snapshotDir, entry.name);
+      const built = buildSnapshotListing(snapshotDir, name);
       snapshotListingCache.set(snapshotDir, { key, entry: built });
       return built;
     })
     .filter(Boolean)
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    .sort(newestSnapshotFirst);
 };
 
 /**
- * Epoch ms of the newest fund-state snapshot, or null when none exist.
+ * The creation time a snapshot's manifest claims, before any validation.
+ * @param {string} snapshotDir
+ * @returns {number} epoch ms, or NaN when the manifest is unreadable
+ */
+const claimedSnapshotTime = (snapshotDir) => {
+  try {
+    const file = path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME);
+    if (!fs.lstatSync(file).isFile()) return NaN;
+    return Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).createdAt);
+  } catch {
+    return NaN;
+  }
+};
+
+/**
+ * Epoch ms of the newest valid fund-state snapshot, or null when none exist.
+ * Validates newest-first and stops at the first good one.
+ * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
  * @returns {number | null}
  */
-const getNewestFundStateBackupTime = () => {
-  const newest = listFundStateBackups()[0];
-  const time = newest ? Date.parse(newest.createdAt) : NaN;
-  return Number.isNaN(time) ? null : time;
+const getNewestFundStateBackupTime = ({ paths: pathOverrides } = {}) => {
+  const paths = resolvePaths(pathOverrides);
+  const candidates = listSnapshotNames(paths)
+    .map((name) => ({ name, time: claimedSnapshotTime(path.join(paths.fundStateBackupsDir, name)) }))
+    .filter(({ time }) => Number.isFinite(time))
+    .sort((a, b) => b.time - a.time);
+  const newest = candidates.find(({ name }) => validateFundStateSnapshot(path.join(paths.fundStateBackupsDir, name), name).ok);
+  return newest ? newest.time : null;
 };
 
 /**
@@ -371,7 +401,13 @@ const pruneFundStateBackups = (maxBackups, { paths: pathOverrides } = {}) => {
   const keep = Number.isInteger(maxBackups) && maxBackups >= 1
     ? maxBackups
     : GLOBAL_DEFAULTS.backup.fundStateMaxBackups;
-  const backups = listFundStateBackups({ paths: pathOverrides });
+  // Only valid snapshots count toward retention or are deleted; sizes are not needed.
+  const backups = listSnapshotNames(paths)
+    .flatMap((name) => {
+      const parsed = validateFundStateSnapshot(path.join(paths.fundStateBackupsDir, name), name);
+      return parsed.ok ? [parsed.manifest] : [];
+    })
+    .sort(newestSnapshotFirst);
   let pruned = 0;
   for (const backup of backups.slice(keep)) {
     fs.rmSync(path.join(paths.fundStateBackupsDir, backup.snapshotId), { recursive: true, force: true });

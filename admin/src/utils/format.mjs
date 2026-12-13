@@ -126,6 +126,20 @@ export function formatQuotePrice(value, quoteCurrency = 'USD') {
   return `${formatted.replace(/^(-?)\$/, '$1')} ${quoteCurrency}`
 }
 
+// The formatters a fund view needs for its pair's quote currency. USD-pegged
+// quotes render exactly like formatUsd/formatPrice; other quotes name the
+// currency. `quoteLabel` is for headings that would otherwise say "USD".
+export function quoteFormatters(quoteCurrency) {
+  const usd = isUsdQuote(quoteCurrency)
+  return {
+    quoteLabel: usd ? 'USD' : quoteCurrency,
+    formatMoney: (value, options) => usd
+      ? formatUsd(value, options)
+      : formatQuote(value, quoteCurrency, { ...options, includeUnit: true }),
+    formatPrice: (value) => formatQuotePrice(value, quoteCurrency),
+  }
+}
+
 // Decimal count for rounding a price typed into the Set-TP editor (2/4/5/8 by
 // magnitude, matching formatPrice). This is an input precision, not a display
 // style: shown prices go through formatPrice.

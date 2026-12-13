@@ -6,8 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createUpDipPaper } = require('../src/updown/up-dip-paper');
-const { writeJSON } = require('../src/shared-utils');
+const { createUpDipPaper } = require('../../../src/updown/up-dip-paper');
+const { writeJSON } = require('../../../src/shared-utils');
 
 const NOW = Date.parse('2026-11-24T10:00:00.000Z');
 const CONTRACT = { floor: 60600, ceiling: 62600, range: 2000, maxPayout: 1000, expiry: NOW + 86_400_000, expiryDate: '2026-11-28' };

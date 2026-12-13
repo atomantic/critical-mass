@@ -528,8 +528,9 @@ describe('realtime bus: heartbeat', () => {
     assert.equal(answering.frames[0].pingInterval, 40);
     const { code } = await silent.closed;
     assert.equal(code, 1006, 'a missed heartbeat drops the TCP connection');
-    await settle(150);
-    assert.ok(answering.frames.filter((f) => f.t === 'ping').length >= 3);
+    const pings = () => answering.frames.filter((f) => f.t === 'ping').length;
+    for (let i = 0; i < 400 && pings() < 3; i++) await settle(5);
+    assert.ok(pings() >= 3);
     assert.equal(answering.ws.readyState, WebSocket.OPEN);
     assert.ok(bus.sockets.has(answering.id));
     assert.equal(bus.sockets.has(silent.id), false);

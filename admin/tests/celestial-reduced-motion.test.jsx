@@ -24,8 +24,8 @@ vi.mock('../src/components/celestial/CelestialScene', () => ({
   default: (props) => { fiber.scene.push(props.reducedMotion); return null },
 }))
 vi.mock('../src/hooks/useCanvasActive', () => ({
-  default: () => ({ active: true, everInView: true }),
-  useCanvasActive: () => ({ active: true, everInView: true }),
+  default: () => ({ active: true, nearView: true }),
+  useCanvasActive: () => ({ active: true, nearView: true }),
 }))
 
 import CelestialVisualization from '../src/components/celestial/CelestialVisualization'
@@ -79,6 +79,56 @@ it('animates by default and lets the operator pause, persisting the explicit cho
   render(<CelestialVisualization celestial={celestial} />)
   expect(screen.getByRole('button', { name: 'Pause motion' }).getAttribute('aria-pressed')).toBe('false')
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
+})
+
+it('pausing one card pauses every mounted card at once, and resuming resumes them all', async () => {
+  render(<><CelestialVisualization celestial={celestial} /><CelestialVisualization celestial={celestial} /></>)
+  await screen.findAllByTestId('canvas-host')
+  const frameloops = () => screen.getAllByTestId('canvas-host').map(host => host.dataset.frameloop)
+  expect(frameloops()).toEqual(['always', 'always'])
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Pause motion' })[0])
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  expect(frameloops()).toEqual(['demand', 'demand'])
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Paused' })[1])
+  expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
+  expect(frameloops()).toEqual(['always', 'always'])
+})
+
+it('follows a pause chosen in another tab', async () => {
+  render(<CelestialVisualization celestial={celestial} />)
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
+  act(() => {
+    window.localStorage.setItem('celestial-motion-paused', 'true')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'celestial-motion-paused' }))
+  })
+  expect(screen.getByRole('button', { name: 'Paused' })).toBeTruthy()
+})
+
+it('still pauses every card when storage refuses to save the choice', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+  render(<><CelestialVisualization celestial={celestial} /><CelestialVisualization celestial={celestial} /></>)
+  await screen.findAllByTestId('canvas-host')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Pause motion' })[0])
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  setItem.mockRestore()
+  // A preference saved from another tab replaces the unsaved one.
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null })) })
+  expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
+})
+
+it('renders and pauses when the browser blocks localStorage, ignoring sessionStorage events', async () => {
+  const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new Error('SecurityError') })
+  render(<><CelestialVisualization celestial={celestial} /><CelestialVisualization celestial={celestial} /></>)
+  await screen.findAllByTestId('canvas-host')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Pause motion' })[0])
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: window.sessionStorage })) })
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  blocked.mockRestore()
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: window.localStorage })) })
+  expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
 })
 
 it('names the real canvas element from the tier and order counts', async () => {
