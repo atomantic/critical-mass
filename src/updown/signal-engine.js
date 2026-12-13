@@ -621,33 +621,6 @@ const computeVolumeSurge = (candles, lookback = 20) => {
   return { multiplier, surgeRatio, currentVolume, avgVolume };
 };
 
-// --- Feature 8: Multi-Candle Horizon Prediction ---
-
-/**
- * Compute per-horizon confidence and find best horizon
- * @param {Record<string, {accuracy: number|null, total: number}>} byWindow
- * @param {number} compositeScore
- * @returns {{bestHorizon: string|null, horizonConfidence: Record<string,number>, bestAccuracy: number}}
- */
-const computeHorizonPrediction = (byWindow, compositeScore) => {
-  const horizonConfidence = {};
-  let bestHorizon = null;
-  let bestAccuracy = 0;
-
-  for (const [label, data] of Object.entries(byWindow ?? {})) {
-    const accuracy = data?.accuracy ?? 0;
-    const confidence = (accuracy / 100) * Math.min(1, Math.abs(compositeScore) / 60);
-    horizonConfidence[label] = Math.round(confidence * 1000) / 1000;
-
-    if (accuracy > bestAccuracy && data?.total >= 5) {
-      bestAccuracy = accuracy;
-      bestHorizon = label;
-    }
-  }
-
-  return { bestHorizon, horizonConfidence, bestAccuracy };
-};
-
 // Minimum VWAP lookback in bars so 1h-1w timeframes don't collapse to 1-5 bars.
 const VWAP_MIN_BARS = 20;
 
@@ -906,11 +879,6 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
     ALL_SIGNAL_TFS.map(tf => [tf, memoizeLatest(computeTimeframeSignals)]),
   );
 
-  // Feature 7: Adaptive weights — start with defaults, can be overridden
-  /** @type {Record<string, number>} */
-  let currentIndicatorWeights = { ...INDICATOR_WEIGHTS };
-  let weightsKey = 0;
-
   // Feature 6: Pivot points cache, per candle source and daily candle. A source
   // switch or restart replaces the daily history behind the same day timestamp.
   let cachedPivots = null;
@@ -926,24 +894,12 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
   const flushTracker = createFlushSetupTracker();
 
   /**
-   * Update indicator weights (called from updown-service after scorecard computes adaptive weights)
-   * @param {Record<string, number>} weights
-   */
-  const setIndicatorWeights = (weights) => {
-    const entries = Object.entries(weights ?? {});
-    if (entries.length === Object.keys(currentIndicatorWeights).length &&
-        entries.every(([key, weight]) => Object.hasOwn(currentIndicatorWeights, key) &&
-          Object.is(currentIndicatorWeights[key], weight))) return;
-    currentIndicatorWeights = { ...weights };
-    weightsKey++;
-  };
-
-  /**
-   * Compute composite signals across all timeframes. Cached candle contexts are read-only.
+   * Compute composite signals across all timeframes with the fixed indicator
+   * weights. Cached candle contexts are read-only.
    * @param {number | null} [contractExpiry] - Contract expiry timestamp (ms)
-   * @param {Object} [scorecardMetrics] - Metrics from scorecard for horizon prediction
+   * @param {{direction?: 'up'|'down'|'both'}|null} [heldPosition] - Held long, so NO_TRADE_ZONE can surface exits
    */
-  const computeSignals = (contractExpiry = null, scorecardMetrics = null, heldPosition = null) => {
+  const computeSignals = (contractExpiry = null, heldPosition = null) => {
     const now = clock();
     const { timeToExpiry, contractExpired } = resolveContractTiming(contractExpiry, now);
     const noTradeZone = timeToExpiry <= NO_TRADE_ZONE_MS;
@@ -970,8 +926,8 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
 
     for (const tf of ALL_SIGNAL_TFS) {
       const { candles, signature } = completed[tf];
-      const key = `${signature}:${trendBias}:${weightsKey}`;
-      const result = getTimeframeSignals[tf](key, candles, currentIndicatorWeights, trendBias);
+      const key = `${signature}:${trendBias}`;
+      const result = getTimeframeSignals[tf](key, candles, INDICATOR_WEIGHTS, trendBias);
 
       timeframes[tf] = {
         score: result.weightedScore,
@@ -1014,16 +970,6 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
 
     // Feature 10: Score cap — soft ceiling instead of hard cap
     compositeScore = compressScoreCeiling(compositeScore);
-
-    // Feature 11: Data-driven time-of-day weighting from scorecard per-hour accuracy
-    const utcHour = new Date(now).getUTCHours();
-    let todMultiplier = 1.0;
-    const hourData = scorecardMetrics?.byHour?.[utcHour];
-    if (hourData?.accuracy != null && hourData.total >= 10) {
-      // Multiplier = 1.0 + (accuracy - 50) / 100, clamped to [0.90, 1.10]
-      todMultiplier = Math.max(0.90, Math.min(1.10, 1.0 + (hourData.accuracy - 50) / 100));
-    }
-    compositeScore *= todMultiplier;
 
     // Feature 2: Volatility-scaled signal thresholds
     const volatility = getVolatility(fiveMinute.signature, fiveMinute.candles);
@@ -1104,11 +1050,6 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
     const adxFactor = adxRegime.regime === 'trending' ? 0.2 : 0.1;
     const confidence = Math.min(1, Math.round((scoreFactor + agreementFactor + adxFactor) * 100) / 100);
 
-    // Feature 8: Horizon prediction
-    const horizonPrediction = scorecardMetrics?.byWindow
-      ? computeHorizonPrediction(scorecardMetrics.byWindow, compositeScore)
-      : null;
-
     return {
       type,
       score: roundedScore,
@@ -1125,8 +1066,6 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
       volatility,
       pivotPoints,
       confluence,
-      todMultiplier,
-      horizonPrediction,
       trendGate,
       source,
       compositeHold: compositeHold ? { ...compositeHold } : null,
@@ -1146,7 +1085,6 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
 
   return {
     computeSignals,
-    setIndicatorWeights,
     getStabilityState,
     setStabilityState,
     getFlushSetupState: flushTracker.getState,

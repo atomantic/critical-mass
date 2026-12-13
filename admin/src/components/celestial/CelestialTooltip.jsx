@@ -1,4 +1,4 @@
-import { formatPrice, formatUsd, formatAsset, formatDuration } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { plural } from '../../utils/plural.mjs'
 import { unrealizedAt } from '../../../../shared/mark-to-market.mjs'
@@ -37,8 +37,9 @@ const BodyAge = ({ born }) => {
  * HTML overlay tooltip shown on hover over a celestial body. Follows the live
  * price (only the pinned tooltip re-renders on a tick, never the scene).
  */
-const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC', livePrice }) => {
+const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const price = useLivePriceValue(livePrice)
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const emoji = TIER_EMOJIS[body.tier] || '🛰️'
   const tpPercent = body.tpPercent
   const capitalPct = maxUsdcDeployed > 0
@@ -62,12 +63,12 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
         </div>
         <div className="space-y-0.5 text-gray-300">
           <div>{baseCurrency}: <span className="text-orange-400 font-mono">{formatAsset(body.assetQty)}</span></div>
-          <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis)}</span></div>
+          <div>Cost: <span className="text-white font-mono">{formatMoney(body.costBasis)}</span></div>
           <div>Avg: <span className="text-white font-mono">{formatPrice(body.avgPrice)}</span></div>
           {livePrice && (
             <div>Unrealized: {unrealized == null
               ? <span className="text-gray-400">—</span>
-              : <span className={`font-mono ${pnlColorClass(unrealized)}`}>{formatUsd(unrealized, { signed: true })}</span>}
+              : <span className={`font-mono ${pnlColorClass(unrealized)}`}>{formatMoney(unrealized, { signed: true })}</span>}
             </div>
           )}
           {!body.tpOrderId ? (

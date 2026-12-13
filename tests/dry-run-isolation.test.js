@@ -126,6 +126,10 @@ describe('dry-run body TP: fees once, holdback from body qty (#2516)', () => {
     assert.ok(filled);
     assert.ok(Math.abs(filled.holdbackAsset - 0.0075) < 1e-9);
     assert.ok(Math.abs(exec.getSimulatedPnL().realizedAssetPnL - 0.0075) < 1e-9);
+    // The filled TP pays back the whole body cost, like the live booking
+    // (issue #3052): 0.0125 × 110000 × (1 − 0.001) − 2002.
+    assert.ok(Math.abs(exec.getSimulatedPnL().realizedPnL - (1375 * 0.999 - bodyCost)) < 1e-6,
+      `cash gained, got ${exec.getSimulatedPnL().realizedPnL}`);
   });
 });
 

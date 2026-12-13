@@ -261,9 +261,7 @@ const createSellFillBooking = ({
     // NOT pass `fillData.isPartialFill`: every caller that reaches this
     // branch can be reporting a partial status for the whole planned TP.
     // Only the confirmed size against the snapshot settles that distinction.
-    const fill = classifyTpFill({ body: mergeSnapshot, summary });
-    const { proratedCostBasis, pnl, holdbackAsset, reservesSoldAsset } = fill;
-    const isPartialSnapshotFill = fill.isPartial;
+    const isPartialSnapshotFill = classifyTpFill({ body: mergeSnapshot, summary }).isPartial;
 
     // Deduct the sold tranche from the LIVE merged body (issue #201). If a buy
     // folded onto this body in the Race-3 window (between the partial-fill
@@ -279,6 +277,21 @@ const createSellFillBooking = ({
     // the now-empty-of-obligation body out of celestialBodies (issue
     // #617/#669).
     const liveOwnsRemainder = !!liveMerged && isPartialSnapshotFill;
+
+    // With no live body, the snapshot body closed only if no other body
+    // holds its tranches (issue #607): a roll-up moves the snapshot's
+    // tranche objects into the surviving target, so "the snapshot body's
+    // id is gone" does not mean its asset left the model — a late fill of
+    // the source's old TP (the completedMergeTpOrders window) must not
+    // close tranches a live body still carries.
+    const snapshotTranches = new Set(mergeSnapshot.buyOrders || []);
+    const snapshotClosed = isMergedSnapshotClosed({
+      snapshotTranches, bodies: /** @type {any[]} */ (positionState.celestialBodies), liveMerged, liveOwnsRemainder,
+    });
+    // A sale that closed the snapshot pays back its whole cost, so the
+    // holdback it books is zero-cost reserves; otherwise only the sold share.
+    const fill = classifyTpFill({ body: mergeSnapshot, summary, closesBody: snapshotClosed });
+    const { proratedCostBasis, pnl, holdbackAsset, reservesSoldAsset } = fill;
 
     const cs = positionState.celestialState || celestialHierarchy.createInitialCelestialState();
     if (!liveOwnsRemainder) cs.bodiesCompleted += 1;
@@ -301,16 +314,6 @@ const createSellFillBooking = ({
     // sold + booked holdback, every tranche it covered in full — and the
     // block below removes the same whole snapshot from the live body, so
     // the holdback is not also left in it as inventory (issue #718).
-    // With no live body, the snapshot body closed only if no other body
-    // holds its tranches (issue #607): a roll-up moves the snapshot's
-    // tranche objects into the surviving target, so "the snapshot body's
-    // id is gone" does not mean its asset left the model — a late fill of
-    // the source's old TP (the completedMergeTpOrders window) must not
-    // close tranches a live body still carries.
-    const snapshotTranches = new Set(mergeSnapshot.buyOrders || []);
-    const snapshotClosed = isMergedSnapshotClosed({
-      snapshotTranches, bodies: /** @type {any[]} */ (positionState.celestialBodies), liveMerged, liveOwnsRemainder,
-    });
     recordBodyConsumption({
       entries: mergeSnapshot.buyOrders,
       bodyQty: mergeSnapshot.assetQty,
@@ -661,7 +664,7 @@ const createSellFillBooking = ({
    * together before any await; the caller owns fill dedup and executor cleanup.
    *
    * Steps, in order (the first await is placeBodyTp on the partial path):
-   *  1. classifyTpFill — pure: partial vs designed holdback, prorated cost, pnl
+   *  1. classifyTpFill — pure: partial vs designed holdback, charged cost, pnl
    *  2. count the completed body, credit capital growth
    *  3. planBodyTpBooking — pure — then record its per-buy consumption and
    *     commit its sell annotation, synchronously with the credit
@@ -680,8 +683,8 @@ const createSellFillBooking = ({
     // CELESTIAL BODY TP FILL (full or partial)
     const body = bodies[bodyIdx];
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
-    // Partial vs designed holdback (issues #107 M1, #770) and the prorated
-    // cost of the sold tranche — see classifyTpFill.
+    // Partial vs designed holdback (issues #107 M1, #770) and the cost
+    // charged to the sale — see classifyTpFill.
     const fill = classifyTpFill({ body, summary, isPartialFill: fillData.isPartialFill });
     const { isPartial, pnl } = fill;
 

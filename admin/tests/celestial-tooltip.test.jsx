@@ -67,6 +67,13 @@ describe('live tooltip lines', () => {
     expect(screen.getByText('age 1h')).toBeTruthy()
   })
 
+  it('labels unrealized P&L in the fund\'s quote currency', () => {
+    render(<CelestialTooltip body={liveBody} quoteCurrency="EUR" livePrice={createLivePrice(51000)} />)
+    const line = screen.getByText('Unrealized:').textContent
+    expect(line).toContain('EUR')
+    expect(line).not.toContain('$')
+  })
+
   it('shows a dash for unrealized P&L while the price is unknown', () => {
     render(<CelestialTooltip body={liveBody} livePrice={createLivePrice(0)} />)
     expect(screen.getByText('Unrealized:').textContent).toContain('—')

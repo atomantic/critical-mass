@@ -15,6 +15,7 @@ const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
+const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 
 describe('getEntryGate', () => {
   it('reports the caps, the macro pause and a flash-move lockout after the first buy', () => {
@@ -160,6 +161,67 @@ const make = (overrides = {}) => {
   };
   return { api: createEntryEvaluator({ ctx, ...specific }), calls, logs, positionState, live, locks, riskCheck };
 };
+
+describe('dry-run entries are sized against a paper balance (#3098)', () => {
+  // A real dry-run executor over an empty exchange wallet; only the paper
+  // balance limits these entries (the risk manager fake allows everything).
+  const paper = (configOverrides = {}) => {
+    let balanceReads = 0;
+    let allocated = 0;
+    const config = {
+      ...REGIME_DEFAULTS,
+      entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 100, baseSizeUsdc: 10, minOrderSizeUsdc: 10, maxOpenOrders: 50, feeRate: 0,
+      ...configOverrides,
+    };
+    const executor = createDryRunExecutor('coinbase', config, {}, {
+      onBuyFill: (orderId, assetQty, price, costBasis) => { allocated += costBasis; },
+    }, 'BTC-USD');
+    const harness = make({
+      isDryRun: true,
+      config,
+      getAllocatedCapital: () => allocated,
+      getAdapter: () => ({ getAccountBalance: async () => { balanceReads++; return { available: 0 }; } }),
+      getOrderExecutor: () => executor,
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 40 }), calculateBTCQuantity: (usdc, price) => usdc / price },
+    });
+    const enter = async () => {
+      harness.positionState.lastEntryTime = 0;
+      await harness.api.evaluateEntryTrigger();
+    };
+    return { ...harness, executor, enter, balanceReads: () => balanceReads, allocated: () => allocated };
+  };
+  const sizes = (executor) => executor.getFilledOrders().map((o) => o.sizeUsdc);
+
+  it('places a full-size entry without reading the exchange balance', async () => {
+    const { enter, executor, balanceReads } = paper({ maxUsdcDeployed: 1000 });
+    await enter();
+    assert.deepEqual([...executor.getPendingEntries().values()].map((o) => o.sizeUsdc), [40]);
+    assert.equal(balanceReads(), 0);
+  });
+
+  it('stops entering once filled buys use up the paper balance', async () => {
+    const { enter, executor, balanceReads, allocated } = paper();
+    for (let i = 0; i < 6; i++) {
+      await enter();
+      executor.checkEntryFills(1);
+    }
+    // Two $40 buys, then a third trimmed to the remainder less the 1% fee
+    // headroom. What is left is under the $10 minimum, so there is no fourth.
+    assert.equal(sizes(executor).length, 3);
+    assert.ok(allocated() <= 100, `allocated ${allocated()}`);
+    assert.equal(balanceReads(), 0);
+  });
+
+  it('counts resting simulated buys against the paper balance', async () => {
+    const { enter, executor, positionState } = paper();
+    await executor.placeLadderOrders([{ index: 0, price: 90, sizeUsdc: 95, assetQty: 1 }]);
+    executor.getPendingCounts = () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 1 });
+    await enter();
+    assert.equal(executor.getPendingEntries().size, 0);
+    assert.equal(positionState.lastEntryTime, 0);
+  });
+});
 
 describe('createEntryEvaluator (issue #1980)', () => {
   it('logs a volatility switch only when it determines the mode', async () => {

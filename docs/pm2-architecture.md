@@ -24,8 +24,8 @@ Production runs a thin API gateway and three isolated engine processes. The gate
 | File | Purpose |
 |---|---|
 | `ipc-protocol.js` | Message types, serialization, UUID correlation |
-| `ws-server.js` | Owned RFC 6455 loopback WebSocket server (handshake, framing, close handshake, Origin refusal) |
-| `ipc-server.js` | WS server for engine processes (request/response) |
+| `ws-server.js` | Owned RFC 6455 loopback WebSocket server (handshake, framing, close handshake, `verifyClient` hook) |
+| `ipc-server.js` | WS server for engine processes (request/response, Origin and secret refusal) |
 | `ipc-client.js` | WS client for gateway (auto-reconnect, backoff) over Node's global `WebSocket` |
 | `realtime-proxy.js` | Engine-side stand-in for the gateway realtime bus, forwarding over IPC |
 | `ipc-secret.js` | Shared secret that the gateway and every engine read from `CRITICAL_MASS_IPC_SECRET` or `<data dir>/ipc-secret` |
@@ -83,7 +83,7 @@ The admin UI receives live events over one WebSocket per tab at `/realtime` on
 every gateway listener (primary, extra hosts and late Tailscale binds), using the
 same RFC 6455 code as IPC. The upgrade is refused with 401 unless it carries an
 operator session cookie or bearer password and, when an `Origin` header is
-present, that origin is the gateway itself (same rule as session-cookie
+present, that origin is the gateway itself or an entry in `CORS_ORIGINS` (same rule as session-cookie
 mutations); it is refused with 503 while the gateway drains. Frames are JSON:
 the server sends `{t:'open', id, pingInterval, pingTimeout}` and then
 `{t:'event', e, p}` and `{t:'ping'}`; the client sends `{t:'sub'|'unsub', r}`
@@ -115,9 +115,9 @@ intraday timeframes reach (about 10 days), not the 1d seed's year.
 
 `src/btc-feed/second-recorder.js` appends one line per second, `{t, coinbase, index, btcUsd}`,
 to `data/btc-feed/seconds-YYYY-MM-DD.jsonl` (30-day retention; also paused by
-backup and restore). A day's file is about 6.4 MB, so about 190 MB at 30 days, and
-full backups include all of it: the per-second prices are research evidence that
-can't be fetched again. `scripts/research-app-price-source.js` reads these files and
+backup and restore). A day's file is about 6.4 MB, so about 190 MB at 30 days. Scheduled and manual
+backups leave out `data/btc-feed/` and `data/updown/archive/`; only the recovery
+point taken automatically before a restore includes them. `scripts/research-app-price-source.js` reads these files and
 the 1m candles, read-only, to report which venue the app's fills and quotes match.
 
 UpDown reads one price source, `global.updown.priceSource` (`coinbase` default, or
@@ -131,8 +131,7 @@ same bars, each 1m bar also carrying Coinbase's extremes as a second witness.
 `data/updown-state.json` is format v2 and stamped with the source; a stamp/setting
 mismatch or an unreadable setting holds UpDown paused. `PUT /api/updown/config`
 archives the scorecard directory and paper sections to
-`data/updown/archive/source-<from>-<ts>/`, resets the adaptive weights, then runs on
-the new source. Nothing in the feed reaches an engine or an order.
+`data/updown/archive/source-<from>-<ts>/`, then runs on the new source. Nothing in the feed reaches an engine or an order.
 
 ## Engine Processes (`engines/`)
 
@@ -194,13 +193,13 @@ Aggregation lives in `src/gateway/runtime-health.js`. The gateway enumerates `ge
 | `error` | `success:false`, missing `status`, malformed reply, unknown mode, IPC rejection, startup `starting` / `retrying` / `blocked` | `degraded` |
 | `timeout` / `unreachable` | probe timeout / IPC not connected | `degraded` |
 
-An exchange summary shows its worst required fund (failure > ok > stopped). Failures of funds that are not required, exchanges with no configured funds (`unconfigured`) and exchanges with no required fund do not degrade the roll-up. A stopped regime fund (no running flag) is visible as `stopped` and is not an outage. Among registered `GATEWAY_FEATURES` (`src/gateway/gateway-features.js`), UpDown is `ok` when running with a fresh price, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed), `stopped` otherwise (optional); Sentinel is `degraded` on `unavailable`/`degraded` feeds; `btc-feed` and `arbitrage` opt out of the health roll-up (`health: () => null`). Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
+An exchange summary shows its worst required fund (failure > ok > stopped). Failures of funds that are not required, exchanges with no configured funds (`unconfigured`) and exchanges with no required fund do not degrade the roll-up. A stopped regime fund (no running flag) is visible as `stopped` and is not an outage. Among registered `GATEWAY_FEATURES` (`src/gateway/gateway-features.js`), UpDown is `ok` when running with a fresh price and no price-source hold, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed) or held on `source-mismatch` / `setting-unreadable` (reported in `reason`), `stopped` otherwise (optional); Sentinel is `degraded` on `unavailable`/`degraded` feeds; `btc-feed` and `arbitrage` opt out of the health roll-up (`health: () => null`). Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
 
 Fund health and the selected exchange summary retain `startup` (`state`, `error`, `nextRetryAt`), or `null` when supervision is unavailable. A pending or failed start reports `error` with a startup reason and `isRunning:false`, even when the engine synthesizes `STOPPED` health or exposes an `ACTIVE` object before initialization finishes. This keeps auto-resume failures visible until a successful retry or an intentional stop; normal supervised `running` / `stopped` states still follow the engine's health mode.
 
 ## PM2 Config
 
-Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/config/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` from `src/config/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
+Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/config/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` in `ecosystem.config.cjs`, the same value as `EXIT_STARTUP_REFUSED` in `src/config/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
 
 Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
@@ -235,7 +234,7 @@ runs the production start block against that contract.
 
 The gateway handles SIGTERM and SIGINT through one drain coordinator. It stops
 admitting HTTP requests and realtime client commands, cancels the backup timer,
-and stops the local producers (all registered `GATEWAY_FEATURES` in reverse order—so `btc-feed` stops after its Up-dip consumers—plus `candleCache`, `logRotator`, and log tails), which save their own
+and stops the local producers (all registered `GATEWAY_FEATURES`: independent features in registration order, then the Up-dip consumers, then `btc-feed`; plus log tails. `candleCache` and `logRotator` stop just before, with the schedules), which save their own
 state, before it waits for accepted request handlers. A
 deadline exit therefore never skips the producers' final save, and UpDown's startup
 lock wait, which only its stop cancels, cannot hold the drain. Producers are stopped
@@ -316,7 +315,8 @@ home outside the persistent `data/` and `logs/` mounts.
 
 Each non-empty file rotates at 20 MiB or on the first check after local
 midnight. The gateway publishes a timestamped gzip archive beside the log
-before truncating the live file in place, and keeps five archives per file.
+before truncating the live file in place, and keeps the newest 90 archives per file
+(about 90 days of daily rollovers; busier days that rotate on size use more of that budget).
 The gateway also copies entries appended while compression is in progress.
 An attempt that cannot catch up within the copy budget leaves the live log
 intact and retries on a later check. Copy-truncate still has a small race

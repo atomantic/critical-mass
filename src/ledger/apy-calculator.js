@@ -96,8 +96,8 @@ const decomposeReturns = (positionState, config, marketState) => {
   const { depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
   const realizedReturn = positionState.realizedPnL || 0;
   const currentPrice = marketState?.lastPrice || 0;
-  // Reserves are zero-cost (their cost is implicitly written off,
-  // docs/pnl-architecture.md), so their whole market value is return.
+  // Reserves are zero-cost (the sale that created them paid back their
+  // cost, docs/pnl-architecture.md), so their whole market value is return.
   const reservesQty = positionState.realizedAssetPnL || 0;
   const held = valueHeldPosition(positionState, currentPrice);
   const priceUnknown = !(currentPrice > 0) && (reservesQty !== 0 || held.qty > 0 || held.cost > 0);

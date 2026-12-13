@@ -1363,6 +1363,23 @@ describe('getNotificationConfig', () => {
 describe('updateNotificationConfigAsync', () => {
   afterEach(() => mock.restoreAll());
 
+  // issue #3093 — the per-order alerts default off for new configurations only.
+  it('keeps a saved config\'s event choices, including the old implicit defaults', () => {
+    setupFsMocks({ base: { exchanges: {}, global: { notifications: { events: { ladder_placed: false } } } }, user: null });
+    const { events } = configUtils.getNotificationConfig();
+    assert.equal(events.entry_placed, true);
+    assert.equal(events.ladder_placed, false);
+    assert.equal(events.ledger_drift, true);
+  });
+
+  it('defaults the per-order alerts off for a new config and stores that on first save', async () => {
+    const mocks = setupFsMocks({ base: { exchanges: {}, global: {} }, user: null });
+    assert.equal(configUtils.getNotificationConfig().events.entry_placed, false);
+    assert.equal(configUtils.getNotificationConfig().events.ladder_placed, false);
+    await updateNotificationConfigAsync({ enabled: true });
+    assert.deepEqual(mocks.written().global.notifications.events, { entry_placed: false, ladder_placed: false });
+  });
+
   it('merges telegram updates preserving existing fields', async () => {
     const baseConfig = {
       exchanges: {},

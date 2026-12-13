@@ -22,6 +22,7 @@ const { createBackupScheduler, createBackupKinds } = require('../backup/backup-s
 const { DATA_DIR } = require('../config/paths');
 const { readJSON, writeJSON } = require('../shared-utils');
 const { createIPCClient } = require('../ipc/ipc-client');
+const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { forwardIPCEvent } = require('../ipc/realtime-proxy');
 const { createRealtimeBus } = require('./realtime-bus');
 const { createGatewayBackupRunner } = require('../backup/backup-coordinator');
@@ -129,7 +130,11 @@ const createGateway = () => {
   });
 
   // Notification system
-  const notifier = createNotifier({ onStatsChanged: () => io.emit('notifications:stats', {}) });
+  const notifier = createNotifier({
+    onStatsChanged: () => io.emit('notifications:stats', {}),
+    // Resolved on each call: the IPC clients are built further down.
+    requestStatus: async (exchange, pair) => exchangeIPCMap[exchange].request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair),
+  });
 
   // Callbacks resolve their owners only when shutdown is requested, after startup.
   let tailscaleWatcher = null;

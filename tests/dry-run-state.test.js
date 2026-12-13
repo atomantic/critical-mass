@@ -176,7 +176,7 @@ describe('dry-run-state structured logging', () => {
     assert.equal(readFund(fileFor('gemini', 'BTCUSD')).position.activeCycleId, 'healthy', 'other funds are untouched');
   });
 
-  it('discards a snapshot with no usable savedAt rather than throwing on it', (t) => {
+  it('quarantines a snapshot with no usable savedAt rather than throwing on it', (t) => {
     const { loadState, fileFor } = setup(t);
     const stateFile = fileFor('coinbase', 'BTC-USD');
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
@@ -186,28 +186,30 @@ describe('dry-run-state structured logging', () => {
     const lines = captureLogs(() => assert.equal(loadState('coinbase', 'BTC-USD'), null));
 
     assert.ok(lines.some(line => line.startsWith('⚠️ [coinbase::BTC-USD] Dry-run state has no usable savedAt timestamp')));
+    const quarantined = fs.readdirSync(path.dirname(stateFile)).filter(f => f.includes('.corrupt-'));
+    assert.equal(quarantined.length, 1, 'the bytes are kept before the next save');
   });
 
-  it('preserves the stale-state warning with numeric age and fund context', (t) => {
+  for (const savedAt of [null, -1e16]) {
+    it(`quarantines a snapshot whose savedAt is ${savedAt}`, (t) => {
+      const { loadState, fileFor } = setup(t);
+      const stateFile = fileFor('coinbase', 'BTC-USD');
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+      fs.writeFileSync(stateFile, JSON.stringify({ version: 1, state: { ...mkState('bad'), savedAt } }));
+
+      assert.equal(loadState('coinbase', 'BTC-USD'), null);
+      assert.equal(fs.existsSync(stateFile), false);
+    });
+  }
+
+  it('loads a snapshot saved 8 days ago (#3098)', (t) => {
     const now = 8 * 24 * 60 * 60 * 1000;
     const { loadState, fileFor } = setup(t, now);
     const stateFile = fileFor('coinbase', 'BTC-USD');
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    fs.writeFileSync(stateFile, JSON.stringify({ version: 1, state: { ...mkState('stale'), savedAt: 0 } }));
+    fs.writeFileSync(stateFile, JSON.stringify({ version: 1, state: mkState('old') }));
 
-    const lines = captureLogs(() => assert.equal(loadState('coinbase', 'BTC-USD'), null));
-
-    assert.deepEqual(
-      contextFor(lines, '⚠️ [coinbase::BTC-USD] Dry-run state is 8.0 days old, discarding'),
-      {
-        exchange: 'coinbase',
-        pair: 'BTC-USD',
-        fundKey: 'coinbase::BTC-USD',
-        stateFile,
-        ageDays: 8,
-        savedAt: 0,
-      }
-    );
+    assert.equal(loadState('coinbase', 'BTC-USD')?.position.activeCycleId, 'old');
   });
 });
 

@@ -38,6 +38,7 @@ const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder }
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
   getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, spendableQuote,
+  createQuoteBalanceReader,
 } = require('./regime-pure-helpers');
 
 /** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
@@ -105,6 +106,9 @@ const createEntryEvaluator = ({
     engineLocks, positionSizer, getAdapter, getOrderExecutor, getPriceIncrement,
     lookupOrNull, saveLiveState, fillLedger,
   } = ctx;
+  const readQuoteBalance = createQuoteBalanceReader({
+    isDryRun, config, getAllocatedCapital, getOrderExecutor, getAdapter, lookupOrNull,
+  });
 
   // Log / alert latches owned by entry evaluation (cleared on cycle reset).
   let loggedEntryBlockKinds = new Set();
@@ -320,7 +324,7 @@ const createEntryEvaluator = ({
       // Calculate remaining budget, capped at actual available balance
       let remainingBudget = config.maxUsdcDeployed - getAllocatedCapital();
       const quoteCurrency = getQuoteCurrency(productId);
-      const quoteBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+      const quoteBalance = await readQuoteBalance(quoteCurrency);
       if (!quoteBalance) {
         // Can't verify balance — skip ladder to avoid placing orders we can't fund
         return;
@@ -530,11 +534,12 @@ const createEntryEvaluator = ({
       return;
     }
 
-    // Real-balance preflight (see resolveEntryBudget): cap entries at the real
-    // available quote balance so a maxUsdcDeployed cap above funded capital can't
-    // make the engine hot-loop on unfundable orders. Mirror the ladder path.
+    // Balance preflight (see resolveEntryBudget): cap entries at the available
+    // quote balance (the paper balance in dry-run) so a maxUsdcDeployed cap above
+    // funded capital can't make the engine hot-loop on unfundable orders.
+    // Mirror the ladder path.
     const quoteCurrency = getQuoteCurrency(productId);
-    const quoteBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+    const quoteBalance = await readQuoteBalance(quoteCurrency);
     const availableQuote = quoteBalance ? (quoteBalance.available || 0) : null;
     const budget = resolveEntryBudget(sizing.sizeUsdc, availableQuote, minSize);
     if (budget.action === 'skip') {

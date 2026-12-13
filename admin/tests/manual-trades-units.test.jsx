@@ -26,6 +26,7 @@ async function openImportFor(pair, unaccountedOrders) {
 
 it('labels sizes and the recovery buy with the fund asset instead of BTC and USD', async () => {
   await openImportFor('CRO_USD', [sellOrder])
+  fireEvent.click(screen.getByRole('button', { name: 'Place Recovery Buy' }))
 
   expect(screen.getByText('Size (CRO)')).toBeTruthy()
   expect(screen.getByText('1.50000000 CRO')).toBeTruthy()
@@ -36,6 +37,7 @@ it('labels sizes and the recovery buy with the fund asset instead of BTC and USD
 
 it('uses the quote currency of a USDC-quoted fund in the recovery buy price', async () => {
   await openImportFor('ETH-USDC', [sellOrder])
+  fireEvent.click(screen.getByRole('button', { name: 'Place Recovery Buy' }))
 
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)')).toBeTruthy()
   expect(screen.getByText('1.50000000 ETH')).toBeTruthy()

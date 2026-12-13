@@ -251,6 +251,7 @@ export const bodyPropsEqual = (prev, next) =>
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
   prev.baseCurrency === next.baseCurrency &&
+  prev.quoteCurrency === next.quoteCurrency &&
   prev.livePrice === next.livePrice
 
 // Tier descriptions for the showcase page

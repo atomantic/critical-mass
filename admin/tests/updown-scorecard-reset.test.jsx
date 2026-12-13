@@ -33,16 +33,18 @@ it('shows one result line per setup', () => {
   expect(screen.getByTestId('setup-unknown').textContent).toContain('Unknown setup')
 })
 
-it('shows the training accuracy behind each adaptive weight', () => {
+it('shows UP-call indicator accuracy and no adaptive weights, even from an older payload', () => {
   const scorecard = {
     totalEvaluated: 40,
     byIndicator: { rsi: { accuracy: 62, predictions: 40 } },
+    // Fields an older gateway still sends.
     trainingByIndicator: { rsi: { accuracy: 44.25, predictions: 600 } },
     adaptiveWeights: { rsi: 0.05 },
   }
   render(<ScorecardPanel scorecard={scorecard} perp={perp()} />)
-  expect(screen.getByTestId('training-rsi').textContent).toContain('44.3% (n=600)')
   expect(screen.getByText(/UP calls, strength-weighted/)).toBeTruthy()
+  expect(screen.queryByText(/Adaptive Weights/)).toBeNull()
+  expect(screen.queryByTestId('training-rsi')).toBeNull()
 })
 
 it('shows each window against its base rate with the entry count', () => {

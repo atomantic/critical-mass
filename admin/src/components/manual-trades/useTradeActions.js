@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiDelete, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 
 /**
  * The tracked-trades table's per-row status check, recovery and resume-import
@@ -20,6 +20,9 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   const [recoveryForm, setRecoveryForm] = useState(null)
   const [recovering, setRecovering] = useState({})
   const [resumingImport, setResumingImport] = useState(null)
+  // The trade awaiting its delete confirmation, and the one being deleted.
+  const [confirmingDelete, setConfirmingDelete] = useState(null)
+  const [deleting, setDeleting] = useState(null)
 
   const setRowNotice = (tradeId, notice) => setRowNotices(prev => ({ ...prev, [tradeId]: notice }))
 
@@ -96,7 +99,26 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
     }
   }
 
+  const handleDelete = async (tradeId) => {
+    setDeleting(tradeId)
+    try {
+      const result = await apiDelete(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}${pairQuery}`)
+      if (result.ok) {
+        // Drop the row even if the read below fails and keeps the last list.
+        onTradesChange(prev => prev.filter(trade => trade.id !== tradeId))
+        onRefresh()
+      } else {
+        setRowNotice(tradeId, { error: mutationError(result, 'Delete failed') })
+      }
+    } finally {
+      setDeleting(null)
+      // Another row's confirmation may have been opened meanwhile.
+      setConfirmingDelete(prev => (prev === tradeId ? null : prev))
+    }
+  }
+
   return {
+    confirmingDelete, setConfirmingDelete, deleting, handleDelete,
     checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
   }

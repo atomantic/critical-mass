@@ -43,8 +43,8 @@ describe('scorecard journal health', () => {
     const second = scorecard.getMetrics();
     await new Promise(resolve => setImmediate(resolve));
 
-    assert.deepEqual(first.adaptiveWeights, second.adaptiveWeights);
-    assert.equal(writes.length, 0, 'reading metrics must not train or persist weights');
+    assert.deepEqual({ ...first, timestamp: null }, { ...second, timestamp: null });
+    assert.equal(writes.length, 0, 'reading metrics must not write the journal');
     scorecard.stop();
   });
 

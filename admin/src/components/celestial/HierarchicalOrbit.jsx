@@ -95,7 +95,7 @@ const OrbitingGroup = ({ radius, speed, angleOffset = 0, children }) => {
  *   Same-tier group after body[0] → all orbit body[0] as siblings
  *   Next tier group → orbits first sibling of previous tier, etc.
  */
-const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBodySelect, parentOrbitRadius, maxUsdcDeployed, baseCurrency = 'BTC', livePrice, angleOffset = 0 }) => {
+const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBodySelect, parentOrbitRadius, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, angleOffset = 0 }) => {
   if (bodies.length === 0) return null
 
   const { current, siblings, descendants } = splitOrbitChain(bodies)
@@ -106,7 +106,7 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBod
   // Shared orbit radius for siblings (use max to prevent any overlap)
   const childOrbitRadius = getSiblingOrbitRadius(depth, current, siblings, maxUsdcDeployed)
 
-  const bodyProps = { body: current, showTooltip: activeBodyId === current.id, onHover: onBodyHover, maxUsdcDeployed, baseCurrency, livePrice }
+  const bodyProps = { body: current, showTooltip: activeBodyId === current.id, onHover: onBodyHover, maxUsdcDeployed, baseCurrency, quoteCurrency, livePrice }
   const bodyElement = current.tier === 'black_hole' ? (
     <BlackHole {...bodyProps} />
   ) : current.tier === 'galaxy' ? (
@@ -146,6 +146,7 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBod
             parentOrbitRadius={childOrbitRadius}
             maxUsdcDeployed={maxUsdcDeployed}
             baseCurrency={baseCurrency}
+            quoteCurrency={quoteCurrency}
             livePrice={livePrice}
             angleOffset={childAngleOffset}
           />

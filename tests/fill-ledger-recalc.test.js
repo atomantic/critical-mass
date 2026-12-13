@@ -249,9 +249,9 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
   const bodyFixture = () => [
     fill('ba1', 'buy', 'o-ba1', 0.002, 100000, 1000, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
     fill('ba2', 'buy', 'o-ba2', 0.002, 99000, 1100, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
-    fill('sa', 'sell', 'o-tp-a', 0.0035, 104000, 2000, 'cycle-1', body('body-a', { bodyPnl: 12.5, bodyHoldbackAsset: 0.0005 })),
+    fill('sa', 'sell', 'o-tp-a', 0.0035, 104000, 2000, 'cycle-1', body('body-a', { bodyPnl: 12.5, bodyHoldbackAsset: 0.0005, holdbackCostCharged: true })),
     fill('bb1', 'buy', 'o-bb1', 0.001, 98000, 3000, 'cycle-2', body('body-b', { sellOrderId: 'o-tp-b' })),
-    fill('sb', 'sell', 'o-tp-b', 0.0009, 103000, 4000, 'cycle-2', body('body-b', { bodyPnl: 6, bodyHoldbackAsset: 0.0001 })),
+    fill('sb', 'sell', 'o-tp-b', 0.0009, 103000, 4000, 'cycle-2', body('body-b', { bodyPnl: 6, bodyHoldbackAsset: 0.0001, holdbackCostCharged: true })),
     fill('c1', 'buy', 'o-c1', 0.002, 90000, 5000, 'cycle-3', { sellOrderId: 'o-tp-c' }),
     fill('sc', 'sell', 'o-tp-c', 0.002, 95000, 6000, 'cycle-3'),
     fill('bd1', 'buy', 'o-bd1', 0.005, 97000, 7000, 'cycle-4', body('body-c', { sellOrderId: 'o-tp-d' })),
@@ -441,6 +441,30 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
       const rowsPnl = preview.cycleDetails.reduce((sum, d) => sum + d.pnl, 0);
       assert.ok(Math.abs(rowsPnl - preview.changes.realizedPnL.after) < 0.005);
     });
+  });
+});
+
+describe('live cycle completion count (issue #3099)', () => {
+  // Four 1.0 buys and three 0.99 sells: 74% of the cycle has sold, over the 0.5 completion ratio.
+  const shapedCycle = (cycleId, start) => [
+    fill(`${cycleId}-b1`, 'buy', `${cycleId}-ob1`, 1, 100, start + 1, cycleId),
+    fill(`${cycleId}-b2`, 'buy', `${cycleId}-ob2`, 1, 100, start + 2, cycleId),
+    fill(`${cycleId}-b3`, 'buy', `${cycleId}-ob3`, 1, 100, start + 3, cycleId),
+    fill(`${cycleId}-b4`, 'buy', `${cycleId}-ob4`, 1, 100, start + 4, cycleId),
+    fill(`${cycleId}-s1`, 'sell', `${cycleId}-os1`, 0.99, 102, start + 5, cycleId),
+    fill(`${cycleId}-s2`, 'sell', `${cycleId}-os2`, 0.99, 102, start + 6, cycleId),
+    fill(`${cycleId}-s3`, 'sell', `${cycleId}-os3`, 0.99, 102, start + 7, cycleId),
+  ];
+
+  it('does not count the live cycle as completed once half of it has sold', () => {
+    const plan = planCycleRecalculation({ fills: shapedCycle('cycle-7', 1000), liveCycleId: 'cycle-7', liveCycleStartedAt: 1000 });
+    assert.equal(plan.activeCycleId, 'cycle-7');
+    assert.deepStrictEqual(plan.cycleDetails, []);
+  });
+
+  it('still counts a non-live cycle of the same shape as completed', () => {
+    const plan = planCycleRecalculation({ fills: shapedCycle('cycle-7', 1000), liveCycleId: 'cycle-9', liveCycleStartedAt: 5000 });
+    assert.ok(plan.cycleDetails.some(d => d.cycleId === 'cycle-7'));
   });
 });
 

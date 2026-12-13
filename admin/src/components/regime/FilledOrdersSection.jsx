@@ -356,11 +356,13 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
                           {formatMoney(buyValue)}
                         </td>
-                        <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                          {Number.isFinite(fillTimeMs) ? formatDuration(fillTimeMs) : ''}
-                        </td>
+                        {/* A buy has no P&L; its fill duration sits under the Filled timestamp, not the P&L header. */}
+                        <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400"></td>
                         <td className="text-right py-1 font-mono text-xs text-gray-400">
                           {formatTimestamp(buyTime)}
+                          {Number.isFinite(fillTimeMs) && (
+                            <span className="block">in {formatDuration(fillTimeMs)}</span>
+                          )}
                         </td>
                       </tr>
                     )

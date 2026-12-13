@@ -127,7 +127,7 @@ const createInitialMarketState = () => ({
 
 /**
  * Create initial position state
- * Alias for createInitialRegimePositionState (unified factory in state-tracker.js)
+ * Alias for createInitialRegimePositionState (unified factory in regime-state-store.js)
  * @returns {RegimePositionState}
  */
 const createInitialPositionState = createInitialRegimePositionState;
@@ -1270,6 +1270,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    */
   const handleOrderUpdate = async (data) => {
     healthMonitor.recordOrderUpdate();
+    // The client order id identifies a Manual Trades recovery buy the exchange
+    // reports before its placement call returns an order id (issue #3128).
+    const identity = data.clientOrderId ? { clientOrderId: data.clientOrderId } : {};
 
     if (isCancelledStatus(data)) {
       // A cancelled order with a fill still bought/sold that filled portion.
@@ -1286,12 +1289,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         const fullyFilled = isFilledStatus(data);
         logger.warn(`⚠️ [${exchange}] WS ${data.status} ${data.orderId} with ${data.filledSize} ${fullyFilled ? 'full' : 'partial'} fill — routing through handleOrderFill before dropping tracking`);
         orderExecutor.markSettled(data.orderId);
-        await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data));
+        await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data, identity));
       }
       orderExecutor.handleOrderCancel(data.orderId);
       retireTrackedEntry(data.orderId);
     } else if (isFilledStatus(data)) {
-      await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data));
+      await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data, identity));
     }
   };
 
@@ -1313,6 +1316,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       ctx: fundContext,
       FillValidationError,
       isBodyTpSellOrder, fencedWrite, handleBuyOrderFill, completeMergeSnapshot,
+      getManualTradeStore: () => callbacks.getManualTradeStore?.(),
       handleSellOrderFill: (fillData, dedupRef, keepEntryTracked, evidence) =>
         handleSellOrderFill(fillData, dedupRef, keepEntryTracked, evidence),
     });
@@ -2402,6 +2406,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     cancelLadder,
     injectBody,
     extendBody,
+    getFillDrift: driftMonitor.getFillDrift,
     // Dry-run specific methods
     isDryRun,
     isStateRestored: () => !isStarting || stateRestored,

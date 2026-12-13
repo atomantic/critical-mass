@@ -25,7 +25,7 @@ import { motionStep } from './frameMotion'
  *   Bright MeshBasicMaterial (unlit, full brightness -> bloom does the glow)
  *   + one thin BackSide halo for color tint. Bloom handles the rest.
  */
-const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', livePrice }) => {
+const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const meshRef = useRef()
   // Brightens the halo as the price nears this body's take-profit.
   const tpGlowScale = useTpGlowScale(body, livePrice)
@@ -121,7 +121,7 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
       )}
 
       {/* Pinned tooltip */}
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} livePrice={livePrice} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} livePrice={livePrice} />}
     </group>
   )
 }, bodyPropsEqual)

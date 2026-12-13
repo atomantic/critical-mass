@@ -296,6 +296,7 @@ const ORDER_LEVEL_FIELDS = {
   sell: [
     'isBodyOwned', 'bodyId', 'bodyTier', 'isSatellite',
     'bodyCostBasis', 'bodyAvgPrice', 'bodyBtcQty', 'bodyHoldbackAsset', 'bodyReservesSoldAsset', 'bodyPnl', 'bodyBookedSize',
+    'holdbackCostCharged',
     'satellitePnl', 'satelliteHoldbackAsset', 'sellCorrectionPnlRemainder', 'partialFill', 'mergeSnapshot', 'untrackedSell',
   ],
 };
@@ -690,8 +691,12 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
 
   // Completed cycles (sells have closed most of the position) get a row.
   const completedCycleIds = [];
+  // The live cycle is still open at half sold: it is counted only once its
+  // sells cover all of its buys. Below that, Cycles N would read one high
+  // until the real close (#3099).
   for (const [cycleId, cycleFills] of cycleMap) {
-    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) completedCycleIds.push(cycleId);
+    const threshold = cycleId === liveCycleId ? 1 : cycleCompletionRatio;
+    if (isCompletedCycle(cycleFills, threshold)) completedCycleIds.push(cycleId);
   }
   let orphansFixed = attributed.length;
   /** @type {string|null} */

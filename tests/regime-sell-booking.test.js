@@ -51,10 +51,13 @@ describe('classifyTpFill: designed holdback is not a partial fill', () => {
     assert.equal(fill.isPartial, false);
     assert.equal(fill.soldWholeBody, false, 'a healthy fill never sells the whole body');
     assert.equal(fill.soldRatio, 0.5);
-    // proratedCostBasis = body.costBasis × (totalSize / assetQty)
+    // proratedCostBasis = body.costBasis × (totalSize / assetQty): the sold share
     assert.equal(fill.proratedCostBasis, 250);
+    // A closing sale pays back the whole body cost; the holdback is zero-cost.
+    assert.equal(fill.closesBody, true);
+    assert.equal(fill.chargedCostBasis, 500);
     assert.equal(fill.proceeds, 0.005 * 50500 - 0.02);
-    assert.equal(fill.pnl, fill.proceeds - 250);
+    assert.equal(fill.pnl, fill.proceeds - 500);
     assert.equal(fill.holdbackAsset, 0.005);
     assert.equal(fill.reservesSoldAsset, 0);
   });
@@ -63,6 +66,31 @@ describe('classifyTpFill: designed holdback is not a partial fill', () => {
     const body = holdbackBody();
     assert.equal(classifyTpFill({ body, summary: sale(0.00495) }).isPartial, false);
     assert.equal(classifyTpFill({ body, summary: sale(0.0049) }).isPartial, true);
+  });
+
+  it('charges a true partial only the sold share of the cost, leaving the rest in the body', () => {
+    const fill = classifyTpFill({ body: holdbackBody(), summary: sale(0.002) });
+    assert.equal(fill.isPartial, true);
+    assert.equal(fill.closesBody, false);
+    assert.equal(fill.chargedCostBasis, 100);
+    assert.equal(fill.pnl, fill.proceeds - 100);
+  });
+
+  it('lets the caller say whether the sale closed the body (merge-snapshot path)', () => {
+    const body = holdbackBody();
+    // A partial that nevertheless closed the snapshot pays back its whole cost.
+    assert.equal(classifyTpFill({ body, summary: sale(0.002), closesBody: true }).chargedCostBasis, 500);
+    // A complete fill of a body that stays open is charged only the sold share.
+    assert.equal(classifyTpFill({ body, summary: sale(0.005), closesBody: false }).chargedCostBasis, 250);
+  });
+
+  it('buy 1 at $100, sell 0.99 at $102: $0.98 realized, 0.01 reserves at zero cost (issue #3052)', () => {
+    const body = holdbackBody({ assetQty: 1, costBasis: 100, avgPrice: 100, assetOnOrder: 0.99 });
+    const fill = classifyTpFill({ body, summary: sale(0.99, 102, 0) });
+    assert.ok(Math.abs(fill.pnl - 0.98) < 1e-9, `cash gained, got ${fill.pnl}`);
+    assert.equal(fill.holdbackAsset, 0.01);
+    // Total at the sale price is the whole trade's gain: 0.98 + 0.01 × 102 = 2.00.
+    assert.ok(Math.abs(fill.pnl + fill.holdbackAsset * 102 - 2) < 1e-9);
   });
 
   it('falls back to the soldRatio heuristic for a legacy body with no assetOnOrder', () => {
@@ -108,8 +136,9 @@ describe('planBodyTpBooking', () => {
       sellOrderId: 'sell-1', bodyId: 'b1', additive: false,
     });
     assert.deepEqual(plan.sellBooking, {
-      isBodyOwned: true, bodyId: 'b1', bodyTier: 'ASTEROID', bodyCostBasis: 250,
+      isBodyOwned: true, bodyId: 'b1', bodyTier: 'ASTEROID', bodyCostBasis: 500,
       bodyAvgPrice: 50000, bodyBtcQty: 0.01, bodyHoldbackAsset: 0.005, bodyPnl: fill.pnl,
+      holdbackCostCharged: true,
     });
   });
 
@@ -312,14 +341,14 @@ describe('terminal fill gap', () => {
 
 // ---------------------------------------------------------------------------
 // Reference copies of the pre-extraction inline code (origin/main before
-// #1607), kept verbatim apart from variable plumbing. The sweep below asserts
+// #1607), kept verbatim apart from variable plumbing and the cost a closing
+// sale is charged (the whole body cost, issue #3052). The sweep below asserts
 // the planners reproduce them exactly — values, rounding and key order.
 // ---------------------------------------------------------------------------
 const referenceBodyTp = (fillData, summary, body, booking) => {
   const proceeds = summary.totalValue - summary.totalFees;
   const soldRatio = body.assetQty > 0 ? Math.min(summary.totalSize / body.assetQty, 1) : 1;
   const proratedCostBasis = roundUSDC(body.costBasis * soldRatio);
-  const pnl = proceeds - proratedCostBasis;
   const { holdbackAsset, reservesSoldAsset } = splitTpHoldback(roundAsset(body.assetQty - summary.totalSize));
   const onOrder = body.assetOnOrder || 0;
   const soldWholeBody = body.assetQty > 0 && summary.totalSize >= body.assetQty;
@@ -327,6 +356,8 @@ const referenceBodyTp = (fillData, summary, body, booking) => {
     (onOrder > 0
       ? summary.totalSize < onOrder * 0.99
       : soldRatio < 0.95));
+  const chargedCostBasis = isPartial ? proratedCostBasis : roundUSDC(body.costBasis);
+  const pnl = proceeds - chargedCostBasis;
   const consumption = {
     entries: body.buyOrders,
     bodyQty: body.assetQty,
@@ -340,12 +371,13 @@ const referenceBodyTp = (fillData, summary, body, booking) => {
     isBodyOwned: true,
     bodyId: body.id,
     bodyTier: body.tier,
-    bodyCostBasis: proratedCostBasis,
+    bodyCostBasis: chargedCostBasis,
     bodyAvgPrice: body.avgPrice,
     bodyBtcQty: isPartial ? summary.totalSize : body.assetQty,
     bodyHoldbackAsset: isPartial ? 0 : holdbackAsset,
     ...(!isPartial && reservesSoldAsset > 0 && { bodyReservesSoldAsset: reservesSoldAsset }),
     bodyPnl: pnl,
+    ...(!isPartial && { holdbackCostCharged: true }),
     ...(isPartial && { partialFill: true }),
   };
   const prevConsumed = body.consumedCostFraction || 0;
@@ -360,7 +392,6 @@ const referenceBodyTp = (fillData, summary, body, booking) => {
 const referenceSnapshot = (summary, mergeSnapshot, liveMerged, liveCostBasis) => {
   const soldRatio = mergeSnapshot.assetQty > 0 ? Math.min(summary.totalSize / mergeSnapshot.assetQty, 1) : 1;
   const proratedCostBasis = roundUSDC(mergeSnapshot.costBasis * soldRatio);
-  const pnl = summary.totalValue - summary.totalFees - proratedCostBasis;
   const { holdbackAsset, reservesSoldAsset } = splitTpHoldback(roundAsset(mergeSnapshot.assetQty - summary.totalSize));
   const onOrder = mergeSnapshot.assetOnOrder || 0;
   const isPartialSnapshotFill = !(mergeSnapshot.assetQty > 0 && summary.totalSize >= mergeSnapshot.assetQty)
@@ -369,6 +400,9 @@ const referenceSnapshot = (summary, mergeSnapshot, liveMerged, liveCostBasis) =>
       : soldRatio < 0.95);
   const liveOwnsRemainder = !!liveMerged && isPartialSnapshotFill;
   const snapshotClosed = liveMerged ? !liveOwnsRemainder : true;
+  // A sale that closed the snapshot pays back its whole cost.
+  const chargedCostBasis = snapshotClosed ? roundUSDC(mergeSnapshot.costBasis) : proratedCostBasis;
+  const pnl = summary.totalValue - summary.totalFees - chargedCostBasis;
   const removedQty = snapshotClosed ? mergeSnapshot.assetQty : summary.totalSize;
   const removedCost = snapshotClosed ? mergeSnapshot.costBasis : proratedCostBasis;
   const liveConsumedRatio = liveCostBasis > 0 ? Math.min(removedCost / liveCostBasis, 1) : 1;
@@ -376,12 +410,13 @@ const referenceSnapshot = (summary, mergeSnapshot, liveMerged, liveCostBasis) =>
     isBodyOwned: true,
     bodyId: mergeSnapshot.id,
     bodyTier: mergeSnapshot.tier,
-    bodyCostBasis: proratedCostBasis,
+    bodyCostBasis: chargedCostBasis,
     bodyAvgPrice: mergeSnapshot.avgPrice,
     bodyBtcQty: liveOwnsRemainder ? summary.totalSize : mergeSnapshot.assetQty,
     bodyHoldbackAsset: liveOwnsRemainder ? 0 : holdbackAsset,
     ...(!liveOwnsRemainder && reservesSoldAsset > 0 && { bodyReservesSoldAsset: reservesSoldAsset }),
     bodyPnl: pnl,
+    ...(snapshotClosed && { holdbackCostCharged: true }),
     mergeSnapshot: true,
     ...(liveOwnsRemainder && { partialFill: true }),
   };
@@ -444,12 +479,13 @@ describe('planners match the pre-extraction inline code', () => {
       const liveMerged = { id: mergeSnapshot.id, assetQty: roundAsset(mergeSnapshot.assetQty * 1.3), costBasis: liveCostBasis, consumedCostFraction: 0.1 };
       for (const live of [liveMerged, undefined]) {
         const ref = referenceSnapshot(summary, mergeSnapshot, live, liveCostBasis);
-        const fill = classifyTpFill({ body: mergeSnapshot, summary });
-        assert.equal(fill.isPartial, ref.isPartialSnapshotFill);
-        const liveOwnsRemainder = !!live && fill.isPartial;
+        const isPartial = classifyTpFill({ body: mergeSnapshot, summary }).isPartial;
+        assert.equal(isPartial, ref.isPartialSnapshotFill);
+        const liveOwnsRemainder = !!live && isPartial;
         assert.equal(liveOwnsRemainder, ref.liveOwnsRemainder);
         const snapshotClosed = isMergedSnapshotClosed({ snapshotTranches: new Set(), bodies: [], liveMerged: live, liveOwnsRemainder });
         assert.equal(snapshotClosed, ref.snapshotClosed);
+        const fill = classifyTpFill({ body: mergeSnapshot, summary, closesBody: snapshotClosed });
         const booking = buildMergedSnapshotSellBooking({ mergeSnapshot, summary, fill, liveOwnsRemainder });
         assert.deepEqual(booking, ref.sellBooking);
         assert.deepEqual(Object.keys(booking), Object.keys(ref.sellBooking));

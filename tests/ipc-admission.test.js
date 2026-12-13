@@ -47,6 +47,8 @@ describe('bounded IPC admission', () => {
   it('caps a 400-preview deferred-exchange burst and reserves control capacity', async () => {
     const config = require('../src/config/config-utils');
     mock.method(config, 'updateRegimeConfig', () => {});
+    // The held balance read is what keeps each preview in flight.
+    require('./helpers/wallet-backed-dry-run');
     const { createRegimeEngine } = require('../src/regime/regime-engine');
     const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
     const { fundKey } = require('../src/shared-utils');

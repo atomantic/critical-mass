@@ -83,7 +83,7 @@ function resolveSeries(series, data) {
 
 // Hover and keyboard state live here. The static SVG elements are created by
 // Plot and retain their identity through cursor updates.
-function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sampleCount, axesLayer, children }) {
+function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sampleCount, data, axesLayer, children }) {
   const [active, setActive] = useState(null)
   const { plot, x, layers, categoryOf } = geometry
   // sampleCount can shrink while a keyboard-focused tooltip holds an old index.
@@ -123,7 +123,8 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sample
 
   const payload = index == null ? [] : sortBy(layers
     .filter((s) => s.values[index] != null)
-    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[index], color: seriesColor(s) })), 'name')
+    // `datum` is the hovered data row, so a formatter can show fields that are not plotted.
+    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[index], color: seriesColor(s), datum: data[index] })), 'name')
   const activeX = index == null ? 0 : x(index)
 
   return (
@@ -300,7 +301,7 @@ function Plot({
   return (
     <ChartContext.Provider value={context}>
       <InteractiveSvg width={width} svgHeight={svgHeight} ariaLabel={ariaLabel}
-        tooltip={tooltip} geometry={geometry} sampleCount={data.length} axesLayer={axesLayer}>
+        tooltip={tooltip} geometry={geometry} sampleCount={data.length} data={data} axesLayer={axesLayer}>
         <ClipRect id={clipId} x={plot.x} y={plot.y} width={plot.width} height={plot.height} />
         <g clipPath={clips() ? plotClip : undefined}>{underlay}</g>
         {layers.map((s) => (

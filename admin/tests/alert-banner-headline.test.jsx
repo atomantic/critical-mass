@@ -64,17 +64,19 @@ it('shows no banner when the status read fails with no known alerts', async () =
   expect(screen.queryByRole('link', { name: /View details/ })).toBeNull()
 })
 
-it('dismisses active alerts inline from the banner', async () => {
+it('dismisses every active alert with one request, labelled with the count', async () => {
   let dismissed = false
   apiGet.mockImplementation(async (url) => url.endsWith('/status')
-    ? status(0, dismissed ? 0 : 1)
-    : alerts(dismissed ? [] : [{ id: 'w1', title: 'Lone warning', severity: 'warning' }]))
-  apiPost.mockImplementation(async () => { dismissed = true; return { ok: true, data: {} } })
+    ? status(0, dismissed ? 0 : 2)
+    : alerts(dismissed ? [] : [{ id: 'w1', title: 'First warning', severity: 'warning' }, { id: 'w2', title: 'Second warning', severity: 'warning' }]))
+  apiPost.mockImplementation(async () => { dismissed = true; return { ok: true, data: { dismissed: 2 } } })
   render(<AlertBanner />)
-  await screen.findByText('Lone warning')
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-  await waitFor(() => expect(screen.queryByText('Lone warning')).toBeNull())
-  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss/w1')
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss all (2)' }))
+  // Wait for the reload to clear the alerts, not just for the button to change to "Dismissing...".
+  await waitFor(() => expect(screen.queryAllByText(/First warning/)).toHaveLength(0))
+  expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull()
+  expect(apiPost).toHaveBeenCalledTimes(1)
+  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all', { ids: ['w1', 'w2'] })
 })
 
 it('counts only alerts detected within the last 48 hours', async () => {

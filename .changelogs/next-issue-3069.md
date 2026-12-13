@@ -1,0 +1,4 @@
+## Changed
+
+- **UpDown's composite signal no longer tunes itself from the scorecard** — the indicator weights stay at their fixed defaults, and the time-of-day multiplier that nudged the score by up to ±10% per UTC hour is gone, so neither the scorecard's results nor the hour of day changes the composite score. The **Best:** window chip on the signal banner, the **Adaptive Weights** list in the Prediction Scorecard and the **Weight Evolution** chart in Scorecard Analysis are removed with them.
+- **The UpDown scorecard journal grows about 80% slower** — a sample that is not an UP call now records only its price move for the base rate, without indicator scores. Replaying two days of samples, the daily journal drops from about 9–10 MB to under 2 MB, which also shrinks the daily backups. Existing journals still load, and the base rate still counts their older rows.

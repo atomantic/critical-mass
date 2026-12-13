@@ -32,7 +32,7 @@ sample (May-Nov): +$791 with no spread, −$6,342 at $35, −$7,980 at $49.
 `src/updown/app-quotes.js` keeps quotes the operator confirms (`data/updown/app-quotes.json`):
 from an Up select screenshot in Contract Setup, or typed in on the Up Dip panel. Nothing is
 recorded without **Record quote**. The newest quote for a range applies for 24 hours, then $35
-a side ($2000) or $0 ($500). Checks catch misread digits (centering on the shown price, Max
+a side ($2000) or $10 a side ($500). Checks catch misread digits (centering on the shown price, Max
 Loss, the week's grid, distance from Coinbase, a $2000 spread under $5); an older screenshot needs
 the time it was taken. **Remove last quote** takes back a mistake, such as a wrong first floor that
 would otherwise set the week's grid.
@@ -233,7 +233,7 @@ would pay after the spread:
 `PUT` / `DELETE /api/updown/up-dip/held`, reported as `held` on `GET /api/updown/up-dip`.
 State: `data/updown/up-dip-held.json`. It answers HOLD or EXIT, never ADD; CHECK APP when
 Coinbase or the Crypto.com index touched the floor or ceiling since the fill was saved, naming
-which (an index touch is remembered); EXPIRED after expiry; and STALE, with no P&L, when the newest evaluated candle
+which (index and Coinbase touches are both remembered); EXPIRED after expiry; and STALE, with no P&L, when the newest evaluated candle
 is over three minutes old. It places no orders and does not feed the paper book.
 
 ## Resetting a paper book
@@ -244,7 +244,7 @@ and writes nothing until it is reset.
 
 Reset it from the dashboard: the frozen book's alert has a "Reset book" button (behind a
 confirmation that names the book and its P&L). The gateway keeps running. The reset archives the
-whole state, including any open position and its mark, to `data/updown/archive/<book>-<iso>.json`,
+whole state, including any open position and its mark, to `data/updown/archive/<state file name>-<iso>.json`,
 then starts the book empty and resumes it; the panel shows the archive in one line. It is also
 `POST /api/updown/paper/reset {book}` with `book` set to `main`, `shadow`, `swing` or `perp` (the perp
 paper book archives to `perp-<iso>.json`). The route answers 409 and writes nothing during a price

@@ -41,7 +41,7 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', controlsRef, reducedMotion = false, fitCamera = false, livePrice, onBodySelect }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, fitCamera = false, livePrice, onBodySelect }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
 
   // A price tick changes only what frame callbacks read; a demand-rendered
@@ -130,6 +130,7 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
         onBodySelect={onBodySelect}
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}
+        quoteCurrency={quoteCurrency}
         livePrice={livePrice}
       />
 

@@ -477,10 +477,12 @@ describe('regime manual-trade IPC', () => {
 
   it('reads trades from the selected fund store', async () => {
     const getAll = mock.fn(() => trades);
-    const getManualTradeStore = mock.fn(() => ({ getAll }));
+    const getManualTradeStore = mock.fn(() => ({ getAll, getDismissedOrderIds: () => ['order-1'] }));
     const call = register({ getManualTradeStore });
 
-    assert.deepEqual(await call(IPC_CHANNELS.REGIME_MANUAL_TRADES), { success: true, ...fund, trades });
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_MANUAL_TRADES), {
+      success: true, ...fund, trades, dismissedOrderIds: ['order-1'], scanStartDate: null,
+    });
     assert.deepEqual(argsOf(getManualTradeStore), [[EXCHANGE, PAIR]]);
     assert.deepEqual(argsOf(getAll), [[]]);
   });
@@ -493,7 +495,7 @@ describe('regime manual-trade IPC', () => {
     ];
     const getSellRealizedPnL = mock.fn(() => new Map([['sell-1', 12.34], ['sell-2', null]]));
     const call = register({
-      getManualTradeStore: () => ({ getAll: () => stored }),
+      getManualTradeStore: () => ({ getAll: () => stored, getDismissedOrderIds: () => [] }),
       getStandaloneLedger: () => ({ getSellRealizedPnL }),
     });
 
@@ -509,7 +511,7 @@ describe('regime manual-trade IPC', () => {
   it('marks completed trades when the ledger cannot price them (#3088)', async () => {
     const warn = mock.fn();
     const call = register({
-      getManualTradeStore: () => ({ getAll: () => [
+      getManualTradeStore: () => ({ getDismissedOrderIds: () => [], getAll: () => [
         { id: 'paired', status: 'completed', sellOrderId: 'sell-1' },
         { id: 'open', status: 'buy_pending', sellOrderId: 'sell-3' },
       ] }),

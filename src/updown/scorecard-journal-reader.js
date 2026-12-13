@@ -29,6 +29,7 @@ const trimRecord = (record, keepTimeframes) => {
         window: record.window,
         priceSource: record.priceSource,
         trainingOnly: record.trainingOnly,
+        baselineOnly: record.baselineOnly,
         compositeDirection: record.compositeDirection,
       }];
     }
@@ -61,9 +62,6 @@ const trimRecord = (record, keepTimeframes) => {
     };
     if (keepTimeframes) prediction.timeframes = record.timeframes;
     return [prediction];
-  }
-  if (record.type === 'weights') {
-    return [{ type: record.type, ts: record.ts, weights: record.weights, priceSource: record.priceSource }];
   }
   if (record.type === 'perp_fill') return [record];
   return [];

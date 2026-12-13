@@ -14,7 +14,6 @@ const { createPriceSources } = require('../src/updown/price-source')
 const { createScorecard, JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard')
 const { trackPendingWrite } = require('../src/storage/pending-writes')
 const { archiveAndReset, readLastArchive } = require('../src/updown/source-switch')
-const { INDICATORS, INDICATOR_WEIGHTS } = require('../src/updown/indicator-config')
 const { readJSON, writeJSON } = require('../src/shared-utils')
 
 const T0 = Date.UTC(2026, 0, 1)
@@ -99,6 +98,7 @@ describe('archiveAndReset', () => {
       outcome('p1', '5m', true),
       outcome('p1', '1h', false),
       outcome('n1', '1m', null, { compositeDirection: 'neutral', trainingOnly: true }),
+      outcome('n1', '5m', null, { compositeDirection: 'neutral', baselineOnly: true }),
     ]))
     fs.writeFileSync(path.join(scorecardDir, '2025-12-31.jsonl'), [
       outcome('p1', '1m', true), // a duplicate of the day before: counted once
@@ -206,17 +206,14 @@ describe('archiveAndReset', () => {
 })
 
 describe('scorecard.resetHistory', () => {
-  it('adaptive weights reset to defaults', async t => {
+  it('clears the hydrated history', async t => {
     /** @type {any} */
     let scorecard = null
     // Registered before tempDir so the scorecard stops before its directory is removed.
     t.after(() => scorecard?.stop())
     const scorecardDir = tempDir(t)
-    const lead = INDICATORS[0]
-    const trained = Array.from({ length: 12 }, (_, i) => outcome(`p${i}`, '1m', true, {
-      indicatorTfResults: { [lead]: { '1m': { direction: 'up', correct: true } } },
-    }))
-    fs.writeFileSync(path.join(scorecardDir, '2025-12-31.jsonl'), jsonl([prediction('p0', 'up'), ...trained]))
+    const settled = Array.from({ length: 12 }, (_, i) => outcome(`p${i}`, '1m', true))
+    fs.writeFileSync(path.join(scorecardDir, '2025-12-31.jsonl'), jsonl([prediction('p0', 'up'), ...settled]))
     scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => null,
@@ -226,14 +223,12 @@ describe('scorecard.resetHistory', () => {
     })
     await scorecard.start(() => null)
     const hydrated = scorecard.getMetrics()
-    assert.notDeepEqual(hydrated.adaptiveWeights, INDICATOR_WEIGHTS, 'fixture trains the weights')
     assert.equal(hydrated.totalPredictions, 1)
     assert.ok(hydrated.byWindow['1m'].total > 0)
 
     scorecard.resetHistory()
 
     const reset = scorecard.getMetrics()
-    assert.deepEqual(reset.adaptiveWeights, { ...INDICATOR_WEIGHTS })
     assert.equal(reset.totalPredictions, 0)
     assert.equal(reset.totalSkipped, 0)
     assert.equal(reset.totalEvaluated, 0)
@@ -266,14 +261,13 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
   fs.writeFileSync(quotesPath, JSON.stringify({ quotes: [{ range: 2000, halfSpread: 49 }] }))
   if (state !== undefined) fs.writeFileSync(statePath, JSON.stringify(state, null, 2))
 
-  const calls = { weights: [], resetHistory: 0, scorecardStart: 0, emitted: [] }
+  const calls = { resetHistory: 0, scorecardStart: 0, emitted: [] }
   let selected = setting
   const engine = () => {
     let stability = {}
     let flush = {}
     return {
       computeSignals: () => ({ type: 'BUY', score: 30, confidence: 0.5, timestamp: Date.now(), timeframes: {}, trendGate: { open: true } }),
-      setIndicatorWeights: (w) => calls.weights.push(w),
       getStabilityState: () => stability,
       setStabilityState: (s) => { stability = s },
       getFlushSetupState: () => flush,
@@ -304,7 +298,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
       start: () => { calls.scorecardStart++; return Promise.resolve() },
       stop: () => {},
       resetHistory: () => { calls.resetHistory++ },
-      getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+      getMetrics: () => ({ byWindow: {} }),
       observePrice: () => {},
       recordPrediction: () => {},
       recordPerpFill: () => {},
@@ -380,12 +374,11 @@ describe('switchPriceSource', () => {
     assert.equal(h.service.getStatus().pauseReason, null)
   })
 
-  it('adaptive weights reset to defaults', async t => {
+  it('resets the scorecard history', async t => {
     const h = harness(t, { state: coinbaseState })
     await h.service.start()
     await h.service.switchPriceSource('cryptocom')
     assert.equal(h.calls.resetHistory, 1)
-    assert.deepEqual(h.calls.weights, [{ ...INDICATOR_WEIGHTS }], 'the engine gets the defaults')
   })
 
   it('switch refuses while a journal append is still running', async t => {

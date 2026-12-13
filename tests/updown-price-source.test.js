@@ -63,7 +63,6 @@ const harness = async (t, { source = 'coinbase', venueOpts, timers = true } = {}
       adapters.push(adapter)
       return {
         computeSignals: () => { computeCalls++; adapter.getCandles('1h'); return signalResult('BUY') },
-        setIndicatorWeights: () => {},
         getStabilityState: () => ({}),
         setStabilityState: () => {},
       }
@@ -71,7 +70,7 @@ const harness = async (t, { source = 'coinbase', venueOpts, timers = true } = {}
     createScorecard: () => ({
       start: (fn) => { sampler = fn; return Promise.resolve() },
       stop: () => {},
-      getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+      getMetrics: () => ({ byWindow: {} }),
       observePrice: (price) => observed.push(price),
       recordPrediction: () => {},
       recordPerpFill: () => {},

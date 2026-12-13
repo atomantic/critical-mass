@@ -7,7 +7,7 @@ const toCandles = (closes) => closes.map((close, i) => ({
   open: close, high: close + 1, low: close - 1, close, volume: 10, timestamp: i * 300_000,
 }));
 
-it('caches unchanged completed bars and reruns clock- and metric-dependent decisions', () => {
+it('caches unchanged completed bars and reruns clock-dependent decisions', () => {
   const timeframes = {
     '1m': toCandles(Array(20).fill(100)),
     '5m': toCandles(Array(55).fill(100)),
@@ -18,9 +18,9 @@ it('caches unchanged completed bars and reruns clock- and metric-dependent decis
   let now = Date.UTC(2020, 0, 1, 1);
   const expiry = now + 7 * 3_600_000;
   const engine = createSignalEngine({ getCandles: tf => [...(timeframes[tf] ?? [])] }, { now: () => now });
-  const first = engine.computeSignals(expiry, { byHour: { 1: { accuracy: 60, total: 20 } } });
+  const first = engine.computeSignals(expiry);
   now += 2 * 3_600_000;
-  const later = engine.computeSignals(expiry, { byHour: { 3: { accuracy: 40, total: 20 } } });
+  const later = engine.computeSignals(expiry);
   for (const tf of Object.keys(first.timeframes)) {
     assert.equal(later.timeframes[tf].indicators, first.timeframes[tf].indicators);
   }
@@ -30,8 +30,6 @@ it('caches unchanged completed bars and reruns clock- and metric-dependent decis
   assert.equal(first.noTradeZone, false);
   assert.equal(later.noTradeZone, true);
   assert.equal(later.timestamp, now);
-  assert.equal(first.todMultiplier, 1.10);
-  assert.equal(later.todMultiplier, 0.90);
 
   timeframes['1m'].push({ ...timeframes['1m'].at(-1) });
   const moreBars = engine.computeSignals();
@@ -60,20 +58,22 @@ it('caches unchanged completed bars and reruns clock- and metric-dependent decis
   assert.equal(trending.volatility, weekly.volatility);
 });
 
-it('only invalidates timeframe results when the adaptive weight values change', () => {
-  const candles = toCandles(Array(30).fill(100));
-  candles.at(-1).close = 99;
-  const engine = createSignalEngine({ getCandles: tf => tf === '5m' ? candles : [] });
-  engine.setIndicatorWeights({ rsi: 0.25, macd: 0.15 });
-  const before = engine.computeSignals();
-  engine.setIndicatorWeights({ macd: 0.15, rsi: 0.25 });
-  const repeated = engine.computeSignals();
-  assert.equal(repeated.timeframes['5m'].scores, before.timeframes['5m'].scores);
-  engine.setIndicatorWeights({ macd: 0.15, rsi: 0.75 });
-  const changed = engine.computeSignals();
-  assert.notEqual(changed.timeframes['5m'].score, before.timeframes['5m'].score);
-  assert.deepEqual(changed.timeframes['5m'].scores, before.timeframes['5m'].scores);
-  assert.equal(changed.volatility, before.volatility);
+it('scores with the fixed indicator weights, independent of scorecard metrics and the hour (#3069)', () => {
+  const closes = Array.from({ length: 60 }, (_, i) => 100 + i * 0.5 + (i % 3));
+  const candles = { '1m': toCandles(closes), '5m': toCandles(closes), '15m': toCandles(closes), '1h': toCandles(closes) };
+  // A good hour and a bad hour under the removed time-of-day multiplier.
+  const run = (hour) => {
+    const engine = createSignalEngine({ getCandles: tf => [...(candles[tf] ?? [])] }, { now: () => Date.UTC(2020, 0, 1, hour) });
+    assert.equal('setIndicatorWeights' in engine, false);
+    return engine.computeSignals();
+  };
+  const early = run(1);
+  const late = run(3);
+  assert.notEqual(early.score, 0);
+  assert.equal(late.score, early.score);
+  assert.deepEqual(late.timeframes['5m'].scores, early.timeframes['5m'].scores);
+  assert.equal(late.timeframes['5m'].score, early.timeframes['5m'].score);
+  for (const removed of ['todMultiplier', 'horizonPrediction']) assert.equal(removed in early, false, removed);
 });
 
 it('does not reuse cached histories from a different candle source with identical tails', () => {

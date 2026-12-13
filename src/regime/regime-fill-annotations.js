@@ -325,7 +325,9 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     if (!(quantity > 0)) continue;
     const quote = matchingBuys.reduce((sum, buy) => sum + buy.quoteAmount, 0);
     const fees = matchingBuys.reduce((sum, buy) => sum + buy.fee, 0);
-    const costBasis = (quote + fees) * Math.min(1, sellFill.size / quantity);
+    // The sale pays back the whole cost of the buys it closed; the quantity
+    // beyond the sold size is booked below as zero-cost holdback.
+    const costBasis = quote + fees;
     const proceeds = sellFill.quoteAmount - sellFill.fee;
     const pnl = proceeds - costBasis;
     const holdbackAsset = roundAsset(quantity - sellFill.size);
@@ -341,6 +343,7 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
         bodyBtcQty: quantity,
         bodyHoldbackAsset: holdbackAsset,
         bodyPnl: pnl,
+        holdbackCostCharged: true,
       });
       for (const buy of matchingBuys) {
         unavailableBuyOrderIds.add(buy.orderId);

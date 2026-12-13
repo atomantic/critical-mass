@@ -1,9 +1,11 @@
 import Card from '../ui/Card'
-import { formatDateTime, formatUsd } from '../../utils/format.mjs'
+import { formatDateTime, isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 
-export default function SizeOptimizerPanel({ sizeOptimizer }) {
+export default function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
+  const { formatMoney } = quoteFormatters(quoteCurrency)
+  const baseSize = sizeOptimizer.currentConfig?.baseSizeUsdc
   return (
     <>
       {sizeOptimizer.enabled && (
@@ -22,11 +24,11 @@ export default function SizeOptimizerPanel({ sizeOptimizer }) {
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <span className="text-gray-400">Base:</span>{' '}
-                  <span className="text-white font-mono">${sizeOptimizer.currentConfig?.baseSizeUsdc}</span>
+                  <span className="text-white font-mono">{isUsdQuote(quoteCurrency) ? `$${baseSize}` : `${baseSize} ${quoteCurrency}`}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Cap:</span>{' '}
-                  <span className="text-white font-mono">{formatUsd(sizeOptimizer.currentConfig?.maxUsdcDeployed)}</span>
+                  <span className="text-white font-mono">{formatMoney(sizeOptimizer.currentConfig?.maxUsdcDeployed)}</span>
                 </div>
                 <div>
                   <span className="text-gray-400">Max Buys:</span>{' '}
@@ -50,7 +52,7 @@ export default function SizeOptimizerPanel({ sizeOptimizer }) {
                   </div>
                   <div>
                     <span className="text-gray-400">Fund equity:</span>{' '}
-                    <span className="text-white font-mono">{formatUsd(sizeOptimizer.lastKnownBalance)}</span>
+                    <span className="text-white font-mono">{formatMoney(sizeOptimizer.lastKnownBalance)}</span>
                   </div>
                 </div>
               </div>

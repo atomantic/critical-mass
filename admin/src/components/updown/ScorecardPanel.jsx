@@ -1,7 +1,6 @@
 import { Target, TrendingUp, TrendingDown, Minus } from '../icons'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
-import { INDICATORS, INDICATOR_LABELS, INDICATOR_WEIGHTS } from '../../../../shared/indicator-config.mjs'
-import { signedPrefix } from '../../utils/pnlFormat.mjs'
+import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import ResetBookButton from './ResetBookButton'
 
@@ -56,7 +55,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
     )
   }
 
-  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, trainingByIndicator, adaptiveWeights, totalPredictions, totalEvaluated, ringPredictions, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
+  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, totalPredictions, totalEvaluated, ringPredictions, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
   const perp = perpOverride || scorecardPerp
   const primarySet = new Set(primaryWindows || ['1m', '5m'])
 
@@ -230,6 +229,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
                   <div className="font-mono text-2xs">
                     {data?.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'}
                   </div>
+                  <div className="text-2xs text-gray-400">n={data?.predictions ?? 0}</div>
                 </div>
               )
             })}
@@ -252,37 +252,6 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
                   accuracy={data?.accuracy}
                   detail={data?.predictions > 0 ? `n=${data.predictions}` : null}
                 />
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Adaptive Weights */}
-      {adaptiveWeights && totalEvaluated > 0 && (
-        <div>
-          <div className="text-xs text-gray-400 mb-1.5 font-medium">Adaptive Weights <span className="text-gray-400 font-normal">(trained on all predictions, unweighted)</span></div>
-          <div className="space-y-0.5">
-            {INDICATORS.map(key => {
-              const label = INDICATOR_LABELS[key] ?? key
-              const current = adaptiveWeights[key] ?? INDICATOR_WEIGHTS[key]
-              const base = INDICATOR_WEIGHTS[key]
-              const training = trainingByIndicator?.[key]
-              const delta = current - base
-              const deltaColor = delta > 0.005 ? 'text-green-400' : delta < -0.005 ? 'text-red-400' : 'text-gray-400'
-              return (
-                <div key={key} className="flex items-center gap-2 text-xs">
-                  <span className="w-16 text-gray-400 truncate">{label}</span>
-                  <span className="font-mono text-gray-300 w-10 text-right">{(current * 100).toFixed(1)}%</span>
-                  <span className={`font-mono w-12 text-right ${deltaColor}`}>
-                    {signedPrefix(delta)}{(delta * 100).toFixed(1)}%
-                  </span>
-                  {training?.accuracy != null && (
-                    <span className="font-mono text-gray-400" data-testid={`training-${key}`}>
-                      trained {training.accuracy.toFixed(1)}% (n={training.predictions})
-                    </span>
-                  )}
-                </div>
               )
             })}
           </div>

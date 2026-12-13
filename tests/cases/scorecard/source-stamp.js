@@ -30,14 +30,15 @@ describe('scorecard price-source stamps', () => {
 
     scorecard.recordPrediction(buy, 'signal_change')
     scorecard.recordPerpFill(fill)
-    t.mock.timers.tick(60_000) // 1m outcome + throttled weights record
+    t.mock.timers.tick(60_000) // 1m outcome
     scorecard.observePrice(80, Date.now()) // contract knockout + its outcome batch
     await flush()
 
     const types = new Set(writes.map(r => r.type))
-    for (const type of ['prediction', 'perp_fill', 'outcome', 'weights', 'contract_knockout']) {
+    for (const type of ['prediction', 'perp_fill', 'outcome', 'contract_knockout']) {
       assert.ok(types.has(type), `wrote a ${type} record`)
     }
+    assert.equal(types.has('weights'), false, 'no adaptive weights are journaled')
     for (const record of writes) assert.equal(record.priceSource, 'cryptocom', `${record.type} stamped`)
 
     // The stamp follows the source the scorecard is running on.

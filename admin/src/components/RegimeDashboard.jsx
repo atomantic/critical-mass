@@ -149,7 +149,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
             <PanelErrorBoundary title="Price chart">
-              <RegimePriceChart priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
+              <RegimePriceChart quoteCurrency={quoteCurrency} priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
             </PanelErrorBoundary>
           )}
         </>
@@ -168,13 +168,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           <div className="space-y-4">
             {/* Volatility Metrics - Compact */}
             <PanelErrorBoundary title="Volatility metrics">
-              <VolatilityMetrics market={market} />
+              <VolatilityMetrics market={market} quoteCurrency={quoteCurrency} />
             </PanelErrorBoundary>
 
             {/* Volatility Chart */}
             <PanelErrorBoundary title="Volatility chart">
               {chartLoading ? <ChartPlaceholder height={200} label="Loading volatility history..." /> : (
                 <VolatilityChart
+                  quoteCurrency={quoteCurrency}
                   atrData={atrHistory}
                   regimeData={regimeHistory}
                   height={200}
@@ -189,7 +190,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
             {/* Size Auto-Management Panel */}
             <PanelErrorBoundary title="Size auto-management">
-              <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} />
+              <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} quoteCurrency={quoteCurrency} />
             </PanelErrorBoundary>
 
             {/* Fill Time Stats */}
@@ -203,7 +204,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             </PanelErrorBoundary>
           </div>
 
-          {/* Middle Column: Celestial System & Position */}
+          {/* Middle Column: Celestial System, Position & Cumulative P&L */}
           <div className="space-y-4">
             {/* 3D Celestial Visualization */}
             {status?.celestial && (
@@ -214,6 +215,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                     pendingOrders={pendingOrdersList}
                     maxUsdcDeployed={config?.maxUsdcDeployed}
                     baseCurrency={asset}
+                    quoteCurrency={quoteCurrency}
                     livePrice={celestialPrice}
                     onBodySelect={selectCelestialBody}
                     selectedTpOrderId={openSearchId}
@@ -241,13 +243,24 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                 addToast={addToast}
               />
             </PanelErrorBoundary>
+
+            <PanelErrorBoundary title="Cumulative P&L">
+              <CumulativePnlCard
+                quoteCurrency={quoteCurrency}
+                isDryRun={Boolean(isDryRun)}
+                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
+                fillAggregates={fillAggregates}
+                fillsLoading={fillsLoading}
+                fillsUnavailable={fillsUnavailable}
+              />
+            </PanelErrorBoundary>
           </div>
 
           {/* Right Column: Regime, Price Chart & Configuration */}
           <div className="space-y-4">
             {/* Macro Regime Panel */}
             <PanelErrorBoundary title="Macro regime">
-              <MacroRegimePanel config={macroConfig} macro={status?.macro} />
+              <MacroRegimePanel config={macroConfig} macro={status?.macro} quoteCurrency={quoteCurrency} />
             </PanelErrorBoundary>
 
             {status?.macro && (
@@ -272,6 +285,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
             <PanelErrorBoundary title="Price chart">
               {chartLoading ? <ChartPlaceholder height={280} label="Loading price history..." /> : <RegimePriceChart
+                quoteCurrency={quoteCurrency}
                 priceData={priceHistory}
                 regimeData={regimeHistory}
                 currentPrice={priceHistory.length ? undefined : market.lastPrice}
@@ -280,17 +294,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                 kFactor={config?.kFactor}
                 height={280}
               />}
-            </PanelErrorBoundary>
-
-            <PanelErrorBoundary title="Cumulative P&L">
-              <CumulativePnlCard
-                quoteCurrency={quoteCurrency}
-                isDryRun={Boolean(isDryRun)}
-                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
-                fillAggregates={fillAggregates}
-                fillsLoading={fillsLoading}
-                fillsUnavailable={fillsUnavailable}
-              />
             </PanelErrorBoundary>
 
             {/* Configuration Summary */}
@@ -372,14 +375,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           </Card>
 
           <PanelErrorBoundary title="Placement intents">
-            <PlacementIntentsPanel placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+            <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
           </PanelErrorBoundary>
 
           {!isDryRun && (
             <details className="rounded-lg border border-gray-700 bg-gray-800">
               <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Maintenance</summary>
               <div className="px-4 pb-4">
-                <FillRecalculation asset={asset} exchange={exchange} pairQuery={pairQuery}
+                <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
                   fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
               </div>
             </details>

@@ -98,7 +98,7 @@ With the setting off, plans are byte-identical to before. `repriceStartupBodyTak
 - `clearBodyManualTp(bodyId)` ("Use automatic target"): needs a running engine, an existing, ungated body with a manual target. It cancels the TP ('Back to auto'),
   deletes `manualTpPct` and calls `placeBodyTp`, which applies the stranding rule. On failure the manual target is restored. Wired as route
   `POST /api/:exchange/regime/clear-body-tp`, IPC `REGIME_CLEAR_BODY_TP`, an `onRunningEngine` handler and the engine method.
-- **Turn-off hand-back** (`handBackRecoveryBodies`): every body with `recovery` gets `manualTpPct = (restingTpPrice/avgPrice − 1) × 100` and loses `recovery`, so the order stays put.
+- **Turn-off hand-back** (`handBackRecoveryBodies`): every body with `recovery` gets `manualTpPct = (price/avgPrice − 1) × 100`, where `price` is the resting TP price, or `recovery.targetPrice` when no TP is resting, and loses `recovery`, so the order stays put.
   It runs in `updateConfig` whenever the setting is not true after the update, at startup (when saved state exists) before the startup TP reprice, and in
   `adoptTpOrder` for a recovery-priced sell that was in flight when the setting turned off.
   Turning the setting back on leaves those bodies manual until the operator hands them back.

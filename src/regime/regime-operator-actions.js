@@ -31,7 +31,7 @@ const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
-const { snapshotBody, spendableQuote } = require('./regime-pure-helpers');
+const { snapshotBody, spendableQuote, createQuoteBalanceReader } = require('./regime-pure-helpers');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 const { trimLadderToLimits } = require('./ladder-calculator');
@@ -45,7 +45,7 @@ const {
 
 /**
  * @typedef {import('./regime-engine-context').FundContext} FundContext
- * @typedef {Pick<import('../types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingLadderOrders'>} OperatorExecutor
+ * @typedef {Pick<import('../types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingEntries'|'getPendingLadderOrders'>} OperatorExecutor
  * @typedef {{
  *   getOrder: (id: string) => Promise<{filledSize?: number}|null>,
  *   getAccountBalance: (currency: string) => Promise<{available: number|string, total?: number|string, hold?: number|string}>
@@ -55,6 +55,7 @@ const {
  *   'isRunning'|'cycleResetGeneration'|'getPriceIncrement'|
  *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
  *   config: FundContext['config'],
+ *   isDryRun?: boolean,
  *   macroRegime?: FundContext['macroRegime'],
  *   clearDustWaitLog?: FundContext['clearDustWaitLog'],
  *   orphanGate?: Pick<FundContext['orphanGate'], 'blocks'|'describeFor'>,
@@ -111,6 +112,9 @@ const createOperatorActions = ({
     engineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
     lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
   } = ctx;
+  const readQuoteBalance = createQuoteBalanceReader({
+    isDryRun: ctx.isDryRun, config, getAllocatedCapital, getOrderExecutor, getAdapter, lookupOrNull,
+  });
   /** Operator refusal for an action on a body a gated orphan may be selling. */
   const gatedMessage = (action, body) => `${action}: body ${body.id.slice(-8)} is held by the orphan gate (${orphanGate.describeFor(body.id)}) — resolve that orphan first; other bodies are unaffected`;
 
@@ -988,9 +992,9 @@ const createOperatorActions = ({
     const allocatedCapital = getAllocatedCapital();
     let remainingBudget = config.maxUsdcDeployed - allocatedCapital;
 
-    // Fetch actual exchange balance to cap budget at reality
+    // Cap the budget at the quote balance (the paper balance in dry-run)
     const quoteCurrency = getQuoteCurrency(productId);
-    const quoteBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+    const quoteBalance = await readQuoteBalance(quoteCurrency);
     const exchangeBalance = quoteBalance ? (parseFloat(String(quoteBalance.available)) || 0) : null;
     if (exchangeBalance !== null) {
       remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance));
@@ -1153,7 +1157,7 @@ const createOperatorActions = ({
     );
 
     const quoteCurrency = getQuoteCurrency(productId);
-    const preCancelBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+    const preCancelBalance = await readQuoteBalance(quoteCurrency);
     if (!preCancelBalance) {
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
@@ -1307,7 +1311,7 @@ const createOperatorActions = ({
     const cancelTimeSpend = midCancelSpend + unbookedFills.reduce((sum, u) => sum + (Number(u.cost) || 0), 0);
     let postCancelQuote = preCancelAvailableQuote;
     if (hasExistingLadder) {
-      const freshBalance = await lookupOrNull('getAccountBalance', quoteCurrency, getAdapter().getAccountBalance(quoteCurrency));
+      const freshBalance = await readQuoteBalance(quoteCurrency);
       if (freshBalance) {
         postCancelQuote = parseFloat(String(freshBalance.available)) || 0;
       } else if (cancelTimeSpend > 0) {
@@ -1616,12 +1620,11 @@ const createOperatorActions = ({
    * holdback — but only for the BOUNDED, PLANNED fraction
    * calculateTakeProfitSize computes at TP-placement time. Leaving a stale
    * TP in place after growing assetQty would silently balloon that fraction
-   * past what was ever planned: at sell time `proratedCostBasis` shrinks
-   * (it's `costBasis × soldQty/assetQty`, and assetQty just grew) while the
-   * unsold remainder grows, so the new fill's real cost basis is never
-   * charged to `bodyPnl` and the fill's whole value leaks into
-   * `bodyHoldbackAsset` as fabricated zero-cost profit — inflating Total
-   * P&L.
+   * past what was ever planned: the stale TP would close the body having
+   * sold only its old size, so the whole new fill lands in
+   * `bodyHoldbackAsset` as reserves while `bodyPnl` is charged its cost —
+   * the fill is never offered for sale and realized P&L takes a loss the
+   * operator did not plan.
    *
    * Idempotent across a crash between this call succeeding (saveLiveState
    * below) and the caller's own fill-ledger linkage write, AND across

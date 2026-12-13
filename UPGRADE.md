@@ -57,8 +57,21 @@ minutes after the last heartbeat, so a longer stop cancels resting orders.
 
 **Docker Compose**
 
+Compose builds from the local checkout. Choose the target tag from the
+[published releases](https://github.com/atomantic/critical-mass/releases), then
+replace `vX.Y.Z` with that tag before running:
+
 ```bash
-docker compose pull && docker compose up -d
+release_tag=vX.Y.Z
+git fetch origin tag "$release_tag" &&
+  git switch --detach "refs/tags/$release_tag" &&
+  docker compose up -d --build
+```
+
+If you intentionally track `main`, run this from your local `main` branch:
+
+```bash
+git pull --ff-only && docker compose up -d --build
 ```
 
 The native command drains and confirms the gateway is stopped before stopping
@@ -86,6 +99,34 @@ fund start.
 
 Update native Node.js installations to Node.js 26 or newer before upgrading
 Critical Mass. The production image and CI use Node.js 26.
+
+## Realized P&L Counts Only Cash Gained
+
+Expect each fund's realized P&L, and its Total P&L, to read lower after this
+upgrade. Nothing was lost: earlier releases counted part of the profit twice.
+
+A take-profit sells most of a body and holds the rest back as reserves. Earlier
+releases charged the sale only the cost of the quantity it sold, so the
+purchase cost of the held-back quantity was charged nowhere while the reserves
+were also valued in full. A take-profit now pays back the whole cost of its
+body. Realized P&L is the quote currency actually gained, and reserves are a
+zero-cost quantity valued at the current price.
+
+No migration runs and no file is rewritten. Past sales are corrected when they
+are read, from the buys the ledger links to each sale. An older sale whose buy
+links no longer add up to what it sold and held back keeps the figure it was
+booked with, so a fund with such sales still overstates realized profit by a
+smaller amount.
+
+Two things do not correct themselves:
+
+- **Fund capital.** Each take-profit added its booked profit to the fund's
+  `maxUsdcDeployed`, so that limit grew by the same overstated amounts. Lower
+  it in the fund's settings if you want it to match the cash the fund really
+  holds. New take-profits add only the cash gained.
+- **A manual trade pair imported with the remainder booked as reserves.** The
+  sale now pays back the whole buy, so its P&L is the cash difference and can
+  be a large negative number, with the remainder valued in reserves.
 
 ---
 
@@ -205,7 +246,7 @@ The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it c
 
 The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
 
-The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Full backups include these files, so they grow by the same amount.
+The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` out; only the recovery point taken automatically before a restore includes it.
 
 ---
 
@@ -313,20 +354,17 @@ check the marker, so the guard only protects rollbacks from this release onward.
 
 ---
 
-## Dry-Run State Storage & Simulation Age Limit
+## Dry-Run State Storage
 
 Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/config/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
 
-### Simulation age limit
+### Resuming a simulation
 
-On startup, the dry-run loader rejects a simulation whose `savedAt` is more than
-seven days old, or has no usable timestamp, and starts a fresh simulation. This
-also applies to files recovered from a full archive or an hourly snapshot.
-Restore preserves `savedAt`; it does not refresh the simulation's age. The
-loader leaves the rejected bytes on disk, but subsequent simulation saves can
-replace them. Preserve the recovery point before starting the fund if you need
-to inspect an older simulation; restoring its file is not a promise that it will
-resume. See `src/engine/dry-run-state.js` and `src/regime/regime-state-persistence.js`.
+A saved simulation resumes however old it is, including one recovered from a
+full archive or an hourly snapshot. A file the loader cannot use (unreadable,
+unrecognized version, or no `savedAt` timestamp) is renamed aside and a fresh
+simulation starts. See `src/engine/dry-run-state.js` and
+`src/regime/regime-state-persistence.js`.
 
 ---
 
@@ -401,11 +439,11 @@ generations of the same file (for example a root `state.json` and a different
 
 2. **Data-only restore.** Click **Restore Data Only** in the restore dialog, which appears for legacy archives (or send `{"acceptLegacyWithoutBase": true}`). Your state files are recovered, but **you must configure the destination's funds yourself** so their pair identities match the restored state directories.
 
-Archives created by this release and later need neither step.
+Archives with a supported manifest need neither step.
 
-### Future archives
+### Manifest and configuration compatibility
 
-An archive whose **manifest version** is newer than the running build is rejected with an actionable error and no destination changes — upgrade critical-mass before restoring it.
+Restore rejects an archive with an unsupported **manifest version** before changing any destination files. For a newer manifest, upgrade to a release that supports that version. For an older manifest, use a release that supports it and follow that release’s upgrade steps after restoring. For archives without a manifest, use the legacy restore steps above.
 
 Inside the manifest, the configuration snapshot carries **two** markers, and they answer different questions:
 
@@ -416,7 +454,7 @@ Inside the manifest, the configuration snapshot carries **two** markers, and the
 
 Additions and backward-compatible field retirements advance the field revision. Reserve snapshot version changes for incompatible changes.
 
-This makes restoring *across* builds work in both directions:
+When both builds support the manifest and snapshot versions, the field revision allows cross-build restores in both directions:
 
 - **Older archive → newer build.** The reader restores supported fields and discards any known retired fields.
 - **Newer archive → older build** (the multi-machine and rollback cases). Because the archive's field revision is strictly greater than the running build's, a setting the build has no concept of is **ignored rather than fatal**: it is dropped from the reconstructed configuration, the machine keeps its own default for it, and the restore dialog lists the dropped settings as a pre-restore warning (`droppedFields`). The restore itself proceeds. Upgrade the destination first if you need those settings applied.

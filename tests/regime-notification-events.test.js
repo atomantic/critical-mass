@@ -328,13 +328,15 @@ describe('notifier delivers the real producer events (issue #1030)', () => {
     assert.ok(telegram[0].includes(pair.replace(/_/g, '\\_')), 'alert names the fund pair');
     assert.doesNotMatch(telegram[0], /ACTIVE/);
 
-    // Outside quiet hours the recovery is delivered.
+    // Outside quiet hours the held recovery arrives as a digest (#3093) and new
+    // events are delivered.
     await notify({}, false, () => {
       eng._test.healthMonitor.enterSafeMode('ws_disconnected');
       eng._test.healthMonitor.exitSafeMode();
     });
-    assert.equal(telegram.length, 2);
-    assert.match(telegram[1], /SAFE mode/);
-    assert.match(telegram[1], /Returned to ACTIVE mode/);
+    assert.equal(telegram.length, 3);
+    const later = telegram.slice(1);
+    assert.ok(later.some(text => /Quiet hours digest[\s\S]*Returned to ACTIVE mode/.test(text)), 'digest');
+    assert.ok(later.some(text => /SAFE mode[\s\S]*Returned to ACTIVE mode/.test(text)), 'live events');
   });
 });

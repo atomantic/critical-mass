@@ -45,7 +45,7 @@ function formatHour(hour) {
   // hour = "YYYY-MM-DDTHH"
   const parts = hour.split('T')
   if (parts.length < 2) return hour
-  return `${parts[0].slice(5)} ${parts[1]}:00`
+  return `${parts[0].slice(5)} ${parts[1]}:00 UTC`
 }
 
 export default function ScorecardAnalysis() {
@@ -170,6 +170,7 @@ export default function ScorecardAnalysis() {
             <StatCard
               label="Best Indicator"
               value={s.bestIndicator ? indicatorLabels[s.bestIndicator] || s.bestIndicator : null}
+              subtext={s.bestIndicatorSamples != null ? `n=${s.bestIndicatorSamples}` : 'Needs 20+ predictions'}
             />
           </div>
 
@@ -185,7 +186,14 @@ export default function ScorecardAnalysis() {
                   grid={GRID}
                   xAxis={HOUR_X_AXIS}
                   yAxes={PERCENT_AXES}
-                  tooltip={{ contentStyle: TOOLTIP_STYLE, labelFormatter: formatHour, formatter: (v) => [`${v}%`, 'Accuracy'] }}
+                  tooltip={{
+                    contentStyle: TOOLTIP_STYLE,
+                    labelFormatter: formatHour,
+                    formatter: (v, _name, entry) => {
+                      const point = entry?.datum
+                      return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
+                    },
+                  }}
                   referenceLines={COIN_FLIP_LINE}
                   series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
                 />
@@ -252,30 +260,6 @@ export default function ScorecardAnalysis() {
                   }}
                   legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
                   referenceLines={COIN_FLIP_LINE}
-                  series={indicatorSeries}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Weight Evolution */}
-          {data.weightEvolution?.length > 0 && (
-            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-sm font-semibold mb-3">Weight Evolution</h2>
-              <div className="h-48">
-                <CartesianChart
-                  ariaLabel="Weight Evolution chart"
-                  data={data.weightEvolution}
-                  height="100%"
-                  grid={GRID}
-                  xAxis={{ dataKey: 'ts', tick: AXIS_TICK, tickFormatter: (v) => v?.slice(11, 16) || '' }}
-                  yAxes={[{ tick: AXIS_TICK, domain: [0, 'auto'] }]}
-                  tooltip={{
-                    contentStyle: TOOLTIP_STYLE,
-                    labelFormatter: (v) => v?.slice(0, 16)?.replace('T', ' ') || '',
-                    formatter: (v, name) => [(v * 100).toFixed(1) + '%', indicatorLabels[name] || name],
-                  }}
-                  legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
                   series={indicatorSeries}
                 />
               </div>
