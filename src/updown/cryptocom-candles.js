@@ -45,6 +45,7 @@ const path = require('path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 const { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
 const { seedDerivedTimeframes, aggregateCandles } = require('../storage/candle-cache');
+const { coinbaseAdvancedCandlesUrl } = require('./coinbase-candles');
 const {
   MINUTE_MS, DAY_MS, CRYPTOCOM_SEED_TIMEFRAMES: SEEDED, MIN_INDEX_VALUES, FINALIZE_DELAY_MS, GIVE_UP_MS,
   FETCH_INTERVAL_MS, SEED_RETRY_MS, POLL_MS, MAX_PAGE, floorMinute, fetchBtcUsd,
@@ -68,7 +69,6 @@ const STATUS_MINUTES = 60;
 /** Index and trades kept before seeding; the seed covers anything older. */
 const UNSEEDED_KEEP_MS = 5 * MINUTE_MS;
 const COINBASE_LIMIT = 300;
-const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_MINUTE';
 
 /** @typedef {import('./cryptocom-index-io').Candle} Candle */
 /** @typedef {import('./cryptocom-index-io').IndexMinute} IndexMinute */
@@ -79,7 +79,7 @@ const COINBASE_URL = 'https://api.coinbase.com/api/v3/brokerage/market/products/
 /** Coinbase BTC-USD 1m extremes for minutes from..to inclusive, at most the newest 300; empty on a bad answer. */
 const fetchCoinbaseMinutes = async (from, to) => {
   const start = Math.max(from, to - (COINBASE_LIMIT - 1) * MINUTE_MS);
-  const res = await fetch(`${COINBASE_URL}&start=${start / 1000}&end=${to / 1000}&limit=${COINBASE_LIMIT}`, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+  const res = await fetch(coinbaseAdvancedCandlesUrl(start / 1000, to / 1000, COINBASE_LIMIT), { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
   const data = res.ok ? (await res.json())?.candles : null;
   if (!Array.isArray(data)) return [];
   return data

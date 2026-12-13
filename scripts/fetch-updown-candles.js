@@ -11,11 +11,11 @@
 const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('../src/config/paths')
+const { coinbaseAdvancedCandlesUrl } = require('../src/updown/coinbase-candles')
 
 const MINUTE_MS = 60_000
 const BATCH = 300
 const DEFAULT_OUT = path.join(DATA_DIR, 'updown', 'backtest', 'btc-usd-1m.json')
-const URL_BASE = 'https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles'
 const FETCH_TIMEOUT_MS = 15_000
 
 /** Parse a `--from`/`--to` date; throws instead of letting NaN flow into the request loop. */
@@ -49,7 +49,7 @@ const writeCache = (file, rows) => {
 }
 
 async function fetchBatch(startMs, endMs) {
-  const url = `${URL_BASE}?start=${Math.floor(startMs / 1000)}&end=${Math.floor(endMs / 1000)}&granularity=ONE_MINUTE&limit=${BATCH}`
+  const url = coinbaseAdvancedCandlesUrl(Math.floor(startMs / 1000), Math.floor(endMs / 1000), BATCH)
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
