@@ -190,8 +190,20 @@ it('replaces a reply that does not fit the reply backlog with an error reply for
   await until(() => sent.length === 1, 'error reply');
   assert.equal(sent[0].type, MSG_TYPE.RESPONSE);
   assert.equal(sent[0].payload, null);
-  assert.match(sent[0].error, /too large to send over IPC/);
+  assert.match(sent[0].error, /reply queue is full; retry test shortly/);
   assert.equal(client.peer.readyState, OPEN, 'the shared socket survives');
+});
+
+it('answers a ping even when the reply backlog is full', async (t) => {
+  const { connect, command } = await fixture(t);
+  const client = await connect(true);
+  Object.defineProperty(client.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES + MAX_REPLY_BYTES });
+  const sent = [];
+  t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); cb(); });
+  command(client.socket, MSG_TYPE.PING);
+  await until(() => sent.length === 1, 'pong');
+  assert.equal(sent[0].type, MSG_TYPE.PONG);
+  assert.equal(client.peer.readyState, OPEN);
 });
 
 it('disconnects when even the error reply cannot be queued', async (t) => {
@@ -210,22 +222,27 @@ it('serves an RPC reply over 8 MiB without dropping the socket or sibling reques
   const big = 'x'.repeat(MAX_PENDING_BYTES + 1024 * 1024);
   /** @type {() => void} */
   let releaseSlow = () => {};
-  server.onRequest('regime:fills:cycles', async () => ({ success: true, big }));
+  // Broadcast only after the large reply has been queued on the socket.
+  server.onRequest('regime:fills:cycles', async () => {
+    setImmediate(() => server.broadcast('regime:tick', { tick: 1 }));
+    return { success: true, big };
+  });
   server.onRequest('control:read', () => new Promise((resolve) => { releaseSlow = () => resolve({ alive: true }); }));
   let disconnects = 0;
+  const events = [];
   const client = createIPCClient(`ws://127.0.0.1:${port}`, 'large-reply', {
     secret: 'synthetic-backpressure-test', reconnectMin: 50, reconnectMax: 100,
     onDisconnect: () => { disconnects++; },
+    onEvent: (msg) => { events.push(msg.channel); },
   });
   t.after(() => client.disconnect());
   client.connect();
   await until(() => client.isConnected(), 'authenticated IPC connection');
   const sibling = client.request('control:read', {});
-  const replyPromise = client.request('regime:fills:cycles', {});
-  // A status broadcast while the large reply is in flight must not read as a slow reader.
-  server.broadcast('regime:tick', { tick: 1 });
-  const reply = await replyPromise;
+  const reply = await client.request('regime:fills:cycles', {});
   assert.equal(reply.big.length, big.length);
+  // The status broadcast queued behind the large reply must not read as a slow reader.
+  await until(() => events.includes('regime:tick'), 'event queued behind the large reply');
   releaseSlow();
   assert.deepEqual(await sibling, { alive: true });
   assert.equal(disconnects, 0);

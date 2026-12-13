@@ -32,10 +32,11 @@ const MAX_HELD_EVENTS = 200;
 // not counted, so one large RPC reply cannot get the socket killed on the
 // next status tick.
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
-// Replies (RPC responses and PONG) answer a request the gateway is waiting on.
-// One reply may be as large as the wire limit, and may queue behind a full
-// event backlog. A reply that does not fit is replaced by an error reply for
-// that request alone; the socket is dropped only when even that cannot fit.
+// RPC responses answer a request the gateway is waiting on. One may be as
+// large as the wire limit, and may queue behind a full event backlog. A
+// response that does not fit is replaced by an error response for that request
+// alone; the socket is dropped only when even that cannot fit. PONG is exempt
+// (see sendFrame).
 const MAX_REPLY_BYTES = DEFAULT_MAX_PAYLOAD;
 const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_BYTES;
 const encodedFrameBytes = (data) => {
@@ -208,7 +209,7 @@ const createIPCServer = (port, name, options = {}) => {
    */
   const handleIncoming = async (ws, msg) => {
     if (msg.type === MSG_TYPE.PING) {
-      sendReply(ws, createMessage(MSG_TYPE.PONG, 'ping', null));
+      sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)), 'ping', 'pong');
       return;
     }
 
@@ -333,51 +334,61 @@ const createIPCServer = (port, name, options = {}) => {
   };
 
   /**
-   * Whether a reply frame of `bytes` may be queued on `client` now.
+   * Whether a reply frame may be queued on `client` now.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
-   * @param {number} bytes - Encoded frame size
+   * @param {string} data - Serialized frame
    */
-  const replyFits = (client, bytes) => bytes <= MAX_REPLY_BYTES && client.bufferedAmount + bytes <= MAX_REPLY_BACKLOG_BYTES;
+  const replyFits = (client, data) => Buffer.byteLength(data) <= MAX_REPLY_BYTES
+    && client.bufferedAmount + encodedFrameBytes(data) <= MAX_REPLY_BACKLOG_BYTES;
 
   /**
-   * Send a reply (RESPONSE or PONG). A RESPONSE too large for the wire or the
-   * reply backlog becomes an error RESPONSE for the same request, so only that
-   * request fails; the shared socket and its sibling requests stay up.
+   * Send an RPC RESPONSE. One that does not fit becomes an error RESPONSE for
+   * the same request, so only that request fails; the shared socket and its
+   * sibling requests stay up.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
-   * @param {{ type: string, id: string, channel: string }} message
+   * @param {{ id: string, channel: string }} message
    */
   const sendReply = (client, message) => {
     let data = serialize(message);
-    const bytes = encodedFrameBytes(data);
-    if (message.type === MSG_TYPE.RESPONSE && client.readyState === OPEN && !replyFits(client, bytes)) {
-      logger.warn(`⚠️ 🔗 [${name}] IPC reply too large to queue (${bytes} bytes, ${client.bufferedAmount} buffered); sending an error reply instead`, {
+    if (client.readyState === OPEN && !replyFits(client, data)) {
+      const bytes = Buffer.byteLength(data);
+      const oversized = bytes > MAX_REPLY_BYTES;
+      logger.warn(`⚠️ 🔗 [${name}] IPC reply cannot be queued (${bytes} bytes, ${client.bufferedAmount} buffered); sending an error reply instead`, {
         channel: message.channel, event: 'oversized-reply', bytes, buffered: client.bufferedAmount,
       });
       data = serialize(createMessage(MSG_TYPE.RESPONSE, message.channel, null, {
         id: message.id,
-        error: `Engine reply for ${message.channel} is too large to send over IPC (${bytes} bytes); narrow the request`,
+        error: oversized
+          ? `Engine reply for ${message.channel} is too large to send over IPC (${bytes} bytes); narrow the request`
+          : `Engine reply queue is full; retry ${message.channel} shortly`,
       }));
     }
-    return sendFrame(client, data, message.channel, true);
+    return sendFrame(client, data, message.channel, 'reply');
   };
 
   /** @type {WeakMap<object, number>} Reply bytes queued per client and not yet flushed. */
   const queuedReplyBytes = new WeakMap();
 
   /**
+   * Queue one frame, or terminate a peer that would exceed its cap.
+   * `event` frames are held to MAX_PENDING_BYTES of queued event data, `reply`
+   * frames to the reply ceiling, and a `pong` is always queued: it is tiny and
+   * one per gateway ping, and dropping the socket for it would fail every
+   * pending request of an engine that is still answering.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
    * @param {string} data - Serialized frame
    * @param {string} channel - For the failure log
-   * @param {boolean} [reply] - A reply to a request (see MAX_REPLY_BYTES) rather than an event
+   * @param {'event' | 'reply' | 'pong'} [kind]
    */
-  const sendFrame = (client, data, channel, reply = false) => {
+  const sendFrame = (client, data, channel, kind = 'event') => {
     if (client.readyState !== OPEN) return false;
     // bufferedAmount includes encoded WebSocket bytes, so include the next
     // frame's UTF-8 payload and unmasked framing header before queueing it.
     const bytes = encodedFrameBytes(data);
-    const fits = reply
-      ? replyFits(client, bytes)
-      : client.bufferedAmount - (queuedReplyBytes.get(client) ?? 0) + bytes <= MAX_PENDING_BYTES;
+    const reply = kind !== 'event';
+    const fits = kind === 'pong'
+      || (kind === 'reply' ? replyFits(client, data)
+        : client.bufferedAmount - (queuedReplyBytes.get(client) ?? 0) + bytes <= MAX_PENDING_BYTES);
     if (!fits) {
       logger.warn(`⚠️ 🔗 [${name}] Disconnecting slow IPC client`, { channel, event: 'backpressure' });
       client.terminate();

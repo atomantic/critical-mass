@@ -59,11 +59,12 @@ Each engine bounds queued event output (broadcasts and held-event replay) to
 **8 MiB per IPC peer**, including the next UTF-8 message and its WebSocket frame
 header; bytes of queued replies do not count. A peer that would exceed it is
 terminated immediately so the gateway can reconnect; healthy peers and producers
-continue independently. Replies (RPC responses, refusals and PONG) answer a
-request the gateway is waiting on, so they get a separate ceiling: one reply may
-be up to the 100 MiB wire limit and may queue behind a full event backlog. A
-response that does not fit is replaced by an error response for that request
-alone; the peer is terminated only when even that error cannot be queued.
+continue independently. RPC responses and refusals answer a request the gateway
+is waiting on, so they get a separate ceiling: one may be up to the 100 MiB wire
+limit and may queue behind a full event backlog. A response that does not fit is
+replaced by an error response for that request alone (too large, or queue full,
+retry); the peer is terminated only when even that error cannot be queued. PONG
+is always queued.
 
 The gateway client pings each engine every 10 seconds. Any inbound frame counts
 as liveness; after two unanswered pings (about 30 seconds of silence) the socket
