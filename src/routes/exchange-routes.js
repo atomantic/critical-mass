@@ -143,7 +143,11 @@ module.exports = (app, deps) => {
       // Surface fund lifecycle from saved regime state so the UI can render
       // Draining/Closed badges without an extra round-trip. A corrupt fund file
       // reports lifecycle 'unknown' with stateError rather than failing the list.
-      const { state: regimeState, error: stateError } = regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+      // Dry-run funds keep their paper state in dry-run-state, not the live
+      // regime-state file, so read the same store regime:status uses for them.
+      const { state: regimeState, error: stateError } = config.dryRun === true
+        ? { state: dryRunState.peekState(exchange, pair), error: null }
+        : regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
       const lifecycle = stateError ? 'unknown' : (regimeState?.position?.lifecycle || 'active');
       return {
         name: exchange,
@@ -274,8 +278,14 @@ module.exports = (app, deps) => {
         config: getFundConfig(exchange, pair),
       });
     } catch (err) {
-      const duplicate = /already exists/i.test(err.message);
-      res.status(duplicate ? 409 : 400).json({ success: false, error: err.message });
+      // Only explicit validation/conflict errors are client errors. Anything
+      // else (ENOSPC, EACCES, lock timeout) is a server fault: rethrow so
+      // errorMiddleware logs it and answers 500 instead of a misleading 400.
+      const status = err.code === 'FUND_EXISTS' || err.code === 'FUND_STATE_EXISTS' ? 409
+        : err.code === 'FUND_INVALID' || err.status === 400 ? 400
+          : null;
+      if (!status) throw err;
+      res.status(status).json({ success: false, error: err.message });
     }
   });
 
