@@ -1,0 +1,1 @@
+- Internal code cleanup: several modules were renamed or moved to where their owner lives, with no change in behaviour.

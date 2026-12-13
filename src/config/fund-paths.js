@@ -3,8 +3,8 @@
  *
  * Where a fund's files live under data/<exchange>/<pair>/, plus the scoped
  * per-fund redirection used by the DCA import transaction. Extracted from
- * migration.js (issue #1973) so the ~25 modules that only need a path do not
- * import the one-shot migration code.
+ * the legacy layout translation (issue #1973) so modules that only need a path do not
+ * import that translation code.
  *
  * **Test seam — do not break.** Tests redirect the data directory by
  * patching `fundPaths.getExchangeDataDir` (about 124 sites), which only works

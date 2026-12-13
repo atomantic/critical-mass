@@ -364,7 +364,7 @@ const runEngine = ({ proc = process } = {}) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
     if (!manualTradeStores.has(key)) {
-      const { createManualTradeStore } = require('../ledger/manual-trades');
+      const { createManualTradeStore } = require('../ledger/manual-trade-store');
       const store = createManualTradeStore(exchange, resolvedPair);
       store.load();
       manualTradeStores.set(key, store);

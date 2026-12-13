@@ -2,8 +2,8 @@
 /** Layout translation for historical archives, never run as a live migration. */
 const fs = require('fs');
 const path = require('path');
-const { resolveFundPath, PER_FUND_FILES } = require('./fund-paths');
-const { discoverLegacyArtifacts, filesIdentical, lstatOrNull, LEGACY_EXCHANGE } = require('./legacy-namespace-migration');
+const { resolveFundPath, PER_FUND_FILES } = require('../config/fund-paths');
+const { discoverLegacyArtifacts, filesIdentical, lstatOrNull, LEGACY_EXCHANGE } = require('../config/legacy-namespace-migration');
 
 /**
  * Check if a filename should be migrated to a fund subdirectory.

@@ -8,7 +8,7 @@
     "src/regime/regime-*-booking.js",
     "src/ledger/apy-calculator.js",
     "src/ledger/manual-trade-import.js",
-    "src/ledger/manual-trades.js",
+    "src/ledger/manual-trade-store.js",
     "src/ledger/sync-fills.js",
     "src/ledger/fill-drift-classifier.js",
     "src/regime/regime-sell-fill.js",

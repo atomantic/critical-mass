@@ -15,7 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
-const migration = require('../src/config/migration');
+const migration = require('../src/backup/backup-legacy-layout');
 const paths = require('../src/config/paths');
 const { getDefaultPair, invalidateConfigCache } = require('../src/config/config-utils');
 
@@ -142,7 +142,7 @@ describe('fund-paths getExchangeDataDir seam (issue #1973)', () => {
 });
 
 describe('fund-paths ownership (issue #1973)', () => {
-  it('migration.js no longer exports any fund path helper', () => {
+  it('backup-legacy-layout.js no longer exports any fund path helper', () => {
     for (const name of PATH_HELPERS) {
       assert.equal(name in migration, false, `migration must not re-export ${name}; import it from src/config/fund-paths`);
     }
@@ -166,12 +166,13 @@ describe('fund-paths ownership (issue #1973)', () => {
 
     const helpers = PATH_HELPERS.join('|');
     // `migration.<helper>`, `mock.method(migration, '<helper>'` and
-    // `require('…/migration').<helper>` all stop redirecting silently.
+    // `require('…/backup-legacy-layout').<helper>` all stop redirecting silently.
+    const alias = '(?:migration|legacyLayout|backupLegacyLayout)\\w*';
     const offending = new RegExp(
-      `(?:\\bmigration\\w*\\s*\\.\\s*(?:${helpers})\\b)` +
-      `|(?:method\\(\\s*migration\\w*\\s*,\\s*['"](?:${helpers})['"])` +
-      `|(?:src/config/migration['"]\\s*\\)\\s*\\.\\s*(?:${helpers})\\b)` +
-      `|(?:\\{[^}]*\\b(?:${helpers})\\b[^}]*\\}\\s*=\\s*require\\([^)]*src/config/migration['"]\\))`,
+      `(?:\\b${alias}\\s*\\.\\s*(?:${helpers})\\b)` +
+      `|(?:method\\(\\s*${alias}\\s*,\\s*['"](?:${helpers})['"])` +
+      `|(?:src/backup/backup-legacy-layout['"]\\s*\\)\\s*\\.\\s*(?:${helpers})\\b)` +
+      `|(?:\\{[^}]*\\b(?:${helpers})\\b[^}]*\\}\\s*=\\s*require\\([^)]*src/backup/backup-legacy-layout['"]\\))`,
     );
     const offenders = [];
     for (const file of files) {
@@ -180,6 +181,6 @@ describe('fund-paths ownership (issue #1973)', () => {
         if (offending.test(line)) offenders.push(`${path.relative(testsDir, file)}:${index + 1}: ${line.trim()}`);
       });
     }
-    assert.deepEqual(offenders, [], 'patch/import fund path helpers on src/config/fund-paths, not src/config/migration');
+    assert.deepEqual(offenders, [], 'patch/import fund path helpers on src/config/fund-paths, not src/backup/backup-legacy-layout');
   });
 });

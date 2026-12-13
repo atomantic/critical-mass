@@ -14,10 +14,10 @@ const { createMutex } = require('../async-mutex');
 const { getBaseCurrency } = require('../config/config-utils');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('../shared-utils');
 const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-status');
-const { placeWithUnknownReconcile } = require('../storage/placement-reconcile');
+const { placeWithUnknownReconcile } = require('../storage/place-with-reconcile');
 const { createContextLogger } = require('../logger');
 const { createExecutorOrderState } = require('./executor-order-state');
-const { computeEntryBid } = require('./executor-order-math');
+const { computeEntryBid, fillUnitCost, newFillCost } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 const { isAuthDeniedError } = require('./health-monitor');
 
@@ -54,7 +54,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const logger = createContextLogger({ exchange, pair: productId });
 
   /**
-   * Describe a placement so placement-reconcile can persist a durable intent for it
+   * Describe a placement so place-with-reconcile can persist a durable intent for it
    * BEFORE the POST is dispatched, and refuse a second placement on this fund
    * while an earlier one is unresolved — across restarts (#472).
    * @param {string} action - What is being placed, e.g. 'entry_bid'
@@ -1230,7 +1230,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       });
 
       // Stop the ladder immediately on an unresolved placement: every later
-      // rung would be refused by placement-reconcile anyway, and continuing would
+      // rung would be refused by place-with-reconcile anyway, and continuing would
       // report them as ordinary failures the engine is free to retry.
       if (result.pending) {
         logger.error(`⏸️ [${exchange}] Ladder halted at level ${level.index} — placement unresolved, operator reconcile required: ${result.errorMessage}`, {
@@ -1343,32 +1343,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       return Math.min(Math.max(0, recordedSize), filledSize);
     };
 
-    const fillUnitCost = (order, result) => {
-      const filledSize = Number(result.filledSize) || 0;
-      const averagePrice = Math.max(
-        Number(result.averageFilledPrice) || 0,
-        filledSize > 0 ? (Number(result.filledValue) || 0) / filledSize : 0,
-        Number(order.price) || 0,
-      );
-      return averagePrice + (filledSize > 0 ? (Number(result.totalFees) || 0) / filledSize : 0);
-    };
-
-    // Quote spent by the part of a cancel-time fill not already booked as a
-    // partial. The tracker is only a poll high-water mark, not proof the fill
-    // callback completed; use the ledger-backed watermark when available.
-    // Prorating the cumulative value by size assumes every tranche filled at
-    // the same price; a rung is a buy LIMIT, so no tranche can fill above
-    // `order.price` — never report less than the new size at that price.
-    const newFillCost = (orderId, order, result) => {
-      const filledSize = Number(result.filledSize) || 0;
-      const alreadyBooked = alreadyRecordedSize(orderId, filledSize);
-      const newSize = filledSize - alreadyBooked;
-      const newShare = filledSize > 0 ? newSize / filledSize : 1;
-      const fees = (Number(result.totalFees) || 0) * newShare;
-      const prorated = (Number(result.filledValue) || 0) * newShare + fees;
-      const limitBound = newSize * (Number(order.price) || 0) + fees;
-      return Math.max(prorated, limitBound);
-    };
+    // Cost of the not-yet-booked part of a rung's cancel-time fill. The tracker
+    // is only a poll high-water mark, not proof the fill callback completed, so
+    // the ledger-backed watermark is used when available.
+    const unbookedCost = (orderId, order, result) =>
+      newFillCost(order, result, alreadyRecordedSize(orderId, Number(result.filledSize) || 0));
 
     const ladderOrders = Array.from(pendingOrders.entries())
       .filter(([, order]) => order.type === 'ladder_entry');
@@ -1380,7 +1359,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       });
       if (result?.cancelled) {
         if (result.filledSize > 0) {
-          const cost = newFillCost(orderId, order, result);
+          const cost = unbookedCost(orderId, order, result);
           const filledSize = Number(result.filledSize) || 0;
           partialFillReservations.push({ orderId, filledSize, unitCost: fillUnitCost(order, result) });
           // Await the booking. resetCycle/rebuildLadder/cancelLadder all
@@ -1417,7 +1396,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         // Upper-bound quote per unit: a buy limit never fills above
         // order.price, plus the order's average fee per unit.
         const unitCost = fillUnitCost(order, result);
-        unbookedFills.push({ orderId, filledSize, unitCost, cost: newFillCost(orderId, order, result) });
+        unbookedFills.push({ orderId, filledSize, unitCost, cost: unbookedCost(orderId, order, result) });
         logger.info(`📋 [${exchange}] Ladder order ${orderId.slice(0, 8)} filled during cancel — polling will process`, {
           orderId,
           orderType: 'ladder_entry',

@@ -13,7 +13,7 @@ const path = require('path');
 const fundPaths = require('../src/config/fund-paths');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 const placementIntents = require('../src/storage/placement-intent-storage');
-const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
+const { placeWithUnknownReconcile } = require('../src/storage/place-with-reconcile');
 const {
   createFundStateBackup,
   listFundStateBackups,

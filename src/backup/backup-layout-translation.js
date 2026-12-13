@@ -10,7 +10,7 @@
 
 const { LEGACY_EXCHANGE, isLegacyRootArtifact } = require('../config/legacy-namespace-migration');
 const { normalizeExchangeBlock } = require('../config/config-utils');
-const { isPerFundFile, legacyRootArtifactTarget, legacyRootArtifactCandidates, PAIR_MIGRATION_CONFLICT_FILES } = require('../config/migration');
+const { isPerFundFile, legacyRootArtifactTarget, legacyRootArtifactCandidates, PAIR_MIGRATION_CONFLICT_FILES } = require('./backup-legacy-layout');
 const { ROOT_COMPARE_MAX_BYTES, spawnAsync, unzipMember } = require('./backup-common');
 
 const { FUND_STATE_FILENAMES } = require('../config/fund-paths');

@@ -24,7 +24,7 @@ const path = require('node:path');
 const fundPaths = require('../src/config/fund-paths');
 const placementIntents = require('../src/storage/placement-intent-storage');
 const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
-const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
+const { placeWithUnknownReconcile } = require('../src/storage/place-with-reconcile');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 
 const EXCHANGE = 'coinbase';

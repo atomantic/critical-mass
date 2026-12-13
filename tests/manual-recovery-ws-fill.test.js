@@ -18,7 +18,7 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
-const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trades');
+const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trade-store');
 const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
 const { drainPendingWrites } = require('../src/storage/pending-writes');
 

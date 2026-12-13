@@ -11,7 +11,7 @@ const os = require('os');
 
 const fundPaths = require('../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
-const { createManualTradeStore } = require('../src/ledger/manual-trades');
+const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
 const { removeManualTrade } = require('../src/ledger/manual-trade-removal');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');

@@ -1,4 +1,6 @@
 // @ts-check
+// Placement wrapper (`placeWithUnknownReconcile`): records a durable intent and resolves an ambiguous outcome.
+// Recurring repair of state lives in regime/regime-reconcile.js and regime/regime-placement-reconciler.js.
 const { createContextLogger } = require('../logger');
 const { isCancelledStatus, hasOrderExecution } = require('../engine/order-status');
 const { sleep } = require('../shared-utils');
