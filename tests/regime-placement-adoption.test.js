@@ -311,6 +311,15 @@ describe('automatic placement recovery from exchange evidence', () => {
     assert.equal(scans, 1);
   });
 
+  /** A dispatching entry bid, with its client order id, left by a dead process. */
+  const strandBid = async () => {
+    const seeded = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108, clientOrderId: 'stranded-bid' });
+    placementIntents.savePlacementIntents(
+      placementIntents.loadPlacementIntents('coinbase', PAIR).map(i => ({ ...i, instanceId: 'a-process-that-died' })), 'coinbase', PAIR,
+    );
+    return seeded;
+  };
+
   // Gemini ETHUSD, 2026-12-12: a dead process's entry bid held every body TP,
   // and with no trades the evidence search could never date the fill history.
   it('places a body TP past a stranded entry bid on a quiet fund, then clears the bid after the settle window (#3051)', async () => {
@@ -318,10 +327,7 @@ describe('automatic placement recovery from exchange evidence', () => {
     let offsetMs = 0;
     mock.method(Date, 'now', () => realNow() + offsetMs);
     seedBody();
-    const seeded = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108, clientOrderId: 'stranded-bid' });
-    placementIntents.savePlacementIntents(
-      placementIntents.loadPlacementIntents('coinbase', PAIR).map(i => ({ ...i, instanceId: 'a-process-that-died' })), 'coinbase', PAIR,
-    );
+    const seeded = await strandBid();
     adapter.findOrderByClientOrderId = async () => null;
     adapter.placeLimitSell = async () => ({ success: true, orderId: 'tp-1', status: 'OPEN', baseSize: 0.9, limitPrice: 130 });
     withExchange({ fills: [] });
@@ -343,8 +349,32 @@ describe('automatic placement recovery from exchange evidence', () => {
 
     offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
     await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1, 'the first settled search only arms the confirmation');
+
+    offsetMs += 5 * 60_000;
+    await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.equal(executor.getPendingCounts().total, 1, 'only the TP is tracked; nothing was adopted for the bid');
+  });
+
+  it('adopts a settled-window bid whose fill was indexed only after the first quiet search (#3051)', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+    const seeded = await strandBid();
+    adapter.findOrderByClientOrderId = async () => null;
+    withExchange({ fills: [], order: { orderId: 'late-fill', side: 'BUY', status: 'FILLED', filledSize: 0.9, completionPercentage: 100, createdTime: new Date(seeded.createdAt + 500).toISOString() } });
+
+    offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
+
+    // The bid filled just before the first open-order read; the history indexes it late.
+    adapter.getReconciliationFills = async () => [{ tradeId: 'late', orderId: 'late-fill', side: 'buy', price: 120, size: 0.9, timestamp: seeded.createdAt + 60_000 }];
+    offsetMs += 5 * 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.ok(diskPosition().pendingEntryOrders.some(o => o.orderId === 'late-fill'), 'the filled bid is adopted, not cleared');
   });
 
   it('keeps the intent when the exchange search fails', async () => {
