@@ -1949,6 +1949,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       orderExecutor,
       fillDrift: driftMonitor.getFillDrift(),
       positionCoverage: driftMonitor.getPositionCoverage(),
+      entryGate: entryEvaluator.getEntryGate(),
       calculateApyMetrics,
       tpOptimizer, sizeOptimizer, fillLedger,
     });

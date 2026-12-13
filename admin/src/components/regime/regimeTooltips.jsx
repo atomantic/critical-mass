@@ -35,7 +35,7 @@ export const REGIME_TOOLTIPS = {
   entryStatus: (
     <>
       <div className="font-semibold text-gray-200 mb-1">Entry Status</div>
-      <div>Gates that must pass for the bot to place a buy order:</div>
+      <div>Gates that must pass for the bot to place a buy order. <strong>Buys blocked</strong> names the first one refusing right now:</div>
       <div className="mt-1">• <strong>Health</strong>: Ready / Safe / Paused / Stopped</div>
       <div>• <strong>Regime</strong>: in TREND, buys continue at Trend Scale × base size; a Trend Scale of 0 blocks them</div>
       <div>• <strong>Macro</strong>: applies the active mode’s sizing, take-profit, and entry-offset settings. A size multiplier of 0 pauses new automatic entries.</div>

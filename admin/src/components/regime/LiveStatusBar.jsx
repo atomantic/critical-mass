@@ -112,7 +112,7 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrenc
   )
 }
 
-export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, entryMode, ladder, autoSwitch, quoteCurrency = 'USD' }) {
+export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, entryMode, ladder, autoSwitch, entryBlock, quoteCurrency = 'USD' }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <div className="bg-gray-800 rounded-lg p-2 sm:p-3">
@@ -161,7 +161,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
         </div>
 
         {/* Entry Status */}
-        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} />
+        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} />
 
         {/* Compact Current Regime */}
         <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} />

@@ -638,6 +638,17 @@ const createEntryEvaluator = ({
     }
   };
 
+  /**
+   * Entry gates the dashboard cannot see in the rest of the status payload.
+   * Read-only: reports what the paths above would refuse on right now.
+   */
+  const getEntryGate = () => ({
+    insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
+    macroPaused: !allowsMacroEntries(),
+    // A flash move holds only the buys after a cycle's first.
+    scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
+  });
+
   /** Reset per-cycle log / alert latches on cycle turnover. */
   const resetCycleLatches = () => {
     loggedEntryBlockKinds = new Set();
@@ -667,6 +678,7 @@ const createEntryEvaluator = ({
   return {
     evaluateEntryTrigger,
     evaluateLadderEntry,
+    getEntryGate,
     resetCycleLatches,
     getAnnouncedCaps,
     restoreAnnouncedCaps,

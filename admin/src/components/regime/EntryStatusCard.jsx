@@ -2,7 +2,7 @@ import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 
-export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale }) {
+export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
@@ -23,8 +23,10 @@ export default function EntryStatusCard({ healthMode, regimeMode, celestial, mac
           </div>
           <div className="space-y-0.5">
             <div className="flex items-center gap-1">
-              <span className={`w-1.5 h-1.5 rounded-full ${healthMode === 'ACTIVE' ? 'bg-green-400' : 'bg-yellow-400'}`} />
-              <span className="text-xs">{healthMode === 'ACTIVE' ? 'Ready' : healthMode}</span>
+              <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${entryBlock ? 'bg-amber-400' : healthMode === 'ACTIVE' ? 'bg-green-400' : 'bg-yellow-400'}`} />
+              <span className={`text-xs ${entryBlock ? 'text-amber-300' : ''}`}>
+                {entryBlock ? `Buys blocked: ${entryBlock}` : healthMode === 'ACTIVE' ? 'Ready' : healthMode}
+              </span>
             </div>
             <div className="flex items-center gap-1">
               <span className={`w-1.5 h-1.5 rounded-full ${regimeDotClass}`} />

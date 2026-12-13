@@ -16,6 +16,7 @@ import ClosedFundCard from './ClosedFundCard'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
+import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
@@ -251,6 +252,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       lifecycle,
       healthMode,
       regimeMode,
+      // A stopped engine's badge says why it is not buying; a stuck placement still needs saying.
+      entryBlock: isStale ? null : deriveEntryBlock(isRunning ? status : { placementIntents: status?.placementIntents }),
+      hasLedgerGap: !isStale && status?.positionCoverage?.hasLedgerGap === true,
       lastPrice,
       totalAssetQty,
       totalCostBasis,
@@ -548,7 +552,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       )}
 
       {/* Status pills */}
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <span className={`text-xs px-2 py-0.5 rounded-sm bg-gray-700 ${healthColor}`}>
           {card.healthMode}
         </span>
@@ -557,6 +561,8 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             {card.regimeMode}
           </span>
         )}
+        {card.entryBlock && <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">Buys blocked: {card.entryBlock}</span>}
+        {card.hasLedgerGap && <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">Ledger gap</span>}
       </div>
 
       {card.celestial?.bodies?.length > 0 && (

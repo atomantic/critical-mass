@@ -42,6 +42,7 @@ import ConfigurationSummary from './regime/ConfigurationSummary'
 import PlacementIntentsPanel from './regime/PlacementIntentsPanel'
 import LongTermBiasPanel from './regime/LongTermBiasPanel'
 import LiveStatusBar from './regime/LiveStatusBar'
+import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
@@ -150,7 +151,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
-              macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
+              macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
+              entryBlock={deriveEntryBlock(status, config)} />
           </PanelErrorBoundary>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">

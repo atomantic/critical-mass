@@ -707,6 +707,18 @@ it('uses the same fee-inclusive target gain as the Open Orders total', async () 
   expect(within(totalsRow).getByText(gain.textContent.replace(' at target', ''))).toBeTruthy()
 })
 
+it('chips a drawdown-paused fund and its ledger gap, and leaves a healthy card alone', async () => {
+  replyToApi.mockImplementation(async url => Response.json({ status: url.includes('/coinbase/')
+    ? { ...status(100, 1), risk: { isDrawdownPaused: true }, positionCoverage: { hasLedgerGap: true } }
+    : status(900, 1) }))
+  renderOverview()
+
+  await screen.findByText('Buys blocked: drawdown pause')
+  await waitFor(() => expect(screen.getAllByText('Running')).toHaveLength(2))
+  expect(screen.getAllByText(/Buys blocked/)).toHaveLength(1)
+  expect(screen.getAllByText('Ledger gap')).toHaveLength(1)
+})
+
 it('names the quote currency on a EUR fund card instead of dollars', async () => {
   const snapshot = status(100, 42)
   snapshot.apy.capitalBasis = 500

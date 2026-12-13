@@ -1,0 +1,1 @@
+- The fund page's Entry Status now says why the engine is not buying (for example "Buys blocked: drawdown pause") instead of "Ready", and Overview fund cards show the same note plus a "Ledger gap" warning. Restart the engines to include the insufficient-funds, macro and flash-move pauses.
