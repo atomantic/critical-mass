@@ -298,7 +298,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'macroAccumulationTpMult', default: 0.85, type: 'number', min: 0.1, max: 3,
     card: 'macro', group: 'accumulation', input: 'number', editable: true, label: 'TP',
-    hint: 'Tighter',
+    hint: 'Tighter, not below TP Min %',
     errorLabel: 'Accumulation TP',
   },
   {
@@ -334,7 +334,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'macroDeclineTpMult', default: 0.7, type: 'number', min: 0.1, max: 3,
     card: 'macro', group: 'decline', input: 'number', editable: true, label: 'TP',
-    hint: 'Tighter',
+    hint: 'Tighter, not below TP Min %',
     errorLabel: 'Decline TP',
   },
   {

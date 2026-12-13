@@ -92,14 +92,20 @@ const createTpPlacement = ({
 
   /**
    * Calculate base dynamic TP percentage (without tier adjustments)
-   * Used for candidate TP calculations and merge proximity checks
+   * Used for candidate TP calculations and merge proximity checks.
+   * The swing term is clamped to [tpMinPercent, tpMaxPercent] before the
+   * regime and macro multipliers apply: the optimizer's minimum is usually
+   * above the swing term, and multiplying first left them with no effect. The
+   * result is clamped again, so a multiplier below 1 never goes under the
+   * minimum (#3058).
    * @returns {number} TP percentage
    */
   const calculateDynamicTpPercent = () => {
     const { recentSwing, lastPrice } = ctx.marketState;
-    let tpPercent = recentSwing > 0 && lastPrice > 0
+    const swingPercent = recentSwing > 0 && lastPrice > 0
       ? (config.tpMult * recentSwing / lastPrice) * 100
       : config.tpMinPercent;
+    let tpPercent = clamp(swingPercent, config.tpMinPercent, config.tpMaxPercent);
 
     const regime = regimeDetector.getMode();
     if (regime === 'CAUTION') {

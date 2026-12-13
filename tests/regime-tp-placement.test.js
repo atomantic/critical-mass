@@ -109,6 +109,30 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.equal(api.calculateDynamicTpPercent(), 1.6);
   });
 
+  it('regime and macro multipliers apply to the clamped swing term and never go below the minimum (#3058)', () => {
+    let mode = 'CAUTION';
+    const { api, live, config } = make({ regimeDetector: { getMode: () => mode } });
+    // Swing term 0.4% sits under the 1% minimum, as it usually does live.
+    live.marketState = { recentSwing: 0.4, lastPrice: 100 };
+    assert.equal(api.calculateDynamicTpPercent(), 1.5); // minimum × cautionTpMult
+    config.cautionTpMult = 10;
+    assert.equal(api.calculateDynamicTpPercent(), 5); // capped at the maximum
+    config.cautionTpMult = 1.5;
+    mode = 'TREND';
+    assert.equal(api.calculateDynamicTpPercent(), 1); // narrowing stops at the minimum
+    mode = 'HARVEST';
+    assert.equal(api.calculateDynamicTpPercent(), 1); // unchanged from before
+    live.macroRegime = { getMultipliers: () => ({ tpMult: 1.3 }), getRecoveryLevels: () => null };
+    assert.equal(api.calculateDynamicTpPercent(), 1.3); // markup widens
+    live.macroRegime = { getMultipliers: () => ({ tpMult: 0.7 }), getRecoveryLevels: () => null };
+    assert.equal(api.calculateDynamicTpPercent(), 1); // decline stops at the minimum
+    live.marketState = { recentSwing: 2, lastPrice: 100 };
+    assert.equal(Number(api.calculateDynamicTpPercent().toFixed(10)), 1.4); // above the minimum it still narrows
+    live.marketState = { recentSwing: 50, lastPrice: 100 };
+    live.macroRegime = { getMultipliers: () => ({ tpMult: 1.3 }), getRecoveryLevels: () => null };
+    assert.equal(api.calculateDynamicTpPercent(), 5); // a swing above the maximum is clamped first, then capped
+  });
+
   it('the dynamic TP percent reads market state at call time, scales by regime and macro, and clamps', () => {
     let mode = 'HARVEST';
     const { api, live } = make({ regimeDetector: { getMode: () => mode } });
@@ -120,7 +144,7 @@ describe('createTpPlacement (issue #1980)', () => {
     mode = 'TREND';
     assert.equal(api.calculateDynamicTpPercent(), 1.6);
     live.marketState = { recentSwing: 50, lastPrice: 100 };
-    assert.equal(api.calculateDynamicTpPercent(), 5); // clamped to the maximum
+    assert.equal(api.calculateDynamicTpPercent(), 4); // the maximum, then TREND's 0.8
     const macro = make();
     macro.live.marketState = { recentSwing: 2, lastPrice: 100 };
     assert.equal(macro.api.calculateDynamicTpPercent(), 2);
