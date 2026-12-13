@@ -93,6 +93,17 @@ const recordManualSell = (store, sellOrderId) => store.addManualSell({
   sellTimestamp: Date.now(), sellFillTradeIds: [`${sellOrderId}-t1`], note: '',
 });
 
+/**
+ * Deliver a WS order event and wait for its handler to finish: the engine
+ * registers the whole fenced handler as a pending write, so a completed drain
+ * means booking (or the decision not to book) is done.
+ */
+const deliverWsEvent = async (clock, eng, event) => {
+  eng._test.handleWsOrderUpdate(event);
+  const { drained } = await clock.run(drainPendingWrites(5_000));
+  assert.equal(drained, true, 'WS fill handler completed');
+};
+
 const filledEvent = (orderId, clientOrderId, size, price) => ({
   orderId, clientOrderId, side: 'buy', status: 'FILLED',
   filledSize: size, filledValue: size * price, averageFilledPrice: price, totalFees: 0.2,
@@ -113,8 +124,7 @@ describe('WS fill of a manual recovery buy (#3128)', () => {
     store.recordRecoveryIntent(trade.id, { productId, size: 0.002, price: 100000 });
     store.recordRecoveryBuy(trade.id, orderId, 100000, 0.002);
 
-    eng._test.handleWsOrderUpdate(filledEvent(orderId, 'not-an-engine-id', 0.002, 100000));
-    await clock.run(drainPendingWrites(5_000));
+    await deliverWsEvent(clock, eng, filledEvent(orderId, 'not-an-engine-id', 0.002, 100000));
 
     const pos = eng._getPositionState();
     assert.equal(pos.celestialBodies.length, 0, 'no body for the recovery buy');
@@ -143,8 +153,7 @@ describe('WS fill of a manual recovery buy (#3128)', () => {
     const trade = recordManualSell(store, 'manual-sell-2');
     const intent = store.recordRecoveryIntent(trade.id, { productId, size: 0.5, price: 3000 });
 
-    eng._test.handleWsOrderUpdate(filledEvent(orderId, intent.clientOrderId, 0.5, 3000));
-    await clock.run(drainPendingWrites(5_000));
+    await deliverWsEvent(clock, eng, filledEvent(orderId, intent.clientOrderId, 0.5, 3000));
 
     assert.equal(eng._getPositionState().celestialBodies.length, 0, 'no body for the in-flight recovery buy');
     assert.equal(placedTps.length, 0);
@@ -162,8 +171,7 @@ describe('WS fill of a manual recovery buy (#3128)', () => {
     store.recordRecoveryIntent(trade.id, { productId, size: 2, price: 150 });
     store.recordRecoveryBuy(trade.id, 'some-other-recovery', 150, 2);
 
-    eng._test.handleWsOrderUpdate(filledEvent(orderId, 'another-client-id', 2, 150));
-    await clock.run(drainPendingWrites(5_000));
+    await deliverWsEvent(clock, eng, filledEvent(orderId, 'another-client-id', 2, 150));
 
     const bodies = eng._getPositionState().celestialBodies;
     assert.equal(bodies.length, 1, 'untracked non-recovery buy books a body as before');
