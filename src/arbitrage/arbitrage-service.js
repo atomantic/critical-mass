@@ -202,10 +202,17 @@ const createArbitrageService = (io, deps) => {
 
   /** The pair farther from the venue median is the anomalous one. */
   const anomalousPair = (analysis, route) => {
+    const pairOf = (symbol) => analysis.pairs.find((p) => p.symbol === symbol);
     // Spread-aware edge, not mid deviation: a wide book's mid can sit far
     // from the reference while neither side of it is tradeable at a profit.
-    const edge = (symbol) => analysis.pairs.find((p) => p.symbol === symbol)?.edgeBps ?? -Infinity;
-    return edge(route.buy) >= edge(route.sell) ? route.buy : route.sell;
+    const edge = (symbol) => pairOf(symbol)?.edgeBps ?? -Infinity;
+    const buyEdge = edge(route.buy);
+    const sellEdge = edge(route.sell);
+    if (buyEdge !== sellEdge) return buyEdge > sellEdge ? route.buy : route.sell;
+    // A two-leg route's edges mirror each other, so a tie goes to the pair
+    // farther from the venue median, which is the one that moved.
+    const deviation = (symbol) => Math.abs(pairOf(symbol)?.deviationBps ?? 0);
+    return deviation(route.buy) >= deviation(route.sell) ? route.buy : route.sell;
   };
 
   /**

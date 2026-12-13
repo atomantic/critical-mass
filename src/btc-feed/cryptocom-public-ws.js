@@ -18,6 +18,7 @@ const POST_CONNECT_DELAY = 1000; // the exchange rate-limits a subscribe sent on
  *   subscribeTarget: string,
  *   logger: any,
  *   onResult: (result: any) => void,
+ *   onHeartbeat?: () => void,
  *   onConnect?: () => void,
  *   onDisconnect?: () => void,
  * }} options
@@ -25,7 +26,7 @@ const POST_CONNECT_DELAY = 1000; // the exchange rate-limits a subscribe sent on
  *   is the full channel string sent on subscribe (e.g. 'index.BTCUSD-INDEX').
  *   `label` is the human name used in logs and the lifecycle (e.g. 'Index').
  */
-const createCryptocomPublicSocket = ({ channel, label, subscribeTarget, logger, onResult, onConnect, onDisconnect }) => {
+const createCryptocomPublicSocket = ({ channel, label, subscribeTarget, logger, onResult, onHeartbeat, onConnect, onDisconnect }) => {
   let requestId = 1;
 
   const subscribe = (/** @type {{send: (s: string) => void}} */ ws) => {
@@ -37,6 +38,7 @@ const createCryptocomPublicSocket = ({ channel, label, subscribeTarget, logger, 
     if (!message) return;
     if (message.method === 'public/heartbeat') {
       ws.send(JSON.stringify({ id: message.id, method: 'public/respond-heartbeat' }));
+      onHeartbeat?.();
       return;
     }
     if (message.method === 'subscribe' && message.code) {

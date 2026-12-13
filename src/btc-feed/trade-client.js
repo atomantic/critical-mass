@@ -13,12 +13,12 @@ const { createContextLogger } = require('../logger');
 const { createCryptocomPublicSocket } = require('./cryptocom-public-ws');
 
 /**
- * @param {{instrument?: string, onTrade: (t: {price: number, qty: number, side: 'buy'|'sell', timestamp: number, id: string}) => void, onConnect?: () => void, onDisconnect?: () => void}} options
+ * @param {{instrument?: string, onTrade: (t: {price: number, qty: number, side: 'buy'|'sell', timestamp: number, id: string}) => void, onHeartbeat?: () => void, onConnect?: () => void, onDisconnect?: () => void}} options
  */
-const createTradeClient = ({ instrument = 'BTC_USD', onTrade, onConnect, onDisconnect }) => {
+const createTradeClient = ({ instrument = 'BTC_USD', onTrade, onHeartbeat, onConnect, onDisconnect }) => {
   const logger = createContextLogger({ exchange: 'cryptocom', instrument });
   return createCryptocomPublicSocket({
-    channel: 'trade', label: 'Trade', subscribeTarget: `trade.${instrument}`, logger, onConnect, onDisconnect,
+    channel: 'trade', label: 'Trade', subscribeTarget: `trade.${instrument}`, logger, onConnect, onDisconnect, onHeartbeat,
     onResult: (result) => {
       for (const item of result.data) {
         const price = parseFloat(item?.p);

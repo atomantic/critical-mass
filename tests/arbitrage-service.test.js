@@ -157,6 +157,33 @@ describe('arbitrage service episodes', () => {
     assert.ok(capture.events.some((e) => e.type === 'arbitrage_closed'));
   });
 
+  it('alerts once, on the rich pair, when one pair is rich and two healthy pairs would tie with it', async () => {
+    const MARKETS_4 = [
+      { symbol: 'BTCUSD', base: 'BTC', quote: 'USD' },
+      { symbol: 'BTCUSDT', base: 'BTC', quote: 'USDT' },
+      { symbol: 'BTCCAD', base: 'BTC', quote: 'CAD' },
+      { symbol: 'USDCAD', base: 'USD', quote: 'CAD' },
+      { symbol: 'USDTUSD', base: 'USDT', quote: 'USD' },
+    ];
+    const RICH_FOUR = {
+      BTCUSD: HEALTHY.BTCUSD,
+      BTCUSDT: HEALTHY.BTCUSD,
+      // Rich on the sell side: CAD bids far above the USD-implied price, so the
+      // best route buys cheap BTC/USD and sells the rich BTC/CAD bid.
+      BTCCAD: { bids: [[150_000, 0.5], [149_000, 5]], asks: [[150_040, 0.5], [151_000, 5]] },
+      USDCAD: HEALTHY.USDCAD,
+      USDTUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+    };
+    const { service, setBooks } = makeService({ configOverrides: { confirmPolls: 1 }, markets: MARKETS_4 });
+    setBooks(RICH_FOUR);
+    await service.forcePoll();
+    await service.forcePoll();
+    const open = service.getAlerts({ status: 'open' });
+    assert.equal(open.length, 1, JSON.stringify(open.map((a) => `${a.type}:${a.pair}`)));
+    assert.equal(open[0].pair, 'BTC/CAD');
+    assert.equal(open[0].type, 'opportunity');
+  });
+
   it('alerts at the configured minimum when a smaller size would make more profit', async () => {
     const { service, setBooks } = makeService({
       configOverrides: { confirmPolls: 1, minAlertNotionalUsd: 750 },

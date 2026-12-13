@@ -22,6 +22,8 @@ const EMIT_INTERVAL_MS = 250;
 const WATCHDOG_INTERVAL_MS = 1000;
 /** No accepted event for this long means the source is stalled, whatever its socket says. */
 const STALL_MS = 30_000;
+/** A quiet market still answers heartbeats; only this long with no trade at all counts as a dead trade feed. */
+const NO_TRADE_RECREATE_MS = 300_000;
 const MIN_RECREATE_MS = 60_000;
 const DROPPED_WARN_COUNT = 50;
 /** Drops this soon after connect are the replayed snapshot, not a clock problem. */
@@ -67,6 +69,8 @@ const createBtcFeedService = (io, {
   const coinbaseTradeSubscribers = new Set();
   let lastTradePrice;
   let lastTradeAt = null;
+  /** Local time of the last heartbeat the Crypto.com trade socket answered. */
+  let lastHeartbeatAt = null;
   /** Exchange time of the newest trade seen: a frame can list trades newest first, so later rows can be older. */
   let newestTradeTimestamp = -Infinity;
   let futureTradeWarnedAt = -Infinity;
@@ -81,7 +85,12 @@ const createBtcFeedService = (io, {
    * stopped instance can no longer change anything. Replacing builds a new
    * instance because a lifecycle's disconnect() turns its reconnect off for good.
    */
-  const createSource = ({ name, build, onConnect, onDisconnect, getLastEventAt }) => {
+  /**
+   * `getLastAliveAt` (optional) is proof the socket is alive without data, such as
+   * an answered heartbeat. `quietMs` (optional) recreates the socket after that long
+   * with no data at all, even when it is still answering heartbeats.
+   */
+  const createSource = ({ name, build, onConnect, onDisconnect, getLastEventAt, getLastAliveAt = () => null, quietMs = null }) => {
     let generation = 0;
     let instance = null;
     let connected = false;
@@ -121,8 +130,14 @@ const createBtcFeedService = (io, {
     };
     const check = () => {
       const at = now();
-      if (at - Math.max(openedAt, getLastEventAt() ?? 0) < STALL_MS || at - recreatedAt < MIN_RECREATE_MS) return;
-      logger.info(`🔄 [btc-feed] ${name} delivered nothing for ${STALL_MS / 1000}s — reconnecting`, { source: name });
+      const dataAt = Math.max(openedAt, getLastEventAt() ?? 0);
+      const aliveAt = Math.max(dataAt, getLastAliveAt() ?? 0);
+      const silent = at - aliveAt >= STALL_MS;
+      const quiet = quietMs !== null && at - dataAt >= quietMs;
+      if (!silent && !quiet) return;
+      if (at - recreatedAt < MIN_RECREATE_MS) return;
+      const reason = silent ? `delivered nothing for ${STALL_MS / 1000}s` : `had no trades for ${quietMs / 1000}s`;
+      logger.info(`🔄 [btc-feed] ${name} ${reason} — reconnecting`, { source: name });
       recreatedAt = at;
       close();
       open();
@@ -232,10 +247,16 @@ const createBtcFeedService = (io, {
   });
   const tradeSource = createSource({
     name: 'Crypto.com trades',
-    build: (guard, callbacks) => createTradeClient({ onTrade: guard(handleCryptoTrade), ...callbacks }),
+    build: (guard, callbacks) => createTradeClient({
+      onTrade: guard(handleCryptoTrade),
+      onHeartbeat: guard(() => { lastHeartbeatAt = now(); }),
+      ...callbacks,
+    }),
     onConnect: () => {}, // an open socket is not a subscribed one: the first live trade ends the outage
     onDisconnect: openTradeOutage,
     getLastEventAt: () => lastTradeAt,
+    getLastAliveAt: () => lastHeartbeatAt,
+    quietMs: NO_TRADE_RECREATE_MS,
   });
   const sources = [coinbase, indexSource, tradeSource];
 
