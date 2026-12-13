@@ -36,7 +36,7 @@ const stubRule = () => {
   }
 }
 
-const make = (rule = stubRule(), options = /** @type {Partial<Parameters<typeof createUpDipPaper>[0]>} */ ({})) => createUpDipPaper({
+const make = (rule = /** @type {import('../src/updown/up-dip-paper').UpDipRule} */ (stubRule()), options = /** @type {Partial<Parameters<typeof createUpDipPaper>[0]>} */ ({})) => createUpDipPaper({
   getCandles: (tf) => (tf === '1m' ? candles : []),
   getHalfSpread: () => 35,
   pick: () => pickResult,
@@ -137,5 +137,55 @@ describe('Up dip paper book with the swing rule', () => {
     assert.equal(s.needsReset, true)
     assert.equal(s.position, null)
     assert.equal(s.latest.decision.action, 'STAND_ASIDE')
+  })
+})
+
+describe('Up dip paper book: stateful rule', () => {
+  /** A rule whose saved state is the number of the bar that armed it. */
+  const statefulRule = () => {
+    /** @type {{armedAt: number|null}} */
+    let state = { armedAt: null }
+    /** @type {boolean[]} */
+    const voided = []
+    return {
+      ...stubRule(),
+      voided,
+      computeFeatures(/** @type {any} */ tf, /** @type {any=} */ _params, /** @type {{voided: boolean}=} */ options) {
+        voided.push(!!options?.voided)
+        const last = tf['1m'].at(-1)
+        if (last.timestamp === T0 + 2 * MIN) state = { armedAt: last.timestamp }
+        return { timestamp: last.timestamp, price: last.close, phase: 'idle', entry: null }
+      },
+      getState: () => ({ ...state }),
+      setState: (/** @type {any} */ saved) => { state = saved ?? { armedAt: null } },
+    }
+  }
+
+  it('saves rule state as it changes, restores it on restart and reload, and clears it on reset', () => {
+    const rule = statefulRule()
+    run([bar(0), bar(1), bar(2)], make(rule))
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).rule.armedAt, T0 + 2 * MIN, 'saved before the next checkpoint')
+
+    const restarted = statefulRule()
+    const paper = make(restarted)
+    assert.equal(restarted.getState().armedAt, T0 + 2 * MIN)
+
+    restarted.setState(null)
+    paper.reload()
+    assert.equal(restarted.getState().armedAt, T0 + 2 * MIN)
+
+    paper.reset({ now: T0 })
+    assert.equal(restarted.getState().armedAt, null)
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).rule.armedAt, null)
+  })
+
+  it('tells the rule when a hole voids the window', () => {
+    const rule = statefulRule()
+    candles = [bar(0), bar(1)]
+    const paper = make(rule)
+    paper.step()
+    candles = [bar(0), bar(1), bar(20)]
+    paper.step()
+    assert.deepEqual(rule.voided, [false, true])
   })
 })

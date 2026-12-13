@@ -55,7 +55,10 @@ const r2 = (n) => Math.round(n * 100) / 100;
 /**
  * The rule a book trades: features from the candle buffers, then a decision with
  * decideUpDip's contract. The swing book (swing-dip-setup.js) supplies its own.
- * @typedef {{computeFeatures: (tf: Record<string, any[]>, params: any) => any, decide: (args: any) => any}} UpDipRule
+ * A stateful rule also has getState/setState, saved with the book; setState(null)
+ * starts it over. `voided` tells it the features will be discarded.
+ * @typedef {{computeFeatures: (tf: Record<string, any[]>, params: any, options?: {voided: boolean}) => any,
+ *   decide: (args: any) => any, getState?: () => object, setState?: (saved: any) => void}} UpDipRule
  */
 /** @type {UpDipRule} */
 const UP_DIP_RULE = Object.freeze({ computeFeatures: computeUpDipFeatures, decide: decideUpDip });
@@ -138,6 +141,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       logger?.warn?.(`⚠️ 📊 ${label} state unreadable, frozen until reset err=${err.message}`, { action: 'up-dip-load', error: err.message });
     }
     checkpointBarTs = state.lastBarTs;
+    rule.setState?.(state.rule ?? null);
     // State saved before running aggregates existed: seed them from the retained cycles.
     if (!state.totals) {
       durableChange = true;
@@ -150,6 +154,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
 
   const save = () => {
     dirty = true;
+    if (rule.getState) state.rule = rule.getState();
     writeJSON(statePath, state);
     checkpointBarTs = state.lastBarTs;
     dirty = false;
@@ -269,8 +274,9 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     const hour = tf['1m'].slice(-params.dropWindowMin);
     const missing = (last.timestamp - hour[0].timestamp) / MINUTE_MS + 1 - hour.length;
     // Every bar reaches the rule (a stateful rule must see them all); a hole voids the decision.
-    const computed = rule.computeFeatures(tf, params);
-    const features = missing > MAX_MISSING_MINUTES ? null : computed;
+    const voided = missing > MAX_MISSING_MINUTES;
+    const computed = rule.computeFeatures(tf, params, { voided });
+    const features = voided ? null : computed;
     const halfSpread = getHalfSpread(params.range);
     const gate = (raw) => {
       const opens = raw.action === 'ENTER' || raw.action === 'ADD';
@@ -286,6 +292,9 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   };
   // ENTER is usually a one-bar window; keep the last one so it can still be seen afterwards.
   const entrySignal = ({ now, features, signal }) => (signal.action === 'ENTER' ? { at: now, btc: features.price, contract: signal.contract, bookHeld: !needsReset && !!state.position } : null);
+
+  /** The rule's saved state, less its bar cursor, which moves every minute. */
+  const ruleSignature = () => (rule.getState ? JSON.stringify({ ...rule.getState(), lastBarTs: 0 }) : '');
 
   /** Process every completed 1m bar since the last step. Returns true when there was one. */
   const step = () => {
@@ -324,7 +333,10 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       state.lastClose = bar.close;
     }
     // Decide on the newest bar with the full buffers.
+    const ruleBefore = ruleSignature();
     const result = evaluate(tf, last);
+    // An armed setup or a spent cooldown must survive a restart before the next checkpoint.
+    if (ruleSignature() !== ruleBefore) durableChange = true;
     const { now, features, decision } = result;
     const prev = state.latest?.decision?.action;
     state.latest = result.latest;
@@ -459,6 +471,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     atomicWriteSync(archivePath, JSON.stringify(snapshot ? { summary, state: snapshot } : { summary, raw }, null, 2), { exclusive: true });
     state = { ...emptyState(), totals: { cycles: 0, wins: 0, losses: 0, pnl: 0, worst: null } };
     needsReset = false;
+    rule.setState?.(null);
     frozen = { lastBarTs: 0, latest: null, lastEntrySignal: null };
     archived = summary;
     durableChange = true; // a failed save below is retried by the next step
