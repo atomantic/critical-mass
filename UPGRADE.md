@@ -362,7 +362,7 @@ Restoring such an archive onto a fresh clone recovered the state files of, say, 
 - Archives now contain **`backup-manifest.json`**: a versioned, schema-allowlisted snapshot of the *effective* non-secret configuration — every configured pair identity, its capital settings and its full regime (strategy) block, already materialized so it depends on no base file.
 - Restore validates the manifest, applies it to **the destination's** configuration, and verifies in memory that loading the result reproduces the archived funds — all **before** a single destination file is written.
 - Secrets never enter the manifest: `notifications` (Telegram bot token) and `sentinel` (AI classification credentials) are excluded by allowlist, and a restore leaves the destination's own copies of both untouched. API keys (`*-keys.json`) are excluded from the archive as before.
-- The restore confirmation screen (Settings → Backups) shows a pre-flight compatibility report listing exactly which funds the archive would restore.
+- The restore confirmation screen (**Backups** in the top navigation bar, `/backups`) shows a pre-flight compatibility report listing exactly which funds the archive would restore.
 
 ### Restoring an OLD archive (taken before this release)
 

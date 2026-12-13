@@ -61,10 +61,10 @@ Calibration on Coinbase BTC-USD 1m (2026-02-15..04-05, 07-10..07-19, 08-08..09-2
 
 Put pure outcome interpretation, legacy compatibility, semantic journal deduplication,
 and historical aggregation in `src/updown/scorecard-analytics.js`. Reuse the indicator
-catalog in `indicator-config.js`, signal-engine timeframes, and perp-contract sizing.
-`scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
+catalog in `src/updown/indicator-config.js` (`shared/indicator-config.mjs`), signal-engine timeframes, and perp-contract sizing.
+`src/updown/scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
 retention, journal health, adaptive weights, and realtime lifecycle.
-`routes/updown-routes.js` validates request dates and serves the response.
+`src/routes/updown-routes.js` validates request dates and serves the response.
 `src/updown/scorecard-journal-reader.js` reads and caches historical journals and analysis.
 Live ring-buffer windows, prediction-hour buckets, and weighted indicator training
 remain distinct from historical date ranges, settlement-hour buckets, and raw trends.
