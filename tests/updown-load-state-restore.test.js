@@ -18,7 +18,7 @@ const makeService = (files) => createUpDownService(io, {
   createScorecard: () => ({
     start: () => Promise.resolve(),
     stop: () => {},
-    getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+    getMetrics: () => ({ byWindow: {} }),
     recordPrediction: () => {},
     recordPerpFill: () => {},
   }),
@@ -65,7 +65,6 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
           setStabilityState() {},
           getStabilityState: () => ({}),
           setFlushSetupState: (next) => { flushStates[i] = next },
-          setIndicatorWeights() {},
           computeSignals: () => ({ type: 'BUY', source: flushStates[i].armed ? 'flush-setup' : 'composite',
             score: 30, confidence: 0.5, timeframes: {}, trendGate: { open: false }, timestamp: Date.now() }),
         }

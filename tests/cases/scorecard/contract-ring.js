@@ -1,25 +1,16 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs/promises')
 const os = require('os')
 const path = require('path')
-const {
-  createScorecard,
-  addToHourTally,
-  hourTallyAccuracy,
-  pendingContractEntry,
-} = require('../../../src/updown/scorecard')
+const { createScorecard, pendingContractEntry } = require('../../../src/updown/scorecard')
 const { INDICATORS } = require('../../../src/updown/indicator-config')
-const { resolvePerpCorrect } = require('../../../src/updown/scorecard-analytics')
-const { tempDir, stopOnExit } = require('./temp-dir')
 
 const HOUR_MS = 3_600_000
 const T0 = Date.parse('2026-03-01T00:00:00.000Z')
 const io = { to: () => ({ emit() {} }) }
-const missingDir = path.join(os.tmpdir(), 'scorecard-hour-tally-missing-dir')
+const missingDir = path.join(os.tmpdir(), 'scorecard-contract-ring-missing-dir')
 
-// Indicators disagree so the adaptive weights have real training data.
 const buySignal = () => {
   const scores = Object.fromEntries(INDICATORS.map((ind, i) => [ind, i % 2 ? 30 : -30]))
   return { type: 'BUY', score: 30, timeframes: { '1m': { score: 30, scores }, '5m': { score: 30, scores }, '15m': { score: -30, scores }, '1h': { score: 30, scores } } }
@@ -36,56 +27,7 @@ const runMinutes = async (t, minutes) => {
   await new Promise(resolve => setImmediate(resolve))
 }
 
-describe('byHour spans days and contract settlements stay out of the window ring (#2496)', () => {
-  it('keeps every UTC hour of a 48 h run and re-seeds the same tallies on restart', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 })
-    const records = []
-    const live = createScorecard({
-      io, lastPriceFn: wavyPrice, scorecardDir: missingDir,
-      journalWriter: async record => { records.push(record) },
-    })
-    t.after(() => live.stop())
-    await live.start(buySignal)
-    // 48 h of samples plus an hour for the last 1h windows to settle.
-    await runMinutes(t, 49 * 60 + 1)
-    const byHour = live.getMetrics().byHour
-    live.stop()
-
-    const outcomes = records.filter(r => r.type === 'outcome')
-    assert.deepEqual(Object.keys(byHour).map(Number).sort((a, b) => a - b), Array.from({ length: 24 }, (_, h) => h))
-    const tally = {}
-    const dayOne = {}
-    const dayTwo = {}
-    const startOfDayTwo = T0 + 24 * HOUR_MS
-    for (const outcome of outcomes) {
-      addToHourTally(tally, outcome, resolvePerpCorrect)
-      const day = Date.parse(outcome.predictionTs) < startOfDayTwo ? dayOne : dayTwo
-      addToHourTally(day, outcome, resolvePerpCorrect)
-    }
-    assert.deepEqual(byHour, hourTallyAccuracy(tally))
-    for (let h = 0; h < 24; h++) {
-      assert.ok(dayOne[h].total > 0, `day one has hour ${h}`)
-      assert.equal(byHour[h].total, dayOne[h].total + dayTwo[h].total, `hour ${h} includes the previous day`)
-    }
-    assert.ok(live.getMetrics().totalEvaluated <= 2000, 'the window ring itself stays bounded')
-
-    // Restart from the journals this run wrote, at the moment the run stopped.
-    const stoppedAt = Date.now()
-    t.mock.timers.reset()
-    t.mock.timers.enable({ apis: ['Date'], now: stoppedAt })
-    const dir = tempDir(t, 'scorecard-hour-tally-')
-    const byDay = new Map()
-    for (const record of records) {
-      const day = record.ts.slice(0, 10)
-      byDay.set(day, [...(byDay.get(day) ?? []), JSON.stringify(record)])
-    }
-    for (const [day, lines] of byDay) await fs.writeFile(path.join(dir, `${day}.jsonl`), lines.join('\n') + '\n')
-    const restarted = createScorecard({ io, lastPriceFn: () => 100, scorecardDir: dir, journalWriter: async () => {} })
-    t.after(() => restarted.stop())
-    await restarted.start(() => null)
-    assert.deepEqual(restarted.getMetrics().byHour, byHour)
-  })
-
+describe('contract settlements stay out of the window ring (#2496)', () => {
   it('settles 1,500 contract predictions without evicting window outcomes', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 })
     const samples = 1500
@@ -113,8 +55,6 @@ describe('byHour spans days and contract settlements stay out of the window ring
       Object.fromEntries(Object.entries(after.byWindow).map(([w, m]) => [w, m.total])),
       Object.fromEntries(Object.entries(before.byWindow).map(([w, m]) => [w, m.total])),
     )
-    assert.deepEqual(after.adaptiveWeights, before.adaptiveWeights)
-    assert.deepEqual(after.byHour, before.byHour)
   })
 
   it('keeps no timeframes in a pending contract entry', () => {
