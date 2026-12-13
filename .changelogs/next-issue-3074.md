@@ -1,0 +1,1 @@
+- Changed: the docs guard now also fails when a function or constant named in the engineering docs no longer appears in tracked source, when a bare file name in the AGENTS.md module index is missing, or when a named config or root file is not tracked.
