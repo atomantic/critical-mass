@@ -91,6 +91,10 @@ describe('resolveEntryBudget', () => {
     assert.deepEqual(resolveEntryBudget(5, 100, 5), { action: 'place', sizeUsdc: 5 });
   });
 
+  it('keeps the last cent of an exactly funded order', () => {
+    assert.deepEqual(resolveEntryBudget(100, 73.0432, 72.32), { action: 'place', sizeUsdc: 72.32 });
+  });
+
   it('skips (no cooldown) when the balance is unverifiable', () => {
     assert.deepEqual(resolveEntryBudget(100, null, MIN), { action: 'skip' });
   });

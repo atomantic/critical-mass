@@ -109,7 +109,8 @@ const WALLET_FEE_HEADROOM = 0.01;
  * @param {number} availableQuote
  * @returns {number}
  */
-const spendableQuote = (availableQuote) => Math.floor(availableQuote / (1 + WALLET_FEE_HEADROOM) * 100) / 100;
+// The epsilon keeps float error from dropping a cent off an exact fit (73.0432 → 72.32).
+const spendableQuote = (availableQuote) => Math.floor(availableQuote / (1 + WALLET_FEE_HEADROOM) * 100 + 1e-6) / 100;
 
 /**
  * Decide how much USDC an entry can actually spend, given the requested size,
