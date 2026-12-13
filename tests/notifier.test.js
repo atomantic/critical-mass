@@ -1040,11 +1040,15 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.equal(calls.length, 1);
     assert.equal(saved().length, 1);
 
+    emit('buy_filled', 'live');
+    for (let i = 0; i < 5; i++) await flushMicrotasks();
+    assert.equal(calls.length, 1, 'a trade event does not hurry the retry');
+
     down = false;
     t.mock.timers.tick(5 * 60 * 1000);
     for (let i = 0; i < 5; i++) await flushMicrotasks();
-    assert.equal(calls.length, 2);
-    assert.match(calls[1].body.text, /RETRIED/);
+    const texts = calls.slice(1).map((call) => call.body.text);
+    assert.equal(texts.filter((text) => text.includes('RETRIED')).length, 1);
     assert.deepEqual(saved(), []);
   });
 

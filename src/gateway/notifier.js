@@ -177,6 +177,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
   let held = [];
   let heldDropped = 0;
   let digestInFlight = false;
+  let retryAt = 0;
   let quietTimer = null;
   let tradeHandler = null;
   const pendingSends = new Set();
@@ -463,7 +464,8 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       if (!(await sendTelegram(group.join(DIGEST_SEPARATOR)))) return false;
       const delivered = new Set(items.splice(0, group.length));
       held = held.filter((entry) => !delivered.has(entry));
-      heldDropped -= noticePending;
+      // Switching notifications off mid-send may already have reset the count.
+      heldDropped = Math.max(0, heldDropped - noticePending);
       noticePending = 0;
       persistHeld();
       stats.queueDepth = queueDepth();
@@ -480,6 +482,8 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       armQuietTimer();
       return;
     }
+    // A failed digest waits for its retry timer; trade events must not hurry it.
+    if (Date.now() < retryAt) return;
     clearQuietTimer();
     digestInFlight = true;
     trackSend(sendDigest()).then((sent) => {
@@ -490,6 +494,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
         return;
       }
       clearQuietTimer();
+      retryAt = Date.now() + DIGEST_RETRY_MS;
       quietTimer = setTimeout(() => {
         quietTimer = null;
         releaseHeld();
@@ -640,6 +645,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       held = Array.isArray(saved.held) ? saved.held : [];
       heldDropped = Number(saved.heldDropped) || 0;
     }
+    retryAt = 0;
     releaseHeld();
 
     notifierLogger.info('ℹ️ 📨 Notifier started', { action: 'start' });
@@ -722,7 +728,9 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       // otherwise sit unused until the process restarts (issue #426).
       scheduleDailySummary();
       // The quiet-hours window may have moved or been switched off.
+      // Saved settings may also have fixed what failed the last digest.
       clearQuietTimer();
+      retryAt = 0;
       releaseHeld();
     }
     notifyStatsChanged();
