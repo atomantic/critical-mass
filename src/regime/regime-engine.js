@@ -16,12 +16,9 @@ const { trackPendingWrite } = require('../storage/pending-writes');
  */
 
 const { getAdapter } = require('../adapters');
-const { getUnaccountedFills } = require('../ledger/sync-fills');
-const { createFillDriftClassifier } = require('../ledger/fill-drift-classifier');
-const { getRegimeConfig, updateRegimeConfig, getBaseCurrency, getQuoteCurrency, getConfiguredFunds, loadConfig, normalizeExchangeBlock } = require('../config/config-utils');
+const { getRegimeConfig, updateRegimeConfig, getBaseCurrency } = require('../config/config-utils');
 const { LEGACY_CELESTIAL_FLAG } = require('../config/config-schema');
 const { createFillLedger, FillValidationError } = require('../ledger/fill-ledger');
-const { clearCycleBuysBaseline } = require('../ledger/cycle-buys-baseline');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('../ledger/buy-fill-correction');
 const { applySellCorrectionCapital } = require('../ledger/sell-fill-correction');
 const { createTradeWindow } = require('./trade-window');
@@ -41,7 +38,6 @@ const { createDryRunExecutor } = require('../engine/dry-run-executor');
 const { validateExecutor } = require('../engine/executor-contract');
 const { createTpOptimizer } = require('./tp-optimizer');
 const { createSizeOptimizer } = require('./size-optimizer');
-const { validateSizingFields } = require('./regime-sizing-contract');
 const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
@@ -54,7 +50,6 @@ const {
   LIFECYCLE,
   createInitialRegimePositionState,
   closeDrainedEmptyPosition,
-  returnPositionToActive,
 } = require('./regime-state-store');
 const { createEngineStatePersistence } = require('./regime-state-persistence');
 const { buildRegimeEngineStatus } = require('./regime-engine-status');
@@ -73,9 +68,11 @@ const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
 const { createEngineLocks, FILL_DRAIN_MS } = require('../engine/engine-locks');
-const { classifyResetSupersession, selectCarryForwardBuys } = require('./regime-cycle-reset');
+const { createCycleLifecycle } = require('./regime-cycle-lifecycle');
+const { createDriftMonitor } = require('./regime-drift-monitor');
+const { createOptimizerBridge } = require('./regime-optimizer-bridge');
 const { createTtlStore } = require('../storage/ttl-store');
-const { normalizeOrderStatusToFillData, makeFillDedupKey, isBuyAlreadyCommitted, isStrandedDustBody } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, makeFillDedupKey, isStrandedDustBody } = require('./regime-pure-helpers');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
 const { createFillHandler } = require('./regime-fill-handler');
@@ -516,10 +513,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Bumped by every stop(). A writer parked at the backup fence compares it
   // after the park to tell whether the engine was stopped meanwhile.
   let stopGeneration = 0;
-  // Number of cycle turnovers resetCycleLocked has performed. A reset with a
-  // captured baseline compares it (not the cycle id, which an operator
-  // recalculation can rename) to tell whether an earlier reset closed its cycle.
-  let cycleResetGeneration = 0;
   // Whether the latest metrics candle fetch failed (a degraded exchange); the
   // recovery pass holds off until a fetch succeeds.
   let lastMetricsFetchFailed = false;
@@ -573,8 +566,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   let reactiveFlashEpoch = 0;
   /** @type {Promise<void>|null} The one in-flight sweep; overlapping flashes coalesce onto it. */
   let flashCancelSweep = null;
-  /** @type {Promise<void>|null} In-flight close() buy-cancel sweep (entries + ladder rungs). */
-  let closeCancelSweep = null;
   // Bound on the sweep's wait for an already-dispatched entry to land (test-overridable).
   let flashEntryWaitMs = FILL_DRAIN_MS;
 
@@ -635,13 +626,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   let fillDriftInFlight = false;
   /** @type {AbortController|null} Cancels an in-flight drift sweep's history read on stop (issue #966). */
   let fillDriftAbort = null;
-  // Most recent drift verdict, surfaced on getState() so the UI/operator sees a
-  // leak without reading logs. null until the first sweep completes.
-  /** @type {import('../types').FillDrift|null} */
-  let fillDrift = null;
-  // Most recent "does the model cover what we actually hold" verdict, surfaced
-  // on getState() alongside fillDrift. null until the first sweep completes.
-  let positionCoverage = null;
   const MERGE_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
   const FILL_DEDUP_TTL_MS = 5 * 60 * 1000;
   const POLL_FILL_DEDUP_TTL_MS = 60 * 1000;
@@ -709,95 +693,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const ttlTimers = new Set();
 
   /**
-   * Handle TP optimizer adjustment
-   * Updates in-memory config and persists to config.json
-   * @param {Object} adjustment - Adjustment from optimizer
-   */
-  const handleTpAdjustment = (adjustment) => {
-    // Update in-memory config
-    config.tpMinPercent = adjustment.tpMinPercent;
-    config.tpMaxPercent = adjustment.tpMaxPercent;
-    config.holdbackRatio = adjustment.holdbackRatio;
-
-    // Persist to config.json — never from dry-run: paper tuning must not
-    // leak into the live config the fund reverts to (#2516).
-    if (!isDryRun) updateRegimeConfig(exchange, pair, {
-      tpMinPercent: adjustment.tpMinPercent,
-      tpMaxPercent: adjustment.tpMaxPercent,
-      holdbackRatio: adjustment.holdbackRatio,
-    });
-
-    tradeEvents.emitTradeEvent('tp_adjusted', exchange, `TP adjusted: ${adjustment.tpMinPercent}%-${adjustment.tpMaxPercent}%`, {
-      ...fundEventData,
-      tpMinPercent: adjustment.tpMinPercent,
-      tpMaxPercent: adjustment.tpMaxPercent,
-      holdbackRatio: adjustment.holdbackRatio,
-      reason: adjustment.reason,
-    });
-  };
-
-  /**
-   * Handle Size optimizer adjustment
-   * Updates in-memory config and persists to config.json
-   * @param {Object} adjustment - Adjustment from optimizer
-   */
-  const handleSizeAdjustment = (adjustment) => {
-    // Reject adjustments that manual saves would refuse, before touching
-    // memory or persistence (issue #867).
-    const sizingErrors = validateSizingFields(adjustment);
-    if (sizingErrors.length > 0) {
-      logger.warn(`⚠️ [${exchange}] Size adjustment rejected, config unchanged: ${sizingErrors.join("; ")}`);
-      return;
-    }
-
-    const updates = {
-      baseSizeUsdc: adjustment.baseSizeUsdc,
-      maxUsdcDeployed: adjustment.maxUsdcDeployed,
-    };
-
-    // Optionally update max cycle buys
-    if (adjustment.maxCycleBuys !== undefined) {
-      updates.maxCycleBuys = adjustment.maxCycleBuys;
-      config.maxCycleBuys = adjustment.maxCycleBuys;
-    }
-
-    // Update in-memory config
-    config.baseSizeUsdc = adjustment.baseSizeUsdc;
-    config.maxUsdcDeployed = adjustment.maxUsdcDeployed;
-
-    // Persist to config.json (never from dry-run, #2516)
-    if (!isDryRun) updateRegimeConfig(exchange, pair, updates);
-
-    tradeEvents.emitTradeEvent('size_adjusted', exchange, `Size adjusted: base=$${adjustment.baseSizeUsdc}`, {
-      ...fundEventData,
-      baseSizeUsdc: adjustment.baseSizeUsdc,
-      maxUsdcDeployed: adjustment.maxUsdcDeployed,
-      maxCycleBuys: adjustment.maxCycleBuys,
-      reason: adjustment.reason,
-    });
-  };
-
-  /**
-   * Record a completed body TP for the TP optimizer.
-   * @param {{entryPrice: number, fillPrice: number, closesCycle: boolean}} fill
-   */
-  const recordBodyFillForOptimizer = ({ entryPrice, fillPrice, closesCycle }) => {
-    if (!config.tpAutoManaged) return;
-
-    const adjustment = tpOptimizer.recordBodyFill({
-      actualTpPct: entryPrice > 0 ? (fillPrice / entryPrice - 1) * 100 : 0,
-      closesCycle,
-      volBaseline: marketState.volBaseline || 0,
-      atr5m: marketState.atr5m,
-      lastPrice: marketState.lastPrice,
-    });
-
-    if (adjustment) {
-      handleTpAdjustment(adjustment);
-    }
-  };
-
-  /**
    * Hand a closed (drained) fund to the host's onLifecycleClosed callback on the
    * next tick, so teardown never waits on the call stack that requested it.
    * The whole deferral + async callback is one tracked pending write (visible
@@ -813,138 +708,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }).catch((err) => logger.warn(`⚠️ [${exchange}] onLifecycleClosed callback error: ${err.message}`, { error: err.message }));
   };
 
-  /**
-   * Record cycle completion for Size optimizer
-   *
-   * Build the optimizer's equity input from verified free quote and open fund
-   * commitments. Feeding the configured cap back in would shrink it on every
-   * evaluation (#694).
-   *
-   * @param {{stepsUsed: number, capitalDeployed: number}} cycleData
-   * @returns {Promise<void>}
-   */
-  const recordCycleForSizeOptimizer = (cycleData) => fencedWrite(`engine-size-optimizer:${fundLabel}`, async () => {
-    if (!config.sizeAutoManaged) return;
-
-    // getAccountBalance is ACCOUNT-wide, not fund-scoped (same caveat as
-    // checkPositionCoverage above). With two+ funds on this exchange sharing
-    // a quote currency (e.g. BTC-USDC and ETH-USDC both settling in USDC),
-    // each fund's optimizer would otherwise see the WHOLE shared wallet and
-    // could independently ratchet its OWN maxUsdcDeployed up toward ~90% of
-    // that shared total — over-committing capital across sibling funds
-    // (issue #694). Skip the fetch in that case, the same way
-    // checkPositionCoverage skips its check, rather than act on unsound data.
-    //
-    // A fund's configured identity `pair` and its actual traded `productId`
-    // can differ by quote currency (a documented, supported override — see
-    // productIdMatchesPair in config-utils.js), so comparing raw `f.pair`
-    // quote currencies can UNDER-count true sharing.
-    // Resolve each candidate's EFFECTIVE traded quote from its RAW per-pair
-    // config block, not getFundConfig()/getRegimeConfig() (both DEFAULTS/
-    // regime-merged results, so `.productId` is NEVER falsy there — it
-    // silently reads back DEFAULTS.productId = 'BTC-USDC' for any fund with
-    // no explicit override, making `|| f.pair` dead code and misclassifying
-    // every such fund as quoting USDC; this exact trap was already
-    // worked around the same way in config-snapshot.js buildConfigSnapshot —
-    // the fund's raw `productId`, falling back to its pair).
-    const quoteCurrency = getQuoteCurrency(productId);
-    const sharingQuote = getConfiguredFunds()
-      .filter(f => f.exchange === exchange)
-      .filter(f => {
-        const rawBlock = normalizeExchangeBlock(loadConfig().exchanges?.[f.exchange] || {}).pairs?.[f.pair];
-        return getQuoteCurrency(rawBlock?.productId ?? f.pair) === quoteCurrency;
-      });
-
-    // A failed/unavailable/ambiguous fetch (including an adapter with no
-    // getAccountBalance at all — some test/legacy adapters) passes 0. When
-    // the fetch was skipped for sharing ambiguity specifically, ALSO force
-    // sizeOptimizer's cached lastKnownBalance back to unset — a fund that
-    // used to be the sole holder of this quote currency (balance previously
-    // recorded) but now shares it with a newly-added sibling must not keep
-    // evaluating against that now-unscoped stale value forever. A plain
-    // fetch failure/missing method is NOT forced this way
-    // — sizeOptimizer.recordCycle() already treats availableBalance<=0 there
-    // as "no fresh reading" and correctly keeps the last verified balance,
-    // since a transient failure is expected to recover on its own.
-    const balanceAmbiguous = sharingQuote.length > 1;
-    const quoteBalance = !balanceAmbiguous
-      ? await lookupOrNull('getAccountBalance', quoteCurrency, adapter.getAccountBalance(quoteCurrency))
-      : null;
-    const availableQuote = quoteBalance ? Number(quoteBalance.available ?? NaN) : NaN;
-
-    // This now runs AFTER resetCycle() at every call site (issue #694) —
-    // every caller awaits resetCycle() but then invokes this
-    // function WITHOUT awaiting it (fire-and-forget, .catch()'d at the call
-    // site) so its own network round-trip (adapter.getAccountBalance, up to
-    // a 30s exchange timeout) never delays the caller's own
-    // saveLiveState()/fillLedger.persist()/saveDryRunState() from durably
-    // persisting the already-completed cycle close. A
-    // crash during this call loses only this one best-effort optimizer stats
-    // sample, never P&L-critical state. Any throw here (sizeOptimizer.
-    // recordCycle()'s own bookkeeping, or handleSizeAdjustment()'s
-    // updateRegimeConfig disk write) is therefore also caught and swallowed
-    // internally, so it can never become an unhandled rejection.
-    try {
-      if (balanceAmbiguous) {
-        sizeOptimizer.invalidateBalance();
-      }
-      // Open bodies are valued at cost. The wallet's free quote already
-      // excludes live buy holds, so add the remaining commitments once.
-      // Paper orders never reduce that wallet's quoted available balance.
-      let fundEquity = 0;
-      if (Number.isFinite(availableQuote) && availableQuote >= 0) {
-        fundEquity = availableQuote;
-        if (!isDryRun) {
-          fundEquity += getAllocatedCapital();
-          // Partial-fill booking shrinks these tracked rows by the cost
-          // booked into a body, so sizeUsdc is already the remaining hold.
-          for (const order of [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]) {
-            fundEquity += order.sizeUsdc || 0;
-          }
-        }
-      }
-      const adjustment = sizeOptimizer.recordCycle({
-        stepsUsed: cycleData.stepsUsed || 0,
-        capitalDeployed: cycleData.capitalDeployed || 0,
-        completedAt: Date.now(),
-        availableBalance: fundEquity,
-      });
-
-      if (adjustment) {
-        handleSizeAdjustment(adjustment);
-      }
-    } catch (err) {
-      logger.warn(`⚠️ [${exchange}] Size optimizer recording failed (non-fatal): ${err.message}`, { error: err.message });
-    }
-  });
-
-  /**
-   * Re-save after recordCycleForSizeOptimizer's detached (fire-and-forget)
-   * call resolves, so its result isn't left only in memory (issue #694).
-   * Guarded: this runs inside a `.finally()` on a promise
-   * chain nobody awaits, so an unguarded throw (e.g. a disk fault —
-   * ENOSPC/EACCES/EROFS — surfacing from saveLiveState()/fillLedger.persist())
-   * would be a genuinely unhandled promise rejection, which can crash a live
-   * trading process with resting orders on the exchange — precisely the
-   * hazard saveLiveStateGuarded exists to prevent for every other background
-   * caller in this file.
-   */
-  const resaveAfterSizeOptimizerLive = () => {
-    try {
-      saveLiveStateGuarded('size-optimizer-record');
-      fillLedger.persist();
-    } catch (err) {
-      logger.warn(`⚠️ [${exchange}] Post-size-optimizer state save failed (non-fatal): ${err.message}`, { error: err.message });
-    }
-  };
-  const resaveAfterSizeOptimizerDryRun = () => {
-    try {
-      saveDryRunState();
-    } catch (err) {
-      logger.warn(`⚠️ [${exchange}] Post-size-optimizer dry-run state save failed (non-fatal): ${err.message}`, { error: err.message });
-    }
-  };
-
   // Cohesive per-fund context passed to every satellite. Live mutable runtime
   // fields are exposed as read-only getters so satellites read current state
   // without per-field closure thunks.
@@ -958,7 +721,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     get isRunning() { return isRunning; },
     get macroRegime() { return macroRegime; },
     get productDetails() { return productDetails; },
-    get cycleResetGeneration() { return cycleResetGeneration; },
+    // cycleLifecycle is declared below; satellites only read this at runtime.
+    get cycleResetGeneration() { return cycleLifecycle.getCycleResetGeneration(); },
     get flashCancelSweep() { return flashCancelSweep; },
     get lastMetricsFetchFailed() { return lastMetricsFetchFailed; },
     getAdapter: () => adapter,
@@ -995,6 +759,20 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     isDryRun ? () => orderExecutor.getFilledOrders() : undefined,
     productId
   );
+
+  // Optimizer bridge (regime-optimizer-bridge): records body TP fills and
+  // cycle closes for the TP / size optimizers and applies their adjustments
+  // to the fund config. getAllocatedCapital is declared below.
+  const {
+    handleTpAdjustment, handleSizeAdjustment,
+    recordBodyFillForOptimizer, recordCycleForSizeOptimizer,
+    resaveAfterSizeOptimizerLive, resaveAfterSizeOptimizerDryRun,
+  } = createOptimizerBridge({
+    ctx: fundContext,
+    fundEventData, tpOptimizer, sizeOptimizer, fencedWrite,
+    getAllocatedCapital: () => getAllocatedCapital(),
+    saveLiveStateGuarded, saveDryRunState,
+  });
 
   const autoCloseDrainedFund = () => {
     // Do not auto-close a draining fund while uncancelled buy orders still
@@ -1256,6 +1034,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // share ONE fillDrainMs budget, so stop()'s waits stay inside the
       // shutdown watchdog's budget (engine-shutdown.js).
       const drainDeadline = Date.now() + fillDrainMs;
+      const closeCancelSweep = cycleLifecycle.getCloseCancelSweep();
       const inFlightSweeps = [
         flashCancelSweep && { name: 'flash entry cancel', promise: flashCancelSweep },
         closeCancelSweep && { name: 'close buy cancel', promise: closeCancelSweep },
@@ -1933,258 +1712,14 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
   };
 
-  /**
-   * Ledger-only position coverage (issue #607). `net` is Σ buys − Σ sells over
-   * the fill ledger; `heldOpen` is the quantity the per-buy consumption model
-   * still holds open. Two readings:
-   *   unmodelled    = net − inBodies − reserves — the exchange-balance
-   *                   identity with the ledger standing in for the balance
-   *   untrackedOpen = heldOpen − inBodies — open buy inventory no body tracks
-   *                   (exact for sells booked with consumption records;
-   *                   pre-#607 history still closes on sellOrderId)
-   * plus `untrackedSold`: Σ size of foreign (`untrackedSell`) sells (issue
-   * #750). They are already inside `net`, so they push `unmodelled` negative
-   * by their size; the field says how much of that gap they explain, since
-   * the engine does not guess whether they drew down reserves or position.
-   * @param {number} inBodies - Σ body.assetQty
-   * @returns {{net: number, heldOpen: number, inBodies: number, reserves: number, unmodelled: number, untrackedOpen: number, untrackedSold: number}}
-   */
-  const computeLedgerCoverage = (inBodies) => {
-    const derived = fillLedger.getDerivedRealizedPnL();
-    const net = derived.ledgerNetAsset || 0;
-    const heldOpen = derived.heldOpenAssetQty || 0;
-    const reserves = derived.realizedAssetPnL || 0;
-    return {
-      net: roundAsset(net),
-      heldOpen: roundAsset(heldOpen),
-      inBodies: roundAsset(inBodies),
-      reserves: roundAsset(reserves),
-      unmodelled: roundAsset(net - inBodies - reserves),
-      untrackedOpen: roundAsset(heldOpen - inBodies),
-      untrackedSold: roundAsset(derived.untrackedSellQty || 0),
-    };
-  };
-
-  /**
-   * Assert the position model covers every unit of base currency the account
-   * actually holds: `balance == Σ body.assetQty + realizedAssetPnL (reserves)`.
-   * Anything left over is asset the engine bought and never sold but no longer
-   * tracks — it will never get a take-profit and shows up nowhere in the UI.
-   * The ledger-only reading of the same identity (computeLedgerCoverage) is
-   * always surfaced as `positionCoverage.ledger`, and warned on when the
-   * exchange balance cannot be used.
-   * Detect-only, like the rest of this sweep.
-   * @returns {Promise<void>}
-   */
-  const checkPositionCoverage = async () => {
-    const inBodies = (positionState.celestialBodies || []).reduce((sum, b) => sum + (b.assetQty || 0), 0);
-    // A resting TP holds asset the body still owns, so tiny rounding is normal;
-    // anything the exchange min-size could trade is not.
-    const tolerance = Number(productDetails?.baseMinSize) || 0;
-
-    // The same identity from the fill ledger alone (issue #607): the ledger's
-    // net position stands in for the exchange balance, and the per-buy
-    // consumption model says which of it is still open. Needs no exchange
-    // call, so it also covers funds the balance check below cannot.
-    const ledger = computeLedgerCoverage(inBodies);
-    // Flagged foreign (`untrackedSell`) sells pull `unmodelled` negative by up
-    // to their size; whether the operator has since absorbed them into bodies
-    // or reserves is unknown, so a negative gap no larger than their total is
-    // explained and does not warn. Anything beyond that, or positive, does.
-    const hasLedgerGap = ledger.unmodelled > tolerance || ledger.unmodelled < -(ledger.untrackedSold + tolerance);
-    const ledgerCoverage = { ledger, tolerance, hasLedgerGap };
-    const reportLedgerGap = () => {
-      if (!hasLedgerGap) return;
-      logger.warn(
-        `⚖️ [${exchange}] Ledger coverage gap: ledger nets ${ledger.net} ${baseCurrency}, model accounts for ${roundAsset(ledger.inBodies + ledger.reserves)} `
-        + `(${ledger.inBodies} in bodies + ${ledger.reserves} reserves) — ${ledger.unmodelled} ${baseCurrency} untracked; ledger holds ${ledger.heldOpen} ${baseCurrency} of buys open`
-        + (ledger.untrackedSold > 0 ? `; ${ledger.untrackedSold} ${baseCurrency} left via untracked (foreign) sells` : ''),
-        { pair: productId, ...ledger }
-      );
-    };
-
-    // getAccountBalance is ACCOUNT-wide, not fund-scoped. When the operator
-    // declared that the account trades or holds this asset outside the fund,
-    // or two funds on one exchange share a base currency (the sibling's
-    // holdings read as this fund's gap), the invariant is unsound and the check
-    // is skipped rather than allowed to cry wolf every sweep.
-    const sharingBase = getConfiguredFunds()
-      .filter(f => f.exchange === exchange && getBaseCurrency(f.pair) === baseCurrency);
-    const skipped = config.outsideAccountActivity ? 'outside account activity'
-      : sharingBase.length > 1 ? `${sharingBase.length} funds on ${exchange} share ${baseCurrency}`
-        : null;
-    if (skipped) {
-      positionCoverage = { checkedAt: Date.now(), skipped, ...ledgerCoverage };
-      reportLedgerGap();
-      return;
-    }
-    const balance = await adapter.getAccountBalance(baseCurrency);
-    const onExchange = Number(balance?.total);
-    if (!Number.isFinite(onExchange)) {
-      positionCoverage = { checkedAt: Date.now(), skipped: 'account balance unavailable', ...ledgerCoverage };
-      reportLedgerGap();
-      return;
-    }
-
-    const reserves = positionState.realizedAssetPnL || 0;
-    const unmodelled = roundAsset(onExchange - inBodies - reserves);
-    positionCoverage = {
-      checkedAt: Date.now(),
-      onExchange: roundAsset(onExchange),
-      inBodies: roundAsset(inBodies),
-      reserves: roundAsset(reserves),
-      unmodelled,
-      ...ledgerCoverage,
-    };
-
-    if (Math.abs(unmodelled) <= tolerance) return;
-
-    // Account-wide balance includes holdings the engine never managed, so this
-    // is informational; the ledger-only gap above is the actionable warning.
-    logger.info(
-      `⚖️ [${exchange}] Position coverage gap: exchange holds ${roundAsset(onExchange)} ${baseCurrency}, model accounts for ${roundAsset(inBodies + reserves)} `
-      + `(${roundAsset(inBodies)} in ${(positionState.celestialBodies || []).length} bodies + ${roundAsset(reserves)} reserves) — ${unmodelled} ${baseCurrency} untracked`
-      + (ledger.untrackedSold > 0 ? `; ${ledger.untrackedSold} ${baseCurrency} left via untracked (foreign) sells` : ''),
-      { pair: productId, ...positionCoverage, bodies: (positionState.celestialBodies || []).length }
-    );
-  };
-
-  /**
-   * Whether the ledger or fund state already holds this order: ledger rows,
-   * a body's buy order or TP, or a pending entry/ladder order.
-   * @param {string} orderId
-   * @returns {boolean}
-   */
-  const fundKnowsOrder = (orderId) =>
-    fillLedger.getFillsForOrder(orderId).length > 0
-    || (positionState.celestialBodies || []).some(b => b.tpOrderId === orderId || (b.buyOrders || []).some(o => o.orderId === orderId))
-    || [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])].some(o => o.orderId === orderId);
-
-  // Verdicts live as long as the engine: an order's client order id never changes.
-  const fillDriftClassifier = createFillDriftClassifier({
-    exchange, pair, logger,
-    getOrder: (orderId) => adapter.getOrder(orderId),
-    isKnownToFund: fundKnowsOrder,
+  // Detect-only ledger drift sweep and position-coverage check
+  // (regime-drift-monitor). Owns the published `fillDrift` / `positionCoverage`
+  // verdicts; the sweep's cadence stays here (scheduleFillDriftSweep).
+  const driftMonitor = createDriftMonitor({
+    ctx: fundContext,
+    getManualTradeStore: () => callbacks.getManualTradeStore?.(),
   });
-
-  /** Net asset / USD of a set of unaccounted orders (a buy adds, a sell subtracts). */
-  const netDrift = (orders) => ({
-    netAsset: roundAsset(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalBtc : -o.totalBtc), 0)),
-    // Netted like `netAsset` — a gross sum would report a matched missing
-    // buy+sell as ~0 net asset but double the dollars.
-    usd: roundUSDC(orders.reduce((sum, o) => sum + (o.side === 'buy' ? o.totalUsdc : -o.totalUsdc), 0)),
-  });
-
-  /**
-   * Detect-only sweep: ask the exchange for every fill since engine start and
-   * report the ones the local ledger never recorded. Runs on its own timer
-   * (fillDriftSweepMs), never under the reconcile lock.
-   *
-   * This exists because nothing else notices. Gemini has no order-events WS, so
-   * a fill is only ever recorded if the order was still in the executor's
-   * in-memory pendingOrders map when the poll ran; lose that entry and the fill
-   * is gone silently and permanently. Detection is deliberately NOT repair —
-   * auto-ingesting historical fills into a live engine would re-open cycle and
-   * cost-basis accounting mid-flight. Repair stays an operator action, one order
-   * at a time: the dashboard banner links to Manual Trades, whose "Import buy"
-   * (importBuy in manual-trade-import.js) re-reads that order's fills from the
-   * exchange and books them into a body at their real cost.
-   *
-   * Each unaccounted order is classified own / foreign / unknown (see
-   * fill-drift-classifier.js): the fund's own missed fills are published under
-   * `fillDrift.own` and logged at warn; foreign activity stays at info, and is
-   * not logged at all when the fund sets `outsideAccountActivity`.
-   * Dismissed Manual Trades orders, orders recorded as outside this fund, and
-   * orders whose ledger size already covers the exchange size are excluded.
-   * Still read-only.
-   *
-   * It also checks the second, independent way asset can go missing: the ledger
-   * can be complete while the POSITION MODEL still fails to represent what the
-   * account holds. Before issue #607, `heldOpenAssetQty` decided a buy was
-   * closed on a boolean — `sellOrderId` set and that sell has fills — with no
-   * quantity check, and `sellOrderId` is re-stamped across merges and TP
-   * replacements. So a buy order only partly sold counted as fully closed and
-   * its unsold remainder disappeared from the model: bought, never sold, in no
-   * body, no TP, invisible. gemini/ETHUSD was carrying 1.14 ETH in that state.
-   * Sells now record per-buy consumption, but pre-#607 history still closes on
-   * the boolean, so this asserts `balance == Σ body.assetQty + reserves`.
-   *
-   * The verdict below is published only from a COMPLETE history read:
-   * getUnaccountedFills resolves after the adapter has walked the whole
-   * requested range (resumably, in bounded steps — issue #966) and reports
-   * failure otherwise, so a partial traversal never updates `fillDrift`.
-   * @param {AbortSignal} [signal] - Cancels the history read when the engine stops
-   * @returns {Promise<void>}
-   */
-  const sweepLedgerDrift = async (signal) => {
-    const startDate = new Date(positionState.engineStartTime).toISOString();
-    // Orders the operator dismissed in Manual Trades are not drift.
-    const manualTradeStore = callbacks.getManualTradeStore?.() ?? null;
-    const result = await getUnaccountedFills(exchange, fillLedger, manualTradeStore, { startDate, pair: productId, signal });
-    if (signal?.aborted) return;
-    if (!result.success) {
-      logger.warn(`⚠️ [${exchange}] Ledger drift sweep failed: ${result.error}`, { error: result.error });
-      return;
-    }
-
-    const orders = result.unaccountedOrders || [];
-    const classified = await fillDriftClassifier.classify(orders, signal);
-    if (signal?.aborted) return;
-    const { netAsset: asset, usd } = netDrift(orders);
-    const own = netDrift(classified.own);
-    fillDrift = {
-      checkedAt: Date.now(),
-      fills: result.unaccountedCount,
-      orders: orders.length,
-      netAsset: asset,
-      usd,
-      orderIds: orders.slice(0, 20).map(o => o.orderId),
-      own: {
-        fills: classified.own.reduce((sum, o) => sum + o.fillCount, 0),
-        orders: classified.own.length,
-        netAsset: own.netAsset,
-        usd: own.usd,
-        orderIds: classified.own.slice(0, 20).map(o => o.orderId),
-      },
-      unknownOrders: classified.unknown.length,
-    };
-
-    if (fillDrift.own.orders > 0) {
-      logger.warn(
-        `🩸 [${exchange}] Ledger drift: ${fillDrift.own.fills} fill(s) across ${fillDrift.own.orders} of this fund's own order(s) are missing from the ledger — net ${own.netAsset} ${baseCurrency} / $${own.usd} since ${startDate}; orders ${fillDrift.own.orderIds.join(', ')}`,
-        { pair: productId, ownFills: fillDrift.own.fills, ownOrders: fillDrift.own.orders, netAsset: own.netAsset, usd: own.usd, since: startDate, orderIds: fillDrift.own.orderIds }
-      );
-    }
-
-    const otherOrders = [...classified.foreign, ...classified.unknown];
-    if (otherOrders.length > 0 && !config.outsideAccountActivity) {
-      // The exchange history is account-wide, so manual trades and other bots
-      // on this product land here too — expected, hence info rather than warn.
-      const other = netDrift(otherOrders);
-      const otherFills = otherOrders.reduce((sum, o) => sum + o.fillCount, 0);
-      const unclassified = classified.unknown.length > 0 ? `; ${classified.unknown.length} not yet classified` : '';
-      logger.info(
-        `🩸 [${exchange}] Ledger drift: ${otherFills} exchange fill(s) across ${otherOrders.length} order(s) not in the ledger (foreign activity expected${unclassified}) — net ${other.netAsset} ${baseCurrency} / $${other.usd} unaccounted since ${startDate}`,
-        {
-          pair: productId,
-          unaccountedFills: otherFills,
-          unaccountedOrders: otherOrders.length,
-          unknownOrders: classified.unknown.length,
-          netAsset: other.netAsset,
-          usd: other.usd,
-          since: startDate,
-          orderIds: otherOrders.slice(0, 20).map(o => o.orderId),
-        }
-      );
-    }
-
-    // After the drift verdict is logged, never before: this needs a second
-    // network call (the account balance), and a routine rejection there must not
-    // throw past the finding this sweep exists to report.
-    await checkPositionCoverage().catch(err => {
-      logger.warn(`⚠️ [${exchange}] Position coverage check failed: ${err.message}`, { error: err.message });
-    });
-  };
+  const { sweepLedgerDrift } = driftMonitor;
 
   /**
    * Schedule periodic reconciliation
@@ -2239,263 +1774,23 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     saveLiveStateGuarded,
   });
 
-  /**
-   * Finish a cycle reset a body TP close still owes (#766) — its fill booked
-   * the sell, then resetCycle threw, and the fill may never be re-delivered
-   * (the WS path does not retry; polling retries are bounded and lost on
-   * restart). Run from the reconcile tick, so it also covers a restart.
-   * Skipped while a sweep or fill is in flight (either may be finishing it).
-   */
-  const completeOwedCycleReset = async () => {
-    const owedFor = positionState.pendingCycleResetFor;
-    if (!owedFor) return;
-    if (engineLocks.isLadderBusy() || engineLocks.getFlags().fillInProgress > 0) return;
-    const preserveOpenBodyBuys = (positionState.celestialBodies || []).length > 0;
-    if (preserveOpenBodyBuys) {
-      logger.warn(`⚠️ [${exchange}] Owed cycle reset for ${String(owedFor).slice(0, 8)} will carry buys owned by the open body into the new cycle`);
-    }
-    logger.warn(`🔁 [${exchange}] Completing the cycle reset owed by ${String(owedFor).slice(0, 8)}`);
-    await resetCycle({ preserveOpenBodyBuys });
-    saveLiveState();
-    fillLedger.persist();
-  };
-
-  /**
-   * Reset for new cycle. Serialised with every other ladder sweep (#766):
-   * a TP close that lands mid-rebuild waits for it to finish, then cancels
-   * the ladder it just placed. Reentrant, so a reset reached from inside a
-   * sweep's own mid-cancel booking runs through.
-   *
-   * @param {{preserveOpenBodyBuys?: boolean, resetKind?: 'close'|'operator'}} [opts]
-   *   - Treat buys owned by currently open bodies as post-close fills when
-   *   paying an owed reset. Operator resets do not represent a completed
-   *   trading cycle for optimizer accounting.
-   * @returns {Promise<import('./regime-cycle-reset').CycleResetResult>}
-   */
-  const resetCycle = async ({ preserveOpenBodyBuys = false, resetKind = 'close' } = {}) => {
-    const turnoverKind = resetKind === 'operator' ? 'operator' : 'close';
-    // Buys that land while this reset waits its turn postdate the close just
-    // like the sweep's own (#711 — see resetCycleLocked), e.g. a rung of the
-    // ladder the in-flight rebuild just placed. Snapshot the closing cycle
-    // before queueing so they are carried too. An owed reset can also mark
-    // buys owned by currently open bodies as post-close fills.
-    let resetContext = null;
-    if (engineLocks.isLadderBusy() || preserveOpenBodyBuys) {
-      const cycleId = fillLedger.getCurrentCycleId();
-      const cycleFills = cycleFillsFor(cycleId);
-      const openBodyBuyTradeIds = preserveOpenBodyBuys
-        ? new Set(cycleFills
-          .filter(fill => fill.side === 'buy' && isBuyAlreadyCommitted(positionState.celestialBodies, fill.orderId))
-          .map(fill => fill.tradeId))
-        : new Set();
-      resetContext = {
-        requestedCycleId: cycleId,
-        baselineTurnoverGeneration: cycleResetGeneration,
-        resetCause: turnoverKind,
-        baselineTradeIds: new Set(cycleFills.filter(fill => !openBodyBuyTradeIds.has(fill.tradeId)).map(fill => fill.tradeId)),
-      };
-    }
-    return engineLocks.withLadderLock(() => resetCycleLocked(resetContext, turnoverKind), {
-      onTimeout: 'proceed',
-      label: 'Cycle reset',
-      exchange,
-    });
-  };
-
-  // The generation that closed each cycle. An operator turnover can supersede
-  // a queued TP reset without making that TP close a duplicate, and a later TP
-  // can close a different cycle before an earlier timed-out reset returns, so
-  // a single latest-close generation is not enough for close accounting.
-  const closeResetGenerationByCycleId = new Map();
-
-  /**
-   * A fresh ledger has no live cycle until its first reset: its fills are
-   * stamped null, so the closing "cycle" is the null-cycle rows.
-   * @param {string|null} cycleId - fillLedger.getCurrentCycleId() at call time
-   */
-  const cycleFillsFor = (cycleId) => (cycleId
-    ? fillLedger.getCurrentCycleFills()
-    : fillLedger.getAllFills().filter(f => f.cycleId == null));
-
-  /**
-   * @param {import('./regime-cycle-reset').CycleResetContext|null} queuedContext -
-   *   baseline captured before waiting; null means capture at lock entry
-   * @param {'close'|'operator'} [resetKind='close']
-   * @returns {Promise<import('./regime-cycle-reset').CycleResetResult>}
-   */
-  const resetCycleLocked = async (queuedContext, resetKind = 'close') => {
-    // Capture before the only await (ladder cancellation). Null is a real
-    // first-cycle identity; generation, not a recalculatable ID, detects turnover.
-    const closingCycleId = fillLedger.getCurrentCycleId();
-    const resetContext = queuedContext || {
-      requestedCycleId: closingCycleId,
-      baselineTurnoverGeneration: cycleResetGeneration,
-      baselineTradeIds: null,
-      resetCause: resetKind,
-    };
-    const queuedSupersession = classifyResetSupersession(resetContext, {
-      turnoverGeneration: cycleResetGeneration,
-      closeGenerationByCycleId: closeResetGenerationByCycleId,
-    });
-    if (queuedSupersession) {
-      logger.info(`🔄 [${exchange}] Queued cycle reset skipped — the cycle it was asked to close was already closed while it waited (now ${closingCycleId})`);
-      positionState.pendingCycleResetFor = null;
-      return queuedSupersession;
-    }
-    const closingCycleFills = () => cycleFillsFor(closingCycleId);
-    let preSweepTradeIds = resetContext.baselineTradeIds;
-    // A timed-out lock permits overlap: compare again after cancellation using
-    // the generation at entry, while retaining the originally requested cycle.
-    const sweepContext = { ...resetContext, baselineTurnoverGeneration: cycleResetGeneration };
-
-    // Cancel remaining ladder orders - check both positionState and executor tracking
-    const executorLadderOrders = orderExecutor.getPendingLadderOrders ? orderExecutor.getPendingLadderOrders() : [];
-    const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0) || executorLadderOrders.length > 0;
-    let cancelResult = null;
-    if (positionState.ladderActive || hasTrackedLadder) {
-      preSweepTradeIds = preSweepTradeIds || new Set(closingCycleFills().map(f => f.tradeId));
-      cancelResult = orderExecutor.cancelAllLadderOrders ? await orderExecutor.cancelAllLadderOrders() : { cancelled: 0, remainingTracked: 0 };
-      const cancelled = cancelResult?.cancelled || 0;
-      const partialFills = cancelResult?.partialFills || 0;
-      if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} unfilled ladder orders${partialFills > 0 ? ` (${partialFills} partially filled during the cancel and were booked)` : ''}`);
-      // Two resets that both timed out on the ladder lock can overlap here;
-      // only the first to finish its sweep turns the cycle over (#766).
-      const sweepSupersession = classifyResetSupersession(sweepContext, {
-        turnoverGeneration: cycleResetGeneration,
-        closeGenerationByCycleId: closeResetGenerationByCycleId,
-      });
-      if (sweepSupersession) {
-        logger.info(`🔄 [${exchange}] Cycle reset skipped after its sweep — a concurrent reset already turned the cycle over`);
-        return sweepSupersession;
-      }
-    }
-
-    // Reset ladder state — sync from executor tracking and retain any rung that
-    // failed to cancel, filled during cancel, or carries an unbooked known
-    // partial so nothing is silently dropped (#2810, #2812).
-    const ladderSync = syncLadderStateAfterCancel(positionState, orderExecutor, cancelResult);
-    if (ladderSync.hasRemaining) {
-      logger.warn(
-        `⚠️ [${exchange}] Cycle reset retained ${ladderSync.retainedCount} uncancelled/unbooked ladder order(s)`,
-        { remainingTracked: ladderSync.remainingTracked, orderIds: ladderSync.remainingOrders.map(o => o.orderId) }
-      );
-    }
-
-    // A one-off mode lasts one cycle; a one-off ladder with rungs retained
-    // above keeps its mark so booking them still ends it.
-    positionState.entryModeOverride = ladderSync.hasRemaining && positionState.entryModeOverride === 'ladder' ? 'ladder' : null;
-
-    // Reset cycle counters and entry tracking
-    positionState.cycleBuys = 0;
-    // A new cycle starts below; any auto-reset baseline named the closing one (#2487)
-    clearCycleBuysBaseline(positionState);
-    positionState.anchorPrice = 0;
-    positionState.scalingDisabled = false;
-    positionState.scalingDisabledReason = null;
-    entryEvaluator.resetCycleLatches();
-
-    // Position totals come only from the remaining bodies (zeros when none).
-    const bodies = positionState.celestialBodies || [];
-    celestialHierarchy.syncPositionState(positionState, bodies);
-
-    // Buys that landed during the sweep — ingested under the closing cycle
-    // (ingestFill stamps the cycle live at ingest time) but not in the
-    // pre-sweep snapshot. Sells stay put: a sell landing in that window closes
-    // buys of the cycle it was ingested under — so a window buy whose body a
-    // TP already closed (possible across a queued reset's wait, #766) stays
-    // with that sell in the closing cycle rather than splitting the pair. A
-    // TP only placed (sellOrderId is stamped at placement) does not count, and
-    // neither does a partial sale: a body that still owns the buy is open.
-    const windowBuys = preSweepTradeIds
-      ? closingCycleFills().filter(f => f.side === 'buy' && !preSweepTradeIds.has(f.tradeId))
-      : [];
-    // Snapshot sale evidence and body ownership synchronously at the same point
-    // as the original carry decision; a placed TP alone is not a booked sale.
-    const soldOrderIds = new Set();
-    const openBuyOrderIds = new Set();
-    for (const fill of windowBuys) {
-      if (fill.sellOrderId && fillLedger.getRecordedSizeForOrder(fill.sellOrderId) > 0) {
-        soldOrderIds.add(fill.sellOrderId);
-        if (isBuyAlreadyCommitted(bodies, fill.orderId)) openBuyOrderIds.add(fill.orderId);
-      }
-    }
-    const sweepBuys = selectCarryForwardBuys({ windowBuys, soldOrderIds, openBuyOrderIds });
-
-    // Persist the boundary in regime-state.json with the other operator-owned
-    // position state. The fill ledger remains the fallback for legacy state
-    // files that predate this marker.
-    positionState.activeCycleId = fillLedger.startNewCycle();
-    cycleResetGeneration++;
-    if (resetContext.resetCause === 'close') closeResetGenerationByCycleId.set(closingCycleId, cycleResetGeneration);
-    // Any completed turnover pays off a body TP close's owed reset (#766).
-    positionState.pendingCycleResetFor = null;
-    // Persist WHEN the cycle began too: it is the boundary recalculateCycles
-    // uses to fold null-cycle fills the engine missed during downtime into
-    // this cycle, and an empty post-reset cycle has no fill to infer it from (#705).
-    positionState.activeCycleStartedAt = fillLedger.getCurrentCycleStartedAt();
-
-    // Those sweep buys belong to the cycle just started: re-tag them, and
-    // count the orders a surviving body already owns toward the new cycle's
-    // buy steps — cycleBuys was zeroed above, and without this a mid-cancel
-    // body contributes nothing to the maxCycleBuys cap until a restart's
-    // ledger auto-correct (#711). A carried row no body owns yet (booking
-    // still in flight, or deferred to a retry) is counted by its own commit,
-    // which now lands in the new cycle.
-    if (sweepBuys.length > 0) {
-      for (const fill of sweepBuys) fillLedger.updateFillCycleId(fill.tradeId, positionState.activeCycleId);
-      const carriedOrderIds = [...new Set(sweepBuys.map(f => f.orderId))];
-      positionState.cycleBuys = carriedOrderIds.filter(id => isBuyAlreadyCommitted(bodies, id)).length;
-      fillLedger.persist();
-      logger.info(`🔀 [${exchange}] Carried ${sweepBuys.length} buy fill(s) (${carriedOrderIds.length} order(s)) that landed during the ladder cancel into ${positionState.activeCycleId}; cycleBuys=${positionState.cycleBuys}`, {
-        closingCycleId,
-        newCycleId: positionState.activeCycleId,
-        orderIds: carriedOrderIds,
-        cycleBuys: positionState.cycleBuys,
-      });
-    }
-    riskManager.resetCycleTracking();
-
-    const bodyCount = bodies.length;
-    const bodyLabel = bodyCount > 0 ? `, ${bodyCount} celestial bodies preserved` : '';
-    logger.info(`🔄 [${exchange}] Cycle reset, starting new cycle${bodyLabel}`);
-    // Only a reset that actually turned the cycle over reaches here — the
-    // stale/duplicate queued resets returned above without announcing.
-    tradeEvents.cycleReset(exchange, positionState.cyclesCompleted, positionState.realizedPnL || 0, {
-      ...fundEventData,
-      resetKind: resetContext.resetCause,
-      closedCycleId: closingCycleId,
-      cycleId: positionState.activeCycleId,
-    });
-
-    // If the fund is draining, this cycle's TP fill is the trigger to close —
-    // unless uncancelled buy orders or open bodies still remain (#2810). Defer
-    // the engine stop to next tick so the current call stack (saveLiveState,
-    // fillLedger.persist, etc.) finishes cleanly first.
-    if (positionState.lifecycle === LIFECYCLE.DRAINING) {
-      if (hasPendingBuyOrders() || bodies.length > 0) {
-        logger.warn(
-          `⚠️ [${exchange}] Fund cycle drained, but resting buy orders or open bodies still remain — keeping lifecycle DRAINING instead of closing`,
-          {
-            openBodies: bodies.length,
-            pendingLadderOrders: positionState.pendingLadderOrders?.length || 0,
-            pendingEntryOrders: positionState.pendingEntryOrders?.length || 0,
-          }
-        );
-      } else {
-        positionState.lifecycle = LIFECYCLE.CLOSED;
-        positionState.lifecycleChangedAt = Date.now();
-        positionState.lifecycleClosedCycle = positionState.cyclesCompleted;
-        logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
-        tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
-          ...fundEventData,
-          cyclesCompleted: positionState.cyclesCompleted,
-          reason: positionState.lifecycleReason,
-        });
-        scheduleLifecycleClosed();
-      }
-    }
-    return { turnedOver: true };
-  };
+  // Cycle turnover and the drain/close lifecycle (regime-cycle-lifecycle):
+  // resetCycle and the owed-reset catch-up, the drain/close buy-cancel sweeps,
+  // close() and reactivate(). Owns cycleResetGeneration and the in-flight
+  // close cancel sweep. entryEvaluator is declared below; only a reset reads it.
+  const cycleLifecycle = createCycleLifecycle({
+    ctx: fundContext,
+    fundEventData, riskManager,
+    getEntryEvaluator: () => entryEvaluator,
+    getStopGeneration: () => stopGeneration,
+    fencedWrite, invalidateEntryAdmission, scheduleLifecycleClosed,
+    saveLiveState, saveLiveStateGuarded, saveDryRunState,
+  });
+  const {
+    completeOwedCycleReset, resetCycle, resetCycleLocked,
+    hasPendingBuyOrders, sweepLadderOrdersForDrain, runCloseBuyCancelSweep,
+    close, reactivate,
+  } = cycleLifecycle;
 
   /**
    * Log hourly summary
@@ -2644,7 +1939,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     return buildRegimeEngineStatus({
       exchange, pair, isRunning, isDryRun, config, marketState, positionState,
       regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
-      orderExecutor, fillDrift, positionCoverage, calculateApyMetrics,
+      orderExecutor,
+      fillDrift: driftMonitor.getFillDrift(),
+      positionCoverage: driftMonitor.getPositionCoverage(),
+      calculateApyMetrics,
       tpOptimizer, sizeOptimizer, fillLedger,
     });
   };
@@ -2654,290 +1952,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    */
   const resume = () => {
     healthMonitor.resume();
-  };
-
-  /**
-   * True when the fund still has any resting reactive entry or ladder buy
-   * order tracked by either the executor or positionState.
-   * @returns {boolean}
-   */
-  const hasPendingBuyOrders = () => {
-    const counts = orderExecutor.getPendingCounts();
-    return counts.entries > 0
-      || counts.ladderEntries > 0
-      || (positionState.pendingEntryOrders?.length || 0) > 0
-      || (positionState.pendingLadderOrders?.length || 0) > 0
-      || positionState.ladderActive === true;
-  };
-
-  /**
-   * Locked body of the drain/close ladder cancel sweep (#2810). Callers MUST
-   * already hold the ladder lock (via `cancelLadderForClose` or an active
-   * placement's `abandonLadderPlacedDuringDrain`). Retains any rungs the
-   * executor failed to cancel, rungs that filled during cancel, or rungs with
-   * an unbooked known partial so nothing is silently dropped.
-   * @returns {Promise<void>}
-   */
-  const sweepLadderOrdersForDrain = async () => {
-    let executorLadderOrders = orderExecutor.getPendingLadderOrders
-      ? orderExecutor.getPendingLadderOrders()
-      : [];
-    const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
-      || executorLadderOrders.length > 0;
-    if (!positionState.ladderActive && !hasTrackedLadder) return;
-
-    // Ensure every saved ladder rung without an already-known partial fill is
-    // tracked by the executor before sweeping (e.g. if a previous restart
-    // loaded pendingLadderOrders with ladderActive=false and skipped restore).
-    if (!isDryRun && orderExecutor.restorePendingOrder && positionState.pendingLadderOrders?.length > 0) {
-      const trackedIds = new Set(executorLadderOrders.map(o => o.orderId));
-      let restored = false;
-      for (const saved of positionState.pendingLadderOrders) {
-        if (!saved?.orderId || trackedIds.has(saved.orderId) || (saved.knownFilledSize || 0) > 0) continue;
-        orderExecutor.restorePendingOrder(saved.orderId, {
-          type: 'ladder_entry',
-          price: saved.price,
-          size: saved.assetQty ?? (saved.price > 0 ? (saved.sizeUsdc || 0) / saved.price : 0),
-          sizeUsdc: saved.sizeUsdc,
-          ladderIndex: saved.ladderIndex,
-          placedAt: saved.placedAt || Date.now(),
-        });
-        trackedIds.add(saved.orderId);
-        restored = true;
-      }
-      if (restored && orderExecutor.getPendingLadderOrders) {
-        executorLadderOrders = orderExecutor.getPendingLadderOrders();
-      }
-    }
-
-    const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
-    let result = null;
-    let cancelError = null;
-    try {
-      result = orderExecutor.cancelAllLadderOrders
-        ? await orderExecutor.cancelAllLadderOrders()
-        : { cancelled: 0, remainingTracked: 0 };
-    } catch (err) {
-      cancelError = err;
-    }
-
-    const remainingOrders = orderExecutor.getPendingLadderOrders
-      ? orderExecutor.getPendingLadderOrders()
-      : [];
-    const remainingIds = new Set(remainingOrders.map(o => o.orderId));
-    const cancelled = result?.cancelled || 0;
-    const partialFills = result?.partialFills || 0;
-    const remainingTracked = result
-      ? (result.remainingTracked ?? remainingOrders.length)
-      : remainingOrders.length;
-
-    // Retain any rung still tracked by the executor (cancel failed or filled
-    // during cancel), any rung carrying an unbooked known partial fill, and
-    // any saved rung the executor wasn't tracking (never attempted by this
-    // sweep — left for reconcile's orphan sweep).
-    if (positionState.pendingLadderOrders?.length > 0) {
-      positionState.pendingLadderOrders = isDryRun
-        ? positionState.pendingLadderOrders.filter(o => remainingIds.has(o.orderId))
-        : positionState.pendingLadderOrders.filter(
-            (o) => remainingIds.has(o.orderId) || (o.knownFilledSize || 0) > 0 || !attemptedIds.has(o.orderId)
-          );
-    }
-
-    const hasRemaining = remainingTracked > 0 || (positionState.pendingLadderOrders?.length || 0) > 0;
-    if (!hasRemaining) {
-      positionState.ladderActive = false;
-      positionState.ladderPlacedAt = null;
-      positionState.ladderLowerBound = 0;
-    } else {
-      // Keep ladderActive true whenever any rung remains tracked so a restart
-      // runs restoreStartupLadderOrders and re-adopts/cancels it (#2810).
-      positionState.ladderActive = true;
-    }
-
-    const unbookedFillIds = new Set((result?.unbookedFills || []).map(u => u.orderId));
-    if (cancelled > 0 || unbookedFillIds.size > 0) {
-      logger.info(
-        `🧹 [${exchange}] Cancelled ${cancelled} ladder order(s) during close`
-        + `${partialFills > 0 ? ` (${partialFills} partially filled during cancel)` : ''}`
-        + `${unbookedFillIds.size > 0 ? ` (${unbookedFillIds.size} filled during cancel — awaiting polling)` : ''}`,
-        { cancelled, partialFills, remainingTracked, unbookedFills: unbookedFillIds.size }
-      );
-    }
-
-    if (cancelError) {
-      logger.warn(
-        `⚠️ [${exchange}] Failed to cancel ladder orders during close: ${cancelError.message}`
-        + `${remainingOrders.length > 0 ? ` (${remainingOrders.length} rung(s) retained in pendingLadderOrders)` : ''}`,
-        { error: cancelError.message, remainingTracked, orderIds: remainingOrders.map(o => o.orderId) }
-      );
-    } else {
-      const failedOrderIds = remainingOrders
-        .map(o => o.orderId)
-        .filter(id => !unbookedFillIds.has(id));
-      const failedCount = Math.max(failedOrderIds.length, Math.max(0, remainingTracked - unbookedFillIds.size));
-      if (failedCount > 0) {
-        logger.warn(
-          `⚠️ [${exchange}] ${failedCount} ladder order(s) failed to cancel during close — retaining in pendingLadderOrders`,
-          { remainingTracked, failedCount, orderIds: failedOrderIds }
-        );
-      }
-    }
-
-    if (!isDryRun) {
-      saveLiveStateGuarded('close-ladder-cancel');
-    }
-  };
-
-  /**
-   * Cancel resting ladder buy orders during close()/startup-drain under the
-   * ladder lock (#2810). Uses `onTimeout: 'refuse'` and retries until the lock
-   * is free so this sweep never runs concurrently alongside an in-flight
-   * `placeLadderOrders` holder; exits if the engine stops meanwhile (startup
-   * recovery sweeps any restored bids on restart).
-   * @returns {Promise<void>}
-   */
-  const cancelLadderForClose = async () => {
-    const stopsAtStart = stopGeneration;
-    for (;;) {
-      let ran = false;
-      await engineLocks.withLadderLock(async () => {
-        ran = true;
-        await sweepLadderOrdersForDrain();
-      }, {
-        onTimeout: 'refuse',
-        label: 'Fund close',
-        exchange,
-      });
-      if (ran) return;
-      if (stopGeneration !== stopsAtStart) return;
-      logger.warn(`⚠️ [${exchange}] Fund close waiting for in-flight ladder sweep to finish before cancelling ladder orders`);
-    }
-  };
-
-  /**
-   * Sweep both resting reactive entry bids and resting ladder buy orders while
-   * draining, leaving TP sell orders untouched.
-   * @returns {Promise<void>}
-   */
-  const runCloseBuyCancelSweep = async () => {
-    // Reactivate can land after this sweep was queued. Leave any bids that
-    // are still open once the fund is active again.
-    if (positionState.lifecycle !== LIFECYCLE.DRAINING) return;
-    await Promise.all([
-      orderExecutor.cancelAllEntries()
-        .then((cancelled) => {
-          if (isDryRun && positionState.pendingEntryOrders?.length > 0) {
-            positionState.pendingEntryOrders = [];
-          } else if (!isDryRun && cancelled > 0) {
-            saveLiveStateGuarded('close-entry-cancel');
-          }
-        })
-        .catch((err) => {
-          logger.warn(`⚠️ [${exchange}] Failed to cancel entries during close: ${err.message}`, { error: err.message });
-        }),
-      cancelLadderForClose().catch((err) => {
-        logger.warn(`⚠️ [${exchange}] Failed to cancel ladder orders during close: ${err.message}`, { error: err.message });
-      }),
-    ]);
-  };
-
-  /**
-   * Launch (or coalesce onto) the fenced background close() buy-cancel sweep.
-   * @returns {Promise<void>}
-   */
-  const startCloseCancelSweep = () => {
-    if (closeCancelSweep) return closeCancelSweep;
-    const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, runCloseBuyCancelSweep)
-      .catch((err) => {
-        logger.warn(`⚠️ [${exchange}] Close order cancellation failed: ${err.message}`, { error: err.message });
-      })
-      .finally(() => {
-        if (closeCancelSweep === sweep) closeCancelSweep = null;
-      });
-    closeCancelSweep = sweep;
-    return sweep;
-  };
-
-  /**
-   * Mark fund as draining: block all new entries, cancel any pending entry
-   * and ladder buy orders, and let the current take-profit cycle complete
-   * naturally. When the cycle's TP fills, resetCycle() transitions the
-   * lifecycle to closed and invokes callbacks.onLifecycleClosed so the host
-   * process can stop the engine.
-   * @param {string} [reason]
-   * @returns {{success: boolean, lifecycle?: string, error?: string}}
-   */
-  const close = (reason) => {
-    if (positionState.lifecycle === LIFECYCLE.CLOSED) {
-      return { success: false, error: 'Fund is already closed' };
-    }
-    if (positionState.lifecycle === LIFECYCLE.DRAINING) {
-      // If resting entry or ladder buy orders remain (e.g., a prior cancel
-      // attempt failed or was interrupted), re-run the buy-cancel sweep so
-      // calling close() again can clear them (#2810).
-      if (hasPendingBuyOrders()) {
-        invalidateEntryAdmission();
-        startCloseCancelSweep();
-      }
-      return { success: false, error: 'Fund is already draining' };
-    }
-    positionState.lifecycle = LIFECYCLE.DRAINING;
-    invalidateEntryAdmission();
-    positionState.lifecycleChangedAt = Date.now();
-    positionState.lifecycleReason = reason || null;
-    if (!isDryRun) {
-      saveLiveState();
-    }
-    // Cancel pending reactive entries and resting ladder buy orders so the
-    // order book doesn't keep live bids while draining. TP orders are NOT
-    // touched — they're what drains the cycle.
-    startCloseCancelSweep();
-    logger.info(`🚦 [${exchange}] Fund draining${reason ? ` (${reason})` : ''} — new entries blocked, awaiting TP fill`);
-    tradeEvents.emitTradeEvent('fund_draining', exchange, `Fund draining${reason ? `: ${reason}` : ''}`, {
-      ...fundEventData,
-      reason: reason || null,
-      cyclesCompleted: positionState.cyclesCompleted,
-    });
-    return { success: true, lifecycle: LIFECYCLE.DRAINING };
-  };
-
-  /**
-   * Cancel a drain: DRAINING → ACTIVE. Open take-profit orders stay.
-   * Refuses while the close cancel sweep is still pulling buy orders, and
-   * refuses a closed fund (that path is the stopped reopen).
-   * @returns {{success: boolean, lifecycle?: string, error?: string}}
-   */
-  const reactivate = () => {
-    if (positionState.lifecycle === LIFECYCLE.CLOSED) {
-      return { success: false, error: 'Fund is closed. Stop the engine, then reopen it.' };
-    }
-    if (positionState.lifecycle !== LIFECYCLE.DRAINING) {
-      return { success: false, error: 'Fund is already active' };
-    }
-    if (closeCancelSweep) {
-      return { success: false, error: 'Fund is still cancelling buy orders from the close. Try again in a moment.' };
-    }
-    const { lifecycle, lifecycleChangedAt, lifecycleReason } = positionState;
-    returnPositionToActive(positionState);
-    if (isDryRun) {
-      saveDryRunState();
-    } else {
-      try {
-        saveLiveState();
-      } catch (err) {
-        // A failed save must not let live entries resume behind the operator's back.
-        Object.assign(positionState, { lifecycle, lifecycleChangedAt, lifecycleReason });
-        const error = `Could not save reactivation: ${err.message}`;
-        logger.error(error);
-        return { success: false, error };
-      }
-    }
-    logger.info(`🔓 [${exchange}] Fund reactivated — new entries allowed, take-profit orders unchanged`);
-    tradeEvents.emitTradeEvent('fund_reactivated', exchange, 'Fund reactivated — new entries allowed', {
-      ...fundEventData,
-      cyclesCompleted: positionState.cyclesCompleted,
-    });
-    return { success: true, lifecycle: LIFECYCLE.ACTIVE };
   };
 
   // Sell settlement shares the engine's ledger, fill dedup and merge snapshots.
@@ -3188,7 +2202,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
    * @returns {Promise<boolean>} true when the placed ladder was abandoned
    */
   const abandonLadderPlacedAcrossReset = async (generationAtStart, label) => {
-    if (cycleResetGeneration === generationAtStart) return false;
+    if (cycleLifecycle.getCycleResetGeneration() === generationAtStart) return false;
     logger.warn(`⚠️ [${exchange}] ${label}: a cycle reset ran while the ladder was being placed (its ladder-lock wait timed out) — cancelling the ladder just placed`);
     const cancelResult = await orderExecutor.cancelAllLadderOrders();
     const ladderSync = syncLadderStateAfterCancel(positionState, orderExecutor, cancelResult);
@@ -3418,7 +2432,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       reconcileThenEnsureTp: () => reconcileThenEnsureTp(),
       runRecoveryPass: () => runRecoveryPass(),
       getFlashCancelSweep: () => flashCancelSweep,
-      getCloseCancelSweep: () => closeCancelSweep,
+      getCloseCancelSweep: cycleLifecycle.getCloseCancelSweep,
       // Speeds up the incompleteFills engine-level retry (issue #679
       // follow-up) for tests — production keeps the 10s/5-attempt default.
       setIncompleteFillRetryTiming: (delayMs, maxRetries) => {
@@ -3437,8 +2451,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       handleEntryCancelled,
       getMergeTpSnapshots: () => ({ pending: new Map(pendingMergeTpOrders), completed: new Map(completedMergeTpOrders) }),
       sweepLedgerDrift,
-      getFillDrift: () => fillDrift,
-      getPositionCoverage: () => positionCoverage,
+      getFillDrift: driftMonitor.getFillDrift,
+      getPositionCoverage: driftMonitor.getPositionCoverage,
       reconcileTick,
       reconcileEntryFills,
       sweepOrphanedSavedOrders,
