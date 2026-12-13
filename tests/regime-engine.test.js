@@ -84,8 +84,11 @@ describe('resolveEntryBudget', () => {
     assert.deepEqual(resolveEntryBudget(100, 250, MIN), { action: 'place', sizeUsdc: 100 });
   });
 
-  it('places at exactly the requested size when balance equals it', () => {
-    assert.deepEqual(resolveEntryBudget(100, 100, MIN), { action: 'place', sizeUsdc: 100 });
+  it('leaves fee headroom when the balance only equals the requested size (#3097)', () => {
+    assert.deepEqual(resolveEntryBudget(8.79, 8.79, 5), { action: 'place', sizeUsdc: 8.7 });
+    assert.deepEqual(resolveEntryBudget(50, 8.79, 5), { action: 'place', sizeUsdc: 8.7 });
+    assert.deepEqual(resolveEntryBudget(50, 5.02, 5), { action: 'cooldown' });
+    assert.deepEqual(resolveEntryBudget(5, 100, 5), { action: 'place', sizeUsdc: 5 });
   });
 
   it('skips (no cooldown) when the balance is unverifiable', () => {
@@ -93,14 +96,13 @@ describe('resolveEntryBudget', () => {
   });
 
   it('trims to the available balance when it is below the requested size but above the minimum', () => {
-    assert.deepEqual(resolveEntryBudget(100, 67.056, MIN), { action: 'place', sizeUsdc: 67.05 });
+    assert.deepEqual(resolveEntryBudget(100, 67.056, MIN), { action: 'place', sizeUsdc: 66.39 });
   });
 
   it('floors the trimmed size so it never rounds above the real balance', () => {
-    // 67.059 must not become 67.06 (which exceeds the wallet) — Math.round would.
+    // 67.059 / 1.01 = 66.3950…, which Math.round would push up to 66.40.
     const { sizeUsdc } = resolveEntryBudget(100, 67.059, MIN);
-    assert.ok(sizeUsdc <= 67.059, `trimmed size ${sizeUsdc} must not exceed balance 67.059`);
-    assert.equal(sizeUsdc, 67.05);
+    assert.equal(sizeUsdc, 66.39);
   });
 
   it('signals cooldown when the wallet cannot fund even the minimum order', () => {

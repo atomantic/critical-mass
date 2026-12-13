@@ -37,7 +37,7 @@ after(() => {
 });
 
 const setup = ({ score = 0, ready = true, fresh = true, enabled = true, sizeMult = 1,
-  balance = 1000, allocated = 0, cancel = undefined } = {}) => {
+  balance = 2000, allocated = 0, cancel = undefined } = {}) => {
   const signal = { score, ready, fresh, sizeMult, ratios: [] };
   nextSignal = signal;
   const eng = createRegimeEngine('coinbase', `__test1783_${engines.length}__`,
@@ -121,6 +121,20 @@ describe('ladder auto-aggressiveness engine integration (#1783)', () => {
     assert.ok(signal.ratios.some(r => r > 0.65));
   });
 
+  it('keeps a wallet-bound ladder within the balance less fee headroom (#3097)', async () => {
+    const { eng, placed } = setup({ enabled: false, balance: 500 });
+    const spendable = 495.04; // floor(500 / 1.01, cents)
+    const preview = await eng.previewLadder();
+    await eng._test.evaluateLadderEntry();
+    Object.assign(eng._getPositionState(), { ladderActive: false, pendingLadderOrders: [] });
+    assert.equal((await eng.rebuildLadder()).success, true);
+    assert.equal(placed.length, 2);
+    for (const levels of [preview.preview.levels, ...placed]) {
+      assert.ok(levels.length > 0);
+      assert.ok(sum(levels) <= spendable + 1e-9, `${sum(levels)} exceeds ${spendable}`);
+    }
+  });
+
   it('reserves unbooked cancel-time fills in the rebuilt governor ratio', async () => {
     const { eng, placed, signal } = setup({ score: 1, cancel: async () => ({
       cancelled: 1, unbookedFills: [{ orderId: 'unbooked', filledSize: 6.5,
@@ -135,7 +149,7 @@ describe('ladder auto-aggressiveness engine integration (#1783)', () => {
   });
 
   it('places nothing if every scaled rung is below the exchange minimum', async () => {
-    const { eng, placed } = setup({ balance: 50 });
+    const { eng, placed } = setup({ balance: 51 });
     eng._getConfig().minOrderSizeUsdc = 30;
     const preview = await eng.previewLadder();
     assert.deepEqual(preview.preview.levels, []);

@@ -37,7 +37,7 @@ const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
-  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone,
+  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, spendableQuote,
 } = require('./regime-pure-helpers');
 
 /** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
@@ -331,9 +331,7 @@ const createEntryEvaluator = ({
         return;
       }
       const availableQuote = parseFloat(String(quoteBalance.available)) || 0;
-      if (availableQuote < remainingBudget) {
-        remainingBudget = availableQuote;
-      }
+      remainingBudget = Math.min(remainingBudget, spendableQuote(availableQuote));
 
       // Quick sanity check - need at least 1 order worth of budget
       if (remainingBudget < config.baseSizeUsdc) {
@@ -549,7 +547,7 @@ const createEntryEvaluator = ({
       // pause re-fires each cycle while the wallet stays underfunded (#187). The
       // flag resets below once an entry can be funded again.
       if (!lowBalancePauseLogged) {
-        logger.info(`⏸️ [${exchange}] Wallet ${quoteCurrency} balance $${(availableQuote || 0).toFixed(2)} below min order $${minSize} — pausing entries for ${cooldownMs / 1000}s`);
+        logger.info(`⏸️ [${exchange}] Wallet ${quoteCurrency} balance $${(availableQuote || 0).toFixed(2)} leaves $${spendableQuote(availableQuote || 0).toFixed(2)} after fee headroom, below min order $${minSize} — pausing entries for ${cooldownMs / 1000}s`);
         lowBalancePauseLogged = true;
       }
       return;

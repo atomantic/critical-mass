@@ -97,6 +97,21 @@ const makeFillDedupKey = (orderId, isPartialFill, filledSize = 0) =>
   isPartialFill ? `${orderId}:${(filledSize || 0).toFixed(8)}` : orderId;
 
 /**
+ * Share of a buy's notional left free in the wallet for the exchange's fee hold.
+ * A constant, not `config.feeRate`: the hold can use a higher fee tier than the
+ * rate the fund books its fills at.
+ */
+const WALLET_FEE_HEADROOM = 0.01;
+
+/**
+ * Largest buy notional a wallet balance can carry with its fee hold, floored to
+ * the cent so it can never round back above what the wallet covers.
+ * @param {number} availableQuote
+ * @returns {number}
+ */
+const spendableQuote = (availableQuote) => Math.floor(availableQuote / (1 + WALLET_FEE_HEADROOM) * 100) / 100;
+
+/**
  * Decide how much USDC an entry can actually spend, given the requested size,
  * the real available wallet balance, and the minimum order size.
  *
@@ -111,19 +126,15 @@ const makeFillDedupKey = (orderId, isPartialFill, filledSize = 0) =>
  * @param {number|null} availableQuote - Real available quote balance, or null if it couldn't be fetched
  * @param {number} minSize - Minimum order size in USDC
  * @returns {{action: 'place'|'skip'|'cooldown', sizeUsdc?: number}}
- *   - 'place': proceed with sizeUsdc (possibly trimmed to the wallet balance)
+ *   - 'place': proceed with sizeUsdc (possibly trimmed to the wallet balance less fee headroom)
  *   - 'skip': balance unverifiable — skip this entry without arming the cooldown
  *   - 'cooldown': wallet can't fund even the minimum — arm the insufficient-funds cooldown
  */
 const resolveEntryBudget = (requestedUsdc, availableQuote, minSize) => {
   if (availableQuote == null) return { action: 'skip' };
-  if (availableQuote >= requestedUsdc) return { action: 'place', sizeUsdc: requestedUsdc };
-  if (availableQuote >= minSize) {
-    // Floor (don't round) to the cent so the trimmed size never exceeds the real
-    // balance — Math.round could push it back above the wallet and re-trigger the
-    // very rejection this trim prevents.
-    return { action: 'place', sizeUsdc: Math.floor(availableQuote * 100) / 100 };
-  }
+  const spendable = spendableQuote(availableQuote);
+  if (spendable >= requestedUsdc) return { action: 'place', sizeUsdc: requestedUsdc };
+  if (spendable >= minSize) return { action: 'place', sizeUsdc: spendable };
   return { action: 'cooldown' };
 };
 
@@ -476,6 +487,7 @@ module.exports = {
   resolveEffectiveEntryMode,
   normalizeOrderStatusToFillData,
   makeFillDedupKey,
+  spendableQuote,
   resolveEntryBudget,
   isInsufficientFundsMessage,
   sizeEntry,
