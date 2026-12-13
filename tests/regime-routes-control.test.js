@@ -23,6 +23,7 @@ const regimeStatusModule = require('../src/regime/regime-status');
 const placementIntents = require('../src/storage/placement-intent-storage');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+const { createStoppedFundWriteFence } = require('../src/engine/stopped-fund-write-fence');
 const ROUTES_PATH = require.resolve('../src/routes/regime-routes');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
@@ -544,20 +545,27 @@ describe('POST /api/:exchange/regime/convert-dca import admission and deadlines'
     const finishFence = deferred();
     const handlers = new Map();
     const execute = mock.method(dcaConverter, 'executeConversion', () => ({ imported: 1 }));
-    registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
-      resolvePair: (_exchange, pair) => pair,
-      fundKey, fundLabel, readBooleanFlag,
+    const deps = {
+      fundKey, fundLabel,
       regimeEngines: new Map(),
       convertingFunds: new Set(),
       logger: () => ({ warn() {}, error() {} }),
       isStartInFlight: () => false,
       isDcaImportPending: () => false,
+    };
+    const stoppedFundWrites = createStoppedFundWriteFence({
+      ...deps,
+      isStopInFlight: () => false,
       invalidateStandaloneLedger() {},
       fenceMarketDataService: () => {
         fenceEntered.resolve();
         return finishFence.promise;
       },
       startMarketDataService: async () => ({ success: true }),
+    });
+    registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+      resolvePair: (_exchange, pair) => pair,
+      readBooleanFlag, stoppedFundWrites, ...deps,
     });
     const app = setupApp((channel, payload, exchange, pair) => handlers.get(channel)(payload, exchange, pair));
     const endpoint = 'POST /api/:exchange/regime/convert-dca';
@@ -817,6 +825,7 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/resume', () => {
       getFundConfig: () => ({}),
       logger: () => ({}),
       createManualTradeImporter,
+      stoppedFundWrites: { run: async (_exchange, _pair, _action, write) => write() },
     });
     const app = setupApp((channel, ...args) => handlers.get(channel)(...args));
     const req = reqFor({});

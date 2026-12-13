@@ -193,7 +193,7 @@ const createMarketDataService = (exchange, pair) => {
       getCredentials: () => adapter.loadCredentials(),
       onTicker: handleTicker,
       onTrade: handleTrade,
-      onOrderUpdate: handleOrderUpdate,
+      onOrderUpdate,
       onConnect: () => {
         isConnected = true;
         logger.info(`📊 [${exchange}] Market data service connected`);
@@ -396,6 +396,14 @@ const createMarketDataService = (exchange, pair) => {
     getActiveAdapter,
   });
 
+  // The WS feed does not await this callback, and an unhandled rejection makes
+  // process-guard exit the whole exchange engine.
+  const onOrderUpdate = (order) => handleOrderUpdate(order).catch((err) =>
+    logger.error(`❌ [${exchange}] Stopped-fund order update failed: ${err.message}`, {
+      orderId: order?.orderId,
+      error: err.message,
+    }));
+
   /**
    * Update volatility metrics via REST API
    */
@@ -555,6 +563,7 @@ const createMarketDataService = (exchange, pair) => {
     // through a real factory instance without spinning up the WS feed.
     _test: {
       handleOrderUpdate,
+      onOrderUpdate,
       handleTicker,
       handleTrade,
       computeTradeFlow,

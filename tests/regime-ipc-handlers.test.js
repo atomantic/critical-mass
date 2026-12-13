@@ -23,6 +23,7 @@ const register = (deps = {}, engine) => {
       return pair.toUpperCase();
     },
     fundKey,
+    stoppedFundWrites: { run: async (_exchange, _pair, _action, write) => write() },
     regimeEngines: engine ? new Map([[fundKey(EXCHANGE, PAIR), engine]]) : new Map(),
     ...deps,
   });
