@@ -94,7 +94,7 @@ than 3 days to expiry; the only loss was entered ~11h before expiry.
 
 ## Backtest (`scripts/backtest-up-dip.js`)
 
-The tables below predate the spread (`--spread 0` reproduces them). `--spread` defaults to 35;
+The Appendix A results predate the spread (`--spread 0` reproduces them). `--spread` defaults to 35;
 `--listing grid` limits floors to the weeks whose grid is known.
 
 The simulation drives the live paper book (`createUpDipPaper`) over precomputed features, so it
@@ -106,21 +106,7 @@ is eligible, not only the operator's. Train Feb 15 – Apr 30, held out May 1 �
 Parameters were selected on train only (pnl / drawdown over a 108-point grid);
 `minDaysToEnter` 3 is the operator's stated rule (train preferred 1).
 
-| params | set | cycles | win rate | P&L | worst | max DD | floor KOs |
-|---|---|---|---|---|---|---|---|
-| shipped defaults (3 days) | train | 158 | 98.1% | +$5,158 | −$796 | $1,507 | 3 |
-| shipped defaults (3 days) | **test** | 223 | 94.6% | **+$791** | −$790 | **$3,473** | 12 |
-| train-selected (1 day) | train | 251 | 98.0% | +$8,160 | −$796 | $1,331 | 5 |
-| train-selected (1 day) | **test** | 390 | 93.3% | **−$2,295** | −$790 | $4,393 | 26 |
-| baseline: any green 1m bar | test | 1,410 | 93.5% | −$7,318 | −$802 | $9,942 | 90 |
-| train-selected + 30% stop | test | 451 | 82.9% | −$1,100 | −$347 | $2,559 | 0 |
-
-Monthly (defaults): Feb −$1,398, Mar +$3,498, Apr +$1,788, May +$453, Jun −$1,584,
-Jul −$474, Aug +$1,388, Sep +$642, Oct +$387, Nov −$183.
-
-Operator entries caught (a simulated fill within ±30 min): 6 of 43 in train and
-2 of 7 in test with defaults; about 95% of simulated entries were not near an
-operator entry.
+The results table, the monthly split and the operator-entry overlap are in Appendix A.
 
 ## Verdict
 
@@ -137,11 +123,11 @@ automate it.
 
 ## Selection research summary (2026-11; script removed)
 
-The research script `scripts/research-up-selection.js` was removed once this investigation finished (last version at commit `a94cb59a`). Key findings across the operator's 51 entries, 537 stateless rule entries (23 floor KOs, 4 in train), and 3,000 random minutes:
+The research script `scripts/research-up-selection.js` was removed after this investigation finished (last version at commit `a94cb59a`). Findings that still stand, across the operator's 51 entries, 537 stateless rule entries and 3,000 random minutes:
 
-- **Operator vs rule (AUC 0.75–0.83):** the operator enters after a dip stabilizes (median 5m RSI 53, 1m MA50 slope 0.00%, drop from 1h high 0.40%) and during higher 1h volatility (AUC 0.70–0.77), while the rule fires mid-dip (5m RSI 36, 1m MA50 slope −0.06%, drop 0.74%).
-- **Winners vs knock-outs:** no stable out-of-sample separator (train-best features fell to AUC 0.55–0.63 in test). Copying stabilization filters lost money or barely traded (`5m RSI ≥ 45`: 52 cycles, −$1,549; `1m MA50 slope ≥ 0`: 10 cycles, +$411). Floor-offset and momentum-fade exit variants ranked inconsistently between train and test.
-- **Daily-trend filter (post hoc; test visible when chosen):** blocking entries when price is >4% below the 1d MA50 improved test from +$819 / $3,473 DD / 12 KOs to +$2,672 / $1,803 DD / 4 KOs (125 cycles, 96.8% wins) by standing aside through June and November downtrends, though it would also have blocked winning Feb/Nov operator trades. **Not shipped** in the base rule; runs only as the shadow paper book below.
+- **Operator vs rule (AUC 0.75–0.83):** the operator enters after a dip stabilizes, while the rule fires mid-dip.
+- **Winners vs knock-outs:** no stable out-of-sample separator exists, and copying the stabilization filters lost money or barely traded.
+- **Daily-trend filter (post hoc; test visible when chosen):** blocking entries more than 4% below the 1d MA50 would have improved the test period, but it would also have blocked winning operator trades. **Not shipped** in the base rule; it runs only as the shadow paper book below.
 
 ## Shadow paper book: daily-trend filter (live test)
 
@@ -186,16 +172,7 @@ Held-out results use cycles that opened at or after the split. A go verdict requ
 setting to earn positive P&L in both periods. Regenerate older Swing reports to display them in
 the dashboard with this methodology.
 
-Corrected replay on 2026-12-11 used Coinbase 1m candles from Jan 15 to Nov 16, 2026 and a
-Sep 1 split. It applied a $35 spread and $1.99 fee per side. The 50-day filter had enough
-history from about Mar 6. P&L is per contract, averaged over grid positions.
-
-| Floor offset | Max hold | Train trades | Train win % | Train P&L | Test trades | Test win % | Test P&L (grid range) |
-|---|---|---|---|---|---|---|---|
-| **$500** | **72h** | 37.8 | 36.4% | **+$3,402** | 14.3 | 28.1% | **+$51** (−$461 to +$338) |
-| $500 | 24h | 37.8 | 35.8% | +$2,086 | 14.3 | 35.1% | +$7 (−$567 to +$238) |
-| $700 | 72h | 30.8 | 46.4% | +$2,877 | 12.8 | 47.3% | +$1,040 (+$735 to +$1,471) |
-| $700 | 24h | 30.8 | 44.7% | +$1,732 | 12.8 | 47.3% | +$737 (+$385 to +$1,043) |
+Appendix B contains the method notes and results table for the 2026-12-11 corrected replay.
 
 The rule chose $500 / 72h and the verdict was **go**, but only just: its test P&L is about
 break-even and depends on the grid position. $700 did better on test at every grid position. That
@@ -207,20 +184,9 @@ record has enough cycles.
 
 `latest.decision` is the paper book's own action given its position and cooldown;
 `latest.signal` is the rule evaluated as if flat, and `lastEntrySignal` keeps the most
-recent ENTER (usually a one-bar window). Until 2026-11-23 the panel showed only the book
-decision, so an open paper position displayed HOLD and hid every entry. On Nov 23 the
-book held a 62,178 entry from 08:59 PT and masked ENTERs at 10:48, 10:50, 10:51 and
-10:55 PT (61,338–61,377). Only `decision` fills; the paper book and its tally are unchanged.
-
-Signals masked by an open paper position, each replayed standalone (spaced at least the
-stated gap after the paper entry and from each other):
-
-| gap | set | n | win rate | P&L | avg | floor KOs |
-|---|---|---|---|---|---|---|
-| 30 min | train | 37 | 100% | +$2,036 | +$55.0 | 0 |
-| 30 min | **test** | 90 | 94.4% | +$266 | +$3.0 | 5 |
-| 60 min | train | 17 | 100% | +$901 | +$53.0 | 0 |
-| 60 min | **test** | 37 | 89.2% | **−$1,369** | −$37.0 | 4 |
+recent ENTER (usually a one-bar window). Only `decision` fills; the paper book and its
+tally are unchanged. An open paper position can mask ENTER signals; the masked signals
+are replayed in Appendix C.
 
 Signals can overlap in time, so these are not independent trades. The panel cautions on
 an ENTER while the paper book is holding. The paper book's 4% exit applies only to its own position.
@@ -253,3 +219,51 @@ source hold or a backup/restore.
 A swing reset also starts its flush tracker over, cooldown included; restarts and restores keep
 the tracker (`rule` in the book file). A perp reset also drops the composite hold and any active
 flush setup so neither reopens the lot; the perp flush cooldown stays.
+
+## Appendix: dated results
+
+These tables were moved out of the sections above. They are dated evidence, not current configuration.
+
+### Appendix A: Up-only backtest (`scripts/backtest-up-dip.js`; predates the $35 spread)
+
+| params | set | cycles | win rate | P&L | worst | max DD | floor KOs |
+|---|---|---|---|---|---|---|---|
+| shipped defaults (3 days) | train | 158 | 98.1% | +$5,158 | −$796 | $1,507 | 3 |
+| shipped defaults (3 days) | **test** | 223 | 94.6% | **+$791** | −$790 | **$3,473** | 12 |
+| train-selected (1 day) | train | 251 | 98.0% | +$8,160 | −$796 | $1,331 | 5 |
+| train-selected (1 day) | **test** | 390 | 93.3% | **−$2,295** | −$790 | $4,393 | 26 |
+| baseline: any green 1m bar | test | 1,410 | 93.5% | −$7,318 | −$802 | $9,942 | 90 |
+| train-selected + 30% stop | test | 451 | 82.9% | −$1,100 | −$347 | $2,559 | 0 |
+
+Monthly (defaults): Feb −$1,398, Mar +$3,498, Apr +$1,788, May +$453, Jun −$1,584,
+Jul −$474, Aug +$1,388, Sep +$642, Oct +$387, Nov −$183.
+
+Operator entries caught (a simulated fill within ±30 min): 6 of 43 in train and
+2 of 7 in test with defaults; about 95% of simulated entries were not near an
+operator entry.
+
+### Appendix B: Swing corrected replay (2026-12-11)
+
+Corrected replay on 2026-12-11 used Coinbase 1m candles from Jan 15 to Nov 16, 2026 and a
+Sep 1 split. It applied a $35 spread and $1.99 fee per side. The 50-day filter had enough
+history from about Mar 6. P&L is per contract, averaged over grid positions.
+
+| Floor offset | Max hold | Train trades | Train win % | Train P&L | Test trades | Test win % | Test P&L (grid range) |
+|---|---|---|---|---|---|---|---|
+| **$500** | **72h** | 37.8 | 36.4% | **+$3,402** | 14.3 | 28.1% | **+$51** (−$461 to +$338) |
+| $500 | 24h | 37.8 | 35.8% | +$2,086 | 14.3 | 35.1% | +$7 (−$567 to +$238) |
+| $700 | 72h | 30.8 | 46.4% | +$2,877 | 12.8 | 47.3% | +$1,040 (+$735 to +$1,471) |
+| $700 | 24h | 30.8 | 44.7% | +$1,732 | 12.8 | 47.3% | +$737 (+$385 to +$1,043) |
+
+### Appendix C: Signals masked by an open paper position
+
+Until 2026-11-23 the panel showed only the book decision, so an open paper position displayed HOLD and hid every entry. On Nov 23 the book held a 62,178 entry from 08:59 PT and masked ENTERs at 10:48, 10:50, 10:51 and 10:55 PT (61,338–61,377).
+
+Each masked signal is replayed standalone (spaced at least the stated gap after the paper entry and from each other):
+
+| gap | set | n | win rate | P&L | avg | floor KOs |
+|---|---|---|---|---|---|---|
+| 30 min | train | 37 | 100% | +$2,036 | +$55.0 | 0 |
+| 30 min | **test** | 90 | 94.4% | +$266 | +$3.0 | 5 |
+| 60 min | train | 17 | 100% | +$901 | +$53.0 | 0 |
+| 60 min | **test** | 37 | 89.2% | **−$1,369** | −$37.0 | 4 |

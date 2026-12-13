@@ -55,6 +55,13 @@ you updated the checkout by hand, run `npm run install:all`, `npm run build` and
 A Gemini key with **Requires Heartbeat** has its open orders cancelled about five
 minutes after the last heartbeat, so a longer stop cancels resting orders.
 
+Native upgrades no longer install or configure PM2 modules; the gateway rotates
+its own PM2 logs. If this installation previously installed
+`pm2-logrotate`, retire it before starting the upgraded gateway so two rotators do
+not touch the same files. On a dedicated PM2 daemon, run
+`pm2 uninstall pm2-logrotate` with the same PM2 user and home. For a shared
+daemon, coordinate other apps' log rotation before removing the global module.
+
 **Docker Compose**
 
 Compose builds from the local checkout. Choose the target tag from the
@@ -89,11 +96,8 @@ are. `layout-preflight` is unchanged, so the v3.1.0 bridge rule above still
 applies.
 
 The upgrade procedure is the checklist in the README section
-[Simple DCA was removed](README.md#simple-dca-was-removed): run
-`node scripts/check-dca-removal.js` on the old release, check each fund's open
-orders on the exchange, then stop the fund and use **Convert DCA**. An
-interrupted Convert DCA import (`.dca-import-journal.json`) still recovers on
-fund start.
+[Simple DCA was removed](README.md#simple-dca-was-removed). An interrupted
+Convert DCA import (`.dca-import-journal.json`) still recovers on fund start.
 
 ## Node.js minimum (26)
 
@@ -139,21 +143,12 @@ installation.
 
 - **First start.** When there is no `data/config.json`, gateway or engine
   startup copies the root `config.json`, or `config.example.json` when there is
-  none, into it. Change settings in the admin UI from then on.
-- **Existing installations.** The first start of this release writes the
-  configuration the previous release would have run on its next start into
-  `data/config.json`, readable only by its owner (mode `0600`). That is your
-  saved settings, if any, applied to the base recorded in
-  `data/config-base.snapshot.json`, plus any setting the root config added
-  since that record. Without a snapshot it is your saved settings applied to
-  the current root config. Deleted funds stay deleted and restored settings
-  stay as restored. Startup then deletes the snapshot and logs `Upgraded
-  data/config.json to store the complete configuration`.
-- **Root config values changed since the last start.** The previous release
-  applied a root `config.json` edit while running, but its next start pinned
-  any changed value back to the recorded one, and this upgrade does the same.
-  If you changed a value in the root config since the last start and want to
-  keep it, set it again in the admin UI after upgrading.
+  none, into it, readable only by its owner (mode `0600`). Change settings in the
+  admin UI from then on.
+- **Upgrading from before v3.2.0.** The first start writes the configuration the
+  previous release ran on into `data/config.json` automatically. If you changed a
+  value in the root config since that release's last start and want to keep it,
+  set it again in the admin UI after upgrading.
 - **Root config edits no longer apply.** Changes to `config.json` or
   `config.example.json`, including those an upgrade brings, never change an
   existing installation. To edit a setting by hand, stop the gateway and then
@@ -233,20 +228,18 @@ sold, do steps 1, 4 and 5 only.
 
 ## UpDown Price Source (Coinbase or Crypto.com)
 
-UpDown can now run on the Crypto.com index instead of Coinbase. The default stays
-Coinbase, so nothing changes until you switch. Engines are untouched.
+UpDown can run on the Crypto.com index instead of Coinbase. The default is Coinbase,
+and switching does not touch engines: do not stop or restart them. To switch, wait
+for the Crypto.com candles to seed (the UpDown source control shows the archive and
+candle status), then change the source in the UpDown dashboard. The switch archives
+the scorecard and paper history to `data/updown/archive/source-<from>-<ts>/` and
+starts fresh on the new source; trades, position, contract and app quotes are kept.
+Start recording app quotes before the observation period (from an Up select
+screenshot in Contract Setup, or typed in on the Up Dip panel; nothing is recorded
+without **Record quote**). After about a week of recording and trading,
+`node scripts/research-app-price-source.js` shows which venue the app's prices match.
 
-1. Deploy as usual: drain the gateway, then restart it (see [Docker ordered stop](docs/pm2-architecture.md#docker-ordered-stop)). Do not stop or restart engines.
-2. Rebuild the admin UI (`admin/dist`).
-3. Wait for the Crypto.com candles to seed (the UpDown source control shows the archive and candle status).
-4. Switch in the UpDown dashboard. The switch archives the scorecard and paper history to `data/updown/archive/source-<from>-<ts>/`, resets the adaptive weights and starts fresh on the new source. Trades, position, contract and app quotes are kept.
-5. Start recording app quotes, and after about a week of trading run `node scripts/research-app-price-source.js` to see which venue the app's prices match.
-
-The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it could no longer read the candle cache. Live journal appends no longer take the scorecard `.maintenance-lock`; a leftover one is removed at the next cold start.
-
-The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
-
-The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` out; only the recovery point taken automatically before a restore includes it.
+The gateway writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` and `data/updown/archive/` out; only the recovery point taken automatically before a restore includes them.
 
 ---
 
@@ -397,12 +390,6 @@ Backup archives store data files at the paths they had on the source machine, so
 ## Backup Archives Carry Their Configuration (v2.24.1)
 
 **Affects anyone restoring a backup onto a different machine or a fresh clone.**
-
-### Why
-
-Before the complete [`data/config.json`](#dataconfigjson-holds-the-complete-configuration), that file stored only the *difference* between your effective configuration and the machine-local base `config.json` (or, on a fresh clone, the shipped `config.example.json`). If your funds were defined in the base file — the normal native-install layout — then saving an unchanged configuration produced an empty override, and a backup of the data directory carried **no fund identity at all**.
-
-Restoring such an archive onto a fresh clone recovered the state files of, say, `coinbase/ETH-USDC` with a `1234` allocation, while the destination's effective configuration still said `BTC-USDC` at `10000`. The original fund was stranded and its capital settings were lost.
 
 ### What changed
 

@@ -109,12 +109,11 @@ position.unrealizedPnL     ← held_qty × price − held_cost, where the held
                               valueHeldPosition (src/ledger/apy-calculator.js)
 ```
 
-The held position is valued from its bodies, not from the ledger's open buys:
-an open buy no body owns has no coins in the position, so it is not charged
-against it (it stays visible as `positionCoverage.ledger.untrackedOpen`). The
-engine tick, the running engine's status snapshot, the stopped-fund status
-and APY all call `valueHeldPosition` at the payload's price, and the admin reads `position.unrealizedPnL` rather than
-recomputing it.
+The held position is valued from its bodies, not from the ledger's open buys
+(AGENTS.md, P&L Model): an open buy no body owns is not charged against it and
+stays visible as `positionCoverage.ledger.untrackedOpen`. The engine tick, the
+running engine's status snapshot, the stopped-fund status and APY all call
+`valueHeldPosition` at the payload's price.
 
 The two realized fields are derived by the pure `computeRealizedFromCyclePairs(fills)` in
 `src/ledger/fill-ledger-realized.js`, exposed (memoized on the ledger version) as the
@@ -148,13 +147,9 @@ more of the original sale.
 
 ### Total P&L display
 
-```
-total = realizedPnL + (realizedAssetPnL × current_price)
-```
-
-Realized USD profit + reserves marked-to-market. Reserves are zero-cost; their
-full mark-to-market value is profit. The UI's per-cycle rows and the grand
-total header are derived from the same pairing, so they always agree.
+`total = realizedPnL + (realizedAssetPnL × current_price)`. The formula and the
+zero-cost reserve rule are stated in AGENTS.md (P&L Model); per-cycle rows and
+the grand total come from the same pairing (Invariant 6 below).
 
 ### Foreign sells (issues #672, #750)
 
@@ -234,73 +229,48 @@ that ledger is not a self-healing operation and can cause P&L drift.
 
 ## Regression catalog
 
-These all happened in production. Review the relevant entry before changing P&L logic.
+These all happened in production. Each entry keeps the rule that holds today and
+its **Don't** line; the symptom and cause narrative is cut. Review the relevant
+entry before changing P&L logic.
 
 ### R1: `realizedAssetPnL` cumulative inflation
-- **Symptom**: reserves CRO grew to 66,534 when exchange held 38k total.
-- **Cause**: body consolidation rolled holdback into a `+=` accumulator
-  without deducting the recycled portion.
-- **Fix**: derive `realizedAssetPnL` from per-sell `bodyHoldbackAsset`
+- **Rule**: derive `realizedAssetPnL` from per-sell `bodyHoldbackAsset`
   annotations summed across the ledger. Never from running totals.
 - **Don't**: re-introduce any `position.realizedAssetPnL +=` pattern.
 
 ### R2: Auto-orphan startup recovery sold $242K of BTC
-- **Symptom**: orphan-detection logic on startup created a body for "non-body
-  assets" and placed an immediate-fill sell.
-- **Cause**: "non-body asset" detection counted actively-managed BTC as
-  orphaned.
-- **Fix**: removed auto-recovery; engine only logs untracked positions now.
+- **Rule**: no automatic recovery. Startup only logs untracked positions.
 - **Don't**: re-introduce automatic order placement based on
   balance-vs-state diffs. Manual review + UI button only.
 
 ### R3: Closed-trades preferred over derived realizedPnL after clear
-- **Symptom**: realizedPnL fell from $2,582 to $120.37 after a rectification
-  cleared `closed-trades.json` to `[]`.
-- **Cause**: refresh logic had `closedCount > 0 ? closedTrades.sum : derived`.
-  Once new sells got logged post-rectify, the partial closed-trades sum became
-  preferred.
-- **Fix**: always use the ledger-derived value; closed-trades is audit-only.
-  (The file is now retired: no code reads or writes it, #2736 and #2777.)
+- **Rule**: always use the ledger-derived value; closed-trades is audit-only.
+  The file is retired: no code reads or writes it (#2736 and #2777).
 - **Don't**: re-introduce closed-trades as the realizedPnL source.
 
 ### R4 (SUPERSEDED, history): UI per-cycle PnL sum vs FIFO
-FIFO actively diverges from cycle-pair sums because of designed holdback; atomic cycle pairing is now the single source of truth for both the engine summary and UI totals, so they agree by construction.
+Superseded: atomic cycle pairing is the single source of truth for both the engine summary and UI totals (see "What is NOT a source of truth").
 
 ### R5: Synthetic DCA-convert buys double-counted
-- **Symptom**: ledger net +515K CRO when exchange held 38K.
-- **Cause**: DCA→regime migration emitted `dca-convert-*` synthetic buy fills
-  representing pre-migration position, but the actual exchange fills that
-  built that position were ALSO in the ledger.
-- **Fix**: rectification rebuilds ledger purely from exchange truth;
-  synthetics get dropped.
+- **Rule**: the ledger holds only the two synthetic kinds listed in Invariant 7.
+  Rebuilds from exchange truth drop any other synthetic fills.
 - **Don't**: insert synthetic position-snapshot fills into the ledger. Use a
   separate state field if you need a starting balance.
 
 ### R6 (HISTORY, FIFO-era; deleted): inflation from uncovered sells
-The old FIFO replay inflated `realizedAssetPnL` when a manual sell predated bot buys; FIFO replay has since been deleted, and cycle-pair derivation is immune because it uses explicit `sellOrderId` linkage rather than chronological ordering.
+Superseded: FIFO replay was deleted, and cycle-pair derivation uses explicit `sellOrderId` linkage rather than chronological ordering.
 
 ### R7: APY math and return-decomposition errors
-- **Symptom**: coinbase showed `estimatedApy: 1397%` and
-  `totalLiquidValuePercent: 117%`.
-- **Cause(s)**, all in `src/ledger/apy-calculator.js`:
-  - Return percentages used `initialCapital` (= `config.maxUsdcDeployed`,
-    the budget cap) as denominator instead of `depositedCapital` (actual
-    user deposit).
-  - `totalLiquidValue = realizedPnL + reserves_value_at_current_price`
-    double-counted: it treated the full market value of held BTC as
-    "return" instead of subtracting cost.
-  - APY math compounded a linearly-extrapolated daily rate:
-    `(1 + dailyPct)^365`. Right formula for "return r over y years" is
-    `(1 + r)^(1/y) − 1`.
-- **Fix**: switch denominator to time-weighted `averageCapital` (from
-  `positionState.capitalHistory` via `averageDepositedCapital` when valid and
-  matching current principal, falling back to `depositedCapital` /
-  `initialCapital`). Decompose (now the pure `decomposeReturns` in
-  `src/ledger/apy-calculator.js`; `status.apy` carries `realizedReturn`,
-  `unrealizedReturn` and `totalReturn`, and the percentage keys stay inside
-  `decomposeReturns`) into `realizedReturn` (USD profit), `unrealizedReturn`
-  (`position.unrealizedPnL + reserves × current_price`), and
-  `totalReturn = realized + unrealized`. Use time-weighted APY formula.
+- **Rule**: return percentages divide by the time-weighted `averageCapital`
+  (from `positionState.capitalHistory` via `averageDepositedCapital` when valid
+  and matching the current principal), falling back to `depositedCapital` /
+  `initialCapital`. The pure `decomposeReturns` in `src/ledger/apy-calculator.js`
+  yields `realizedReturn` (USD profit), `unrealizedReturn`
+  (`position.unrealizedPnL + reserves × current_price`) and
+  `totalReturn = realized + unrealized`; `status.apy` carries these, and the
+  percentage keys stay inside `decomposeReturns`. APY is time-weighted,
+  `(1 + r)^(1/y) − 1` for a return `r` over `y` years, not a linearly extrapolated
+  daily rate compounded over 365 days.
 - **Don't**: re-introduce
   `totalLiquidValue = realizedPnL + assetValueUsd` as a return metric.
 
@@ -367,16 +337,15 @@ For a new repair:
 
 1. Identify the exact affected fund, exchange fills and annotations to change.
    Preserve cycle ownership, consumption records and intentional holdback.
-2. Drain the gateway, then stop the associated exchange engine and any manual
-   writers before editing files. Follow the ordered shutdown in
-   [UPGRADE.md](../UPGRADE.md#routine-upgrade); stopping just the gateway leaves engines
-   writing, and each engine owns every fund on its exchange.
+2. Stop the associated exchange engine and any manual writers before editing
+   files, in the ordered shutdown of [UPGRADE.md](../UPGRADE.md#routine-upgrade)
+   (AGENTS.md, Runtime State). Stopping just the gateway leaves engines writing,
+   and each engine owns every fund on its exchange.
 3. Preserve copies of the affected fund files and export. Validate a targeted
    repair on disposable copies first, reviewing the diff and cycle-pair totals.
 4. Apply only that validated repair while writers remain stopped. Restart the
    engine before the gateway, then repeat the diagnostics and verify open orders
-   against the exchange. For a Gemini key with **Requires Heartbeat** enabled,
-   open orders can auto-cancel ~5 minutes after the last heartbeat.
+   against the exchange (heartbeat window: AGENTS.md, Runtime State).
 
 ## Invariants — code review checklist
 

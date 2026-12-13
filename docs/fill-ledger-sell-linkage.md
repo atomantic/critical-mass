@@ -31,13 +31,13 @@ Buy fill (orderId: "abc123")
 4. **Offline fill detection** (`src/regime/regime-startup-recovery.js:checkOfflineOrderFills`, called from `restoreAll`) — Bodies that filled while offline get annotated
 5. **New body creation** (`src/regime/regime-fill-handler.js:handleOrderFill` → `src/regime/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
 
-## Historical Lesson: Stale `sellOrderId` Mismapping (2025-06-10)
+## Stale `sellOrderId` mismapping: rules
 
-An early incident left 14 satellite sells with wrong/missing linkage from three root causes (all fixed; the one-time `repair-sell-linkage.js` script was retired in commit `00c711aa`):
+Three root causes of wrong or missing sell linkage were fixed. The one-time `repair-sell-linkage.js` script is retired. The rules that remain:
 
-1. **Sentinel `sourceOrderIds: ['core-migration']`:** Iterating only `sourceOrderIds` missed real buy fills on migrated bodies. **Rule:** Always iterate `body.buyOrders` alongside `sourceOrderIds` and skip `'core-migration'`.
-2. **Core TP stealing body buys:** Core TP annotation checked `!fill.isSatellite` without `!fill.bodyId`, claiming celestial buys not yet marked `isSatellite`. **Rule:** Exclude both `fill.isSatellite` and `fill.bodyId`.
-3. **Stale `sellOrderId` after TP cancel/replace:** Failed re-annotation left buys pointing at cancelled TP orderIds. Re-annotating via both `sourceOrderIds` and `buyOrders` overwrites stale links via `Object.assign`.
+1. **Sentinel `sourceOrderIds: ['core-migration']`:** Iterating only `sourceOrderIds` misses real buy fills on migrated bodies. **Rule:** Always iterate `body.buyOrders` alongside `sourceOrderIds` and skip `'core-migration'`.
+2. **Core TP stealing body buys:** Core TP annotation must not claim celestial buys not yet marked `isSatellite`. **Rule:** Exclude both `fill.isSatellite` and `fill.bodyId`.
+3. **Stale `sellOrderId` after TP cancel/replace:** A failed re-annotation leaves buys pointing at cancelled TP orderIds. **Rule:** Re-annotating via both `sourceOrderIds` and `buyOrders` overwrites stale links via `Object.assign`.
 
 ### Data repair procedure
 
@@ -53,46 +53,36 @@ When modifying annotation code, verify:
 - [ ] Offline fill detection also links source buys to the sell orderId
 - [ ] Repair scripts preserve the affected body's ownership and consumption metadata; do not relabel every repaired buy as a satellite
 
-## What `sellOrderId` is not (2026-09-20)
+## What `sellOrderId` is not
 
 `sellOrderId` is a **crash-resilience breadcrumb, not a consumption record.** It is
 stamped at TP *placement* over every fill of a buy order, and re-stamped whenever
 bodies merge or a TP is cancelled and replaced. It carries no quantity: a buy order
-that was only partly sold looks exactly like one that was fully sold.
+that was only partly sold looks exactly like one that was fully sold. Two rules follow.
 
-Two defects followed from reading more into it than that, both found on
-gemini/ETHUSD:
-
-**1. Inventory that vanished from the position model.**
-`computeRealizedFromCyclePairs` then counted a buy as held open only when `sellOrderId` was
-absent *or* named a sell with no fills. That binary rule now applies only to buys without a
-valid consumption record; with one, the unsold remainder above the dust threshold stays open
-(`computeBuyOpenQty` in `shared/cycle-pairing.mjs`). Orders whose TP was sized
-from only their first tranche — see the partial-fill leak below — therefore counted
-as fully closed, and their unsold remainder left the model: in no body, no
-take-profit, absent from the UI. 1.14 ETH sat in that state.
-
-Making the rule quantity-aware does **not** fix it. Because the linkage is
-re-stamped, `Σ(buys claiming sell X) − sold − holdback` reported 7.89 ETH against a
-true 1.14. The only identity that cannot lie is
+**1. Do not derive inventory from `sellOrderId` or the exchange balance.**
+`computeRealizedFromCyclePairs` counts a buy as held open through its consumption
+record. The binary rule (open when `sellOrderId` is absent or names a sell with no
+fills) applies only to buys without a valid record; with one, the unsold remainder
+above the dust threshold stays open (`computeBuyOpenQty` in `shared/cycle-pairing.mjs`).
+A quantity-aware reading of the link is still wrong, because the link is re-stamped.
+The only identity that cannot lie is
 
 ```
 exchange balance == Σ body.assetQty + realizedAssetPnL (reserves)
 ```
 
 `checkPositionCoverage` (run at the end of `sweepLedgerDrift`) checks exactly
-that, logs `⚖️ Position coverage gap`, and stays detect-only. Repair is per order: Manual Trades "Import buy" (`importBuy`) re-reads
-one buy order's fills from the exchange and books them into a body at their real
-cost. Do not re-derive inventory from `sellOrderId` or from the exchange balance.
+that, logs `⚖️ Position coverage gap`, and stays detect-only. Repair is per order:
+Manual Trades "Import buy" (`importBuy`) re-reads one buy order's fills from the
+exchange and books them into a body at their real cost.
 
-**2. The partial-fill leak that created the gap.**
-`handleOrderFill`'s buy branch dropped the order from
-`positionState.pendingEntryOrders` on *any* fill, partial included. That list is the
-only persisted mirror of order-executor's in-memory `pendingOrders` map, and Gemini
-has no order-events WebSocket (`src/adapters/gemini/websocket.js` subscribes only to public `bookTicker` and `trade` streams),
-so polling that map is the sole detector of an order completing. Losing the entry
-orphaned the unfilled remainder permanently — 61 buy fills / 1.204 ETH between May
-and September 2026. A partially filled buy that is still open now stays in
+**2. A partially filled buy stays tracked.** `handleOrderFill`'s buy branch must not
+drop the order from `positionState.pendingEntryOrders` on a partial fill. That list
+is the only persisted mirror of order-executor's in-memory `pendingOrders` map, and
+Gemini has no order-events WebSocket (`src/adapters/gemini/websocket.js` subscribes
+only to public `bookTicker` and `trade` streams), so polling that map is the sole
+detector of an order completing. A partially filled buy that is still open stays in
 `pendingEntryOrders`/`pendingLadderOrders` (`updatePendingBuyTracking` in
 `src/regime/regime-buy-booking.js`) and is removed only once terminal;
 `tests/partial-entry-tracking.test.js` pins it.

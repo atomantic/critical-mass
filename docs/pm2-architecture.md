@@ -115,9 +115,8 @@ intraday timeframes reach (about 10 days), not the 1d seed's year.
 
 `src/btc-feed/second-recorder.js` appends one line per second, `{t, coinbase, index, btcUsd}`,
 to `data/btc-feed/seconds-YYYY-MM-DD.jsonl` (30-day retention; also paused by
-backup and restore). A day's file is about 6.4 MB, so about 190 MB at 30 days. Scheduled and manual
-backups leave out `data/btc-feed/` and `data/updown/archive/`; only the recovery
-point taken automatically before a restore includes them. `scripts/research-app-price-source.js` reads these files and
+backup and restore). A day's file is about 6.4 MB, so about 190 MB at 30 days. Backup exclusions for
+these files are listed in [UPGRADE.md](../UPGRADE.md#updown-price-source-coinbase-or-cryptocom). `scripts/research-app-price-source.js` reads these files and
 the 1m candles, read-only, to report which venue the app's fills and quotes match.
 
 UpDown reads one price source, `global.updown.priceSource` (`coinbase` default, or
@@ -328,8 +327,5 @@ rollover date. Missing logs warn
 once per absence, and other I/O errors warn without interrupting the gateway. Checking
 starts after listener bind and stops at the start of gateway shutdown.
 
-Native upgrades no longer install or configure PM2 modules. If this installation
-previously installed `pm2-logrotate`, retire it before starting the upgraded
-gateway so two rotators do not touch the same files. On a dedicated PM2 daemon,
-run `pm2 uninstall pm2-logrotate` with the same PM2 user and home. For a shared
-daemon, coordinate other apps' log rotation before removing the global module.
+Native upgrades no longer install or configure PM2 modules. Retiring a leftover
+`pm2-logrotate` is an operator step in [UPGRADE.md](../UPGRADE.md#routine-upgrade).

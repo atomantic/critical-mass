@@ -6,7 +6,7 @@
 node scripts/validate-updown.js /absolute/path/to/candles.json 0.15 1 > /tmp/updown-report.json
 ```
 
-Arguments are input file, USD fee per contract **per side**, adverse slippage in basis points, optional warmup minutes (default 10080), and optional fold count (default 3). The input is an array or `{candles: [...]}` of timestamp/open/high/low/close/volume rows. Timestamps are minute bucket starts. The script reads only that file, has no adapter imports or credential access, and writes only stdout. Store output outside live data. Costs are explicit assumptions, not a quoted broker fee schedule.
+Arguments are input file, USD fee per contract **per side**, adverse slippage in basis points, optional warmup minutes (default 10080), and optional fold count (default 3). The input is an array or `{candles: [...]}` of timestamp/open/high/low/close/volume rows. Timestamps are minute bucket starts. The script reads only that file, has no adapter imports or credential access, and writes only stdout. Store output outside live data. Costs are explicit assumptions, not a quoted broker fee schedule. Use the script for execution-cost comparisons.
 
 It fails on gaps, duplicates, unordered timestamps, nonfinite/malformed OHLCV, or insufficient rows. It does not silently repair data. Partial higher-timeframe buckets are discarded. Each signal sees only completed candles; its earliest fill is the following minute open. Replay has an instance clock, not a process-wide Date.now replacement. Each evaluation starts flat and liquidates at the final close with costs. Dollar drawdown includes unrealized P&L and fees at minute closes. No account-equity percentage, Sharpe ratio or leveraged return is invented.
 
@@ -24,24 +24,13 @@ includes the modeled cost of closing. Funding is excluded. Existing closed
 rounds keep their original P&L. The dashboard identifies totals that include
 pre-cost rounds and offers "Reset book" (archive, then start empty) next to that note.
 
-Do not promote a threshold because aggregate P&L or hit rate looks good. Require independent unseen periods across bullish, bearish and choppy markets, sufficient completed trades, realistic fee/funding and execution sensitivity, stable drawdown/exposure, and prospective paper evaluation of the full live adaptive path. Repeatedly inspecting a holdout makes it development data. Directional observations can remain dependent despite disjoint horizons; these counts are not statistical confidence or calibrated probabilities. No candidate is automatically activated.
-
-## Offline evidence summary (2026-09-05 baseline check)
-
-On 20,162 contiguous 1m candles (Aug 2026, 7d warmup, 3 test folds): at $0.15/contract + 1 bp slippage, baseline netted +$21.48 vs buy-and-hold +$153.85 (45 trades, 2 of 3 folds negative, threshold tuning underperformed at +$15.18); at $0.30/contract + 3 bps slippage, baseline flipped to -$4.83 and selected to -$10.59. Apparent aggregate edge is cost-sensitive; do not promote speculative weight or threshold tweaks without multi-regime unseen validation. Use `scripts/validate-updown.js` for execution-cost comparisons.
+Do not promote a threshold because aggregate P&L or hit rate looks good. The apparent aggregate edge is cost-sensitive: the 2026-09-05 baseline check (Aug 2026 candles) was positive at $0.15/contract and 1 bp, and negative at $0.30/contract and 3 bps. Require independent unseen periods across bullish, bearish and choppy markets, sufficient completed trades, realistic fee/funding and execution sensitivity, stable drawdown/exposure, and prospective paper evaluation of the full live adaptive path. Repeatedly inspecting a holdout makes it development data. Directional observations can remain dependent despite disjoint horizons; these counts are not statistical confidence or calibrated probabilities. No candidate is automatically activated.
 
 ## Composite hold rule (2026-12-11)
 
 `src/updown/composite-hold.js` keeps a long the composite opened published as BUY (HOLD) through score fades. It closes when any completed 1m bar since it opened (or was last stepped, so bars missed during a restart still count) reaches +0.5% over the entry (the newest 1m close when BUY published), on a composite SELL, or 48 hours after it opened. Target and time exits publish NEUTRAL with `source: 'composite-hold'`. There is no stop loss. The hold is saved inside the stability state. The flush setup does not take over or close a long the composite holds, and the scorecard does not journal a held long with a faded score as an UP call.
 
-Why: the earlier exit fired when the score fell under 12 against an entry near 15. Replayed on Coinbase BTC-USD 1m (Jan 24 – Nov 16 2026; next-minute-open fills, $0.50 per side plus 2 bps), composite longs lasted a median of 7 minutes. The composite score's correlation with the next 15 to 240 minutes of BTC return was 0.006 to 0.016. The target and limit were chosen on Jan 24 – Jun 30 from a small set and checked on Jul 1 – Nov 16. Net is the sum of per-trade percent returns after costs.
-
-| Composite-opened longs | Train trades | Train win % | Train net | Test trades | Test win % | Test net | Worst trade |
-|---|---|---|---|---|---|---|---|
-| Close on score fade (before) | 932 | 10% | −159% | 870 | 7% | −145% | −2.1% |
-| Hold rule | 137 | 87% | −18% | 133 | 83% | −22% | −7.7% |
-
-The rule removes churn; it does not create an edge. It still loses after costs in both periods, and without a stop its worst trades are larger. A +0.25% target with no stop wins about 89% of the time from random entry minutes too, so the win rate reflects the exit, not the entry. The operator's 51 app trades (median +0.12% BTC move, median 25-minute hold) are not reproduced: 37 of their entries came while the trend gate was closed. The dashboard says the signal is unproven.
+The rule removes churn; it does not create an edge. It still loses after costs in both periods, and without a stop its worst trades are larger. The dashboard says the signal is unproven. The replay tables behind this rule are in this file's git history.
 
 ## Flush-reversal setup (operator dip buy)
 

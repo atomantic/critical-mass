@@ -2,37 +2,7 @@
 
 ## Problem
 
-Reactive entry bids were cancelled on a single fixed timer (`orderStaleMs`),
-regardless of how far below mid the bid rested. The engine deliberately varies
-that distance — momentum-based offsets (`entryOffsetUpBps` / `entryOffsetDownBps`),
-macro-regime multipliers, and aggressiveness presets (5–25 bps neutral offsets) —
-but the timer never followed. The time price needs to reach a bid grows
-roughly **quadratically** with its depth, so one timer cannot fit all offsets.
-
-Measured on 30 days of Coinbase BTC-USDC 1-minute candles (June–July 2026,
-median 1m true range ≈ 6 bps), probability that price touches a bid X bps
-below the close within a window:
-
-| Offset | ≤1m | ≤2m | ≤5m | ≤10m | ≤30m | ≤60m |
-|---|---|---|---|---|---|---|
-| 5 bps  | 28% | 41% | 58% | 69% | 82% | 87% |
-| 12 bps | 6%  | 13% | 27% | 41% | 62% | 72% |
-| 18 bps | 2%  | 6%  | 14% | 25% | 48% | 61% |
-| 25 bps | 1%  | 2%  | 8%  | 15% | 35% | 49% |
-
-Consequences of the fixed timer:
-
-- **Momentum-down bids never worked.** A 15 bps down-offset bid (×1.2 in
-  MARKUP → 18 bps) under a 120s timer had ~6–8% fill probability — ~92% of
-  the "catch the falling price" bids were pulled before price could reach
-  them, then re-anchored below the new mid. In a slow decline the bid chases
-  the price down forever and never fills; only a fast crash outruns the timer.
-- **TREND regime halved the timer** (0.5×) exactly when the down-offset bids
-  are deepest, dropping fills to ~3%.
-- **Presets scaled the offset but not the timer.** A pair on the `moderate`
-  preset (18 bps) with the default `orderStaleMs: 30000` fills <3% of its
-  resting windows — the engine is a cancel/replace loop that only fills on
-  flash moves.
+Reactive entry bids used one fixed `orderStaleMs` timer, so deep offset bids (momentum-down, TREND, and preset-scaled) were pulled before price could reach them. Touch time grows roughly **quadratically** with bid depth, so one timer cannot fit all offsets. The window is now computed per order, as below.
 
 ## Fix
 
@@ -46,7 +16,8 @@ staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  max(orderStaleM
 
 - **4min × (offset/ATR)²** — empirical touch-time scale: at median vol a bid
   ≈1×ATR deep reaches ~50–60% fill probability in ~4 minutes, and touch time
-  scales quadratically with depth (validated 5→25 bps on the table above).
+  scales quadratically with depth (validated 5→25 bps on 30 days of Coinbase
+  BTC-USDC 1-minute candles, June–July 2026, median 1m true range ≈ 6 bps).
 - **Floor `orderStaleMs`** — the operator's configured repricing cadence.
   High volatility (large ATR) shortens the computed window toward the floor,
   never below it.
@@ -92,17 +63,7 @@ Use a dry-run regime fund to observe adaptive entry behavior without placing liv
 
 ## Preset changes
 
-`DEFAULT_AGGRESSIVENESS_PRESETS` (`src/config/regime-preset-contract.js`, built from the `preset` values on each field in `shared/regime-fields.mjs`) now pin all three offsets plus the stale
-floor per level (previously every level inherited the global 5/15 momentum
-offsets, so a conservative fund with up-momentum bid *tighter* than its own
-neutral offset — 5 bps vs 25 bps — inverting the intent):
-
-| Level | neutral | up (0.5×) | down (1.5×) | orderStaleMs floor |
-|---|---|---|---|---|
-| conservative | 25 | 13 | 38 | 300000 |
-| moderate     | 18 | 9  | 27 | 180000 |
-| aggressive   | 12 | 6  | 18 | 120000 |
-| maximum      | 5  | 3  | 8  | 60000  |
+`DEFAULT_AGGRESSIVENESS_PRESETS` (`src/config/regime-preset-contract.js`, built from the `preset` values on each field in `shared/regime-fields.mjs`) pins all three offsets plus the stale floor per level. Each preset sets its up-momentum offset to 0.5× and its down-momentum offset to 1.5× its own neutral offset, rounded to whole basis points, so the up bid sits closer to mid and the down bid farther away. The exact per-level values are pinned in that contract file, not repeated here.
 
 Presets are stamped into the pair's regime config when selected on the
 dashboard — existing pairs keep their current values until a preset is
