@@ -187,6 +187,20 @@ describe('shared outcome interpretation', () => {
     assert.equal(analysis.indicatorAccuracyOverTime[0].hour, '2026-09-07T09')
   })
 
+  it('splits closed rounds by opening setup, summing to the totals', () => {
+    const close = (openedBy, pnl) => ({ type: 'perp_fill', action: 'CLOSE', trade: { openedBy, pnl, feesUsd: 1 } })
+    const { perpAnalysis } = buildScorecardAnalysis([
+      close('composite', 2.5), close('flush-setup', -1), close('composite', -0.5), close(undefined, 3),
+    ])
+    assert.deepEqual(perpAnalysis.bySource, {
+      composite: { rounds: 2, wins: 1, net: 2 },
+      'flush-setup': { rounds: 1, wins: 0, net: -1 },
+      unknown: { rounds: 1, wins: 1, net: 3 },
+    })
+    const sum = (key) => Object.values(perpAnalysis.bySource).reduce((s, t) => s + t[key], 0)
+    assert.deepEqual([sum('rounds'), sum('wins'), sum('net')], [perpAnalysis.closes, perpAnalysis.wins, perpAnalysis.realizedPnl])
+  })
+
   it('preserves raw trends, failure patterns, exact heatmaps, weights, and 0.01-BTC paper P&L', () => {
     /** @type {object[]} */
     const rows = [1, 2, 3].map(i => outcome('p' + i, {
@@ -209,7 +223,7 @@ describe('shared outcome interpretation', () => {
     assert.deepEqual(analysis.heatmap.rsi['5m'], { correct: 0, total: 3, accuracy: 0 })
     assert.deepEqual(analysis.heatmap.rsi['1m'], { correct: 0, total: 0, accuracy: null })
     assert.deepEqual(analysis.weightEvolution, [{ ts: '2026-09-07T10:00:00Z', rsi: 0.2 }])
-    assert.deepEqual(analysis.perpAnalysis, { opens: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
+    assert.deepEqual(analysis.perpAnalysis, { bySource: { unknown: { rounds: 2, wins: 1, net: 1 } }, opens: 1, closes: 2, wins: 1, losses: 1, winRate: 50, realizedPnl: 1, hasLegacyRealizedPnl: true })
     assert.equal(analysis.summary.perpRealizedPnl, 1)
     assert.equal(analysis.summary.bestTimeframe, '5m')
     assert.equal(analysis.summary.bestWindow, '5m')

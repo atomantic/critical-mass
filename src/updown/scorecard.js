@@ -1213,8 +1213,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   const recordPerpFill = (record) => {
     persistRecord({
       type: 'perp_fill',
-      ts: new Date((record.ts || Date.now())).toISOString(),
       ...record,
+      // After the spread: the caller's numeric ts must not replace the ISO string.
+      ts: new Date(record.ts ?? Date.now()).toISOString(),
       ...substituteFlag(),
     })
   }

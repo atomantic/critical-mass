@@ -26,6 +26,13 @@ it('shows no reset when the perp book has no pre-cost history', () => {
   expect(screen.queryByRole('button', { name: 'Reset book' })).toBeNull()
 })
 
+it('shows one result line per setup', () => {
+  const bySource = { 'flush-setup': { rounds: 2, wins: 1, net: -3.5 }, unknown: { rounds: 1, wins: 1, net: 4 } }
+  render(<ScorecardPanel scorecard={{}} perp={perp({ bySource })} />)
+  expect(screen.getByTestId('setup-flush-setup').textContent).toContain('Flush setup2 rounds · 1W')
+  expect(screen.getByTestId('setup-unknown').textContent).toContain('Unknown setup')
+})
+
 it('shows the training accuracy behind each adaptive weight', () => {
   const scorecard = {
     totalEvaluated: 40,

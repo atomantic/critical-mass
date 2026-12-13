@@ -5,7 +5,7 @@
  */
 const { INDICATORS, INDICATOR_LABELS, INDICATOR_WEIGHTS } = require('./indicator-config')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
-const { calculatePerpPnl } = require('./perp-contract')
+const { calculatePerpPnl, addRoundBySource, roundBySourceNet } = require('./perp-contract')
 
 const WINDOW_MS = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000 }
 const DIRECTION_THRESHOLD = 15 // aligned with signal-engine's neutralThreshold for BUY signals
@@ -382,7 +382,10 @@ const buildWindowAndContractStats = (outcomes, predictionById, perpFills) => {
   const perpWins = closedRounds.filter(f => f.normalizedPnl > 0);
   const perpLosses = closedRounds.filter(f => f.normalizedPnl <= 0);
   const perpRealized = closedRounds.reduce((s, f) => s + f.normalizedPnl, 0);
+  const bySource = {};
+  for (const f of closedRounds) addRoundBySource(bySource, f.trade.openedBy, f.normalizedPnl);
   const perpAnalysis = perpFills.length > 0 ? {
+    bySource: roundBySourceNet(bySource),
     opens: perpFills.filter(f => f.action === 'OPEN').length,
     closes: closedRounds.length,
     wins: perpWins.length,

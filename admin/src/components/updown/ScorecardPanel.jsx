@@ -7,6 +7,9 @@ import ResetBookButton from './ResetBookButton'
 
 const WINDOW_ORDER = ['1m', '5m', '15m', '1h']
 
+// Keys are the signal engine's `source` values; `unknown` is rounds opened before it was recorded.
+const SETUP_LABELS = { composite: 'Composite', 'composite-hold': 'Composite hold', 'flush-setup': 'Flush setup', unknown: 'Unknown setup' }
+
 function accuracyColor(accuracy) {
   if (accuracy == null) return 'text-gray-400'
   if (accuracy >= 60) return 'text-green-400'
@@ -104,6 +107,14 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
             <span>Avg loss: <span className="text-red-400 font-mono">{scoreUsd(perp.avgLoss)}</span></span>
           </div>
         )}
+        {Object.entries(perp?.bySource ?? {}).map(([source, tally]) => (
+          <div key={source} data-testid={`setup-${source}`} className="flex justify-between gap-x-2 text-xs text-gray-400 mt-0.5">
+            <span>{SETUP_LABELS[source] ?? source}</span>
+            <span>
+              {tally.rounds} rounds · {tally.wins}W · <span className={`font-mono ${pnlColor(tally.net)}`}>{scoreUsd(tally.net)}</span>
+            </span>
+          </div>
+        ))}
       </div>
 
       {/* Directional accuracy of UP calls */}
