@@ -41,6 +41,7 @@ adapters.getAdapter = () => ({
 
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { tradeEvents } = require('../src/trade-events');
 const { collectBuyBookingBatch, boundRecoveredBuyRows } = require('../src/regime/regime-pure-helpers');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
@@ -461,6 +462,28 @@ describe('ledger drift ownership classification', () => {
     const warn = warns.find(message => message.includes('own order'));
     assert.ok(warn, 'own missed fills are logged at warn');
     assert.ok(warn.includes('own-order-1'), 'the warning names the order id');
+  });
+
+  it('alerts ledger_drift once on onset and once when it clears, not on every sweep (issue #3093)', async (t) => {
+    captureLogs(t);
+    const alerts = [];
+    const listener = (event) => { if (event.type === 'ledger_drift') alerts.push(event); };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+    const eng = makeSweepEngine(async () => ({ clientOrderId: ownTag() }));
+    stubbedExchangeFills = [missingFill('own-order-1')];
+
+    await eng._test.sweepLedgerDrift();
+    await eng._test.sweepLedgerDrift();
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].message, /missing from the ledger/);
+    assert.equal(alerts[0].data.pair, TEST_PAIR);
+
+    stubbedExchangeFills = [];
+    await eng._test.sweepLedgerDrift();
+    await eng._test.sweepLedgerDrift();
+    assert.equal(alerts.length, 2);
+    assert.match(alerts[1].message, /cleared/);
   });
 
   it('treats untagged and other-fund orders as foreign: no warn, nothing under own', async (t) => {
