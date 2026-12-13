@@ -132,8 +132,8 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
     const display = project(row)
     const paired = row.side === 'sell' ? pairing.sells.get(sellPairKey(row)) : null
     if (paired) {
-      // The stamped pnl already charges the holdback's cost; flag it so a
-      // client that pairs these rows again does not charge it twice.
+      // The stamped pnl is final; flag it so a client that pairs these rows
+      // again keeps it instead of pricing the sale a second time.
       if (paired.pnl != null) {
         display.bodyPnl = paired.pnl
         display.holdbackCostCharged = true

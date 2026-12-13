@@ -1,0 +1,2 @@
+- A fund's realized P&L and Total P&L are now sales − buys + the cost of the open position, read straight from the ledger, so the total is right even where older sales lost their buy links. Where the sales listed in Filled Orders add up to something else, one line under the total shows the difference.
+- Older sales whose buy links add up are priced from those buys (net proceeds − what the buys cost), which corrects sales whose booked cost had drifted.

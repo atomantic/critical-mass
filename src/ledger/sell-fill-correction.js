@@ -6,6 +6,7 @@
  */
 const { roundUSDC } = require('../regime/volatility-utils');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
+const { applyDerivedRealized } = require('./fill-ledger-realized');
 
 const pendingError = (reason) => Object.assign(new Error(`Sell economic correction pending: ${reason}`), {
   sellCorrectionPending: true,
@@ -109,8 +110,7 @@ const applyPersistedSellCorrection = (exchange, pair, correction, derived) => {
   const saved = loadFundRegimeState(exchange, pair);
   const next = structuredClone(saved.position || /** @type {Partial<import('../types').RegimePositionState>} */ ({}));
   next.appliedSellCorrections = [...new Set([...(next.appliedSellCorrections || []), correction.id])];
-  next.realizedPnL = derived.realizedPnL;
-  next.realizedAssetPnL = derived.realizedAssetPnL;
+  applyDerivedRealized(next, derived);
   saveFundRegimeState(exchange, pair, { ...saved, position: next });
   applySellCorrectionCapital(exchange, pair, correction);
 };

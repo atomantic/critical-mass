@@ -342,6 +342,21 @@ test('#3052: a sell booked without holdbackCostCharged is charged its holdback c
   assert.ok(Math.abs(twoRows.realizedPnL - 0.98) < 1e-9);
 });
 
+test('a cleanly linked older sale is priced from its linked buys, whatever cost it was booked at', () => {
+  // The body's booked cost had drifted from what the buys cost; the buys are the cash.
+  const withHoldback = pairCycleFills([
+    buy('b', { sellOrderId: 's', consumedBy: { s: 1 } }),
+    sell('s', { size: 0.99, price: 102, quoteAmount: 100.98, bodyHoldbackAsset: 0.01, bodyPnl: 5, bodyCostBasis: 95 }),
+  ]);
+  assert.ok(Math.abs(withHoldback.realizedPnL - 0.98) < 1e-9, `got ${withHoldback.realizedPnL}`);
+  const noHoldback = pairCycleFills([
+    buy('b', { sellOrderId: 's' }),
+    sell('s', { bodyPnl: 7, bodyHoldbackAsset: 0 }),
+  ]);
+  assert.equal(noHoldback.realizedPnL, 10);
+  assert.equal(noHoldback.sells.get('s')?.costBasis ?? 100, 100);
+});
+
 test('#3052: a sell whose buy links do not add up to sold + holdback keeps its booked P&L', () => {
   // The body's buys were later re-linked to another sale, so this sell's links
   // cover more than it took: its true cost cannot be read back from the ledger.

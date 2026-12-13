@@ -58,13 +58,35 @@ twice. In the example above the old booking was `100.98 − 99 = $1.98`, and the
 total read $3.00.
 
 New sell rows carry `holdbackCostCharged: true`. Rows without it are corrected
-when read, never rewritten: `priceSells` in `shared/cycle-pairing.mjs`
-subtracts `linked buy cost × holdback / linked size` from the annotated P&L
-when the sale's linked buy quantity equals sold + holdback − reserves sold. A
-sale whose links do not add up (its buys were later re-linked to another sale
-of the same body, or it has no links, like some merge-snapshot sales) keeps its
-booked P&L, because its true cost cannot be read back from the ledger. Funds
-with such sales still overstate realized profit by those sales' holdback cost.
+when read, never rewritten: when the sale's linked buy quantity equals sold +
+holdback − reserves sold, `priceSells` in `shared/cycle-pairing.mjs` prices it
+as net proceeds − the linked buys' cost. A sale whose links do not add up (its
+buys were later re-linked to another sale of the same body, or it has no
+links, like some merge-snapshot sales) keeps its booked P&L, because its true
+cost cannot be read back from the ledger.
+
+#### The fund total is cash-basis
+
+Per-sale figures are only as good as the buy links. The fund's realized total
+does not use them. `cashRealizedPnL` in `src/ledger/fill-ledger-realized.js`
+computes
+
+```
+realized = Σ net proceeds of priced sales − Σ cost of booked buys + Σ open body cost
+```
+
+and `decomposeReturns` reports it as `apy.realizedReturn`, so Total P&L is
+exactly sales − buys + everything held at the current price. The per-sale sum
+stays in `position.realizedPnL` (the engine's capital and drawdown figures keep
+using it), and the difference is `apy.unattributedReturn`, which Filled Orders
+shows as one line under the fund total. It is zero when every sale's links add
+up.
+
+The cash figure needs a ledger that holds every buy. It is used only when the
+ledger's asset (booked buys − tracked sales) equals the open bodies plus
+reserves to within 0.1% of everything bought. Otherwise, as on a fund whose
+asset arrived without buy rows, the total falls back to the per-sale sum.
+Untracked sales and sales with no price stay out of both sides, as before.
 
 The "partial fill" case worth defending against is
 `summary.totalSize < body.assetOnOrder` (TP placed for X, exchange filled <X

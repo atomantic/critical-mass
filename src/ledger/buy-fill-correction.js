@@ -6,6 +6,7 @@
  */
 const { roundUSDC } = require('../regime/volatility-utils');
 const { isBodyOwnedFill, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
+const { applyDerivedRealized } = require('./fill-ledger-realized');
 const { syncPositionState } = require('../regime/celestial-hierarchy');
 
 const pendingError = (reason) => Object.assign(new Error(`Buy economic correction pending: ${reason}`), {
@@ -127,8 +128,7 @@ const applyPersistedBuyCorrection = (exchange, pair, correction, derived) => {
   const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-state-store');
   const saved = loadFundRegimeState(exchange, pair);
   const next = projectBuyCorrection(saved.position, correction);
-  next.realizedPnL = derived.realizedPnL;
-  next.realizedAssetPnL = derived.realizedAssetPnL;
+  applyDerivedRealized(next, derived);
   saveFundRegimeState(exchange, pair, { ...saved, position: next });
   applyBuyCorrectionCapital(exchange, pair, correction);
 };

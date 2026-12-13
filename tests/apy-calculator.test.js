@@ -33,7 +33,7 @@ const APY_KEYS = [
   'apyBasis', 'availableCapital', 'capitalBasis', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
   'elapsedDays', 'engineStartTime', 'estimatedApy', 'estimatedDailyAsset',
   'estimatedDailyUsdc', 'initialCapital', 'isApyClamped', 'maxUsdcDeployed',
-  'priceUnknown', 'projectionReady', 'realizedReturn', 'reservesValue', 'totalReturn', 'unrealizedReturn',
+  'priceUnknown', 'projectionReady', 'realizedReturn', 'reservesValue', 'totalReturn', 'unattributedReturn', 'unrealizedReturn',
 ].sort();
 
 // ============================================================================
@@ -50,6 +50,25 @@ describe('calculateApyMetrics', () => {
     funded.realizedPnL = 50;
     funded.cyclesCompleted = 10;
     assert.deepEqual(Object.keys(calculateApyMetrics(funded, baseConfig(), baseMarketState())).sort(), APY_KEYS);
+  });
+
+  it('reports cash-basis realized and the part no single sale accounts for', () => {
+    const pos = basePositionState();
+    pos.realizedPnL = 30;
+    pos.ledgerCash = { netCash: -90, trackedAsset: 1, boughtAsset: 2 };
+    pos.celestialBodies = [{ assetQty: 1, costBasis: 100 }];
+    const market = baseMarketState();
+    market.lastPrice = 120;
+    const decomposed = decomposeReturns(pos, baseConfig(), market);
+    assert.equal(decomposed.realizedReturn, 10);
+    assert.equal(decomposed.unattributedReturn, -20);
+    // Sold 1 for 110, hold 1 worth 120, spent 200.
+    assert.equal(decomposed.totalReturn, 30);
+
+    const booked = basePositionState();
+    booked.realizedPnL = 30;
+    assert.equal(decomposeReturns(booked, baseConfig(), market).realizedReturn, 30);
+    assert.equal(decomposeReturns(booked, baseConfig(), market).unattributedReturn, 0);
   });
 
   // --------------------------------------------------------------------------

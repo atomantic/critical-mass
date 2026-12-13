@@ -18,6 +18,7 @@ const { loadFundRegimeStateReadOnly, createInitialRegimePositionState, LIFECYCLE
 const dryRunState = require('../engine/dry-run-state');
 const { describePlacementIntents } = require('../storage/placement-intent-storage');
 const { getCachedFillLedger, createFillLedger } = require('../ledger/fill-ledger');
+const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
 const { calculateApyMetrics, valueHeldPosition } = require('../ledger/apy-calculator');
 const { buildPendingOrderFinancials } = require('./regime-engine-status');
 const celestialHierarchy = require('./celestial-hierarchy');
@@ -181,8 +182,7 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
         ? getCachedFillLedger(exchange, productId, pair)
         : createFillLedger(exchange, productId, pair));
       const derived = ledger.getDerivedRealizedPnL();
-      position.realizedPnL = derived.realizedPnL;
-      position.realizedAssetPnL = derived.realizedAssetPnL;
+      applyDerivedRealized(position, derived);
     } catch (e) {
       logger.warn(`⚠️ [${exchange}/${pair}] offline cycle-pair derivation failed: ${e.message}`, {
         action: 'offline-derive',

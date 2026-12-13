@@ -66,16 +66,20 @@ const coveredFixture = () => fixture().filter(f => f.tradeId !== 's-uncovered');
 
 const EXPECTED_PAIRS = {
   // s-plain pays back its buy's whole cost (95.9 − 100.1). s-body's annotation
-  // predates holdbackCostCharged, so its 0.1 holdback is charged from its
-  // linked buys: 3.5 − 47.6 × 0.1/0.5.
-  realizedPnL: -5.92,
+  // predates holdbackCostCharged and its links add up, so it is priced from
+  // its linked buys: net proceeds − 47.6.
+  realizedPnL: -3.7,
   realizedAssetPnL: 0.3,
   heldOpenAssetQty: 2.7,
   ledgerNetAsset: -6.65,
   unpairedSellQty: 10,
   untrackedSellQty: 0.15,
+  // Booked buys cost 327.3 against 95.9 of priced proceeds. The uncovered
+  // sell has no price, so only its size counts: 4.3 bought − 11.5 sold.
+  ledgerCash: { netCash: -231.4, trackedAsset: -7.2, boughtAsset: 4.3 },
 };
-const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0 };
+const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0,
+  ledgerCash: { ...EXPECTED_PAIRS.ledgerCash, trackedAsset: 2.8 } };
 const toMap = (rows) => new Map(rows.map(r => [r.tradeId, r]));
 
 let ledgerSeq = 0;
@@ -237,5 +241,40 @@ describe('fill-ledger-realized (issue #1613)', () => {
     const agg = aggregateRegimeFills(rows);
     const openBuyIds = agg.openFills.filter(r => r.side === 'buy').map(r => r.orderId).sort();
     assert.deepStrictEqual(openBuyIds, ['B-core-live', 'B-dust-1', 'B-dust-2', 'B-dust-3']);
+  });
+});
+
+describe('cash-basis realized P&L', () => {
+  const row = (tradeId, side, orderId, size, quoteAmount, extra = {}) =>
+    ({ tradeId, orderId, side, size, price: quoteAmount / size, quoteAmount, netFee: 0, timestamp: 1, ...extra });
+  // Two buys of 1 for $100 each in one body; one unit sold for $110. The sale
+  // lost its buy links and carries a wrong booked P&L of $30.
+  const brokenLinks = () => [
+    row('b1', 'buy', 'b1', 1, 100, { bodyId: 'body' }),
+    row('b2', 'buy', 'b2', 1, 100, { bodyId: 'body' }),
+    row('s1', 'sell', 's1', 1, 110, { bodyId: 'body', bodyPnl: 30, bodyHoldbackAsset: 0 }),
+  ];
+  const openBody = { qty: 1, cost: 100 };
+
+  it('is sales − buys + the open position\'s cost, whatever the links say', () => {
+    const derived = realized.computeRealizedFromCyclePairs(brokenLinks());
+    assert.equal(derived.realizedPnL, 30);
+    assert.deepStrictEqual(derived.ledgerCash, { netCash: -90, trackedAsset: 1, boughtAsset: 2 });
+    const position = {};
+    realized.applyDerivedRealized(position, derived);
+    assert.equal(realized.cashRealizedPnL(position, openBody), 10);
+  });
+
+  it('leaves out a buy row the engine has not booked into a body yet', () => {
+    const rows = [...brokenLinks(), row('b3', 'buy', 'b3', 1, 100)];
+    assert.deepStrictEqual(realized.computeRealizedFromCyclePairs(rows).ledgerCash,
+      { netCash: -90, trackedAsset: 1, boughtAsset: 2 });
+  });
+
+  it('keeps the booked figure when the ledger does not hold every buy, or has no cash figure', () => {
+    const derived = realized.computeRealizedFromCyclePairs(brokenLinks());
+    // The position holds 2 but the ledger accounts for 1: a buy row is missing.
+    assert.equal(realized.cashRealizedPnL({ ...derived }, { qty: 2, cost: 200 }), 30);
+    assert.equal(realized.cashRealizedPnL({ realizedPnL: 30 }, openBody), 30);
   });
 });
