@@ -367,8 +367,8 @@ const createReconcileLoop = ({
   /**
    * A body TP the exchange no longer knows may still have executed. Before it
    * is re-placed, read its fills from the exchange and the local ledger; any
-   * execution is booked through handleOrderFill on the larger of the two sets
-   * and the TP keeps its identity, so the body is never sold twice.
+   * execution is booked through handleOrderFill on the merged set and the TP
+   * keeps its identity, so the body is never sold twice.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {string} orderId
    * @returns {Promise<'none'|'unknown'|'routed'>} `none`: no fill anywhere, safe to
@@ -386,9 +386,15 @@ const createReconcileLoop = ({
     }
     const executed = (fills) => fills.filter(fill => Number(fill?.size) > 0);
     const totalSize = (fills) => fills.reduce((sum, fill) => sum + Number(fill.size), 0);
+    // Merge both sources by trade ID: the exchange may have aged out some
+    // trades the ledger holds, and the ledger may lack trades the exchange
+    // still reports. A synthetic coverage row stands in for real trades, so
+    // it only counts when the exchange reports none.
     const remoteFills = executed(remote);
-    const localFills = executed(fillLedger.getFillsForOrder(orderId).filter(fill => fill.side === 'sell'));
-    const fills = totalSize(localFills) > totalSize(remoteFills) ? localFills : remoteFills;
+    const remoteIds = new Set(remoteFills.map(fill => fill.tradeId));
+    const localFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell'
+      && !remoteIds.has(fill.tradeId) && !(remoteFills.length > 0 && fill.syntheticCoverage));
+    const fills = [...remoteFills, ...localFills];
     const filledSize = totalSize(fills);
     if (!(filledSize > 0)) return 'none';
     // The body moved on to another TP while the fills were read.
@@ -400,7 +406,7 @@ const createReconcileLoop = ({
     const fullTp = isFullTpExecution(body, filledSize);
     logger.warn(
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange but has ${filledSize} filled — booking it instead of re-placing`,
-      { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, source: fills === localFills ? 'ledger' : 'exchange' }
+      { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, exchangeTrades: remoteFills.length, ledgerOnlyTrades: localFills.length }
     );
     getOrderExecutor().markSettled(orderId);
     await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', {

@@ -846,6 +846,29 @@ describe('#2992 reconcile books a not-found TP that filled instead of re-placing
     assert.ok(Math.abs(sell.bodyHoldbackAsset - 0.005) < 1e-9, `holdback booked as reserves, got ${sell.bodyHoldbackAsset}`);
   });
 
+  it('books trades split between the ledger and the exchange as one completed TP', async () => {
+    const pair = '__test2992split__';
+    const [remoteTrade] = sellFill('tp-old', '0.002');
+    const { eng, placed } = makeEngine({
+      pair,
+      cancelResult: null,
+      adapter: {
+        getOrder: async () => { throw Object.assign(new Error('order aged out'), { orderNotFound: true }); },
+        getOrderFills: async () => [{ ...remoteTrade, tradeId: 'tp-old-t2' }],
+      },
+    });
+    seedBuy(eng);
+    const [ledgerTrade] = sellFill('tp-old', '0.003');
+    eng.getFillLedger().ingestFill(ledgerTrade);
+
+    await eng._test.reconcileTick();
+
+    assert.equal(eng._getPositionState().celestialBodies.length, 0, 'the filled TP closed its body');
+    assert.equal(placed.length, 0, 'no replacement sell for inventory already sold');
+    const sell = readSellRow('tp-old', pair);
+    assert.ok(Math.abs(sell.bodyHoldbackAsset - 0.005) < 1e-9, `holdback booked as reserves, got ${sell.bodyHoldbackAsset}`);
+  });
+
   it('keeps the TP and places nothing while the fills cannot be read', async () => {
     const pair = '__test2992unknown__';
     const { eng, placed } = makeEngine({

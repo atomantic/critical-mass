@@ -560,6 +560,34 @@ describe('a not-found body TP with fills is booked, not re-placed (issue #2992)'
     assert.deepEqual(booked[0].confirmedFills, local);
   });
 
+  it('merges distinct trades split across the exchange and the ledger, counting a shared trade once', async () => {
+    const remote = [
+      { tradeId: 't2', orderId: 'tp-1', side: 'sell', size: 0.4, price: 101 },
+      { tradeId: 't3', orderId: 'tp-1', side: 'sell', size: 0.1, price: 100 },
+    ];
+    const local = [
+      { tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 0.5, price: 100 },
+      { tradeId: 't3', orderId: 'tp-1', side: 'sell', size: 0.1, price: 100 },
+    ];
+    const { api, placed, booked } = setup({ remoteFills: async () => remote, localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(booked.length, 1);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12);
+    assert.equal(booked[0].status, 'FILLED');
+    assert.deepEqual(booked[0].confirmedFills.map((f) => f.tradeId), ['t2', 't3', 't1']);
+  });
+
+  it('ignores a synthetic ledger row once the exchange reports real trades', async () => {
+    const remote = [{ tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 1, price: 100 }];
+    const local = [{ tradeId: 'synthetic-tp-1', orderId: 'tp-1', side: 'sell', size: 1, price: 100, syntheticCoverage: { orderId: 'tp-1' } }];
+    const { api, booked } = setup({ remoteFills: async () => remote, localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.equal(booked.length, 1);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12);
+    assert.deepEqual(booked[0].confirmedFills, remote);
+  });
+
   it('keeps tracking and places nothing when the fills cannot be read', async () => {
     const { api, body, placed, booked, calls } = setup({ remoteFills: async () => { throw new Error('503'); } });
     await Promise.all(api.reconcileBodyTps());
