@@ -29,7 +29,7 @@
 
 const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('../shared-utils');
-const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('../types').OrderExecutor, 'capabilities'|'checkPendingOrderFills'|'getPendingOrdersList'|'restorePendingOrder'|'markSettled'|'removeBodyTracking'>} ReconcileExecutor */
@@ -37,7 +37,7 @@ const { normalizeOrderStatusToFillData } = require('./regime-pure-helpers');
  * @typedef {Pick<FundContext, 'exchange'|'productId'|'positionState'|'isRunning'|'incompleteFillRetries'|
  *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
  *   logger: FundContext['logger'],
- *   fillLedger: Pick<FundContext['fillLedger'], 'resumeBuyCorrections'|'resumeSellCorrections'>,
+ *   fillLedger: Pick<FundContext['fillLedger'], 'resumeBuyCorrections'|'resumeSellCorrections'|'getFillsForOrder'>,
  *   engineLocks: Pick<FundContext['engineLocks'], 'withReconcileLock'>,
  *   recentlyProcessedFills: {has: (id: string) => boolean},
  *   getAdapter: FundContext['getAdapter'],
@@ -365,6 +365,54 @@ const createReconcileLoop = ({
   };
 
   /**
+   * A body TP the exchange no longer knows may still have executed. Before it
+   * is re-placed, read its fills from the exchange and the local ledger; any
+   * execution is booked through handleOrderFill on the larger of the two sets
+   * and the TP keeps its identity, so the body is never sold twice.
+   * @param {import('./celestial-hierarchy').CelestialBody} body
+   * @param {string} orderId
+   * @returns {Promise<'none'|'unknown'|'routed'>} `none`: no fill anywhere, safe to
+   *   re-place; `unknown`: the exchange fills could not be read, retry next tick;
+   *   `routed`: fills were sent to handleOrderFill
+   */
+  const routeAbsentTpFills = async (body, orderId) => {
+    const remote = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId));
+    if (!Array.isArray(remote)) {
+      logger.warn(
+        `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its fills could not be read — retaining tracking for the next reconcile`,
+        { bodyId: body.id, orderId, orderType: 'body_tp' }
+      );
+      return 'unknown';
+    }
+    const executed = (fills) => fills.filter(fill => Number(fill?.size) > 0);
+    const totalSize = (fills) => fills.reduce((sum, fill) => sum + Number(fill.size), 0);
+    const remoteFills = executed(remote);
+    const localFills = executed(fillLedger.getFillsForOrder(orderId).filter(fill => fill.side === 'sell'));
+    const fills = totalSize(localFills) > totalSize(remoteFills) ? localFills : remoteFills;
+    const filledSize = totalSize(fills);
+    if (!(filledSize > 0)) return 'none';
+    // The body moved on to another TP while the fills were read.
+    if (body.tpOrderId !== orderId) return 'unknown';
+
+    const filledValue = fills.reduce((sum, fill) => sum + Number(fill.size) * Number(fill.price), 0);
+    // A partial goes through the partial-sell freeze, which cannot confirm an
+    // order the exchange no longer knows: it stays tracked for the operator.
+    const fullTp = isFullTpExecution(body, filledSize);
+    logger.warn(
+      `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange but has ${filledSize} filled — booking it instead of re-placing`,
+      { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, source: fills === localFills ? 'ledger' : 'exchange' }
+    );
+    getOrderExecutor().markSettled(orderId);
+    await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', {
+      status: fullTp ? 'FILLED' : 'CANCELLED',
+      filledSize,
+      filledValue,
+      averageFilledPrice: filledValue / filledSize,
+    }, { confirmedFills: fills }));
+    return 'routed';
+  };
+
+  /**
    * Reconcile step: check each celestial body TP for fills/cancellations the
    * WebSocket may have missed. Returns one dispatched chain per body with a TP.
    * @param {import('../types').PolledOrderStatuses} [statuses]
@@ -478,6 +526,9 @@ const createReconcileLoop = ({
             await bookTpCancelExecution(body, orderId, knownExecution, 'Reconcile retry (not found)');
             return;
           }
+          // An exchange can age out a filled order or 404 one briefly after
+          // it fills. Re-place only once no fills exist for it (#2992).
+          if (await routeAbsentTpFills(body, orderId) !== 'none' || body.tpOrderId !== orderId) return;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
@@ -520,9 +571,17 @@ const createReconcileLoop = ({
       // TPs fire-and-forget, and clearing the flag on the recovery promise alone
       // would let a merge (or the next reconcile tick) race an in-flight TP
       // re-placement (#189 review).
-      fillLedger.resumeBuyCorrections();
-      fillLedger.resumeSellCorrections();
-      await reconcilePendingPlacements();
+      // A pending correction that cannot be applied throws by design, and a
+      // placement-intent read can fail on disk. Neither may abort the pass:
+      // fill polling, the orphan sweep and TP reconciliation still run. Fill
+      // ingestion resumes corrections itself and fails closed, and a new
+      // placement still refuses while an intent is unresolved (#2992).
+      const logStepFailure = (label) => (err) => {
+        logger.error(`❌ [${exchange}] ${label} failed (will retry next reconcile): ${err.message}`, { error: err.message });
+      };
+      try { fillLedger.resumeBuyCorrections(); } catch (err) { logStepFailure('Buy correction resume')(err); }
+      try { fillLedger.resumeSellCorrections(); } catch (err) { logStepFailure('Sell correction resume')(err); }
+      await reconcilePendingPlacements().catch(logStepFailure('Pending placement reconcile'));
       await recheckOrphanGate().catch((err) => {
         logger.warn(`⚠️ [${exchange}] Orphan gate re-check failed (will retry next reconcile): ${err.message}`, { error: err.message });
       });
