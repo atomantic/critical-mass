@@ -3,7 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+
+const execFileAsync = promisify(execFile);
 
 // Every scripts/*.js guarded by `require.main === module` must load without
 // throwing (catches stale imports of removed exports). Loading happens in a
@@ -18,7 +21,8 @@ const guarded = fs.readdirSync(scriptsDir)
   .filter((name) => !(name in EXECUTES_ON_IMPORT))
   .sort();
 
-describe('scripts load', () => {
+// Each load waits on its own child process, so they run side by side.
+describe('scripts load', { concurrency: os.availableParallelism() }, () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scripts-load-'));
   after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
@@ -27,15 +31,13 @@ describe('scripts load', () => {
   });
 
   for (const name of guarded) {
-    it(`${name} loads without throwing`, () => {
+    it(`${name} loads without throwing`, async () => {
       const file = path.join(scriptsDir, name);
-      const result = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(file)})`], {
-        encoding: 'utf8',
+      await execFileAsync(process.execPath, ['-e', `require(${JSON.stringify(file)})`], {
         timeout: 30000,
         cwd: path.join(__dirname, '..'),
         env: { ...process.env, CRITICAL_MASS_DATA_DIR: dataDir },
-      });
-      assert.equal(result.status, 0, `${name} failed to load:\n${result.stderr}`);
+      }).catch((error) => assert.fail(`${name} failed to load:\n${error.stderr || error.message}`));
     });
   }
 });

@@ -115,6 +115,9 @@ function defaultChildArgs(extraArgs) {
   const { options, files, error } = parseSelection(extraArgs);
   if (error) throw new Error(error);
   if (!hasNodeOption(options, '--test-timeout')) options.unshift(`--test-timeout=${DEFAULT_TEST_TIMEOUT_MS}`);
+  // Node defaults to one worker fewer than the CPUs; suites wait on subprocesses
+  // and sockets often enough that the spare one is worth using.
+  if (!hasNodeOption(options, '--test-concurrency')) options.push(`--test-concurrency=${os.availableParallelism()}`);
   if (!hasNodeOption(options, '--test-reporter')) {
     options.push(`--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`);
   }

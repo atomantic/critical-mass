@@ -53,13 +53,9 @@ after(() => {
   }
 });
 
-// Tests run serially within this file. Reuse the listener while mounting a
-// fresh app and auth instance for each scenario.
-let currentApp;
-const server = http.createServer((req, res) => currentApp(req, res));
-const startServer = () => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-after(() => server.listening && new Promise(resolve => server.close(resolve)));
-
+// Each scenario gets its own listener, app and auth instance, so suites that
+// mock nothing can run their tests concurrently. Suites (or tests) that mock a
+// global stay serial.
 const withServer = async (authOpts, run, { corsMiddleware = null } = {}) => {
   const app = express();
   if (corsMiddleware) app.use(corsMiddleware);
@@ -77,21 +73,18 @@ const withServer = async (authOpts, run, { corsMiddleware = null } = {}) => {
     res.status(202).json({ runId: 'test' });
   });
 
-  if (!server.listening) await startServer();
-  currentApp = app;
-  const address = server.address();
-  const baseUrl = `http://127.0.0.1:${address.port}`;
-  await run({ auth, baseUrl, reached });
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await run({ auth, baseUrl: `http://127.0.0.1:${server.address().port}`, reached });
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
 };
 
-describe('operator authentication bootstrap', () => {
-  it('starts in a fail-closed bootstrap state when no password file exists', () => {
-    assert.doesNotThrow(() => createOperatorAuth({}));
-    const auth = createOperatorAuth({});
-    assert.equal(auth.isBootstrapping(), true);
-    assert.equal(auth.hasPassword(), false);
-  });
-
+// Outside the concurrent suites: it mocks console.error and counts the calls.
+describe('operator authentication startup logging', () => {
   it('keeps malformed credential contents out of startup logs and fails closed', async (t) => {
     const authFile = tmpAuthFile();
     const syntheticSessionKey = 'SYNTHETIC_SESSION_KEY';
@@ -110,6 +103,15 @@ describe('operator authentication bootstrap', () => {
     assert.doesNotMatch(message, /sessionKey|SYNTHETIC/);
     assert.ok(message.includes(`${path.basename(authFile)}: invalid JSON (ERR_INVALID_JSON)`));
     assert.match(message, /Move that file aside .* and restart to re-enroll/);
+  });
+});
+
+describe('operator authentication bootstrap', { concurrency: true }, () => {
+  it('starts in a fail-closed bootstrap state when no password file exists', () => {
+    assert.doesNotThrow(() => createOperatorAuth({}));
+    const auth = createOperatorAuth({});
+    assert.equal(auth.isBootstrapping(), true);
+    assert.equal(auth.hasPassword(), false);
   });
 
   it('blocks APIs and reports bootstrap state when no password is configured', async () => {
@@ -434,7 +436,7 @@ describe('operator authentication bootstrap', () => {
   });
 });
 
-describe('operator password set from the admin panel', () => {
+describe('operator password set from the admin panel', { concurrency: true }, () => {
   it('turns on auth after PUT /api/auth/password and accepts the new password', async () => {
     const authFile = tmpAuthFile();
     await withServer({ authFile, readJSON, writeJSON }, async ({ baseUrl, reached }) => {
@@ -486,7 +488,7 @@ describe('operator password set from the admin panel', () => {
   });
 });
 
-describe('operator authentication boundary', () => {
+describe('operator authentication boundary', { concurrency: true }, () => {
   it('prevents unauthenticated requests from reaching provider and run handlers', async () => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
@@ -848,7 +850,7 @@ describe('operator authentication boundary', () => {
   });
 });
 
-describe('operator password change CSRF and reauthentication', () => {
+describe('operator password change CSRF and reauthentication', { concurrency: true }, () => {
   it('rejects a cross-origin session-cookie password change with 403', async () => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);

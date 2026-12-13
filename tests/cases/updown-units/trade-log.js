@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createTradeLog } = require('../src/updown/trade-log');
+const { createTradeLog } = require('../../../src/updown/trade-log');
 
 describe('createTradeLog', () => {
   let dir, file, log;

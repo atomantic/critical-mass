@@ -297,7 +297,7 @@ test('the Node port probe detects a live listener and releases an available port
 });
 
 
-function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect = () => {} } = {}) {
+function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect = () => {}, intercept = () => undefined } = {}) {
   const pm2 = fakeTools(scenario, names);
   const calls = [];
   const logs = [];
@@ -305,6 +305,8 @@ function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect 
     const call = [program, ...args.filter(arg => arg !== '--silent')];
     calls.push(call);
     inspect(call);
+    const intercepted = intercept(call);
+    if (intercepted) return intercepted;
     if (program === 'pm2') return pm2.run(program, args);
     if (call.join(' ') === failingCommand) return { status: 1, stdout: '' };
     return { status: 0, stdout: dirty && args[0] === 'status' ? ' M package.json\n' : '' };
@@ -349,6 +351,24 @@ test('npm upgrade checks the branch, drains and rebuilds the stack, then reports
     `Critical Mass v${require('../package.json').version} is running.`,
     'Check fund status on the dashboard.',
   ]);
+});
+
+test('npm upgrade runs both installs concurrently and waits for both before reporting a failure', async () => {
+  const finish = [];
+  const fixture = upgradeFixture({
+    intercept: ([program, action]) => program === 'npm' && action === 'ci'
+      ? new Promise(resolve => finish.push(resolve))
+      : undefined,
+  });
+  let settled = false;
+  const upgrading = assert.rejects(fixture.run().finally(() => { settled = true; }), /root dependencies/);
+  while (finish.length < 2) await new Promise(resolve => setImmediate(resolve));
+  finish[0]({ status: 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false, 'the admin install is still running');
+  finish[1]({ status: 0 });
+  await upgrading;
+  assert.equal(fixture.calls.some(call => call[1] === 'run' || call[1] === 'start'), false);
 });
 
 test('npm upgrade refuses dirty tracked files and a non-fast-forward branch before touching PM2', async () => {

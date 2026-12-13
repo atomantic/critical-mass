@@ -1,8 +1,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { buyValue, sellValue, entryCost, exitProceeds, effectiveHalfSpread } = require('../src/updown/app-pricing');
-const { UP_DIP_PARAMS, decideUpDip, markPosition, pickContract } = require('../src/updown/up-dip-setup');
+const { buyValue, sellValue, entryCost, exitProceeds, effectiveHalfSpread } = require('../../../src/updown/app-pricing');
+const { UP_DIP_PARAMS, decideUpDip, markPosition, pickContract } = require('../../../src/updown/up-dip-setup');
 
 const C1 = { floor: 60200, ceiling: 62200, maxPayout: 1000 };
 const C2 = { floor: 59400, ceiling: 61400, maxPayout: 1000 };
