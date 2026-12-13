@@ -15,7 +15,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const { SHUTDOWN_WATCHDOG_MS: watchdogMs } = require('../src/engine/engine-main');
 const compose = read('docker-compose.yml');
 const graceOf = (file) => {
-  const m = /^\s*stop_grace_period:\s*(\d+)(s|m)\s*$/m.exec(read(file));
+  const m = /^\s*stop_grace_period:\s*(\d+)(s|m)\s*(?:#.*)?$/m.exec(read(file));
   assert.ok(m, `${file} must set stop_grace_period`);
   return Number(m[1]) * (m[2] === 'm' ? 60000 : 1000);
 };
