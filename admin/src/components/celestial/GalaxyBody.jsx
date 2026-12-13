@@ -227,10 +227,11 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
 
       {/* Main spiral arm + core particles — custom shader for per-vertex sizes */}
       <points ref={mainRef}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" count={TOTAL_MAIN} array={main.positions} itemSize={3} />
-          <bufferAttribute attach="attributes-color" count={TOTAL_MAIN} array={main.colors} itemSize={3} />
-          <bufferAttribute attach="attributes-size" count={TOTAL_MAIN} array={main.sizes} itemSize={1} />
+        {/* Keyed so a resized body gets fresh GPU buffers and bounds */}
+        <bufferGeometry key={size}>
+          <bufferAttribute attach="attributes-position" args={[main.positions, 3]} />
+          <bufferAttribute attach="attributes-color" args={[main.colors, 3]} />
+          <bufferAttribute attach="attributes-size" args={[main.sizes, 1]} />
         </bufferGeometry>
         <shaderMaterial
           vertexShader={GALAXY_VERT}
@@ -243,9 +244,9 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
 
       {/* Diffuse dust layer — fills gaps, softer glow */}
       <points ref={dustRef}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" count={DUST_POINTS} array={dust.positions} itemSize={3} />
-          <bufferAttribute attach="attributes-color" count={DUST_POINTS} array={dust.colors} itemSize={3} />
+        <bufferGeometry key={size}>
+          <bufferAttribute attach="attributes-position" args={[dust.positions, 3]} />
+          <bufferAttribute attach="attributes-color" args={[dust.colors, 3]} />
         </bufferGeometry>
         <pointsMaterial
           vertexColors

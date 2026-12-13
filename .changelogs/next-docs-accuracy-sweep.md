@@ -1,0 +1,1 @@
+- The upgrade guide now points to **Backups** in the top navigation bar for the restore confirmation screen, and the README no longer describes a retired take-profit retry or implies a choice of strategy.

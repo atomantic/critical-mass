@@ -90,7 +90,7 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
   /** @type {HealthState} */
   let state = createInitialHealthState();
 
-  /** @type {number[]} */
+  /** @type {{ts: number, latencyMs: number}[]} */
   let restLatencies = [];
 
   /** @type {number[]} */
@@ -140,20 +140,31 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
   };
 
   /**
+   * Drop latency samples older than the error window and re-average the rest.
+   * An empty window averages 0, so a paused fund that makes no REST calls can
+   * still leave a `high_latency` SAFE mode (issue #2994).
+   * @param {number} now
+   */
+  const refreshAvgLatency = (now) => {
+    restLatencies = restLatencies.filter(s => now - s.ts < ERROR_WINDOW_MS);
+    const total = restLatencies.reduce((sum, s) => sum + s.latencyMs, 0);
+    state.healthChecks.avgLatencyMs = restLatencies.length ? Math.round(total / restLatencies.length) : 0;
+  };
+
+  /**
    * Record REST API latency
    * @param {number} latencyMs - Latency in milliseconds
    */
   const recordRestLatency = (latencyMs) => {
-    restLatencies.push(latencyMs);
+    const now = Date.now();
+    restLatencies.push({ ts: now, latencyMs });
 
     // Keep last 20 latencies
     if (restLatencies.length > 20) {
       restLatencies.shift();
     }
 
-    // Calculate average
-    const avg = restLatencies.reduce((a, b) => a + b, 0) / restLatencies.length;
-    state.healthChecks.avgLatencyMs = Math.round(avg);
+    refreshAvgLatency(now);
   };
 
   /**
@@ -331,13 +342,14 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
       return state;
     }
 
-    // Prune stale error/rate-limit timestamps here (not only inside record*),
+    // Prune stale error/rate-limit timestamps and latency samples here (not only inside record*),
     // so recovery from a past burst doesn't require a fresh error to re-prune
     // (issue #211-B secondary bug).
     errorTimestamps = errorTimestamps.filter(t => now - t < ERROR_WINDOW_MS);
     rateLimitTimestamps = rateLimitTimestamps.filter(t => now - t < ERROR_WINDOW_MS);
     state.healthChecks.restErrorCount = errorTimestamps.length;
     state.healthChecks.rateLimitCount = rateLimitTimestamps.length;
+    refreshAvgLatency(now);
 
     // Check for conditions that trigger SAFE mode
     const issues = [];

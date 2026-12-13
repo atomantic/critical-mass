@@ -810,3 +810,30 @@ describe('WebSocket connect grace', () => {
     assert.equal(monitor.getState().mode, 'ACTIVE');
   });
 });
+
+// ============================================================================
+// Latency sample expiry (issue #2994)
+// ============================================================================
+describe('REST latency sample expiry', () => {
+  it('recovers from high_latency once the samples age out, with no further REST calls', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const monitor = createHealthMonitor('test', createTestConfig({ maxLatencyMs: 100, safeRecoveryMs: 1000 }));
+    monitor.recordWsStatus(true);
+    monitor.recordRestLatency(200);
+    assert.equal(monitor.checkHealth({ openOrderCount: 0 }).mode, 'SAFE');
+
+    t.mock.timers.tick(5 * 60 * 1000);
+    assert.equal(monitor.checkHealth({ openOrderCount: 0 }).healthChecks.avgLatencyMs, 0);
+    t.mock.timers.tick(1000);
+    assert.equal(monitor.checkHealth({ openOrderCount: 0 }).mode, 'ACTIVE');
+  });
+
+  it('averages only the samples still inside the window', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const monitor = createHealthMonitor('test', createTestConfig());
+    monitor.recordRestLatency(9000);
+    t.mock.timers.tick(5 * 60 * 1000);
+    monitor.recordRestLatency(100);
+    assert.equal(monitor.getState().healthChecks.avgLatencyMs, 100);
+  });
+});

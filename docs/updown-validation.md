@@ -10,7 +10,7 @@ Arguments are input file, USD fee per contract **per side**, adverse slippage in
 
 It fails on gaps, duplicates, unordered timestamps, nonfinite/malformed OHLCV, or insufficient rows. It does not silently repair data. Partial higher-timeframe buckets are discarded. Each signal sees only completed candles; its earliest fill is the following minute open. Replay has an instance clock, not a process-wide Date.now replacement. Each evaluation starts flat and liquidates at the final close with costs. Dollar drawdown includes unrealized P&L and fees at minute closes. No account-equity percentage, Sharpe ratio or leveraged return is invented.
 
-The initial post-warmup block trains the fixed threshold candidates 0/20/30; each subsequent disjoint block tests the choice made on all earlier blocks. Threshold 0 is the published baseline. Higher thresholds suppress weak BUY calls (entries only: an open long is never closed by the threshold, and flush-setup entries are exempt). This is a policy experiment, not a live engine setting. Ties favor baseline. Signal state is continuous, but trade books reset at fold boundaries. Every fold also reports baseline, one-contract buy-and-hold, and cash. Non-overlapping 15-minute direction targets report coverage, ties, accuracy and always-up accuracy on the same directional samples. SELL counts as a bearish forecast for that diagnostic, not as a simulated short.
+The initial post-warmup block trains the fixed threshold candidates 0/20/30; each subsequent disjoint block tests the choice made on all earlier blocks. Threshold 0 is the published baseline. Each threshold replays the signal engine on its own: it refuses weak composite entries before they can open a composite hold (entries only: an open long is never closed by the threshold, and flush-setup entries are exempt). A hold that qualified before a fold boundary stays a BUY in the next fold's fresh book, whatever its score has faded to. The direction diagnostic uses the threshold-0 replay and, like the live scorecard, never counts a held long as an UP call. This is a policy experiment, not a live engine setting. Ties favor baseline. Signal state is continuous, but trade books reset at fold boundaries. Every fold also reports baseline, one-contract buy-and-hold, and cash. Non-overlapping 15-minute direction targets report coverage, ties, accuracy and always-up accuracy on the same directional samples. SELL counts as a bearish forecast for that diagnostic, not as a simulated short.
 
 ## Limits and promotion criteria
 
@@ -61,10 +61,10 @@ Calibration on Coinbase BTC-USD 1m (2026-02-15..04-05, 07-10..07-19, 08-08..09-2
 
 Put pure outcome interpretation, legacy compatibility, semantic journal deduplication,
 and historical aggregation in `src/updown/scorecard-analytics.js`. Reuse the indicator
-catalog in `indicator-config.js`, signal-engine timeframes, and perp-contract sizing.
-`scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
+catalog in `src/updown/indicator-config.js` (`shared/indicator-config.mjs`), signal-engine timeframes, and perp-contract sizing.
+`src/updown/scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
 retention, journal health, adaptive weights, and realtime lifecycle.
-`routes/updown-routes.js` validates request dates and serves the response.
+`src/routes/updown-routes.js` validates request dates and serves the response.
 `src/updown/scorecard-journal-reader.js` reads and caches historical journals and analysis.
 Live ring-buffer windows, prediction-hour buckets, and weighted indicator training
 remain distinct from historical date ranges, settlement-hour buckets, and raw trends.

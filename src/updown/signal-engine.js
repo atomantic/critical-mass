@@ -899,9 +899,11 @@ const candleSignature = (candles) => {
 /**
  * Create a signal engine instance
  * @param {{getCandles: (tf: string) => Array, getSourceKey?: () => string}} candleAggregator
- * @param {{now?: () => number}} [options] - Instance clock for isolated historical replay
+ * @param {{now?: () => number, minScore?: number}} [options] - Instance clock for isolated historical
+ *   replay; `minScore` (offline validation only, the live service leaves it off) refuses a composite
+ *   entry scoring below it, so the refused entry opens no hold.
  */
-const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } = {}) => {
+const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), minScore = 0 } = {}) => {
   const getTrendFilter = memoizeLatest(computeTrendFilter);
   const getWeeklyTrend = memoizeLatest(computeWeeklyTrendFilter);
   const getDailySMA = memoizeLatest(computeDailySMAContext);
@@ -1084,6 +1086,8 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now() } 
     // A setup BUY also seeds the stabilizer. Only a composite BUY owns a hold.
     let holdExit = null;
     if (source === 'composite') {
+      // The stabilizer is left alone, so a later score at or above minScore still enters.
+      if (minScore > 0 && !compositeHold && isBuyType(type) && roundedScore < minScore) type = 'NEUTRAL';
       // Hold a composite long through score fades until its target, a SELL or the
       // time limit. An exit re-seeds the stabilizer so the next BUY must persist again.
       const oneMinute = completed['1m'].candles;

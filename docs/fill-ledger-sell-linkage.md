@@ -87,7 +87,7 @@ cost. Do not re-derive inventory from `sellOrderId` or from the exchange balance
 `handleOrderFill`'s buy branch dropped the order from
 `positionState.pendingEntryOrders` on *any* fill, partial included. That list is the
 only persisted mirror of order-executor's in-memory `pendingOrders` map, and Gemini
-has no order-events WebSocket (`adapters/gemini/websocket.js` subscribes `l2` only),
+has no order-events WebSocket (`src/adapters/gemini/websocket.js` subscribes `l2` only),
 so polling that map is the sole detector of an order completing. Losing the entry
 orphaned the unfilled remainder permanently — 61 buy fills / 1.204 ETH between May
 and September 2026. Both removals are now gated on `!fillData.isPartialFill`;

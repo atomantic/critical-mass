@@ -38,7 +38,7 @@ Consequences of the fixed timer:
 
 `computeAdaptiveStaleMs(offsetBps, atr1m, price, config)` in
 `src/regime/volatility-utils.js`, applied per order at entry placement
-(`regime-entry.js` → `placeEntryBid(…, entryStaleMs)`):
+(`src/regime/regime-entry.js` → `placeEntryBid(…, entryStaleMs)`):
 
 ```
 staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  maxIntervalMs )
@@ -91,7 +91,7 @@ Use a dry-run regime fund to observe adaptive entry behavior without placing liv
 
 ## Preset changes
 
-`DEFAULT_AGGRESSIVENESS_PRESETS` now pin all three offsets plus the stale
+`DEFAULT_AGGRESSIVENESS_PRESETS` (`shared/regime-fields.mjs`, pinned by `src/config/regime-preset-contract.js`) now pin all three offsets plus the stale
 floor per level (previously every level inherited the global 5/15 momentum
 offsets, so a conservative fund with up-momentum bid *tighter* than its own
 neutral offset — 5 bps vs 25 bps — inverting the intent):

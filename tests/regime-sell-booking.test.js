@@ -288,6 +288,19 @@ describe('terminal fill gap', () => {
     assert.ok(Math.abs(row.syntheticCoverage.cumulativeFees - 0.3) < 1e-12);
   });
 
+  it('does not turn a booked base-asset fee into a quote fee (#2990)', () => {
+    const gap = planTerminalFillGap({
+      fillData: { filledSize: 1, filledValue: 100, totalFees: 0 },
+      recordedSize: 0.4,
+      loadExistingFills: () => [{ size: 0.4, quoteAmount: 40, netFee: -0.5, feeAsset: 'BTC' }],
+      isTerminalFill: true,
+      baseCurrency: 'BTC',
+    });
+    assert.ok(gap && gap.valid);
+    assert.equal(gap.alreadyBookedFees, 0);
+    assert.equal(gap.feeDelta, 0);
+  });
+
   it('flags an inconsistent cumulative quote as invalid instead of averaging', () => {
     const fillData = { orderId: 'o', side: 'sell', filledSize: 1, filledValue: 30 };
     const gap = plan(fillData, [{ size: 0.5, quoteAmount: 50 }]);

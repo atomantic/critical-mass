@@ -1,4 +1,4 @@
-import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, baseFeeCashflow, isBaseAssetFee } from './cycle-pairing.mjs'
+import { buyPairKey, sellPairKey, pairCycleFills, quoteOf, displayBuyKeysBySell, sumPairedSellsByCycle, compareCycleIds, isBodyOwnedFill, baseFeeCashflow, quoteFeeOf } from './cycle-pairing.mjs'
 
 const MAX_CYCLES = 250
 const MAX_POINTS = 500
@@ -33,7 +33,6 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
   let sellCount = 0
   const buyOrderIds = new Set()
   const feesByGroup = new Map()
-  const quoteFee = row => (isBaseAssetFee(row, baseCurrency) ? 0 : (row.netFee || 0))
   let baseFees = 0
   for (const row of rows) {
     const id = row.cycleId || 'current'
@@ -63,7 +62,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       cycle.totalBought += row.size || 0
       // Raw-fill total cost behind the Filled Orders cycle rows' average entry.
       // This per-cycle breakdown is distinct from paired realized P&L above.
-      cycle.totalCost += quoteOf(row) + quoteFee(row)
+      cycle.totalCost += quoteOf(row) + quoteFeeOf(row, baseCurrency)
       const key = buyPairKey(row)
       if (!buysByKey.has(key)) buysByKey.set(key, [])
       buysByKey.get(key).push(row)
@@ -71,7 +70,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       sellCount++
       cycle.exitCount++
       cycle.totalSold += row.size || 0
-      cycle.totalProceeds += quoteOf(row) - quoteFee(row)
+      cycle.totalProceeds += quoteOf(row) - quoteFeeOf(row, baseCurrency)
       if (!sellsByOrder.has(sellPairKey(row))) sellsByOrder.set(sellPairKey(row), [])
       sellsByOrder.get(sellPairKey(row)).push(row)
     }

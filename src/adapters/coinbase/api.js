@@ -268,8 +268,8 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     sleep,
   });
 
-  const makeRequest = async (method, path, payload = null) => request({
-    method, path, endpoint: `${method} ${path}`, payload, credentials: adapter.loadCredentials(),
+  const makeRequest = async (method, path, payload = null, signal = undefined) => request({
+    method, path, endpoint: `${method} ${path}`, payload, credentials: adapter.loadCredentials(), signal,
   });
 
   // These callers represent malformed data as PRICE_UNAVAILABLE, incomplete
@@ -685,7 +685,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     const basePath = `/api/v3/brokerage/orders/historical/fills?product_id=${encodeURIComponent(normalizedProductId)}&start_sequence_timestamp=${encodeURIComponent(startISO)}&limit=500`;
     const { items: rawFills, stoppedAt } = await paginateCursor(cursor => {
       signal?.throwIfAborted();
-      return makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull);
+      return makeRequest('GET', cursorPath(basePath, cursor), null, signal).catch(malformedAsNull);
     }, {
       itemsKey: 'fills',
       maxPages,

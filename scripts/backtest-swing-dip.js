@@ -28,6 +28,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { createCandleAggregator } = require('../src/storage/candle-aggregator')
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
 const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('../src/updown/swing-dip-setup')
 const { createDailyTrendEntryFilter, DAILY_TREND_PARAMS } = require('../src/updown/up-dip-trend-filter')
@@ -36,9 +37,6 @@ const { pickOnGrid } = require('../src/updown/app-quotes')
 const { parseOrderHistory } = require('../src/updown/app-order-history')
 const { gridPicker, parseSpread } = require('./backtest-up-dip')
 
-const MINUTE_MS = 60_000
-const TF_MIN = { '15m': 15, '1d': 1440 }
-const KEEP = { '1m': 180, '15m': 200, '1d': 365 }
 const GRID_POSITIONS = [0, 100, 200, 300]
 const SETTINGS = [500, 700].flatMap(floorOffset => [1440, 4320].map(maxHoldMin => ({ floorOffset, maxHoldMin })))
 const MIN_TRAIN_TRADES = 20
@@ -48,20 +46,17 @@ const r2 = (/** @type {number} */ n) => Math.round(n * 100) / 100
 
 /**
  * Step one in-memory swing book over every candle.
- * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles 1m, oldest first
+ * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number, volume: number}>} candles 1m, oldest first
  * @param {{params: import('../src/updown/swing-dip-setup').SwingDipParams, pick: (price: number, now: number, params: any) => any, halfSpread: number}} options
  * @returns {{cycles: any[]}}
  */
 function runSwing(candles, { params, pick, halfSpread }) {
-  /** @type {Record<string, any[]>} */
-  const bufs = { '1m': [], '15m': [], '1d': [] }
-  /** @type {Record<string, any>} */
-  const open = {}
+  // The live rollup, so an exchange gap completes higher-timeframe bars as it does live.
+  const aggregator = createCandleAggregator()
   /** @type {any[]} */
   const cycles = []
-  const push = (/** @type {string} */ tf, /** @type {any} */ c) => { bufs[tf].push(c); if (bufs[tf].length > KEEP[tf]) bufs[tf].shift() }
   const book = createUpDipPaper({
-    getCandles: (tf) => bufs[tf] || [],
+    getCandles: aggregator.getCandles,
     getHalfSpread: () => halfSpread,
     pick,
     statePath: path.join(os.tmpdir(), `swing-backtest-never-written-${process.pid}.json`),
@@ -73,16 +68,7 @@ function runSwing(candles, { params, pick, halfSpread }) {
     label: 'swing backtest',
   })
   for (const c of candles) {
-    push('1m', c)
-    for (const [tf, mins] of Object.entries(TF_MIN)) {
-      const intervalMs = mins * MINUTE_MS
-      const start = Math.floor(c.timestamp / intervalMs) * intervalMs
-      const o = open[tf]
-      if (!o || o.timestamp !== start) open[tf] = { timestamp: start, open: c.open, high: c.high, low: c.low, close: c.close }
-      else { o.high = Math.max(o.high, c.high); o.low = Math.min(o.low, c.low); o.close = c.close }
-      // Only completed candles are visible, as in the live cache.
-      if (c.timestamp + MINUTE_MS === start + intervalMs) { push(tf, open[tf]); open[tf] = null }
-    }
+    aggregator.pushMinute(c)
     book.step()
   }
   return { cycles }

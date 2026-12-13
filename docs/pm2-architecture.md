@@ -55,10 +55,21 @@ bound pending replies; engine slots remain owned until the actual handler
 settles, even after timeout, disconnect or shutdown. Internal fills do not use
 request slots, and engine lock/reentrancy rules are unchanged.
 
-Each engine bounds queued output to **8 MiB per IPC peer**, including the next
-UTF-8 message and its WebSocket frame header. Events, held-event replay, replies
-and refusals share the bound. A peer that would exceed it is terminated immediately
-so the gateway can reconnect; healthy peers and producers continue independently.
+Each engine bounds queued event output (broadcasts and held-event replay) to
+**8 MiB per IPC peer**, including the next UTF-8 message and its WebSocket frame
+header; bytes of queued replies do not count. A peer that would exceed it is
+terminated immediately so the gateway can reconnect; healthy peers and producers
+continue independently. RPC responses and refusals answer a request the gateway
+is waiting on, so they get a separate ceiling: one may be up to the 100 MiB wire
+limit and may queue behind a full event backlog. A response that does not fit is
+replaced by an error response for that request alone (too large, or queue full,
+retry); the peer is terminated only when even that error cannot be queued. PONG
+is always queued.
+
+The gateway client pings each engine every 10 seconds. Any inbound frame counts
+as liveness; after two unanswered pings (about 30 seconds of silence) the socket
+is terminated and reconnected, which raises `ENGINE_DOWN`. An upgrade that has
+not completed within 10 seconds is abandoned and retried by the same backoff.
 Pending send callbacks and shutdown flushes settle on disconnect or error. Events
 remain best effort: acceptance into a socket is not an acknowledgement from the
 gateway. A `hold:true` trade event refused by every peer stays in the existing
@@ -76,7 +87,7 @@ present, that origin is the gateway itself (same rule as session-cookie
 mutations); it is refused with 503 while the gateway drains. Frames are JSON:
 the server sends `{t:'open', id, pingInterval, pingTimeout}` and then
 `{t:'event', e, p}` and `{t:'ping'}`; the client sends `{t:'sub'|'unsub', r}`
-for the `coinbase`/`gemini`/`cryptocom`/`updown`/`sentinel`/`arbitrage`/`btc-feed` rooms,
+for the `coinbase`/`gemini`/`cryptocom`/`updown`/`sentinel`/`arbitrage`/`btc-feed` rooms plus dynamic `regime:status:all` and `regime:status:<exchange>:<pair>` rooms,
 `{t:'event', e, p}` for PM2 log commands, and `{t:'pong'}`. A client that misses
 a heartbeat for 20 seconds is dropped. A password change closes every
 connection; shutdown closes them with 1001. `admin/src/lib/realtime.js` is the
@@ -87,7 +98,7 @@ disconnected, and 1–30 second exponential backoff.
 
 The gateway itself opens three public market sockets, without keys and whatever
 funds are open: Coinbase `BTC-USD` trades, the Crypto.com `BTCUSD-INDEX` and the
-Crypto.com `BTC_USD` trade stream (`trade-client.js`).
+Crypto.com `BTC_USD` trade stream (`src/btc-feed/trade-client.js`).
 Trades become 1s bars held in memory for an hour, with volume by aggressor (the
 Coinbase feed converts the maker side it receives). Only an accepted trade or value counts as
 liveness: a source silent for 30 seconds is replaced, at most once a minute. The
@@ -102,7 +113,7 @@ written, so a reconnect never records a minute cut short, holed or joined late. 
 read the index. The Crypto.com candle seed reads these files back only as far as its
 intraday timeframes reach (about 10 days), not the 1d seed's year.
 
-`second-recorder.js` appends one line per second, `{t, coinbase, index, btcUsd}`,
+`src/btc-feed/second-recorder.js` appends one line per second, `{t, coinbase, index, btcUsd}`,
 to `data/btc-feed/seconds-YYYY-MM-DD.jsonl` (30-day retention; also paused by
 backup and restore). A day's file is about 6.4 MB, so about 190 MB at 30 days, and
 full backups include all of it: the per-second prices are research evidence that
@@ -160,8 +171,15 @@ ownership does not replace that writer drain.
 ## Gateway Routing
 
 - Regime/exchange routes → IPC proxy via `exchangeIPCMap` (per-exchange routing)
-- Manual and scheduled backups → share `runBackup` and the restore maintenance lock. Live funds quiesce in place, with no engine stop or cold start. Each engine closes its backup fence (`src/engine/engine-locks.js`): every new accounting writer (fills, entries, merges and dust consolidation, ladder sweeps, reconcile ticks, dry-run fills) parks before it takes a lock, while writers already past the fence finish within a bounded wait, and the engine then flushes one generation of its files. A state save requested from outside the fence (the save timer, an executor callback) is deferred until release. Websockets, market data and resting orders stay live. A parked writer marks its tracked pending writes parked, so the process-wide drain skips exactly those and still joins every other in-flight write. Standalone market-data services of stopped funds stop and restart around the copy. Gateway services stop and accepted writes drain before an archive is copied. Failure to confirm quiescence refuses the backup without pruning existing archives and reopens the fences at once. On resume, parked writers run once, in arrival order. A standalone service that fails to restart is reported in the manual backup UI's warnings and retried with backoff. A pause is never left ownerless: if the gateway's IPC connection closes, or its maintenance window expires, before `engine:backup-resume` arrives (a gateway crash, memory restart or drain-deadline exit mid-backup), the engine runs the same resume path itself (`src/engine/engine-backup-window.js`). Backup and restore handlers remain tracked for gateway shutdown but are excluded from their own pending-write drain. Full archives and hourly fund-state snapshots flush their copied bytes (including manifests) and publication directories before reporting success or pruning older recovery points. A flush failure refuses publication and preserves older backups; directory flushes use the shared platform compatibility policy in `fsync-dir.js`.
-- Settings restore → opens restore maintenance and sends `stop-all` to every **configured** engine in parallel. Each engine joins accepted IPC commands, cancels automatic starts, fences standalone market-data consumers, stops regime producers, and joins every tracked writer before its final state/ledger flush and cache invalidation. Chart-buffer save timers and cached histories are retired before acknowledgement too. Reads and config updates are refused during restore so they cannot reload stale in-memory ledgers; restored funds remain stopped in this process until explicitly started. A drain timeout returns a negative acknowledgement while engine cleanup continues; closing the gateway window cannot reopen intake until the accepted writers settle, final snapshots flush, and caches retire. The gateway requires a positive `{ success: true, stopped: [...] }` acknowledgement from each before any file is overwritten. A rejection, IPC timeout, disconnected client, negative or malformed reply blocks the restore (HTTP 409, `code: writers-not-quiesced`) with zero destination writes; `POST` body `{ "force": true }` is the explicit operator override for an engine that is already dead. While a restore runs, `src/backup/restore-maintenance.js` holds an exclusive lock that 503s every mutating `/api` request, and the gateway's own UpDown writer is stopped before the copy and restarted after so it reloads the restored state.
+- Manual and scheduled backups → share `runBackup` and the restore maintenance lock:
+  - **In-place engine fence:** live funds quiesce without stopping engines (`src/engine/engine-locks.js`). New accounting writers park before taking a lock while in-flight writers finish within a bounded wait and flush one file generation; websockets, market data, and resting orders stay live, and parked writers are skipped by the process-wide pending-write drain.
+  - **Gateway & standalone writers:** standalone market-data services of stopped funds and all registered `GATEWAY_FEATURES` writers (`btc-feed`, `updown`, `up-dip`, `sentinel`, `arbitrage`) pause and drain before copy, then resume in order (standalone restart failures are surfaced in UI warnings and retried with backoff).
+  - **Ownerless-pause protection:** if gateway IPC closes or the maintenance window expires before `engine:backup-resume`, the engine self-resumes via `src/engine/engine-backup-window.js`. Backup/restore handlers stay tracked for shutdown but are excluded from their own pending-write drain.
+  - **Durability:** full archives and hourly fund-state snapshots flush copied bytes, manifests, and publication directories (`src/storage/fsync-dir.js`) before reporting success or pruning older recovery points; quiescence or flush failure aborts without pruning and reopens fences immediately.
+- Settings restore → opens restore maintenance (`src/backup/restore-maintenance.js`, 503s mutating `/api` requests) and sends `stop-all` to every **configured** engine in parallel:
+  - **Engine teardown:** each engine joins accepted IPC commands, cancels automatic starts, fences standalone market-data consumers, stops regime producers, joins tracked writers, flushes final state/ledgers, and retires chart-buffer timers/caches before acknowledging `{ success: true, stopped: [...] }`. Reads and config updates are refused during restore, and restored funds remain stopped until explicitly started.
+  - **Strict quiesce gate:** any rejection, timeout, disconnect, or malformed reply blocks restore (HTTP 409, `code: writers-not-quiesced`) with zero destination writes; `POST` body `{ "force": true }` overrides for an already-dead engine.
+  - **Gateway feature writers:** all registered `GATEWAY_FEATURES` writers (`btc-feed`, `updown`, `up-dip`, `sentinel`, `arbitrage`, via `createGatewayWriters(..., { reloadOnResume: true })` in `src/gateway/gateway-app.js`) pause before the copy and resume/reload restored state afterwards.
 - Realtime bus events → forwarded via IPC clients
 
 ## Gateway health (`GET /api/health`)
@@ -176,7 +194,7 @@ Aggregation lives in `src/gateway/runtime-health.js`. The gateway enumerates `ge
 | `error` | `success:false`, missing `status`, malformed reply, unknown mode, IPC rejection, startup `starting` / `retrying` / `blocked` | `degraded` |
 | `timeout` / `unreachable` | probe timeout / IPC not connected | `degraded` |
 
-An exchange summary shows its worst required fund (failure > ok > stopped). Failures of funds that are not required, exchanges with no configured funds (`unconfigured`) and exchanges with no required fund do not degrade the roll-up. A stopped regime fund (no running flag) is visible as `stopped` and is not an outage. UpDown is `ok` when running with a fresh price, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed), `stopped` otherwise (optional). Sentinel is `degraded` on `unavailable`/`degraded` feeds. Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
+An exchange summary shows its worst required fund (failure > ok > stopped). Failures of funds that are not required, exchanges with no configured funds (`unconfigured`) and exchanges with no required fund do not degrade the roll-up. A stopped regime fund (no running flag) is visible as `stopped` and is not an outage. Among registered `GATEWAY_FEATURES` (`src/gateway/gateway-features.js`), UpDown is `ok` when running with a fresh price, `degraded` when running with `priceFresh:false` (`priceAgeMs` is exposed), `stopped` otherwise (optional); Sentinel is `degraded` on `unavailable`/`degraded` feeds; `btc-feed` and `arbitrage` opt out of the health roll-up (`health: () => null`). Overall `status` is `degraded` if any required service fails and `critical` when every required service is down or stopped and at least one failed.
 
 Fund health and the selected exchange summary retain `startup` (`state`, `error`, `nextRetryAt`), or `null` when supervision is unavailable. A pending or failed start reports `error` with a startup reason and `isRunning:false`, even when the engine synthesizes `STOPPED` health or exposes an `ACTIVE` object before initialization finishes. This keeps auto-resume failures visible until a successful retry or an intentional stop; normal supervised `running` / `stopped` states still follow the engine's health mode.
 
@@ -203,8 +221,9 @@ sequence, and unrelated PM2 processes are left untouched. In Docker,
 
 The gateway binds every HTTP listener (`bindGatewayListeners` in
 `src/gateway/gateway-listen.js`) before it starts anything with side effects: engine
-IPC connections, the UpDown and Sentinel writers, the notifier, the backup
-scheduler. A port another gateway already owns
+IPC connections, `candleCache.seedAll()`, all registered `GATEWAY_FEATURES` (`btc-feed`,
+`updown`, `sentinel`, `arbitrage`), the notifier, `src/backup/backup-scheduler.js`, and
+`src/gateway/log-rotator.js`. A port another gateway already owns
 therefore exits with code 1 and a single `failed to bind` log line, with no
 state file rewritten, no engine attached and no notification
 sent — the gateway-side counterpart of the engines' IPC-bind-first rule
@@ -216,14 +235,14 @@ runs the production start block against that contract.
 
 The gateway handles SIGTERM and SIGINT through one drain coordinator. It stops
 admitting HTTP requests and realtime client commands, cancels the backup timer,
-and stops the local producers (UpDown, Sentinel, log tails), which save their own
+and stops the local producers (all registered `GATEWAY_FEATURES` in reverse order—so `btc-feed` stops after its Up-dip consumers—plus `candleCache`, `logRotator`, and log tails), which save their own
 state, before it waits for accepted request handlers. A
 deadline exit therefore never skips the producers' final save, and UpDown's startup
 lock wait, which only its stop cancels, cannot hold the drain. Producers are stopped
 again after the drain in case drained work restarted one. A failed teardown step
 (a producer that cannot persist, an IPC disconnect) is reported and exits 1, but
 every later step, the drain and the notifier included, still runs. While a restore
-holds the maintenance lock it owns UpDown and Sentinel (and keeps them stopped after
+holds the maintenance lock it owns the feature writers (and keeps them stopped after
 an incomplete rollback), so shutdown leaves them alone rather than persisting
 pre-restore memory over restored files. An aborted HTTP client does not cancel the
 handler's ownership.

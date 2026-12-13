@@ -1136,3 +1136,15 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     });
   });
 });
+
+describe('getOrderFills fill-scan pacing', () => {
+  it('waits between incomplete scans on the injected sleep', async () => {
+    const waits = [];
+    const adapter = createGeminiAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); } });
+    installFetchMock((endpoint) => (endpoint === '/v1/order/status'
+      ? { order_id: '1', symbol: 'btcusd', executed_amount: '1', timestampms: Date.now() }
+      : []));
+    await assert.rejects(() => adapter.getOrderFills('1'), { incompleteFills: true });
+    assert.deepEqual(waits.filter(ms => ms === 750), [750, 750]);
+  });
+});

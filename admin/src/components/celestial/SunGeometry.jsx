@@ -39,11 +39,13 @@ const SunGeometry = ({ size }) => {
   const innerBandRef = useRef()
   const outerBandRef = useRef()
   const flareSpokesRef = useRef()
+  const materialRef = useRef()
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
   useFrame((state) => {
     const time = state.clock.elapsedTime
-    uniforms.uTime.value = time
+    // R3F copies each uniform onto the material, so write to the material's own
+    if (materialRef.current) materialRef.current.uniforms.uTime.value = time
     if (innerBandRef.current) {
       innerBandRef.current.rotation.z += 0.0022
       innerBandRef.current.material.opacity = 0.22 + Math.sin(time * 2.4) * 0.04
@@ -66,7 +68,7 @@ const SunGeometry = ({ size }) => {
     <group>
       <mesh>
         <sphereGeometry args={[size, 48, 48]} />
-        <shaderMaterial vertexShader={SURFACE_VERT} fragmentShader={SUN_FRAG} uniforms={uniforms} />
+        <shaderMaterial ref={materialRef} vertexShader={SURFACE_VERT} fragmentShader={SUN_FRAG} uniforms={uniforms} />
       </mesh>
 
       {/* Corona: inner hot rim + wide soft envelope */}
