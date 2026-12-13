@@ -115,7 +115,7 @@ test('every backticked function or constant name in the docs appears in tracked 
       for (const match of line.matchAll(/`([^`\s]+)`/g)) {
         const token = match[1];
         // "src/x/file.js:name" pins the name to that file, so it must be defined there.
-        const pin = token.match(/^((?:src|shared|engines|scripts|tests)\/[\w./-]+\.m?jsx?):([A-Za-z_$][\w$]*)$/);
+        const pin = token.match(/^((?:admin\/(?:src|tests)|src|shared|engines|scripts|tests)\/[\w./-]+\.(?:m?jsx?|cjs|ts)):([A-Za-z_$][\w$]*)$/);
         if (pin) { pinned.push({ doc, line: index + 1, file: pin[1], name: pin[2] }); continue; }
         if (SYMBOL_RE.test(token) && !SYMBOL_ALLOWLIST.has(token)) uses.push({ doc, line: index + 1, name: token });
       }
@@ -124,7 +124,9 @@ test('every backticked function or constant name in the docs appears in tracked 
   const found = namesFoundInSource(new Set(uses.map((use) => use.name)));
   const missing = uses.filter((use) => !found.has(use.name)).map((use) => `${use.doc}:${use.line} ${use.name}`);
   for (const use of pinned) {
-    if (!tracked.has(use.file) || !new RegExp(`(?<![A-Za-z0-9_$])${use.name}(?![A-Za-z0-9_$])`).test(read(use.file))) {
+    // The name is escaped as a literal: "$" is legal in identifiers and is a regex anchor otherwise.
+    const literal = use.name.replace(/\$/g, '\\$');
+    if (!tracked.has(use.file) || !new RegExp(`(?<![A-Za-z0-9_$])${literal}(?![A-Za-z0-9_$])`).test(read(use.file))) {
       missing.push(`${use.doc}:${use.line} ${use.file}:${use.name}`);
     }
   }
