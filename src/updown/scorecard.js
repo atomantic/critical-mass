@@ -1202,7 +1202,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       type: 'perp_fill',
       ...record,
       // After the spread: the caller's numeric ts must not replace the ISO string.
-      ts: new Date((record.ts || Date.now())).toISOString(),
+      ts: new Date(record.ts ?? Date.now()).toISOString(),
       ...substituteFlag(),
     })
   }
