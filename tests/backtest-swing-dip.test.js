@@ -88,4 +88,23 @@ describe('swing backtest replay', () => {
     assert.equal(cycles[0].reason, 'knock_out_ceiling')
     assert.ok(cycles[0].openedAt > D0 + 57 * DAY)
   })
+
+  it('keeps a day whose last minute is missing (#2999)', () => {
+    // The same flush with every 23:59 UTC minute missing: the daily bars must still
+    // roll over, or the flush has no prior close and no 50-day average.
+    const D0 = Date.UTC(2026, 0, 5)
+    const flushAt = 57 * 1440 + 60
+    const candles = []
+    let prev = 100_000
+    for (let m = 0; m < flushAt + 600; m++) {
+      let close
+      if (m < flushAt) close = 100_000 + (m % 2 ? 5 : -5)
+      else if (m < flushAt + 20) close = 100_000 - (1500 * (m - flushAt + 1)) / 20
+      else close = Math.min(100_500, 98_500 + (m - flushAt - 19) * 20)
+      if (m % 1440 !== 1439) candles.push({ timestamp: D0 + m * MIN, open: prev, high: Math.max(prev, close) + 2, low: Math.min(prev, close) - 2, close, volume: 1 })
+      prev = close
+    }
+    const { cycles } = runSwing(candles, { params: SWING_DIP_PARAMS, pick: positionPicker([], 0), halfSpread: 35 })
+    assert.equal(cycles.length, 1)
+  })
 })

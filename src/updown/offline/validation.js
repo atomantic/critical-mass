@@ -1,10 +1,11 @@
 // @ts-check
 // Offline baseline validation. No adapters, credentials, network or state writes.
-const { createCandleAggregator, floorTimestamp } = require('../../storage/candle-aggregator')
+const { createCandleAggregator } = require('../../storage/candle-aggregator')
 const { createSignalEngine, ALL_SIGNAL_TFS } = require('../signal-engine')
 const { TF_MS, seedCompletedCandles } = require('./replay-candles')
 const { createPerpBook } = require('../perp-book')
 const { isBuyType } = require('../signal-actions')
+const { scorecardDirection } = require('../scorecard')
 const { PERP_CONTRACT_SIZE_BTC: SIZE } = require('../perp-contract')
 
 function validateCandles(candles) {
@@ -21,35 +22,27 @@ function validateCandles(candles) {
   }
 }
 
-// Discard partial leading/trailing buckets; continuity was checked at input.
-function aggregateComplete(candles, interval) {
-  const result = []
-  let bucket = null
-  let count = 0
+// The live rollup. A trailing partial bucket is never emitted; a leading one is dropped here.
+function aggregateComplete(candles, timeframes) {
+  const aggregator = createCandleAggregator()
+  const result = Object.fromEntries(timeframes.map(t => [t, []]))
   for (const c of candles) {
-    const timestamp = floorTimestamp(c.timestamp, interval)
-    if (!bucket || timestamp !== bucket.timestamp) {
-      if (bucket && count === interval / TF_MS['1m']) result.push(bucket)
-      bucket = { ...c, timestamp }
-      count = 1
-    } else {
-      bucket.high = Math.max(bucket.high, c.high)
-      bucket.low = Math.min(bucket.low, c.low)
-      bucket.close = c.close
-      bucket.volume += c.volume
-      count++
+    const completed = aggregator.pushMinute(c)
+    result['1m']?.push(c)
+    for (const t of completed) {
+      const bar = result[t] && aggregator.getCandles(t).at(-1)
+      if (bar && bar.timestamp >= candles[0].timestamp) result[t].push(bar)
     }
   }
-  if (bucket && count === interval / TF_MS['1m']) result.push(bucket)
   return result
 }
 
-function generateDecisions(candles) {
+function generateDecisions(candles, { minScore = 0 } = {}) {
   validateCandles(candles)
-  const tf = Object.fromEntries(ALL_SIGNAL_TFS.map(t => [t, aggregateComplete(candles, TF_MS[t])]))
+  const tf = aggregateComplete(candles, ALL_SIGNAL_TFS)
   const aggregator = createCandleAggregator()
   let now = 0
-  const engine = createSignalEngine(aggregator, { now: () => now })
+  const engine = createSignalEngine(aggregator, { now: () => now, minScore })
   return candles.map(c => {
     now = c.timestamp + TF_MS['1m']
     seedCompletedCandles(aggregator, tf, now, ALL_SIGNAL_TFS)
@@ -61,8 +54,8 @@ function generateDecisions(candles) {
 // Fixed one-contract long/flat policies; same-side signals are deduplicated by
 // the production paper book. A signal from candle i fills at candle i+1 OPEN.
 function evaluatePolicy(candles, decisions, start, end, options) {
-  const { feePerContract, slippageBps, minScore = 0, buyAndHold = false } = options
-  if (![feePerContract, slippageBps, minScore].every(n => Number.isFinite(n) && n >= 0)
+  const { feePerContract, slippageBps, buyAndHold = false } = options
+  if (![feePerContract, slippageBps].every(n => Number.isFinite(n) && n >= 0)
     || slippageBps >= 10000 || !Number.isInteger(start) || start < 1
     || !Number.isInteger(end) || end > candles.length || end <= start) throw new Error('Invalid evaluation options')
   const book = createPerpBook({}, { feePerContract, slippageBps })
@@ -83,8 +76,7 @@ function evaluatePolicy(candles, decisions, start, end, options) {
   for (let i = start; i < end; i++) {
     const c = candles[i], d = decisions[i - 1]
     if (!d || d.timestamp !== c.timestamp || !Number.isFinite(d.score)) throw new Error('Noncausal or invalid decision')
-    const gateEntry = !book.isLong() && isBuyType(d.type) && minScore > 0 && d.source !== 'flush-setup' && d.score < minScore
-    const type = buyAndHold ? 'BUY' : gateEntry ? 'NEUTRAL' : d.type
+    const type = buyAndHold ? 'BUY' : d.type
     fill(type, c.open, c.timestamp)
     maxContracts = Math.max(maxContracts, book.contracts())
     if (book.isLong()) exposureMinutes++
@@ -109,8 +101,11 @@ function scoreDirections(candles, decisions, start, end, horizon = 15) {
     const change = candles[i + horizon - 1].close - candles[i].open
     samples++
     if (change === 0) { ties++; continue }
-    const type = decisions[i - 1].type
-    const predicted = isBuyType(type) ? 1 : ['SELL', 'STRONG_SELL'].includes(type) ? -1 : 0
+    const decision = decisions[i - 1]
+    const { type } = decision
+    // A held long is a position, not a fresh UP call: score it as the live scorecard does.
+    const predicted = decision.source === 'composite-hold' ? (scorecardDirection(decision) === 'down' ? -1 : 0)
+      : isBuyType(type) ? 1 : ['SELL', 'STRONG_SELL'].includes(type) ? -1 : 0
     if (!predicted) continue
     directional++
     if (change > 0) alwaysUpCorrect++
@@ -130,25 +125,27 @@ function walkForward(candles, { warmup = 7 * 1440, folds = 3, feePerContract, sl
   validateCandles(candles)
   if (!Number.isInteger(warmup) || warmup < 1 || !Number.isInteger(folds) || folds < 1
     || candles.length - warmup < (folds + 1) * 2) throw new Error('Insufficient candles or invalid folds/warmup')
-  const decisions = generateDecisions(candles)
-  const width = Math.floor((candles.length - warmup) / (folds + 1))
   const candidates = [0, 20, 30]
+  // Each threshold replays on its own: a refused entry must not leave a hold behind.
+  const decisions = new Map(candidates.map(minScore => [minScore, generateDecisions(candles, { minScore })]))
+  const baseline = decisions.get(0)
+  const width = Math.floor((candles.length - warmup) / (folds + 1))
   const costs = { feePerContract, slippageBps }
   const results = []
   for (let fold = 0; fold < folds; fold++) {
     const start = warmup + width * (fold + 1)
     const end = fold === folds - 1 ? candles.length : start + width
     const training = candidates.map(minScore => ({ minScore,
-      ...evaluatePolicy(candles, decisions, warmup, start, { ...costs, minScore }) }))
+      ...evaluatePolicy(candles, decisions.get(minScore), warmup, start, costs) }))
     // Stable ties prefer the unmodified baseline. Test outcomes never select a candidate.
     training.sort((a, b) => b.netPnlUsd - a.netPnlUsd || a.minScore - b.minScore)
     const selectedMinScore = training[0].minScore
     results.push({ start: candles[start].timestamp, end: candles[end - 1].timestamp + TF_MS['1m'],
       selectedMinScore, training,
-      direction: scoreDirections(candles, decisions, start, end),
-      selected: evaluatePolicy(candles, decisions, start, end, { ...costs, minScore: selectedMinScore }),
-      baseline: evaluatePolicy(candles, decisions, start, end, { ...costs, minScore: 0 }),
-      buyAndHold: evaluatePolicy(candles, decisions, start, end, { ...costs, buyAndHold: true }),
+      direction: scoreDirections(candles, baseline, start, end),
+      selected: evaluatePolicy(candles, decisions.get(selectedMinScore), start, end, costs),
+      baseline: evaluatePolicy(candles, baseline, start, end, costs),
+      buyAndHold: evaluatePolicy(candles, baseline, start, end, { ...costs, buyAndHold: true }),
       cash: { netPnlUsd: 0, maxDrawdownUsd: 0 } })
   }
   return { schemaVersion: 1, assumptions: { ...costs, warmup, folds, candidates,

@@ -21,46 +21,31 @@
  * and takes no entries in any other week.
  */
 const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { createCandleAggregator } = require('../src/storage/candle-aggregator')
+const { createUpDipPaper } = require('../src/updown/up-dip-paper')
 const { UP_DIP_PARAMS, computeUpDipFeatures, decideUpDip, markPosition, nextExpiryMs, pickContract } = require('../src/updown/up-dip-setup')
-const { settlementProceeds, FEE_PER_CONTRACT, expiryMs, parseOrderHistory, deriveCycles } = require('../src/updown/app-order-history')
-const { entryCost, exitProceeds } = require('../src/updown/app-pricing')
+const { expiryMs, parseOrderHistory, deriveCycles } = require('../src/updown/app-order-history')
+const { exitProceeds, effectiveHalfSpread } = require('../src/updown/app-pricing')
 const { pickOnGrid, DEFAULT_HALF_SPREAD } = require('../src/updown/app-quotes')
 
 const MINUTE_MS = 60_000
 const MAX_MISSING_MINUTES = 5
-const TF = { '5m': 5, '15m': 15, '1h': 60, '1d': 1440 }
-const KEEP = { '1m': 180, '5m': 180, '15m': 180, '1h': 220, '1d': 365 }
+
+const HIGHER_TFS = ['5m', '15m', '1h', '1d']
 
 /** Per-minute features, causal: index i uses candles up to and including i. */
 function buildFeatures(candles, params = UP_DIP_PARAMS) {
-  const bufs = { '1m': [], '5m': [], '15m': [], '1h': [], '1d': [] }
-  const open = {}
-  const out = new Array(candles.length)
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i]
-    bufs['1m'].push(c)
-    if (bufs['1m'].length > KEEP['1m']) bufs['1m'].shift()
-    for (const [tf, mins] of Object.entries(TF)) {
-      const intervalMs = mins * MINUTE_MS
-      const start = Math.floor(c.timestamp / intervalMs) * intervalMs
-      const o = open[tf]
-      if (!o || o.timestamp !== start) {
-        if (o) { bufs[tf].push(o); if (bufs[tf].length > KEEP[tf]) bufs[tf].shift() }
-        open[tf] = { timestamp: start, open: c.open, high: c.high, low: c.low, close: c.close }
-      } else {
-        o.high = Math.max(o.high, c.high); o.low = Math.min(o.low, c.low); o.close = c.close
-      }
-      if (open[tf] && c.timestamp + MINUTE_MS === open[tf].timestamp + intervalMs) {
-        bufs[tf].push(open[tf])
-        if (bufs[tf].length > KEEP[tf]) bufs[tf].shift()
-        open[tf] = null
-      }
-    }
+  // The live rollup and buffer sizes.
+  const aggregator = createCandleAggregator()
+  return candles.map((c) => {
+    aggregator.pushMinute(c)
+    const bufs = { '1m': aggregator.getCandles('1m'), ...Object.fromEntries(HIGHER_TFS.map((tf) => [tf, aggregator.getCandles(tf)])) }
     const hour = bufs['1m'].slice(-params.dropWindowMin)
     const missing = (c.timestamp - hour[0].timestamp) / MINUTE_MS + 1 - hour.length
-    out[i] = missing > MAX_MISSING_MINUTES ? null : computeUpDipFeatures(bufs, params)
-  }
-  return out
+    return missing > MAX_MISSING_MINUTES ? null : computeUpDipFeatures(bufs, params)
+  })
 }
 
 /** Contract choice limited to the $400 grid of weeks with a $2000 order; null elsewhere. */
@@ -80,9 +65,10 @@ const parseSpread = (raw) => {
 }
 
 /**
- * Run the strategy over candles[from..to). `decide` defaults to decideUpDip;
- * research variants wrap it (it also receives the bar index). `halfSpread` is BTC
- * dollars a side; `pick` chooses the contract.
+ * Run the live paper book (up-dip-paper.js) over candles[from..to), so fills, spread,
+ * knock-outs, expiry and gaps are priced by the code the gateway runs. `decide`
+ * defaults to decideUpDip; research variants wrap it (it also receives the bar index).
+ * `halfSpread` is BTC dollars a side; `pick` chooses the contract.
  * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
  * @param {Array<Parameters<typeof decideUpDip>[0]['features']>} features
  * @param {number} from
@@ -91,61 +77,44 @@ const parseSpread = (raw) => {
  * @param {{decide?: (input: Parameters<typeof decideUpDip>[0], index: number) => ReturnType<typeof decideUpDip>, halfSpread?: number, pick?: typeof pickContract}} [options]
  */
 function simulate(candles, features, from, to, params, { decide = decideUpDip, halfSpread = DEFAULT_HALF_SPREAD[params.range], pick = pickContract } = {}) {
-  let pos = null, lastExitAt = null, pending = null, lastBarTs = null, lastClose = null
+  let i = from
   const cycles = [], fills = []
   let realized = 0, peak = 0, maxDd = 0
-  const close = (at, proceeds, reason, price, extra = {}) => {
-    const pnl = proceeds - pos.cost
-    realized += pnl
-    cycles.push({ openedAt: pos.openedAt, closedAt: at, contracts: pos.contracts, cost: pos.cost, proceeds, pnl, reason,
-      entryPrice: pos.entryPrice, exitPrice: price, floor: pos.contract.floor, expiry: pos.contract.expiry, ...extra })
-    pos = null
-    lastExitAt = at
+  const record = ({ entryBtc, exitBtc, contract, ...cycle }) => {
+    realized += cycle.pnl
+    cycles.push({ ...cycle, entryPrice: entryBtc, exitPrice: exitBtc, floor: contract.floor, expiry: contract.expiry })
   }
-  for (let i = from; i < to; i++) {
-    const c = candles[i]
-    if (lastBarTs !== null && c.timestamp - lastBarTs > MINUTE_MS) {
-      if (pos && c.timestamp >= pos.contract.expiry) {
-        const { expiry } = pos.contract
-        // The price at expiry was missed, so use the nearer side of the gap (matches up-dip-paper.js).
-        const before = lastClose !== null && expiry - (lastBarTs + MINUTE_MS) <= c.timestamp - expiry
-        const btc = before ? lastClose : c.open
-        close(expiry, settlementProceeds(btc, pos.contract, pos.contracts), 'expiry', btc, { uncertain: true })
-        if (pending?.action !== 'ENTER') pending = null
-      }
-      // Drop stale ENTER/ADD decided before the hole; keep pending EXIT (matches up-dip-paper.js).
-      if (pending?.action !== 'EXIT') pending = null
-    }
-    if (pending) {
-      const px = c.open
-      if (pending.action === 'EXIT' && pos) close(c.timestamp, exitProceeds(px, pos.contract, halfSpread, pos.contracts), 'exit', px)
-      else if (pending.action === 'ENTER' && !pos && px > pending.contract.floor && px + halfSpread < pending.contract.ceiling) {
-        const cost = entryCost(px, pending.contract, halfSpread)
-        pos = { contract: pending.contract, contracts: 1, cost, lastFillPrice: px, entryPrice: px, openedAt: c.timestamp }
-        fills.push({ at: c.timestamp, side: 'enter', price: px })
-      } else if (pending.action === 'ADD' && pos && px > pos.contract.floor && px + halfSpread < pos.contract.ceiling) {
-        pos.cost += entryCost(px, pos.contract, halfSpread)
-        pos.contracts++
-        pos.lastFillPrice = px
-        fills.push({ at: c.timestamp, side: 'add', price: px })
-      }
-      pending = null
-    }
-    const now = c.timestamp + MINUTE_MS
-    if (pos) {
-      if (c.low <= pos.contract.floor) close(now, 0, 'knock_out_floor', pos.contract.floor)
-      else if (c.high >= pos.contract.ceiling) close(now, pos.contracts * (pos.contract.maxPayout - FEE_PER_CONTRACT), 'knock_out_ceiling', pos.contract.ceiling)
-      else if (now >= pos.contract.expiry) close(now, settlementProceeds(c.close, pos.contract, pos.contracts), 'expiry', c.close)
-    }
-    lastBarTs = c.timestamp
-    lastClose = c.close
-    const mtm = realized + (pos ? markPosition(pos, c.close, halfSpread).pnl : 0)
+  const book = createUpDipPaper({
+    // The book only needs the bars it checks for holes; features are precomputed.
+    getCandles: (tf) => (tf === '1m' ? candles.slice(Math.max(0, i - params.dropWindowMin + 1), i + 1) : []),
+    getHalfSpread: () => halfSpread,
+    pick,
+    params,
+    rule: { computeFeatures: () => features[i], decide: (input) => decide(input, i) },
+    statePath: path.join(os.tmpdir(), `up-dip-backtest-never-written-${process.pid}.json`),
+    writeJSON: () => {},
+    onCycleClosed: record,
+    onEvent: (e) => {
+      if (e.action === 'FILLED_ENTER') fills.push({ at: e.at, side: 'enter', price: e.btc })
+      else if (e.action === 'FILLED_ADD') fills.push({ at: e.at, side: 'add', price: e.btc })
+    },
+    flatSignal: false,
+    label: 'up-dip backtest',
+  })
+  for (; i < to; i++) {
+    book.step()
+    const pos = book.getPosition()
+    const mtm = realized + (pos ? markPosition(pos, candles[i].close, halfSpread).pnl : 0)
     peak = Math.max(peak, mtm)
     maxDd = Math.max(maxDd, peak - mtm)
-    const d = decide({ features: features[i], position: pos, now, halfSpread, lastExitAt, params, pick }, i)
-    if (d.action === 'ENTER' || d.action === 'ADD' || d.action === 'EXIT') pending = d
   }
-  if (pos) { const c = candles[to - 1]; close(c.timestamp + MINUTE_MS, exitProceeds(c.close, pos.contract, halfSpread, pos.contracts), 'end_of_period', c.close) }
+  const pos = book.getPosition()
+  if (pos) {
+    const c = candles[to - 1]
+    const proceeds = exitProceeds(c.close, pos.contract, effectiveHalfSpread(pos, halfSpread), pos.contracts)
+    record({ openedAt: pos.openedAt, closedAt: c.timestamp + MINUTE_MS, contracts: pos.contracts, cost: r2(pos.cost), proceeds: r2(proceeds),
+      pnl: r2(proceeds - pos.cost), reason: 'end_of_period', entryBtc: pos.entryPrice, exitBtc: c.close, contract: pos.contract })
+  }
   return { cycles, fills, maxDrawdown: maxDd }
 }
 

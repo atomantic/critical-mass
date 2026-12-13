@@ -227,6 +227,20 @@ describe('research-app-price-source', () => {
     assert.match(formatReport(report), /1 checked.*0 where[\s\S]*agreeing or inconclusive:\n .*index partial \[120\/661s\]/);
   });
 
+  it('says "no touch" from minute candles only when every minute of the window is there (#2999)', async () => {
+    const ko = T0 + 20 * MIN;
+    writeData({ orders: [koOrder(ko)] });
+    // 12 candles, -10m to +1m, none reaching the floor.
+    const rows = Array.from({ length: 12 }, (_, i) => [(ko + (i - 10) * MIN) / 1000, 89010, 89050, 89030, 89040, 1]);
+    const coinbase = async (candles) => {
+      const { report } = await research({ fetchJson: async (url) => (url.includes('coinbase') ? candles : { result: { data: [] } }) });
+      return report.knockOuts.rows[0].sources.coinbase;
+    };
+    assert.equal((await coinbase(rows)).touched, false);
+    const holed = await coinbase(rows.filter((_, i) => i !== 5));
+    assert.deepEqual([holed.touched, holed.level], [null, 'partial']);
+  });
+
   it('counts each fill once and excludes substitute and unknown-source fills', async () => {
     const { orders, seconds } = indexFixture(4);
     const [first] = orders[0].fills;

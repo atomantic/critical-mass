@@ -38,7 +38,7 @@ describe('Up dip backtest costs', () => {
   it('charges both sides of a closed trade and one side of a settled one', () => {
     // Decide as if there were no spread, so both runs trade the same bars and only pricing differs.
     const spreadless = (input) => decideUpDip({ ...input, halfSpread: 0,
-      position: input.position && { ...input.position, cost: input.position.cost - 0.5 * input.halfSpread * input.position.contracts } });
+      position: input.position && { ...input.position, halfSpread: 0, cost: input.position.cost - 0.5 * input.halfSpread * input.position.contracts } });
     const seen = {};
     for (const gain of [4, 40]) {
       const free = baseline(gain, 0).cycles;
@@ -149,7 +149,7 @@ describe('backtest parity with up-dip-paper (#2818)', () => {
       bar(EXPIRY - 2 * MIN, 64100, { close: 64200 }),
       bar(EXPIRY + 10 * MIN, 64900), // gap spans EXPIRY
     ];
-    const dExp = ({ position }, i) => (i === 0 && !position ? { action: 'ENTER', contract: CONTRACT } : { action: 'HOLD' });
+    const dExp = ({ position }, i) => (i === 0 && !position ? { action: 'ENTER', reasons: [], contract: CONTRACT } : { action: 'HOLD', reasons: [] });
     const resExp = simulate(cExp, cExp.map(() => null), 0, cExp.length, UP_DIP_PARAMS, { decide: dExp, halfSpread: 0 });
     assert.equal(resExp.cycles.length, 1);
     assert.equal(resExp.cycles[0].reason, 'expiry');
@@ -160,11 +160,11 @@ describe('backtest parity with up-dip-paper (#2818)', () => {
     // 2. Gap drops pending ENTER/ADD, keeps pending EXIT.
     const t0 = Date.parse('2026-06-02T12:00:00Z');
     const cGap = [bar(t0, 64000), bar(t0 + 10 * MIN, 64000)];
-    const dEnter = (_, i) => (i === 0 ? { action: 'ENTER', contract: CONTRACT } : { action: 'STAND_ASIDE' });
+    const dEnter = (_, i) => (i === 0 ? { action: 'ENTER', reasons: [], contract: CONTRACT } : { action: 'STAND_ASIDE', reasons: [] });
     assert.equal(simulate(cGap, [null, null], 0, 2, UP_DIP_PARAMS, { decide: dEnter, halfSpread: 0 }).fills.length, 0, 'ENTER dropped across gap');
 
     const cExit = [bar(t0, 64000), bar(t0 + MIN, 64000), bar(t0 + 11 * MIN, 64300)];
-    const dExit = ({ position }, i) => (i === 0 ? { action: 'ENTER', contract: CONTRACT } : i === 1 && position ? { action: 'EXIT' } : { action: 'HOLD' });
+    const dExit = ({ position }, i) => (i === 0 ? { action: 'ENTER', reasons: [], contract: CONTRACT } : i === 1 && position ? { action: 'EXIT', reasons: [] } : { action: 'HOLD', reasons: [] });
     const resExit = simulate(cExit, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide: dExit, halfSpread: 0 });
     assert.equal(resExit.cycles.length, 1);
     assert.equal(resExit.cycles[0].reason, 'exit');
@@ -180,14 +180,22 @@ describe('backtest parity with up-dip-paper (#2818)', () => {
       bar(t0 + 2 * MIN, 64970, { high: 64980, low: 64960 }), // 64970 + 35 = 65005 >= ceiling 65000
     ];
     const decide = ({ position }, i) => {
-      if (i === 0) return { action: 'ENTER', contract: CONTRACT };
-      if (i === 1 && position) return { action: 'ADD', contract: CONTRACT };
-      return { action: 'HOLD' };
+      if (i === 0) return { action: 'ENTER', reasons: [], contract: CONTRACT };
+      if (i === 1 && position) return { action: 'ADD', reasons: [], contract: CONTRACT };
+      return { action: 'HOLD', reasons: [] };
     };
     const res = simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide, halfSpread: 35 });
     assert.deepEqual(res.fills.map(f => f.side), ['enter'], 'ADD blocked when px + halfSpread >= ceiling');
     const resZeroSpread = simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide, halfSpread: 0 });
     assert.deepEqual(resZeroSpread.fills.map(f => f.side), ['enter', 'add'], 'ADD allowed when px + halfSpread < ceiling');
+  });
+
+  it('asks a research rule once a bar (#2999)', () => {
+    const t0 = Date.parse('2026-06-02T12:00:00Z');
+    const c = [bar(t0, 64000), bar(t0 + MIN, 64000), bar(t0 + 2 * MIN, 64000)];
+    const asked = [];
+    simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide: (_, i) => { asked.push(i); return { action: 'HOLD', reasons: [] }; }, halfSpread: 0 });
+    assert.deepEqual(asked, [0, 1, 2]);
   });
 
   it('passes halfSpread and pick into signalAgreement', () => {
