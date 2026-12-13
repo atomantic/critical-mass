@@ -388,6 +388,33 @@ describe('perp book paper-trades 0.01 BTC per contract and flattens on Close', (
   })
 })
 
+describe('perp rounds record the setup that opened them', () => {
+  it('keeps openedBy through serialize/hydrate and tallies the round under it', () => {
+    const book = createPerpBook()
+    book.applySignal('BUY', 100_000, 1, 'flush-setup')
+    const restored = createPerpBook(JSON.parse(JSON.stringify(book.serialize())))
+    assert.equal(restored.snapshot().lots[0].openedBy, 'flush-setup')
+    const { trade } = restored.applySignal('SELL', 101_000, 2, 'composite')
+    assert.equal(trade.openedBy, 'flush-setup')
+    const again = createPerpBook(JSON.parse(JSON.stringify(restored.serialize())))
+    assert.equal(again.snapshot().closedTrades[0].openedBy, 'flush-setup')
+    assert.deepEqual(again.snapshot().bySource, { 'flush-setup': { rounds: 1, wins: 1, net: 10 } })
+  })
+
+  it('loads a book saved before the setup was recorded as unknown', () => {
+    const restored = createPerpBook({
+      contractSizeBtc: PERP_CONTRACT_SIZE_BTC,
+      lots: [{ entryPrice: 100_000, entryTs: 3, action: 'OPEN' }],
+      realizedPnl: 7,
+      totals: { rounds: 3, wins: 2, losses: 1, winPnlSum: 10, lossPnlSum: -3 },
+    })
+    assert.equal(restored.snapshot().lots[0].openedBy, undefined)
+    assert.deepEqual(restored.snapshot().bySource, { unknown: { rounds: 3, wins: 2, net: 7 } })
+    restored.applySignal('SELL', 99_000, 4)
+    assert.deepEqual(restored.snapshot().bySource, { unknown: { rounds: 4, wins: 2, net: -3 } })
+  })
+})
+
 describe('UpDown perpetual contract sizing', () => {
   it('uses 0.01 BTC per contract for USD P&L', () => {
     assert.equal(calculatePerpPnl(100_000, 101_000, 2), 20)

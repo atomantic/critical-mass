@@ -405,9 +405,9 @@ describe('UpDown cycle history and side-effect characterization', () => {
     const ts = CYCLE_START + 5_000
     const book = calls.find(c => c.name === 'fill-book').payload
     assert.equal(book.contracts, 1)
-    assert.deepEqual(book.lots, [{ entryPrice: 100, executionPrice: 100.02, entryFee: 0.5, entryTs: ts, action: 'OPEN' }])
+    assert.deepEqual(book.lots, [{ entryPrice: 100, executionPrice: 100.02, entryFee: 0.5, entryTs: ts, action: 'OPEN', openedBy: 'composite' }])
     assert.deepEqual(calls.find(c => c.name === 'recordPerpFill').payload, {
-      action: 'OPEN', signalType: 'BUY', price: 100, ts, contracts: 1, side: 'buy', pnl: undefined,
+      openedBy: 'composite', action: 'OPEN', signalType: 'BUY', price: 100, ts, contracts: 1, side: 'buy', pnl: undefined,
       trade: null, book: { contracts: 1, realizedPnl: 0 },
     })
     const row = { type: 'BUY', action: 'OPEN', filled: true, score: 30, confidence: 0.5, timestamp: ts, price: 100 }
@@ -417,7 +417,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
       priceSource: 'coinbase',
       contract: { expiry: null, target: null, stop: null, range: null, direction: null },
       position: null, signalHistory: [row], stability: { publishedType: 'NEUTRAL' },
-      perpBook: { contractSizeBtc: 0.01, lots: book.lots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0 }, maxContracts: 1, lastSide: 'BUY', open: true },
+      perpBook: { contractSizeBtc: 0.01, lots: book.lots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0, bySource: {} }, maxContracts: 1, lastSide: 'BUY', open: true },
     }
     assert.deepEqual(writes, [state])
     assert.deepEqual(service.getStatus().signalHistory, [row])
