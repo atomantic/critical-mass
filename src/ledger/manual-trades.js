@@ -940,6 +940,24 @@ const createManualTradeStore = (exchange, pair) => {
   const getPendingRecoveryIntents = () => getAll().filter(t => t.recoveryIntent);
 
   /**
+   * The sell-first trade a buy order recovers, or null (issue #3128). Matches
+   * any recovery attempt, placed or linked, and a pending intent by its client
+   * order id: the exchange can report the order before placement returns its
+   * exchange id. Settlement of such a buy belongs to checkPendingBuy.
+   * @param {string} orderId
+   * @param {string|null} [clientOrderId]
+   * @returns {ManualTrade|null}
+   */
+  const findRecoveryBuyOwner = (orderId, clientOrderId = null) => {
+    for (const t of trades.values()) {
+      if (t.tradeType !== 'sell_first') continue;
+      if (orderId && (t.buyOrderId === orderId || (t.recoveryAttempts || []).some((a) => a.orderId === orderId))) return t;
+      if (clientOrderId && t.recoveryIntent?.clientOrderId === clientOrderId) return t;
+    }
+    return null;
+  };
+
+  /**
    * Store-owned async serialization keyed by order. Every importer built over
    * this store shares the queue, so overlapping requests for one order run one
    * at a time (check -> placement -> association) while other orders proceed
@@ -1009,6 +1027,7 @@ const createManualTradeStore = (exchange, pair) => {
     getAll,
     getPendingBodyIntents,
     getPendingRecoveryIntents,
+    findRecoveryBuyOwner,
     getById,
   };
 };
