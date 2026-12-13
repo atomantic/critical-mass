@@ -51,6 +51,17 @@ describe('fund-paths getExchangeDataDir seam (issue #1973)', () => {
     assert.equal(fs.existsSync(path.join(root, 'coinbase', 'BTC-USDC')), false);
   });
 
+  it('read-side resolution creates no directory, not even the exchange one (#3005)', (t) => {
+    const exchange = `cm-fund-paths-${process.pid}`;
+    const exchangeDir = path.join(paths.DATA_DIR, exchange);
+    t.after(() => fs.rmSync(exchangeDir, { recursive: true, force: true }));
+    assert.equal(fundPaths.getExchangeDataDir(exchange), exchangeDir);
+    assert.equal(fundPaths.resolveFundDataDir(exchange, 'BTC-USDC'), path.join(exchangeDir, 'BTC-USDC'));
+    assert.equal(fs.existsSync(exchangeDir), false);
+    // The write-path helper still creates the whole tree.
+    assert.equal(fs.existsSync(fundPaths.getFundDataDir(exchange, 'BTC-USDC')), true);
+  });
+
   it('patching fundPaths.getExchangeDataDir redirects getFundDataDir (which creates the fund dir)', (t) => {
     const root = makeRoot(t);
     const patched = mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(root, exchange));

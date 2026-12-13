@@ -1,0 +1,1 @@
+- Backups finish sooner: retention now integrity-tests only as many of the newest archives as it keeps and removes everything older without testing it, including damaged archives that old. Accounting files are checked with a single extraction, the hourly snapshot schedule no longer sizes every snapshot, and viewing funds no longer creates empty data directories.
