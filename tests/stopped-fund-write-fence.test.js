@@ -19,6 +19,7 @@ const { createFillLedger, getFillLedgerPath } = require('../src/ledger/fill-ledg
 const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
 const { createManualTradeStore } = require('../src/ledger/manual-trades');
 const { fundKey, fundLabel } = require('../src/shared-utils');
+const { drainPendingWrites } = require('../src/storage/pending-writes');
 const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
@@ -122,6 +123,34 @@ describe('stopped-fund ledger write fence (issue #3057)', () => {
 
     assert.equal(await first, 1);
     assert.equal(fence.isWriting(fundKey(EXCHANGE, PAIR)), false);
+  });
+
+  it('restarts the consumer once work that outlived the drain finishes', async () => {
+    const settled = deferred();
+    const events = [];
+    const fence = createFence({
+      fenceMarketDataService: async () => ({ drained: false, settled: settled.promise }),
+      startMarketDataService: async () => { events.push('restart'); return { success: true }; },
+    });
+
+    const result = await fence.run(EXCHANGE, PAIR, 'recalculate', () => assert.fail('must not write'));
+    assert.equal(result.retryable, true);
+    assert.deepEqual(events, []);
+    settled.resolve(undefined);
+    await flush();
+    assert.deepEqual(events, ['restart']);
+  });
+
+  it('lets a Stop join a write admitted on a running engine', async () => {
+    const gate = deferred();
+    const fence = createFence({ regimeEngines: new Map([[fundKey(EXCHANGE, PAIR), {}]]) });
+    const write = fence.run(EXCHANGE, PAIR, 'recalculate', () => gate.promise);
+    const mine = (entry) => entry.label === `engine-ledger-write:${fundLabel(EXCHANGE, PAIR)}`;
+
+    assert.equal((await drainPendingWrites(5, mine)).drained, false);
+    gate.resolve(undefined);
+    assert.equal((await drainPendingWrites(1000, mine)).drained, true);
+    await write;
   });
 
   it('writes directly on a running engine, and refuses while the files are not free', async () => {

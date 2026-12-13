@@ -10,9 +10,16 @@
  */
 
 const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
+const { trackPendingWrite } = require('../storage/pending-writes');
 
 /** Longest a write waits for the fenced consumer to finish accepted work. */
 const FENCE_TIMEOUT_MS = 30_000;
+/**
+ * Manual import and Recalculate carry no gateway deadline, so their drain stays
+ * inside the shortest gateway IPC timeout (10s): none starts after the operator
+ * has already been told it failed.
+ */
+const WRITE_DRAIN_BUDGET_MS = 8_000;
 
 /**
  * @typedef {Object} StoppedFundWriteFenceDeps
@@ -20,7 +27,8 @@ const FENCE_TIMEOUT_MS = 30_000;
  * @property {(exchange: string, pair: string) => string} fundKey
  * @property {(exchange: string, pair: string) => string} fundLabel
  * @property {(exchange: string, pair: string) => {warn: Function, error: Function}} logger
- * @property {(exchange: string, pair: string, timeoutMs: number) => Promise<{drained: boolean}>} fenceMarketDataService
+ * @property {(exchange: string, pair: string, timeoutMs: number) => Promise<{drained: boolean, settled?: Promise<unknown>}>} fenceMarketDataService -
+ *   `settled` resolves once a consumer that missed the timeout has finished
  * @property {(exchange: string, pair: string) => Promise<{success: boolean, error?: string}>} startMarketDataService
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger
  * @property {(exchange: string, pair: string) => boolean} isStartInFlight
@@ -58,6 +66,19 @@ const createStoppedFundWriteFence = (deps) => {
   };
 
   /**
+   * A refused write must not leave the fund unmonitored: restart the consumer
+   * once its old work ends, unless someone else owns the files by then.
+   */
+  const restoreWhenDrained = (exchange, pair, action, settled) => {
+    const key = fundKey(exchange, pair);
+    void settled?.then(() => {
+      if (regimeEngines.has(key) || isStartInFlight(exchange, pair) || writes.has(key)
+        || convertingFunds.has(key) || isDcaImportPending(exchange, pair)) return;
+      restartConsumer(exchange, pair, action);
+    });
+  };
+
+  /**
    * Run one write with the fund's standalone consumer fenced. The caller owns
    * the claim that keeps engine starts and other writers off the fund.
    * @param {string} exchange
@@ -75,6 +96,7 @@ const createStoppedFundWriteFence = (deps) => {
       // Its old work may still persist: starting a second consumer now would
       // overlap the writers, exactly as an engine start refuses to.
       logger(exchange, pair).error(`❌ [${fundLabel(exchange, pair)}] Standalone fill consumer did not finish its in-flight work; ${action} not run`);
+      restoreWhenDrained(exchange, pair, action, fence?.settled);
       return refusal(exchange, pair, `The passive fill monitor is still finishing in-flight work — try the ${action} again in a few seconds`);
     }
     try {
@@ -107,7 +129,10 @@ const createStoppedFundWriteFence = (deps) => {
     // A stopping engine stays registered while the standalone consumer loads
     // the ledger, so it no longer owns the file.
     const stopping = isStopInFlight(exchange, pair);
-    if (regimeEngines.has(key) && !stopping) return write();
+    // Tracked under the fund so a Stop joins it before handing over the ledger.
+    if (regimeEngines.has(key) && !stopping) {
+      return trackPendingWrite(`engine-ledger-write:${fundLabel(exchange, pair)}`, async () => write());
+    }
     if (stopping || isStartInFlight(exchange, pair)) {
       return refusal(exchange, pair, `Regime engine is starting or stopping — try the ${action} again once it finishes`);
     }
@@ -121,7 +146,7 @@ const createStoppedFundWriteFence = (deps) => {
     // Claimed synchronously, before the first await, so a start sees it.
     writes.add(key);
     try {
-      return await fenced(exchange, pair, { action }, write);
+      return await fenced(exchange, pair, { action, deadlineAt: Date.now() + WRITE_DRAIN_BUDGET_MS }, write);
     } finally {
       writes.delete(key);
     }
