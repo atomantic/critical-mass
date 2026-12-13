@@ -721,6 +721,7 @@ describe('silent history re-reads', () => {
     await tick(150, 601_000) // a first tick, in the load's own bucket
     await tick(160, 661_000)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(result.current.isLoading).toBe(false)
     await act(async () => { failFirst(Response.json({ error: 'down' }, { status: 500 })) })
     expect(result.current.error).toBeNull()
   })

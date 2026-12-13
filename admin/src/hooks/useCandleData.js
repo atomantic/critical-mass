@@ -531,6 +531,8 @@ export default function useCandleData(exchange, options) {
         if (signal.aborted || offSource(result) || !result.data?.candles?.[candleTf]?.length) return
         apply(result)
         setError(null)
+        // The chart is usable even if the initial read is still pending.
+        setIsLoading(false)
       } catch {
         // Silent: the chart keeps what it has and the next bucket reads again.
       }
