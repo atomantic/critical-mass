@@ -315,7 +315,8 @@ home outside the persistent `data/` and `logs/` mounts.
 
 Each non-empty file rotates at 20 MiB or on the first check after local
 midnight. The gateway publishes a timestamped gzip archive beside the log
-before truncating the live file in place, and keeps five archives per file.
+before truncating the live file in place, and keeps the newest 90 archives per file
+(about 90 days of daily rollovers; busier days that rotate on size use more of that budget).
 The gateway also copies entries appended while compression is in progress.
 An attempt that cannot catch up within the copy budget leaves the live log
 intact and retries on a later check. Copy-truncate still has a small race
