@@ -5,6 +5,7 @@
  * restart between files resumes without applying a P&L or capital delta twice.
  */
 const { roundUSDC } = require('../regime/volatility-utils');
+const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 
 const pendingError = (reason) => Object.assign(new Error(`Sell economic correction pending: ${reason}`), {
   sellCorrectionPending: true,
@@ -21,9 +22,12 @@ const isBooked = (row) => row.bodyBooked === true
  * booking reads the corrected ledger economics and books that tranche once.
  * @param {Array<Object>} allocations
  * @param {string} id - Real exchange trade ID used as the idempotency key
+ * @param {{feeAsset?: string, baseCurrency?: string}} [denomination] - The real
+ *   execution's fee asset and the fund's base asset: a base-asset fee on either
+ *   side is not quote dollars and never enters the fee or P&L delta
  * @returns {Object}
  */
-const planSellCorrection = (allocations, id) => {
+const planSellCorrection = (allocations, id, { feeAsset, baseCurrency } = {}) => {
   if (!Array.isArray(allocations) || allocations.length === 0) {
     throw pendingError('covered sell allocations unavailable');
   }
@@ -54,7 +58,8 @@ const planSellCorrection = (allocations, id) => {
       throw pendingError('committed sell P&L annotation is invalid');
     }
     const quoteDelta = allocation.quoteAmount - prior.quoteAmount;
-    const netFeeDelta = allocation.netFee - prior.netFee;
+    const netFeeDelta = quoteFeeOf({ feeAsset, netFee: allocation.netFee }, baseCurrency)
+      - quoteFeeOf({ ...row, ...prior }, baseCurrency);
     const pnlDelta = quoteDelta - netFeeDelta;
     totals.quoteDelta += quoteDelta;
     totals.netFeeDelta += netFeeDelta;

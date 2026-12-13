@@ -3271,6 +3271,26 @@ describe('Fill Ledger', () => {
         Date.now = originalNow;
       }
     });
+    for (const size of [0.02, 0.03]) {
+      it(`keeps a base-asset sell fee out of quote deltas for a ${size} execution (#2990)`, () => {
+        const ledger = freshFillLedgerModule().createFillLedger('base-fee-sell', 'BTC-USDC');
+        const corrections = [];
+        ledger.setSellCorrectionHandler(correction => corrections.push(structuredClone(correction)));
+        ledger.ingestFill({ ...synthetic('sell'), fee: 0, netFee: 0, syntheticCoverage: { orderId: 'covered' } });
+        ledger.annotateFillsByOrderId('covered', { bodyBooked: true, capitalCredited: true, bodyPnl: 1 });
+        ledger.ingestFill({ ...real('actual', size, 'sell'), price: 2100,
+          fee: -0.00003, netFee: -0.00003, feeCurrency: 'BTC' });
+
+        const quoteDelta = 0.02 * 100;
+        assert.equal(corrections.length, 1);
+        assert.equal(corrections[0].netFeeDelta, 0);
+        assert.ok(Math.abs(corrections[0].bodyPnlDelta - quoteDelta) < 1e-9);
+        assert.ok(Math.abs(corrections[0].capitalDelta - quoteDelta) < 1e-9);
+        const covered = ledger.getAllFills().find(f => f.orderId === 'covered');
+        assert.equal(covered.feeAsset, 'BTC');
+      });
+    }
+
     it('retains only unresolved coverage across real IDs, reloads and replay', () => {
       let ledger = createTestLedger();
       const cycle = ledger.startNewCycle();
