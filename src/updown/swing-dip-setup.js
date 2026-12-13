@@ -71,13 +71,20 @@ const createSwingDipRule = ({ params = SWING_DIP_PARAMS, flushParams = FLUSH_SET
   /**
    * Advance the flush tracker over every new completed 1m bar.
    * @param {Record<string, any[]>} tf completed candles by timeframe
+   * @param {unknown} [_params] unused: the params are fixed at creation
+   * @param {{voided?: boolean}} [options] `voided`: the book will discard these features, so no cooldown is spent
    * @returns {SwingFeatures|null}
    */
-  const computeFeatures = (tf) => {
+  const computeFeatures = (tf, _params, { voided = false } = {}) => {
     const m1 = tf['1m'] || [];
     const last = m1[m1.length - 1];
     if (!last) return null;
+    const { lastEntryAt } = tracker.getState();
     const { state, events } = tracker.update({ getCandles: (k) => tf[k] || [] });
+    if (voided && tracker.getState().lastEntryAt !== lastEntryAt) {
+      tracker.setState({ ...tracker.getState(), ...STALE_ENTRY_RESET, lastEntryAt });
+      return { timestamp: last.timestamp, price: last.close, phase: 'idle', entry: null };
+    }
     let entry = null;
     if (events.includes('entered')) {
       entry = { at: /** @type {number} */ (state.enteredAt), price: /** @type {number} */ (state.entryPrice), armedMetrics: state.armedMetrics };
@@ -128,7 +135,10 @@ const createSwingDipRule = ({ params = SWING_DIP_PARAMS, flushParams = FLUSH_SET
     };
   };
 
-  return { computeFeatures, decide };
+  /** @param {Parameters<typeof tracker.setState>[0]} saved null starts the tracker over */
+  const setState = (saved) => tracker.setState(saved ?? {});
+
+  return { computeFeatures, decide, getState: tracker.getState, setState };
 };
 
 module.exports = { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule };

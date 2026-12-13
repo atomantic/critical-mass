@@ -1,0 +1,3 @@
+- Resetting the perp paper book while it was holding a long no longer reopens the lot on the next signal cycle.
+- The swing paper book now keeps its flush setup and cooldown across restarts and restores, clears them on reset, and no longer spends the cooldown when missing candles void the window.
+- After a backup restore, UpDown no longer reports the signal computed before the restore.

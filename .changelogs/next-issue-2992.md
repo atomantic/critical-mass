@@ -1,0 +1,2 @@
+- Reconciliation no longer places a second take-profit sell when the exchange stops finding a take-profit order that already filled. Its fills are booked and the body closes. If the fills cannot be read, the take-profit stays tracked and is checked again on the next pass.
+- A pending fill correction or placement check that cannot complete no longer stops the whole reconcile pass. Fill polling, the orphaned-order sweep and take-profit checks keep running, and the failure is logged and retried.

@@ -165,3 +165,33 @@ describe('swing dip rule: decisions', () => {
     assert.equal(d.action, 'HOLD')
   })
 })
+
+describe('swing dip rule: tracker state', () => {
+  const series = buildSeries()
+  const { enteredAt } = replayFlushSetup(series).entries[0]
+
+  it('carries the cooldown to a new rule and starts over on setState(null)', () => {
+    const rule = createSwingDipRule()
+    walk(rule, series, enteredAt - 90 * MIN, enteredAt)
+    const saved = JSON.parse(JSON.stringify(rule.getState()))
+    assert.equal(saved.lastEntryAt, enteredAt)
+
+    const restarted = createSwingDipRule()
+    restarted.setState(saved)
+    assert.equal(restarted.getState().lastEntryAt, enteredAt)
+    assert.equal(restarted.getState().lastBarTs, saved.lastBarTs)
+
+    restarted.setState(null)
+    assert.equal(restarted.getState().lastEntryAt, null)
+    assert.equal(restarted.getState().lastBarTs, 0)
+  })
+
+  it('spends no cooldown on a voided window', () => {
+    const rule = createSwingDipRule()
+    walk(rule, series, enteredAt - 90 * MIN, enteredAt - MIN)
+    const features = rule.computeFeatures(tfAt(series, enteredAt), undefined, { voided: true })
+    assert.equal(features?.entry, null)
+    assert.equal(rule.getState().lastEntryAt, null)
+    assert.equal(rule.getState().phase, 'idle')
+  })
+})

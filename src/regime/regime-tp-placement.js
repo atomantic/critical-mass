@@ -385,7 +385,7 @@ const createTpPlacement = ({
     for (let bump = 0; bump < 10; bump++) {
       const estSellProceeds = sized.sellQty * tpPrice * (1 - feeRatePerSide);
       const estPnl = estSellProceeds - body.costBasis;
-      if (estPnl >= 0.01 && (sized.fullQtyFallback || sized.holdbackQty >= 0.00000001)) break;
+      if (estPnl >= 0.01 && (holdbackRatio <= 0 || sized.fullQtyFallback || sized.holdbackQty >= 0.00000001)) break;
       finalTpPct += 0.01;
       tpPrice = roundPrice(body.avgPrice * (1 + finalTpPct / 100), getPriceIncrement());
       sized = sizeBodyTpAt(body, tpPrice, baseFeeQty);

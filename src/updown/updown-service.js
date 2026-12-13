@@ -12,6 +12,7 @@ const path = require('path');
 const { atomicWriteSync } = require('../storage/durable-write');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
 const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');
+const { STALE_ENTRY_RESET } = require('./flush-setup');
 const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
 const { archiveAndReset } = require('./source-switch');
 const { INDICATOR_WEIGHTS } = require('./indicator-config');
@@ -282,6 +283,13 @@ const createUpDownService = (io, deps) => {
    */
   let stateSource = null;
 
+  /** Forget the last cycle's result: it was computed from state that is being replaced. */
+  const clearLiveSignal = () => {
+    lastSignal = null;
+    lastSignalResult = null;
+    lastSignalAt = 0;
+  };
+
   /**
    * Load persisted state from disk
    */
@@ -297,6 +305,7 @@ const createUpDownService = (io, deps) => {
     contract = { expiry: null, target: null, stop: null, range: null, direction: null };
     position = null;
     signalHistory.length = 0;
+    clearLiveSignal();
     signalEngine.setStabilityState({});
     signalEngine.setFlushSetupState?.(saved?.flushSetup ?? {});
     perpBook.hydrate({});
@@ -691,7 +700,6 @@ const createUpDownService = (io, deps) => {
     running = true;
     io.to('updown').emit('updown:state', { running });
     lastTickAt = 0;
-    lastSignalAt = 0;
     lastBySource = {};
     tickBuffer.length = 0;
     readActiveSource();
@@ -948,9 +956,7 @@ const createUpDownService = (io, deps) => {
     signalEngine.setStabilityState?.({});
     signalEngine.setFlushSetupState?.({});
     perpBook.hydrate({});
-    lastSignal = null;
-    lastSignalResult = null;
-    lastSignalAt = 0;
+    clearLiveSignal();
     scorecard.resetHistory?.();
     signalEngine.setIndicatorWeights({ ...INDICATOR_WEIGHTS });
   };
@@ -1057,6 +1063,11 @@ const createUpDownService = (io, deps) => {
       fs.mkdirSync(archiveDir, { recursive: true });
       atomicWriteSync(archivePath, JSON.stringify({ summary, state: serialized }, null, 2), { exclusive: true });
       perpBook.hydrate({});
+      // A held composite long or active flush setup would reopen the lot on the next cycle.
+      // The flush tracker keeps its last bar and cooldown, so the same flush cannot re-enter.
+      signalEngine.setStabilityState({});
+      signalEngine.setFlushSetupState?.({ ...signalEngine.getFlushSetupState?.(), ...STALE_ENTRY_RESET });
+      clearLiveSignal();
       persistState();
       result = { archivePath, summary };
     } else {
