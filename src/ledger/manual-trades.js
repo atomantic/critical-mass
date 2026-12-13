@@ -837,6 +837,64 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
+   * Restore dismissed fill order IDs, so the next unaccounted-fills scan and
+   * drift sweep report them again. Only IDs getDismissedOrderIds offers are
+   * restored: a tracked trade's own orders stay dismissed.
+   * @param {string[]} orderIds
+   * @returns {number} How many were restored
+   */
+  const undismissFills = (orderIds) => {
+    const restorable = new Set(getDismissedOrderIds());
+    const restored = orderIds.filter((id) => restorable.delete(id));
+    for (const id of restored) dismissedFillOrderIds.delete(id);
+    try {
+      persist();
+    } catch (err) {
+      for (const id of restored) dismissedFillOrderIds.add(id);
+      throw err;
+    }
+    return restored.length;
+  };
+
+  /**
+   * Dismissed order IDs the operator can restore. A paired import dismisses its
+   * own two orders, so IDs a tracked trade owns are left out.
+   * @returns {string[]}
+   */
+  const getDismissedOrderIds = () => {
+    const owned = new Set();
+    for (const t of trades.values()) {
+      if (t.status === STATUS.DISMISSED) continue;
+      owned.add(t.sellOrderId).add(t.buyOrderId);
+      for (const a of t.recoveryAttempts || []) owned.add(a.orderId);
+    }
+    return Array.from(dismissedFillOrderIds).filter((id) => !owned.has(id));
+  };
+
+  /**
+   * Drop a tracked trade record, along with any dismissal of its two orders, in
+   * one write. Ledger rows are the caller's concern.
+   * @param {string} tradeId
+   * @returns {ManualTrade|null} The removed record
+   */
+  const removeTrade = (tradeId) => {
+    const trade = trades.get(tradeId);
+    if (!trade) return null;
+
+    const dismissed = [trade.sellOrderId, trade.buyOrderId].filter((id) => id && dismissedFillOrderIds.has(id));
+    trades.delete(tradeId);
+    for (const id of dismissed) dismissedFillOrderIds.delete(/** @type {string} */ (id));
+    try {
+      persist();
+    } catch (err) {
+      trades.set(tradeId, trade);
+      for (const id of dismissed) dismissedFillOrderIds.add(/** @type {string} */ (id));
+      throw err;
+    }
+    return trade;
+  };
+
+  /**
    * Check if a fill order ID has been dismissed
    * @param {string} orderId
    * @returns {boolean}
@@ -1002,6 +1060,9 @@ const createManualTradeStore = (exchange, pair) => {
     recordBodyIntent,
     refreshBuyTotals,
     dismissFills,
+    undismissFills,
+    getDismissedOrderIds,
+    removeTrade,
     isFillDismissed,
     isExternalOrder,
     getExternalOrders,

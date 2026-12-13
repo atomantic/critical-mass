@@ -19,7 +19,7 @@ const newImportDraft = (order) => ({
   importTab: 'orphan', // 'orphan' | 'pair'
   selectedMatch: null, // paired order
   remainderAsReserves: false, // pair: book a larger buy's unsold remainder as reserves (#3088)
-  importMode: 'place', // orphan sell: 'place' or 'link'
+  importMode: 'record', // orphan sell: 'record', 'place' or 'link'
   recoveryBuyPrice: defaultRecoveryBuyPrice(order),
   existingBuyOrderId: '',
   createBody: true, // orphan buy
@@ -102,7 +102,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         return
       }
       body.recoveryBuyPrice = price
-    } else if (existingBuyOrderId) {
+    } else if (importMode === 'link' && existingBuyOrderId) {
       body.existingBuyOrderId = existingBuyOrderId
     }
     return submitImport('manual-trade', body, [order.orderId])
@@ -120,6 +120,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
       return { disabled: false, label: createBody ? 'Import & Create Body' : 'Import Buy' }
     }
     // Sell orphan
+    if (importMode === 'record') return { disabled: false, label: 'Record Sell' }
     if (importMode === 'place' && !recoveryBuyPrice) return { disabled: true, label: 'Enter buy price' }
     if (importMode === 'link' && !existingBuyOrderId) return { disabled: true, label: 'Enter buy order ID' }
     return { disabled: false, label: importMode === 'place' ? 'Import & Place Buy' : 'Import & Link Buy' }

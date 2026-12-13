@@ -1,0 +1,4 @@
+- Manual Trades: a dismissed order can now be restored from a "Dismissed (N)" list, and shows up again in the next scan and drift sweep.
+- Manual Trades: a paired trade, a recorded sell or a dismissed record can now be deleted after one confirmation. Ledger fills are kept and no exchange order is touched; deleting a pair also removes its buy/sell link.
+- Manual Trades: importing a lone sell now defaults to "Record Only". Placing a recovery buy is an explicit choice.
+- Manual Trades: the scan start date is prefilled from the fund's last ledger drift sweep.

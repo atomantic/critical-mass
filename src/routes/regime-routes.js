@@ -128,7 +128,7 @@ const ladderPayload = (input, floorRaw) => {
 };
 
 /**
- * @param {Pick<import('./route-utils').RouteRegistrar, 'get'|'post'>} app
+ * @param {Pick<import('./route-utils').RouteRegistrar, 'get'|'post'|'delete'>} app
  * @param {{exchangeIPCMap: Object}} deps
  */
 module.exports = (app, deps) => {
@@ -460,6 +460,15 @@ module.exports = (app, deps) => {
 
   app.post('/api/:exchange/regime/dismiss-fills', proxyRegime(IPC_CHANNELS.REGIME_DISMISS_FILLS, {
     payload: validatedPayload(parseDismissFills),
+  }));
+
+  app.post('/api/:exchange/regime/undismiss-fills', proxyRegime(IPC_CHANNELS.REGIME_UNDISMISS_FILLS, {
+    payload: validatedPayload(parseDismissFills),
+  }));
+
+  // Undo a paired import, a recorded sell or a dismissed record (issue #3089).
+  app.delete('/api/:exchange/regime/manual-trade/:tradeId', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_DELETE, {
+    payload: validatedPayload(parseTradeIdPayload, (req) => ({ tradeId: req.params.tradeId })),
   }));
 
   // ============ Dry-Run Reset (forwarded via IPC) ============
