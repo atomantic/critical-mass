@@ -20,11 +20,18 @@
  *     trailing down while armed), and cooldownMin has passed since the last entry.
  *   EXIT at +takeProfitPct / -stopLossPct from entry or after maxHoldMin.
  *
- * Calibration (2026-09-26, Coinbase BTC-USD 1m, 107 days across Feb-Apr, Jul
- * and Aug-Sep 2026): 61 entries, 35 target / 20 stop / 6 timeout, +0.27% BTC
- * per entry vs -0.05% for unconditional entries under the same exits, and not
- * negative in any period. Breakout-style entries are not modeled. Reproduce
- * with scripts/backtest-flush-setup.js.
+ * Unproven. Replay of Coinbase BTC-USD 1m, 2026-01-15..11-16, net of $0.50 a
+ * side and 2 bps slippage (average BTC move per entry):
+ *
+ *   period                     entries  target/stop/timeout  gross     net
+ *   calibration windows          63        36/21/6          +0.251%  +0.067%
+ *   outside them                126        57/57/12          0.000%  -0.180%
+ *   whole period                189        93/78/18         +0.084%  -0.097%
+ *
+ * The thresholds were chosen on the calibration windows, so only the whole and
+ * outside rows say anything about the rule. Breakout-style entries are not
+ * modeled. Reproduce with scripts/backtest-flush-setup.js (see
+ * docs/updown-validation.md).
  *
  * `stepFlushSetup` is pure; `createFlushSetupTracker` adapts the live candle
  * buffers to it. The backtest script feeds the same step function.

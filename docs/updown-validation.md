@@ -50,10 +50,22 @@ The operator's manually logged UP-option wins were almost never composite BUYs: 
 `src/updown/flush-setup.js` models it as an explicit rule, independent of the composite. Arm on that flush; enter on a 0.15% bounce off the trailing low within 60 minutes; exit at +1% / -1% or after 12 hours; wait 4 hours between entries. An active setup publishes BUY (`source: 'flush-setup'`) until its own exit, which publishes NEUTRAL (CLOSE). A live contract's no-trade zone still suppresses it. After a restart, restore or price source switch, the tracker replays the seeded 1m history to rebuild its arm state, but an entry on any bar before the newest is dropped (its 4-hour cooldown still applies): its entry price would be stale while its exits traded the current tape. An exit of a trade carried across the restart still publishes.
 
 ```sh
-node scripts/backtest-flush-setup.js /absolute/path/to/1m-candles.json [param=value ...]
+node scripts/fetch-updown-candles.js --from 2026-01-15T00:00:00Z --to 2026-11-17T00:00:00Z --out /tmp/flush-1m.json
+node scripts/backtest-flush-setup.js /tmp/flush-1m.json \
+  --split 2026-02-15:2026-04-05,2026-07-10:2026-07-19,2026-08-08:2026-09-26
 ```
 
-Calibration on Coinbase BTC-USD 1m (2026-02-15..04-05, 07-10..07-19, 08-08..09-26; 107 days): 61 entries, 35 target / 20 stop / 6 timeout. Average +0.27% BTC per entry. Unconditional entries under the same exits averaged -0.05%. Each period was positive on its own (+0.27 / 0.00 / +0.31). This is BTC spot movement, not option P&L. Option premium, spread and time decay are not modeled. The rule does not model breakout-style entries. Record the real buy time with **Bought at** on a trade, so future records can be checked against the chart. Without it, `entryTimeSource: 'logged'` marks the price as log-time.
+Further arguments are `feePerContract=N`, `slippageBps=N` (defaults: the live paper book's, $0.50 a side and 2 bps) and `param=value` rule overrides. `--split` takes inclusive UTC date ranges and reports the entries inside them (`inSample`) and outside them (`outOfSample`).
+
+The setup is **unproven**. Replay of Coinbase BTC-USD 1m, 2026-01-15..11-16 (average BTC move per entry):
+
+| Period | Entries | Target / stop / timeout | Gross | Net of costs |
+|---|---|---|---|---|
+| Inside calibration windows | 63 | 36 / 21 / 6 | +0.251% | +0.067% |
+| Outside them | 126 | 57 / 57 / 12 | 0.000% | -0.180% |
+| Whole period | 189 | 93 / 78 / 18 | +0.084% | -0.097% |
+
+The thresholds were chosen on the calibration windows (the `--split` ranges above), so that row overstates the rule. The replay fills at the exact stop or target price and does not model funding. This is BTC spot movement, not option P&L. Option premium, spread and time decay are not modeled. The rule does not model breakout-style entries. Record the real buy time with **Bought at** on a trade, so future records can be checked against the chart. Without it, `entryTimeSource: 'logged'` marks the price as log-time.
 
 **Expired contract.** An expiry already in the past no longer holds the engine in NO_TRADE_ZONE. Previously a lapsed expiry muted every signal until the contract was re-entered. The result carries `contractExpired: true`, and the dashboard asks for the contract currently being traded. A future expiry still opens the 8h warning and 6h no-trade zones.
 
