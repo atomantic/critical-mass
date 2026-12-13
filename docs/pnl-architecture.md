@@ -224,8 +224,10 @@ Superseded: FIFO replay was deleted, and cycle-pair derivation uses explicit `se
   `initialCapital`. The pure `decomposeReturns` in `src/ledger/apy-calculator.js`
   yields `realizedReturn` (USD profit), `unrealizedReturn`
   (`position.unrealizedPnL + reserves × current_price`) and
-  `totalReturn = realized + unrealized`; `status.apy` carries these, the
-  percentage keys stay inside `decomposeReturns`, and APY uses the time-weighted formula.
+  `totalReturn = realized + unrealized`; `status.apy` carries these, and the
+  percentage keys stay inside `decomposeReturns`. APY is time-weighted,
+  `(1 + r)^(1/y) − 1` for a return `r` over `y` years, not a linearly extrapolated
+  daily rate compounded over 365 days.
 - **Don't**: re-introduce
   `totalLiquidValue = realizedPnL + assetValueUsd` as a return metric.
 

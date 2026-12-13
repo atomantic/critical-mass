@@ -115,8 +115,20 @@ installation.
 
 - **First start.** When there is no `data/config.json`, gateway or engine
   startup copies the root `config.json`, or `config.example.json` when there is
-  none, into it. The file is written readable only by its owner (mode `0600`).
-  Change settings in the admin UI from then on.
+  none, into it, readable only by its owner (mode `0600`). Change settings in the
+  admin UI from then on.
+- **Upgrading from a release without `data/config.json`.** The first start writes
+  the configuration that release would have run on into `data/config.json`: your
+  saved settings, if any, applied to the base recorded in
+  `data/config-base.snapshot.json` (or to the current root config when there is no
+  snapshot), plus any setting the root config added since that record. Deleted funds
+  stay deleted and restored settings stay as restored. Startup then deletes the
+  snapshot and logs `Upgraded data/config.json to store the complete configuration`.
+- **Root config values changed since the last start.** The previous release
+  applied a root `config.json` edit while running, but its next start pinned
+  any changed value back to the recorded one, and this upgrade does the same.
+  If you changed a value in the root config since the last start and want to
+  keep it, set it again in the admin UI after upgrading.
 - **Root config edits no longer apply.** Changes to `config.json` or
   `config.example.json`, including those an upgrade brings, never change an
   existing installation. To edit a setting by hand, stop the gateway and then
@@ -197,7 +209,9 @@ sold, do steps 1, 4 and 5 only.
 ## UpDown Price Source (Coinbase or Crypto.com)
 
 UpDown can run on the Crypto.com index instead of Coinbase. The default is Coinbase,
-and switching does not touch engines. To switch, wait for the Crypto.com candles to
+and switching does not touch engines. Deploy as usual: drain the gateway, then restart
+it (see [Docker ordered stop](docs/pm2-architecture.md#docker-ordered-stop)). Do not
+stop or restart engines. Rebuild the admin UI (`admin/dist`). To switch, wait for the Crypto.com candles to
 seed (the UpDown source control shows the archive and candle status), then change the
 source in the UpDown dashboard. The switch archives the scorecard and paper history to
 `data/updown/archive/source-<from>-<ts>/` and starts fresh on the new source; trades,

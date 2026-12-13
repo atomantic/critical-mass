@@ -172,7 +172,7 @@ Held-out results use cycles that opened at or after the split. A go verdict requ
 setting to earn positive P&L in both periods. Regenerate older Swing reports to display them in
 the dashboard with this methodology.
 
-The corrected replay of 2026-12-11 (method notes and the results table are in Appendix B).
+Appendix B contains the method notes and results table for the 2026-12-11 corrected replay.
 
 The rule chose $500 / 72h and the verdict was **go**, but only just: its test P&L is about
 break-even and depends on the grid position. $700 did better on test at every grid position. That
