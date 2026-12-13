@@ -642,12 +642,19 @@ const createEntryEvaluator = ({
    * Entry gates the dashboard cannot see in the rest of the status payload.
    * Read-only: reports what the paths above would refuse on right now.
    */
-  const getEntryGate = () => ({
-    insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
-    macroPaused: !allowsMacroEntries(),
-    // A flash move holds only the buys after a cycle's first.
-    scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
-  });
+  const getEntryGate = () => {
+    // A cap is reached once not even a minimum order fits under it.
+    const minSize = config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
+    const minQty = ctx.marketState.bid > 0 ? minSize / ctx.marketState.bid : 0;
+    return {
+      assetCapReached: !riskManager.checkAssetCap(positionState.totalAsset, minQty).allowed,
+      capitalCapReached: !riskManager.checkUSDCCap(positionState.totalCostBasis, minSize).allowed,
+      insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
+      macroPaused: !allowsMacroEntries(),
+      // A flash move holds only the buys after a cycle's first.
+      scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
+    };
+  };
 
   /** Reset per-cycle log / alert latches on cycle turnover. */
   const resetCycleLatches = () => {

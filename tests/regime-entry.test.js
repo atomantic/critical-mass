@@ -17,15 +17,17 @@ const { createRiskManager } = require('../src/regime/risk-manager');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 
 describe('getEntryGate', () => {
-  it('reports the macro pause and a flash-move lockout after the first buy', () => {
+  it('reports the caps, the macro pause and a flash-move lockout after the first buy', () => {
     const { api, positionState, live } = make({
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
+      riskManager: createRiskManager({ ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'coinbase'),
     });
-    assert.deepEqual(api.getEntryGate(), { insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false });
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false };
+    assert.deepEqual(api.getEntryGate(), open);
 
-    positionState.cycleBuys = 1;
+    Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
     live.macroRegime = { getMultipliers: () => ({ sizeMult: 0 }) };
-    assert.deepEqual(api.getEntryGate(),{ insufficientFundsUntil: null, macroPaused: true, scalingDisabled: true });
+    assert.deepEqual(api.getEntryGate(), { ...open, assetCapReached: true, capitalCapReached: true, macroPaused: true, scalingDisabled: true });
   });
 });
 

@@ -3,8 +3,8 @@
  * Mirrors the gates in src/regime/regime-entry.js and returns the first that
  * applies as a short phrase, or null when nothing blocks.
  *
- * A STOPPED or unreachable engine is not reported here: the engine badge
- * already says so.
+ * A stopped or unreachable engine is not buying whatever its gates say, and the
+ * engine badge already says so: only a stuck placement is still reported.
  *
  * @param {object|null|undefined} status
  * @param {{maxCycleBuys?: number, trendScale?: number|string}} [config] - defaults to the status's own config
@@ -14,6 +14,10 @@
 export function deriveEntryBlock(status, config = status?.config, now = Date.now()) {
   if (!status) return null
   const { lifecycle, risk, pause, position, placementIntents, health, regime, entryMode, entryGate } = status
+  const stuckPlacement = placementIntents?.some(intent => intent?.needsAttention)
+    ? 'unresolved order placement'
+    : null
+  if (status.isRunning === false) return stuckPlacement
   // Ladders rest through spread pauses and flash moves; only single orders wait.
   const reactive = entryMode !== 'ladder'
 
@@ -25,9 +29,11 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   }
   const maxCycleBuys = config?.maxCycleBuys ?? status.config?.maxCycleBuys
   if (maxCycleBuys != null && position?.cycleBuys >= maxCycleBuys) return 'cycle buy limit'
-  if (placementIntents?.some(intent => intent?.needsAttention)) return 'unresolved order placement'
+  if (entryGate?.assetCapReached) return 'asset cap'
+  if (entryGate?.capitalCapReached) return 'capital cap'
+  if (stuckPlacement) return stuckPlacement
   const mode = health?.mode
-  if (mode && !['ACTIVE', 'STOPPED', 'ENGINE_DOWN'].includes(mode)) return `health ${mode}`
+  if (mode && mode !== 'ACTIVE') return `health ${mode}`
   const trendScale = config?.trendScale ?? status.config?.trendScale
   if (regime?.mode === 'TREND' && trendScale != null && !(Number(trendScale) > 0)) return 'TREND regime'
   if (entryGate?.insufficientFundsUntil > now) {

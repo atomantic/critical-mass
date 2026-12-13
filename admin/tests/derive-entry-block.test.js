@@ -29,7 +29,9 @@ describe('deriveEntryBlock', () => {
     [{ risk: { isDrawdownPaused: true } }, 'drawdown pause'],
     [spread, 'spread pause (5s)'],
     [{ position: { cycleBuys: 10 } }, 'cycle buy limit'],
-    [{ placementIntents: [{ needsAttention: true }] }, 'unresolved order placement'],
+    [{ entryGate: { assetCapReached: true } }, 'asset cap'],
+    [{ entryGate: { capitalCapReached: true } }, 'capital cap'],
+    [{ placementIntents: [{ needsAttention: true }] },'unresolved order placement'],
     [{ health: { mode: 'SAFE' } }, 'health SAFE'],
     [{ regime: { mode: 'TREND' } }, 'TREND regime'],
     [{ entryGate: { insufficientFundsUntil: NOW + 30000 } }, 'insufficient funds (30s)'],
@@ -43,10 +45,14 @@ describe('deriveEntryBlock', () => {
     expect(derive({ risk: { isDrawdownPaused: true }, health: { mode: 'SAFE' } })).toBe('drawdown pause')
   })
 
-  it('ignores single-order pauses for a ladder, an expired spread pause, scaled TREND and a stopped engine', () => {
+  it('reports only a stuck placement for a stopped engine', () => {
+    const stopped = { isRunning: false, risk: { isDrawdownPaused: true } }
+    expect(derive(stopped)).toBeNull()
+    expect(derive({ ...stopped, placementIntents: [{ needsAttention: true }] })).toBe('unresolved order placement')
+  })
+
+  it('ignores single-order pauses for a ladder, an expired spread pause and scaled TREND', () => {
     expect(derive({ ...spread, entryMode: 'ladder', entryGate: { scalingDisabled: true } })).toBeNull()
     expect(derive({ pause: { spreadPaused: true, spreadPausedUntil: NOW - 1 } })).toBeNull()
-    expect(deriveEntryBlock({ ...healthy, regime: { mode: 'TREND' } }, { trendScale: 0.25 }, NOW)).toBeNull()
-    expect(derive({ health: { mode: 'STOPPED' } })).toBeNull()
-  })
+    expect(deriveEntryBlock({ ...healthy, regime: { mode: 'TREND' } }, { trendScale: 0.25 }, NOW)).toBeNull()  })
 })

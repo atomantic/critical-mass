@@ -252,8 +252,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       lifecycle,
       healthMode,
       regimeMode,
-      // A stopped engine's badge says why it is not buying; a stuck placement still needs saying.
-      entryBlock: isStale ? null : deriveEntryBlock(isRunning ? status : { placementIntents: status?.placementIntents }),
+      entryBlock: isStale ? null : deriveEntryBlock(status),
       hasLedgerGap: !isStale && status?.positionCoverage?.hasLedgerGap === true,
       lastPrice,
       totalAssetQty,
