@@ -74,7 +74,9 @@ const simulateRestart = () => {
 
 describe('placement intent store', () => {
   it('persists an intent as dispatching, owned by this process', async () => {
-    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
+    assert.ok('intent' in recorded);
+    const intent = /** @type {any} */ (recorded.intent);
 
     assert.ok(fs.existsSync(intentsFile()), 'the intent file exists immediately');
     const [persisted] = readIntents();
@@ -537,13 +539,13 @@ describe('operator adoption is exactly once', () => {
     };
 
     it('re-arms with the adaptive staleMs carried on the intent, not the floor', async () => {
-  const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, { staleMs: 300_000 });
+      const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, { staleMs: 300_000 });
       assert.equal(delays.length, 1);
       assert.ok(delays[0] > 290_000 && delays[0] <= 300_000, `expected ~300s window, got ${delays[0]}`);
     });
 
     it('falls back to max(orderStaleMs, maxIntervalMs) for an intent without staleMs', async () => {
-  const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, {});
+      const delays = adoptWith({ orderStaleMs: 60_000, maxIntervalMs: 600_000 }, {});
       assert.equal(delays.length, 1);
       assert.ok(delays[0] > 590_000 && delays[0] <= 600_000, `expected ~600s window, got ${delays[0]}`);
     });
