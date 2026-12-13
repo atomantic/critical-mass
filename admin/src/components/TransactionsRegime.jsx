@@ -271,7 +271,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               {displayFills.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-8 text-center text-gray-400">
-                    No transactions found. Start the regime engine to begin trading.
+                    {filter !== 'all' || cycleFilter !== 'all'
+                      ? 'No transactions match this filter.'
+                      : 'No transactions found. Start the regime engine to begin trading.'}
                   </td>
                 </tr>
               ) : (

@@ -23,7 +23,7 @@ const start = async (t, extra) => {
     priceSources: createPriceSources({ candleCache: { getCandles: () => [], isSeeded: () => true }, cryptocomCandles: /** @type {any} */ (null) }),
     getPriceSource: () => 'coinbase',
     createScorecard: () => /** @type {any} */ ({
-      start: () => Promise.resolve(), stop() {}, getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+      start: () => Promise.resolve(), stop() {}, getMetrics: () => ({ byWindow: {} }),
       recordPrediction() {}, recordPerpFill() {},
     }),
   })

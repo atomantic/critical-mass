@@ -64,14 +64,13 @@ const harness = (t, { setting = 'coinbase', state } = {}) => {
         calls.compute++
         return { type: 'BUY', score: 30, confidence: 0.5, timestamp: Date.now(), timeframes: {}, trendGate: { open: true } }
       },
-      setIndicatorWeights: () => {},
       getStabilityState: () => ({}),
       setStabilityState: () => {},
     }),
     createScorecard: () => ({
       start: () => { calls.scorecardStart++; return Promise.resolve() },
       stop: () => {},
-      getMetrics: () => ({ adaptiveWeights: null, byWindow: {} }),
+      getMetrics: () => ({ byWindow: {} }),
       observePrice: () => {},
       recordPrediction: () => {},
       recordPerpFill: () => {},

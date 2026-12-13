@@ -16,7 +16,7 @@ const EMPTY_ORDERS = []
 /**
  * Card wrapper: header, 3D canvas container, and legend
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -100,6 +100,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
               buyOrders={buyOrders}
               maxUsdcDeployed={maxUsdcDeployed}
               baseCurrency={baseCurrency}
+              quoteCurrency={quoteCurrency}
               motionPaused={motionPaused}
             />
           </Suspense>

@@ -1,5 +1,5 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
-import { formatPrice, formatDateTime } from '../../utils/format.mjs'
+import { quoteFormatters, formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
@@ -8,7 +8,8 @@ import { RECOVERY_LEVEL_NAMES, RECOVERY_SOURCE_LABELS } from '../../../../shared
 
 const RECOVERY_LEVEL_ROWS = RECOVERY_LEVEL_NAMES.map(key => [key, RECOVERY_SOURCE_LABELS[key]])
 
-export default function MacroRegimePanel({ config, macro }) {
+export default function MacroRegimePanel({ config, macro, quoteCurrency }) {
+  const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <>
       {config?.macroEnabled && macro && (() => {

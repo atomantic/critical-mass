@@ -1,7 +1,7 @@
-import { formatPrice } from '../../utils/format.mjs'
+import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, timeScale } from '../../lib/chart-math'
-import { formatPriceCompact, solidAxis } from './chartUtils'
+import { priceTickFormatter, solidAxis } from './chartUtils'
 import { regimeZones } from './chartSeries'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
@@ -44,7 +44,10 @@ function VolatilityChart({
   regimeData = [],
   height = 300,
   className = '',
+  quoteCurrency,
 }) {
+  const { formatPrice, quoteLabel } = useMemo(() => quoteFormatters(quoteCurrency), [quoteCurrency])
+  const formatTick = useMemo(() => priceTickFormatter(quoteCurrency), [quoteCurrency])
   const [containerRef, { width: containerWidth }] = useElementSize()
   const headingId = useId()
   const summaryId = useId()
@@ -79,8 +82,8 @@ function VolatilityChart({
           caption: `Volatility samples from ${formatClock(start)} to ${formatClock(end)}`,
           columns: [
             { key: 'time', label: 'Time' },
-            { key: 'atr1m', label: 'ATR 1m (USD)' },
-            { key: 'atr5m', label: 'ATR 5m (USD)' },
+            { key: 'atr1m', label: `ATR 1m (${quoteLabel})` },
+            { key: 'atr5m', label: `ATR 5m (${quoteLabel})` },
             { key: 'realizedVol', label: 'Realized volatility (%)' },
             { key: 'volBaseline', label: 'Volatility baseline (%)' },
           ],
@@ -100,7 +103,7 @@ function VolatilityChart({
         },
       ],
     }
-  }, [chartData, sortedRegimes])
+  }, [chartData, sortedRegimes, formatPrice, quoteLabel])
 
   const chart = useMemo(() => {
     if (chartData.length < 2 || containerWidth === 0) return null
@@ -110,7 +113,7 @@ function VolatilityChart({
 
     const xExtent = extent(chartData, d => d.timestamp)
     const xScale = timeScale(xExtent, [0, innerWidth])
-    // ATR in USD on the left axis, volatility % on the right.
+    // ATR in the quote currency on the left axis, volatility % on the right.
     const atrMax = max(chartData, d => Math.max(d.atr1m, d.atr5m)) || 100
     const yAtr = linearScale([0, atrMax * 1.1], [innerHeight, 0])
     const volMax = max(chartData, d => Math.max(d.realizedVol, d.volBaseline)) || 5
@@ -160,6 +163,8 @@ function VolatilityChart({
             {chart.zones.map(({ mode, x, width }, i) => (
               <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
             ))}
+            {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
+            {!isUsdQuote(quoteCurrency) && <text x={-chart.margin.left} y={-8} fill="#9ca3af" fontSize="10px">ATR ({quoteLabel})</text>}
             <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
             <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
             <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
@@ -185,7 +190,7 @@ function VolatilityChart({
               format={formatHourMinute}
               {...solidAxis(AXIS_GRAY)}
             />
-            <Axis orient="left" scale={chart.yAtr} ticks={chart.yAtr.ticks(5)} format={formatPriceCompact} {...solidAxis(AXIS_GRAY)} />
+            <Axis orient="left" scale={chart.yAtr} ticks={chart.yAtr.ticks(5)} format={formatTick} {...solidAxis(AXIS_GRAY)} />
             <Axis
               orient="right"
               transform={`translate(${chart.innerWidth},0)`}

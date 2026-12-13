@@ -159,7 +159,7 @@ const buildDustGeometry = (size) => {
 /**
  * Spiral galaxy body — particle-based spiral arms + bright core + dust layer.
  */
-const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
   const mainRef = useRef()
   const dustRef = useRef()
   const discGlow1Ref = useRef()
@@ -261,7 +261,7 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
         />
       </points>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
     </group>
   )
 }, bodyPropsEqual)

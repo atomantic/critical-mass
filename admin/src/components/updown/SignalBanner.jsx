@@ -46,7 +46,6 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
   const trendFilter = indicators?.trendFilter
   const volatility = indicators?.volatility
   const confluence = indicators?.confluence
-  const horizonPrediction = indicators?.horizonPrediction ?? signal?.horizonPrediction
   const dailySMA = indicators?.dailySMA
   const flushSetup = indicators?.flushSetup
   const compositeHold = indicators?.compositeHold
@@ -217,16 +216,6 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
             title={`Volatility: ATR / baseline = ${volatility.ratio.toFixed(2)}x — ${volatility.ratio > 1.5 ? 'High vol: tighter signal thresholds' : volatility.ratio < 0.7 ? 'Low vol: wider signal thresholds' : 'Normal volatility'}`}
           >
             {volatility.ratio.toFixed(1)}x
-          </div>
-        )}
-
-        {/* Best horizon badge */}
-        {horizonPrediction?.bestHorizon && (
-          <div
-            className="px-2 py-1 rounded-sm text-xs font-mono bg-purple-900/40 text-purple-400 border border-purple-700/40"
-            title={`Best prediction window from scorecard — ${horizonPrediction.bestHorizon} has highest accuracy (${horizonPrediction.bestAccuracy?.toFixed(0) ?? '?'}%)`}
-          >
-            Best: {horizonPrediction.bestHorizon}
           </div>
         )}
 

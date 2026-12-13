@@ -15,7 +15,6 @@ const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal
 const { STALE_ENTRY_RESET } = require('./flush-setup');
 const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
 const { archiveAndReset } = require('./source-switch');
-const { INDICATOR_WEIGHTS } = require('./indicator-config');
 const { createPerpBook, livePerpCosts } = require('./perp-book');
 const { UPDOWN_STATE_FORMAT_VERSION } = require('../storage/persisted-payload-validation');
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('./perp-contract');
@@ -165,7 +164,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
 /**
  * Strategy hooks used by the service. Older producers can omit flush state and
  * optional signal telemetry without interrupting a tick.
- * @typedef {Pick<SignalEngine, 'setStabilityState'|'setIndicatorWeights'>
+ * @typedef {Pick<SignalEngine, 'setStabilityState'>
  *   & Partial<Pick<SignalEngine, 'setFlushSetupState'>>
  *   & {getFlushSetupState?: () => Partial<ReturnType<SignalEngine['getFlushSetupState']>>}
  *   & {getStabilityState: () => Partial<ReturnType<SignalEngine['getStabilityState']>>,
@@ -552,15 +551,6 @@ const createUpDownService = (io, deps) => {
       return;
     }
 
-    // Get scorecard metrics for adaptive weights + horizon prediction
-    const metrics = scorecard.getMetrics();
-
-    // Feature 7: Feed adaptive weights back to signal engine.
-    if (metrics.adaptiveWeights) {
-      signalEngine.setIndicatorWeights(metrics.adaptiveWeights);
-    }
-
-    // Feature 8: Pass scorecard metrics for horizon prediction.
     // Pass the held position (and any open perp book long) so NO_TRADE_ZONE
     // surfaces exit signals for both the paper book and manual tracker (issue #108 / #2816).
     const upExit = perpBook.isLong() || position?.direction === 'up';
@@ -570,7 +560,7 @@ const createUpDownService = (io, deps) => {
       : upExit
         ? (position?.direction === 'up' ? position : { direction: 'up' })
         : (position ?? null);
-    const result = signalEngine.computeSignals(contract.expiry, metrics, heldForSignals);
+    const result = signalEngine.computeSignals(contract.expiry, heldForSignals);
 
     // Tick momentum confirmation — adjust composite score post-computation.
     // Must not create or cancel a published type: 5s tick boosts were shoving
@@ -653,7 +643,6 @@ const createUpDownService = (io, deps) => {
       volatility: result.volatility,
       pivotPoints: result.pivotPoints,
       confluence: result.confluence,
-      horizonPrediction: result.horizonPrediction,
       trendGate: result.trendGate,
       source: result.source ?? 'composite',
       flushSetup: result.flushSetup ?? null,
@@ -682,7 +671,6 @@ const createUpDownService = (io, deps) => {
         adxRegime: result.adxRegime,
         volatility: result.volatility,
         pivotPoints: result.pivotPoints,
-        horizonPrediction: result.horizonPrediction,
         trendGate: result.trendGate,
         source: result.source ?? 'composite',
         flushSetup: result.flushSetup ?? null,
@@ -961,7 +949,6 @@ const createUpDownService = (io, deps) => {
     perpBook.hydrate({});
     clearLiveSignal();
     scorecard.resetHistory?.();
-    signalEngine.setIndicatorWeights({ ...INDICATOR_WEIGHTS });
   };
 
   /**

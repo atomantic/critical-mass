@@ -69,7 +69,7 @@ const resolvePerpCorrect = (o) => {
 /**
  * Keep one durable prediction/outcome per semantic journal key. Append-only
  * recovery and legacy backfill reruns can otherwise train and report duplicates.
- * Non-scoring event records (weights/fills) are preserved.
+ * Non-scoring event records (fills, and `weights` rows in older journals) are preserved.
  * @param {Array<Object|null>} records
  * @returns {Array<Object|null>}
  */
@@ -90,8 +90,15 @@ const dedupeScorecardRecords = (records) => {
   return result
 }
 
+/**
+ * A window outcome of a sample that was not an UP call: only its price move,
+ * which the base rate reads. Older journals flag these `trainingOnly`.
+ * @param {{baselineOnly?: boolean, trainingOnly?: boolean}} record
+ */
+const isBaselineOutcome = (record) => record.baselineOnly === true || record.trainingOnly === true
+
 const isScorecardOutcomeIncluded = (record) => record.type === 'outcome'
-  && !record.trainingOnly
+  && !isBaselineOutcome(record)
   && record.compositeDirection !== 'down'
 
 const buildIndicatorTimeframeHeatmap = (
@@ -415,17 +422,12 @@ const buildScorecardAnalysis = (journalRecords) => {
   const predictions = records.filter(r => r.type === 'prediction');
   const predictionById = new Map(predictions.map(p => [p.id, p]));
   const outcomes = records.filter(isScorecardOutcomeIncluded);
-  const weights = records.filter(r => r.type === 'weights');
   const perpFills = records.filter(r => r.type === 'perp_fill');
 
   const accuracyOverTime = buildAccuracyOverTime(outcomes, o => o.compositeCorrect);
   const perpAccuracyOverTime = buildAccuracyOverTime(outcomes, resolvePerpCorrect);
   const heatmap = buildIndicatorTimeframeHeatmap(predictions, outcomes, INDICATORS, ALL_TFS);
   const indicatorAccuracyOverTime = buildIndicatorAccuracyOverTime(outcomes);
-  const weightEvolution = weights.map(w => ({
-    ts: w.ts,
-    ...w.weights,
-  }));
   const failurePatterns = buildFailurePatterns(outcomes);
   const summaryStats = buildSummaryStats(outcomes);
   const windowAndContractStats = buildWindowAndContractStats(outcomes, predictionById, perpFills);
@@ -441,7 +443,6 @@ const buildScorecardAnalysis = (journalRecords) => {
     perpAccuracyOverTime,
     heatmap,
     indicatorAccuracyOverTime,
-    weightEvolution,
     failurePatterns,
     contractAnalysis: windowAndContractStats.contractAnalysis,
     perpAnalysis: windowAndContractStats.perpAnalysis,
@@ -467,6 +468,7 @@ module.exports = {
   evaluateDirection,
   resolvePerpCorrect,
   dedupeScorecardRecords,
+  isBaselineOutcome,
   isScorecardOutcomeIncluded,
   WINDOW_MS,
   buildIndicatorTimeframeHeatmap,

@@ -112,7 +112,7 @@ async function rotate(file, source, size, stamp, retain, archives, shutdown) {
  * }} options
  */
 function createLogRotator({
-  files, warn, checkIntervalMs = 30_000, maxSizeBytes = 20 * 1024 * 1024, retain = 5,
+  files, warn, checkIntervalMs = 30_000, maxSizeBytes = 20 * 1024 * 1024, retain = 90,
   now = () => new Date(),
 }) {
   /** @type {Map<string, string>} */

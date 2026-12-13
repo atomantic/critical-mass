@@ -57,8 +57,21 @@ minutes after the last heartbeat, so a longer stop cancels resting orders.
 
 **Docker Compose**
 
+Compose builds from the local checkout. Choose the target tag from the
+[published releases](https://github.com/atomantic/critical-mass/releases), then
+replace `vX.Y.Z` with that tag before running:
+
 ```bash
-docker compose pull && docker compose up -d
+release_tag=vX.Y.Z
+git fetch origin tag "$release_tag" &&
+  git switch --detach "refs/tags/$release_tag" &&
+  docker compose up -d --build
+```
+
+If you intentionally track `main`, run this from your local `main` branch:
+
+```bash
+git pull --ff-only && docker compose up -d --build
 ```
 
 The native command drains and confirms the gateway is stopped before stopping
@@ -233,7 +246,7 @@ The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it c
 
 The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
 
-The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Full backups include these files, so they grow by the same amount.
+The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` out; only the recovery point taken automatically before a restore includes it.
 
 ---
 
@@ -429,11 +442,11 @@ generations of the same file (for example a root `state.json` and a different
 
 2. **Data-only restore.** Click **Restore Data Only** in the restore dialog, which appears for legacy archives (or send `{"acceptLegacyWithoutBase": true}`). Your state files are recovered, but **you must configure the destination's funds yourself** so their pair identities match the restored state directories.
 
-Archives created by this release and later need neither step.
+Archives with a supported manifest need neither step.
 
-### Future archives
+### Manifest and configuration compatibility
 
-An archive whose **manifest version** is newer than the running build is rejected with an actionable error and no destination changes — upgrade critical-mass before restoring it.
+Restore rejects an archive with an unsupported **manifest version** before changing any destination files. For a newer manifest, upgrade to a release that supports that version. For an older manifest, use a release that supports it and follow that release’s upgrade steps after restoring. For archives without a manifest, use the legacy restore steps above.
 
 Inside the manifest, the configuration snapshot carries **two** markers, and they answer different questions:
 
@@ -444,7 +457,7 @@ Inside the manifest, the configuration snapshot carries **two** markers, and the
 
 Additions and backward-compatible field retirements advance the field revision. Reserve snapshot version changes for incompatible changes.
 
-This makes restoring *across* builds work in both directions:
+When both builds support the manifest and snapshot versions, the field revision allows cross-build restores in both directions:
 
 - **Older archive → newer build.** The reader restores supported fields and discards any known retired fields.
 - **Newer archive → older build** (the multi-machine and rollback cases). Because the archive's field revision is strictly greater than the running build's, a setting the build has no concept of is **ignored rather than fatal**: it is dropped from the reconstructed configuration, the machine keeps its own default for it, and the restore dialog lists the dropped settings as a pre-restore warning (`droppedFields`). The restore itself proceeds. Upgrade the destination first if you need those settings applied.
