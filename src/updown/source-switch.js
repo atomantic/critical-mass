@@ -14,6 +14,7 @@ const path = require('path')
 const readline = require('readline')
 const { atomicWriteSync } = require('../storage/durable-write')
 const { recordSource } = require('./scorecard')
+const { isBaselineOutcome } = require('./scorecard-analytics')
 
 const ARCHIVE_PREFIX = 'source-'
 const SUMMARY_FILE = 'summary.json'
@@ -28,7 +29,7 @@ const writeExclusive = (file, data) => atomicWriteSync(file, data, { exclusive: 
 /**
  * Streaming tally over one venue's scorecard journal, matching `tallyHistory` +
  * `dedupeScorecardRecords` semantics (UP calls only, deduped by semantic key,
- * training-only and down rows excluded) without holding full record objects in RAM.
+ * baseline-only and down rows excluded) without holding full record objects in RAM.
  * @param {string} from
  */
 const createJournalSummarizer = (from) => {
@@ -55,7 +56,7 @@ const createJournalSummarizer = (from) => {
       return
     }
     if (record.type === 'outcome'
-      && !record.trainingOnly
+      && !isBaselineOutcome(record)
       && record.compositeDirection !== 'down'
       && (record.compositeCorrect != null || (record.window === 'contract' && record.contractOutcome != null))) {
       outcomes++

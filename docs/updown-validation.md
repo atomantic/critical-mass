@@ -14,7 +14,7 @@ The initial post-warmup block trains the fixed threshold candidates 0/20/30; eac
 
 ## Limits and promotion criteria
 
-This uses BTC spot candles as a proxy for a 0.01 BTC perpetual contract. [Coinbase specifications](https://help.coinbase.com/en/derivatives/perpetual-style-futures/contract-specifications) confirm the size; [Coinbase examples](https://help.coinbase.com/en/derivatives/perpetual-style-futures/examples) distinguish trading from funding P&L. Funding, futures basis, market closures, liquidity/latency, margin/liquidation, tick momentum and adaptive live weights are not modeled. Weekly/daily slow indicators may lack warmup; seven days cannot warm a 200-hour EMA or a long daily SMA. Minute sampling is not live five-second execution parity. Net P&L includes the stated fees and slippage only. Production paper-book rounding is retained.
+This uses BTC spot candles as a proxy for a 0.01 BTC perpetual contract. [Coinbase specifications](https://help.coinbase.com/en/derivatives/perpetual-style-futures/contract-specifications) confirm the size; [Coinbase examples](https://help.coinbase.com/en/derivatives/perpetual-style-futures/examples) distinguish trading from funding P&L. Funding, futures basis, market closures, liquidity/latency, margin/liquidation and tick momentum are not modeled. Weekly/daily slow indicators may lack warmup; seven days cannot warm a 200-hour EMA or a long daily SMA. Minute sampling is not live five-second execution parity. Net P&L includes the stated fees and slippage only. Production paper-book rounding is retained.
 
 The live paper book defaults to a modeled
 $0.50 per contract per side and 2 bps of adverse slippage per fill. Set
@@ -76,12 +76,17 @@ Put pure outcome interpretation, legacy compatibility, semantic journal deduplic
 and historical aggregation in `src/updown/scorecard-analytics.js`. Reuse the indicator
 catalog in `src/updown/indicator-config.js` (`shared/indicator-config.mjs`), signal-engine timeframes, and perp-contract sizing.
 `src/updown/scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
-retention, journal health, adaptive weights, and realtime lifecycle.
+retention, journal health, and realtime lifecycle.
 `src/routes/updown-routes.js` validates request dates and serves the response.
 `src/updown/scorecard-journal-reader.js` reads and caches historical journals and analysis.
-Live ring-buffer windows, prediction-hour buckets, and weighted indicator training
-remain distinct from historical date ranges, settlement-hour buckets, and raw trends.
+Live ring-buffer windows remain distinct from historical date ranges, settlement-hour buckets, and raw trends.
 Existing scorecard scoring exports and the route heatmap export remain compatibility aliases.
 A flush trade is one UP call: its first sample (keyed by the setup's `enteredAt`, journaled as `flushEnteredAt`) is UP
 and later samples of the same trade are neutral. Each live window's `baseline` is the share of all sampled outcomes,
 UP call or not, that rose past that window's noise floor.
+
+The composite scores with the fixed indicator weights in `src/updown/indicator-config.js`; no scorecard
+metric feeds back into the signal. A sample that is not an UP call journals no timeframe scores and
+settles each window as a price-only `baselineOnly` outcome, which only the base rate reads. Older
+journals hold `trainingOnly` outcomes and `weights` rows from the removed adaptive weights; readers
+treat `trainingOnly` like `baselineOnly` and ignore `weights` rows.

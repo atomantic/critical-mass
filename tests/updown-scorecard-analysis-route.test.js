@@ -284,6 +284,7 @@ describe('GET /api/updown/scorecard-analysis journal reads', () => {
       outcome('neutral-legacy', { predictionId: 'neutral', window: '5m', alignedIndicators: false, priceChangeBps: 100, ts: DATE + 'T10:07:00Z' }),
       outcome('p1', { predictionId: 'p1', window: '5m', compositeCorrect: false, compositeDirection: 'down' }),
       outcome('training', { predictionId: 'training', trainingOnly: true }),
+      outcome('baseline', { predictionId: 'baseline', baselineOnly: true }),
       { type: 'weights', ts: DATE + 'T10:00:00Z', weights: { momentum: 0.4 }, priceSource: 'coinbase', ignored: 'large' },
       { type: 'perp_fill', action: 'CLOSE', trade: { avgEntry: 100, exitPrice: 102, contracts: 1, feesUsd: 0.1, pnl: 1.9 }, priceSource: 'coinbase', ignored: 'kept' },
       { type: 'expired', id: 'irrelevant' },

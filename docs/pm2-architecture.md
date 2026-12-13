@@ -131,8 +131,7 @@ same bars, each 1m bar also carrying Coinbase's extremes as a second witness.
 `data/updown-state.json` is format v2 and stamped with the source; a stamp/setting
 mismatch or an unreadable setting holds UpDown paused. `PUT /api/updown/config`
 archives the scorecard directory and paper sections to
-`data/updown/archive/source-<from>-<ts>/`, resets the adaptive weights, then runs on
-the new source. Nothing in the feed reaches an engine or an order.
+`data/updown/archive/source-<from>-<ts>/`, then runs on the new source. Nothing in the feed reaches an engine or an order.
 
 ## Engine Processes (`engines/`)
 

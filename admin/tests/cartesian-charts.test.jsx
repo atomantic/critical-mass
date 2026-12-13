@@ -246,20 +246,16 @@ describe('ScorecardAnalysis charts', () => {
         { hour: '2026-10-18T09', rsi: 50, macd: 45 },
         { hour: '2026-10-18T10', rsi: 60, macd: null },
       ],
-      weightEvolution: [
-        { ts: '2026-10-18T09:15:00Z', rsi: 0.25, macd: 0.75 },
-        { ts: '2026-10-18T10:15:00Z', rsi: 0.5, macd: 0.5 },
-      ],
       failurePatterns: [],
     }
     mockApi([scorecardRoute(7)], async () => Response.json(analysis))
     const { container } = render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
     await screen.findByText('Perp Directional Accuracy Over Time')
     expect(screen.queryByText('3 scored windows')).not.toBeNull()
-    await waitFor(() => expect(container.querySelectorAll('svg.cartesian-chart')).toHaveLength(3))
+    await waitFor(() => expect(container.querySelectorAll('svg.cartesian-chart')).toHaveLength(2))
 
-    const names = ['Perp Directional Accuracy Over Time', 'Indicator Accuracy Trends', 'Weight Evolution']
-    const [accuracy, trends, weights] = names.map(name => screen.getByRole('application', {
+    const names = ['Perp Directional Accuracy Over Time', 'Indicator Accuracy Trends']
+    const [accuracy, trends] = names.map(name => screen.getByRole('application', {
       name: `${name} chart: use the left and right arrow keys to inspect samples`,
     }).parentElement)
     const [xAxis, yAxis] = axes(accuracy)
@@ -275,9 +271,5 @@ describe('ScorecardAnalysis charts', () => {
     expect([...trends.parentElement.querySelectorAll('.chart-legend li')].map((li) => li.textContent)).toEqual(['MACD', 'RSI'])
     fireEvent.mouseMove(trends.querySelector('rect.overlay'), { clientX: 470, clientY: 20 })
     expect(tooltipRows(trends)).toEqual(['RSI : 60%'])
-
-    fireEvent.mouseMove(weights.querySelector('rect.overlay'), { clientX: 0, clientY: 20 })
-    expect(weights.querySelector('.chart-tooltip p').textContent).toBe('2026-10-18 09:15')
-    expect(tooltipRows(weights)).toEqual(['MACD : 75.0%', 'RSI : 25.0%'])
   })
 })

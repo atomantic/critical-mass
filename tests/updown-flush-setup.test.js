@@ -312,7 +312,7 @@ describe('signal engine publishes the flush setup', () => {
     let heldLong = null
     const types = new Map()
     for (; now <= exit.at; now += MIN) {
-      const result = engine.computeSignals(expiry, null, heldLong)
+      const result = engine.computeSignals(expiry, heldLong)
       types.set(now, result)
       if (result.type === 'BUY') heldLong = { direction: 'up' }
       else if (result.type === 'NEUTRAL' || result.type === 'SELL' || result.type === 'STRONG_SELL') heldLong = null
@@ -340,7 +340,7 @@ describe('signal engine publishes the flush setup', () => {
     assert.ok(enteredAt >= expiry - 6 * 60 * MIN, 'entry occurs inside the 6h no-trade zone')
     const types = new Map()
     for (; now <= exit.at; now += MIN) {
-      types.set(now, engine.computeSignals(expiry, null, { direction: 'up' }))
+      types.set(now, engine.computeSignals(expiry, { direction: 'up' }))
     }
     assert.equal(types.get(enteredAt).type, 'NO_TRADE_ZONE')
     const atExit = types.get(exit.at)
