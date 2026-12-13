@@ -19,6 +19,7 @@ const { setFundEnabled: setConfigFundEnabled, setExchangeEnabled, requireFundPai
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { runDcaImportTransaction, recoverDcaImport, hasPendingDcaImport } = require('./dca-conversion-transaction');
 const { log } = require('../logger');
+const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 
 const CONVERSION_FILES = ['state.json', 'fill-ledger.json', 'regime-state.json'];
 
@@ -995,7 +996,10 @@ const stageMerge = (exchange, pair, importId) => {
   const allocation = state.totalAllocated || 0;
   const alreadyAttributed = Number.isFinite(position.dcaImportedAllocation) ? /** @type {number} */ (position.dcaImportedAllocation) : 0;
   const capitalAttributed = Math.max(0, allocation - alreadyAttributed);
+  const prevPrincipal = resolveDepositedCapital(position, regimeConfig);
   position.depositedCapital = (position.depositedCapital || 0) + capitalAttributed;
+  // Dates the jump for the time-weighted APY denominator (#3053).
+  if (capitalAttributed > 0) recordCapitalChange(position, prevPrincipal, position.depositedCapital);
   position.dcaImportedAllocation = Math.max(alreadyAttributed, allocation);
 
   // 10. Save regime state (preserving existing regime, tpOptimizer, sizeOptimizer)

@@ -597,6 +597,21 @@ describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
 
 describe('initializeApyTracking', () => {
 
+  it('records an auto-derived principal in capitalHistory, but not one already in effect (#3053)', () => {
+    const derived = basePositionState();
+    derived.depositedCapital = 0;
+    derived.capitalHistory = [{ at: 1, depositedCapital: 0 }];
+    initializeApyTracking(derived, { ...baseConfig(), maxUsdcDeployed: 5000, depositedCapital: 0 }, 'test-exchange', () => []);
+    assert.equal(derived.capitalHistory.length, 2);
+    assert.equal(derived.capitalHistory.at(-1).depositedCapital, derived.depositedCapital);
+
+    const configured = basePositionState();
+    delete configured.depositedCapital;
+    initializeApyTracking(configured, { ...baseConfig(), depositedCapital: 7000 }, 'test-exchange', () => []);
+    assert.equal(configured.depositedCapital, 7000);
+    assert.equal(configured.capitalHistory, undefined);
+  });
+
   it('starts fresh tracking when no filled orders and no existing start time', () => {
     const pos = basePositionState();
     const config = baseConfig();
