@@ -32,6 +32,7 @@ const { REGIME_DEFAULTS } = require('../../shared/regime-fields.mjs');
 const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('../trade-events');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
+const { isBaseAssetFee } = require('../../shared/cycle-pairing.mjs');
 const { fmtCurrency: fmtPrice, floorToIncrement, sleep } = require('../shared-utils');
 const { clamp, roundAsset, roundPrice } = require('./volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('../timing-constants');
@@ -198,7 +199,7 @@ const createTpPlacement = ({
     let value = 0;
     for (const orderId of orderIds) {
       for (const fill of fillLedger.getFillsForOrder(orderId)) {
-        if (fill.side !== 'buy' || fill.feeAsset === baseCurrency) continue;
+        if (fill.side !== 'buy' || isBaseAssetFee(fill, baseCurrency)) continue;
         if (!Number.isFinite(fill.netFee) || !(fill.quoteAmount > 0)) continue;
         fees += fill.netFee;
         value += fill.quoteAmount;

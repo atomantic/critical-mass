@@ -77,7 +77,7 @@ const toLedgerFill = (raw, orderId, defaultSide, quoteCurrency) => ({
   netFee: raw.netFee,
   liquidityIndicator: raw.liquidityIndicator || 'TAKER',
   tradeTime: raw.tradeTime,
-  fee_asset: raw.commissionAsset || raw.fee_asset || quoteCurrency,
+  fee_asset: raw.commissionAsset || raw.feeCurrency || raw.fee_asset || quoteCurrency,
 });
 
 /**

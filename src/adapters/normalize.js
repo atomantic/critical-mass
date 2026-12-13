@@ -98,10 +98,15 @@ const takeReconciliationTradeId = (rawId, seen) => {
 };
 
 /**
- * Convert non-quote trade fees into the pair's quote currency in place before
- * a fill reader publishes them. Base-currency fees use the trade's own
- * execution price; third-currency fees use one market quote per read and fail
- * closed with `feePriceUnavailable` when no usable conversion price exists.
+ * Settle each trade's fee denomination in place before a fill reader
+ * publishes it. Quote fees pass through. A fee charged in the pair's base
+ * asset stays in base units with `feeCurrency = base`, sign-flipped to the
+ * ledger's signed base-fee cashflow (a charge is negative, a rebate positive):
+ * it left the wallet as asset, so `baseFeeCashflow` takes it out of reserves
+ * and the ledger net instead of adding phantom dollars to cost basis (#2989).
+ * Third-currency fees (e.g. CRO on BTC_USD) are converted to quote dollars at
+ * one market quote per read and fail closed with `feePriceUnavailable` when
+ * no usable conversion price exists.
  * @param {NormalizedTrade[]} trades
  * @param {{
  *   exchange: string,
@@ -119,13 +124,16 @@ const priceTradeFees = async (trades, { exchange, label, split, fetchRate, signa
     const feeCurrency = String(trade.feeCurrency || quote).trim().toUpperCase() || quote;
     trade.feeCurrency = quote;
     if (trade.commission === 0 || feeCurrency === quote) continue;
+    if (feeCurrency === base) {
+      trade.feeCurrency = base;
+      trade.commission = -trade.commission;
+      continue;
+    }
 
     const market = `${feeCurrency}-${quote}`;
     try {
-      if (feeCurrency !== base && !rates.has(market)) {
-        rates.set(market, await fetchRate(feeCurrency, quote, signal));
-      }
-      const rate = feeCurrency === base ? trade.price : rates.get(market);
+      if (!rates.has(market)) rates.set(market, await fetchRate(feeCurrency, quote, signal));
+      const rate = rates.get(market);
       if (!Number.isFinite(rate) || rate <= 0) throw createPriceUnavailableError(exchange, market, rate);
       trade.commission *= rate;
     } catch (cause) {

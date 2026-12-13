@@ -857,6 +857,19 @@ describe('Fill Ledger', () => {
     assert.equal(result.fill.liquidityIndicator, 'MAKER');
   });
 
+  it('keeps a feeCurrency base-asset fee out of quote cost and in the ledger net (#2989)', () => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    const { fill } = ledger.ingestFill({
+      tradeId: 'base-fee-1', orderId: 'base-fee-order', side: 'buy',
+      price: 100000, size: 0.01, fee: -0.00001, feeCurrency: 'BTC',
+    });
+    assert.equal(fill.feeAsset, 'BTC');
+    assert.equal(fill.netFee, -0.00001);
+    assert.equal(ledger.aggregateFills([fill]).totalFees, 0, 'no quote fee in cost basis');
+    assert.equal(ledger.getDerivedRealizedPnL().ledgerNetAsset, 0.00999);
+  });
+
   // =======================================================================
   // 34. annotateFillsByOrderId
   // =======================================================================

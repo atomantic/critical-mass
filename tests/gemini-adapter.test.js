@@ -881,7 +881,7 @@ describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWit
 });
 
 describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () => {
-  it('converts base-currency fee_currency into quote currency in both getOrderFills and getReconciliationFills', async (t) => {
+  it('keeps a base-currency fee_currency in base units as a signed cashflow in both getOrderFills and getReconciliationFills (#2989)', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
     const createdMs = Date.now() - 60_000;
@@ -905,12 +905,14 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     });
 
     const [orderFill] = await clock.run(adapter.getOrderFills('700'));
-    assert.ok(Math.abs(orderFill.commission - 6) < 1e-12);
-    assert.ok(Math.abs(orderFill.netFee - 6) < 1e-12);
+    assert.equal(orderFill.commission, -0.0001);
+    assert.equal(orderFill.netFee, -0.0001);
+    assert.equal(orderFill.commissionAsset, 'BTC');
+    assert.equal(orderFill.size, 0.1, 'size stays the gross matched quantity');
 
     const [reconciled] = await clock.run(adapter.getReconciliationFills('BTC-USD', createdMs));
-    assert.ok(Math.abs(reconciled.fee - 6) < 1e-12);
-    assert.equal(reconciled.feeCurrency, 'USD');
+    assert.equal(reconciled.fee, -0.0001);
+    assert.equal(reconciled.feeCurrency, 'BTC');
 
     // Symbols whose base ends in 'G' (e.g. PAXGUSD) must split as PAXG/USD,
     // not PAX/GUSD (which would misclassify a USD fee as a third currency).
@@ -946,8 +948,10 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
 
     const [paxgUsdFill] = await clock.run(adapter.getOrderFills('703'));
     assert.equal(paxgUsdFill.netFee, 1.25);
+    assert.equal(paxgUsdFill.commissionAsset, 'USD');
     const [paxgBaseFill] = await clock.run(adapter.getOrderFills('704'));
-    assert.ok(Math.abs(paxgBaseFill.netFee - 2.5) < 1e-12);
+    assert.equal(paxgBaseFill.netFee, -0.001);
+    assert.equal(paxgBaseFill.commissionAsset, 'PAXG');
 
     // GUSD quote pairs (e.g. BTCGUSD) keep GUSD fees in quote units without a ticker lookup.
     const btcGusdFeeTrade = makeTrade({
@@ -1080,7 +1084,7 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
     );
   });
 
-  it('fails closed with feePriceUnavailable when a base-currency fee has a non-positive trade price', async (t) => {
+  it('needs no conversion price for a base-currency fee, so a zero trade price cannot block it (#2989)', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
     const createdMs = Date.now() - 60_000;
@@ -1097,10 +1101,9 @@ describe('Gemini non-quote fee conversion & USDC balance handling (#2841)', () =
       throw new Error(`unexpected endpoint ${endpoint}`);
     });
 
-    await assert.rejects(
-      clock.run(adapter.getOrderFills('702')),
-      { incompleteFills: true, feePriceUnavailable: true },
-    );
+    const [fill] = await clock.run(adapter.getOrderFills('702'));
+    assert.equal(fill.netFee, -0.0001);
+    assert.equal(fill.commissionAsset, 'BTC');
   });
 
   it('reads the USD balance for USDC because *-USDC funds trade on the USD book', async (t) => {
