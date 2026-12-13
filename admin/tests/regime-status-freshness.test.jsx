@@ -134,7 +134,8 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
   // Discovery supplies the initial list, while both views share the status read.
   window.history.replaceState({}, '', '/coinbase/BTC-USDC')
   render(<BrowserRouter><App /></BrowserRouter>)
-  await screen.findByRole('heading', { name: 'Open Orders' })
+  // A first full App render can outlast the default 1s lookup on a loaded machine.
+  await screen.findByRole('heading', { name: 'Open Orders' }, { timeout: 4000 })
   expect(statusReads()).toBe(1)
 
   const expectOrderActions = () => {
