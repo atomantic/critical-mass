@@ -113,3 +113,17 @@ test('collapse folds the history into one closed cycle and draws a shortfall fro
   const again = planRelink(plan.rows, 'ETH', { heldQty: 2, collapse });
   assert.equal(again.changedBuys.size + again.relabeledRows, 0);
 });
+
+test('a sale keeps its link to a buy made after it', () => {
+  // A sell-first flip: sold at 120, bought back at 100, and linked by hand.
+  const rows = [
+    row('buy', 'early-buy', 1, 90, 1, { bodyId: 'body' }),
+    row('sell', 'flip-sell', 1, 120, 2),
+    row('buy', 'flip-buy', 1, 100, 3, { consumedBy: { 'flip-sell': 1 }, sellOrderId: 'flip-sell' }),
+  ];
+  const plan = planRelink(rows, 'ETH', { heldQty: 1 });
+  assert.equal(plan.closes, true);
+  assert.equal(plan.changedBuys.size, 0);
+  assert.equal(plan.lateQty, 1);
+  assert.equal(plan.after.realizedPnL, 20);
+});
