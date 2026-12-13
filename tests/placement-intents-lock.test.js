@@ -13,7 +13,6 @@ const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
 const placementIntents = require('../src/storage/placement-intent-storage');
-const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';
@@ -84,7 +83,8 @@ describe('placement intents cross-process lock', () => {
 
     fs.mkdirSync(lock, { recursive: true });
     fs.writeFileSync(path.join(lock, `${deadPid}-${randomUUID()}`), JSON.stringify({ host: 'old-container' }));
-    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR, action: 'x' });
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'x' });
+    const intent = /** @type {any} */ (recorded).intent;
     assert.equal(placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0].id, intent.id);
     assert.equal(fs.existsSync(lock), false);
   });

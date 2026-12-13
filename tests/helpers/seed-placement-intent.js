@@ -1,6 +1,8 @@
 // Seed a dispatching placement intent even when the fund already holds blocking
-// rows. Production only records through the unblocked check, so set the existing
-// rows aside for the write and put them back. Not safe against concurrent writers.
+// rows, which the production recorder refuses to do. The row is appended in a
+// single save, so a failed write leaves the existing rows as they were. Not safe
+// against concurrent writers; test recording behavior with the real recorder.
+const { randomUUID } = require('node:crypto');
 const storage = require('../../src/storage/placement-intent-storage');
 
 /**
@@ -8,14 +10,22 @@ const storage = require('../../src/storage/placement-intent-storage');
  * @returns {Promise<any>} The persisted intent
  */
 const seedPlacementIntent = async (descriptor) => {
-  const exchange = descriptor.exchange ?? 'coinbase';
-  const { pair } = descriptor;
-  const existing = storage.loadPlacementIntents(exchange, pair);
-  storage.savePlacementIntents([], exchange, pair);
-  const result = await storage.recordPlacementIntentIfUnblockedAsync(descriptor);
-  if (!('intent' in result)) throw new Error('placement intent seed was blocked');
-  storage.savePlacementIntents([...existing, result.intent], exchange, pair);
-  return result.intent;
+  const { exchange = 'coinbase', pair, ...rest } = descriptor;
+  const now = Date.now();
+  const intent = {
+    clientOrderId: null,
+    reason: null,
+    ...rest,
+    id: randomUUID(),
+    instanceId: storage.PROCESS_INSTANCE_ID,
+    status: storage.PLACEMENT_INTENT_STATUS.DISPATCHING,
+    exchange,
+    pair: pair ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  storage.savePlacementIntents([...storage.loadPlacementIntents(exchange, pair), intent], exchange, pair);
+  return intent;
 };
 
 module.exports = { seedPlacementIntent };
