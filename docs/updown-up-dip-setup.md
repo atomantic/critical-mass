@@ -94,6 +94,9 @@ than 3 days to expiry; the only loss was entered ~11h before expiry.
 The tables below predate the spread (`--spread 0` reproduces them). `--spread` defaults to 35;
 `--listing grid` limits floors to the weeks whose grid is known.
 
+The simulation drives the live paper book (`createUpDipPaper`) over precomputed features, so it
+records cycle money to the cent as the book does.
+
 Decide at each 1m close, fill at the next 1m open, formula + fees, knock-outs on the
 bar's high/low (floor first when both), expiry settlement. Every dip in the period
 is eligible, not only the operator's. Train Feb 15 – Apr 30, held out May 1 – Nov 16.

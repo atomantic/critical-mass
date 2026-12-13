@@ -239,7 +239,8 @@ const secondTouch = (ko, seconds, source) => {
 
 /**
  * Whether each source touched a knock-out's bound in the window before it: from the seconds
- * when they settle it, else from minute candles (high/low), else `partial` or no data. Only a
+ * when they settle it, else from minute candles (high/low; "no touch" only when every minute is
+ * there), else `partial` or no data. Only a
  * definite touch or no touch can make a disagreement.
  * @param {Item} ko
  * @param {Map<number, SecondRow>} seconds
@@ -257,13 +258,15 @@ const knockOutTouches = (ko, seconds, candles) => {
       continue
     }
     const bars = []
-    for (let m = minuteOf(win.from); m <= win.to; m += MINUTE_MS) { const c = candles[source]?.get(m); if (c) bars.push(c) }
-    if (bars.length) {
-      const bar = bars.find((c) => (boundType === 'floor' ? c.l <= bound : c.h >= bound))
+    let missing = 0
+    for (let m = minuteOf(win.from); m <= win.to; m += MINUTE_MS) { const c = candles[source]?.get(m); if (c) bars.push(c); else missing++ }
+    const bar = bars.find((c) => (boundType === 'floor' ? c.l <= bound : c.h >= bound))
+    // A touch counts from any candle; "no touch" needs every minute, since the missing one could hold it.
+    if (bar || !missing) {
       sources[source] = { touched: Boolean(bar), level: 'minute', atSec: bar ? atSec(bar.t) : null, coverage }
       continue
     }
-    sources[source] = { touched: null, level: coverage.seconds ? 'partial' : null, atSec: null, coverage }
+    sources[source] = { touched: null, level: coverage.seconds || bars.length ? 'partial' : null, atSec: null, coverage }
   }
   return { time: new Date(ko.t).toISOString(), price: ko.price, bound, boundType, sources }
 }

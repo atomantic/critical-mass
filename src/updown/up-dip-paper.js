@@ -101,9 +101,9 @@ const summarizePosition = (state) => {
  *   writeJSON: (p: string, d: any) => void, backtestPath?: string, backtestMethod?: string,
  *   params?: typeof UP_DIP_PARAMS | import('./swing-dip-setup').SwingDipParams, logger?: {warn: Function}, onChange?: () => void,
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
- *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void}} deps
+ *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void, onEvent?: (event: any) => void}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper' }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -165,6 +165,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     // Fills, closes, gaps and position changes are recorded here.
     durableChange = true;
     state.events.push(e);
+    onEvent?.(e);
     if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
   };
   const closePosition = (at, proceeds, reason, btc, extra = {}) => {
@@ -291,7 +292,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       latest: { at: now, decision: book.decision, signal, features, ...(entryFilter ? { filter: book.filter } : {}) } };
   };
   // ENTER is usually a one-bar window; keep the last one so it can still be seen afterwards.
-  const entrySignal = ({ now, features, signal }) => (signal.action === 'ENTER' ? { at: now, btc: features.price, contract: signal.contract, bookHeld: !needsReset && !!state.position } : null);
+  const entrySignal = ({ now, features, signal }) => (signal.action === 'ENTER' ? { at: now, btc: features?.price ?? null, contract: signal.contract, bookHeld: !needsReset && !!state.position } : null);
 
   /** The rule's saved state, less its bar cursor, which moves every minute. */
   const ruleSignature = () => (rule.getState ? JSON.stringify({ ...rule.getState(), lastBarTs: 0 }) : '');
@@ -382,6 +383,9 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       return null;
     }
   };
+
+  /** The open position, unrounded and without building a status (offline replay). */
+  const getPosition = () => state.position;
 
   const getStatus = () => {
     const { latest, lastEntrySignal } = needsReset ? frozen : state;
@@ -484,7 +488,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   /** Re-read the state file (after a restore) so in-memory state never overwrites it. */
   const reload = () => { load(); };
 
-  return { step, getStatus, start, stop, reload, reset, isRunning: () => timer !== null };
+  return { step, getStatus, getPosition, start, stop, reload, reset, isRunning: () => timer !== null };
 };
 
 module.exports = { createUpDipPaper, emptyState, hasTraded, isStamped };

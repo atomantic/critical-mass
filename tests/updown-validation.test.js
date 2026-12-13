@@ -14,7 +14,7 @@ test('rejects gaps, duplicates, unsorted, malformed and misaligned market data',
   }
 })
 test('aggregation excludes partial boundaries', () => {
-  assert.deepEqual(aggregateComplete(candles(9).slice(1, 8), 180000).map(c => c.timestamp), [180000])
+  assert.deepEqual(aggregateComplete(candles(9).slice(1, 8), ['3m'])['3m'].map(c => c.timestamp), [180000])
 })
 test('invalid close preserves lots, side and accounting for a valid retry', () => {
   for (const price of [NaN, Infinity, 0, -1, undefined]) {
@@ -89,48 +89,42 @@ test('direction evaluation uses disjoint windows and matched baseline samples', 
   assert.equal(score.alwaysUpAccuracyOnSameSamples, 0.5)
 })
 
-
-
-test('minScore 0 is an ungated baseline; positive minScore gates all but flush-setup BUYs', () => {
-  const c = candles(4)
-  c[2].open = 110
-  c[2].close = 110
-  const mk = (source, score) => c.map((v, i) => ({ timestamp: v.timestamp + 60000,
-    type: i < 2 ? 'BUY' : 'SELL', score: i < 2 ? score : 0, source }))
-  const opts = { feePerContract: 0, slippageBps: 0 }
-  assert.equal(evaluatePolicy(c, mk('flush-setup', -20), 1, 3, opts).trades, 1)
-  assert.equal(evaluatePolicy(c, mk('composite', -20), 1, 3, opts).trades, 1)
-  assert.equal(evaluatePolicy(c, mk('composite', -20), 1, 3, { ...opts, minScore: 10 }).trades, 0)
-  assert.equal(evaluatePolicy(c, mk('flush-setup', -20), 1, 3, { ...opts, minScore: 10 }).trades, 1)
-  assert.equal(evaluatePolicy(c, mk('composite', 5), 1, 3, { ...opts, minScore: 10 }).trades, 0)
+test('direction evaluation scores composite-hold rows as the live scorecard does (#2999)', () => {
+  const { scoreDirections } = require('../src/updown/offline/validation')
+  const c = candles(5)
+  c[2].close = 105; c[4].close = 95
+  const d = [{ type: 'BUY', score: 5, source: 'composite-hold' }, null, { type: 'BUY', score: -40, source: 'composite-hold' }]
+  const score = scoreDirections(c, d, 1, 5, 2)
+  assert.equal(score.directional, 1, 'a faded hold is not an UP call; a clearly negative one is DOWN')
+  assert.equal(score.accuracy, 1)
 })
 
-test('minScore only suppresses flat entries and does not force-close an open long (#2818)', () => {
-  const c = candles(5)
-  c[1].open = 100; c[1].close = 100
-  c[2].open = 105; c[2].close = 105
-  c[3].open = 120; c[3].close = 120
-  c[4].open = 120; c[4].close = 120
-  // Bar 0: BUY score 35 (>= minScore 30) opens long at bar 1 open (100).
-  // Bar 1: continuing BUY score 18 (< minScore 30, above EXIT_BUY_SCORE hysteresis) must HOLD, not force-close at 105.
-  // Bar 2: SELL closes long at bar 3 open (120).
-  const d = [
-    { timestamp: c[1].timestamp, type: 'BUY', score: 35, source: 'composite' },
-    { timestamp: c[2].timestamp, type: 'BUY', score: 18, source: 'composite' },
-    { timestamp: c[3].timestamp, type: 'SELL', score: 0, source: 'composite' },
-    { timestamp: c[4].timestamp, type: 'NEUTRAL', score: 0, source: 'composite' },
-    { timestamp: c[4].timestamp + 60000, type: 'NEUTRAL', score: 0, source: 'composite' },
-  ]
-  const res = evaluatePolicy(c, d, 1, 5, { feePerContract: 0, slippageBps: 0, minScore: 30 })
-  assert.equal(res.trades, 1)
-  assert.equal(res.exposureMinutes, 2, 'stayed long through bars 1 and 2 instead of force-exiting at bar 2')
-  // (120 - 100) * 0.01 BTC = +0.20 USD (force-closing at bar 2 open=105 would have given +0.05)
-  assert.ok(Math.abs(res.netPnlUsd - 0.2) < 1e-8, `expected 0.20, got ${res.netPnlUsd}`)
+
+
+test('a composite BUY below minScore opens no hold, so it cannot suppress later setups (#2999)', () => {
+  const tape = Array.from({ length: 220 }, (_, i) => {
+    const close = 59_000 + 1000 * (i / 219) ** 2
+    return { timestamp: i * 60000, open: close - 10, high: close + 1, low: close - 10, close, volume: 1 }
+  })
+  const replay = (minScore) => {
+    let now = 220 * 60000
+    const engine = createSignalEngine({ getCandles: tf => (['1m', '3m', '5m', '15m', '1h'].includes(tf) ? tape : []) },
+      { now: () => now, minScore })
+    engine.computeSignals()
+    now += 60000 // the stabilizer needs a BUY to persist for a minute
+    return engine.computeSignals()
+  }
+  const open = replay(0)
+  assert.match(open.type, /BUY$/)
+  assert.ok(open.compositeHold)
+  const refused = replay(Math.floor(open.score) + 1)
+  assert.equal(refused.type, 'NEUTRAL')
+  assert.equal(refused.compositeHold, null)
+  assert.match(replay(Math.floor(open.score)).type, /BUY$/)
 })
 
 test('weekly aggregation aligns 1w buckets to Monday 00:00 UTC (#2818)', () => {
   const MIN = 60_000
-  const WEEK = 604_800_000
   const monday = Date.UTC(2026, 0, 5, 0, 0) // Monday 2026-01-05T00:00:00Z
   assert.equal(new Date(monday).getUTCDay(), 1)
   // Include 60 partial minutes on Sunday before Monday, a full Mon..Sun week (10080 mins), and 60 minutes on next Monday.
@@ -139,7 +133,7 @@ test('weekly aggregation aligns 1w buckets to Monday 00:00 UTC (#2818)', () => {
   const series = Array.from({ length: total }, (_, i) => ({
     timestamp: start + i * MIN, open: 100, high: 110, low: 90, close: 100, volume: 1,
   }))
-  const weeks = aggregateComplete(series, WEEK)
+  const weeks = aggregateComplete(series, ['1w'])['1w']
   assert.deepEqual(weeks.map(w => w.timestamp), [monday])
   assert.equal(new Date(weeks[0].timestamp).getUTCDay(), 1, '1w bucket starts on Monday UTC')
   assert.equal(weeks[0].volume, 10_080)
