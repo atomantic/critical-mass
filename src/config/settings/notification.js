@@ -14,12 +14,42 @@ const NOTIFICATION_DEFAULTS = notifications.defaults;
 const NOTIFICATION_CONFIG_SCHEMA = notifications.schema;
 
 /**
+ * Switches that used to default on (one message per order) and now default off
+ * for new configurations only.
+ */
+const FORMERLY_ON_EVENTS = ['entry_placed', 'ladder_placed'];
+
+/**
  * Create the settings service using the facade-owned config operations.
+ *
+ * A saved notifications section without one of FORMERLY_ON_EVENTS predates the
+ * change, so it reads as on. The first save of a new configuration stores them
+ * explicitly, which keeps it off.
  * @param {Parameters<typeof createSection>[1]} deps
  */
 const createNotificationSettings = (deps) => {
-  const { get, updateAsync } = createSection({ key: 'notifications', ...notifications }, deps);
-  return { getNotificationConfig: get, updateNotificationConfigAsync: updateAsync };
+  const section = createSection({ key: 'notifications', ...notifications }, deps);
+  const savedSection = () => deps.loadConfig().global?.notifications;
+
+  const getNotificationConfig = () => {
+    const config = section.get();
+    const saved = savedSection();
+    if (saved) {
+      for (const key of FORMERLY_ON_EVENTS) {
+        if (saved.events?.[key] === undefined) config.events[key] = true;
+      }
+    }
+    return config;
+  };
+
+  /** @param {Record<string, any>} updates */
+  const updateNotificationConfigAsync = (updates) => {
+    if (savedSection()) return section.updateAsync(updates);
+    const events = Object.fromEntries(FORMERLY_ON_EVENTS.map((key) => [key, NOTIFICATION_DEFAULTS.events[key]]));
+    return section.updateAsync({ ...updates, events: { ...events, ...updates.events } });
+  };
+
+  return { getNotificationConfig, updateNotificationConfigAsync };
 };
 
 module.exports = { createNotificationSettings, NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA };

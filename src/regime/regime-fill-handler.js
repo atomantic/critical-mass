@@ -45,6 +45,7 @@ const cancelPartialFillOrder = async (deps, orderId) => {
  * @property {ReturnType<typeof import('./regime-buy-booking').createBuyBooking>['handleBuyOrderFill']} handleBuyOrderFill
  * @property {ReturnType<typeof import('./regime-sell-fill').createSellFillBooking>['handleSellOrderFill']} handleSellOrderFill
  * @property {(snapshot: import('./regime-engine-context').MergeSnapshot) => void} completeMergeSnapshot
+ * @property {() => ({findRecoveryBuyOwner: (orderId: string, clientOrderId?: string|null) => ({id: string, sellOrderId: string|null}|null)}|null|undefined)} [getManualTradeStore] - The fund's Manual Trades store, when wired
  */
 
 /**
@@ -63,6 +64,7 @@ const createFillHandler = ({
   FillValidationError,
   isBodyTpSellOrder, fencedWrite,
   handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot,
+  getManualTradeStore = () => null,
 }) => {
   /** orderId -> filled size last deferred, so the deferral logs once per advance */
   const gatedPartialLogged = new Map();
@@ -398,6 +400,26 @@ const createFillHandler = ({
     // key if processing throws. A per-call object (not a shared closure var)
     // keeps this correct even if two handleOrderFill calls interleave across
     // awaits (WS vs polling).
+    // A Manual Trades recovery buy is the operator's, not an engine entry:
+    // Coinbase's user channel reports it like any order on the product. It
+    // gets no body or take-profit, and its fills are left to checkPendingBuy,
+    // which ingests them outside the live cycle and pairs them to the manual
+    // sell (issue #3128). Ingesting here would stamp them into the live cycle,
+    // where startup's orphan-buy recovery could fold them into a body.
+    if (fillData.side?.toLowerCase() === 'buy') {
+      const owner = getManualTradeStore()?.findRecoveryBuyOwner(fillData.orderId, fillData.clientOrderId ?? null);
+      if (owner) {
+        logger.info(
+          `ℹ️ [${exchange}] Buy ${fillData.orderId} is the Manual Trades recovery buy for sell ${owner.sellOrderId ?? 'unknown'} — not booked as a body; the manual trade settles it`,
+          { orderId: fillData.orderId, tradeId: owner.id, status: fillData.status, filledSize: fillData.filledSize }
+        );
+        if (isTerminalStatus(fillData)) {
+          getOrderExecutor().markSettled(fillData.orderId);
+          getOrderExecutor().handleOrderFill(fillData.orderId);
+        }
+        return;
+      }
+    }
     // An open partial buy must remain in BOTH pending-order stores: the
     // executor map drives future polls and the position list survives restart.
     // CANCELLED-with-execution is terminal even when isPartialFill is true.

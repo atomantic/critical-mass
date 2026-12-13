@@ -7,6 +7,7 @@
 // disposable fund storage with a deferred balance response; no network.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+require('./helpers/wallet-backed-dry-run');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-entry-admission');
 const configUtils = require('../src/config/config-utils');

@@ -185,9 +185,9 @@ const runScenario = async (t, { preIngested }) => {
     await eng._test.reconcileTick();
     await flush(() => eng._getPositionState().celestialBodies.length === 0, 'the body to complete');
 
-    // Holdback is zero-cost by design: the closing sale carries the cost
-    // prorated to what it sold (AGENTS.md P&L model).
-    const remainderPnl = remainderTp.size * remainderTp.price - 540 * (remainderTp.size / 0.006);
+    // Holdback is zero-cost by design: the closing sale pays back the whole
+    // remaining body cost (AGENTS.md P&L model).
+    const remainderPnl = remainderTp.size * remainderTp.price - 540;
     near(eng._getPositionState().realizedPnL, expectedPnl + remainderPnl, 'both sales booked once each', 2 * CENT);
     near(eng._getPositionState().realizedAssetPnL, 0.006 - remainderTp.size, 'the remainder TP\'s planned holdback is kept as reserves');
     near(buyConsumption()[remainderTp.orderId], 0.006, 'the closing sale consumes the rest (sold + holdback)');

@@ -83,7 +83,7 @@ test('fragmented sell and open TP stay exact in totals while details are marked 
   for (let i = 0; i < 5; i++) rows.push({
     tradeId: `s-${i}`, orderId: 'sell-fragmented', side: 'sell', cycleId: 'cycle-1',
     timestamp: 600 + i, size: 1, price: 120, quoteAmount: 120,
-    satellitePnl: 90, satelliteHoldbackAsset: 0.1,
+    satellitePnl: 90, satelliteHoldbackAsset: 0.1, holdbackCostCharged: true,
   });
   for (let i = 0; i < 120; i++) rows.push({
     tradeId: `open-${i}`, orderId: 'open-buy', side: 'buy', cycleId: 'cycle-2',
@@ -234,4 +234,24 @@ test('a base-asset fee row stays out of cycle cost, proceeds and total fees but 
   assert.ok(Math.abs(summary.totalHoldbackBtc - 9.25) < 1e-9);
   // Without the base currency the legacy reading is unchanged.
   assert.equal(summarizeFills(computeFillsWithPnL(rows)).totalFees, -0.25);
+});
+
+test('#3052: detail rows carry the holdback-corrected pnl and cost once, so the client does not charge it again', async () => {
+  const { deriveRegimeFillGroups } = await import('../admin/src/utils/regimeFillGroups.mjs');
+  const { aggregateRegimeFills } = require('../shared/regime-fill-aggregates.mjs');
+  // Bought 1 for $100; an old booking sold 0.99 for $100.98 and charged only $99.
+  const rows = [
+    { tradeId: 'b', orderId: 'b', side: 'buy', cycleId: 'cycle-1', timestamp: 1, size: 1, price: 100, quoteAmount: 100, sellOrderId: 's', consumedBy: { s: 1 } },
+    { tradeId: 's', orderId: 's', side: 'sell', cycleId: 'cycle-1', timestamp: 2, size: 0.99, price: 102, quoteAmount: 100.98,
+      isBodyOwned: true, bodyPnl: 1.98, bodyCostBasis: 99, bodyHoldbackAsset: 0.01 },
+  ];
+  const aggregate = aggregateRegimeFills(rows);
+  assert.ok(Math.abs(aggregate.totalPnl - 0.98) < 1e-9, `server total, got ${aggregate.totalPnl}`);
+  const detail = aggregate.detailFills.find(row => row.orderId === 's');
+  assert.ok(Math.abs(detail.bodyPnl - 0.98) < 1e-9);
+  assert.ok(Math.abs(detail.bodyCostBasis - 100) < 1e-9);
+  assert.equal(detail.holdbackCostCharged, true);
+  const client = deriveRegimeFillGroups(aggregate.detailFills);
+  assert.ok(Math.abs(client.totalPnl - 0.98) < 1e-9, `client total, got ${client.totalPnl}`);
+  assert.equal(rows[1].bodyPnl, 1.98, 'the stored annotation is never rewritten');
 });

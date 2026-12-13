@@ -95,12 +95,16 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
     }
   }
 
-  // Computed P&L
-  const manualPnl = priceFresh
+  // The headline P&L is the saved position. Edits in the form are only a preview until Save.
+  const savedPnl = priceFresh && hasPosition && initialPosition?.entryPrice
+    ? calculateManualPositionPnl({ currentPrice, entryPrice: initialPosition.entryPrice, contracts: initialPosition.contracts, direction: 'Up' })
+    : null
+  const draftDiffers = hasPosition && (
+    entryPrice !== String(initialPosition?.entryPrice ?? '') || amount !== String(initialPosition?.contracts ?? '')
+  )
+  const draftPnl = priceFresh && draftDiffers
     ? calculateManualPositionPnl({ currentPrice, entryPrice, contracts: amount, direction })
     : null
-  const pnl = manualPnl?.pnl ?? null
-  const pnlPct = manualPnl?.pnlPct ?? null
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -116,12 +120,22 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
         <FormInput id="contracts" label="Contracts (0.01 BTC each)" type="number" rawNumber value={amount} onChange={setAmount} placeholder="1" />
 
         {/* Computed P&L */}
-        {hasPosition && pnl != null && (
+        {savedPnl?.pnl != null && (
           <div className="bg-gray-900 rounded-sm p-3 space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-gray-400">Unrealized P&L</span>
-              <span className={`font-medium ${pnlColorClass(pnl)}`}>
-                {formatUsd(pnl, { signed: true })} ({signedPrefix(pnlPct)}{pnlPct?.toFixed(2)}%)
+              <span className={`font-medium ${pnlColorClass(savedPnl.pnl)}`}>
+                {formatUsd(savedPnl.pnl, { signed: true })} ({signedPrefix(savedPnl.pnlPct)}{savedPnl.pnlPct?.toFixed(2)}%)
+              </span>
+            </div>
+          </div>
+        )}
+        {draftPnl?.pnl != null && (
+          <div className="bg-gray-900 rounded-sm p-3 space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-gray-400">Preview (unsaved): P&L at these values</span>
+              <span className={`font-medium ${pnlColorClass(draftPnl.pnl)}`}>
+                {formatUsd(draftPnl.pnl, { signed: true })} ({signedPrefix(draftPnl.pnlPct)}{draftPnl.pnlPct?.toFixed(2)}%)
               </span>
             </div>
           </div>

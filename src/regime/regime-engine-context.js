@@ -16,6 +16,7 @@
  * @property {boolean} [isPartialFill]
  * @property {number} [placedAt]
  * @property {string} [source]
+ * @property {string} [clientOrderId] - Exchange-reported client order id, when the source carries one
  */
 
 /** @typedef {(fill: RegimeFillData) => Promise<boolean|void>} HandleOrderFill */

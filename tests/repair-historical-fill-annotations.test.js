@@ -280,7 +280,7 @@ describe('repairHistoricalFillAnnotations', () => {
     assert.deepEqual(byTrade(ledger, 'booked-flag-sell'), before);
   });
 
-  it('prorates multiple stamped buys with substantial holdback ahead of a closer unlinked buy', () => {
+  it('charges the whole cost of multiple stamped buys with substantial holdback ahead of a closer unlinked buy', () => {
     const { ledger } = makeLedger();
     for (const id of ['first', 'second', 'unlinked']) {
       ledger.ingestFill({ tradeId: id, orderId: id, side: 'buy', price: '100', size: '1', tradeTime: at(1) }, null, { skipPersist: true });
@@ -289,8 +289,9 @@ describe('repairHistoricalFillAnnotations', () => {
     ledger.ingestFill({ tradeId: 'sale', orderId: 'tp', side: 'sell', price: '120', size: '1.8', tradeTime: at(2) }, null, { skipPersist: true });
     run(ledger, { celestialBodies: [], activeTpOrderId: null });
     const sale = byTrade(ledger, 'sale');
-    assert.equal(sale.bodyCostBasis, 180);
-    assert.equal(sale.bodyPnl, 36);
+    assert.equal(sale.bodyCostBasis, 200);
+    assert.equal(sale.bodyPnl, 16);
+    assert.equal(sale.holdbackCostCharged, true);
     assert.equal(sale.bodyHoldbackAsset, 0.2);
     assert.equal(byTrade(ledger, 'unlinked').sellOrderId, undefined);
   });
@@ -300,7 +301,7 @@ describe('repairHistoricalFillAnnotations', () => {
     ledger.ingestFill({ tradeId: 'buy', orderId: 'buy', side: 'buy', price: '80', size: '1', tradeTime: at(1) }, null, { skipPersist: true });
     ledger.ingestFill({ tradeId: 'sell', orderId: 'sell', side: 'sell', price: '100', size: '0.9', tradeTime: at(2) }, null, { skipPersist: true });
     run(ledger, { celestialBodies: [], activeTpOrderId: null });
-    assert.equal(byTrade(ledger, 'sell').bodyCostBasis, 72);
+    assert.equal(byTrade(ledger, 'sell').bodyCostBasis, 80);
     assert.equal(byTrade(ledger, 'sell').bodyHoldbackAsset, 0.1);
   });
 

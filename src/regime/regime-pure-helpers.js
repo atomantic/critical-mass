@@ -140,6 +140,28 @@ const resolveEntryBudget = (requestedUsdc, availableQuote, minSize) => {
 };
 
 /**
+ * Quote balance an entry is sized against. A live fund asks the exchange. A
+ * paper fund never does: its wallet is the fund cap less the capital its
+ * simulated position holds and the simulated buys still resting.
+ *
+ * @param {Object} deps
+ * @param {boolean} deps.isDryRun
+ * @param {{maxUsdcDeployed?: number}} deps.config
+ * @param {() => number} deps.getAllocatedCapital
+ * @param {() => any} deps.getOrderExecutor
+ * @param {() => any} deps.getAdapter
+ * @param {(label: string, subject: string, lookup: Promise<any>) => Promise<any>} deps.lookupOrNull
+ * @returns {(currency: string) => Promise<any>} resolves to null when a live lookup fails
+ */
+const createQuoteBalanceReader = ({ isDryRun, config, getAllocatedCapital, getOrderExecutor, getAdapter, lookupOrNull }) => async (currency) => {
+  if (!isDryRun) return lookupOrNull('getAccountBalance', currency, getAdapter().getAccountBalance(currency));
+  const executor = getOrderExecutor();
+  const resting = [...executor.getPendingEntries().values(), ...executor.getPendingLadderOrders()]
+    .reduce((sum, order) => sum + (order.sizeUsdc || 0), 0);
+  return { available: Math.max(0, roundUSDC((config.maxUsdcDeployed || 0) - getAllocatedCapital() - resting)) };
+};
+
+/**
  * True when an exchange error/result message reports insufficient funds.
  * @param {unknown} msg
  * @returns {boolean}
@@ -489,6 +511,7 @@ module.exports = {
   normalizeOrderStatusToFillData,
   makeFillDedupKey,
   spendableQuote,
+  createQuoteBalanceReader,
   resolveEntryBudget,
   isInsufficientFundsMessage,
   sizeEntry,

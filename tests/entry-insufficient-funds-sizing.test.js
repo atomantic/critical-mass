@@ -5,6 +5,7 @@
 // disposable fund storage. placeEntryBid is stubbed; no network.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+require('./helpers/wallet-backed-dry-run');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-entry-sizing');
 const configUtils = require('../src/config/config-utils');

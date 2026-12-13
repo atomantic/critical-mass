@@ -7,9 +7,10 @@
  */
 
 const { tradeEvents } = require('../trade-events');
-const { getNotificationConfig, getConfiguredFunds, getFundConfig, getBaseCurrency } = require('../config/config-utils');
-const { loadFundRegimeState } = require('../regime/regime-state-store');
-const dryRunState = require('../engine/dry-run-state');
+const { getNotificationConfig } = require('../config/config-utils');
+const {
+  buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown, readNotifierState, updateNotifierState,
+} = require('./daily-summary');
 const { createContextLogger } = require('../logger');
 const { NOTIFIER_REQUEST_TIMEOUT_MS } = require('../timing-constants');
 
@@ -31,32 +32,13 @@ const TELEGRAM_RETRY_MAX_DELAY_MS = 30_000;
 // The gateway gives the whole shutdown 30s (SHUTDOWN_TIMEOUT_MS) and awaits
 // stop() first, so the notifier's drain must finish well inside that.
 const STOP_DRAIN_DEADLINE_MS = 10_000;
+const DIGEST_SEPARATOR = '\n---\n';
+const DIGEST_RETRY_MS = 5 * 60_000;
 
 const defaultSleep = (ms) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
   timer.unref?.();
 });
-
-/**
- * Characters reserved by Telegram's legacy Markdown parse_mode. Trade event
- * messages built by regime-engine/risk-manager are plain text, not intentional
- * markdown, so an unescaped `[`, `]`, `_`, `*`, or `` ` `` (e.g. "[DRY-RUN]",
- * "usdc_cap_exceeded") makes Telegram's parser reject the whole sendMessage
- * call with a 400 "can't parse entities" error, silently dropping delivery.
- */
-const TELEGRAM_MARKDOWN_RESERVED_RE = /[_*`[\]]/g;
-
-/**
- * Escape Telegram Markdown v1 reserved characters by prepending a backslash,
- * so plain-text event messages render literally instead of breaking the
- * parser or being interpreted as (possibly unbalanced) formatting.
- * @param {unknown} text
- * @returns {string}
- */
-const escapeTelegramMarkdown = (text) => {
-  if (typeof text !== 'string') return '';
-  return text.replace(TELEGRAM_MARKDOWN_RESERVED_RE, '\\$&');
-};
 
 /**
  * Event emoji, critical set, TP-switch aliases and the opt-in rule all derive
@@ -68,34 +50,6 @@ const {
   requiresNotificationOptIn,
   notificationEmoji,
 } = require('../../shared/notification-events.mjs');
-
-/**
- * Build the daily-summary lines for one fund. Pure with respect to its
- * inputs (no disk/network access) so the multi-fund formatting logic is
- * unit-testable without mocking the whole config/state layer.
- * @param {string} exchange
- * @param {string} pair
- * @param {Object} state - `loadFundRegimeState(exchange, pair)` result
- * @param {Object} fundConfig - `getFundConfig(exchange, pair)` result
- * @returns {string[]}
- */
-const formatFundSummaryLines = (exchange, pair, state, fundConfig) => {
-  const regime = state.regime?.mode || 'N/A';
-  const pos = state.position || {};
-  const assetQty = pos.totalAsset || 0;
-  const pnl = pos.realizedPnL || 0;
-  const cycles = pos.cyclesCompleted || 0;
-  const buys = pos.cycleBuys || 0;
-  const asset = getBaseCurrency(fundConfig?.productId);
-
-  return [
-    `*${exchange}* ${escapeTelegramMarkdown(pair)} (${escapeTelegramMarkdown(regime)})`,
-    `  Position: ${assetQty.toFixed(8)} ${asset}`,
-    `  Realized P&L: $${pnl.toFixed(2)}`,
-    `  Cycles: ${cycles}, Current buys: ${buys}`,
-    '',
-  ];
-};
 
 /**
  * Check whether `now` falls inside the configured quiet-hours window.
@@ -118,16 +72,13 @@ const isQuietHours = (quietHours, now = new Date()) => {
 };
 
 /**
- * Decide whether an event type should be delivered right now. Pure function
- * of the full notification config + event type, so the gating order
- * (operator event-toggle checked *before* the quiet-hours/critical-bypass
- * check) is independently testable and pinned against regression.
+ * Whether the operator wants this event type at all, now or in the quiet-hours
+ * digest.
  * @param {Object} config - Full notification config (`getNotificationConfig()` shape)
  * @param {string} eventType
- * @param {Date} [now]
  * @returns {boolean}
  */
-const shouldSendEvent = (config, eventType, now = new Date()) => {
+const isEventEnabled = (config, eventType) => {
   if (!config.enabled) return false;
   if (!config.telegram.botToken || !config.telegram.chatId) return false;
 
@@ -137,13 +88,29 @@ const shouldSendEvent = (config, eventType, now = new Date()) => {
   if (requiresNotificationOptIn(eventType) && config.events[switchKey] !== true) return false;
 
   // Check event toggle
-  if (config.events[switchKey] === false) return false;
-
-  // Quiet hours check - critical events bypass
-  if (isQuietHours(config.quietHours, now) && !CRITICAL_EVENTS.has(eventType)) return false;
-
-  return true;
+  return config.events[switchKey] !== false;
 };
+
+/** @returns {boolean} Whether quiet hours hold this event for the digest; critical events never are. */
+const isHeldByQuietHours = (config, eventType, now = new Date()) =>
+  isQuietHours(config.quietHours, now) && !CRITICAL_EVENTS.has(eventType);
+
+/**
+ * Decide whether an event type should be delivered right now. Pure function
+ * of the full notification config + event type, so the gating order
+ * (operator event-toggle checked *before* the quiet-hours/critical-bypass
+ * check) is independently testable and pinned against regression.
+ * @param {Object} config - Full notification config (`getNotificationConfig()` shape)
+ * @param {string} eventType
+ * @param {Date} [now]
+ * @returns {boolean}
+ */
+const shouldSendEvent = (config, eventType, now = new Date()) =>
+  isEventEnabled(config, eventType) && !isHeldByQuietHours(config, eventType, now);
+
+/** @param {number} count @param {string} reason */
+const droppedNotice = (count, reason) =>
+  `⚠️ ${count} older notification${count === 1 ? ' was' : 's were'} dropped ${reason}`;
 
 /**
  * Compute the delay (ms) until the next occurrence of `hour:00` local time,
@@ -165,13 +132,36 @@ const computeDailySummaryDelay = (hour, now = new Date()) => {
 };
 
 /**
+ * Group messages so each group, joined by `separator`, fits one Telegram message.
+ * @param {string[]} messages
+ * @param {string} separator
+ * @returns {string[][]}
+ */
+const batchMessages = (messages, separator) => {
+  const groups = [];
+  let length = 0;
+  for (const msg of messages) {
+    const joined = length + separator.length + msg.length;
+    if (groups.length === 0 || joined > MAX_MESSAGE_LENGTH) {
+      groups.push([msg]);
+      length = msg.length;
+    } else {
+      groups[groups.length - 1].push(msg);
+      length = joined;
+    }
+  }
+  return groups;
+};
+
+/**
  * Create a notifier instance
  * @param {Object} [options]
  * @param {(ms: number) => Promise<void>} [options.sleep] - Retry-delay wait; injectable so tests need not really sleep
  * @param {() => void} [options.onStatsChanged] - Notify observers after a stats change
+ * @param {(exchange: string, pair: string) => Promise<any>} [options.requestStatus] - Engine `regime:status` for the daily summary; without it the summary reads disk
  * @returns {Object} Notifier instance
  */
-const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}) => {
+const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, requestStatus } = {}) => {
   let config = getNotificationConfig();
   let queue = [];
   // Messages evicted from `queue` by the cap since the last flush
@@ -182,6 +172,13 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
   let flushInFlight = false;
   let flushTimer = null;
   let dailySummaryTimer = null;
+  // Non-critical messages held during quiet hours, sent as one digest after it
+  /** @type {Array<{text: string}>} */
+  let held = [];
+  let heldDropped = 0;
+  let digestInFlight = false;
+  let retryAt = 0;
+  let quietTimer = null;
   let tradeHandler = null;
   const pendingSends = new Set();
   let stopPromise = null;
@@ -363,32 +360,19 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
 
     const messages = queue.splice(0);
     if (droppedCount > 0) {
-      messages.unshift(`⚠️ ${droppedCount} older notification${droppedCount === 1 ? ' was' : 's were'} dropped while Telegram was unreachable`);
+      messages.unshift(droppedNotice(droppedCount, 'while Telegram was unreachable'));
       droppedCount = 0;
     }
     inFlightMessages += messages.length;
-    stats.queueDepth = queue.length + inFlightMessages;
+    stats.queueDepth = queueDepth();
     notifyStatsChanged();
     const settled = () => {
       inFlightMessages -= messages.length;
-      stats.queueDepth = queue.length + inFlightMessages;
+      stats.queueDepth = queueDepth();
       notifyStatsChanged();
     };
 
-    // Combine into batches respecting max length
-    let batch = '';
-    const batches = [];
-
-    for (const msg of messages) {
-      const separator = batch ? '\n---\n' : '';
-      if ((batch + separator + msg).length > MAX_MESSAGE_LENGTH) {
-        if (batch) batches.push(batch);
-        batch = msg;
-      } else {
-        batch += separator + msg;
-      }
-    }
-    if (batch) batches.push(batch);
+    const batches = batchMessages(messages, DIGEST_SEPARATOR).map((group) => group.join(DIGEST_SEPARATOR));
 
     if (urgent) {
       // Bypass the serialized tail but keep this flush's own batches in order
@@ -421,20 +405,111 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     }, config.rateLimitMs);
   };
 
+  const queueDepth = () => queue.length + held.length + inFlightMessages;
+
+  /** Trim a list to the cap, oldest first. @returns {number} Messages dropped */
+  const capMessages = (list) => list.splice(0, list.length - MAX_QUEUED_MESSAGES).length;
+
   /**
    * Enqueue a message for sending
    * @param {string} text
    */
   const enqueue = (text) => {
     queue.push(text);
-    if (queue.length > MAX_QUEUED_MESSAGES) {
-      droppedCount += queue.length - MAX_QUEUED_MESSAGES;
-      queue.splice(0, queue.length - MAX_QUEUED_MESSAGES);
-    }
-    stats.queueDepth = queue.length + inFlightMessages;
+    if (queue.length > MAX_QUEUED_MESSAGES) droppedCount += capMessages(queue);
+    stats.queueDepth = queueDepth();
     notifyStatsChanged();
 
     if (!flushTimer) armFlushTimer();
+  };
+
+  const clearQuietTimer = () => {
+    clearTimeout(quietTimer);
+    quietTimer = null;
+  };
+
+  /** Wake at the end of the quiet-hours window while anything is held. */
+  const armQuietTimer = () => {
+    if (quietTimer || held.length === 0) return;
+    quietTimer = setTimeout(() => {
+      quietTimer = null;
+      releaseHeld();
+    }, computeDailySummaryDelay(config.quietHours.end));
+    quietTimer.unref?.();
+  };
+
+  /** Held messages outlive a gateway restart, so none is lost or sent early. */
+  const persistHeld = () => {
+    try {
+      updateNotifierState({ held, heldDropped });
+    } catch (err) {
+      notifierLogger.warn(`⚠️ 📨 Could not save held notifications: ${err.message}`, {
+        action: 'quiet-hours', error: err.message,
+      });
+    }
+  };
+
+  /**
+   * Send the digest batch by batch. A held message is forgotten only once
+   * Telegram accepted it, so a failure or restart resumes with the rest.
+   * @returns {Promise<boolean>}
+   */
+  const sendDigest = async () => {
+    const dropped = heldDropped;
+    const header = [`🌙 Quiet hours digest (${held.length})`];
+    if (dropped > 0) header.push(droppedNotice(dropped, 'during quiet hours'));
+    const items = [...header.map((text) => ({ text })), ...held];
+    let noticePending = dropped;
+    for (const group of batchMessages(items.map((item) => item.text), DIGEST_SEPARATOR)) {
+      if (!(await sendTelegram(group.join(DIGEST_SEPARATOR)))) return false;
+      const delivered = new Set(items.splice(0, group.length));
+      held = held.filter((entry) => !delivered.has(entry));
+      // Switching notifications off mid-send may already have reset the count.
+      heldDropped = Math.max(0, heldDropped - noticePending);
+      noticePending = 0;
+      persistHeld();
+      stats.queueDepth = queueDepth();
+      notifyStatsChanged();
+    }
+    return true;
+  };
+
+  /** Deliver what quiet hours held, once they are over. */
+  const releaseHeld = () => {
+    if (held.length === 0 || digestInFlight || stopping) return;
+    // A timer can fire early, or the window can have been edited.
+    if (isQuietHours(config.quietHours)) {
+      armQuietTimer();
+      return;
+    }
+    // A failed digest waits for its retry timer; trade events must not hurry it.
+    if (Date.now() < retryAt) return;
+    clearQuietTimer();
+    digestInFlight = true;
+    trackSend(sendDigest()).then((sent) => {
+      digestInFlight = false;
+      if (stopping) return;
+      if (sent) {
+        releaseHeld();
+        return;
+      }
+      clearQuietTimer();
+      retryAt = Date.now() + DIGEST_RETRY_MS;
+      quietTimer = setTimeout(() => {
+        quietTimer = null;
+        releaseHeld();
+      }, DIGEST_RETRY_MS);
+      quietTimer.unref?.();
+    });
+  };
+
+  const hold = (text) => {
+    held.push({ text });
+    if (held.length > MAX_QUEUED_MESSAGES) heldDropped += capMessages(held);
+    persistHeld();
+    stats.queueDepth = queueDepth();
+    notifyStatsChanged();
+    armQuietTimer();
   };
 
   /**
@@ -471,8 +546,14 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
    * @param {Object} event
    */
   const handleTradeEvent = (event) => {
-    if (!shouldSendEvent(config, event.type)) return;
+    if (!isEventEnabled(config, event.type)) return;
     const text = formatEvent(event);
+    if (isHeldByQuietHours(config, event.type)) {
+      hold(text);
+      return;
+    }
+    // The window may have ended before its timer ran (a sleeping machine).
+    if (!isQuietHours(config.quietHours)) releaseHeld();
     enqueue(text);
   };
 
@@ -484,20 +565,18 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
       clearTimeout(dailySummaryTimer);
       dailySummaryTimer = null;
     }
+    if (!config.dailySummaryEnabled) return;
 
     const delay = computeDailySummaryDelay(config.dailySummaryHour);
     dailySummaryTimer = setTimeout(() => {
-      // setTimeout callback: a throw in sendDailySummary would crash the
-      // process and skip the reschedule, silently killing all future
-      // summaries. Guard so the daily cadence always continues.
-      try {
-        sendDailySummary();
-      } catch (err) {
+      // A failure must not stop the daily cadence or surface as an unhandled
+      // rejection. Tracked so stop() waits for a summary being built.
+      trackSend(sendDailySummary()).catch((err) => {
         notifierLogger.error(`❌ 📨 Daily summary failed: ${err.message}`, {
           action: 'daily-summary',
           error: err.message,
         });
-      }
+      });
       // Reschedule for next day
       scheduleDailySummary();
     }, delay);
@@ -506,34 +585,12 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
   /**
    * Build and send daily summary
    */
-  const sendDailySummary = () => {
-    if (!config.enabled || !config.telegram.botToken || !config.telegram.chatId) return;
+  const sendDailySummary = async () => {
+    if (!config.enabled || !config.telegram.botToken || !config.telegram.chatId) return true;
 
     const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    const lines = [`📊 *Daily Summary* (${date})\n`];
-
-    // Iterate configured FUNDS (exchange+pair), not just exchanges — an
-    // exchange can carry multiple funds (e.g. BTC-USDC and ETH-USDC), and
-    // productId lives on the fund config block, not the regime config.
-    const funds = getConfiguredFunds();
-    for (const { exchange, pair } of funds) {
-      const fundConfig = getFundConfig(exchange, pair);
-      // Each fund is isolated: one unreadable regime-state.json yields a warning
-      // line instead of aborting the summary (and the stats reset below).
-      try {
-        const state = fundConfig.dryRun === true
-          ? dryRunState.peekState(exchange, pair)
-          : loadFundRegimeState(exchange, pair);
-        lines.push(...formatFundSummaryLines(exchange, pair, state ?? {}, fundConfig));
-      } catch (err) {
-        // The exception text can carry local paths or fragments of the state
-        // file, so the chat gets a fixed line and the detail stays in the log.
-        notifierLogger.warn(`⚠️ 📨 Daily summary could not read ${exchange}/${pair}: ${err.message}`, {
-          action: 'daily-summary', exchange, pair, error: err.message,
-        });
-        lines.push(`*${exchange}* ${escapeTelegramMarkdown(pair)}: state unreadable (see server log)`, '');
-      }
-    }
+    const summary = await buildDailySummary({ requestStatus, logger: notifierLogger });
+    const lines = [`📊 *Daily Summary* (${date})\n`, ...summary.lines];
 
     // Add notification stats
     lines.push(`_Messages today: ${stats.dailySent}, Errors: ${stats.dailyErrors}_`);
@@ -544,7 +601,11 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     stats.dailyResetAt = Date.now();
     notifyStatsChanged();
 
-    sendTelegram(lines.join('\n'));
+    const results = await Promise.all(batchMessages(lines, '\n').map((group) => sendTelegram(group.join('\n'))));
+    const sent = results.every(Boolean);
+    // An undelivered summary keeps its period, so the next one covers it.
+    if (sent) summary.commit();
+    return sent;
   };
 
   /**
@@ -577,6 +638,16 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     // Schedule daily summary
     scheduleDailySummary();
 
+    // Pick up what quiet hours held before a restart.
+    const saved = readNotifierState();
+    // A digest still in flight from before a stop already owns the list.
+    if (!digestInFlight) {
+      held = Array.isArray(saved.held) ? saved.held : [];
+      heldDropped = Number(saved.heldDropped) || 0;
+    }
+    retryAt = 0;
+    releaseHeld();
+
     notifierLogger.info('ℹ️ 📨 Notifier started', { action: 'start' });
   };
 
@@ -594,6 +665,15 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
     if (dailySummaryTimer) {
       clearTimeout(dailySummaryTimer);
       dailySummaryTimer = null;
+    }
+
+    // Held messages stay saved for the next start; switching notifications off
+    // discards them.
+    clearQuietTimer();
+    if (!config.enabled && held.length > 0) {
+      held = [];
+      heldDropped = 0;
+      persistHeld();
     }
 
     // Abandon retry backoff: wake any sleeping retry and refuse further retries.
@@ -647,6 +727,11 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
       // enabled-transition, so a live dailySummaryHour change would
       // otherwise sit unused until the process restarts (issue #426).
       scheduleDailySummary();
+      // The quiet-hours window may have moved or been switched off.
+      // Saved settings may also have fixed what failed the last digest.
+      clearQuietTimer();
+      retryAt = 0;
+      releaseHeld();
     }
     notifyStatsChanged();
   };
@@ -673,7 +758,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
    */
   const getStats = () => ({
     ...stats,
-    queueDepth: queue.length + inFlightMessages,
+    queueDepth: queueDepth(),
     isRunning: !!tradeHandler,
     config: {
       enabled: config.enabled,

@@ -40,15 +40,18 @@ const planBuyCorrection = (allFills, orderId, costDelta, id, baseCurrency) => {
     if (!sell || !Number.isFinite(sell.bodyCostBasis) || !Number.isFinite(sell.bodyPnl)) {
       throw pendingError('linked sell has no committed cost annotation');
     }
-    // A closing TP's consumedBy includes holdback, while bodyCostBasis is
-    // prorated to the actual sold quantity. Preserve that booking's cost
-    // share instead of charging the reserve cost to P&L a second time.
+    // A closing TP's consumedBy includes holdback. A sell flagged
+    // holdbackCostCharged was charged the whole linked cost (fraction 1,
+    // within a cent of rounding); an older one only the sold share, and the
+    // pairing prices its holdback from the corrected buys, so charging more
+    // here would count that cost twice.
     let linkedCost = 0;
     for (const order of orders.values()) {
       linkedCost += order.size > 0 ? order.cost * (order.consumedBy[sellOrderId] || 0) / order.size : 0;
     }
     const fraction = linkedCost > 0 ? sell.bodyCostBasis / linkedCost : NaN;
-    if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1 + 1e-6) {
+    // A whole-cost booking sits at 1 give or take the body's cent rounding.
+    if (!Number.isFinite(fraction) || fraction < 0 || sell.bodyCostBasis > linkedCost * 1.01 + 0.01) {
       throw pendingError('linked sell cost cannot be reconciled from its buys');
     }
     const bookedSize = Number(sell.bodyBookedSize ?? sell.bodyBtcQty) || 0;

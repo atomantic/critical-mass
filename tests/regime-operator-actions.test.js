@@ -59,6 +59,7 @@ const make = (overrides = {}) => {
     }),
     getOrderExecutor: () => ({
       getPendingCounts: () => live.orderExecutor.getPendingCounts?.() ?? { entries: 0, ladderEntries: 0, bodies: 0, total: 0 },
+      getPendingEntries: () => live.orderExecutor.getPendingEntries?.() ?? new Map(),
       getPendingLadderOrders: () => live.orderExecutor.getPendingLadderOrders?.() ?? [],
       cancelBodyTpOrder: (bodyId, orderId) => live.orderExecutor.cancelBodyTpOrder?.(bodyId, orderId) ?? assert.fail('unexpected TP cancel'),
       cancelAllLadderOrders: () => live.orderExecutor.cancelAllLadderOrders?.() ?? assert.fail('unexpected ladder cancel'),

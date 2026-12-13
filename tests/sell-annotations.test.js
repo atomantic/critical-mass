@@ -114,7 +114,7 @@ test('#2602: Transactions rows, pairing totals and the server derivation agree o
   const sum = (key) => rows.reduce((total, row) => total + (row[key] ?? 0), 0);
   const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} vs ${expected}`);
 
-  near(paired.realizedPnL, 30 + 20);
+  near(paired.realizedPnL, 30 + (70 - 100)); // tp-2 pays back its buy's whole cost
   near(paired.realizedAssetPnL, 0.5 - 0.1 + 0.5);
   near(sum('pnl'), paired.realizedPnL);
   near(sum('holdbackAsset'), paired.realizedAssetPnL);
@@ -139,7 +139,8 @@ test('shared fold exposes per-order totals and first non-null annotations withou
   const snapshot = structuredClone(fills);
   assert.deepEqual(foldSellAnnotations(fills.values()), new Map([['tp', {
     orderId: 'tp', size: 3, quote: 360, fee: 0, proceeds: 360,
-    bodyId: 'body', timestamp: 3, pnl: 12, holdback: 0, reservesSold: 0.25, costBasis: 0, untrackedSell: false,
+    bodyId: 'body', timestamp: 3, pnl: 12, holdback: 0, reservesSold: 0.25, costBasis: 0,
+    holdbackCostCharged: false, untrackedSell: false,
   }]]));
   assert.deepEqual(pairCycleFills(fills.values()), pairCycleFills(fills), 'pairing accepts a single-pass iterable');
   assert.deepEqual(fills, snapshot);
