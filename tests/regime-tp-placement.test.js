@@ -907,6 +907,23 @@ describe('TP sell size is capped at the base the wallet holds after base-asset b
     }
   });
 
+  it('a sub-satoshi prorated fee floors the sell instead of rounding it away', () => {
+    const whole = btcBody('buy-1', 0.03);
+    const third = (id) => ({
+      ...whole, id, assetQty: 0.01, costBasis: 500,
+      buyOrders: [{ ...whole.buyOrders[0], assetQty: 0.01, sizeUsdc: 500 }],
+    });
+    const { api } = withFills([baseFeeBuy('buy-1', 0.03, 0.00000001)], { holdbackRatio: 0 });
+    let sold = 0;
+    for (const b of [third('body-a'), third('body-b'), third('body-c')]) {
+      const sized = api.sizeBodyTpAt(b, 51_000);
+      assert.ok(!('dust' in sized));
+      assert.equal(sized.sellQty, 0.00999999);
+      sold += sized.sellQty;
+    }
+    assert.ok(sold <= 0.03 - 0.00000001, 'the three sells fit in the fee-net wallet');
+  });
+
   it('ignores quote fees and base-asset rebates', () => {
     const b = btcBody('buy-1', 0.02);
     const fills = [

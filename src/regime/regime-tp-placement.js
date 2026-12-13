@@ -178,7 +178,11 @@ const createTpPlacement = ({
     const sized = positionSizer.calculateTakeProfitSize(
       body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
     );
-    const heldQty = baseFeeQty > 0 ? Math.max(0, roundAsset(body.assetQty - baseFeeQty)) : body.assetQty;
+    // Floored, never rounded: a prorated sub-satoshi fee must still cost the
+    // sell a satoshi rather than round up past what the wallet holds.
+    const heldQty = baseFeeQty > 0
+      ? Math.max(0, roundAsset(floorToIncrement(body.assetQty - baseFeeQty, 0.00000001)))
+      : body.assetQty;
     const raw = sized.sellQty > heldQty
       ? { sellQty: heldQty, holdbackQty: roundAsset(body.assetQty - heldQty) }
       : sized;
