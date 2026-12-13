@@ -30,12 +30,17 @@ test('npm resolves ignore-scripts from each package with a clean home', async (t
     { directory: '.', prefix: 'docker/pm2' },
   ];
 
-  await Promise.all(checks.map(async ({ directory, prefix }) => {
+  // Settle every npm process before asserting, so teardown never removes a home still in use.
+  const results = await Promise.allSettled(checks.map(({ directory, prefix }) => {
     const args = ['config', 'get', 'ignore-scripts', '--globalconfig', path.join(home, 'global-npmrc')];
     if (prefix) args.push('--prefix', prefix);
-    const { stdout } = await execFileAsync('npm', args, { cwd: path.join(root, directory), env });
-    assert.equal(stdout.trim(), 'true', `cwd=${directory}, prefix=${prefix ?? '(default)'}`);
+    return execFileAsync('npm', args, { cwd: path.join(root, directory), env });
   }));
+  results.forEach((result, i) => {
+    const { directory, prefix } = checks[i];
+    if (result.status === 'rejected') throw result.reason;
+    assert.equal(result.value.stdout.trim(), 'true', `cwd=${directory}, prefix=${prefix ?? '(default)'}`);
+  });
 });
 
 test('Dockerfile disables lifecycle scripts before npm runs in each stage', () => {

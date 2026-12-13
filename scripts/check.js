@@ -15,17 +15,22 @@ const ROOT = path.join(__dirname, '..');
 
 /**
  * Each gate runs its tool directly (installs are validated once, below).
- * `node` gates run a repo script; `npm` gates run in admin/.
+ * `node` gates run a script with Node; `npm` gates run an admin/ package script.
  * @param {string} buildDir where the verification build writes, so a gateway
  *   serving admin/dist is never touched by a check
- * @returns {{name: string, node?: string, npm?: string[], ownsTestGroup?: boolean}[]}
+ * @returns {{name: string, node?: string[], npm?: string[], cwd?: string, ownsTestGroup?: boolean}[]}
  */
 const gates = (buildDir) => [
-  { name: 'backend tests', node: 'scripts/test.js', ownsTestGroup: true },
+  { name: 'backend tests', node: ['scripts/test.js'], ownsTestGroup: true },
   { name: 'admin tests', npm: ['test', '--prefix', 'admin'] },
   { name: 'admin lint', npm: ['run', 'lint', '--prefix', 'admin'] },
-  { name: 'typecheck', node: 'scripts/typecheck.js' },
-  { name: 'build', npm: ['run', 'build', '--prefix', 'admin', '--', '--outDir', buildDir, '--emptyOutDir'] },
+  { name: 'typecheck', node: ['scripts/typecheck.js'] },
+  // Vite runs without a shell so a temporary path containing spaces stays one argument.
+  {
+    name: 'build',
+    node: [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'build', '--outDir', buildDir, '--emptyOutDir'],
+    cwd: path.join(ROOT, 'admin'),
+  },
 ];
 
 const WINDOWS = process.platform === 'win32';
@@ -44,9 +49,9 @@ async function runGate(gate, children) {
     // directory on signal. Call it directly so an npm wrapper cannot hide its
     // exit or make the check finish before that cleanup.
     const command = gate.node ? process.execPath : WINDOWS ? 'npm.cmd' : 'npm';
-    const args = gate.node ? [gate.node] : gate.npm;
+    const args = gate.node ?? gate.npm;
     const child = spawn(command, args, {
-      cwd: ROOT,
+      cwd: gate.cwd ?? ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: !WINDOWS,
       shell: WINDOWS && !gate.node,
@@ -119,7 +124,7 @@ async function main() {
     }
 
     const failed = results.filter((r) => r.code !== 0);
-    for (const r of failed) console.log(`\n===== ${r.name} (${r.node ? `node ${r.node}` : `npm ${r.npm.join(' ')}`}) FAILED =====\n${r.output}`);
+    for (const r of failed) console.log(`\n===== ${r.name} (${r.node ? `node ${r.node.join(' ')}` : `npm ${r.npm.join(' ')}`}) FAILED =====\n${r.output}`);
     console.log('\nSummary:');
     for (const r of results) console.log(`  ${r.code === 0 ? 'PASS' : 'FAIL'}  ${r.name} (${r.seconds}s)`);
     return failed.length ? 1 : 0;

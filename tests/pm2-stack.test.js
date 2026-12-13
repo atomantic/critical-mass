@@ -362,7 +362,10 @@ test('npm upgrade runs both installs concurrently and waits for both before repo
   });
   let settled = false;
   const upgrading = assert.rejects(fixture.run().finally(() => { settled = true; }), /root dependencies/);
-  while (finish.length < 2) await new Promise(resolve => setImmediate(resolve));
+  const deadline = Date.now() + 5000;
+  while (finish.length < 2 && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve));
+  if (finish.length < 2) finish.forEach(resolve => resolve({ status: 1 }));
+  assert.equal(finish.length, 2, 'the admin install must start while the root install is still running');
   finish[0]({ status: 1 });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(settled, false, 'the admin install is still running');

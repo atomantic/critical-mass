@@ -8,6 +8,11 @@ const isLoopbackPeer = (addr) => {
   return mapped === '::1' || mapped === 'localhost' || mapped.startsWith('127.')
 }
 
+// Vite keeps an inherited NODE_ENV, so a shell exporting development or test
+// would ship that build. Forced here rather than in the npm script, which has to
+// run without a POSIX shell.
+if (process.argv.includes('build')) process.env.NODE_ENV = 'production'
+
 // Default ports matching ecosystem.config.cjs
 const UI_PORT = parseInt(process.env.VITE_PORT || '5571')
 const API_PORT = parseInt(process.env.VITE_API_PORT || '5570')
