@@ -4,7 +4,7 @@ import { useUnsavedChanges } from '../lib/routerContext'
 
 // Drafts contain immutable JSON settings from the API. Compare by value so
 // reordering fields in a response or recreating a snapshot does not mark it dirty.
-function equalSettings(a, b) {
+export function equalSettings(a, b) {
   if (Object.is(a, b)) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
   const keys = Object.keys(a)

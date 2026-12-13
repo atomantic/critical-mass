@@ -6,7 +6,7 @@ import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import { errorFieldKeys } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
 import { useState, useRef } from 'react'
-import { useDraftConfig } from '../hooks/useDraftConfig'
+import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import SaveBar from './ui/SaveBar'
@@ -14,6 +14,8 @@ import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
+
+const NOT_APPLIED_WARNING = 'Configuration saved, but the live engine is still using the previous settings. Save again to retry.'
 
 function editableFund(config) {
   if (!config) return config
@@ -31,7 +33,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [errorKeys, setErrorKeys] = useState([])
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
-  const notAppliedSave = useRef(false)
+  // The payload written to disk that the live engine did not take. While it is
+  // set, the draft stays dirty so Save can send it again.
+  const unapplied = useRef(null)
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
   const configUrl = `/api/${exchange}/config${pairQuery}`
   const {
@@ -44,11 +48,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     saved: editableFund(savedConfig),
     save: saveFund,
     scope: configUrl,
-    feedback(type, message) {
-      // A saved-but-not-applied result already raised its own warning.
-      if (type === 'success' && notAppliedSave.current) notAppliedSave.current = false
-      else notify(type, message)
-    },
+    equals: (a, b) => !unapplied.current && equalSettings(a, b),
+    // Not applied keeps the draft by throwing, but the values are on disk: warn.
+    feedback: (type, message) => notify(message === NOT_APPLIED_WARNING ? 'warning' : type, message),
   })
   const canRefreshConfig = () => !getDraftState().dirty && !writing.current
   const refreshConfig = () => {
@@ -101,7 +103,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
 
   async function saveFund(draft, baseline) {
-    const savePayload = buildSavePayload(draft, baseline)
+    const savePayload = buildSavePayload(draft, baseline, unapplied.current)
     if (!Object.keys(savePayload).length) return draft
     writing.current = true
     setErrorKeys([])
@@ -110,12 +112,15 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       const result = data || {}
       const confirmed = savedFund ?? config
       if (kind === 'notApplied') {
-        notAppliedSave.current = true
-        notify('warning', 'Configuration saved, but the live engine is still using the previous settings. Restart the engine to apply it.')
+        // Leaving the saved baseline alone keeps these fields in the next diff.
+        unapplied.current = savePayload
+        onSave?.()
+        throw new Error(NOT_APPLIED_WARNING)
       } else if (kind !== 'applied') {
         setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
         throw new Error(message)
       }
+      unapplied.current = null
       setSavedConfig(confirmed)
       onSave?.()
       return editableFund(confirmed)
@@ -131,6 +136,11 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const handleReset = () => {
     setErrorKeys([])
     reset()
+    // Disk already holds the unapplied values; show them rather than the old baseline.
+    if (unapplied.current) {
+      unapplied.current = null
+      loadConfig()
+    }
   }
 
   // Instant toggles save immediately and acknowledge only the setting they own.

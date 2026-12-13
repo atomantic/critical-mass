@@ -125,9 +125,55 @@ describe('config save response handling', () => {
     await renderFundConfig(render, config, { onSave })
     if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Dry Run' }) : screen.getByRole('button', { name: /Save Configuration/ }))
-    await screen.findByText(/Restart the engine to apply it/)
-    expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
+    await screen.findByText(action === 'toggle' ? /Restart the engine to apply it/ : /Save again to retry/)
+    if (action === 'toggle') expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
+    else expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
     expect(onSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows what is on disk when a not-applied save is discarded', async () => {
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => options.method === 'PUT'
+      ? response(503, { persisted: true, applied: false, error: 'engine starting' })
+      : response(200, { presets: {} }))
+    const stored = { ...config, regime: { ...config.regime } }
+    await renderFundConfig(render, stored)
+    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
+    await screen.findByText(/Save again to retry/)
+    stored.regime.minOrderSizeUsdc = 12
+    fireEvent.blur(screen.getByLabelText('Min Order Size ($)'))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
+    expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+
+  it.each([
+    ['sends the same fields again', '12'],
+    ['sends a value typed back to the old one', String(REGIME_DEFAULTS.minOrderSizeUsdc)],
+  ])('keeps a not-applied save dirty, and the next Save %s', async (_label, retryValue) => {
+    let writes = 0
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => {
+      if (options.method !== 'PUT') return response(200, { presets: {} })
+      writes += 1
+      return writes === 1
+        ? response(503, { persisted: true, applied: false, error: 'engine starting' })
+        : response(200, { success: true, applied: true })
+    })
+    await renderFundConfig(render, config)
+    const field = screen.getByLabelText('Min Order Size ($)')
+    const save = screen.getByRole('button', { name: /Save Configuration/ })
+    fireEvent.change(field, { target: { value: '12' } })
+    fireEvent.click(save)
+    await screen.findByText(/Save again to retry/)
+    expect(save.disabled).toBe(false)
+    fireEvent.change(field, { target: { value: retryValue } })
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await screen.findByText('Settings saved.')
+    const bodies = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([, options]) => JSON.parse(options.body))
+    expect(bodies).toEqual([{ regime: { minOrderSizeUsdc: 12 } }, { regime: { minOrderSizeUsdc: Number(retryValue) } }])
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(save.disabled).toBe(true)
   })
 
   it('disables Dry Run on a running regime fund with a hint, and sends no write', async () => {
