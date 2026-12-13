@@ -38,6 +38,7 @@ const { resolveIpcPort } = require('../engine/ipc-port-defaults');
 const { PORTS, apps: pm2Apps } = require('../../ecosystem.config.cjs');
 const { createLogRotator, getPm2LogPaths } = require('./log-rotator');
 const { createGatewayShutdown, closeGatewayListeners } = require('./gateway-shutdown');
+const { createAdminStatic } = require('./admin-static');
 
 const IGNORED_CHMOD_ERRORS = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM']);
 
@@ -313,16 +314,7 @@ const createGateway = () => {
     res.status(404).json({ success: false, error: 'Not found' });
   });
 
-  app.use(express.static(path.join(__dirname, '..', '..', 'admin', 'dist')));
-
-  app.get('*splat', (req, res) => {
-    const indexPath = path.join(__dirname, '..', '..', 'admin', 'dist', 'index.html');
-    if (fs.existsSync(indexPath)) {
-      res.sendFile(indexPath);
-    } else {
-      res.status(404).send('Admin UI not built. Run: cd admin && npm run build');
-    }
-  });
+  app.use(createAdminStatic(path.join(__dirname, '..', '..', 'admin', 'dist')));
 
   // ============ Error Handling ============
 
