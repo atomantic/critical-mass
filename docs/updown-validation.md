@@ -52,7 +52,8 @@ The operator's manually logged UP-option wins were almost never composite BUYs: 
 ```sh
 node scripts/fetch-updown-candles.js --from 2026-01-15T00:00:00Z --to 2026-11-17T00:00:00Z --out /tmp/flush-1m.json
 node scripts/backtest-flush-setup.js /tmp/flush-1m.json \
-  --split 2026-02-15:2026-04-05,2026-07-10:2026-07-19,2026-08-08:2026-09-26
+  --split 2026-02-15:2026-04-05,2026-07-10:2026-07-19,2026-08-08:2026-09-26 \
+  feePerContract=0.5 slippageBps=2
 ```
 
 Further arguments are `feePerContract=N`, `slippageBps=N` (defaults: the live paper book's, $0.50 a side and 2 bps) and `param=value` rule overrides. `--split` takes inclusive UTC date ranges and reports the entries inside them (`inSample`) and outside them (`outOfSample`).
