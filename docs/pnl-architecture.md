@@ -106,6 +106,12 @@ node scripts/relink-fills.js <exchange> <pair> <baseAsset>           # preview
 node scripts/relink-fills.js <exchange> <pair> <baseAsset> --apply   # engine stopped
 ```
 
+Two cases go beyond that rule. Where the ledger holds more quantity open
+than the bodies do (a sale reduced its body but recorded no consumption), a
+short sale takes that excess, so the ledger's open quantity comes back to the
+bodies'. Where a sale took more than the ledger shows bought by then, it takes
+the earliest later buys and the preview reports the quantity.
+
 The preview prints the per-sale realized figure before and after and the
 sales that move most. `--apply` refuses a plan that does not close (a sale
 with no earlier buy left to take) and copies the ledger beside itself first.

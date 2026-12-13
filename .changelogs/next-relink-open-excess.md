@@ -1,0 +1,1 @@
+- `scripts/relink-fills.js` now also closes funds whose ledger holds more quantity open than their positions do, and reports any quantity sold before the ledger shows it bought.

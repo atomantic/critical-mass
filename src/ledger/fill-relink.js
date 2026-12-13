@@ -11,6 +11,14 @@
  * them (shared/cycle-pairing.mjs), so after a rebuild the per-sale figures sum
  * to the fund's cash-basis total.
  *
+ * The ledger can also hold more quantity open than the bodies do, when a sale
+ * reduced its body but recorded no consumption. Given the bodies' quantity,
+ * the plan lets a sale that is still short take that excess from buys the
+ * ledger holds open, so the ledger's open quantity comes back to the bodies'.
+ *
+ * Where the ledger shows a sale taking more than had been bought by then, the
+ * sale takes the earliest later buys; `lateQty` reports how much.
+ *
  * Which buys a broken sale gets is a rule, not a fact: its surviving links
  * first, then the latest earlier buys nothing else claims, same body first.
  * Pure and side-effect-free; scripts/relink-fills.js reads and writes files.
@@ -52,13 +60,15 @@ const currentLinks = (pairing) => {
 /**
  * @param {any[]} fills - ledger rows
  * @param {string} [baseCurrency]
- * @returns {{closes: boolean, shortSales: Array<{orderId: string, qty: number}>, leftoverQty: number,
+ * @param {{heldQty?: number}} [options] - heldQty: Σ open body quantity; quantity the
+ *   ledger holds open beyond it may be given to sales that are short
+ * @returns {{closes: boolean, lateQty: number, shortSales: Array<{orderId: string, qty: number}>, leftoverQty: number,
  *   changedBuys: Map<string, {consumedBy: Object<string, number>, sellOrderId: string|null}>,
  *   sales: Array<{orderId: string, timestamp: number, size: number, before: number|null, after: number}>,
  *   before: ReturnType<typeof computeRealizedFromCyclePairs>, after: ReturnType<typeof computeRealizedFromCyclePairs>,
  *   rows: any[]}}
  */
-const planRelink = (fills, baseCurrency) => {
+const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
   const pairing = pairCycleFills(fills, baseCurrency);
   const times = lastFillTimes(fills);
   const links = currentLinks(pairing);
@@ -68,30 +78,106 @@ const planRelink = (fills, baseCurrency) => {
   const free = new Map([...pairing.buys.values()].map(b => [b.key, b.size - b.openQty]));
   /** @type {Map<string, Map<string, number>>} */
   const assigned = new Map();
-  const take = (sell, buy, want) => {
-    const qty = Math.min(want, free.get(buy.key) || 0);
+  // Quantity the ledger holds open beyond what the bodies hold.
+  const open = new Map([...pairing.buys.values()].map(b => [b.key, b.openQty]));
+  let openExcess = 0;
+  if (Number.isFinite(heldQty)) {
+    for (const qty of open.values()) openExcess += qty;
+    openExcess = Math.max(0, openExcess - /** @type {number} */ (heldQty));
+  }
+  // A buy order can fill over days. A sale may only take what had filled by
+  // the time it sold, less what earlier sales already took.
+  /** @type {Map<string, Array<{at: number, size: number}>>} */
+  const buyRows = new Map();
+  for (const f of fills) {
+    if (f.side !== 'buy') continue;
+    const key = buyPairKey(f);
+    (buyRows.get(key) || buyRows.set(key, []).get(key)).push({ at: new Date(f.timestamp).getTime(), size: f.size || 0 });
+  }
+  const filledBy = (buy, at) => (buyRows.get(buy.key) || []).reduce((sum, r) => sum + (r.at <= at ? r.size : 0), 0);
+  const take = (sell, buy, want, pool = free, anyTime = false) => {
+    const taken = buy.size - (free.get(buy.key) || 0) - (open.get(buy.key) || 0);
+    const filled = anyTime ? buy.size : filledBy(buy, timeOf(sell.orderId));
+    const qty = Math.min(want, pool.get(buy.key) || 0, filled - taken);
     if (!(qty > SIZE_EPSILON)) return 0;
-    free.set(buy.key, (free.get(buy.key) || 0) - qty);
+    pool.set(buy.key, (pool.get(buy.key) || 0) - qty);
     const bySell = assigned.get(buy.key) || assigned.set(buy.key, new Map()).get(buy.key);
     bySell.set(sell.orderId, (bySell.get(sell.orderId) || 0) + qty);
     return qty;
   };
 
+  // The open excess can sit in buys made after a short sale. Then a later sale
+  // that already claimed one of this sale's earlier buys takes the excess
+  // instead, and hands the earlier buy over.
+  const swapInOpenExcess = (sell, wanted) => {
+    const soldAt = timeOf(sell.orderId);
+    let want = wanted;
+    for (const earlier of latestFirst) {
+      if (!(filledBy(earlier, soldAt) > 0)) continue;
+      for (const [laterId, claimed] of assigned.get(earlier.key) || []) {
+        if (!(want > SIZE_EPSILON)) return wanted - want;
+        const later = pairing.sells.get(laterId);
+        if (!later || timeOf(laterId) <= soldAt) continue;
+        let give = Math.min(want, claimed);
+        for (const openBuy of latestFirst) {
+          if (!(give > SIZE_EPSILON)) break;
+          const qty = take(later, openBuy, give, open);
+          if (!(qty > 0)) continue;
+          const bySell = /** @type {Map<string, number>} */ (assigned.get(earlier.key));
+          bySell.set(laterId, (bySell.get(laterId) || 0) - qty);
+          if (!((bySell.get(laterId) || 0) > SIZE_EPSILON)) bySell.delete(laterId);
+          bySell.set(sell.orderId, (bySell.get(sell.orderId) || 0) + qty);
+          give -= qty;
+          want -= qty;
+        }
+      }
+    }
+    return wanted - want;
+  };
+
   const sells = [...pairing.sells.values()].filter(s => !s.untrackedSell).sort((a, b) => timeOf(a.orderId) - timeOf(b.orderId));
   const latestFirst = [...pairing.buys.values()].sort((a, b) => timeOf(b.key) - timeOf(a.key));
   const shortSales = [];
+  let lateQty = 0;
   for (const sell of sells) {
-    const soldAt = timeOf(sell.orderId);
     let want = Math.max(0, sell.size + sell.holdback - sell.reservesSold);
-    // Its own surviving links first, oldest buy first; never a buy made after the sale.
+    // Its own surviving links first, oldest buy first; never quantity bought after the sale.
     for (const link of links.get(sell.orderId).sort((a, b) => timeOf(a.buy.key) - timeOf(b.buy.key))) {
-      if (timeOf(link.buy.key) <= soldAt) want -= take(sell, link.buy, Math.min(want, link.qty));
+      want -= take(sell, link.buy, Math.min(want, link.qty));
     }
     for (const sameBody of [true, false]) {
       for (const buy of latestFirst) {
         if (!(want > SIZE_EPSILON)) break;
-        if (timeOf(buy.key) > soldAt || (sameBody && (!sell.bodyId || buy.bodyId !== sell.bodyId))) continue;
+        if (sameBody && (!sell.bodyId || buy.bodyId !== sell.bodyId)) continue;
         want -= take(sell, buy, want);
+      }
+    }
+    for (const sameBody of [true, false]) {
+      for (const buy of latestFirst) {
+        if (!(want > SIZE_EPSILON) || !(openExcess > SIZE_EPSILON)) break;
+        if (sameBody && (!sell.bodyId || buy.bodyId !== sell.bodyId)) continue;
+        const taken = take(sell, buy, Math.min(want, openExcess), open);
+        want -= taken;
+        openExcess -= taken;
+      }
+    }
+    if (want > SIZE_EPSILON && openExcess > SIZE_EPSILON) {
+      const swapped = swapInOpenExcess(sell, Math.min(want, openExcess));
+      want -= swapped;
+      openExcess -= swapped;
+    }
+    // Last resort: the ledger shows this sale taking more than had been bought
+    // by then (holdback booked ahead of its buys). Take the earliest later buys
+    // and report the quantity, so the plan still closes.
+    if (want > CLOSE_TOLERANCE) {
+      for (const pool of [free, open]) {
+        for (let i = latestFirst.length - 1; i >= 0 && want > SIZE_EPSILON; i--) {
+          const cap = pool === open ? Math.min(want, openExcess) : want;
+          const taken = take(sell, latestFirst[i], cap, pool, true);
+          want -= taken;
+          lateQty += taken;
+          if (pool === open) openExcess -= taken;
+        }
       }
     }
     if (want > CLOSE_TOLERANCE) shortSales.push({ orderId: sell.orderId, qty: roundAsset(want) });
@@ -115,7 +201,7 @@ const planRelink = (fills, baseCurrency) => {
     if (same) continue;
     const lastSale = Object.keys(next).sort((a, b) => timeOf(a) - timeOf(b)).pop() || null;
     // A partly open buy keeps its stamp: it names the take-profit still resting.
-    changedBuys.set(buy.key, { consumedBy: next, sellOrderId: buy.openQty > 0 ? null : lastSale });
+    changedBuys.set(buy.key, { consumedBy: next, sellOrderId: (open.get(buy.key) || 0) > SIZE_EPSILON ? null : lastSale });
   }
 
   const rows = fills.map((f) => {
@@ -134,6 +220,7 @@ const planRelink = (fills, baseCurrency) => {
     closes: shortSales.length === 0 && Math.abs(leftoverQty) <= CLOSE_TOLERANCE,
     shortSales,
     leftoverQty: roundAsset(leftoverQty),
+    lateQty: roundAsset(lateQty),
     changedBuys,
     sales,
     before: computeRealizedFromCyclePairs(fills, baseCurrency),
