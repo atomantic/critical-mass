@@ -98,6 +98,14 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     await act(async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0)) })
   }
 
+  it('opening a fund issues a single fills/cycles request, not a second one when the first status lands', async () => {
+    await settle()
+    // The fill-refresh debounce is 1.5s; wait past it so a duplicate would be issued.
+    await act(async () => { await new Promise(r => setTimeout(r, 1700)) })
+    const fillsCalls = api.calls.filter(call => new URL(call.url).pathname.endsWith('/regime/fills/cycles'))
+    expect(fillsCalls).toHaveLength(1)
+  })
+
   it('a price-only push re-renders neither the fills table, nor the other charts, orders or config, yet price still updates', async () => {
     await settle()
     const before = snapshot()

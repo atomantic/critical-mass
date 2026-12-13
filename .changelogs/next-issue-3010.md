@@ -1,0 +1,1 @@
+- The admin UI now sends one fills/cycles request when a fund opens instead of two, throttles Sentinel status and alert refreshes during alert bursts, and pauses regime chart buffering while the browser tab is hidden.

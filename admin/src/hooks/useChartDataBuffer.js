@@ -212,9 +212,26 @@ export function useChartDataBuffer(status) {
 
     // Flush immediately on mount (in case cache was loaded)
     flush()
-    // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: batches already-received ticks
-    const interval = setInterval(flush, FLUSH_INTERVAL_MS)
-    return () => clearInterval(interval)
+    // Pause the flush timer while the tab is hidden; flush once on return.
+    let interval = null
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearInterval(interval)
+        interval = null
+        return
+      }
+      flush()
+      if (interval == null) {
+        // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: batches already-received ticks
+        interval = setInterval(flush, FLUSH_INTERVAL_MS)
+      }
+    }
+    onVisibility()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [trimOldData])
 
   // Clear all data

@@ -138,13 +138,16 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const fillMarker = deriveFillMarker(status)
   const fillRefreshRef = useRef(null)
   useEffect(() => {
+    // Wait for the first status snapshot: a null status derives '' and would
+    // latch the ref, so the first real marker would trigger a redundant fetch.
+    if (!status) return
     // Skip the very first run (mount already fetched fills).
     if (fillRefreshRef.current === null) { fillRefreshRef.current = fillMarker; return }
     if (fillRefreshRef.current === fillMarker) return
     fillRefreshRef.current = fillMarker
     const t = setTimeout(() => { fetchFills() }, 1500)
     return () => clearTimeout(t)
-  }, [fillMarker, fetchFills])
+  }, [status, fillMarker, fetchFills])
 
   const isRunning = status?.isRunning
   // First paint waits only for status + config. A socket snapshot that lands
