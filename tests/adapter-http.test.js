@@ -2,7 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, DEFAULT_REQUEST_TIMEOUT_MS } = require('../src/adapters/http');
+const { fetchFixture } = require('./helpers/fetch-fixture');
+const { createExchangeRequester, withAbortTimeout, createNetworkError, createPublicNetworkError, DEFAULT_REQUEST_TIMEOUT_MS } = require('../src/adapters/http');
 
 describe('withAbortTimeout', () => {
   it('uses a 30s default deadline', () => {
@@ -165,4 +166,49 @@ describe('Coinbase private read envelopes', () => {
     assert.deepEqual(await read(), []);
     assert.equal(fetch.mock.callCount(), 6);
   });
+});
+
+describe('createExchangeRequester caller cancellation', () => {
+  const requester = (parseBody) => createExchangeRequester({
+    label: 'Test',
+    buildRequest: () => ({ url: 'http://test.invalid/', options: {} }),
+    parseBody,
+    isPlacement: () => false,
+    clientOrderIdOf: () => '',
+    classifyAck: () => true,
+    toApiError: (response) => response.ok ? null : new Error('exchange error'),
+    // Retries transport failures only, so a rejected status reaches its body read.
+    retryPolicy: (_req, ctx) => ctx.status === undefined ? 0 : null,
+  });
+  const send = (request, signal) => request({ method: 'GET', path: '/', endpoint: '/', signal });
+
+  it('aborts the in-flight fetch at once, without retrying or rewrapping', async (t) => {
+    const controller = new AbortController();
+    let calls = 0;
+    let forwarded = false;
+    t.mock.method(global, 'fetch', fetchFixture((_url, options) => new Promise((_, reject) => {
+      calls++;
+      setImmediate(() => {
+        controller.abort();
+        // Read before the deadline can fire, so only a forwarded signal counts.
+        forwarded = options?.signal?.aborted === true;
+        reject(controller.signal.reason);
+      });
+    })));
+    await assert.rejects(send(requester(), controller.signal), { name: 'AbortError' });
+    assert.equal(forwarded, true);
+    assert.equal(calls, 1);
+  });
+
+  for (const [reader, parseBody] of /** @type {const} */ ([['json', undefined], ['text', JSON.parse]])) {
+    it(`propagates an abort during a rejected response's ${reader}() body read`, async (t) => {
+      const controller = new AbortController();
+      const abortRead = async () => {
+        controller.abort();
+        throw controller.signal.reason;
+      };
+      t.mock.method(global, 'fetch', fetchFixture(() => ({ ok: false, status: 400, [reader]: abortRead })));
+      await assert.rejects(send(requester(parseBody), controller.signal), { name: 'AbortError' });
+    });
+  }
 });

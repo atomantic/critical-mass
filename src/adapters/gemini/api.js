@@ -210,7 +210,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     },
     sleep,
   });
-  const makeRestRequest = (path, payload = {}) => request({ method: 'POST', path, endpoint: `POST ${path}`, payload });
+  const makeRestRequest = (path, payload = {}, signal = undefined) => request({ method: 'POST', path, endpoint: `POST ${path}`, payload, signal });
 
   // Public market-data reads: retried under the read policy, never throttled with the private slot.
   const publicRequest = createPublicRequester({
@@ -657,7 +657,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       signal?.throwIfAborted();
       const params = { limit_trades: PAGE_SIZE, timestamp: Math.floor(sinceMs / 1000) };
       if (symbol) params.symbol = symbol;
-      const trades = await makeRestRequest('/v1/mytrades', params);
+      const trades = await makeRestRequest('/v1/mytrades', params, signal);
 
       // Only a real empty array is an empty page; any other body leaves the scan incomplete.
       if (!Array.isArray(trades)) break;
@@ -772,6 +772,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       label: '[gemini]',
       orderId,
       sumOf: (trade) => trade.size,
+      sleep,
       fetchMatching: async () => {
         const trades = await fetchTradesSince(symbol, sinceMs);
         return trades
