@@ -53,7 +53,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
     )
   }
 
-  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, trainingByIndicator, adaptiveWeights, totalPredictions, totalEvaluated, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
+  const { overall, overallPerp, byWindow, byTimeframe, byIndicator, trainingByIndicator, adaptiveWeights, totalPredictions, totalEvaluated, ringPredictions, totalSkipped, contractAware, primaryWindows, perp: scorecardPerp } = scorecard
   const perp = perpOverride || scorecardPerp
   const primarySet = new Set(primaryWindows || ['1m', '5m'])
 
@@ -110,11 +110,12 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
       <div className="mb-4">
         <div className="flex items-center justify-between mb-1">
           <span className="text-2xs uppercase tracking-wide text-gray-400">UP precision (options)</span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1" title={`Streak of ${overall?.streakWindow ?? '5m'} outcomes`}>
             <StreakIcon size={14} className={streakColor} />
             <span className={`text-xs font-mono ${streakColor}`}>
               {overall?.streak > 0 ? `+${overall.streak}` : overall?.streak ?? 0}
             </span>
+            <span className="text-2xs text-gray-400">{overall?.streakWindow ?? '5m'}</span>
           </div>
         </div>
         <div className="flex items-center justify-between mb-1">
@@ -134,13 +135,13 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
           />
         </div>
         <div className="flex justify-between text-xs text-gray-400">
-          <span title="Each prediction is evaluated at 1m, 5m, 15m, and 1h windows">{totalEvaluated} outcomes</span>
+          <span title="Recent outcome buffer only. Each call is evaluated at 1m, 5m, 15m, and 1h windows">{totalEvaluated} outcomes{ringPredictions != null && ` / ${ringPredictions} recent calls`}</span>
           <span className="text-green-400">{overall?.correct ?? 0}W</span>
           <span className="text-red-400">{overall?.incorrect ?? 0}L</span>
         </div>
         <div className="flex justify-between text-xs text-gray-400 mt-1">
-          <span>{totalPredictions} UP calls</span>
-          <span>{totalSkipped} skip</span>
+          <span title="Last 7 daily journals plus this session">{totalPredictions} UP calls (7d+)</span>
+          <span title="Last 7 daily journals plus this session">{totalSkipped} skip (7d+)</span>
         </div>
         {(overall?.avgCorrectBps > 0 || overall?.avgIncorrectBps > 0) && (
           <div className="flex justify-between text-xs text-gray-400 mt-0.5">

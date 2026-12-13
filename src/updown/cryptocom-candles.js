@@ -15,7 +15,7 @@
  * - A minute that needs its REST candle and still has none after two minutes of
  *   asking (and at least two minutes after it ended) is a gap: it is left out. Giving
  *   up is not progress, so later minutes do not wait afresh; a poll after a pause (a
- *   wake from sleep) asks afresh for two minutes, and one request can catch up 300 minutes.
+ *   wake from sleep) asks afresh for two minutes, and catches up forward, 300 minutes a request.
  * - With a Coinbase witness (`getCoinbaseMinute`), every 1m bar carries `coinbase`:
  *   the extremes Coinbase saw that minute, `{low, high, complete}`, or null when
  *   unknown. An index bar takes it from the gateway's 1s bars. A substitute, which
@@ -482,26 +482,34 @@ const createCryptocomCandles = ({
     return false;
   };
 
-  /** REST 1m candles from the waiting minute on; one fetched before it was due is unfinished. */
+  /**
+   * REST 1m candles from the waiting minute on; one fetched before it was due is
+   * unfinished. One request pages forward at most MAX_PAGE minutes, so after a long
+   * sleep nothing is left unasked.
+   * @returns {Promise<number | null>} the last minute asked for, when later ended ones remain
+   */
   const fetchRest = async (mine) => {
     const asked = now();
-    if (asked - lastFetchAt < FETCH_INTERVAL_MS) return;
+    if (asked - lastFetchAt < FETCH_INTERVAL_MS) return null;
     lastFetchAt = asked;
     const count = Math.min(MAX_PAGE, Math.round((floorMinute(asked) - next) / MINUTE_MS) + 2);
+    const endTs = Math.min(asked, next + MAX_PAGE * MINUTE_MS - 1);
     // Coinbase is asked whenever a waiting minute will be a substitute it has no word on yet, so
     // every one is asked for in the request that brings its BTC_USD candle, even behind a minute
     // waiting for volume.
-    const ended = floorMinute(asked) - MINUTE_MS;
+    const latest = floorMinute(asked) - MINUTE_MS;
+    const ended = Math.min(latest, floorMinute(endTs));
     const unwitnessed = (t) => (live.get(t)?.n ?? 0) < MIN_INDEX_VALUES && !restWitnesses.has(t) && !getCoinbaseMinute?.(t)?.complete;
     let ask = false;
     for (let t = next; getCoinbaseMinute && t <= ended && !ask; t += MINUTE_MS) ask = unwitnessed(t);
     const [fetched, witnessed] = await Promise.all([
-      quietly('BTC_USD', () => fetchCandles('1m', { count, endTs: asked })),
+      quietly('BTC_USD', () => fetchCandles('1m', { count, endTs })),
       ask ? fetchWitnesses(next, ended) : Promise.resolve(new Map()),
     ]);
-    if (mine !== generation) return;
+    if (mine !== generation) return null;
     for (const c of fetched) if (c.timestamp >= next && c.timestamp + MINUTE_MS + FINALIZE_DELAY_MS <= asked) rest.set(c.timestamp, c);
     for (const [t, w] of witnessed) if (t >= next) restWitnesses.set(t, w);
+    return ended < latest ? ended : null;
   };
 
   const run = async () => {
@@ -520,10 +528,14 @@ const createCryptocomCandles = ({
       await witnessSeed(mine);
       if (mine !== generation) return;
     }
-    if (finalizeDue()) {
-      await fetchRest(mine);
+    let waiting = finalizeDue();
+    while (waiting) {
+      const through = await fetchRest(mine);
       if (mine !== generation) return;
-      finalizeDue();
+      waiting = finalizeDue();
+      // A whole page settled with more behind it: ask for the next one now.
+      if (through === null || next <= through) break;
+      lastFetchAt = -Infinity;
     }
     // Refill the gaps once every completed minute is in, so the seed ends where the live bars do.
     if (gaps.size && floorMinute(now()) === next) await seed(mine);

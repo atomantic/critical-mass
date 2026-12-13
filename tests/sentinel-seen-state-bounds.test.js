@@ -139,6 +139,24 @@ describe('Sentinel seen-state resource bounds', () => {
     assert.equal(writes.at(-1).seenGuidsVersion, 2);
   });
 
+  it('keeps the v1 cutoff across a failed first poll and a restart', async () => {
+    const item = { ...makeItem('still-in-feed', { matching: true }), pubDate: new Date(Date.now() - 60_000).toISOString() };
+    const saved = { seenGuidsVersion: 1, seenGuids: {}, lastSuccessfulFetchAt: new Date().toISOString() };
+
+    for (const enabled of [1, 0]) {
+      const down = makeService({ items: { items: [], enabled, succeeded: 0, failed: enabled, failures: [] }, saved });
+      await down.service.forcePoll();
+      // A poll with no feeds writes nothing, leaving the v1 state on disk.
+      const onDisk = down.writes.at(-1) ?? saved;
+      assert.equal(onDisk.seenGuidsVersion, 1);
+
+      const resumed = makeService({ items: [item], saved: onDisk });
+      await resumed.service.forcePoll();
+      assert.equal(resumed.service.getAlerts().length, 0);
+      assert.equal(resumed.writes.at(-1).seenGuidsVersion, 2);
+    }
+  });
+
   it('evicts the oldest entries FIFO beyond the count cap', async () => {
     const countItems = Array.from({ length: MAX_SEEN_GUIDS + 25 }, (_, i) =>
       makeItem(`count-${i}`, { source: null, matching: i === MAX_SEEN_GUIDS + 24 }));

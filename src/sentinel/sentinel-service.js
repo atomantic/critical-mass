@@ -137,7 +137,8 @@ const createSentinelService = (io, deps) => {
 
   const saveExtraState = () => {
     return {
-      seenGuidsVersion: SEEN_GUID_STATE_VERSION,
+      // Stays 1 until the first successful poll, so a restart keeps the legacy cutoff.
+      seenGuidsVersion: legacyDigestState ? 1 : SEEN_GUID_STATE_VERSION,
       seenGuids: Object.fromEntries(seenGuids),
       lastSuccessfulFetchAt,
       lastFullySuccessfulPollAt,
@@ -228,7 +229,6 @@ const createSentinelService = (io, deps) => {
     const afterLongGap = gapSinceFetch > MAX_SEEN_AGE_MS;
     // v1 digests can't be matched; items published before the last successful fetch were already seen.
     const legacyCutoff = legacyDigestState && lastSuccessfulFetchAt ? Date.parse(lastSuccessfulFetchAt) : -Infinity;
-    legacyDigestState = false;
     const staleBefore = Date.now() - MAX_SEEN_AGE_MS;
 
     // Pass 1 (synchronous): refresh/suppress already-known items and collect keyword matches.
@@ -335,7 +335,11 @@ const createSentinelService = (io, deps) => {
       failures: fetched.failures.map(f => ({ feed: String(f.feed), category: String(f.category) })),
     };
     feedFailureCount += fetched.failed;
-    if (fetched.succeeded > 0) lastSuccessfulFetchAt = now;
+    if (fetched.succeeded > 0) {
+      lastSuccessfulFetchAt = now;
+      // Only a poll that fetched and committed has re-seen the v1 items under v2 keys.
+      legacyDigestState = false;
+    }
     if (fetched.enabled > 0 && fetched.failed === 0) lastFullySuccessfulPollAt = now;
     const allFailed = fetched.enabled > 0 && fetched.succeeded === 0;
     if (allFailed) failedPollCount++;
