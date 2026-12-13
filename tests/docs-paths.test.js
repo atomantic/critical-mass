@@ -31,7 +31,8 @@ const PLACEHOLDER_RE = /X\.Y\.Z/;
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 // Tracked files only, so untracked build output and node_modules never count.
-const tracked = new Set(execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean));
+// -z keeps non-ASCII paths literal instead of quoting them.
+const tracked = new Set(execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean));
 const SOURCE_RE = /\.(?:js|jsx|mjs|cjs|ts|json|sh|ya?ml|css|html)$/;
 const LOCKFILE_RE = /(?:^|\/)package-lock\.json$/;
 // Backticked camelCase or UPPER_SNAKE names; shell variables in examples go in the allowlist.
@@ -108,16 +109,25 @@ test('every relative markdown link in the docs resolves, including anchors', () 
 
 test('every backticked function or constant name in the docs appears in tracked source', () => {
   const uses = [];
+  const pinned = [];
   for (const doc of docFiles) {
     read(doc).split('\n').forEach((line, index) => {
       for (const match of line.matchAll(/`([^`\s]+)`/g)) {
-        const name = match[1];
-        if (SYMBOL_RE.test(name) && !SYMBOL_ALLOWLIST.has(name)) uses.push({ doc, line: index + 1, name });
+        const token = match[1];
+        // "src/x/file.js:name" pins the name to that file, so it must be defined there.
+        const pin = token.match(/^((?:src|shared|engines|scripts|tests)\/[\w./-]+\.m?jsx?):([A-Za-z_$][\w$]*)$/);
+        if (pin) { pinned.push({ doc, line: index + 1, file: pin[1], name: pin[2] }); continue; }
+        if (SYMBOL_RE.test(token) && !SYMBOL_ALLOWLIST.has(token)) uses.push({ doc, line: index + 1, name: token });
       }
     });
   }
   const found = namesFoundInSource(new Set(uses.map((use) => use.name)));
   const missing = uses.filter((use) => !found.has(use.name)).map((use) => `${use.doc}:${use.line} ${use.name}`);
+  for (const use of pinned) {
+    if (!tracked.has(use.file) || !new RegExp(`(?<![A-Za-z0-9_$])${use.name}(?![A-Za-z0-9_$])`).test(read(use.file))) {
+      missing.push(`${use.doc}:${use.line} ${use.file}:${use.name}`);
+    }
+  }
   assert.deepEqual(missing, []);
 });
 
@@ -139,15 +149,21 @@ test('every bare file name in the AGENTS.md module index exists under its src/<d
   assert.deepEqual(missing, []);
 });
 
-test('every root-level or config file name in the docs is a tracked file', () => {
+test('every bare code, config or doc file name in the docs is a tracked file', () => {
+  // Most bare names are subdirectory files, so a bare name passes when a tracked file has that basename.
+  // Runtime data (state.json under data/) is untracked, so only the package and tsconfig JSON family is checked.
   const basenames = new Set([...tracked].map((rel) => path.posix.basename(rel)));
+  const CONFIG_JSON_RE = /^(?:package(?:-lock)?|tsconfig[\w.-]*|jsconfig)\.json$/;
   const missing = [];
   for (const doc of docFiles) {
     read(doc).split('\n').forEach((line, index) => {
-      if (HISTORICAL_RE.test(line)) return;
-      // Data files (state.json, config.json) live under data/ and are not tracked, so only code, config and docs count.
-      for (const match of line.matchAll(/`([\w.-]+\.(?:js|mjs|cjs|jsx|ts|ya?ml|sh|md))`/g)) {
-        if (!basenames.has(match[1])) missing.push(`${doc}:${index + 1} ${match[1]}`);
+      for (const match of line.matchAll(/`([\w.-]+\.(?:js|mjs|cjs|jsx|ts|ya?ml|sh|md|json))`/g)) {
+        const name = match[1];
+        if (name.endsWith('.json') && !CONFIG_JSON_RE.test(name)) continue;
+        // A name described as removed or retired (up to the end of its clause) is history, not a live reference.
+        const clause = line.slice(match.index + match[0].length).split(/[;.]/)[0];
+        if (HISTORICAL_RE.test(clause)) continue;
+        if (!basenames.has(name)) missing.push(`${doc}:${index + 1} ${name}`);
       }
     });
   }
