@@ -14,8 +14,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const os = require('node:os');
 
 const { PORTS } = require('../ecosystem.config.cjs');
+const { pinUmbrel } = require('../scripts/pin-umbrel.js');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const IMAGE_REPOSITORY = 'ghcr.io/atomantic/critical-mass';
@@ -103,6 +105,28 @@ describe('Umbrel packaging contract', () => {
         /^\/atomantic\/critical-mass\/main\/(.+)$/, 'repository file on main');
       assert.ok(tracked.has(file), `gallery screenshot must be tracked: ${file}`);
       assert.ok(fs.statSync(path.join(REPO_ROOT, file)).isFile(), `gallery screenshot is missing: ${file}`);
+    }
+  });
+
+  it('pin script on a fixture tag and digest leaves a manifest pair that satisfies the contract', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pin-umbrel-'));
+    try {
+      fs.mkdirSync(path.join(root, 'umbrel'));
+      for (const file of ['docker-compose.yml', 'umbrel-app.yml']) {
+        fs.copyFileSync(path.join(REPO_ROOT, 'umbrel', file), path.join(root, 'umbrel', file));
+      }
+      const digest = `sha256:${'ab'.repeat(32)}`;
+      const originalApp = read('umbrel/umbrel-app.yml');
+      assert.equal(pinUmbrel({ root, tag: 'v9.9.9', digest }), '9.9.9');
+
+      const compose = fs.readFileSync(path.join(root, 'umbrel', 'docker-compose.yml'), 'utf8');
+      const app = fs.readFileSync(path.join(root, 'umbrel', 'umbrel-app.yml'), 'utf8');
+      assert.match(compose, new RegExp(`^\\s*image: ${IMAGE_REPOSITORY}:v9\\.9\\.9@${digest}$`, 'm'));
+      assert.match(app, /^version: "9\.9\.9"$/m);
+      assert.equal(app.split('\n').length, originalApp.split('\n').length, 'version rewrite must not change line structure');
+      assert.throws(() => pinUmbrel({ root, tag: '9.9.9', digest }), /Tag must be vX\.Y\.Z/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -213,3 +213,26 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Summarize Umbrel image pin
+        env:
+          IMAGE_REF: ghcr.io/${{ github.repository }}:${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          DIGEST="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_REF")"
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not read the index digest for ${IMAGE_REF}"
+            exit 1
+          fi
+          {
+            echo "## Umbrel image pin"
+            echo
+            echo "Index digest: \`${DIGEST}\`"
+            echo
+            echo '```'
+            echo "image: ghcr.io/${{ github.repository }}:${RELEASE_TAG}@${DIGEST}"
+            echo '```'
+            echo
+            echo "Pin it with: \`node scripts/pin-umbrel.js ${RELEASE_TAG} ${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
