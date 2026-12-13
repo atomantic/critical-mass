@@ -1556,8 +1556,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const volAdj = tpOptimizer.recordVolatilitySample({
         atr5m: marketState.atr5m,
         lastPrice: marketState.lastPrice,
-        realizedVol: marketState.realizedVol,
-        volBaseline: marketState.volBaseline,
       });
       if (volAdj) handleTpAdjustment(volAdj);
     }
