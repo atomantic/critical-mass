@@ -8,7 +8,7 @@ import { truncId } from './tradeRules'
 function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { draft, importError, matchSuggestions, buttonState, close, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
-  const { order, importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
+  const { order, importTab, selectedMatch, remainderAsReserves, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
 
   return (
     <div className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30">
@@ -130,6 +130,8 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
           suggestions={matchSuggestions}
           selectedMatch={selectedMatch}
           onToggle={toggleMatch}
+          remainderAsReserves={remainderAsReserves}
+          onRemainderAsReservesChange={(value) => updateDraft({ remainderAsReserves: value })}
           baseCurrency={baseCurrency}
           quoteCurrency={quoteCurrency}
         />

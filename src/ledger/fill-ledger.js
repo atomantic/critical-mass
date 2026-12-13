@@ -1234,6 +1234,13 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const getDerivedRealizedPnL = () => computeRealizedFromCyclePairs();
 
   /**
+   * Realized P&L of the named sell orders under the cycle pairing (issue #3088).
+   * @param {Iterable<string>} sellOrderIds
+   * @returns {Map<string, number|null>}
+   */
+  const getSellRealizedPnL = (sellOrderIds) => realized.realizedPnlBySell(fills, sellOrderIds, baseCurrency);
+
+  /**
    * Count unique buy ORDERS in the current cycle regardless of body ownership.
    * In celestial mode every engine buy is body-owned, so a count that excluded
    * body-owned buys returned 0 and zeroed the restored cycleBuys counter. This matches the live commitBuyAccounting, which increments
@@ -1281,6 +1288,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     previewRecalculateCycles,
     computeRealizedFromCyclePairs,
     getDerivedRealizedPnL,
+    getSellRealizedPnL,
     updateFillCycleId,
     getBuyOrderConsumption,
     recordBuyConsumption,
