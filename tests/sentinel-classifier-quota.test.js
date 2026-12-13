@@ -92,6 +92,24 @@ describe('Sentinel AI provider selection and cancellation', () => {
     assert.equal(status.recordSuccess.mock.callCount(), 0);
   });
 
+  it('treats an unusable 200 response as a failure, not a success', async () => {
+    const fixture = loadClassifier({
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'not json' } }] }) }),
+    });
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    assert.equal(await fixture.classifier.classifyByAI(item, aiConfig, undefined, status), null);
+    assert.deepEqual(status.recordError.mock.calls.map((call) => call.arguments), [['provider returned no usable classification']]);
+    assert.equal(status.recordSuccess.mock.callCount(), 0);
+  });
+
+  it('does not record a cancelled poll as a provider error', async () => {
+    const deadline = new AbortController();
+    const fixture = loadClassifier({ beforeRead: () => deadline.abort() });
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    assert.equal(await fixture.classifier.classifyByAI(item, aiConfig, deadline.signal, status), null);
+    assert.equal(status.recordError.mock.callCount(), 0);
+  });
+
   it('cancels the in-flight provider request when the poll signal aborts', async () => {
     const deadline = new AbortController();
     let signalForRequest;

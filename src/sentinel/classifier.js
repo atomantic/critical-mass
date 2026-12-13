@@ -25,9 +25,11 @@ const warnedPolls = new WeakSet();
  * @param {{ recordError: (error: string) => void } | undefined} [status]
  */
 const warnProviderConfig = (error, deadlineSignal, status) => {
+  // A cancelled poll is not a provider failure: record and log nothing.
+  if (deadlineSignal?.aborted) return;
   status?.recordError(error);
   if (deadlineSignal) {
-    if (deadlineSignal.aborted || warnedPolls.has(deadlineSignal)) return;
+    if (warnedPolls.has(deadlineSignal)) return;
     warnedPolls.add(deadlineSignal);
   }
   classifierLogger.warn(`⚠️ Sentinel AI classification skipped: ${error}`, {
@@ -206,12 +208,24 @@ Return:
       }
       throw new Error(result.error);
     }
-    status?.recordSuccess();
 
+    // Unusable content is a failure, so the messages never echo provider text.
     const json = extractJsonObject(stripThinkBlocks(result.content));
-    if (json === null) return null;
-
-    const parsed = JSON.parse(json);
+    if (json === null) {
+      warnProviderConfig('provider returned no usable classification', deadlineSignal, status);
+      return null;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      warnProviderConfig('provider returned an unparseable classification', deadlineSignal, status);
+      return null;
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      warnProviderConfig('provider returned an unparseable classification', deadlineSignal, status);
+      return null;
+    }
 
     // Validate against the enum rather than defaulting severity to 'info' — a missing/
     // invalid severity must fall back to the keyword classification via resolveSeverity()
@@ -219,6 +233,7 @@ Return:
     const rawSeverity = typeof parsed.severity === 'string' ? parsed.severity.toLowerCase().trim() : null;
     const rawCategory = typeof parsed.category === 'string' ? parsed.category.toLowerCase().trim() : null;
 
+    status?.recordSuccess();
     return {
       category: VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'other',
       severity: VALID_SEVERITIES.has(rawSeverity) ? rawSeverity : null,
