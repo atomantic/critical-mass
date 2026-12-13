@@ -101,9 +101,9 @@ const summarizePosition = (state) => {
  *   writeJSON: (p: string, d: any) => void, backtestPath?: string, backtestMethod?: string,
  *   params?: typeof UP_DIP_PARAMS | import('./swing-dip-setup').SwingDipParams, logger?: {warn: Function}, onChange?: () => void,
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
- *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void, onEvent?: (event: any) => void}} deps
+ *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void, onEvent?: (event: any) => void, flatSignal?: boolean}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent, flatSignal = true }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -287,12 +287,13 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     const book = needsReset
       ? gate({ action: 'STAND_ASIDE', reasons: ['needs reset: this book was priced differently'] })
       : gate(rule.decide({ features, position: state.position, now, halfSpread, lastExitAt: state.lastExitAt, params, pick }));
-    const { decision: signal } = gate(rule.decide({ features, position: null, now, halfSpread, params, pick }));
+    // Display only: an offline replay turns it off so its rule runs once a bar.
+    const signal = flatSignal ? gate(rule.decide({ features, position: null, now, halfSpread, params, pick })).decision : null;
     return { now, features, decision: book.decision, signal, filter: book.filter,
       latest: { at: now, decision: book.decision, signal, features, ...(entryFilter ? { filter: book.filter } : {}) } };
   };
   // ENTER is usually a one-bar window; keep the last one so it can still be seen afterwards.
-  const entrySignal = ({ now, features, signal }) => (signal.action === 'ENTER' ? { at: now, btc: features?.price ?? null, contract: signal.contract, bookHeld: !needsReset && !!state.position } : null);
+  const entrySignal = ({ now, features, signal }) => (signal?.action === 'ENTER' ? { at: now, btc: features?.price ?? null, contract: signal.contract, bookHeld: !needsReset && !!state.position } : null);
 
   /** The rule's saved state, less its bar cursor, which moves every minute. */
   const ruleSignature = () => (rule.getState ? JSON.stringify({ ...rule.getState(), lastBarTs: 0 }) : '');

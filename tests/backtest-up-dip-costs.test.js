@@ -190,6 +190,14 @@ describe('backtest parity with up-dip-paper (#2818)', () => {
     assert.deepEqual(resZeroSpread.fills.map(f => f.side), ['enter', 'add'], 'ADD allowed when px + halfSpread < ceiling');
   });
 
+  it('asks a research rule once a bar (#2999)', () => {
+    const t0 = Date.parse('2026-06-02T12:00:00Z');
+    const c = [bar(t0, 64000), bar(t0 + MIN, 64000), bar(t0 + 2 * MIN, 64000)];
+    const asked = [];
+    simulate(c, [null, null, null], 0, 3, UP_DIP_PARAMS, { decide: (_, i) => { asked.push(i); return { action: 'HOLD', reasons: [] }; }, halfSpread: 0 });
+    assert.deepEqual(asked, [0, 1, 2]);
+  });
+
   it('passes halfSpread and pick into signalAgreement', () => {
     const t0 = Date.parse('2026-06-02T12:00:00Z');
     const c = [bar(t0, 64700)];

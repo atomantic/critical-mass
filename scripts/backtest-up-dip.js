@@ -67,8 +67,7 @@ const parseSpread = (raw) => {
 /**
  * Run the live paper book (up-dip-paper.js) over candles[from..to), so fills, spread,
  * knock-outs, expiry and gaps are priced by the code the gateway runs. `decide`
- * defaults to decideUpDip; research variants wrap it (it also receives the bar index,
- * and is asked twice a bar: for the book and for the flat-market signal).
+ * defaults to decideUpDip; research variants wrap it (it also receives the bar index).
  * `halfSpread` is BTC dollars a side; `pick` chooses the contract.
  * @param {Array<{timestamp: number, open: number, high: number, low: number, close: number}>} candles
  * @param {Array<Parameters<typeof decideUpDip>[0]['features']>} features
@@ -99,6 +98,7 @@ function simulate(candles, features, from, to, params, { decide = decideUpDip, h
       if (e.action === 'FILLED_ENTER') fills.push({ at: e.at, side: 'enter', price: e.btc })
       else if (e.action === 'FILLED_ADD') fills.push({ at: e.at, side: 'add', price: e.btc })
     },
+    flatSignal: false,
     label: 'up-dip backtest',
   })
   for (; i < to; i++) {
