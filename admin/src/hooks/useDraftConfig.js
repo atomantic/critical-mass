@@ -61,6 +61,9 @@ export function useDraftConfig({
     if (!current.current.saving) commit(pristine(current.current.latest))
   }
 
+  // Replace the form with a read the caller has just confirmed.
+  const adopt = value => commit(pristine(value))
+
   const getDraftState = useCallback(() => current.current, [])
   const submit = async ({ edit, patch, context } = {}) => {
     const form = current.current
@@ -95,5 +98,5 @@ export function useDraftConfig({
     }
   }
 
-  return { draft: state.draft, baseline: state.baseline, setField, dirty: state.dirty, saving: state.saving, reset, submit, getDraftState }
+  return { draft: state.draft, baseline: state.baseline, setField, dirty: state.dirty, saving: state.saving, reset, adopt, submit, getDraftState }
 }

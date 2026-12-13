@@ -44,7 +44,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   } = useOwnedResource(configUrl, { errorMessage: 'Configuration is unavailable' })
   const loadError = configError || (!configLoading && !savedConfig ? 'Configuration is unavailable' : null)
 
-  const { draft, baseline, dirty: isDirty, saving, setField, reset, submit, getDraftState } = useDraftConfig({
+  const { draft, baseline, dirty: isDirty, saving, setField, reset, adopt, submit, getDraftState } = useDraftConfig({
     saved: editableFund(savedConfig),
     save: saveFund,
     scope: configUrl,
@@ -133,13 +133,18 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     if (isDirty && !writing.current) return submit()
   }
 
-  const handleReset = () => {
+  const handleReset = async () => {
+    if (writing.current) return
     setErrorKeys([])
-    reset()
-    // Disk already holds the unapplied values; show them rather than the old baseline.
-    if (unapplied.current.delete(configUrl)) {
-      loadConfig()
-    }
+    if (!unapplied.current.has(configUrl)) return reset()
+    // Disk already holds the unapplied values, so discard to what a reload
+    // returns. A failed reload keeps the draft and its retry payload.
+    writing.current = true
+    const stored = await loadConfig()
+    writing.current = false
+    if (!stored) return
+    unapplied.current.delete(configUrl)
+    adopt(editableFund(stored))
   }
 
   // Instant toggles save immediately and acknowledge only the setting they own.

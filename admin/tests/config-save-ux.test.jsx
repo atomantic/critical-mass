@@ -142,6 +142,13 @@ describe('config save response handling', () => {
     await screen.findByText(/Save again to retry/)
     stored.regime.minOrderSizeUsdc = 12
     fireEvent.blur(screen.getByLabelText('Min Order Size ($)'))
+    // A failed reload keeps the draft, so the save can still be retried.
+    const online = fetch
+    vi.stubGlobal('fetch', vi.fn(async () => response(500, { error: 'offline' })))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
+    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
+    vi.stubGlobal('fetch', online)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
     expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
     expect(screen.queryByText('Unsaved changes')).toBeNull()
