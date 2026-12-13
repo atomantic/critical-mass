@@ -26,6 +26,14 @@ describe('scripts load', () => {
     assert.ok(guarded.length > 0);
   });
 
+  it('every top-level script is guarded or listed in EXECUTES_ON_IMPORT', () => {
+    const unguarded = fs.readdirSync(scriptsDir)
+      .filter((name) => name.endsWith('.js'))
+      .filter((name) => !/require\.main\s*===\s*module/.test(fs.readFileSync(path.join(scriptsDir, name), 'utf8')))
+      .filter((name) => !(name in EXECUTES_ON_IMPORT));
+    assert.deepEqual(unguarded, [], 'scripts run on import; add a require.main === module guard or list them in EXECUTES_ON_IMPORT');
+  });
+
   for (const name of guarded) {
     it(`${name} loads without throwing`, () => {
       const file = path.join(scriptsDir, name);
