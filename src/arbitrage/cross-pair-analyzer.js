@@ -32,7 +32,13 @@ const { convertThroughBook, midRate, midPrice, spreadBps, isUsableBook } = requi
 
 /** Books wider than this do not set the venue reference price. */
 const REFERENCE_MAX_SPREAD_BPS = 200;
+/** An alerting route's BTC books must be received this close together. */
 const MAX_BOOK_SKEW_MS = 5_000;
+/**
+ * All of an alerting route's books, slower-moving FX legs included. Wide enough
+ * for a six-leg route at the slowest venue spacing (Kraken, ~1.1s a book).
+ */
+const MAX_ROUTE_SKEW_MS = 10_000;
 
 const DEFAULT_SIZE_GRID_USD = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
 
@@ -170,13 +176,11 @@ const analyzeVenue = ({
   minAlertNotionalUsd = 0,
 }) => {
   const { home, asset } = plan;
-  const booksAlign = (symbols) => {
-    if (!bookFetchedAt) return true;
-    const timestamps = symbols.map((symbol) => bookFetchedAt[symbol]);
-    return timestamps.every(Number.isFinite)
-      && Math.max(...timestamps) - Math.min(...timestamps) <= MAX_BOOK_SKEW_MS;
+  /** Receipt-time span of these books; NaN when one has no receipt time. */
+  const spanMs = (symbols) => {
+    const timestamps = symbols.map((symbol) => bookFetchedAt?.[symbol] ?? NaN);
+    return Math.max(...timestamps) - Math.min(...timestamps);
   };
-  const comparedSymbols = new Map();
   const alertSizes = minAlertNotionalUsd > 0
     ? [...new Set([...sizeGridUsd, minAlertNotionalUsd])].sort((a, b) => a - b)
     : sizeGridUsd;
@@ -263,10 +267,6 @@ const analyzeVenue = ({
   for (const pair of pairs) {
     const market = plan.assetMarkets.find((m) => m.symbol === pair.symbol);
     const book = books[pair.symbol];
-    const conversionSymbols = pair.executable
-      ? plan.paths[market.quote].filter((leg) => !leg.market.synthetic).map((leg) => leg.market.symbol)
-      : [];
-    comparedSymbols.set(pair.symbol, [pair.symbol, ...conversionSymbols]);
     pair.priceBasis = null;
     pair.buyPrice = null;
     pair.sellPrice = null;
@@ -292,8 +292,7 @@ const analyzeVenue = ({
   // Edge against the best executable price on any OTHER pair of the venue:
   // sell here and buy back elsewhere, or buy here and sell elsewhere.
   for (const pair of pairs) {
-    const others = pairs.filter((p) => p !== pair && p.priceBasis === 'executable'
-      && booksAlign([...comparedSymbols.get(pair.symbol), ...comparedSymbols.get(p.symbol)]));
+    const others = pairs.filter((p) => p !== pair && p.priceBasis === 'executable');
     const bestBuyElsewhere = Math.min(...others.map((p) => p.buyPrice).filter(Number.isFinite));
     const bestSellElsewhere = Math.max(...others.map((p) => p.sellPrice).filter(Number.isFinite));
     const sellEdge = Number.isFinite(pair.sellPrice) && Number.isFinite(bestBuyElsewhere) ? ((pair.sellPrice - bestBuyElsewhere) / bestBuyElsewhere) * 10_000 : null;
@@ -317,7 +316,6 @@ const analyzeVenue = ({
         { market: sell, from: asset, to: sell.quote },
         ...reversePath(plan.paths[sell.quote]),
       ];
-      if (!booksAlign(legs.filter((leg) => !leg.market.synthetic).map((leg) => leg.market.symbol))) continue;
       const quote = (size, fee) => {
         const result = simulateLegs(size, legs, books, fee);
         if (!result || !(result.out > 0)) return null;
@@ -344,6 +342,13 @@ const analyzeVenue = ({
         if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;
       }
 
+      // FX books first and the two BTC books last, so a re-fetch in this order
+      // receives the fast-moving books back to back.
+      const fxSymbols = legs.filter((leg) => !leg.market.synthetic && leg.market.base !== asset).map((leg) => leg.market.symbol);
+      const bookSymbols = [...new Set([...fxSymbols, buy.symbol, sell.symbol])];
+      const stale = Boolean(bookFetchedAt)
+        && !(spanMs([buy.symbol, sell.symbol]) <= MAX_BOOK_SKEW_MS && spanMs(bookSymbols) <= MAX_ROUTE_SKEW_MS);
+
       routes.push({
         id: `${buy.symbol}>${sell.symbol}`,
         buy: buy.symbol,
@@ -360,6 +365,8 @@ const analyzeVenue = ({
         best,
         alertBest: alertBest && { ...alertBest, grossBps: quote(alertBest.notionalUsd, 0)?.netBps ?? null },
         largestProfitableUsd,
+        bookSymbols,
+        stale,
       });
     }
   }
@@ -374,6 +381,9 @@ const analyzeVenue = ({
     notionalUsd,
     pairs,
     routes,
+    // Routes that cannot alert from this snapshot without a re-fetch of their legs.
+    skewSkippedRoutes: routes.filter((r) => r.stale).length,
+    bookSpanMs: Object.keys(bookFetchedAt || {}).length ? spanMs(Object.keys(bookFetchedAt)) : null,
     unconvertible: plan.unconvertible,
   };
 };

@@ -30,6 +30,8 @@ const ROOM = 'arbitrage';
  * together, so a stale admin build can say it is stale.
  */
 const ARBITRAGE_DASHBOARD_VERSION = 4;
+/** Stale candidate routes re-fetched per anomalous pair before giving up for the poll. */
+const MAX_CONFIRM_ROUTES = 3;
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -73,8 +75,9 @@ const createArbitrageService = (io, deps) => {
     }
     return sources;
   };
-  /** @type {{ rates: Record<string, number>, fetchedAt: number|null, error: string|null }} */
-  let referenceFx = { rates: {}, fetchedAt: null, error: null };
+  const emptyReferenceFx = (homeCurrency = null) => ({ homeCurrency, rates: {}, fetchedAt: null, error: null });
+  /** @type {{ homeCurrency: string|null, rates: Record<string, number>, fetchedAt: number|null, error: string|null }} */
+  let referenceFx = emptyReferenceFx();
   /** @type {{ at: string|null, venues: Record<string, any> }} */
   let snapshot = { at: null, venues: {} };
   /** @type {Map<string, { hits: number, misses: number }>} */
@@ -92,11 +95,13 @@ const createArbitrageService = (io, deps) => {
 
   /** @returns {Promise<void>} */
   const refreshReferenceFx = async (config, isCurrent) => {
-    if (!config.referenceFx.enabled) { referenceFx = { rates: {}, fetchedAt: null, error: null }; return; }
+    if (!config.referenceFx.enabled) { referenceFx = emptyReferenceFx(); return; }
+    // Rates are per home currency; another currency's are wrong, not just old.
+    if (referenceFx.homeCurrency !== config.homeCurrency) referenceFx = emptyReferenceFx(config.homeCurrency);
     if (referenceFx.fetchedAt && now() - referenceFx.fetchedAt < config.referenceFx.refreshMs) return;
     try {
       const rates = await fetchReferenceFx(config.homeCurrency);
-      if (isCurrent()) referenceFx = { rates, fetchedAt: now(), error: null };
+      if (isCurrent()) referenceFx = { homeCurrency: config.homeCurrency, rates, fetchedAt: now(), error: null };
     } catch (err) {
       // Keep the last good rates; they are only indicative.
       if (isCurrent()) referenceFx = { ...referenceFx, error: err.message };
@@ -143,21 +148,51 @@ const createArbitrageService = (io, deps) => {
           result.failedBooks.push({ symbol, error: err.message });
         }
       }
-      result.analysis = analyzeVenue({
+      const analyze = (venueBooks, fetchedAt) => analyzeVenue({
         venue: id,
         plan,
-        books,
-        bookFetchedAt,
+        books: venueBooks,
+        bookFetchedAt: fetchedAt,
         feeBps: venueConfig.takerFeeBps,
         externalHomePerUnit: referenceFx.rates,
         notionalUsd: config.notionalUsd,
         minEdgeBps: config.alertMinNetBps,
         minAlertNotionalUsd: config.minAlertNotionalUsd,
       });
+      /**
+       * Re-fetch only one route's books, back to back, and re-evaluate it.
+       * @returns {Promise<any>} the confirmed route, null when its edge is
+       *   gone, undefined when no fresh snapshot could be read
+       */
+      const confirmRoute = async (route) => {
+        /** @type {Record<string, any>} */
+        const freshBooks = {};
+        /** @type {Record<string, number>} */
+        const freshAt = {};
+        for (const symbol of route.bookSymbols) {
+          if (source.minRequestSpacingMs) await sleep(source.minRequestSpacingMs);
+          if (!isCurrent()) return undefined;
+          try {
+            freshBooks[symbol] = await source.fetchBook(symbol, config.bookDepth);
+            freshAt[symbol] = now();
+          } catch (err) {
+            result.failedBooks.push({ symbol, error: err.message });
+            return undefined;
+          }
+        }
+        const confirmed = analyze({ ...books, ...freshBooks }, { ...bookFetchedAt, ...freshAt })
+          .routes.find((r) => r.id === route.id);
+        // A late re-read says nothing either way, even if it shows no edge.
+        if (confirmed?.stale) return undefined;
+        return confirmed?.alertBest ? confirmed : null;
+      };
+      result.analysis = analyze(books, bookFetchedAt);
       // A venue whose BTC books all failed has nothing to say this poll.
       result.ok = plan.assetMarkets.length > 0 && plan.assetMarkets.some((m) => books[m.symbol]);
       if (!result.ok) result.error = plan.assetMarkets.length ? 'Every BTC order book failed to load' : 'No BTC markets in the configured quote currencies';
+      else Object.assign(result, await conditionsFor(result, config, confirmRoute));
     } catch (err) {
+      result.ok = false;
       result.error = err.message;
     }
     result.at = new Date(now()).toISOString();
@@ -178,18 +213,36 @@ const createArbitrageService = (io, deps) => {
    * One opportunity per anomalous pair (its best route) so a single slipped
    * pair does not raise an alert for every other pair it loops against.
    */
-  const conditionsFor = (venueResult, config) => {
+  const conditionsFor = async (venueResult, config, confirmRoute) => {
     const { analysis } = venueResult;
     const found = [];
-    const bestByAnomaly = new Map();
+    /** Keys whose candidates could not be re-read: neither a hit nor a miss. */
+    const unknownKeys = [];
+    const routesByAnomaly = new Map();
     for (const route of analysis.routes) {
-      const best = route.alertBest;
-      if (!best) continue;
+      if (!route.alertBest) continue;
       const anomaly = anomalousPair(analysis, route);
-      const existing = bestByAnomaly.get(anomaly);
-      if (!existing || best.profitUsd > existing.alertBest.profitUsd) bestByAnomaly.set(anomaly, route);
+      if (!routesByAnomaly.has(anomaly)) routesByAnomaly.set(anomaly, []);
+      routesByAnomaly.get(anomaly).push(route);
     }
-    for (const [anomaly, route] of bestByAnomaly) {
+    for (const [anomaly, candidates] of routesByAnomaly) {
+      candidates.sort((a, b) => b.alertBest.profitUsd - a.alertBest.profitUsd);
+      let route = null;
+      let unread = false;
+      let rereads = 0;
+      for (const candidate of candidates) {
+        // A re-read can re-rank: go on while a later scan profit could beat it.
+        if (route && candidate.alertBest.profitUsd <= route.alertBest.profitUsd) break;
+        // The cap is on venue requests; an already fresh candidate costs none.
+        if (candidate.stale && rereads++ >= MAX_CONFIRM_ROUTES) continue;
+        const confirmed = candidate.stale ? await confirmRoute(candidate) : candidate;
+        if (confirmed === undefined) unread = true;
+        if (confirmed && !(route?.alertBest.profitUsd >= confirmed.alertBest.profitUsd)) route = confirmed;
+      }
+      if (!route) {
+        if (unread) unknownKeys.push(`opportunity:${venueResult.id}:${anomaly}`);
+        continue;
+      }
       const pair = analysis.pairs.find((p) => p.symbol === anomaly);
       found.push({
         key: `opportunity:${venueResult.id}:${anomaly}`,
@@ -246,7 +299,7 @@ const createArbitrageService = (io, deps) => {
         },
       });
     }
-    return found;
+    return { found, unknownKeys };
   };
 
   /** Rank used for "peak": profit for opportunities, |deviation| for dislocations. */
@@ -300,10 +353,11 @@ const createArbitrageService = (io, deps) => {
    * Advance episode state from this poll's conditions.
    * @param {Array<Object>} found - conditions present this poll
    * @param {Set<string>} observedVenues - venues read successfully this poll
+   * @param {Set<string>} unknownKeys - conditions this poll could not confirm either way
    * @param {import('../engine/poll-monitor').AlertContext} context
    * @returns {boolean} whether alerts changed
    */
-  const applyConditions = (found, observedVenues, { config, alerts, emitAlert }) => {
+  const applyConditions = (found, observedVenues, unknownKeys, { config, alerts, emitAlert }) => {
     const at = new Date(now()).toISOString();
     let changed = false;
     const present = new Set();
@@ -355,7 +409,7 @@ const createArbitrageService = (io, deps) => {
       }
     }
     for (const [key, streak] of conditions) {
-      if (present.has(key)) continue;
+      if (present.has(key) || unknownKeys.has(key)) continue;
       const venue = key.split(':')[1];
       // A venue that failed to load this poll tells us nothing about its conditions.
       if (!observedVenues.has(venue)) continue;
@@ -387,15 +441,17 @@ const createArbitrageService = (io, deps) => {
     const venues = {};
     const observed = new Set();
     const found = [];
+    const unknownKeys = new Set();
     for (const result of results) {
       venues[result.id] = result;
       if (!result.ok || !result.analysis) continue;
       observed.add(result.id);
-      found.push(...conditionsFor(result, config));
+      found.push(...result.found);
+      for (const key of result.unknownKeys) unknownKeys.add(key);
     }
     snapshot = { at: new Date(now()).toISOString(), venues };
     const alerts = getAlertList();
-    const changed = applyConditions(found, observed, { config, alerts, emitAlert });
+    const changed = applyConditions(found, observed, unknownKeys, { config, alerts, emitAlert });
     lastPollDurationMs = now() - startedAt;
     const failed = results.filter((r) => !r.ok);
     if (failed.length) {
@@ -431,6 +487,8 @@ const createArbitrageService = (io, deps) => {
           durationMs: v?.durationMs ?? null,
           pairs: v?.analysis?.pairs?.length ?? 0,
           failedBooks: v?.failedBooks?.length ?? 0,
+          skewSkippedRoutes: v?.analysis?.skewSkippedRoutes ?? 0,
+          bookSpanMs: v?.analysis?.bookSpanMs ?? null,
         };
       }),
       // Dismissed alerts are hidden from the dashboard list, so they are not counted.
