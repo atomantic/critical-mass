@@ -17,34 +17,44 @@ const FLUSH_TIMEOUT_MS = 10_000;
  */
 const createLogStreamRegistry = () => {
   const streams = new Map(); // socketId -> { process, processName }
-  const flushes = new Map(); // processName -> { process, timer, waiters }
+  const flushes = new Map(); // processName -> { process, timer, timedOut, waiters }
 
   // At most one flush child per process name. A request made while one is in
   // flight joins it, and each socket gets exactly one result.
   const flush = (processName, key, spawnChild, onResult) => {
+    const timeoutReason = `timed out after ${FLUSH_TIMEOUT_MS / 1000}s`;
     const active = flushes.get(processName);
     if (active) {
-      active.waiters.set(key, onResult);
+      if (active.timedOut) onResult(false, timeoutReason);
+      else active.waiters.set(key, onResult);
       return;
     }
     const child = spawnChild();
-    const entry = { process: child, timer: undefined, waiters: new Map([[key, onResult]]) };
-    // A failed spawn can emit both 'error' and 'close', and a killed child
-    // still emits 'close' — only the first outcome is reported.
-    const settle = (success, reason) => {
+    const entry = { process: child, timer: undefined, timedOut: false, waiters: new Map([[key, onResult]]) };
+    const report = (success, reason) => {
+      for (const done of entry.waiters.values()) done(success, reason);
+      entry.waiters.clear();
+    };
+    // The entry is held until the child is gone, so a killed child that has
+    // not exited yet is neither duplicated nor missed by stopAll(). A failed
+    // spawn can emit both 'error' and 'close' — only the first is reported.
+    const release = (success, reason) => {
       if (flushes.get(processName) !== entry) return;
       clearTimeout(entry.timer);
       flushes.delete(processName);
-      for (const done of entry.waiters.values()) done(success, reason);
+      report(success, reason);
     };
     entry.timer = setTimeout(() => {
+      entry.timedOut = true;
       child.kill('SIGKILL');
-      settle(false, `timed out after ${FLUSH_TIMEOUT_MS / 1000}s`);
+      report(false, timeoutReason);
     }, FLUSH_TIMEOUT_MS);
     entry.timer.unref?.();
     flushes.set(processName, entry);
-    child.on('close', (code) => settle(code === 0, code === 0 ? null : `exit code ${code}`));
-    child.on('error', (err) => settle(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed'));
+    child.on('close', (code) => release(code === 0, code === 0 ? null : `exit code ${code}`));
+    child.on('error', (err) => release(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed'));
+    // 'close' also waits for the stdio pipes, which a descendant can hold open.
+    child.on('exit', () => { if (entry.timedOut) release(false, timeoutReason); });
   };
 
   const start = (key, processName, childProcess) => {

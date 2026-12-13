@@ -331,10 +331,19 @@ describe('log-stream-manager flush handler (#451)', () => {
     t.mock.timers.tick(9_999);
     assert.equal(spawned[0].killed, false);
     t.mock.timers.tick(1);
-    spawned[0].emit('close', null);
-
+    const timedOut = { processName: 'critical-mass', success: false, reason: 'timed out after 10s' };
     assert.equal(spawned[0].killed, true);
-    assert.deepEqual(results(socket), [{ processName: 'critical-mass', success: false, reason: 'timed out after 10s' }]);
+    assert.deepEqual(results(socket), [timedOut]);
+
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    assert.equal(spawned.length, 1, 'no second child while the killed one is alive');
+    assert.deepEqual(results(socket), [timedOut, timedOut]);
+
+    spawned[0].emit('exit', null, 'SIGKILL');
+    spawned[0].emit('close', null);
+    assert.equal(results(socket).length, 2);
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    assert.equal(spawned.length, 2);
   });
 
   it('stopAll() kills an active flush child and drops its result', () => {
