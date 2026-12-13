@@ -75,6 +75,7 @@ const createIPCClient = (url, name, options = {}) => {
   /** @type {NodeJS.Timeout | null} */
   let handshakeTimer = null;
   let missedPings = 0;
+  let lastInboundAt = 0;
 
   const clearSocketTimers = () => {
     if (pingTimer) clearInterval(pingTimer);
@@ -149,12 +150,13 @@ const createIPCClient = (url, name, options = {}) => {
       connected = true;
       reconnectDelay = reconnectMin;
       missedPings = 0;
+      lastInboundAt = Date.now();
       logger.info(`ℹ️ 🔗 [${name}] IPC connected to ${url}`, { event: 'open', url });
 
       pingTimer = setInterval(() => {
         if (!socket.isOpen()) return;
         if (missedPings >= MAX_MISSED_PINGS) {
-          const silentMs = missedPings * PING_INTERVAL_MS;
+          const silentMs = Date.now() - lastInboundAt;
           logger.error(`❌ 🔗 [${name}] IPC engine silent for ${silentMs / 1000}s (${missedPings} pings unanswered); terminating to reconnect`, {
             event: 'pong-timeout', missedPings, silentMs,
           });
@@ -176,6 +178,7 @@ const createIPCClient = (url, name, options = {}) => {
     socket.on('message', (data) => {
       if (!isCurrent()) return;
       missedPings = 0;
+      lastInboundAt = Date.now();
       let msg;
       try {
         msg = deserialize(data.toString());

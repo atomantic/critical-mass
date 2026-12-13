@@ -206,6 +206,22 @@ it('answers a ping even when the reply backlog is full', async (t) => {
   assert.equal(client.peer.readyState, OPEN);
 });
 
+it('keeps at most one PONG queued for a peer that stopped draining', async (t) => {
+  const { connect, command } = await fixture(t);
+  const client = await connect(true);
+  const sent = [];
+  const callbacks = [];
+  // Never complete the write, as for a peer whose socket stopped draining.
+  t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); callbacks.push(cb); });
+  for (let i = 0; i < 5; i++) command(client.socket, MSG_TYPE.PING);
+  await until(() => sent.length === 1, 'first pong');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(sent.length, 1, 'later pings reuse the queued PONG');
+  callbacks[0]();
+  command(client.socket, MSG_TYPE.PING);
+  await until(() => sent.length === 2, 'pong after the first flushed');
+});
+
 it('disconnects when even the error reply cannot be queued', async (t) => {
   const { server, connect, command } = await fixture(t);
   server.onRequest('test', async () => ({ success: true }));

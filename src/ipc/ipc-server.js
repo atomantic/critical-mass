@@ -38,7 +38,8 @@ const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 // alone; the socket is dropped only when even that cannot fit. PONG is exempt
 // (see sendFrame).
 const MAX_REPLY_BYTES = DEFAULT_MAX_PAYLOAD;
-const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_BYTES;
+// Room for a full event backlog plus one wire-limit reply and its frame header.
+const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_BYTES + 10;
 const encodedFrameBytes = (data) => {
   const bytes = Buffer.byteLength(data);
   return bytes + (bytes < 126 ? 2 : bytes < 65536 ? 4 : 10);
@@ -209,7 +210,9 @@ const createIPCServer = (port, name, options = {}) => {
    */
   const handleIncoming = async (ws, msg) => {
     if (msg.type === MSG_TYPE.PING) {
-      sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)), 'ping', 'pong');
+      // One queued PONG already answers: a peer that stopped draining cannot
+      // grow the queue one PONG per ping.
+      if (!pongQueued.has(ws)) sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)), 'ping', 'pong');
       return;
     }
 
@@ -368,12 +371,14 @@ const createIPCServer = (port, name, options = {}) => {
 
   /** @type {WeakMap<object, number>} Reply bytes queued per client and not yet flushed. */
   const queuedReplyBytes = new WeakMap();
+  /** @type {WeakSet<object>} Clients with a PONG queued and not yet flushed. */
+  const pongQueued = new WeakSet();
 
   /**
    * Queue one frame, or terminate a peer that would exceed its cap.
    * `event` frames are held to MAX_PENDING_BYTES of queued event data, `reply`
    * frames to the reply ceiling, and a `pong` is always queued: it is tiny and
-   * one per gateway ping, and dropping the socket for it would fail every
+   * at most one is outstanding per peer, and dropping the socket for it would fail every
    * pending request of an engine that is still answering.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
    * @param {string} data - Serialized frame
@@ -395,6 +400,7 @@ const createIPCServer = (port, name, options = {}) => {
       return false;
     }
     if (reply) queuedReplyBytes.set(client, (queuedReplyBytes.get(client) ?? 0) + bytes);
+    if (kind === 'pong') pongQueued.add(client);
     let complete;
     const sent = new Promise((resolve) => { complete = resolve; });
     pendingBroadcasts.add(sent);
@@ -404,6 +410,7 @@ const createIPCServer = (port, name, options = {}) => {
       settled = true;
       pendingBroadcasts.delete(sent);
       if (reply) queuedReplyBytes.set(client, (queuedReplyBytes.get(client) ?? 0) - bytes);
+      if (kind === 'pong') pongQueued.delete(client);
       complete();
       if (err && client.readyState === OPEN) {
         client.terminate();
