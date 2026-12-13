@@ -13,6 +13,7 @@ const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram }
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../engine/poll-monitor');
 const { tradeEvents } = require('../trade-events');
+const { isActiveSentinelAlert } = require('../../shared/sentinel-alert-window.mjs');
 
 /**
  * Sentinel watches news feeds, not a trading pair, so `module` is the only
@@ -58,9 +59,18 @@ const seenSourceKey = (source) => source === null || source === undefined
  */
 const createSentinelService = (io, deps) => {
   const { readJSON, writeJSON, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
-    providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal),
+    providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal, aiStatus),
     aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
+  // Last AI classification outcome, surfaced in the status so a silent failure is visible.
+  const aiStatus = {
+    lastError: /** @type {string | null} */ (null),
+    lastErrorAt: /** @type {string | null} */ (null),
+    lastSuccessAt: /** @type {string | null} */ (null),
+    /** @param {string} error */
+    recordError(error) { aiStatus.lastError = error; aiStatus.lastErrorAt = new Date().toISOString(); },
+    recordSuccess() { aiStatus.lastError = null; aiStatus.lastSuccessAt = new Date().toISOString(); },
+  };
 
   /** @type {Map<string, {ts: number, source: string|null}>} digested guid -> metadata */
   let seenGuids = new Map();
@@ -397,13 +407,21 @@ const createSentinelService = (io, deps) => {
     };
   };
 
-  const getStatusDetails = (config, alerts) => ({
-    ...getFeedHealth(config),
-    activeAlerts: alerts.filter(a => !a.dismissed).length,
-    criticalAlerts: alerts.filter(a => !a.dismissed && a.severity === 'critical').length,
-    warningAlerts: alerts.filter(a => !a.dismissed && a.severity === 'warning').length,
-    seenItems: seenGuids.size,
-  });
+  // Alerts older than the active window stay listed until dismissed but no longer count.
+  const getStatusDetails = (config, alerts) => {
+    const now = Date.now();
+    const active = alerts.filter(a => isActiveSentinelAlert(a, now));
+    return {
+      ...getFeedHealth(config),
+      activeAlerts: active.length,
+      criticalAlerts: active.filter(a => a.severity === 'critical').length,
+      warningAlerts: active.filter(a => a.severity === 'warning').length,
+      seenItems: seenGuids.size,
+      aiLastError: aiStatus.lastError,
+      aiLastErrorAt: aiStatus.lastErrorAt,
+      aiLastSuccessAt: aiStatus.lastSuccessAt,
+    };
+  };
 
   /**
    * Recency timestamp for alert ordering. Prefer publishedAt (what the UI

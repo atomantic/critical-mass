@@ -19,10 +19,13 @@ const classifierLogger = createContextLogger({ module: 'sentinel-classifier' });
 const warnedPolls = new WeakSet();
 
 /**
+ * Log one AI classification failure per poll and tell the status reporter.
  * @param {string} error
  * @param {AbortSignal} [deadlineSignal]
+ * @param {{ recordError: (error: string) => void } | undefined} [status]
  */
-const warnProviderConfig = (error, deadlineSignal) => {
+const warnProviderConfig = (error, deadlineSignal, status) => {
+  status?.recordError(error);
   if (deadlineSignal) {
     if (deadlineSignal.aborted || warnedPolls.has(deadlineSignal)) return;
     warnedPolls.add(deadlineSignal);
@@ -135,9 +138,10 @@ const hasAIQuota = (maxPerHour) => {
  * @param {Object} item - Normalized feed item
  * @param {{ enabled: boolean, maxPerHour: number }} aiConfig - AI classification config
  * @param {AbortSignal} [deadlineSignal] - Shared poll deadline
+ * @param {{ recordError: (error: string) => void, recordSuccess: () => void }} [status] - Receives the last failure or success for the Sentinel status
  * @returns {Promise<{ category: string, severity: string, summary: string, suggestedAction: string } | null>}
  */
-const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
+const classifyByAI = async (providers, item, aiConfig, deadlineSignal, status) => {
   if (!aiConfig?.enabled || deadlineSignal?.aborted) return null;
 
   const maxPerHour = aiConfig.maxPerHour || 10;
@@ -147,11 +151,11 @@ const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
   try {
     activeProvider = await providers?.resolveActive(deadlineSignal);
   } catch (error) {
-    warnProviderConfig(error.message, deadlineSignal);
+    warnProviderConfig(error.message, deadlineSignal, status);
     return null;
   }
   if (!activeProvider) {
-    warnProviderConfig('No enabled API provider is configured', deadlineSignal);
+    warnProviderConfig('No enabled API provider is configured', deadlineSignal, status);
     return null;
   }
 
@@ -195,9 +199,14 @@ Return:
     });
     if (deadlineSignal?.aborted) return null;
     if (result.ok === false) {
-      if (result.kind === 'http') return null;
+      if (result.kind === 'http') {
+        // The status code is the only detail logged: the error body is never read.
+        warnProviderConfig(`provider returned HTTP ${result.status}`, deadlineSignal, status);
+        return null;
+      }
       throw new Error(result.error);
     }
+    status?.recordSuccess();
 
     const json = extractJsonObject(stripThinkBlocks(result.content));
     if (json === null) return null;
@@ -219,6 +228,7 @@ Return:
   } catch (err) {
     if (deadlineSignal?.aborted) return null;
     const error = scrubSecretText(err.message, [activeProvider.apiKey]);
+    status?.recordError(error);
     classifierLogger.warn(`⚠️ Sentinel AI classification failed: ${error}`, {
       action: 'classify',
       error,

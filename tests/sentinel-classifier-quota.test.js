@@ -7,6 +7,15 @@ const { loadClassifier, keywords, successfulResponse } = require('./helpers/sent
 const item = { title: 'Trading halt', description: 'Market halt announced', source: 'test' };
 const aiConfig = { enabled: true, maxPerHour: 10 };
 
+describe('Sentinel default keyword severity', () => {
+  const { classifyByKeywords } = require('../src/sentinel/classifier');
+  it('treats the FOMC statement as critical and bare rate moves as warnings', () => {
+    assert.equal(classifyByKeywords({ title: 'FOMC statement released', description: '' }).severity, 'critical');
+    assert.equal(classifyByKeywords({ title: 'Commentary on a rate hike', description: '' }).severity, 'warning');
+    assert.equal(classifyByKeywords({ title: 'Commentary on a rate cut', description: '' }).severity, 'warning');
+  });
+});
+
 describe('Sentinel AI provider selection and cancellation', () => {
   afterEach(() => mock.reset());
   it('limits the title submitted to the provider while preserving classification', async () => {
@@ -32,7 +41,7 @@ describe('Sentinel AI provider selection and cancellation', () => {
       activeProvider: 'selected',
       fetch: (_url, request) => { models.push(JSON.parse(request.body).model); return successfulResponse(); },
     });
-    const fallback = { enabled: true, type: 'api', endpoint: 'https://provider.example', defaultModel: 'fallback' };
+    const fallback = { enabled: true, type: 'api', endpoint: 'https://provider.example', apiKey: 'fallback-key', defaultModel: 'fallback' };
     const selected = { ...fallback, defaultModel: 'preferred' };
     fixture.setProviders({ fallback, selected });
     await fixture.classifier.classifyByAI(item, aiConfig);
@@ -41,6 +50,46 @@ describe('Sentinel AI provider selection and cancellation', () => {
     fixture.setProviders({ fallback, selected: { ...selected, type: 'cli' } });
     await fixture.classifier.classifyByAI(item, aiConfig);
     assert.deepEqual(models, ['preferred', 'fallback', 'fallback']);
+  });
+
+  it('skips a keyless remote fallback for a keyed one, but keeps a keyless local provider', async () => {
+    const models = [];
+    const fixture = loadClassifier({
+      activeProvider: 'cli',
+      fetch: (_url, request) => { models.push(JSON.parse(request.body).model); return successfulResponse(); },
+    });
+    fixture.setProviders({
+      cli: { enabled: true, type: 'cli', defaultModel: 'cli' },
+      keyless: { enabled: true, type: 'api', endpoint: 'https://keyless.example', defaultModel: 'keyless' },
+      keyed: { enabled: true, type: 'api', endpoint: 'https://keyed.example', apiKey: 'key', defaultModel: 'keyed' },
+    });
+    await fixture.classifier.classifyByAI(item, aiConfig);
+    fixture.setProviders({
+      cli: { enabled: true, type: 'cli', defaultModel: 'cli' },
+      keyless: { enabled: true, type: 'api', endpoint: 'https://keyless.example', defaultModel: 'keyless' },
+      local: { enabled: true, type: 'api', endpoint: 'http://127.0.0.1:11434', defaultModel: 'local' },
+    });
+    await fixture.classifier.classifyByAI(item, aiConfig);
+    assert.deepEqual(models, ['keyed', 'local']);
+  });
+
+  it('reports a rejected provider request once per poll and records its status code', async () => {
+    const warnings = [];
+    const fixture = loadClassifier({
+      warn: (message) => warnings.push(message),
+      fetch: async () => ({ ok: false, status: 401, json: async () => ({}) }),
+    });
+    const deadline = new AbortController();
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    assert.equal(await fixture.classifier.classifyByAI(item, aiConfig, deadline.signal, status), null);
+    assert.equal(await fixture.classifier.classifyByAI({ ...item, guid: 'second' }, aiConfig, deadline.signal, status), null);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /HTTP 401/);
+    assert.deepEqual(status.recordError.mock.calls.map((call) => call.arguments), [
+      ['provider returned HTTP 401'],
+      ['provider returned HTTP 401'],
+    ]);
+    assert.equal(status.recordSuccess.mock.callCount(), 0);
   });
 
   it('cancels the in-flight provider request when the poll signal aborts', async () => {

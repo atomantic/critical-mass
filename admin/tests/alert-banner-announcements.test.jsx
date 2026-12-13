@@ -21,7 +21,7 @@ function setAlerts(next) {
   warningCount = next.filter(alert => alert.severity === 'warning').length
   apiGet.mockImplementation(async url => url.endsWith('/status')
     ? { ok: true, data: { criticalAlerts: criticalCount, warningAlerts: warningCount } }
-    : { ok: true, data: { items: alerts, total: alerts.length, limit: 500, offset: 0 } })
+    : { ok: true, data: { items: alerts.map(alert => ({ detectedAt: new Date().toISOString(), ...alert })), total: alerts.length, limit: 500, offset: 0 } })
 }
 
 async function refreshAgain() {
@@ -138,7 +138,7 @@ it('lets a change that arrives mid-read supersede the in-flight read', async () 
     if (reads.length === 1) await gate
     return url.endsWith('/status')
       ? { ok: true, data: { criticalAlerts: 1, warningAlerts: 0 } }
-      : { ok: true, data: { items: [{ id: 'c1', title: 'Feed outage', severity: 'critical' }], total: 1, limit: 500, offset: 0 } }
+      : { ok: true, data: { items: [{ id: 'c1', title: 'Feed outage', severity: 'critical', detectedAt: new Date().toISOString() }], total: 1, limit: 500, offset: 0 } }
   })
   render(<AlertBanner />)
   await act(async () => {

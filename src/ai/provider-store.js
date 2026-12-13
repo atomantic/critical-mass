@@ -30,6 +30,12 @@ const parseProviders = (content) => {
   return { activeProvider: data?.activeProvider ?? null, providers: data?.providers && typeof data.providers === 'object' ? data.providers : {} };
 };
 const emptyProviders = () => ({ activeProvider: null, providers: {} });
+// Local servers (Ollama, LM Studio) run without a key; anything else needs one.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const isLoopbackEndpoint = (endpoint) => {
+  if (typeof endpoint !== 'string') return false;
+  try { return LOOPBACK_HOSTS.has(new URL(endpoint).hostname); } catch { return false; }
+};
 
 /**
  * @typedef {{ provider: any, model: string | null | undefined, messages: object[], signal?: AbortSignal }} ChatRequest
@@ -176,8 +182,12 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       }
       signal?.throwIfAborted();
       const isEnabledApi = (provider) => provider?.enabled && provider.type === 'api';
+      // Prefer a fallback that can authenticate: a keyless remote endpoint would fail
+      // every call while a keyed provider further down the list is never tried.
+      const isUsable = (provider) => Boolean(provider.apiKey) || isLoopbackEndpoint(provider.endpoint);
       const active = find(data, data.activeProvider);
-      const provider = isEnabledApi(active) ? active : Object.values(data.providers).find(isEnabledApi);
+      const enabledApi = Object.values(data.providers).filter(isEnabledApi);
+      const provider = isEnabledApi(active) ? active : (enabledApi.find(isUsable) ?? enabledApi[0]);
       if (!provider) return null;
       const error = validateProvider(provider);
       if (error) throw new Error(error);

@@ -44,7 +44,7 @@ const loadClassifier = (options = {}) => {
   return {
     classifier: {
       ...module,
-      classifyByAI: (item, config, signal) => module.classifyByAI(providersStore, item, config, signal),
+      classifyByAI: (item, config, signal, status) => module.classifyByAI(providersStore, item, config, signal, status),
     },
     dispatchCount: () => dispatches,
     advance: (ms) => { mock.timers.tick(ms); },
