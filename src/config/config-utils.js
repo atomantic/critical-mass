@@ -550,13 +550,15 @@ const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, 
 const updateFundConfigAsync = (exchange, pair, updates) => mutateFundBlockAsync(exchange, pair, applyFundConfigUpdate(exchange, pair, updates));
 
 /**
- * Validate inputs and build the initial fund block for `addFund` / `addFundAsync`.
+ * Validate inputs and build the `addFund` / `addFundAsync` config mutator. The
+ * duplicate and retained-state checks run inside it, under the config write
+ * lock, so a concurrent add of the same pair is refused instead of overwriting.
  * @param {string} exchange
  * @param {string} pair
  * @param {Partial<ExchangeConfig>} [initialConfig]
- * @returns {Partial<ExchangeConfig>}
+ * @returns {(config: MultiExchangeConfig) => void}
  */
-const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
+const applyAddFund = (exchange, pair, initialConfig = {}) => {
   if (!exchange || typeof exchange !== 'string') {
     throw Object.assign(new Error('exchange is required'), { code: 'FUND_INVALID' });
   }
@@ -571,18 +573,6 @@ const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
   if (!STRICT_PAIR_RE.test(pair)) {
     throw Object.assign(new Error(`Invalid pair format: ${pair} (expected e.g. BTC-USDC, ETHUSD, BTC_USD)`), { code: 'FUND_INVALID' });
   }
-  const existing = getFundsForExchange(exchange);
-  if (existing.includes(pair)) {
-    throw Object.assign(new Error(`Fund ${exchange}/${pair} already exists`), { code: 'FUND_EXISTS' });
-  }
-
-  // Removing a fund deliberately preserves its financial history. Refuse to
-  // reuse that identity while durable fund state remains, even for callers
-  // that bypass the HTTP route. Operational files such as chart buffers and
-  // placement intents do not carry the retired fund's accounting state.
-  const stateConflict = getFundStateConflict(exchange, pair);
-  if (stateConflict) throw stateConflict;
-
   // Defensive invariant: a fund's pair IS its identity, so a supplied
   // productId must trade the same base asset (quote-only differences, e.g.
   // USD -> USDC, are fine). POST /api/:exchange/funds already enforces this
@@ -594,10 +584,24 @@ const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
   }
 
   // Build the new fund block
-  return {
+  const block = {
     dryRun: true,           // safer default
     productId: pair,        // pair IS the productId
     ...initialConfig,
+  };
+  const write = applyFundBlockMutation(exchange, pair, applyFundConfigUpdate(exchange, pair, block));
+
+  return (config) => {
+    if (Object.hasOwn(getExchangePairs(config.exchanges?.[exchange]), pair)) {
+      throw Object.assign(new Error(`Fund ${exchange}/${pair} already exists`), { code: 'FUND_EXISTS' });
+    }
+    // Removing a fund deliberately preserves its financial history. Refuse to
+    // reuse that identity while durable fund state remains, even for callers
+    // that bypass the HTTP route. Operational files such as chart buffers and
+    // placement intents do not carry the retired fund's accounting state.
+    const stateConflict = getRetainedFundStateConflict(exchange, pair);
+    if (stateConflict) throw stateConflict;
+    write(config);
   };
 };
 
@@ -612,7 +616,7 @@ const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
  * @throws {Error} If the exchange is unknown or the fund already exists
  */
 const addFund = (exchange, pair, initialConfig = {}) =>
-  updateFundConfig(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
+  mutateConfig(applyAddFund(exchange, pair, initialConfig));
 
 /**
  * Async counterpart of `addFund` using `acquireLockAsync`.
@@ -622,7 +626,7 @@ const addFund = (exchange, pair, initialConfig = {}) =>
  * @returns {Promise<MultiExchangeConfig>}
  */
 const addFundAsync = async (exchange, pair, initialConfig = {}) =>
-  updateFundConfigAsync(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
+  mutateConfigAsync(applyAddFund(exchange, pair, initialConfig));
 
 const applyRemoveFund = (exchange, pair) => (config) => {
   const block = config.exchanges?.[exchange];
