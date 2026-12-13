@@ -140,8 +140,8 @@ const buildRuntimeHealth = async ({
         exchange: name, pair, status: 'unreachable', mode: null, reason: 'engine IPC not connected', isRunning: false, uptime: null,
       }));
     } else {
-      // Status shares the bounded control lane with stop/maintenance commands.
-      // One probe per engine leaves those commands capacity even with many funds.
+      // One probe at a time per engine, so a slow engine is not handed a burst
+      // of status reads.
       results = [];
       for (const { pair } of exchangeFunds) {
         results.push(await probeFund(ipc, name, pair, timeoutMs));

@@ -1,0 +1,1 @@
+- Stopping a fund no longer fails with "engine busy" while its status page is slow to load.

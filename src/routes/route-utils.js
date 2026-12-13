@@ -81,7 +81,6 @@ const createIPCResolver = (exchangeIPCMap) => (exchange) => getSafeIPC(exchangeI
 //       relayed to the authenticated operator (stack remains server-side)
 //   - a resolved `{ success: false, ... }` domain reply:
 //       the engine refused the request       -> its explicit `statusCode`, else 400
-//       admission's engine-busy keeps its structured code and statusCode:503
 // The failure kind rides on `engineError`'s result under a non-enumerable
 // symbol so it never reaches the JSON body or deepEqual comparisons.
 // ---------------------------------------------------------------------------

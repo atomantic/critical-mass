@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const {
   engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure, createIPCResolver, getSafeIPC,
 } = require('../src/routes/route-utils');
-const { IPC_ERROR_CODE, engineBusy } = require('../src/ipc/ipc-protocol');
+const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 
 const coded = (message, code) => Object.assign(new Error(message), code ? { code } : {});
 
@@ -78,8 +78,8 @@ describe('engineError + ipcFailureResponse', () => {
     assert.equal(ipcFailureKind({ success: false, statusCode: 404 }), null);
   });
 
-  it('preserves the structured engine-busy refusal as HTTP 503', () => {
-    const reply = engineBusy();
+  it('preserves a structured 503 refusal as HTTP 503', () => {
+    const reply = { success: false, code: 'engine-initializing', statusCode: 503, error: 'Engine is starting' };
     const res = fakeRes();
     sendIpcFailure(res, reply);
     assert.equal(res.statusCode, 503);

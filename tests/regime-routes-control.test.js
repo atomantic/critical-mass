@@ -205,8 +205,8 @@ describe('GET /api/:exchange/regime/chart-data', () => {
     assert.equal(res.body.error, 'Engine error: cache handler crashed');
   });
 
-  it('returns the engine-busy refusal unchanged with its HTTP status', async () => {
-    const reply = require('../src/ipc/ipc-protocol').engineBusy();
+  it('returns a structured 503 refusal unchanged with its HTTP status', async () => {
+    const reply = { success: false, code: 'engine-initializing', statusCode: 503, error: 'Engine is starting' };
     const app = setupApp(() => Promise.resolve(reply));
 
     const res = await invoke(app, route, reqFor({}));
@@ -1292,9 +1292,9 @@ describe('engine IPC failure contract (architecture #10)', () => {
     }
   });
 
-  it('preserves busy preview, stop and status replies as 503 without an offline fallback', async () => {
+  it('preserves 503 preview, stop and status refusals without an offline fallback', async () => {
     const statusMock = mock.method(regimeStatusModule, 'buildStoppedRegimeStatus', () => ({ isRunning: false }));
-    const reply = require('../src/ipc/ipc-protocol').engineBusy();
+    const reply = { success: false, code: 'engine-initializing', statusCode: 503, error: 'Engine is starting' };
     const app = setupApp(() => Promise.resolve(reply));
     for (const endpoint of ['GET /api/:exchange/regime/preview-ladder', 'POST /api/:exchange/regime/stop', 'GET /api/:exchange/regime/status']) {
       const res = await invoke(app, endpoint, reqFor({}));
