@@ -11,13 +11,11 @@
  * every exchange in src/config/exchanges.js, so every exchange gets the same injected
  * dependencies.
  *
- * Fill-ledger ownership is exclusive (issue #1008). Each consumer loads its
- * own in-memory ledger and every persist replaces the whole file, so two
- * live writers silently erase each other's fills. A handover therefore never
- * overlaps owners: stop drains and flushes the engine BEFORE the standalone
- * consumer loads the ledger, and start fences and joins the standalone
- * consumer BEFORE the engine loads it. The consumer that takes over recovers
- * fills from the connection gap via exchange reconciliation.
+ * The engine is the fund's only fill-ledger writer. The standalone
+ * market-data service that watches a stopped fund writes nothing, so a stop
+ * drains and flushes the engine before it hands the fund to that service, and
+ * a start just stops the service. Fills that land while the fund is stopped
+ * are booked by the engine's startup recovery (issue #3060).
  */
 
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
@@ -40,12 +38,12 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string, pair: string, fundConfig: Object, callbacks: Object) => Object} createRegimeEngine - Regime engine factory
  * @property {(exchange: string, pair: string) => Object} createEngineCallbacks - Builds the callbacks handed to a new regime engine
  * @property {(exchange: string, pair: string) => Promise<MarketDataStartResult>} startMarketDataService - Starts the standalone market-data service with status forwarding
- * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} fenceMarketDataService - Stops the standalone service and joins its in-flight start and order work; drained:false when it could not confirm. Required: a fence that cannot join would let two ledger writers overlap
+ * @property {(exchange: string, pair: string) => void} stopMarketDataService - Stops the fund's standalone market-data service, including a start still in flight
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string, isRunning: boolean) => void} saveRegimeRunningFlag - Persists the fund's running flag to disk
  * @property {(exchange: string, pair: string) => {recovered: boolean}} [recoverPendingImport] - Completes/discards an interrupted DCA import; throws when the fund must stay offline (issue #860)
  * @property {(exchange: string, pair: string) => Promise<{drained: boolean}>} [drainFundWrites] - Waits for accepted fund callbacks before releasing ownership
- * @property {(exchange: string, pair: string) => boolean} [isConverting] - Whether a DCA import or stopped-fund ledger write owns the fund's files right now (issues #2100, #3057)
+ * @property {(exchange: string, pair: string) => boolean} [isFundWriting] - Whether a stopped-fund ledger write owns the fund's files right now (issue #3057)
  * @property {(fundKey: string) => unknown} [beforeStop] - Cancel/join retained backup recovery before fund stop
  * @property {() => unknown} [beforeCancelAll] - Cancel/join backup recovery before restore or shutdown
  * @property {() => ReturnType<typeof import('./engine-maintenance').refuseDuringMaintenance>} [isPaused] - Retry maintenance gate
@@ -58,7 +56,6 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {boolean} success
  * @property {string} [error]
  * @property {string} [message]
- * @property {{failed?: string[]}} [gapRecovery] - Orders the handover gap recovery could not confirm
  */
 
 /**
@@ -85,30 +82,24 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     startMarketDataService,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
-    fenceMarketDataService,
+    stopMarketDataService,
     drainFundWrites = async () => ({ drained: true }),
     recoverPendingImport = () => ({ recovered: false }),
-    isConverting = () => false,
+    isFundWriting = () => false,
     isDryRunFund = configUtils.isDryRunFund,
   } = deps;
 
   /**
-   * Hand a stopped fund to the standalone consumer. Callers must already
-   * have drained and flushed the previous owner: the service loads the
-   * ledger as part of start().
+   * Hand a stopped fund to the standalone market-data service, which shows its
+   * price, metrics and open orders while it is stopped.
    */
   const startStandaloneConsumer = async (exchange, pair, fundLogger, label) => {
-    // A rejected start (e.g. its candle fetch threw) is a missing consumer,
-    // not a failed handover: the previous owner has already let go.
+    // A rejected start (e.g. its candle fetch threw) only leaves the stopped
+    // fund without live status; the engine has already let go.
     const result = await startMarketDataService(exchange, pair)
       .catch(/** @returns {MarketDataStartResult} */ (err) => ({ success: false, error: err.message }));
     if (!result?.success) {
       fundLogger.warn(`⚠️ [${label}] Standalone market-data-service not available (${result?.error || 'unknown'}) — fund has no WS service while stopped`, { error: result?.error || 'unknown' });
-      return result;
-    }
-    const unrecovered = result.gapRecovery?.failed || [];
-    if (unrecovered.length) {
-      fundLogger.warn(`⚠️ [${label}] Handover gap recovery could not confirm ${unrecovered.length} order(s); engine startup reconciliation will recheck them`, { orderIds: unrecovered });
     }
     return result;
   };
@@ -123,11 +114,10 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
       return { success: false, error: 'Regime engine already running for this fund' };
     }
 
-    // A DCA import or stopped-fund write is rewriting this fund's files and
-    // will hand them to a fresh standalone consumer when it finishes (#2100). Refuse before
-    // the fence: neither the engine nor a restored consumer may load them now.
-    if (isConverting(exchange, resolvedPair)) {
-      return { success: false, error: 'A DCA import or ledger write is in progress for this fund — click Start again once it finishes', retryable: true };
+    // A stopped-fund write is rewriting this fund's files (#3057): the engine
+    // may not load them until it finishes.
+    if (isFundWriting(exchange, resolvedPair)) {
+      return { success: false, error: 'A ledger write is in progress for this fund — click Start again once it finishes', retryable: true };
     }
 
     // Never trade on a mixed DCA-import generation (issue #860): complete or
@@ -155,14 +145,8 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
       return { success: false, error: 'API keys not configured for this exchange', needsOperator: true };
     }
 
-    // The engine loads the ledger in its constructor, so the standalone
-    // consumer must be fenced first and its accepted work joined. If that
-    // cannot be confirmed, the old writer may still persist: build nothing.
-    const fence = await fenceMarketDataService(exchange, resolvedPair);
-    if (!fence?.drained) {
-      fundLogger.error(`❌ [${label}] Standalone fill consumer did not finish its in-flight work; engine not started`);
-      return { success: false, error: 'The passive fill monitor is still finishing in-flight work — click Start again in a few seconds', retryable: true };
-    }
+    // The engine streams its own status; the standalone service steps aside.
+    stopMarketDataService(exchange, resolvedPair);
     invalidateStandaloneLedger(exchange, resolvedPair);
     // Any exit that leaves the fund stopped hands it back to passive
     // monitoring; the engine object (if any) has been released by then.
@@ -181,7 +165,6 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     // absolute ledger path / parser internals across the IPC boundary.
     let engine;
     try {
-      // A config save can finish while the standalone consumer drains.
       const fundConfig = getFundConfig(exchange, resolvedPair);
       engine = createRegimeEngine(exchange, resolvedPair, fundConfig, createEngineCallbacks(exchange, resolvedPair));
     } catch (err) {
@@ -285,19 +268,16 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
 
     // The engine is stopped and its final generation is on disk, so record the
     // operator's stop intent before the handover below. That handover waits on
-    // candle fetches and gap recovery and can take minutes on a slow exchange;
-    // a restart inside it must not leave the fund set to auto-resume (#1552).
+    // candle fetches and can take minutes on a slow exchange; a restart inside
+    // it must not leave the fund set to auto-resume (#1552).
     // If this write throws, the stopped engine stays registered with no
     // consumer started, so retrying Stop completes the handover.
     saveRegimeRunningFlag(exchange, resolvedPair, false);
 
-    // Only now may the standalone consumer load the ledger: it reads the
-    // engine's final generation (stop's force-persist also repairs a ledger
-    // file that became unreadable mid-run) and recovers any fill that landed
-    // between the engine's disconnect and its own subscribe. The engine stays
-    // registered until this completes, so no replacement start can enter the
-    // transfer. A consumer that cannot start is reported, not fatal — the
-    // operator's stop intent takes precedence.
+    // The engine stays registered until the standalone service has started,
+    // so no replacement start can enter the transfer. A service that cannot
+    // start is reported, not fatal — the operator's stop intent takes
+    // precedence.
     await startStandaloneConsumer(exchange, resolvedPair, fundLogger, label);
 
     regimeEngines.delete(key);

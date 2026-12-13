@@ -171,9 +171,9 @@ const createEngineShutdown = ({
       const stopPromises = [];
       const engineEntries = regimeEngines ? [...regimeEngines.entries()] : [];
       // Only engines running when captured owe a final flush (step 8). A fund
-      // mid-Stop stays registered while its standalone consumer takes over, and
-      // flushing that stopped engine would overwrite the consumer's recovered
-      // fills with a stale ledger (#1552). Same rule as stopFund/stop-all.
+      // mid-Stop stays registered while its standalone service starts, and
+      // flushing that stopped engine would overwrite later writes with a stale
+      // ledger (#1552). Same rule as stopFund/stop-all.
       const wasRunning = engineEntries.map(([, engine]) => {
         try {
           return engine?.getStatus?.().isRunning === true;

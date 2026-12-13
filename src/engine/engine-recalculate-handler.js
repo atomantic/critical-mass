@@ -36,7 +36,7 @@ const { deriveCycleBuys, remapCycleBuysBaseline } = require('../ledger/cycle-buy
  * @property {(exchange: string, pair: string, state: Object) => void} saveFundRegimeState - Persists one named fund state bundle
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string) => Object} getStandaloneLedger - Loads (or returns the cached) standalone fill ledger for a fund; throws on cold-start ledger corruption
- * @property {(exchange: string, pair: string, action: string, write: () => any) => Promise<any>} runStoppedFundWrite - Runs a ledger write, fencing the stopped fund's passive consumer when no engine owns the ledger
+ * @property {(exchange: string, pair: string, action: string, write: () => any) => Promise<any>} runStoppedFundWrite - Runs a ledger write as the stopped fund's only writer when no engine owns the ledger
  */
 
 /** Same shape restorePersistedCycleId (regime-engine.js) accepts. */
@@ -87,8 +87,8 @@ const registerEngineRecalculateHandler = (registry, deps) => {
     const applyFlag = readBooleanFlag(payload, 'apply', false);
     if (applyFlag.error) return { success: false, error: applyFlag.error };
     const apply = applyFlag.value;
-    // An apply writes the ledger: on a stopped fund the passive consumer must
-    // be fenced around it (issue #3057). A preview only reads.
+    // An apply writes the ledger: on a stopped fund it must be the only writer
+    // (issue #3057). A preview only reads.
     if (!apply) return recalculate(exchange, resolvedPair, false);
     return runStoppedFundWrite(exchange, resolvedPair, 'recalculate', () => recalculate(exchange, resolvedPair, true));
   });

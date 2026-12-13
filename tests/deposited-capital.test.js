@@ -249,7 +249,6 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
       fundKey,
       isDryRunFund: () => false,
       isStartInFlight: () => false,
-      convertingFunds: new Set(),
       isDcaImportPending: () => false,
       logger: () => ({ info: () => {}, warn: () => {}, error: () => {} }),
       fundLabel: (ex, p) => `${ex}/${p}`,
@@ -379,7 +378,7 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     const startingUpdate = registerStoppedUpdate({ isStartInFlight: () => true });
     assert.equal((await startingUpdate({ depositedCapital: 2000 }, exchange, pair)).applied, false);
 
-    const dcaUpdate = registerStoppedUpdate({ convertingFunds: new Set([fundKey(exchange, pair)]) });
+    const dcaUpdate = registerStoppedUpdate({ isDcaImportPending: () => true });
     assert.equal((await dcaUpdate({ depositedCapital: 2000 }, exchange, pair)).applied, false);
 
     const corruptUpdate = registerStoppedUpdate({
