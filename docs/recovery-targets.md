@@ -16,7 +16,7 @@ at the same average. Off by default; requires Macro Regime. Sources: `src/regime
   or the body's observed buy fee rate when higher (#2915), the 1-satoshi holdback floor, price rounding and the
   P&L bump loop (estimated USD P&L at least $0.01, holdback at least 1 sat). The floor inherits whatever
   `planBodyTp` computes, so a change to those inputs (such as the #2780 holdback-floor fix) moves it with no
-  recovery-side change.
+  recovery-side change. No sell is ever placed below the floor.
 - **Levels**: `ema200h`, `ema20d`, `ema50d`. A level is available when it is a finite number above 0.
 - **Stranded body**: an auto body carrying `body.recovery`.
 
@@ -78,7 +78,7 @@ with `getOrder`; unknown or partially filled members are dropped and the group i
 (as above) with a settled target (no pending reshape) on the group's source. A member that no longer qualifies (for example, the operator just set its target by hand)
 is skipped; a target that no longer qualifies stops the group. Any failed merge stops the group and sets a 5-minute backoff.
 A busy lock (or `isMutatingPosition()`), a target that no longer qualifies or a pass that is no longer active (see Pass wiring) skips or stops the collapse with no backoff.
-`body_auto_collapse` reports only the bodies actually merged. The merged body's TP is re-placed by the merge primitive with the capped recompute.
+`body_auto_collapse` reports only the bodies actually merged. The merged body's TP is re-placed by the merge primitive with the capped recompute. P&L is untouched: merges go only through `_mergeBodyImpl` / `manualMergeBody`.
 
 ## `planBodyTp` precedence
 
@@ -143,11 +143,3 @@ The pass skips in dry-run and the `planBodyTp` recovery branch requires `!isDryR
 - `body_auto_collapse` (default on): `pair, count, source, targetBodyId, tpPrice`.
 - `buildCelestialPayload` adds per body `targetMode` (`'manual' | 'recovery' | 'markup'`) and `recovery`.
 - `status.macro.recoveryLevels` carries the three levels; it is absent on the stopped-fund status.
-
-## Invariants
-
-- No sell is ever placed below the floor.
-- A body with `manualTpPct` is never stranded, re-targeted or auto-merged.
-- Targets only fall, except a from-scratch pick, which a pending reshape caps at the pre-reshape target.
-- Setting off means no behavior change (apart from the one-time hand-back of existing stranded bodies).
-- P&L is untouched; merges go only through `_mergeBodyImpl` / `manualMergeBody`.
