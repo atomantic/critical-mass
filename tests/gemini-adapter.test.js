@@ -6,7 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { useVirtualClock } = require('./virtual-clock');
+const { useVirtualClock, settle } = require('./virtual-clock');
+const { tradeEvents } = require('../src/trade-events');
 const { createGeminiAdapter, isRetryableRateLimit } = require('../src/adapters/gemini/api');
 const { createRestThrottle } = require('../src/adapters/http');
 const { collectOrderFillsWithRetry } = require('../src/adapters/base-adapter');
@@ -432,6 +433,44 @@ describe('gemini heartbeat refcount', () => {
       console.error = original.error;
       mock.timers.reset();
     }
+  });
+});
+
+describe('gemini heartbeat failure alert', () => {
+  it('alerts once after three consecutive failures and once on recovery', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    t.mock.method(console, 'warn', () => {});
+    /** @type {string[]} */
+    const actions = [];
+    const listener = (event) => actions.push(event.data.action);
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+    const adapter = createGeminiAdapter(keysPath);
+    /** @type {object} */
+    let response = { __error: true, status: 500 };
+    installFetchMock(() => response);
+    const beat = async () => {
+      t.mock.timers.tick(60000);
+      await settle();
+    };
+
+    adapter.startHeartbeat('gemini/BTC-USD');
+    await settle(); // failure 1
+    await beat(); // failure 2
+    response = { result: 'ok' };
+    await beat(); // a success resets the count
+    assert.deepEqual(actions, []);
+
+    response = { result: 'error' }; // a non-ok body fails too
+    for (let i = 0; i < 5; i++) await beat();
+    assert.deepEqual(actions, ['heartbeat-failed']);
+
+    response = { result: 'ok' };
+    await beat();
+    await beat();
+    assert.deepEqual(actions, ['heartbeat-failed', 'heartbeat-recovered']);
+
+    adapter.stopHeartbeat('gemini/BTC-USD');
   });
 });
 

@@ -16,6 +16,8 @@ const {
 } = require('../config/config-utils');
 const { reportDcaDeprecation } = require('../dca-legacy/dca-deprecation');
 const { createNotifier } = require('./notifier');
+const { createEngineDownAlert } = require('./engine-down-alert');
+const { tradeEvents } = require('../trade-events');
 const { createBackupScheduler, createBackupKinds } = require('../backup/backup-scheduler');
 const { DATA_DIR } = require('../config/paths');
 const { readJSON, writeJSON } = require('../shared-utils');
@@ -142,6 +144,7 @@ const createGateway = () => {
       backupScheduler.stop();
       tailscaleWatcher?.stop();
       candleCache.stop();
+      engineDownAlert.stop();
     },
     stopProducers: stopFeatureProducers,
     stopNotifier: () => notifier.stop(),
@@ -207,6 +210,12 @@ const createGateway = () => {
   /** @type {Array<(name: string, msg: Object) => void>} */
   const ipcEventListeners = [];
 
+  const engineDownAlert = createEngineDownAlert({
+    isRequired: (name) => getRequiredFunds().some((fund) => fund.exchange === name),
+    alert: (name, message, data) => tradeEvents.error(name, message, data),
+    log,
+  });
+
   const createExchangeIPC = (port, name) => {
     const client = createIPCClient(`ws://127.0.0.1:${port}`, name, {
       onEvent: (msg) => {
@@ -223,10 +232,14 @@ const createGateway = () => {
         }
         if (failure) throw failure;
       },
-      onConnect: () => log('INFO', `🔗 Gateway connected to ${name} engine IPC`),
+      onConnect: () => {
+        log('INFO', `🔗 Gateway connected to ${name} engine IPC`);
+        engineDownAlert.up(name);
+      },
       onDisconnect: () => {
         log('INFO', `🔗 Gateway disconnected from ${name} engine IPC`);
         io.engineDown(name);
+        engineDownAlert.down(name);
       },
     });
     return client;
@@ -331,8 +344,6 @@ const createGateway = () => {
 
   // ============ WebSocket ============
 
-  const { tradeEvents } = require('../trade-events');
-
   tradeEvents.on('trade', (event) => {
     io.emit('trade:event', event);
   });
@@ -412,7 +423,11 @@ const createGateway = () => {
 
     // Regime engine auto-resume and market data services are owned by the
     // engine processes; the gateway only attaches to them.
-    for (const ipc of Object.values(exchangeIPCMap)) ipc.connect();
+    for (const [name, ipc] of Object.entries(exchangeIPCMap)) {
+      // An engine that never comes up fires no disconnect, so its grace starts here.
+      engineDownAlert.down(name);
+      ipc.connect();
+    }
 
     // Seed candle cache from public APIs (non-blocking)
     candleCache.seedAll();
