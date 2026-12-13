@@ -208,6 +208,19 @@ const createOperatorActions = ({
   };
 
   /**
+   * Total, deterministic body order: TP price (none sorts first), then average
+   * price, then id, so bodies tied on a TP still have a "next-highest".
+   * @param {any} a @param {any} b
+   */
+  const byTpThenPrice = (a, b) => (a.tpPrice || 0) - (b.tpPrice || 0) || a.avgPrice - b.avgPrice || a.id.localeCompare(b.id);
+
+  /**
+   * A body's TP as a percentage above its average price; null without a TP.
+   * @param {any} body
+   */
+  const tpPctOf = (body) => (body.tpPrice > 0 && body.avgPrice > 0 ? (body.tpPrice / body.avgPrice - 1) * 100 : null);
+
+  /**
    * Manually merge a body into the next-highest body by TP price.
    * Cancels both TPs, combines all buys, re-places a single merged TP.
    * @param {string} bodyId - ID of the source body (lower TP) to roll up
@@ -217,9 +230,10 @@ const createOperatorActions = ({
   // manualMergeBody wrapper). opts.targetId forces a specific merge target
   // (used by the dust consolidator, which must NOT rely on tpPrice ordering —
   // a restored sub-min body can carry a stale tpPrice); opts.label customises
-  // the log prefix (#189).
+  // the log prefix (#189). opts.deferPlacement leaves the merged body without a
+  // TP: Collapse All places one after its last merge.
   const _mergeBodyImpl = async (bodyId, opts = {}) => {
-    const { targetId = null, label = 'Manual roll-up', canBegin } = opts;
+    const { targetId = null, label = 'Manual roll-up', canBegin, deferPlacement = false } = opts;
     if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
@@ -240,14 +254,13 @@ const createOperatorActions = ({
         return { success: false, message: `Target body ${targetId} not found` };
       }
     } else {
-      // Default: merge into the next-highest body by tpPrice (lowest tpPrice above source's).
-      const candidates = bodies
-        .filter(b => b.id !== source.id && b.tpPrice > source.tpPrice)
-        .sort((a, b) => a.tpPrice - b.tpPrice);
-      if (candidates.length === 0) {
+      // Default: merge into the next-highest body by tpPrice (lowest tpPrice
+      // above source's), else one tied with it.
+      const others = bodies.filter(b => b.id !== source.id).sort(byTpThenPrice);
+      target = others.find(b => b.tpPrice > source.tpPrice) || others.find(b => b.tpPrice === source.tpPrice);
+      if (!target) {
         return { success: false, message: 'No higher body to merge into (this is the highest)' };
       }
-      target = candidates[0];
     }
 
     // A TP placement in flight for either body would land after the merge
@@ -293,9 +306,7 @@ const createOperatorActions = ({
     // Capture pre-merge TP% so the merged body's TP% can only decrease, never increase.
     // Merging cheaper buys lowers avgPrice; capping at prevTpPct ensures the absolute
     // sell price also decreases (new tpPrice = lowerAvgPrice × cappedTpPct < oldTpPrice).
-    const prevTargetTpPct = targetSnapshot.tpPrice > 0 && targetSnapshot.avgPrice > 0
-      ? (targetSnapshot.tpPrice / targetSnapshot.avgPrice - 1) * 100
-      : null;
+    const prevTargetTpPct = tpPctOf(targetSnapshot);
 
     // Snapshot holders are read after cancellation: the source's live TP ID
     // is cleared before the target leg, so that leg uses sourceSnapshot.
@@ -389,8 +400,10 @@ const createOperatorActions = ({
 
     // Place new combined TP (handles holdback, annotation for ALL source buy fills).
     // Cap TP% at the pre-merge target level so the sell price can only go down after merge.
-    if (prevTargetTpPct != null) merged._maxTpPct = prevTargetTpPct;
-    await placeBodyTpWithRetry(merged, 'Roll-up');
+    if (!deferPlacement) {
+      if (prevTargetTpPct != null) merged._maxTpPct = prevTargetTpPct;
+      await placeBodyTpWithRetry(merged, 'Roll-up');
+    }
 
     // Persist
     saveLiveState();
@@ -432,15 +445,16 @@ const createOperatorActions = ({
    * with an operator roll-up or the reconcile loop (#189). Nested callers that
    * already hold the lock (rollupAllBodies) reenter rather than self-deadlocking.
    * @param {string} bodyId
-   * @param {{targetId?: string, label?: string, canBegin?: () => boolean}} [opts]
+   * @param {{targetId?: string, label?: string, canBegin?: () => boolean, deferPlacement?: boolean}} [opts]
    */
   const manualMergeBody = async (bodyId, opts = {}) =>
     engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts));
 
   /**
    * Collapse every celestial body into a single body with one TP order.
-   * Iteratively rolls up the lowest-TP body into the next-highest using
-   * manualMergeBody until only one body remains.
+   * Rolls each body, lowest TP first, into the highest one using
+   * manualMergeBody, then places that body's TP once. An aborted collapse
+   * still places it over whatever was merged.
    * @returns {Promise<{success: boolean, message: string, mergedCount?: number, finalBody?: Object}>}
    */
   const rollupAllBodies = async () => {
@@ -456,31 +470,43 @@ const createOperatorActions = ({
     return engineLocks.withMergeLock(async () => {
       logger.info(`🔗 [${exchange}] Collapse-all triggered: ${startCount} bodies → 1`);
 
+      const sources = [...(positionState.celestialBodies || [])].sort(byTpThenPrice);
+      const target = sources.pop();
+      // Captured before the first merge cancels the target's TP.
+      const capTpPct = target ? tpPctOf(target) : null;
       let mergedCount = 0;
       let lastResult = null;
-      // Safety bound: each iteration removes one body, so we can't need more than startCount-1
-      for (let i = 0; i < startCount - 1; i++) {
-        const bodies = positionState.celestialBodies || [];
-        if (bodies.length < 2) break;
-        const lowest = [...bodies].sort((a, b) => (a.tpPrice || 0) - (b.tpPrice || 0))[0];
-        const result = await manualMergeBody(lowest.id);
-        if (!result.success) {
-          return {
-            success: false,
-            message: `Collapse aborted after ${mergedCount} merges: ${result.message}`,
-            mergedCount,
-          };
+      try {
+        for (const source of sources) {
+          // A TP fill may have closed it since the collapse began.
+          if (!(positionState.celestialBodies || []).some(b => b.id === source.id)) continue;
+          const result = await manualMergeBody(source.id, { targetId: target?.id, deferPlacement: true });
+          if (!result.success) {
+            return {
+              success: false,
+              message: `Collapse aborted after ${mergedCount} merges: ${result.message}`,
+              mergedCount,
+            };
+          }
+          mergedCount++;
+          lastResult = result;
         }
-        mergedCount++;
-        lastResult = result;
-      }
 
-      return {
-        success: true,
-        message: `Collapsed ${startCount} bodies into 1 (${mergedCount} merges)`,
-        mergedCount,
-        finalBody: lastResult?.mergedBody || null,
-      };
+        return {
+          success: true,
+          message: `Collapsed ${startCount} bodies into 1 (${mergedCount} merges)`,
+          mergedCount,
+          finalBody: lastResult?.mergedBody || null,
+        };
+      } finally {
+        const merged = (positionState.celestialBodies || []).find(b => b.id === target?.id);
+        if (mergedCount > 0 && merged && !merged.tpOrderId) {
+          if (capTpPct != null) merged._maxTpPct = capTpPct;
+          await placeBodyTpWithRetry(merged, 'Collapse all');
+          saveLiveState();
+          if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
+        }
+      }
     });
   };
 
@@ -490,14 +516,13 @@ const createOperatorActions = ({
   const legacyConsumedFraction = (orderId) => fillLedger.getBuyOrderConsumption?.(orderId)?.consumedCostFraction ?? 0;
 
   /**
-   * The automatic TP a split half would get: the normal planner on a
-   * hypothetical body with the half's totals and tier.
-   * @param {import('./body-split').SplitHalf} half
+   * The automatic TP a split half would get: the normal planner on the half as
+   * applyBodySplit would build it, buys included, so the observed buy fee rate
+   * and base-asset fees price it as the live split will.
+   * @param {Object} half - A body from applyBodySplit
    */
   const planSplitHalfTp = (half) => {
-    const plan = planBodyTp(/** @type {any} */ ({
-      id: 'split-preview', tier: half.tier, assetQty: half.assetQty, costBasis: half.costBasis, avgPrice: half.avgPrice,
-    }));
+    const plan = planBodyTp(/** @type {any} */ (half));
     if ('skip' in plan) return { skip: plan.skip, tpPrice: plan.tpPrice || 0 };
     return {
       tpPrice: plan.tpPrice,
@@ -508,7 +533,7 @@ const createOperatorActions = ({
   };
 
   /** @type {Record<string, string>} */
-  const SPLIT_SKIP_REASONS = {
+  const TP_SKIP_REASONS = {
     dust: 'below the exchange minimum order size',
     at_or_below_avg: 'no TP above its average cost',
     zero_sell_qty: 'no sellable quantity',
@@ -527,10 +552,13 @@ const createOperatorActions = ({
   const planSplit = (body, units, movedIds) => {
     const halves = planSplitHalves(body, units, movedIds, config.maxUsdcDeployed);
     if ('error' in halves) return { error: halves.error, halves: null, moved: null, kept: null };
-    const movedTp = planSplitHalfTp(halves.moved);
-    const keptTp = planSplitHalfTp(halves.kept);
+    // applyBodySplit reassigns fields rather than mutating arrays, so a shallow
+    // copy leaves the real body untouched.
+    const keptBody = /** @type {any} */ ({ ...body });
+    const movedTp = planSplitHalfTp(applyBodySplit(keptBody, halves));
+    const keptTp = planSplitHalfTp(keptBody);
     /** @param {string} which @param {{skip?: string}} tp */
-    const describe = (which, tp) => (tp.skip ? `${which} half has ${SPLIT_SKIP_REASONS[tp.skip] || tp.skip}` : null);
+    const describe = (which, tp) => (tp.skip ? `${which} half has ${TP_SKIP_REASONS[tp.skip] || tp.skip}` : null);
     return {
       error: describe('The cheaper', movedTp) || describe('The pricier', keptTp),
       halves,
@@ -808,6 +836,12 @@ const createOperatorActions = ({
     // Refused before the cancel: a candidate's TP could not be re-placed.
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
 
+    // Refused before the cancel: an unplaceable target must not cost the body its sell.
+    const planned = planBodyTp(body, { overrideTpPct: tpPct });
+    if ('skip' in planned) {
+      return { success: false, message: `Could not place TP at ${tpPct.toFixed(2)}% — ${TP_SKIP_REASONS[planned.skip] || planned.skip}` };
+    }
+
     if (body.tpOrderId) {
       const refused = await cancelTpOrRefuse(body, 'Manual TP edit');
       if (refused) return refused;
@@ -883,6 +917,11 @@ const createOperatorActions = ({
     if (!body) return { success: false, message: `Body ${bodyId.slice(-8)} not found` };
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
     if (body.manualTpPct == null) return { success: false, message: `Body ${bodyId.slice(-8)} has no manual target` };
+
+    const planned = planBodyTp({ ...body, manualTpPct: undefined });
+    if ('skip' in planned) {
+      return { success: false, message: `Could not place an automatic TP (${TP_SKIP_REASONS[planned.skip] || planned.skip}) — the manual target is kept` };
+    }
 
     if (body.tpOrderId) {
       const refused = await cancelTpOrRefuse(body, 'Back to auto');
