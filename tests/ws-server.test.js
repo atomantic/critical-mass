@@ -20,7 +20,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const { WebSocketServer, OPEN } = require('../src/ipc/ws-server');
 
-// RFC 6455 readyState values for CLOSING and CLOSED (not exported by the module).
+// WebSocket API readyState values for CLOSING and CLOSED (not exported by the module).
 const CLOSING = 2;
 const CLOSED = 3;
 

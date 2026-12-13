@@ -266,6 +266,7 @@ const createStartupRecovery = ({
     if (lastEntryPrice <= 0) return;
 
     const priceChange = ((currentPrice - lastEntryPrice) / lastEntryPrice) * 100;
+    const priceChangeAbs = Math.abs(priceChange);
 
     logger.info(`📊 [${exchange}] Re-evaluating position: price moved ${priceChange.toFixed(2)}% since last entry (${fmtPrice(lastEntryPrice)} -> ${fmtPrice(currentPrice)})`);
 
@@ -275,7 +276,13 @@ const createStartupRecovery = ({
 
     // If price dropped significantly (>5%), consider the position may need attention
     if (priceChange < -5) {
-      logger.warn(`⚠️ [${exchange}] Price dropped ${Math.abs(priceChange).toFixed(2)}% while offline - position unrealized P&L affected`);
+      logger.warn(`⚠️ [${exchange}] Price dropped ${priceChangeAbs.toFixed(2)}% while offline - position unrealized P&L affected`);
+    }
+
+    // If price rose significantly and we have a position, TP might need updating
+    if (priceChange > 3) {
+      logger.info(`📈 [${exchange}] Price rose ${priceChangeAbs.toFixed(2)}% while offline - TP order may need adjustment`);
+      // TP order will be re-evaluated naturally on next metrics update
     }
   };
 
