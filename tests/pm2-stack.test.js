@@ -1,4 +1,4 @@
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -297,6 +297,8 @@ test('the Node port probe detects a live listener and releases an available port
 });
 
 
+const upgradeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-git-'));
+after(() => fs.rmSync(upgradeRoot, { recursive: true, force: true }));
 const RUNTIME_CHANGE = ['src/regime/regime-engine.js', 'package-lock.json', 'admin/package-lock.json'];
 
 function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect = () => {}, intercept = () => undefined,
@@ -304,7 +306,7 @@ function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect 
   const pm2 = fakeTools(scenario, names);
   const calls = [];
   const logs = [];
-  const gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-git-'));
+  const gitDir = fs.mkdtempSync(path.join(upgradeRoot, 'fixture-'));
   const marker = path.join(gitDir, 'pending.json');
   if (pending) fs.writeFileSync(marker, JSON.stringify(pending));
   const run = (program, args) => {
@@ -345,11 +347,11 @@ test('npm upgrade checks the branch, drains and rebuilds the stack, then reports
   });
   await fixture.run();
   assert.deepEqual(fixture.calls.filter(call => call[1] !== 'jlist'), [
+    ['git', 'rev-parse', '--git-path', 'critical-mass-upgrade-pending.json'],
     ['git', 'status', '--porcelain', '--untracked-files=no'],
     ['git', 'fetch', '--prune'],
     ['git', 'merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
     ['git', 'rev-parse', 'HEAD', '@{upstream}'],
-    ['git', 'rev-parse', '--git-path', 'critical-mass-upgrade-pending.json'],
     ['git', 'diff', '--name-only', '-z', '--no-renames', 'old', 'new'],
     ['pm2', 'stop', '0'],
     ['pm2', 'stop', '1', '2', '3', '4'],
@@ -478,6 +480,17 @@ test('npm upgrade redoes an unfinished upgrade, including work upstream has sinc
     assert.ok(fixture.calls.some(([program]) => program === 'pm2'));
     assert.equal(fixture.pending, null);
   }
+});
+
+test('npm upgrade refuses to overlap another upgrade', async () => {
+  let second;
+  const fixture = upgradeFixture({
+    inspect: (call) => { if (call[0] === 'backup' || call.join(' ') === 'npm run build') second ??= fixture.run().catch(error => error); },
+  });
+  await fixture.run();
+  assert.match((await second).message, /already running/);
+  assert.equal(fixture.calls.filter(call => call[1] === 'merge').length, 1);
+  await fixture.run();
 });
 
 test('npm upgrade does not pull when the backup fails', async () => {

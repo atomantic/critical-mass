@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
-const { readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { readFileSync, rmSync } = require('node:fs');
 const { main: runStack } = require('./pm2-stack');
+const { atomicWriteSync } = require('../src/storage/durable-write');
+const { tryLock } = require('../src/storage/file-lock');
 
 const ROOT = path.resolve(__dirname, '..');
 const stoppedRecovery = 'The Critical Mass stack is stopped. Run npm start to bring it back using the currently checked-out code.';
@@ -67,91 +69,102 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
     return result.stdout;
   }
 
-  const status = command('git', ['status', '--porcelain', '--untracked-files=no'], 'Could not check for tracked changes.', true);
-  if (status.trim()) throw new Error('Commit or stash tracked changes before upgrading.');
-  command('git', ['fetch', '--prune'], 'Could not fetch upgrade updates.');
-  command('git', ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
-    'The current branch needs an upstream that it can fast-forward to. Resolve the branch state before upgrading.');
-
-  // Everything below acts on this one revision, even if upstream moves on meanwhile.
-  const [head, upstream] = command('git', ['rev-parse', 'HEAD', '@{upstream}'], 'Could not read the upgrade revisions.', true).trim().split('\n');
   const pendingFile = path.resolve(ROOT, command('git', ['rev-parse', '--git-path', PENDING_FILE], 'Could not locate the pending upgrade record.', true).trim());
-  /** @type {string[] | null} */
-  let pending = null;
+  // One upgrade at a time: a second could restart engines mid-install or clear this one's record.
+  const release = tryLock(`${pendingFile}.lock`);
+  if (!release) throw new Error('Another npm run upgrade is already running in this checkout.');
   try {
-    pending = JSON.parse(readFileSync(pendingFile, 'utf8'));
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw new Error(`Could not read ${pendingFile}: ${error.message}`);
-  }
-  if (head === upstream && !pending) {
-    log('Already up to date.');
-    return;
+    await applyUpgrade();
+  } finally {
+    release();
   }
 
-  // Without rename detection, a file moved out of the runtime tree still shows its old path.
-  const incoming = command('git', ['diff', '--name-only', '-z', '--no-renames', head, upstream], 'Could not list the incoming changes.', true);
-  const changed = [...new Set([...(pending ?? []), ...incoming.split('\0').filter(Boolean)])];
-  writeFileSync(pendingFile, JSON.stringify(changed));
-  const finish = () => rmSync(pendingFile, { force: true });
+  async function applyUpgrade() {
+    const status = command('git', ['status', '--porcelain', '--untracked-files=no'], 'Could not check for tracked changes.', true);
+    if (status.trim()) throw new Error('Commit or stash tracked changes before upgrading.');
+    command('git', ['fetch', '--prune'], 'Could not fetch upgrade updates.');
+    command('git', ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
+      'The current branch needs an upstream that it can fast-forward to. Resolve the branch state before upgrading.');
 
-  function pull() {
-    command('git', ['merge', '--ff-only', upstream], 'git merge --ff-only failed.');
-  }
-  function build() {
-    command('npm', ['run', 'build'], 'Building the admin UI (npm run build) failed.');
-  }
-
-  if (changed.every(file => NO_RESTART.test(file))) {
+    // Everything below acts on this one revision, even if upstream moves on meanwhile.
+    const [head, upstream] = command('git', ['rev-parse', 'HEAD', '@{upstream}'], 'Could not read the upgrade revisions.', true).trim().split('\n');
+    /** @type {string[] | null} */
+    let pending = null;
     try {
-      pull();
-      // The gateway reads admin/dist from disk on each request, so a rebuilt UI needs no restart.
-      if (changed.some(file => file.startsWith('admin/'))) {
-        await installDependencies(changed);
-        build();
-      }
+      pending = JSON.parse(readFileSync(pendingFile, 'utf8'));
     } catch (error) {
-      throw new Error(`${error.message} ${runningRecovery}`);
+      if (error.code !== 'ENOENT') throw new Error(`Could not read ${pendingFile}: ${error.message}`);
     }
-    finish();
-    log('Upgraded without stopping the stack: no engine or gateway code changed.');
-    return;
-  }
+    if (head === upstream && !pending) {
+      log('Already up to date.');
+      return;
+    }
 
-  const stoppedAt = Date.now();
-  try {
-    await runStack('stop', { run });
-  } catch (error) {
-    throw new Error(`Could not stop the Critical Mass stack: ${error.message}`);
-  }
+    // Without rename detection, a file moved out of the runtime tree still shows its old path.
+    const incoming = command('git', ['diff', '--name-only', '-z', '--no-renames', head, upstream], 'Could not list the incoming changes.', true);
+    const changed = [...new Set([...(pending ?? []), ...incoming.split('\0').filter(Boolean)])];
+    atomicWriteSync(pendingFile, JSON.stringify(changed));
+    const finish = () => rmSync(pendingFile, { force: true });
 
-  let version;
-  try {
-    const saved = await backup();
-    if (!saved.success) throw new Error(`Backing up data before the upgrade failed: ${saved.error}`);
-    log(`Backed up data to ${saved.filename}.`);
-    pull();
-    await installDependencies(changed);
-    build();
-    ({ version } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')));
-  } catch (error) {
-    throw new Error(`${error.message} ${stoppedRecovery}`);
-  }
+    function pull() {
+      command('git', ['merge', '--ff-only', upstream], 'git merge --ff-only failed.');
+    }
+    function build() {
+      command('npm', ['run', 'build'], 'Building the admin UI (npm run build) failed.');
+    }
 
-  try {
-    await runStack('start', { run, probe });
-  } catch (error) {
-    const failure = `Could not finish starting the Critical Mass stack: ${error.message}`;
+    if (changed.every(file => NO_RESTART.test(file))) {
+      try {
+        pull();
+        // The gateway reads admin/dist from disk on each request, so a rebuilt UI needs no restart.
+        if (changed.some(file => file.startsWith('admin/'))) {
+          await installDependencies(changed);
+          build();
+        }
+      } catch (error) {
+        throw new Error(`${error.message} ${runningRecovery}`);
+      }
+      finish();
+      log('Upgraded without stopping the stack: no engine or gateway code changed.');
+      return;
+    }
+
+    const stoppedAt = Date.now();
     try {
       await runStack('stop', { run });
-    } catch (stopError) {
-      throw new Error(`${failure} Could not confirm shutdown: ${stopError.message} Check PM2 status before retrying with npm start.`);
+    } catch (error) {
+      throw new Error(`Could not stop the Critical Mass stack: ${error.message}`);
     }
-    throw new Error(`${failure} ${stoppedRecovery}`);
+
+    let version;
+    try {
+      const saved = await backup();
+      if (!saved.success) throw new Error(`Backing up data before the upgrade failed: ${saved.error}`);
+      log(`Backed up data to ${saved.filename}.`);
+      pull();
+      await installDependencies(changed);
+      build();
+      ({ version } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')));
+    } catch (error) {
+      throw new Error(`${error.message} ${stoppedRecovery}`);
+    }
+
+    try {
+      await runStack('start', { run, probe });
+    } catch (error) {
+      const failure = `Could not finish starting the Critical Mass stack: ${error.message}`;
+      try {
+        await runStack('stop', { run });
+      } catch (stopError) {
+        throw new Error(`${failure} Could not confirm shutdown: ${stopError.message} Check PM2 status before retrying with npm start.`);
+      }
+      throw new Error(`${failure} ${stoppedRecovery}`);
+    }
+    log(`The stack was stopped for ${Math.round((Date.now() - stoppedAt) / 1000)}s.`);
+    finish();
+    log(`Critical Mass v${version} is running.`);
+    log('Check fund status on the dashboard.');
   }
-  log(`The stack was stopped for ${Math.round((Date.now() - stoppedAt) / 1000)}s.`);
-  finish();
-  log(`Critical Mass v${version} is running.`);
-  log('Check fund status on the dashboard.');
 }
 
 if (require.main === module) {
