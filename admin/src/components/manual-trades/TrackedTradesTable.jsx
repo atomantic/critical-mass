@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
-import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, truncId } from './tradeRules'
 
@@ -35,6 +35,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
     checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
   } = actions
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
 
   return (
     <div className="bg-gray-900/40 rounded-lg p-3">
@@ -111,7 +112,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                       {trade.sellPrice ? formatPrice(trade.sellPrice) : '-'}
                     </td>
                     <td className={`px-2 py-1 text-right font-medium ${pnl === null ? 'text-gray-400' : pnlColorClass(pnl)}`}>
-                      {pnl !== null ? formatUsd(pnl, { signed: true }) : '-'}
+                      {pnl !== null ? formatMoney(pnl,{ signed: true }) : '-'}
                     </td>
                     <td className="px-2 py-1 text-gray-400 max-w-[120px] truncate" title={note}>
                       {note || '-'}

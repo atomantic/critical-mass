@@ -148,7 +148,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         <>
           {/* Live Status Bar */}
           <PanelErrorBoundary title="Live status">
-            <LiveStatusBar asset={asset} market={market} position={position} config={config}
+            <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset}market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
               macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
           </PanelErrorBoundary>
@@ -212,6 +212,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             {/* Position */}
             <PanelErrorBoundary title="Position">
               <PositionCard
+                quoteCurrency={quoteCurrency}
                 position={position}
                 apy={apy}
                 market={market}
@@ -270,6 +271,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
             <PanelErrorBoundary title="Cumulative P&L">
               <CumulativePnlCard
+                quoteCurrency={quoteCurrency}
                 isDryRun={Boolean(isDryRun)}
                 dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
                 fillAggregates={fillAggregates}
@@ -339,6 +341,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               onSingleOrders={handleCancelLadder}
             />
             <OpenOrdersTable
+              quoteCurrency={quoteCurrency}
               fillsLoading={fillsLoading}
               pendingOrdersList={pendingOrdersList}
               liveFills={fillAggregates?.openFillsTruncated ? EMPTY_FILLS : fillAggregates?.openFills || liveFills}
@@ -375,6 +378,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
       <PanelErrorBoundary title="Filled orders">
         <FilledOrdersSection
+          quoteCurrency={quoteCurrency}
           fillsLoading={fillsLoading}
           fillsUnavailable={fillsUnavailable}
           retry={retry}

@@ -3,7 +3,7 @@ import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
-import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -50,7 +50,7 @@ const MAX_ATH_DROP_PCT = REGIME_FIELD_RULES.ladderMaxAthDropPct.max
  * floor at or above the price leaves nothing to ladder: name it and the smallest
  * ATH Drop % that would put it below the price.
  */
-function emptyLadderMessage({ ath, currentPrice }, athDropPct, targetFloor) {
+function emptyLadderMessage({ ath, currentPrice }, athDropPct, targetFloor, formatPrice) {
   if (targetFloor !== null) {
     return 'No ladder levels available. Try a lower target price or check the remaining budget.'
   }
@@ -84,6 +84,7 @@ function confirmedLadderFields(regime, submitted) {
 }
 
 function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus, onSingleOrders }) {
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(null)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -290,7 +291,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               <div className="flex items-center gap-4 text-xs text-gray-300">
                 <span>{plural(ladderPreview.levelCount, "level")}</span>
                 {hasLadderLevels && <span>{formatPrice(ladderPreview.levels[0]?.price)} — {formatPrice(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
-                <span title={`Max: ${formatUsd(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatUsd(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatUsd(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatUsd(ladderPreview.totalBudget)}</span>
+                <span title={`Max: ${formatMoney(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatMoney(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatMoney(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatMoney(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
               {ladderPreview.trim && (
@@ -314,7 +315,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                           <tr key={i} className="border-b border-gray-700/30 text-gray-300">
                             <td className="py-1 pr-2 text-gray-400">{i + 1}</td>
                             <td className="text-right py-1 pr-2 font-mono">{formatPrice(level.price)}</td>
-                            <td className="text-right py-1 pr-2 font-mono">{formatUsd(level.sizeUsdc)}</td>
+                            <td className="text-right py-1 pr-2 font-mono">{formatMoney(level.sizeUsdc)}</td>
                             <td className="text-right py-1 pr-2 font-mono">{formatAsset(level.assetQty)}</td>
                             <td className="text-right py-1 font-mono text-gray-400">{level.distancePct?.toFixed(2)}%</td>
                           </tr>
@@ -332,7 +333,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
                 </>
               ) : (
                 !ladderPreview.trim && <p role="status" className="text-xs text-gray-400">
-                  {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct, floorPrice)}
+                  {emptyLadderMessage(ladderPreview, settings?.ladderMaxAthDropPct, floorPrice, formatPrice)}
                 </p>
               )}
             </div>

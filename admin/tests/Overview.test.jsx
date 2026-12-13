@@ -65,6 +65,7 @@ beforeEach(() => {
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/gemini/regime/status?pair=ETH-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-EUR',
   ], replyToApi)
 })
 afterEach(() => {
@@ -704,6 +705,18 @@ it('uses the same fee-inclusive target gain as the Open Orders total', async () 
     openSearchId="" asset="BTC" priceDecimals={2} />)
   const totalsRow = within(orders.container).getByText('Totals').closest('tr')
   expect(within(totalsRow).getByText(gain.textContent.replace(' at target', ''))).toBeTruthy()
+})
+
+it('names the quote currency on a EUR fund card instead of dollars', async () => {
+  const snapshot = status(100, 42)
+  snapshot.apy.capitalBasis = 500
+  replyToApi.mockImplementation(async () => Response.json({ status: snapshot }))
+  renderOverview([{ name: 'coinbase', pair: 'BTC-EUR' }])
+
+  const card = (await screen.findByText('100.00 EUR cost')).closest('.rounded-lg')
+  expect(within(card).getByText('10.00 EUR')).toBeTruthy()
+  expect(within(card).getByText('Total Realized (EUR + Reserves)', { exact: false })).toBeTruthy()
+  expect(card.textContent).not.toContain('$')
 })
 
 it('shows unpriced reserves and total return while keeping realized quote income visible', async () => {
