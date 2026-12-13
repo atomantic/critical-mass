@@ -318,7 +318,9 @@ describe('tp-optimizer tpAutoManaged off-switch', () => {
 // exportState / importState round trip
 // ============================================================================
 describe('tp-optimizer exportState / importState round trip', () => {
-  it('restores sampleCount, recentCycleCount, volSampleCount, and percentiles exactly', () => {
+  it('restores sampleCount, recentCycleCount, volSampleCount, and percentiles exactly', (t) => {
+    // Cycle weights depend on age, so compare both optimizers at one instant
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const source = makeOptimizer();
     feedCycles(source, 2.0, 8);
     source.recordVolatilitySample({ atr5m: 50, lastPrice: 60000, realizedVol: 0.02, volBaseline: 0.02 });
@@ -341,7 +343,8 @@ describe('tp-optimizer exportState / importState round trip', () => {
     assert.equal(targetStatus.histogramShapeMismatch, false);
   });
 
-  it('imports saved state that still carries the removed volatility baselines', () => {
+  it('imports saved state that still carries the removed volatility baselines', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const source = makeOptimizer();
     feedCycles(source, 2.0, 8);
     const saved = source.exportState();
@@ -432,7 +435,8 @@ describe('TP optimizer completed-body and market evidence', () => {
     assert.ok(tpOptimizer.percentiles.p50 > 3.9 && tpOptimizer.percentiles.p50 < 4.3);
   });
 
-  it('learns above 5% from recent and compressed samples, including across a range change', () => {
+  it('learns above 5% from recent and compressed samples, including across a range change', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const config = defaultConfig();
     const optimizer = createTpOptimizer('test-exchange', config, {}, 'BTC-USDC');
     const recordVol = atr5m => optimizer.recordVolatilitySample({ atr5m, lastPrice: 800, realizedVol: 1, volBaseline: 1 });
