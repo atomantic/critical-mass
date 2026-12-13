@@ -1,0 +1,1 @@
+- `scripts/relink-fills.js --collapse` folds a fund's whole history into one closed cycle whose P&L is its sales minus what those buys cost, keeping the open position as the outstanding cycle.
