@@ -181,6 +181,24 @@ test('keeps seven day-rollover archives with the default retention', async t => 
   assert.equal((await archives()).length, 7);
 });
 
+test('default retention keeps the newest 90 day-rollover archives', async t => {
+  const { root, file, create, archives } = await fixture(t);
+  let date = new Date(2025, 11, 31, 12);
+  const rotator = create({ now: () => date });
+  await writeFile(file, 'seed\n');
+  await rotator.tick();
+  for (let day = 1; day <= 91; day++) {
+    date = new Date(2026, 0, day, 12);
+    await appendFile(file, `day ${day}\n`);
+    await rotator.tick();
+  }
+  // 91 rollovers leave 90 archives; the first (day 1) is pruned, so day 2 is oldest.
+  const saved = (await archives()).sort();
+  assert.equal(saved.length, 90);
+  const oldest = gunzipSync(await readFile(path.join(root, saved[0]))).toString();
+  assert.equal(oldest, 'day 2\n');
+});
+
 test('retains the latest five archives through same-second collisions', async t => {
   const { root, file, create, archives } = await fixture(t);
   const date = new Date(2026, 0, 1, 12);
