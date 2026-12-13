@@ -234,6 +234,49 @@ describe('createTpPlacement (issue #1980)', () => {
     assert.equal(b.tpOrderId, 'tp-2');
   });
 
+  it('the merge TP cap survives a failed first placement: the retry never plans above avg x (1 + cap)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { api, calls, positionState, live } = make();
+    let attempts = 0;
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
+        attempts += 1;
+        calls.push(['placeBodyTpOrder', sellQty, tpPrice]);
+        if (attempts === 1) return { success: false, errorMessage: 'transient' };
+        if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-capped' });
+        return { success: true, orderId: 'tp-capped' };
+      },
+    };
+    // Merged body average $95; a 3% automatic target would place at ~$97.85.
+    const b = body('merged-1', 1, 95);
+    b._maxTpPct = 2;
+    positionState.celestialBodies = [b];
+    const placed = api.placeBodyTpWithRetry(b, 'Merge');
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(PLACEMENT_RETRY_DELAY_MS);
+    assert.equal(await placed, true);
+    assert.equal(attempts, 2);
+    const placements = calls.filter((call) => call[0] === 'placeBodyTpOrder');
+    assert.ok(placements[1][2] <= 95 * 1.02 + 1e-9, `retry TP ${placements[1][2]} exceeds the 2% merge cap`);
+    assert.equal('_maxTpPct' in b, false);
+  });
+
+  it('the merge TP cap survives an early return (in-flight guard) and applies on the next placement', async () => {
+    const { api, calls, positionState, deps } = make();
+    const b = body('merged-2', 1, 95);
+    b._maxTpPct = 2;
+    positionState.celestialBodies = [b];
+    deps.tpPlacementInFlight.add(b.id);
+    assert.equal(await api.placeBodyTp(b), false);
+    assert.equal(b._maxTpPct, 2, 'hint must survive the early return');
+    deps.tpPlacementInFlight.delete(b.id);
+    assert.equal(await api.placeBodyTp(b), true);
+    const placement = calls.find((call) => call[0] === 'placeBodyTpOrder');
+    assert.ok(placement[2] <= 95 * 1.02 + 1e-9, `TP ${placement[2]} exceeds the 2% merge cap`);
+    assert.equal('_maxTpPct' in b, false);
+  });
+
   it('placeTakeProfitOrder places only the missing body TPs', async () => {
     const { api, calls, positionState } = make();
     const covered = body('buy-1', 0.4, 100);
