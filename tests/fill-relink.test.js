@@ -84,3 +84,32 @@ test('a sale that outran its buys takes the earliest later buy and reports the q
   assert.equal(plan.lateQty, 1);
   assert.equal(plan.after.realizedPnL, 10);
 });
+
+test('collapse folds the history into one closed cycle and draws a shortfall from reserves', () => {
+  const rows = [
+    row('buy', 'b1', 1, 100, 1, { bodyId: 'x', cycleId: 'cycle-1', sellOrderId: 's1', consumedBy: { s1: 1 } }),
+    row('sell', 's1', 0.9, 99, 2, { bodyId: 'x', cycleId: 'cycle-1', bodyPnl: 9, bodyHoldbackAsset: 0.1 }),
+    row('buy', 'b2', 1, 120, 3, { bodyId: 'y', cycleId: 'cycle-2', sellOrderId: 's2', consumedBy: { s2: 1 } }),
+    // Sold 1.05: 0.05 more than the ledger has buys for, booked under the new rule.
+    row('sell', 's2', 1.05, 147, 4, { bodyId: 'y', cycleId: 'cycle-2', bodyPnl: 30, bodyHoldbackAsset: 0, holdbackCostCharged: true }),
+    row('buy', 'b3', 1, 90, 5, { bodyId: 'old', cycleId: 'cycle-3' }),
+    row('buy', 'b4', 1, 80, 6, { bodyId: 'new', cycleId: 'cycle-5' }),
+  ];
+  const collapse = { closedCycleId: 'cycle-1', carriedCycleId: 'cycle-4', openCycleId: 'cycle-5' };
+  assert.equal(planRelink(rows, 'ETH', { heldQty: 2 }).closes, false);
+  const plan = planRelink(rows, 'ETH', { heldQty: 2, collapse });
+  assert.equal(plan.closes, true);
+  assert.equal(plan.reservesDrawn, 0.05);
+  assert.deepEqual(plan.rows.map(r => r.cycleId), ['cycle-1', 'cycle-1', 'cycle-1', 'cycle-1', 'cycle-4', 'cycle-5']);
+  const s2 = plan.rows.find(r => r.orderId === 's2');
+  assert.equal(s2.bodyReservesSoldAsset, 0.05);
+  assert.equal('holdbackCostCharged' in s2, false);
+  // Sales − buys of the closed quantity: (99 + 147) − (100 + 120).
+  assert.equal(plan.after.realizedPnL, 26);
+  // 0.1 held back, 0.05 drawn back out.
+  assert.ok(Math.abs(plan.after.realizedAssetPnL - 0.05) < 1e-9);
+  assert.equal(plan.after.heldOpenAssetQty, 2);
+  // Applying it again changes nothing.
+  const again = planRelink(plan.rows, 'ETH', { heldQty: 2, collapse });
+  assert.equal(again.changedBuys.size + again.relabeledRows, 0);
+});

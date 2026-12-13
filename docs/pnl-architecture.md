@@ -104,6 +104,7 @@ the fund total does not depend on it, but individual sales' P&L does.
 ```bash
 node scripts/relink-fills.js <exchange> <pair> <baseAsset>           # preview
 node scripts/relink-fills.js <exchange> <pair> <baseAsset> --apply   # engine stopped
+node scripts/relink-fills.js <exchange> <pair> <baseAsset> --collapse [--apply]
 ```
 
 Two cases go beyond that rule. Where the ledger holds more quantity open
@@ -111,6 +112,14 @@ than the bodies do (a sale reduced its body but recorded no consumption), a
 short sale takes that excess, so the ledger's open quantity comes back to the
 bodies'. Where a sale took more than the ledger shows bought by then, it takes
 the earliest later buys and the preview reports the quantity.
+
+`--collapse` also folds the whole history into one closed cycle, for a fund
+whose per-cycle history is not worth keeping (manual recovery trades, early
+booking errors). Every sell and every fully consumed buy moves to the oldest
+cycle id. The active cycle keeps its own open buys, so the engine's per-cycle
+buy count is not inflated; older open buys move to the cycle id just before
+it. A sale with no buys left draws the remainder from reserves, which is the
+only change made to sell rows.
 
 The preview prints the per-sale realized figure before and after and the
 sales that move most. `--apply` refuses a plan that does not close (a sale

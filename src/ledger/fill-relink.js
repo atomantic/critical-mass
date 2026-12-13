@@ -19,6 +19,15 @@
  * Where the ledger shows a sale taking more than had been bought by then, the
  * sale takes the earliest later buys; `lateQty` reports how much.
  *
+ * With `collapse`, the whole history becomes one closed cycle: every sell row
+ * and every fully consumed buy row moves to `closedCycleId`. Buys with
+ * quantity still open stay where they are if they are in `openCycleId` (the
+ * engine's active cycle, whose buy count limits entries) and otherwise move to
+ * `carriedCycleId`, the open position carried in from before. A sale that is still short then
+ * draws the remainder from reserves (`bodyReservesSoldAsset`) and loses its
+ * `holdbackCostCharged` flag, so it is priced from its links like the rest.
+ * Those are the only sell-row changes this module makes.
+ *
  * Which buys a broken sale gets is a rule, not a fact: its surviving links
  * first, then the latest earlier buys nothing else claims, same body first.
  * Pure and side-effect-free; scripts/relink-fills.js reads and writes files.
@@ -60,15 +69,16 @@ const currentLinks = (pairing) => {
 /**
  * @param {any[]} fills - ledger rows
  * @param {string} [baseCurrency]
- * @param {{heldQty?: number}} [options] - heldQty: Σ open body quantity; quantity the
- *   ledger holds open beyond it may be given to sales that are short
- * @returns {{closes: boolean, lateQty: number, shortSales: Array<{orderId: string, qty: number}>, leftoverQty: number,
+ * @param {{heldQty?: number, collapse?: {closedCycleId: string, carriedCycleId: string, openCycleId: string}}} [options] -
+ *   heldQty: Σ open body quantity; quantity the ledger holds open beyond it may be given to
+ *   sales that are short. collapse: fold the history into one closed cycle.
+ * @returns {{closes: boolean, lateQty: number, reservesDrawn: number, relabeledRows: number, shortSales: Array<{orderId: string, qty: number}>, leftoverQty: number,
  *   changedBuys: Map<string, {consumedBy: Object<string, number>, sellOrderId: string|null}>,
  *   sales: Array<{orderId: string, timestamp: number, size: number, before: number|null, after: number}>,
  *   before: ReturnType<typeof computeRealizedFromCyclePairs>, after: ReturnType<typeof computeRealizedFromCyclePairs>,
  *   rows: any[]}}
  */
-const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
+const planRelink = (fills, baseCurrency, { heldQty, collapse } = {}) => {
   const pairing = pairCycleFills(fills, baseCurrency);
   const times = lastFillTimes(fills);
   const links = currentLinks(pairing);
@@ -139,6 +149,10 @@ const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
   const latestFirst = [...pairing.buys.values()].sort((a, b) => timeOf(b.key) - timeOf(a.key));
   const shortSales = [];
   let lateQty = 0;
+  // collapse only: sell order → its new bodyReservesSoldAsset
+  /** @type {Map<string, number>} */
+  const fromReserves = new Map();
+  let reservesDrawn = 0;
   for (const sell of sells) {
     let want = Math.max(0, sell.size + sell.holdback - sell.reservesSold);
     // Its own surviving links first, oldest buy first; never quantity bought after the sale.
@@ -180,6 +194,11 @@ const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
         }
       }
     }
+    if (want > CLOSE_TOLERANCE && collapse) {
+      fromReserves.set(sell.orderId, roundAsset(want + sell.reservesSold));
+      reservesDrawn += want;
+      want = 0;
+    }
     if (want > CLOSE_TOLERANCE) shortSales.push({ orderId: sell.orderId, qty: roundAsset(want) });
   }
   let leftoverQty = 0;
@@ -204,11 +223,27 @@ const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
     changedBuys.set(buy.key, { consumedBy: next, sellOrderId: (open.get(buy.key) || 0) > SIZE_EPSILON ? null : lastSale });
   }
 
+  const cycleOf = (f) => {
+    const { closedCycleId, carriedCycleId, openCycleId } = /** @type {any} */ (collapse);
+    if (f.side !== 'buy' || !((open.get(buyPairKey(f)) || 0) > SIZE_EPSILON)) return closedCycleId;
+    return f.cycleId === openCycleId ? openCycleId : carriedCycleId;
+  };
+  let relabeledRows = 0;
   const rows = fills.map((f) => {
     const change = f.side === 'buy' ? changedBuys.get(buyPairKey(f)) : null;
-    if (!change) return f;
-    const row = { ...f, consumedBy: { ...change.consumedBy } };
-    if (change.sellOrderId) row.sellOrderId = change.sellOrderId;
+    const reservesSold = f.side === 'sell' ? fromReserves.get(sellPairKey(f)) : undefined;
+    const cycleId = collapse && (f.side === 'buy' || f.side === 'sell') ? cycleOf(f) : f.cycleId;
+    if (!change && reservesSold === undefined && cycleId === f.cycleId) return f;
+    const row = { ...f, cycleId };
+    if (cycleId !== f.cycleId) relabeledRows += 1;
+    if (change) {
+      row.consumedBy = { ...change.consumedBy };
+      if (change.sellOrderId) row.sellOrderId = change.sellOrderId;
+    }
+    if (reservesSold !== undefined) {
+      row.bodyReservesSoldAsset = reservesSold;
+      delete row.holdbackCostCharged;
+    }
     return row;
   });
 
@@ -221,6 +256,8 @@ const planRelink = (fills, baseCurrency, { heldQty } = {}) => {
     shortSales,
     leftoverQty: roundAsset(leftoverQty),
     lateQty: roundAsset(lateQty),
+    reservesDrawn: roundAsset(reservesDrawn),
+    relabeledRows,
     changedBuys,
     sales,
     before: computeRealizedFromCyclePairs(fills, baseCurrency),
