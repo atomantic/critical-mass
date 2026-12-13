@@ -203,9 +203,14 @@ const checkArchivePayloadsAsync = async (zipPath, members, payloads) => {
     for (const { entry, target } of payloads) {
       const file = path.join(dir, entry);
       // A member stored as a symlink must not be followed out of the archive.
-      const content = await fs.promises.lstat(file)
-        .then((stats) => (stats.isFile() ? fs.promises.readFile(file) : null))
-        .catch(() => null);
+      let content;
+      try {
+        content = (await fs.promises.lstat(file)).isFile() ? await fs.promises.readFile(file) : null;
+      } catch (error) {
+        // Only a member that was never written is the archive's fault.
+        if (error.code !== 'ENOENT') return unverified(error.message);
+        content = null;
+      }
       if (content === null) return unreadable(entry);
       const checked = validatePersistedPayload(target, content);
       if (checked.ok !== true) {
