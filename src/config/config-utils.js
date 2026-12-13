@@ -861,6 +861,7 @@ module.exports = {
   getBaseCurrency,
   getQuoteCurrency,
   getFundStateConflict,
+  writeUserConfigFile,
   USER_CONFIG_FILE,
   deepMerge,
   resolveBaseConfigFile,

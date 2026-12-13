@@ -29,7 +29,7 @@ test('config save flushes bytes before publication and directory afterward with 
     return sync(fd);
   });
   t.mock.method(fs, 'renameSync', (...args) => { operations.push('rename'); return rename(...args); });
-  atomicWriteSync(file, JSON.stringify({ saved: true }, null, 2));
+  require('../src/config/config-utils').writeUserConfigFile({ saved: true }, file);
   assert.deepEqual(operations, ['file-fsync', 'rename', 'directory-fsync']);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { saved: true });

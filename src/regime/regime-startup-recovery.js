@@ -272,6 +272,11 @@ const createStartupRecovery = ({
     // Re-anchor price for volatility triggers
     positionState.anchorPrice = currentPrice;
     logger.info(`⚓ [${exchange}] Re-anchored price to ${fmtPrice(currentPrice)}`);
+
+    // If price dropped significantly (>5%), consider the position may need attention
+    if (priceChange < -5) {
+      logger.warn(`⚠️ [${exchange}] Price dropped ${Math.abs(priceChange).toFixed(2)}% while offline - position unrealized P&L affected`);
+    }
   };
 
   /**
