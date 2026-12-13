@@ -1,5 +1,5 @@
 import { inputClassName } from '../ui/FormControls'
-import { formatUsd } from '../../utils/format.mjs'
+import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
@@ -12,7 +12,8 @@ import { capitalHeadroom, computeCapitalAdjustment, overMaxAmount } from '../../
  * lives in utils/capitalAdjustment.mjs (#701) — this component only wires
  * that pure function to the config PUT endpoint and the toast/refetch flow.
  */
-function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, addToast }) {
+function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, addToast, quoteCurrency = 'USD' }) {
+  const { formatMoney } = quoteFormatters(quoteCurrency)
   const capitalAdjustInputId = useId()
   const [capitalAdjustMode, setCapitalAdjustMode] = useState(false)
   const [capitalAdjustValue, setCapitalAdjustValue] = useState('')
@@ -61,7 +62,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         addToast?.({
           type: 'success',
           title: 'Capital Adjusted',
-          message: `${formatUsd(delta, { signed: true })} applied — deposited: ${formatUsd(appliedDeposited)}, max: ${formatUsd(appliedMax)}`,
+          message: `${formatMoney(delta, { signed: true })} applied — deposited: ${formatMoney(appliedDeposited)}, max: ${formatMoney(appliedMax)}`,
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else if (kind === 'notApplied') {
@@ -81,13 +82,13 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   if (capitalAdjustMode) {
     return (
       <span className="inline-flex items-center gap-1">
-        <label htmlFor={capitalAdjustInputId} className="text-cyan-400">Available: $</label>
+        <label htmlFor={capitalAdjustInputId} className="text-cyan-400">{`Available: ${isUsdQuote(quoteCurrency) ? '$' : quoteCurrency}`}</label>
         <input
           id={capitalAdjustInputId}
           type="number"
           className={`${inputClassName('compact')} w-24 font-mono`}
           title={overMax > 0
-            ? `Open position is ${formatUsd(overMax)} above max. The typed available is what remains after that gap is covered.`
+            ? `Open position is ${formatMoney(overMax)} above max. The typed available is what remains after that gap is covered.`
             : undefined}
           value={capitalAdjustValue}
           onChange={(e) => setCapitalAdjustValue(e.target.value)}
@@ -130,11 +131,11 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         setCapitalAdjustMode(true)
       }}
       title={overMax > 0
-        ? `Open position is ${formatUsd(overMax)} above max. Click to set available capital; deposited and max rise enough to reach it.`
+        ? `Open position is ${formatMoney(overMax)} above max. Click to set available capital; deposited and max rise enough to reach it.`
         : 'Click to adjust available capital (updates deposited & max)'}
     >
-      Available: {formatUsd(apy.availableCapital)}
-      {overMax > 0 && <span className="text-amber-400"> (over max by {formatUsd(overMax)})</span>}
+      Available: {formatMoney(apy.availableCapital)}
+      {overMax > 0 && <span className="text-amber-400"> (over max by {formatMoney(overMax)})</span>}
     </button>
   )
 }

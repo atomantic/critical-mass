@@ -1,4 +1,4 @@
-import { formatPrice, formatDuration } from '../../utils/format.mjs'
+import { quoteFormatters, formatDuration } from '../../utils/format.mjs'
 import React from 'react'
 import { useNow } from '../../hooks/useNow'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
@@ -7,7 +7,8 @@ import EntryStatusCard from './EntryStatusCard'
 import CurrentRegimeCard from './CurrentRegimeCard'
 import EntryModeCard from './EntryModeCard'
 
-function LivePriceTicker({ price, prevPrice }) {
+function LivePriceTicker({ price, prevPrice, quoteCurrency }) {
+  const { formatPrice } = quoteFormatters(quoteCurrency)
   const hasComparison = Number.isFinite(price) && Number.isFinite(prevPrice)
   const direction = hasComparison
     ? (price > prevPrice ? 'up' : price < prevPrice ? 'down' : 'none')
@@ -74,8 +75,10 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
 
   return null
 }
-function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor }) {
+function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrency }) {
   if (!currentPrice || !atr || !kFactor) return null
+
+  const { formatPrice } = quoteFormatters(quoteCurrency)
 
   const triggerDistance = kFactor * atr
   const priceMove = anchorPrice ? Math.abs(currentPrice - anchorPrice) : 0
@@ -109,7 +112,8 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor }) {
   )
 }
 
-export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, entryMode, ladder, autoSwitch }) {
+export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, entryMode, ladder, autoSwitch, quoteCurrency = 'USD' }) {
+  const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <div className="bg-gray-800 rounded-lg p-2 sm:p-3">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-3">
@@ -119,6 +123,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
           <LivePriceTicker
             price={market.lastPrice}
             prevPrice={prevPrice}
+            quoteCurrency={quoteCurrency}
           />
           <div className="text-2xs text-gray-400">
             Spread: {formatPrice(market.spread)} ({market.spread && market.lastPrice ? ((market.spread / market.lastPrice) * 10000).toFixed(1) : '-'} bps)
@@ -151,6 +156,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
             anchorPrice={position.anchorPrice}
             atr={market.atr1m}
             kFactor={config?.kFactor}
+            quoteCurrency={quoteCurrency}
           />
         </div>
 
@@ -161,7 +167,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
         <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} />
 
         {/* Entry Mode */}
-        <EntryModeCard entryMode={entryMode} ladder={ladder} autoSwitch={autoSwitch} ladderAutoSwitch={config?.ladderAutoSwitch} />
+        <EntryModeCard quoteCurrency={quoteCurrency} entryMode={entryMode} ladder={ladder} autoSwitch={autoSwitch} ladderAutoSwitch={config?.ladderAutoSwitch} />
 
       </div>
     </div>

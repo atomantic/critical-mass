@@ -3,7 +3,7 @@ import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
 import { plural } from '../utils/plural.mjs'
-import { formatUsd, formatQuote, formatPrice, formatAsset } from '../utils/format.mjs'
+import { formatUsd, formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
@@ -501,6 +501,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const engineStatus = getEngineStatus(card.isRunning, card.isDryRun, card.lifecycle, card.engineDown)
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
   const healthColor = HEALTH_COLORS[card.healthMode]?.text || 'text-gray-400'
+  const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
 
   return (
     <div className={`bg-gray-800 rounded-lg border ${card.stale ? 'border-amber-700/80' : 'border-gray-700'} transition-colors p-4 block`}>
@@ -591,14 +592,14 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             {card.totalAssetQty > 0 ? `${formatAsset(card.totalAssetQty)} ${card.baseCurrency}` : '-'}
           </div>
           {card.totalAssetCostBasis > 0 && (
-            <div className="text-xs text-gray-400 truncate">{formatUsd(card.totalAssetCostBasis)} cost</div>
+            <div className="text-xs text-gray-400 truncate">{formatMoney(card.totalAssetCostBasis)} cost</div>
           )}
         </div>
         <div className="min-w-0">
           <div className="text-xs text-gray-400">Unrealized P&L</div>
           <div className={`font-mono truncate ${card.totalAssetQty > 0 && card.lastPrice > 0 ? pnlColorClass(card.unrealizedPnL) : 'text-gray-400'}`}>
             {card.totalAssetQty > 0 && card.lastPrice > 0
-              ? formatUsd(card.unrealizedPnL, { signed: true })
+              ? formatMoney(card.unrealizedPnL, { signed: true })
               : '-'}
           </div>
           {card.totalAssetQty > 0 && card.lastPrice > 0 && (
@@ -608,23 +609,23 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           )}
           {card.totalAssetQty > 0 && card.lastPrice > 0 && <div className="text-2xs text-gray-400">if sold now</div>}
           {card.expectedCycleGain !== 0 && (
-            <div className="text-2xs text-cyan-400 font-mono truncate">{formatUsd(card.expectedCycleGain, { signed: true })} at target</div>
+            <div className="text-2xs text-cyan-400 font-mono truncate">{formatMoney(card.expectedCycleGain, { signed: true })} at target</div>
           )}
         </div>
         <div className="min-w-0">
-          <div className="text-xs text-gray-400 truncate">Total Realized (USD + Reserves) {card.totalLiquidValuePercent ? `(${card.totalLiquidValuePercent.toFixed(2)}%)` : ''}</div>
+          <div className="text-xs text-gray-400 truncate">Total Realized ({quoteLabel} + Reserves) {card.totalLiquidValuePercent ? `(${card.totalLiquidValuePercent.toFixed(2)}%)` : ''}</div>
           <div className={`font-mono ${card.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(card.realizedPnL)}`}>
-            {card.reservesPriceUnknown ? 'Price unavailable' : formatUsd(card.realizedPnL, { signed: true })}
+            {card.reservesPriceUnknown ? 'Price unavailable' : formatMoney(card.realizedPnL, { signed: true })}
           </div>
           <div className="text-xs text-white font-mono truncate">{formatQuote(card.realizedUsdcPnL, card.quoteCurrency, { includeUnit: true })}</div>
           {card.realizedAssetPnL !== 0 && (
-            <div className="text-xs text-orange-400">{signedPrefix(card.realizedAssetPnL)}{formatAsset(card.realizedAssetPnL)} {card.baseCurrency} ({card.priceUnknown ? 'price unavailable' : formatUsd(card.reservesValue)})</div>
+            <div className="text-xs text-orange-400">{signedPrefix(card.realizedAssetPnL)}{formatAsset(card.realizedAssetPnL)} {card.baseCurrency} ({card.priceUnknown ? 'price unavailable' : formatMoney(card.reservesValue)})</div>
           )}
         </div>
         <div className="min-w-0">
           <div className="text-xs text-gray-400">Total Return</div>
           <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : pnlColorClass(card.totalReturn)}`}>
-            {card.priceUnknown ? 'Price unavailable' : formatUsd(card.totalReturn, { signed: true })}
+            {card.priceUnknown ? 'Price unavailable' : formatMoney(card.totalReturn, { signed: true })}
           </div>
           <div className="text-xs text-gray-400 mt-1">Total-return APY</div>
           <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : card.projectionReady ? pnlColorClass(card.estimatedApy) : 'text-gray-400'}`}>
@@ -637,9 +638,9 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       {(card.engineStartTime || card.isRunning) && (
         <div className="mb-3 pt-2 border-t border-gray-700 text-xs">
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: {formatUsd(card.capitalBasis)}</span>
-            <span className="text-green-400">Max: {formatUsd(card.maxUsdcDeployed)}</span>
-            <span className="text-cyan-400">Avail: {formatUsd(card.availableCapital)}{card.overMax > 0.005 ? ` (over max by ${formatUsd(card.overMax)})` : ''}</span>
+            <span>Deposited: {formatMoney(card.capitalBasis)}</span>
+            <span className="text-green-400">Max: {formatMoney(card.maxUsdcDeployed)}</span>
+            <span className="text-cyan-400">Avail: {formatMoney(card.availableCapital)}{card.overMax > 0.005 ? ` (over max by ${formatMoney(card.overMax)})` : ''}</span>
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
             <span>{card.elapsedDays.toFixed(1)}d running</span>
@@ -650,24 +651,24 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0 overflow-hidden">
               <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
               <div className="font-mono text-xs text-green-400 truncate">
-                {formatUsd(card.estimatedDailyUsdc + (card.estimatedDailyAsset * card.lastPrice))}
+                {formatMoney(card.estimatedDailyUsdc + (card.estimatedDailyAsset * card.lastPrice))}
               </div>
               <div className="text-white text-2xs font-mono truncate">{formatQuote(card.estimatedDailyUsdc, card.quoteCurrency, { includeUnit: true })}</div>
               {card.estimatedDailyAsset !== 0 && (
                 <div className="text-orange-400 text-2xs font-mono truncate">
-                  {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset, card.baseCurrency)} ({formatUsd(card.estimatedDailyAsset * card.lastPrice)})
+                  {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset, card.baseCurrency)} ({formatMoney(card.estimatedDailyAsset * card.lastPrice)})
                 </div>
               )}
             </div>
             <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0 overflow-hidden">
               <div className="text-cyan-400/70 text-2xs truncate">Annual realized run rate</div>
               <div className="font-mono text-xs text-cyan-400 truncate">
-                {formatUsd((card.estimatedDailyUsdc * 365) + (card.estimatedDailyAsset * 365 * card.lastPrice))}/yr
+                {formatMoney((card.estimatedDailyUsdc * 365) + (card.estimatedDailyAsset * 365 * card.lastPrice))}/yr
               </div>
               <div className="text-white text-2xs font-mono truncate">{formatQuote(card.estimatedDailyUsdc * 365, card.quoteCurrency, { includeUnit: true })}</div>
               {card.estimatedDailyAsset !== 0 && (
                 <div className="text-orange-400 text-2xs font-mono truncate">
-                  {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset * 365, card.baseCurrency)} ({formatUsd(card.estimatedDailyAsset * 365 * card.lastPrice)})
+                  {signedPrefix(card.estimatedDailyAsset)}{formatAsset(card.estimatedDailyAsset * 365, card.baseCurrency)} ({formatMoney(card.estimatedDailyAsset * 365 * card.lastPrice)})
                 </div>
               )}
             </div>
