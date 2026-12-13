@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, BackSide, Color } from 'three'
 
@@ -45,18 +45,19 @@ const FresnelGlow = ({
   pulseSpeed = 2,
   segments = 24,
 }) => {
-  const colorObj = useMemo(() => new Color(color), [color])
+  const materialRef = useRef()
+  // A new object on prop change makes R3F re-apply it, which also requests a
+  // frame when the loop is demand-driven.
   const uniforms = useMemo(() => ({
     uColor: { value: new Color(color) },
     uPower: { value: power },
     uIntensity: { value: intensity },
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [])
+  }), [color, power, intensity])
 
   useFrame((state) => {
-    uniforms.uColor.value.copy(colorObj)
-    uniforms.uPower.value = power
-    uniforms.uIntensity.value = pulse > 0
+    if (!materialRef.current) return
+    // R3F copies each uniform onto the material, so write to the material's own
+    materialRef.current.uniforms.uIntensity.value = pulse > 0
       ? intensity + Math.sin(state.clock.elapsedTime * pulseSpeed) * pulse
       : intensity
   })
@@ -65,6 +66,7 @@ const FresnelGlow = ({
     <mesh scale={scale}>
       <sphereGeometry args={[size, segments, segments]} />
       <shaderMaterial
+        ref={materialRef}
         vertexShader={VERT}
         fragmentShader={FRAG}
         uniforms={uniforms}

@@ -55,6 +55,7 @@ const DISK_FRAG = /* glsl */`
  * Tooltip is pinned by parent (stays on last-hovered body)
  */
 const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+  const diskMaterialRef = useRef()
   const photonRingRef = useRef()
   const photonRingOuterRef = useRef()
   const jetCoreRefs = useRef([])
@@ -71,7 +72,8 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
 
   useFrame((state) => {
     const time = state.clock.elapsedTime
-    diskUniforms.uTime.value = time
+    // R3F copies each uniform onto the material, so write to the material's own
+    if (diskMaterialRef.current) diskMaterialRef.current.uniforms.uTime.value = time
 
     // Pulse the photon ring
     if (photonRingRef.current) {
@@ -135,6 +137,7 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
       <mesh rotation={[diskTilt, 0, 0]}>
         <ringGeometry args={[size * 1.12, size * 2.2, 128, 4]} />
         <shaderMaterial
+          ref={diskMaterialRef}
           vertexShader={DISK_VERT}
           fragmentShader={DISK_FRAG}
           uniforms={diskUniforms}

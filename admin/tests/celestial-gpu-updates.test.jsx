@@ -1,0 +1,107 @@
+import React from 'react'
+import * as THREE from 'three'
+import { act, createRoot, extend, flushSync } from '@react-three/fiber'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+
+// Issue #3007: these run the real R3F reconciler (only the WebGL renderer is a
+// stub), because the bugs were in how R3F applies props to live three objects.
+import FresnelGlow from '../src/components/celestial/FresnelGlow'
+import SunGeometry from '../src/components/celestial/SunGeometry'
+import HypergiantGeometry from '../src/components/celestial/HypergiantGeometry'
+import HierarchicalOrbit from '../src/components/celestial/HierarchicalOrbit'
+
+extend(THREE)
+
+let root
+let store
+
+beforeEach(async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  root = createRoot(document.createElement('canvas'))
+  await root.configure({
+    gl: { render() {}, setSize() {}, setPixelRatio() {}, xr: { addEventListener() {}, removeEventListener() {} } },
+    frameloop: 'never',
+    size: { width: 100, height: 100, top: 0, left: 0 },
+  })
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+})
+
+const show = async (node) => {
+  await act(async () => { flushSync(() => { store = root.render(node) }) })
+}
+
+// With frameloop="never" the clock reads the timestamp handed to advance()
+const tick = (seconds) => act(async () => { store.getState().advance(seconds) })
+
+const collect = (predicate) => {
+  const found = []
+  store.getState().scene.traverse((object) => { if (predicate(object)) found.push(object) })
+  return found
+}
+const shaderMaterials = () => collect(o => o.material?.isShaderMaterial).map(o => o.material)
+
+it.each([
+  ['sun', SunGeometry],
+  ['hypergiant', HypergiantGeometry],
+])('advances uTime on the live %s surface material', async (_name, Geometry) => {
+  await show(<Geometry size={1} />)
+  const surface = shaderMaterials().find(m => m.uniforms.uTime)
+  await tick(4)
+  expect(surface.uniforms.uTime.value).toBe(4)
+  await tick(9)
+  expect(surface.uniforms.uTime.value).toBe(9)
+})
+
+it('pulses the live glow material and applies changed glow props', async () => {
+  await show(<FresnelGlow size={1} color="#ff0000" power={2} intensity={0.5} pulse={0.2} pulseSpeed={1} />)
+  const [material] = shaderMaterials()
+  await tick(Math.PI / 2)
+  expect(material.uniforms.uIntensity.value).toBeCloseTo(0.7)
+
+  await show(<FresnelGlow size={1} color="#00ff00" power={3} intensity={0.9} />)
+  await tick(5)
+  expect(material.uniforms.uIntensity.value).toBe(0.9)
+  expect(material.uniforms.uPower.value).toBe(3)
+  expect(material.uniforms.uColor.value.getHexString()).toBe('00ff00')
+})
+
+const system = (costBasis) => [
+  { id: 'a', tier: 'black_hole', costBasis },
+  { id: 'b', tier: 'galaxy', costBasis: costBasis / 2 },
+  { id: 'c', tier: 'nebula', costBasis: costBasis / 4 },
+  { id: 'd', tier: 'nebula', costBasis: costBasis / 4 },
+]
+
+const vertexGeometries = () => collect(o => o.isPoints || o.isLine).map(o => o.geometry)
+
+it('advances the accretion disk and rebuilds vertex buffers when bodies are resized', async () => {
+  await show(<HierarchicalOrbit bodies={system(100)} onBodyHover={() => {}} maxUsdcDeployed={1000} />)
+  await tick(3)
+  const disk = shaderMaterials().find(m => m.uniforms.uInner)
+  expect(disk.uniforms.uTime.value).toBe(3)
+
+  const before = vertexGeometries()
+  // Orbit ring(s), galaxy arms and dust, nebula cloud(s)
+  expect(before.some(g => g.attributes.size)).toBe(true)
+  const spans = before.map(g => { g.computeBoundingSphere(); return g.boundingSphere.radius })
+  let disposed = 0
+  before.forEach(g => g.addEventListener('dispose', () => { disposed += 1 }))
+
+  await show(<HierarchicalOrbit bodies={system(900)} onBodyHover={() => {}} maxUsdcDeployed={1000} />)
+
+  const after = vertexGeometries()
+  expect(after).toHaveLength(before.length)
+  after.forEach((geometry, i) => {
+    expect(geometry).not.toBe(before[i])
+    geometry.computeBoundingSphere()
+    expect(geometry.boundingSphere.radius).toBeGreaterThan(spans[i])
+  })
+  // R3F disposes replaced objects in an idle callback
+  await expect.poll(() => disposed).toBe(before.length)
+
+  await tick(6)
+  expect(disk.uniforms.uTime.value).toBe(6)
+})
