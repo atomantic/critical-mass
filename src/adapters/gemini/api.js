@@ -19,6 +19,7 @@ const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
 const { isAuthDeniedError } = require('../../engine/health-monitor');
+const { tradeEvents } = require('../../trade-events');
 
 const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
 
@@ -47,6 +48,10 @@ const REST_BASE_URL = 'https://api.gemini.com';
 const REST_MIN_INTERVAL_MS = 200;
 const RATE_LIMIT_MAX_RETRIES = 2;   // attempts beyond the first, on HTTP 429 only
 const RATE_LIMIT_BACKOFF_MS = 500;  // linear: 500ms, 1000ms
+
+// Consecutive 60s heartbeats that fail before the operator is told, which still
+// leaves time to act inside Gemini's ~5-min order-cancel window.
+const HEARTBEAT_ALERT_FAILURES = 3;
 
 // The only endpoint that can create an order. A transport or response-decoding
 // failure here is AMBIGUOUS (Gemini may already hold the order), so it surfaces
@@ -863,6 +868,10 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * engine cannot skew the refcount.
    */
   let heartbeatTimer = null;
+  let heartbeatRun = 0;
+  let heartbeatFailures = 0;
+  // Outlives a stop/start, so a reported outage still gets its recovery line.
+  let heartbeatAlerted = false;
   const heartbeatOwners = new Set();
   const heartbeatContext = (owner) => ({
     pair: owner.includes('/') ? owner.slice(owner.indexOf('/') + 1) : undefined,
@@ -880,21 +889,41 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       return;
     }
     const HEARTBEAT_MS = 60000; // Send every 60s (well within 5-min timeout)
+    const run = ++heartbeatRun;
+    heartbeatFailures = 0;
+    // Nothing else watches this call: it bypasses the health monitor's
+    // instrumented methods, so a persistent failure would never reach safe_mode.
+    const recordHeartbeat = (ok) => {
+      // A reply that lands after the heartbeat stopped says nothing about now.
+      if (run !== heartbeatRun || !heartbeatTimer) return;
+      if (ok) {
+        if (heartbeatAlerted) {
+          heartbeatAlerted = false;
+          tradeEvents.error('gemini', 'Heartbeat recovered', { action: 'heartbeat-recovered' });
+        }
+        heartbeatFailures = 0;
+      } else if (++heartbeatFailures >= HEARTBEAT_ALERT_FAILURES && !heartbeatAlerted) {
+        heartbeatAlerted = true;
+        tradeEvents.error('gemini', `Heartbeat failed ${HEARTBEAT_ALERT_FAILURES} times in a row — a key with Requires Heartbeat has its open orders cancelled about 5 min after the last success`, { action: 'heartbeat-failed' });
+      }
+    };
     const sendHeartbeat = () => {
       makeRestRequest('/v1/heartbeat')
         .then(res => {
-          if (res?.result !== 'ok') {
+          const ok = res?.result === 'ok';
+          if (!ok) {
             logger.warn(`⚠️ [gemini] Heartbeat response: ${JSON.stringify(res)}`, {
               ...sharedHeartbeatContext(),
               response: res,
             });
           }
-        })
-        .catch(err => {
+          recordHeartbeat(ok);
+        }, err => {
           logger.warn(`⚠️ [gemini] Heartbeat failed: ${err.message}`, {
             ...sharedHeartbeatContext(),
             error: err.message,
           });
+          recordHeartbeat(false);
         });
     };
     sendHeartbeat(); // Send immediately
