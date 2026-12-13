@@ -3,7 +3,9 @@
 
 // Node schedules larger delays at 1 ms.
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-export const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 1, max: 2000 });
+// Any positive finite amount: a BTC-quoted pair sizes orders well below 1, and
+// maxUsdcDeployed and maxAssetExposure already bound exposure.
+export const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 0, max: Number.MAX_VALUE, exclusiveMin: true });
 export const MERGE_PROXIMITY_BOUNDS = { min: 0.25, max: 3, default: 1 };
 export const MAX_USDC_DEPLOYED_MIN = 0;
 export const AGGRESSIVENESS_LEVELS = /** @type {const} */ (['conservative', 'moderate', 'aggressive', 'maximum']);
@@ -38,24 +40,30 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     errorLabel: 'Base Size',
   },
   {
-    key: 'kFactor', default: 0.65, type: 'number', min: 0.2, max: 0.8,
+    // 0 removes the price trigger (the ladder reads it as unset).
+    key: 'kFactor', default: 0.65, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'volatilityClock', input: 'number', editable: true, label: 'k Factor', labelDetail: 'ATR mult',
     hint: 'Higher = longer waits between entries',
     preset: { order: 1, conservative: 0.8, moderate: 0.65, aggressive: 0.5, maximum: 0.3 },
   },
   {
-    key: 'atrPeriod', default: 14, type: 'number', min: 5, max: 30,
+    // An average needs at least one candle; below 1 the smoothing yields NaN.
+    key: 'atrPeriod', default: 14, type: 'number', min: 1, max: Number.MAX_VALUE,
     card: 'volatilityClock', input: 'number', editable: true, label: 'ATR Period',
     hint: '# of candles for ATR calculation',
   },
   {
-    key: 'minIntervalMs', default: 120000, type: 'number', min: 30000, max: 3600000,
+    // Entries are REST orders: sub-second pacing trips exchange rate limits.
+    // The ceiling is the largest timer delay.
+    key: 'minIntervalMs', default: 120000, type: 'number', min: 1000, max: MAX_TIMER_DELAY_MS,
     card: 'volatilityClock', input: 'duration', editable: true, label: 'Min Interval',
     hint: 'Fastest allowed entry interval',
     preset: { order: 2, conservative: 180000, moderate: 120000, aggressive: 90000, maximum: 60000 },
   },
   {
-    key: 'maxIntervalMs', default: 3600000, type: 'number', min: 1000, max: 14400000,
+    // Entries are REST orders: sub-second pacing trips exchange rate limits.
+    // The ceiling is the largest timer delay.
+    key: 'maxIntervalMs', default: 3600000, type: 'number', min: 1000, max: MAX_TIMER_DELAY_MS,
     card: 'volatilityClock', input: 'duration', editable: true, label: 'Max Interval',
     hint: 'Slowest entry interval (low-vol cap)',
     preset: { order: 3, conservative: 7200000, moderate: 3600000, aggressive: 2400000, maximum: 1200000 },
@@ -85,12 +93,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     preset: { order: 9, conservative: 0, moderate: 0.1, aggressive: 0.25, maximum: 0.5 },
   },
   {
-    key: 'maxCycleBuys', default: 500, type: 'number', min: 3, max: 1000,
+    // Size auto-management divides by this.
+    key: 'maxCycleBuys', default: 500, type: 'number', min: 1, max: Number.MAX_VALUE,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Max Cycle Buys',
     hint: 'Max buys per cycle before pausing entries',
   },
   {
-    key: 'minOrderSizeUsdc', default: 5, type: 'number', min: 1, max: 100,
+    // 0 is read as unset.
+    key: 'minOrderSizeUsdc', default: 5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Min Order Size ($)',
     hint: 'Floor for order size after all multipliers',
     errorLabel: 'Min Order Size',
@@ -120,7 +130,8 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     optional: true,
   },
   {
-    key: 'ladderMaxAthDropPct', default: 80, type: 'number', min: 10, max: 95,
+    // At 100 the floor price is 0 (a rung cannot be priced); 0 is read as unset.
+    key: 'ladderMaxAthDropPct', default: 80, type: 'number', min: 0, max: 99.9, exclusiveMin: true,
     card: 'entryModeLadder', group: 'ladder', input: 'number', editable: true, label: 'Max ATH Drop %',
     hint: 'Floor = ATH × (1 - this/100). 80 means lowest bid at 20% of ATH',
     optional: true,
@@ -162,12 +173,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Scales the swing range of the last three 5-minute candles',
   },
   {
-    key: 'tpMinPercent', default: 2, type: 'number', min: 0.01, max: 10,
+    // A take-profit at or below 0 would sell at or below cost.
+    key: 'tpMinPercent', default: 2, type: 'number', min: 0.01, max: Number.MAX_VALUE,
     card: 'takeProfit', input: 'number', editable: true, label: 'TP Min %',
     hint: 'Floor for take-profit percentage',
   },
   {
-    key: 'tpMaxPercent', default: 15, type: 'number', min: 0.1, max: 50,
+    // A take-profit at or below 0 would sell at or below cost.
+    key: 'tpMaxPercent', default: 15, type: 'number', min: 0.1, max: Number.MAX_VALUE,
     card: 'takeProfit', input: 'number', editable: true, label: 'TP Max %',
     hint: 'Ceiling for take-profit percentage',
   },
@@ -183,7 +196,8 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     errorLabel: 'Recovery Targets',
   },
   {
-    key: 'recoveryStrandedPct', default: 10, type: 'number', min: 2, max: 50,
+    // A negative drop would treat a body above its cost as stranded; a price can never fall 100% below it.
+    key: 'recoveryStrandedPct', default: 10, type: 'number', min: 0, max: 99.9,
     card: 'takeProfit', group: 'recoveryTuning', input: 'number', editable: true, label: 'Stranded Below Cost %',
     hint: "How far the price must fall below a body's average cost before it gets a recovery target",
   },
@@ -195,12 +209,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
 
   // Regime detection
   {
-    key: 'momentumMult', default: 1.5, type: 'number', min: 1, max: 2.5,
+    // At 0 or below every candle is a trend and TREND never exits.
+    key: 'momentumMult', default: 1.5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'regimeDetection', input: 'number', editable: true, label: 'Momentum Mult',
     hint: 'Candle momentum threshold (×10 bps), amplified by trade imbalance when available',
   },
   {
-    key: 'volExpansionMult', default: 1.5, type: 'number', min: 1.2, max: 2,
+    // A volatility ratio is never negative, so 0 or below is always CAUTION.
+    key: 'volExpansionMult', default: 1.5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'regimeDetection', input: 'number', editable: true, label: 'Vol Expansion',
     hint: 'realizedVol/baseline ratio to enter CAUTION',
   },
@@ -241,9 +257,11 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     errorLabel: 'Macro Regime',
   },
   {
-    key: 'macroUpdateIntervalMs', default: 300000, type: 'number', min: 60000, max: 600000,
+    // Each update polls exchange candles (rate limits); the ceiling is the
+    // largest timer delay.
+    key: 'macroUpdateIntervalMs', default: 300000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS,
     card: 'macro', input: 'duration', editable: true, label: 'Update Interval',
-    hint: 'How often to re-score macro ({minMinutes}-{maxMinutes} min)',
+    hint: 'How often to re-score macro (at least {minMinutes} min)',
     errorLabel: 'Update Interval (ms)',
   },
   {
@@ -336,7 +354,9 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Scale new reactive entries and ladder orders using fresh Long-Term Bias data.',
   },
   {
-    key: 'longTermLookbackDays', default: 365, type: 'number', min: 30, max: 1825, integer: true,
+    // 0 is read as unset (the store uses at least 60 days). History is fetched in
+    // 300-day pages; no crypto market is 20 years old, so more only asks for empty pages.
+    key: 'longTermLookbackDays', default: 365, type: 'number', min: 1, max: 7300, integer: true,
     card: 'macro', group: 'bias', input: 'number', editable: true, label: 'Long-Term Lookback Days',
     hint: 'Daily candle window (minimum effective lookback of 60 days).',
   },
@@ -398,7 +418,8 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Hard floor: TP can never go below this',
   },
   {
-    key: 'tpAbsoluteMax', default: 5, type: 'number', min: 1, max: 10,
+    // 0 is read as unset.
+    key: 'tpAbsoluteMax', default: 5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'TP Absolute Max %',
     hint: 'Hard ceiling: TP can never go above this',
   },
@@ -441,13 +462,15 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     errorLabel: 'Size Max Change %',
   },
   {
-    key: 'sizeAbsoluteMinBase', default: 10, type: 'number', min: 1, max: 100,
+    // 0 is read as unset.
+    key: 'sizeAbsoluteMinBase', default: 10, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Min Base Size ({quoteCurrency})',
     hint: 'Lower bound for the target base order size',
     errorLabel: 'Min Base Size',
   },
   {
-    key: 'sizeAbsoluteMaxBase', default: 500, type: 'number', min: 50, max: 2000,
+    // 0 is read as unset.
+    key: 'sizeAbsoluteMaxBase', default: 500, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'sizeAutoManagement', input: 'number', editable: true, label: 'Max Base Size ({quoteCurrency})',
     hint: 'Upper bound for the target base order size',
     errorLabel: 'Max Base Size',
@@ -458,12 +481,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Adjust the per-cycle buy limit using past cycle activity',
   },
   {
-    key: 'sizeMinCycleBuys', default: 10, type: 'number', min: 5, max: 50,
+    // A count of buys; 0 is read as unset.
+    key: 'sizeMinCycleBuys', default: 10, type: 'number', min: 1, max: Number.MAX_VALUE,
     card: 'sizeAutoManagement', group: 'cycleLimits', input: 'number', editable: true, label: 'Min Auto Cycle Buys',
     hint: 'Lowest allowed setting for the per-cycle buy limit',
   },
   {
-    key: 'sizeMaxCycleBuys', default: 100, type: 'number', min: 20, max: 200,
+    // A count of buys; 0 is read as unset.
+    key: 'sizeMaxCycleBuys', default: 100, type: 'number', min: 1, max: Number.MAX_VALUE,
     card: 'sizeAutoManagement', group: 'cycleLimits', input: 'number', editable: true, label: 'Max Auto Cycle Buys',
     hint: 'Highest allowed setting for the per-cycle buy limit',
   },

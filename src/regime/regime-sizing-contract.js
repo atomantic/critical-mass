@@ -6,7 +6,7 @@
  * written by BOTH manual saves (config-validator) and the automatic size
  * optimizer (size-optimizer -> regime-engine.handleSizeAdjustment).
  *
- * - baseSizeUsdc: 1..2000 (matches the optimizer's maximum sizeAbsoluteMaxBase).
+ * - baseSizeUsdc: any finite value > 0.
  * - maxUsdcDeployed: any finite value >= 0. The optimizer derives it from the
  *   available wallet balance, so a low-balance wallet legitimately yields a cap
  *   below 1000; it must never be inflated to misrepresent funded capacity. A
@@ -19,9 +19,9 @@ const { isFiniteNumber } = require('../value-guards');
 
 /** @returns {string|null} error message or null when valid */
 const validateBaseSizeUsdc = (value) => (
-  isFiniteNumber(value) && value >= BASE_SIZE_USDC_BOUNDS.min && value <= BASE_SIZE_USDC_BOUNDS.max
+  isFiniteNumber(value) && value > BASE_SIZE_USDC_BOUNDS.min
     ? null
-    : `baseSizeUsdc must be between ${BASE_SIZE_USDC_BOUNDS.min} and ${BASE_SIZE_USDC_BOUNDS.max}`
+    : 'baseSizeUsdc must be a finite number > 0'
 );
 
 /** @returns {string|null} error message or null when valid */

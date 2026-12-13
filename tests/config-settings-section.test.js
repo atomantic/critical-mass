@@ -184,11 +184,19 @@ describe('createSection array fields', () => {
   });
 
   it('keeps the first maxLength valid entries of an over-long list', () => {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const quoteCurrencies = Array.from({ length: 42 }, (_, i) => `A${letters[Math.floor(i / 26)]}${letters[i % 26]}`);
+    const { section, warnings } = harness('arbitrage', sections.arbitrage, { quoteCurrencies });
+    assert.deepEqual(section.get().quoteCurrencies, quoteCurrencies.slice(0, 40));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].message, /keeping the first 40/);
+  });
+
+  it('keeps every sentinel feed, however many there are', () => {
     const feeds = Array.from({ length: 52 }, (_, index) => ({ name: `f${index}`, url: `https://example.com/${index}` }));
     const { section, warnings } = harness('sentinel', sections.sentinel, { feeds });
-    assert.deepEqual(section.get().feeds, feeds.slice(0, 50));
-    assert.equal(warnings.length, 1);
-    assert.match(warnings[0].message, /keeping the first 50/);
+    assert.deepEqual(section.get().feeds, feeds);
+    assert.equal(warnings.length, 0);
   });
 
   it('arbitrage quoteCurrencies keeps valid codes, and falls back below minLength', () => {
@@ -244,7 +252,8 @@ describe('clampToRule', () => {
   it('clamps to the rule bounds and truncates integer rules', () => {
     const rule = sections.backup.schema.maxBackups;
     assert.equal(sections.clampToRule(rule, 100), 100);
-    assert.equal(sections.clampToRule(rule, 101), 100);
+    assert.equal(sections.clampToRule(rule, 101), 101);
+    assert.equal(sections.clampToRule({ max: 100 }, 101), 100);
     assert.equal(sections.clampToRule(rule, 0), 1);
     assert.equal(sections.clampToRule(rule, 60.7), 60);
   });

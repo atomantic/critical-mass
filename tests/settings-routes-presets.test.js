@@ -154,7 +154,8 @@ describe('aggressiveness preset save/read/apply contract', () => {
   it('saves, reads and applies both boundaries for every canonical field', async () => {
     const { app } = setup();
     for (const key of PRESET_KEYS) {
-      for (const value of [PRESET_FIELD_RULES[key].min, PRESET_FIELD_RULES[key].max]) {
+      const { min, max, exclusiveMin } = PRESET_FIELD_RULES[key];
+      for (const value of [exclusiveMin ? 0.001 : min, max]) {
         // The max interval's schema floor is below the minimum possible min
         // interval. Test its effective floor and keep the paired values ordered.
         const intervalFloor = PRESET_FIELD_RULES.minIntervalMs.min;
@@ -198,7 +199,7 @@ describe('aggressiveness preset save/read/apply contract', () => {
     const { app, calls } = setup();
     const before = await getPresets(app);
     const invalidUpdates = [
-      { kFactor: 0.9 }, { minIntervalMs: 1000 }, { maxIntervalMs: 86400000 }, { maxCycleBuys: 1 },
+      { kFactor: 0 }, { minIntervalMs: 999 }, { maxIntervalMs: 2_147_483_648 }, { maxCycleBuys: 0 },
       ...[0.24, 3.01, NaN, Infinity, -Infinity, null, '2'].map(mergeProximityScale => ({ mergeProximityScale })),
     ];
     for (const update of invalidUpdates) {

@@ -229,14 +229,14 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     expect(place()).toBeNull()
   })
 
-  it('says no allowed ATH Drop % reaches the price when the price is below the 95% floor', async () => {
+  it('says no allowed ATH Drop % reaches the price when the price is below the lowest floor', async () => {
     const { routes } = await openPanel()
     routes[readPreview] = {
       success: true,
-      preview: { levels: [], levelCount: 0, lowerBound: 0, lowerBoundPct: 0, ath: 1000, currentPrice: 40, maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 100, totalBudget: 100 },
+      preview: { levels: [], levelCount: 0, lowerBound: 0, lowerBoundPct: 0, ath: 1000, currentPrice: 0.5, maxUsdcDeployed: 100, allocatedCapital: 0, exchangeBalance: 100, totalBudget: 100 },
     }
     await act(async () => { click('Refresh Preview') })
-    expect(screen.getByText(/even the maximum ATH Drop % \(95\)/)).toBeTruthy()
+    expect(screen.getByText(/even the maximum ATH Drop % \(99\.9\)/)).toBeTruthy()
   })
 
   it('saves all edited settings in one request, then previews the running ladder before allowing placement', async () => {
@@ -296,7 +296,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
   it('blocks preview and save for invalid text and never saves on blur', async () => {
     const { calls } = await openPanel()
     const athDrop = screen.getByLabelText('ATH Drop %')
-    change('ATH Drop %', '5')
+    change('ATH Drop %', '0')
     fireEvent.blur(athDrop)
     expect(button('Preview Draft').disabled).toBe(true)
     expect(button('Save').disabled).toBe(true)

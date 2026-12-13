@@ -158,7 +158,7 @@ describe('PUT /api/notifications/config', () => {
     { label: 'dailySummaryHour: below range', body: { dailySummaryHour: -1 } },
     { label: 'dailySummaryHour: non-integer', body: { dailySummaryHour: 12.5 } },
     { label: 'rateLimitMs: below floor', body: { rateLimitMs: 0 } },
-    { label: 'rateLimitMs: above ceiling', body: { rateLimitMs: 999999 } },
+    { label: 'rateLimitMs: above ceiling', body: { rateLimitMs: 2_147_483_648 } },
     { label: 'rateLimitMs: non-numeric', body: { rateLimitMs: 'fast' } },
     { label: 'quietHours.start: out of range', body: { quietHours: { start: 24 } } },
     { label: 'quietHours.end: out of range', body: { quietHours: { end: -1 } } },

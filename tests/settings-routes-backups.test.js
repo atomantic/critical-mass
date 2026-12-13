@@ -110,7 +110,6 @@ describe('PUT /api/backups/config', () => {
     { label: 'maxBackups: 0', body: { maxBackups: 0 } },
     { label: 'maxBackups: null', body: { maxBackups: null } },
     { label: 'maxBackups: negative', body: { maxBackups: -1 } },
-    { label: 'maxBackups: above the ceiling', body: { maxBackups: 101 } },
     { label: 'maxBackups: non-integer', body: { maxBackups: 2.5 } },
     { label: 'maxBackups: numeric string', body: { maxBackups: '5' } },
     { label: 'enabled: non-boolean', body: { enabled: 'true' } },

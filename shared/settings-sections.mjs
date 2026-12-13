@@ -30,7 +30,8 @@ export const notifications = (() => {
   const schema = {
     enabled: { type: 'boolean' },
     dailySummaryHour: hour,
-    rateLimitMs: { type: 'number', min: 1000, max: 300000, integer: true },
+    // Telegram allows about one message a second per chat; the ceiling is the timer limit.
+    rateLimitMs: { type: 'number', min: 1000, max: 2147483647, integer: true },
     // Read-only GET metadata, accepted so clients can round-trip their
     // config; it has no default, so it is never read from storage.
     timezone: {},
@@ -70,9 +71,10 @@ export const backup = {
     enabled: { type: 'boolean' },
     intervalMs: { type: 'number', ...BACKUP_INTERVAL_BOUNDS },
     // A zero/negative retention count could prune every archive.
-    maxBackups: { type: 'number', min: 1, max: 100, integer: true },
+    maxBackups: { type: 'number', min: 1, integer: true },
     fundStateIntervalMs: { type: 'number', ...BACKUP_INTERVAL_BOUNDS },
-    fundStateMaxBackups: { type: 'number', min: 1, max: 168, integer: true },
+    // Same floor as maxBackups.
+    fundStateMaxBackups: { type: 'number', min: 1, integer: true },
     includePriceCache: { type: 'boolean' },
   },
 }
@@ -93,9 +95,9 @@ export const clampToRule = (rule, value) => {
 // 60s floor keeps a bad pollIntervalMs from hammering every configured RSS
 // feed back-to-back, a 24h ceiling keeps it from effectively never running.
 export const SENTINEL_POLL_INTERVAL_BOUNDS = { min: 60000, max: 86400000 }
-// alerts.slice(-maxAlerts) (sentinel-service.js) needs a small positive
+// alerts.slice(-maxAlerts) (sentinel-service.js) needs a positive
 // integer: 0/negative/non-finite would keep the wrong tail (or none).
-export const SENTINEL_MAX_ALERTS_BOUNDS = { min: 1, max: 5000 }
+export const SENTINEL_MAX_ALERTS_BOUNDS = { min: 1 }
 
 /** Sentinel RSS alert settings (`config.global.sentinel`). */
 export const sentinel = (() => {
@@ -127,7 +129,6 @@ export const sentinel = (() => {
     },
     feeds: {
       type: 'array',
-      maxLength: 50,
       of: {
         type: 'object',
         fields: {

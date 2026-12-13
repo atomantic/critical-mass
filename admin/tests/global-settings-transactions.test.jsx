@@ -240,7 +240,7 @@ describe('backup list refreshes', () => {
     change('Max Backups', '100')
     fireEvent.blur(input('Max Backups'))
     expect(input('Max Backups').value).toBe('100')
-    expect(input('Max Backups').max).toBe('100')
+    expect(input('Max Backups').max).toBe('')
     routes[writeBackups] = { success: true, config: { ...backupConfig, maxBackups: 100 } }
     await act(async () => { click('Save Settings') })
     expect((await calls.find(request => request.method === 'PUT').json()).maxBackups).toBe(100)

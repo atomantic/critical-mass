@@ -53,7 +53,8 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfigAsync, configLog
   const isPresetValueInBounds = (key, value) => {
     const rule = PRESET_FIELD_RULES[key];
     if (!rule) return true;
-    return typeof value === 'number' && Number.isFinite(value) && value >= rule.min && value <= rule.max;
+    return typeof value === 'number' && Number.isFinite(value)
+      && (rule.exclusiveMin ? value > rule.min : value >= rule.min) && value <= rule.max;
   };
 
   /**
