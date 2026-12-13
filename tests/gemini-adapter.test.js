@@ -462,7 +462,13 @@ describe('gemini heartbeat failure alert', () => {
     assert.deepEqual(actions, []);
 
     response = { result: 'error' }; // a non-ok body fails too
-    for (let i = 0; i < 5; i++) await beat();
+    await beat();
+    await beat();
+    assert.deepEqual(actions, []); // two is not enough
+    await beat();
+    assert.deepEqual(actions, ['heartbeat-failed']);
+    await beat();
+    await beat();
     assert.deepEqual(actions, ['heartbeat-failed']);
 
     // A restart during the outage still reports the recovery.
