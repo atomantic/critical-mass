@@ -24,7 +24,8 @@ function job(workflow, id) {
 function runStep(workflow, step, { prelude = '', env = {}, files = {} }) {
   const from = workflow.indexOf(`- name: ${step}\n`);
   assert.ok(from >= 0, `Found step ${step}`);
-  const script = workflow.slice(from).match(/run: \|\n((?: {10}[^\n]*\n|\n)+)/)[1].replace(/^ {10}/gm, '');
+  const [body] = workflow.slice(from).split(/\n      - /);
+  const script = body.match(/run: \|\n((?: {10}[^\n]*\n|\n)+)/)[1].replace(/^ {10}/gm, '');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-step-'));
   const out = path.join(dir, 'out');
   try {
@@ -61,11 +62,13 @@ test('release runs only from a successful CI push to main, and tags that run hea
 
 test('images publish only for a newly created tag, and recovery cannot move latest', () => {
   assert.match(release, /^      release_created: \$\{\{ steps\.tag-check\.outputs\.exists == 'false' \}\}$/m);
-  assert.match(job(release, 'publish-image'), /needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true'/);
+  const publishImage = job(release, 'publish-image');
+  assert.match(publishImage, /^    if: \$\{\{ needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true' \}\}$/m);
+  assert.match(publishImage, /^      publish_latest: true$/m);
   const dispatch = docker.slice(docker.indexOf('  workflow_dispatch:'), docker.indexOf('\npermissions:'));
   assert.doesNotMatch(dispatch, /publish_latest/);
   const manifest = job(docker, 'publish-manifest');
-  assert.match(manifest, /if: inputs\.publish_latest\n        id: latest-check\n[\s\S]*scripts\/should-promote-latest\.sh "\$RELEASE_TAG"/);
+  assert.match(manifest, /if: inputs\.publish_latest\n        id: latest-check\n(?:(?!      - ).*\n)*?.*scripts\/should-promote-latest\.sh "\$RELEASE_TAG"/);
   assert.match(manifest, /PUBLISH_LATEST: \$\{\{ steps\.latest-check\.outputs\.promote \}\}$/m);
   // Only a missing tag (git status 2) permits creating one; a failed lookup does not.
   const lookup = (status) => runStep(release, 'Check if tag exists', {
@@ -90,7 +93,9 @@ test('write permissions stay on the publication jobs', () => {
 test('the required CI jobs keep their check names and run on every PR to main', () => {
   assert.match(ci, /^name: CI$/m);
   assert.match(ci, /^  pull_request:\n    branches: \[main\]\n  push:\n    branches: \[main\]$/m);
-  for (const check of ['backend-tests', 'admin']) assert.doesNotMatch(job(ci, check), /^    (?:name|if):/m);
+  for (const check of ['backend-tests', 'admin']) {
+    assert.doesNotMatch(job(ci, check), /^    (?:name|if|uses):/m);
+  }
 });
 
 test('release tags need smoke tests, then both candidate scans, then the manifest', () => {
@@ -106,6 +111,7 @@ test('release tags need smoke tests, then both candidate scans, then the manifes
   assert.match(job(docker, 'publish-manifest'), /^    needs: scan-candidates$/m);
   const scan = job(security, 'scan');
   assert.match(scan, /arch: \[amd64, arm64\]/);
+  assert.match(scan, /name: image-digest-\$\{\{ matrix\.arch \}\}/);
   assert.match(scan, /uses: aquasecurity\/trivy-action@/);
   assert.match(scan, /TRIVY_PLATFORM: linux\/\$\{\{ matrix\.arch \}\}/);
   assert.match(scan, /scan-ref: \$\{\{ steps\.image\.outputs\.ref \}\}/);
