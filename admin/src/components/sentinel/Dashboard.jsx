@@ -55,7 +55,7 @@ function settingsDraft(config) {
   }
 }
 
-function SentinelSettings({ config, blocked, saveConfig }) {
+function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErrorAt, aiLastSuccessAt }) {
   const [error, setError] = useState('')
   const saved = settingsDraft(config)
 
@@ -125,6 +125,15 @@ function SentinelSettings({ config, blocked, saveConfig }) {
               />
               AI Classification
             </label>
+            {aiLastError ? (
+              <p className="text-xs text-yellow-300 sm:col-span-full">
+                Last AI classification failed ({aiLastError}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
+              </p>
+            ) : aiLastSuccessAt ? (
+              <p className="text-xs text-gray-400 sm:col-span-full">
+                Last AI classification succeeded at {new Date(aiLastSuccessAt).toLocaleString()}.
+              </p>
+            ) : null}
             <FormInput
               label="Max AI Classifications / Hour"
               type="number" min={aiRule.min} max={aiRule.max} step={1} required rawNumber
@@ -428,7 +437,14 @@ export default function SentinelDashboard() {
       )}
 
       {status?.config?.aiClassification && status.config.keywords && (
-        <SentinelSettings config={status.config} blocked={configWriteBlocked} saveConfig={saveConfig} />
+        <SentinelSettings
+          config={status.config}
+          blocked={configWriteBlocked}
+          saveConfig={saveConfig}
+          aiLastError={status.aiLastError}
+          aiLastErrorAt={status.aiLastErrorAt}
+          aiLastSuccessAt={status.aiLastSuccessAt}
+        />
       )}
 
       {/* Feed Configuration */}
