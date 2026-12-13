@@ -5,7 +5,8 @@ import Card from './ui/Card'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
-import React, { useState, useMemo, lazy, Suspense } from 'react'
+import React, { useState, useMemo, useCallback, lazy, Suspense } from 'react'
+import { useLivePrice } from './celestial/livePrice'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
 import { FundReturnsContext } from './regime/FundReturnsContext'
 import EmptyRegimeState from './regime/EmptyRegimeState'
@@ -88,6 +89,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const lastPrice = market.lastPrice
   const fundReturns = useMemo(() => ({ realizedReturn, reservesValue, priceUnknown, lastPrice }),
     [realizedReturn, reservesValue, priceUnknown, lastPrice])
+  // The celestial scene reads the price from a stable cell, so ticks never re-render it.
+  const celestialPrice = useLivePrice(lastPrice)
+  // Clicking a body filters Open Orders to its take-profit; clicking it again clears the filter.
+  const selectCelestialBody = useCallback((body) => {
+    if (!body?.tpOrderId) return
+    setOpenSearchId(current => (current === body.tpOrderId ? '' : body.tpOrderId))
+  }, [])
 
   if (loading) {
     return (
@@ -206,6 +214,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                     pendingOrders={pendingOrdersList}
                     maxUsdcDeployed={config?.maxUsdcDeployed}
                     baseCurrency={asset}
+                    livePrice={celestialPrice}
+                    onBodySelect={selectCelestialBody}
                   />
                 </Suspense>
               </PanelErrorBoundary>

@@ -5,6 +5,7 @@ import { AdditiveBlending, DoubleSide } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import { NOISE_GLSL } from './noiseGLSL'
 import CelestialTooltip from './CelestialTooltip'
+import { useTpGlowScale } from './livePrice'
 import FresnelGlow from './FresnelGlow'
 
 const DISK_VERT = /* glsl */`
@@ -55,7 +56,8 @@ const DISK_FRAG = /* glsl */`
  * photon ring, and gravitational lensing glow.
  * Tooltip is pinned by parent (stays on last-hovered body)
  */
-const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', livePrice }) => {
+  const tpGlowScale = useTpGlowScale(body, livePrice)
   const diskMaterialRef = useRef()
   const photonRingRef = useRef()
   const photonRingOuterRef = useRef()
@@ -150,7 +152,7 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
       </mesh>
 
       {/* Gravitational lensing glow — tight around event horizon */}
-      <FresnelGlow size={size} scale={1.6} color="#991B1B" power={2.0} intensity={hasTP ? 0.35 : 0.25} pulse={hasTP ? 0 : 0.08} pulseSpeed={1.5} segments={16} />
+      <FresnelGlow size={size} scale={1.6} color="#991B1B" power={2.0} intensity={hasTP ? 0.35 : 0.25} pulse={hasTP ? 0 : 0.08} pulseSpeed={1.5} segments={16} intensityScale={tpGlowScale} />
 
       {/* Relativistic jets — bipolar beams along the rotation axis */}
       <mesh ref={el => { jetCoreRefs.current[0] = el }} position={[0, jetHalf, 0]}>
@@ -170,7 +172,7 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
         <meshBasicMaterial color="#67E8F9" transparent opacity={0.16} blending={AdditiveBlending} depthWrite={false} side={DoubleSide} />
       </mesh>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} livePrice={livePrice} />}
     </group>
   )
 }, bodyPropsEqual)

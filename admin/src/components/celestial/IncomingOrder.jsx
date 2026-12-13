@@ -1,20 +1,21 @@
 import { useRef, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { ORBITAL_RADII, ORBITAL_SPEEDS, TIER_COLORS } from './celestialConstants'
+import { ORBITAL_RADII, ORBITAL_SPEEDS, TIER_COLORS, getIncomingOrderSize } from './celestialConstants'
 import SatelliteGeometry from './SatelliteGeometry'
 import { motionStep, motionTime } from './frameMotion'
 
 /**
- * Open buy orders rendered as wireframe "under construction" satellites
+ * Open buy orders rendered as wireframe "under construction" satellites,
+ * sized by their notional on the same curve as the body they would become.
  */
-const IncomingOrder = memo(({ order, index, total, radius = ORBITAL_RADII.satellite + 1 }) => {
+const IncomingOrder = memo(({ order, index, total, radius = ORBITAL_RADII.satellite + 1, maxUsdcDeployed }) => {
   const groupRef = useRef()
   const meshRef = useRef()
   const materialsRef = useRef(null)
 
   const speed = ORBITAL_SPEEDS.satellite * 0.7
   const angleOffset = total > 1 ? (index / total) * Math.PI * 2 + Math.PI : Math.PI // Offset from real satellites
-  const size = 0.14
+  const size = getIncomingOrderSize(order, maxUsdcDeployed)
 
   useFrame((state, delta) => {
     if (!groupRef.current) return
@@ -60,7 +61,11 @@ const IncomingOrder = memo(({ order, index, total, radius = ORBITAL_RADII.satell
   prev.index === next.index &&
   prev.total === next.total &&
   prev.radius === next.radius &&
-  prev.order?.orderId === next.order?.orderId
+  prev.maxUsdcDeployed === next.maxUsdcDeployed &&
+  prev.order?.orderId === next.order?.orderId &&
+  prev.order?.size === next.order?.size &&
+  prev.order?.price === next.order?.price &&
+  prev.order?.sizeUsdc === next.order?.sizeUsdc
 )
 
 IncomingOrder.displayName = 'IncomingOrder'

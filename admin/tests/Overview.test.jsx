@@ -22,11 +22,12 @@ vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
-  default: ({ celestial }) => {
+  default: ({ celestial, pendingOrders, livePrice }) => {
     if (celestial.bodies.some(body => body.id === 'unavailable-webgl')) {
       throw new Error('Error creating WebGL context')
     }
-    return <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />
+    return <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length}
+      data-orders={pendingOrders?.length ?? 0} data-price={livePrice?.current ?? ''} />
   },
 }))
 
@@ -273,6 +274,18 @@ it('shows each fund card\'s celestial system in 3D', async () => {
   const visualization = await screen.findByTestId('celestial-visualization')
   expect(visualization.dataset.bodies).toBe('2')
   expect(screen.queryByLabelText('Celestial bodies by tier')).toBeNull()
+})
+
+// Issue #3080: the card scene shows incoming buys and reads the live price.
+it('passes the fund\'s open orders and live price to its celestial scene', async () => {
+  const withOrders = status(100, 0)
+  withOrders.celestial = { bodies: [{ id: 'a', tier: 'sun', costBasis: 60 }] }
+  withOrders.pendingOrders = [{ orderId: 'buy-1', side: 'buy', status: 'open', size: 0.01, price: 99 }]
+  replyToApi.mockResolvedValue(Response.json({ status: withOrders }))
+  renderOverview([exchangeList[0]])
+  const visualization = await screen.findByTestId('celestial-visualization')
+  expect(visualization.dataset.orders).toBe('1')
+  expect(Number(visualization.dataset.price)).toBe(withOrders.market.lastPrice)
 })
 
 it('keeps fund links and other visualizations available when one card cannot render 3D', async () => {

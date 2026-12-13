@@ -3,7 +3,7 @@ import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { lazy, memo, useMemo, useRef, Suspense } from 'react'
 import { Pause, Play } from '../icons'
-import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from './celestialConstants'
+import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR } from './celestialConstants'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
@@ -14,9 +14,12 @@ const EMPTY_BODIES = []
 const EMPTY_ORDERS = []
 
 /**
- * Card wrapper: header, 3D canvas container, and legend
+ * Card wrapper: header, 3D canvas container, and legend.
+ * `livePrice` (from useLivePrice) is a stable cell, so price ticks reach the
+ * scene's glow and tooltip without re-rendering this card. `onBodySelect`
+ * makes bodies clickable.
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', livePrice, onBodySelect }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -37,13 +40,15 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
     (pendingOrders || []).filter(o => o.side === 'buy' && o.status === 'open'),
   [pendingOrders])
 
-  // Count bodies per tier for legend
-  const tierSummary = useMemo(() => {
+  // Count bodies per tier (and non-markup targets) for legend
+  const { tierSummary, targetModeCounts } = useMemo(() => {
     const counts = {}
+    const modes = { recovery: 0, manual: 0 }
     for (const body of bodies) {
       counts[body.tier] = (counts[body.tier] || 0) + 1
+      if (body.targetMode in modes) modes[body.targetMode] += 1
     }
-    return counts
+    return { tierSummary: counts, targetModeCounts: modes }
   }, [bodies])
 
   // Accessible name for the canvas, since a 3D scene has no text content of
@@ -101,6 +106,8 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
               maxUsdcDeployed={maxUsdcDeployed}
               baseCurrency={baseCurrency}
               motionPaused={motionPaused}
+              livePrice={livePrice}
+              onBodySelect={onBodySelect}
             />
           </Suspense>
         )}
@@ -126,7 +133,22 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
             <span className="text-gray-400">incoming ×{buyOrders.length}</span>
           </div>
         )}
+        {targetModeCounts.recovery > 0 && (
+          <div className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full border border-dashed" style={{ borderColor: RECOVERY_RING_COLOR }} />
+            <span className="text-gray-400">recovery target ×{targetModeCounts.recovery}</span>
+          </div>
+        )}
+        {targetModeCounts.manual > 0 && (
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rotate-45" style={{ backgroundColor: MANUAL_MARKER_COLOR }} />
+            <span className="text-gray-400">manual target ×{targetModeCounts.manual}</span>
+          </div>
+        )}
       </div>
+      {onBodySelect && bodies.length > 0 && (
+        <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
+      )}
     </Card>
   )
 }

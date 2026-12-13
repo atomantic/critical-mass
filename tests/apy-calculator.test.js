@@ -592,6 +592,16 @@ describe('valueHeldPosition and APY held cost (#2642 worked example)', () => {
     );
   });
 
+  // Issue #3080: the celestial tooltip values one body with the same formula.
+  it('shares its formula with the per-body tooltip figure', async () => {
+    const { unrealizedAt } = await import('../shared/mark-to-market.mjs');
+    const bodies = workedPosition().celestialBodies;
+    const perBody = bodies.reduce((sum, b) => sum + unrealizedAt(b.assetQty, b.costBasis, 70), 0);
+    assert.equal(perBody, valueHeldPosition(workedPosition(), 70).unrealizedPnL);
+    assert.equal(unrealizedAt(2, 100, 0), null);
+    assert.equal(unrealizedAt(0, 100, 70), null);
+  });
+
   it('reports 0 unrealized P&L with a zero or missing price', () => {
     for (const price of [0, undefined, null, NaN]) {
       assert.equal(valueHeldPosition(workedPosition(), price).unrealizedPnL, 0, String(price));

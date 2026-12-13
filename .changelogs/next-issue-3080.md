@@ -1,0 +1,3 @@
+- Celestial scene: a body's glow brightens as the price moves from its average cost toward its take-profit, recovery bodies wear a cool dashed ring and manual-target bodies a small amber marker, and the hover tooltip adds unrealized P&L at the current price, distance to TP, target mode, buy count and age.
+- Clicking a body on the fund dashboard filters Open Orders to that body's take-profit; clicking it again clears the filter.
+- Incoming buy orders are drawn at a size that matches their dollar amount, and Overview fund cards now show them too.

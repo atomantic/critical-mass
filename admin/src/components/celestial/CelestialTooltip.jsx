@@ -1,16 +1,48 @@
-import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
+import { formatPrice, formatUsd, formatAsset, formatDuration } from '../../utils/format.mjs'
+import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+import { plural } from '../../utils/plural.mjs'
+import { unrealizedAt } from '../../../../shared/mark-to-market.mjs'
 import Html from './Html'
 import { TIER_EMOJIS } from './celestialConstants'
+import { useLivePriceValue } from './livePrice'
+
+const DAY_MS = 86_400_000
+
+const TARGET_MODE_LABELS = { markup: 'Markup', recovery: 'Recovery', manual: 'Manual' }
+
+const formatTargetMode = (body) => {
+  const label = TARGET_MODE_LABELS[body.targetMode]
+  if (!label) return null
+  const source = body.targetMode === 'recovery' ? body.recovery?.source : null
+  return source ? `${label} (${source})` : label
+}
+
+// createdAt is epoch ms; older state may carry an ISO string.
+const formatBodyAge = (createdAt, now) => {
+  const born = typeof createdAt === 'string' ? Date.parse(createdAt) : createdAt
+  if (!Number.isFinite(born) || born <= 0) return null
+  const ageMs = now - born
+  return ageMs >= DAY_MS ? `${Math.floor(ageMs / DAY_MS)}d` : formatDuration(ageMs, 'age')
+}
 
 /**
- * HTML overlay tooltip shown on hover over a celestial body
+ * HTML overlay tooltip shown on hover over a celestial body. Follows the live
+ * price (only the pinned tooltip re-renders on a tick, never the scene).
  */
-const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC', livePrice }) => {
+  const price = useLivePriceValue(livePrice)
   const emoji = TIER_EMOJIS[body.tier] || '🛰️'
   const tpPercent = body.tpPercent
   const capitalPct = maxUsdcDeployed > 0
     ? ((body.costBasis / maxUsdcDeployed) * 100).toFixed(1)
     : '—'
+  // Same formula the server values the held position with (shared/mark-to-market.mjs)
+  const unrealized = unrealizedAt(body.assetQty, body.costBasis, price)
+  const hasTpOrder = Boolean(body.tpOrderId) && body.tpPrice > 0
+  const toTpPct = hasTpOrder && price > 0 ? ((body.tpPrice - price) / price) * 100 : null
+  const targetMode = formatTargetMode(body)
+  const buyCount = body.buyOrders?.length
+  const age = formatBodyAge(body.createdAt, Date.now())
 
   return (
     <Html position={position} style={{ pointerEvents: 'none' }}>
@@ -24,10 +56,27 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
           <div>{baseCurrency}: <span className="text-orange-400 font-mono">{formatAsset(body.assetQty)}</span></div>
           <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis)}</span></div>
           <div>Avg: <span className="text-white font-mono">{formatPrice(body.avgPrice)}</span></div>
+          {livePrice && (
+            <div>Unrealized: {unrealized == null
+              ? <span className="text-gray-400">—</span>
+              : <span className={`font-mono ${pnlColorClass(unrealized)}`}>{formatUsd(unrealized, { signed: true })}</span>}
+            </div>
+          )}
           {!body.tpOrderId ? (
             <div className="text-red-400">No sell order</div>
           ) : body.tpPrice > 0 && (
             <div>TP: <span className="text-purple-400 font-mono">{formatPrice(body.tpPrice)}</span> <span className="text-green-400">{tpPercent == null ? '—' : `${Number(tpPercent) >= 0 ? '+' : ''}${tpPercent}%`}</span></div>
+          )}
+          {toTpPct != null && (
+            <div>To TP: <span className="text-white font-mono">{toTpPct > 0 ? `+${toTpPct.toFixed(2)}%` : 'at target'}</span></div>
+          )}
+          {targetMode && <div>Target: <span className="text-white">{targetMode}</span></div>}
+          {(buyCount > 0 || age) && (
+            <div className="text-gray-400">
+              {buyCount > 0 && plural(buyCount, 'buy')}
+              {buyCount > 0 && age && ' · '}
+              {age && `age ${age}`}
+            </div>
           )}
         </div>
       </div>

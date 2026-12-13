@@ -112,6 +112,38 @@ export const getBodySize = (costBasis, maxUsdcDeployed) => {
   return Math.min(raw, 2.0)
 }
 
+/**
+ * USD notional of an open order (`size × price`, else its `sizeUsdc`).
+ * Order sizes can arrive as strings.
+ */
+export const getOrderNotional = (order) => {
+  const notional = (Number(order?.size) || 0) * (Number(order?.price) || 0)
+  return notional > 0 ? notional : (Number(order?.sizeUsdc) || 0)
+}
+
+/** Marker size of an incoming buy order: the same sqrt curve as a body of that cost. */
+export const getIncomingOrderSize = (order, maxUsdcDeployed) =>
+  getBodySize(getOrderNotional(order), maxUsdcDeployed)
+
+// How much brighter a body's glow gets at its take-profit (1 + this, times its base).
+export const TP_GLOW_BOOST = 1.5
+
+/**
+ * How far the price has travelled from a body's average cost to its resting
+ * take-profit: 0 at (or below) cost, 1 at the TP. 0 without a live TP order
+ * or a known price.
+ */
+export const getTpProximity = (body, price) => {
+  const avg = body?.avgPrice
+  const tp = body?.tpPrice
+  if (!body?.tpOrderId || !(price > 0) || !(avg > 0) || !(tp > avg)) return 0
+  return Math.min(Math.max((price - avg) / (tp - avg), 0), 1)
+}
+
+// Target-mode markers: recovery bodies get a cool dashed ring, manual ones an amber marker.
+export const RECOVERY_RING_COLOR = '#38BDF8'
+export const MANUAL_MARKER_COLOR = '#F59E0B'
+
 // Tier rank lookup (lower = higher rank = closer to center in hierarchy)
 export const TIER_RANK = Object.fromEntries(TIER_ORDER.map((t, i) => [t, i]))
 
@@ -174,16 +206,25 @@ export const getHierarchicalSpeed = (depth) => {
   return HIERARCHICAL_SPEEDS[Math.min(depth, HIERARCHICAL_SPEEDS.length - 1)]
 }
 
-// Shared memo comparator for body components
+// Shared memo comparator for body components. Covers every body field the
+// body, its glow and its tooltip read; the live price is a stable cell, never a prop value.
 export const bodyPropsEqual = (prev, next) =>
   prev.body.id === next.body.id &&
+  prev.body.tier === next.body.tier &&
   prev.body.costBasis === next.body.costBasis &&
+  prev.body.assetQty === next.body.assetQty &&
+  prev.body.avgPrice === next.body.avgPrice &&
   prev.body.tpPrice === next.body.tpPrice &&
   prev.body.tpOrderId === next.body.tpOrderId &&
   prev.body.mergeCount === next.body.mergeCount &&
+  prev.body.targetMode === next.body.targetMode &&
+  prev.body.recovery?.source === next.body.recovery?.source &&
+  prev.body.createdAt === next.body.createdAt &&
+  (prev.body.buyOrders?.length ?? 0) === (next.body.buyOrders?.length ?? 0) &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
-  prev.baseCurrency === next.baseCurrency
+  prev.baseCurrency === next.baseCurrency &&
+  prev.livePrice === next.livePrice
 
 // Tier descriptions for the showcase page
 export const TIER_DESCRIPTIONS = {

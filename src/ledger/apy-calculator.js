@@ -10,6 +10,7 @@ const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { createContextLogger } = require('../logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
 const { resolveDepositedCapital, averageDepositedCapital, recordCapitalChange } = require('./deposited-capital');
+const { unrealizedAt } = require('../../shared/mark-to-market.mjs');
 
 /**
  * Value the held position at a price — the one formula every surface uses.
@@ -32,8 +33,8 @@ const valueHeldPosition = (position, price) => {
   const cost = bodies.length > 0
     ? bodies.reduce((sum, b) => sum + (b.costBasis || 0), 0)
     : (position?.totalCostBasis || 0);
-  const mark = Number(price) || 0;
-  const unrealizedPnL = qty > 0 && mark > 0 ? roundUSDC(qty * mark - cost) : 0;
+  const marked = unrealizedAt(qty, cost, price);
+  const unrealizedPnL = marked == null ? 0 : roundUSDC(marked);
   return { qty, cost, unrealizedPnL };
 };
 

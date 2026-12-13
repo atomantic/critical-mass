@@ -17,6 +17,7 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import { useLivePrice } from './celestial/livePrice'
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
@@ -288,6 +289,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       bodiesActive,
       tierSummary,
       celestial,
+      pendingOrders: status?.pendingOrders,
       totalAssetCostBasis,
       maxUsdcDeployed,
     }
@@ -507,6 +509,8 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
   const healthColor = HEALTH_COLORS[card.healthMode]?.text || 'text-gray-400'
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
+  // Price ticks brighten bodies near their take-profit without re-rendering the scene.
+  const celestialPrice = useLivePrice(card.lastPrice)
 
   return (
     <div className={`bg-gray-800 rounded-lg border ${card.stale ? 'border-amber-700/80' : 'border-gray-700'} transition-colors p-4 block`}>
@@ -573,8 +577,10 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
                 <CelestialVisualization
                   celestial={card.celestial}
+                  pendingOrders={card.pendingOrders}
                   maxUsdcDeployed={card.maxUsdcDeployed}
                   baseCurrency={card.baseCurrency}
+                  livePrice={celestialPrice}
                 />
               </Suspense>
             </div>
