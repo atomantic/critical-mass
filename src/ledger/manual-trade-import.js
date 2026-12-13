@@ -1441,8 +1441,11 @@ const createManualTradeImporter = ({
     // sell link closes the whole buy and cycle pairing books the unsold
     // remainder as zero-cost reserves. Record that the sell consumed only
     // min(buy, sell), so the remainder stays held open, unless the operator
-    // chose to book it as reserves. Equal sizes keep the plain link.
-    if (Math.abs(buyTotals.totalSize - sellTotals.totalSize) > SIZE_EPSILON && !remainderAsReserves) {
+    // chose to book it as reserves; only a buy larger than its sell has a
+    // remainder to book. Equal sizes keep the plain link.
+    const buyRemainder = buyTotals.totalSize - sellTotals.totalSize;
+    const keepRemainderAsReserves = remainderAsReserves && buyRemainder > SIZE_EPSILON;
+    if (Math.abs(buyRemainder) > SIZE_EPSILON && !keepRemainderAsReserves) {
       fillLedger.recordBuyConsumption(buyOrderId, sellOrderId, Math.min(buyTotals.totalSize, sellTotals.totalSize));
     }
     fillLedger.persist();

@@ -1037,6 +1037,22 @@ describe('Manual Trade Import', () => {
         assert.equal(realized.realizedPnL, SOLD_PNL);
       });
 
+      it('records the matched quantity for a sell larger than its buy, whatever the reserves flag', async () => {
+        const adapter = createFakeAdapter({ fillsByOrder: {
+          'buy-1': [makeFill({ tradeId: 'small-buy', side: 'buy', price: 100000, size: 0.5 })],
+          'sell-1': [makeFill({ tradeId: 'big-sell', side: 'sell', price: 102000, size: 1 })],
+        } });
+        const result = await createImporter({ adapter })
+          .importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1', remainderAsReserves: true });
+        assert.equal(result.success, true, result.error);
+
+        for (const row of fillLedger.getFillsForOrder('buy-1')) assert.deepEqual(row.consumedBy, { 'sell-1': 0.5 });
+        const realized = fillLedger.getDerivedRealizedPnL();
+        assert.equal(realized.realizedAssetPnL, 0);
+        assert.equal(realized.heldOpenAssetQty, 0);
+        assert.equal(realized.unpairedSellQty, 0.5);
+      });
+
       it('rejects a non-boolean remainderAsReserves before fetching', async () => {
         const adapter = mismatchAdapter();
         const result = await createImporter({ adapter })
