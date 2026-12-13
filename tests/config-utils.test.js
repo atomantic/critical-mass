@@ -35,11 +35,11 @@ const {
   getSentinelConfig,
   SENTINEL_DEFAULTS,
   updateFundConfig,
-  addFund,
+  addFundAsync,
   updateRegimeConfig,
-  updateNotificationConfig,
-  updateAggressivenessPresets,
-  updateBackupConfig,
+  updateNotificationConfigAsync,
+  updateAggressivenessPresetsAsync,
+  updateBackupConfigAsync,
   setExchangeEnabled,
   setFundEnabled,
   checkFundProduct,
@@ -976,13 +976,13 @@ describe('updateFundConfig', () => {
 });
 
 // ============================================================================
-// addFund — base-asset identity invariant (mirrors the PUT /api/:exchange/config
+// addFundAsync — base-asset identity invariant (mirrors the PUT /api/:exchange/config
 // guard; see checkFundProduct). Route-level coverage for the same rule
-// lives in tests/exchange-routes-lifecycle.test.js — these cover addFund
+// lives in tests/exchange-routes-lifecycle.test.js — these cover addFundAsync
 // directly so no other caller can recreate the mismatch.
 // ============================================================================
 
-describe('addFund', () => {
+describe('addFundAsync', () => {
   afterEach(() => mock.restoreAll());
 
   const baseConfig = () => ({
@@ -990,31 +990,31 @@ describe('addFund', () => {
     global: {},
   });
 
-  it('rejects a productId trading a different base asset than the pair (no write)', () => {
+  it('rejects a productId trading a different base asset than the pair (no write)', async () => {
     const mocks = setupFsMocks({ base: baseConfig(), user: null });
-    assert.throws(
-      () => addFund('coinbase', 'ETH-USDC', { productId: 'BTC-USDC' }),
+    await assert.rejects(
+      () => addFundAsync('coinbase', 'ETH-USDC', { productId: 'BTC-USDC' }),
       /does not match fund/i,
     );
     assert.equal(mocks.written(), null, 'mismatched fund must not be persisted');
   });
 
-  it('accepts a same-asset productId (quote-only difference)', () => {
+  it('accepts a same-asset productId (quote-only difference)', async () => {
     setupFsMocks({ base: baseConfig(), user: null });
-    const result = addFund('coinbase', 'ETH-USD', { productId: 'ETH-USDC' });
+    const result = await addFundAsync('coinbase', 'ETH-USD', { productId: 'ETH-USDC' });
     assert.equal(result.exchanges.coinbase.pairs['ETH-USD'].productId, 'ETH-USDC');
   });
 
-  it('accepts an omitted productId (defaults to pair)', () => {
+  it('accepts an omitted productId (defaults to pair)', async () => {
     setupFsMocks({ base: baseConfig(), user: null });
-    const result = addFund('coinbase', 'SOL-USDC', {});
+    const result = await addFundAsync('coinbase', 'SOL-USDC', {});
     assert.equal(result.exchanges.coinbase.pairs['SOL-USDC'].productId, 'SOL-USDC');
   });
 
-  it('rejects a non-string productId', () => {
+  it('rejects a non-string productId', async () => {
     const mocks = setupFsMocks({ base: baseConfig(), user: null });
-    assert.throws(
-      () => Reflect.apply(addFund, undefined, ['coinbase', 'SOL-USDC', { productId: 12345 }]),
+    await assert.rejects(
+      () => Reflect.apply(addFundAsync, undefined, ['coinbase', 'SOL-USDC', { productId: 12345 }]),
       /non-empty string/i,
     );
     assert.equal(mocks.written(), null, 'invalid fund must not be persisted');
@@ -1107,7 +1107,7 @@ describe('mutateConfig', () => {
     assert.equal(files.user().global.b, 1);
   });
 
-  it('routes fund, regime and fund-removal writes through the fresh read', (t) => {
+  it('routes fund, regime and fund-removal writes through the fresh read', async (t) => {
     const fund = (regime) => ({ enabled: true, productId: 'BTC-USD', regime });
     const files = setupPublishedConfig(t, {
       base: { exchanges: { gemini: { pairs: { 'BTC-USD': fund({}), 'ETH-USD': { productId: 'ETH-USD' } } } } },
@@ -1118,12 +1118,12 @@ describe('mutateConfig', () => {
     assert.deepEqual(files.user().exchanges.gemini.pairs['BTC-USD'].regime, { maxUsdcDeployed: 900, minOrderSizeUsdc: 5 });
 
     writeBehindCache({ ...files.user(), global: { a: 3 } });
-    configUtils.removeFund('gemini', 'ETH-USD');
+    await configUtils.removeFundAsync('gemini', 'ETH-USD');
     assert.equal(files.user().global.a, 3);
     assert.deepEqual(configUtils.getFundsForExchange('gemini'), ['BTC-USD']);
   });
 
-  it('keeps fresh external edits across every global settings writer (#1719)', (t) => {
+  it('keeps fresh external edits across every global settings writer (#1719)', async (t) => {
     const files = setupPublishedConfig(t, {
       base: { exchanges: {}, global: {} },
       user: { global: {
@@ -1134,14 +1134,14 @@ describe('mutateConfig', () => {
       } },
     });
     const writers = [
-      () => updateNotificationConfig({ telegram: { chatId: 'new' }, events: { buy_filled: false }, quietHours: { end: 8 } }),
-      () => updateAggressivenessPresets({ moderate: { ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, kFactor: 0.7, cautionScale: 0.42 } }),
-      () => updateBackupConfig({ includePriceCache: true }),
-      () => configUtils.updateSentinelConfig({ aiClassification: { maxPerHour: 12 }, keywords: { warning: ['added'] } }),
+      () => updateNotificationConfigAsync({ telegram: { chatId: 'new' }, events: { buy_filled: false }, quietHours: { end: 8 } }),
+      () => updateAggressivenessPresetsAsync({ moderate: { ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, kFactor: 0.7, cautionScale: 0.42 } }),
+      () => updateBackupConfigAsync({ includePriceCache: true }),
+      () => configUtils.updateSentinelConfigAsync({ aiClassification: { maxPerHour: 12 }, keywords: { warning: ['added'] } }),
     ];
     for (const [index, write] of writers.entries()) {
       writeBehindCache({ ...files.user(), global: { ...files.user().global, externalEdit: index } });
-      const result = write();
+      const result = await write();
       assert.equal(result.global.externalEdit, index, 'settings must return the fresh locked config');
       assert.equal(files.user().global.externalEdit, index, "settings must preserve another writer's edit");
     }
@@ -1349,10 +1349,10 @@ describe('getNotificationConfig', () => {
   });
 });
 
-describe('updateNotificationConfig', () => {
+describe('updateNotificationConfigAsync', () => {
   afterEach(() => mock.restoreAll());
 
-  it('merges telegram updates preserving existing fields', () => {
+  it('merges telegram updates preserving existing fields', async () => {
     const baseConfig = {
       exchanges: {},
       global: {
@@ -1360,7 +1360,7 @@ describe('updateNotificationConfig', () => {
       },
     };
     const mocks = setupFsMocks({ base: baseConfig, user: null });
-    updateNotificationConfig({ telegram: { botToken: 'new-token' } });
+    await updateNotificationConfigAsync({ telegram: { botToken: 'new-token' } });
     const written = mocks.written();
     assert.ok(written !== null);
   });
@@ -1390,9 +1390,9 @@ describe('getAggressivenessPresets', () => {
     assert.equal(result.maximum.kFactor, 0.4);
   });
 
-  it('drops a stored Max Cycle Buys on the next preset save and accepts an echoed one', () => {
+  it('drops a stored Max Cycle Buys on the next preset save and accepts an echoed one', async () => {
     const mocks = setupFsMocks({ base: { exchanges: {}, global: { aggressivenessPresets: { maximum: { maxCycleBuys: 50, kFactor: 0.4 } } } }, user: null });
-    updateAggressivenessPresets({ maximum: { kFactor: 0.45, maxCycleBuys: 50 } });
+    await updateAggressivenessPresetsAsync({ maximum: { kFactor: 0.45, maxCycleBuys: 50 } });
     assert.deepEqual(mocks.written().global.aggressivenessPresets, { maximum: { kFactor: 0.45 } });
   });
 
@@ -1415,12 +1415,12 @@ describe('getAggressivenessPresets', () => {
   });
 });
 
-describe('updateAggressivenessPresets', () => {
+describe('updateAggressivenessPresetsAsync', () => {
   afterEach(() => mock.restoreAll());
 
-  it('updates presets and saves', () => {
+  it('updates presets and saves', async () => {
     setupFsMocks({ base: { exchanges: {}, global: {} }, user: null });
-    const result = updateAggressivenessPresets({
+    const result = await updateAggressivenessPresetsAsync({
       aggressive: { cautionScale: 0.75 },
     });
     assert.equal(result.global.aggressivenessPresets.aggressive.cautionScale, 0.75);
@@ -1435,9 +1435,9 @@ describe('updateAggressivenessPresets', () => {
 describe('aggressiveness preset override persistence (#1400)', () => {
   afterEach(() => mock.restoreAll());
 
-  it('persists only the edited key, not every level and key', () => {
+  it('persists only the edited key, not every level and key', async () => {
     const fsm = setupFsMocks({ base: { exchanges: {}, global: {} }, user: null });
-    updateAggressivenessPresets({ moderate: { ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, cautionScale: 0.42 } });
+    await updateAggressivenessPresetsAsync({ moderate: { ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, cautionScale: 0.42 } });
     assert.deepStrictEqual(fsm.written().global.aggressivenessPresets, { moderate: { cautionScale: 0.42 } });
   });
 
@@ -1576,12 +1576,12 @@ describe('getBackupConfig', () => {
   });
 });
 
-describe('updateBackupConfig', () => {
+describe('updateBackupConfigAsync', () => {
   afterEach(() => mock.restoreAll());
 
-  it('updates backup config and saves', () => {
+  it('updates backup config and saves', async () => {
     const mocks = setupFsMocks({ base: { exchanges: {}, global: {} }, user: null });
-    updateBackupConfig({ maxBackups: 30, includePriceCache: true });
+    await updateBackupConfigAsync({ maxBackups: 30, includePriceCache: true });
     const written = mocks.written();
     assert.ok(written !== null);
   });
@@ -1711,10 +1711,10 @@ const TWO_FUND_SEED = {
 describe('fund deletion', () => {
   afterEach(() => mock.restoreAll());
 
-  it('keeps a seeded fund deleted across a fresh load and stores no tombstone', (t) => {
+  it('keeps a seeded fund deleted across a fresh load and stores no tombstone', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
 
-    configUtils.removeFund('coinbase', 'ETH-USDC');
+    await configUtils.removeFundAsync('coinbase', 'ETH-USDC');
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);
 
     mocks.restart();
@@ -1726,18 +1726,18 @@ describe('fund deletion', () => {
     } } } });
   });
 
-  it('never surfaces a deleted pair as the default pair', (t) => {
+  it('never surfaces a deleted pair as the default pair', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     assert.equal(configUtils.getDefaultPair('coinbase'), 'BTC-USDC');
 
-    configUtils.removeFund('coinbase', 'BTC-USDC');
+    await configUtils.removeFundAsync('coinbase', 'BTC-USDC');
     mocks.restart();
     assert.equal(configUtils.getDefaultPair('coinbase'), 'ETH-USDC');
   });
 
-  it('does not let an unrelated fund save resurrect a deleted fund', (t) => {
+  it('does not let an unrelated fund save resurrect a deleted fund', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
-    configUtils.removeFund('coinbase', 'ETH-USDC');
+    await configUtils.removeFundAsync('coinbase', 'ETH-USDC');
 
     configUtils.updateFundConfig('coinbase', 'BTC-USDC', { dryRun: true });
 
@@ -1745,17 +1745,17 @@ describe('fund deletion', () => {
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);
   });
 
-  it('re-adds a deleted pair through either fund writer', (t) => {
+  it('re-adds a deleted pair through either fund writer', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
-    configUtils.removeFund('coinbase', 'ETH-USDC');
+    await configUtils.removeFundAsync('coinbase', 'ETH-USDC');
     mocks.restart();
-    configUtils.addFund('coinbase', 'ETH-USDC', { productId: 'ETH-USDC' });
+    await configUtils.addFundAsync('coinbase', 'ETH-USDC', { productId: 'ETH-USDC' });
     mocks.restart();
     assert.ok(configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'));
     assert.equal(configUtils.getFundConfig('coinbase', 'ETH-USDC').productId, 'ETH-USDC');
 
     // Issue #689: updateRegimeConfig shares updateFundConfig's write topology.
-    configUtils.removeFund('coinbase', 'ETH-USDC');
+    await configUtils.removeFundAsync('coinbase', 'ETH-USDC');
     configUtils.updateRegimeConfig('coinbase', 'ETH-USDC', { kFactor: 2 });
     mocks.restart();
     assert.ok(configUtils.getFundsForExchange('coinbase').includes('ETH-USDC'));

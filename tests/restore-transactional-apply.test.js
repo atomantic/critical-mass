@@ -26,7 +26,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const {
-  applyStagedFiles,
+  applyStagedFilesAsync,
   isRestoreBookkeeping,
   guardIncompleteRestore,
   JOURNAL_FILENAME,
@@ -161,7 +161,7 @@ const startRestoreProcess = (t, options) => {
         return entries;
       };
     }
-    const { applyStagedFiles, guardIncompleteRestore } = require(opts.modulePath);
+    const { applyStagedFilesAsync, guardIncompleteRestore } = require(opts.modulePath);
     const logger = {
       warn: () => { if (opts.pauseRecovery) pause('recovery'); },
       error: () => {},
@@ -173,11 +173,11 @@ const startRestoreProcess = (t, options) => {
       },
     };
     const result = opts.apply
-      ? applyStagedFiles({ dataDir: opts.dataDir, stageDir: opts.stageDir, logger, ownershipWaitMs: opts.waitMs })
+      ? applyStagedFilesAsync({ dataDir: opts.dataDir, stageDir: opts.stageDir, logger, ownershipWaitMs: opts.waitMs })
       : guardIncompleteRestore({
         processLabel: 'gateway', dataDir: opts.dataDir, logger, ownershipWaitMs: opts.waitMs, exit: () => {},
       });
-    send(result);
+    Promise.resolve(result).then(send);
   `;
   const child = spawn(process.execPath, ['-e', script, JSON.stringify({
     root, dataDir, stageDir, ownerDir: OWNER_DIR, modulePath: require.resolve('../src/backup/restore-apply'), ...options,
@@ -233,7 +233,7 @@ describe('restore-apply — transactional application (#431)', () => {
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('journals removals with replacements, rolling bytes and modes back after a removal (#1702)', () => {
+  it('journals removals with replacements, rolling bytes and modes back after a removal (#1702)', async () => {
     const removed = path.join(dataDir, 'later.json');
     const reset = path.join(dataDir, 'dry-run-state.json');
     write(removed, 'later trade');
@@ -259,7 +259,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const previousUmask = process.umask(0o077);
     let result;
     try {
-      result = applyStagedFiles({ dataDir, stageDir, absent: [
+      result = await applyStagedFilesAsync({ dataDir, stageDir, absent: [
         { dest: 'later.json', operation: 'remove' },
         { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
@@ -274,10 +274,10 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), []);
   });
 
-  it('commits removals durably, including an absent destination (#1702)', () => {
+  it('commits removals durably, including an absent destination (#1702)', async () => {
     write(path.join(dataDir, 'later.json'), 'later');
     const { events } = traceStorage();
-    const result = applyStagedFiles({ dataDir, stageDir, absent: [
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, absent: [
       { dest: 'later.json', operation: 'remove' },
       { dest: 'new-fund/dry-run-state.json', operation: 'remove' },
       { dest: 'missing/closed-trades.json', operation: 'remove' },
@@ -300,7 +300,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const script = `
       const fs = require('fs');
       const path = require('path');
-      const { applyStagedFiles } = require(${JSON.stringify(require.resolve('../src/backup/restore-apply'))});
+      const { applyStagedFilesAsync } = require(${JSON.stringify(require.resolve('../src/backup/restore-apply'))});
       const [dataDir, stageDir] = process.argv.slice(1);
       const remove = fs.rmSync;
       fs.rmSync = (file, ...args) => {
@@ -308,7 +308,7 @@ describe('restore-apply — transactional application (#431)', () => {
         if (String(file) === path.join(dataDir, 'dry-run-state.json')) process.kill(process.pid, 'SIGKILL');
         return result;
       };
-      applyStagedFiles({ dataDir, stageDir, absent: [
+      applyStagedFilesAsync({ dataDir, stageDir, absent: [
         { dest: 'later.json', operation: 'remove' },
         { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
@@ -329,7 +329,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), []);
   });
 
-  it('still recovers v1 journals without operation fields (#1702)', () => {
+  it('still recovers v1 journals without operation fields (#1702)', async () => {
     seedInterruptedJournal();
     const journalPath = path.join(dataDir, JOURNAL_FILENAME);
     const journal = JSON.parse(read(journalPath));
@@ -340,7 +340,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(read(path.join(dataDir, 'alpha.json')), 'original generation');
   });
 
-  it('rejects conflicting or escaping absence operations before changing destinations (#1702)', () => {
+  it('rejects conflicting or escaping absence operations before changing destinations (#1702)', async () => {
     const before = preRestoreState();
     for (const absent of [
       [{ dest: '../outside.json', operation: 'remove' }],
@@ -348,19 +348,19 @@ describe('restore-apply — transactional application (#431)', () => {
       [{ dest: 'absent.json', operation: 'reset' }],
       [{ dest: 'absent.json', operation: 'remove' }, { dest: 'absent.json', operation: 'remove' }],
     ]) {
-      const result = applyStagedFiles({ dataDir, stageDir, absent });
+      const result = await applyStagedFilesAsync({ dataDir, stageDir, absent });
       assert.equal(result.success, false);
       assert.equal(result.rolledBack, true);
       assert.deepEqual(preRestoreState(), before);
     }
   });
 
-  it('refuses absence operations through destination symlinks (#1702)', () => {
+  it('refuses absence operations through destination symlinks (#1702)', async () => {
     const outside = path.join(root, 'unrelated');
     fs.mkdirSync(outside);
     write(path.join(outside, 'closed-trades.json'), 'preserved');
     fs.symlinkSync(outside, path.join(dataDir, 'linked'));
-    const result = applyStagedFiles({ dataDir, stageDir, absent: [
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, absent: [
       { dest: 'linked/closed-trades.json', operation: 'remove' },
     ] });
     assert.equal(result.success, false);
@@ -423,7 +423,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(artifactNames().some((name) => name.startsWith(OWNER_PREFIX)), false, 'only the dead identity is reclaimed');
   });
 
-  it('keeps an old marker for a live or reused PID and blocks without touching artifacts (#1693)', () => {
+  it('keeps an old marker for a live or reused PID and blocks without touching artifacts (#1693)', async () => {
     seedInterruptedJournal();
     const marker = path.join(dataDir, OWNER_DIR, `${process.pid}-00000000-0000-0000-0000-000000000000`);
     write(marker, '');
@@ -436,7 +436,7 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.equal(read(path.join(dataDir, JOURNAL_FILENAME)), before);
   });
 
-  it('blocks on corrupt ownership metadata and unsupported journals (#1693)', () => {
+  it('blocks on corrupt ownership metadata and unsupported journals (#1693)', async () => {
     const corrupt = path.join(dataDir, OWNER_DIR, 'unrecognized');
     write(corrupt, '');
     assert.equal(runStartupRecovery({ dataDir }).blocked, true);
@@ -452,14 +452,14 @@ describe('restore-apply — transactional application (#431)', () => {
   });
 
   for (const operation of ['apply', 'recover']) {
-    it(`fails closed if ${operation} cannot release its ownership identity (#1693)`, () => {
+    it(`fails closed if ${operation} cannot release its ownership identity (#1693)`, async () => {
       const remove = fs.rmSync;
       mock.method(fs, 'rmSync', (target, ...args) => {
         if (path.dirname(String(target)) === path.join(dataDir, OWNER_DIR)) throw new Error('EACCES: ownership retirement refused');
         return remove(target, ...args);
       });
       const result = operation === 'apply'
-        ? applyStagedFiles({ dataDir, stageDir })
+        ? await applyStagedFilesAsync({ dataDir, stageDir })
         : runStartupRecovery({ dataDir });
       assert.equal(result.code, 'restore-ownership-unavailable');
       assert.match(result.error, /Could not release restore ownership/);
@@ -469,25 +469,25 @@ describe('restore-apply — transactional application (#431)', () => {
     });
   }
 
-  it('does not overwrite an earlier recovery plan when another archive is applied (#1693)', () => {
+  it('does not overwrite an earlier recovery plan when another archive is applied (#1693)', async () => {
     seedInterruptedJournal();
     const before = read(path.join(dataDir, JOURNAL_FILENAME));
-    const refused = applyStagedFiles({ dataDir, stageDir });
+    const refused = await applyStagedFilesAsync({ dataDir, stageDir });
     assert.equal(refused.code, 'restore-recovery-pending');
     assert.equal(refused.rolledBack, false);
     assert.equal(read(path.join(dataDir, JOURNAL_FILENAME)), before);
     assert.equal(read(path.join(dataDir, 'alpha.json')), 'interrupted generation');
   });
 
-  it('does not restore coordination identities from staged payloads (#1693)', () => {
+  it('does not restore coordination identities from staged payloads (#1693)', async () => {
     const name = `${OWNER_PREFIX}123-00000000-0000-0000-0000-000000000000-1`;
     write(path.join(stageDir, name), 'archive ownership');
-    assert.equal(applyStagedFiles({ dataDir, stageDir }).success, true);
+    assert.equal((await applyStagedFilesAsync({ dataDir, stageDir })).success, true);
     assert.equal(read(path.join(dataDir, name)), null);
   });
 
   it('applies the whole set, commits once and leaves no journal or originals behind', async () => {
-    const result = applyStagedFiles({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
 
     assert.equal(result.success, true);
     assert.equal(result.filesRestored, 3);
@@ -506,7 +506,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
 
     for (const dest of [path.join(dataDir, 'alpha.json'), path.join(dataDir, 'beta.json'), path.join(dataDir, 'sub', 'gamma.json')]) {
       const call = renames.find((r) => r.to === dest);
@@ -521,7 +521,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const before = preRestoreState();
     breakRenameFor({ [path.join(dataDir, 'beta.json')]: [1] });
 
-    const result = applyStagedFiles({ dataDir, stageDir, filename: 'backup-bad.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-bad.zip', logger: silentLogger });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'restore-apply-failed');
@@ -535,7 +535,7 @@ describe('restore-apply — transactional application (#431)', () => {
 
   it('removes the directories it created for the attempt when it rolls back', async () => {
     breakRenameFor({ [path.join(dataDir, 'beta.json')]: [1] });
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-bad.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-bad.zip', logger: silentLogger });
     assert.equal(fs.existsSync(path.join(dataDir, 'sub')), false);
   });
 
@@ -549,7 +549,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir, logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, logger: silentLogger });
 
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
@@ -563,7 +563,7 @@ describe('restore-apply — transactional application (#431)', () => {
     write(path.join(stageDir, nested), 'archive');
     const { events } = traceStorage();
 
-    assert.equal(applyStagedFiles({ dataDir, stageDir }).success, true);
+    assert.equal((await applyStagedFilesAsync({ dataDir, stageDir })).success, true);
 
     const journal = path.join(dataDir, JOURNAL_FILENAME);
     const prepared = events.findIndex((e) => e.type === 'rename' && e.file === journal && e.status === STATUS.APPLYING);
@@ -591,7 +591,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return sync(fd);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'rollback-snapshot-failed');
@@ -613,7 +613,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return sync(fd);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir });
 
     assert.equal(failed, true, 'the new file directory must be flushed');
     assert.equal(result.success, false);
@@ -631,7 +631,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return remove(file, ...args);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir });
 
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, false, 'writers must stay stopped while a rollback marker can replay');
@@ -652,7 +652,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir });
 
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, false);
@@ -678,7 +678,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return sync(fd);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir });
 
     assert.equal(failed, true);
     assert.equal(result.success, false);
@@ -691,7 +691,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const before = preRestoreState();
     fs.symlinkSync(path.join(root, 'outside.json'), path.join(stageDir, 'evil.json'));
 
-    const result = applyStagedFiles({ dataDir, stageDir, filename: 'backup-evil.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-evil.zip', logger: silentLogger });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'staged-set-invalid');
@@ -705,7 +705,7 @@ describe('restore-apply — transactional application (#431)', () => {
     write(path.join(dataDir, 'coinbase-keys.json'), '{"key":"live"}');
     write(path.join(stageDir, 'backups', 'backup-old.zip'), 'zip');
 
-    const result = applyStagedFiles({
+    const result = await applyStagedFilesAsync({
       dataDir,
       stageDir,
       logger: silentLogger,
@@ -723,7 +723,7 @@ describe('restore-apply — transactional application (#431)', () => {
     // is genuinely left as a mix of archive-era and current-era files.
     breakRenameFor({ [alpha]: [2], [path.join(dataDir, 'beta.json')]: [1] });
 
-    const result = applyStagedFiles({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'restore-incomplete-recovery');
@@ -740,7 +740,7 @@ describe('restore-apply — transactional application (#431)', () => {
   it('finishes the rollback on the next start, so nothing loads a mixed generation', async () => {
     const alpha = path.join(dataDir, 'alpha.json');
     breakRenameFor({ [alpha]: [2], [path.join(dataDir, 'beta.json')]: [1] });
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
     mock.restoreAll(); // the "crash"; the next process starts with working I/O
 
     const recovery = runStartupRecovery({ dataDir, logger: silentLogger });
@@ -758,7 +758,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const alpha = path.join(dataDir, 'alpha.json');
     const gamma = path.join(dataDir, 'sub', 'gamma.json');
     breakRenameFor({ [alpha]: [2], [path.join(dataDir, 'beta.json')]: [1] });
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
     mock.restoreAll();
     // Process death after the temp copy was written, before its rename.
     write(path.join(dataDir, '.beta.json.restore-tmp'), '{"gen":"archive-beta"}');
@@ -774,7 +774,7 @@ describe('restore-apply — transactional application (#431)', () => {
 
   it('reports incomplete rollback instead of throwing when a temp copy cannot be deleted', async () => {
     breakRenameFor({ [path.join(dataDir, 'alpha.json')]: [2], [path.join(dataDir, 'beta.json')]: [1] });
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-torn.zip', logger: silentLogger });
     mock.restoreAll();
     const tmp = path.join(dataDir, '.beta.json.restore-tmp');
     const realRm = fs.rmSync;
@@ -796,7 +796,7 @@ describe('restore-apply — transactional application (#431)', () => {
   });
 
   it('cleans up without rolling back when the crash happened after the commit point', async () => {
-    applyStagedFiles({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
     // Re-create the artifacts a crash between "committed" and "cleaned" leaves.
     const originals = path.join(dataDir, '.restore-originals-committed');
     write(path.join(originals, 'alpha.json'), '{"gen":"current-alpha"}');
@@ -869,7 +869,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realReaddirSync(target, ...rest);
     });
 
-    const result = applyStagedFiles({ dataDir, stageDir, filename: 'backup-walk.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-walk.zip', logger: silentLogger });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'staged-set-unreadable');
@@ -958,7 +958,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
     assert.deepEqual(fs.readdirSync(install.dataDir).filter((n) => n.startsWith('.restore-')), []);
   });
 
-  it('does not put a fund running flag into a new archive (#2907)', () => {
+  it('does not put a fund running flag into a new archive (#2907)', async () => {
     const { spawnSync } = require('child_process');
     write(path.join(install.dataDir, 'coinbase', 'BTC-USDC', 'regime-engine-running.json'), '{"running":true}');
     return createBackup({ paths: install }).then((created) => {
@@ -1017,7 +1017,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
     assert.deepEqual(fs.readdirSync(install.dataDir).filter((n) => n.startsWith('.restore-')), [], 'no staging directory leaks');
   });
 
-  it('reserves transaction bookkeeping paths for the destination', () => {
+  it('reserves transaction bookkeeping paths for the destination', async () => {
     for (const name of [JOURNAL_FILENAME, OWNER_DIR, '.restore-originals-stale', '.restore-temp-stale']) {
       assert.equal(isRestoreBookkeeping(name, true), true);
       assert.equal(isRestoreBookkeeping(name, false), false);

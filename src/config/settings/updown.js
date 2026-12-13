@@ -14,9 +14,9 @@ const UPDOWN_CONFIG_SCHEMA = {
 };
 
 /**
- * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, mutateConfigAsync?: (mutator: (config: any) => void) => Promise<any> }} deps
+ * @param {{ loadConfig: () => any, mutateConfigAsync: (mutator: (config: any) => void) => Promise<any> }} deps
  */
-const createUpDownSettings = ({ loadConfig, mutateConfig, mutateConfigAsync }) => {
+const createUpDownSettings = ({ loadConfig, mutateConfigAsync }) => {
   /**
    * A missing block or key means the default. A present but invalid value
    * yields `priceSource: null` plus an error, never the default, so callers
@@ -45,18 +45,11 @@ const createUpDownSettings = ({ loadConfig, mutateConfig, mutateConfigAsync }) =
   };
 
   /** @param {string} name */
-  const setUpDownPriceSource = (name) => {
-    mutateConfig(applyPriceSource(name));
-  };
-
-  /** @param {string} name */
   const setUpDownPriceSourceAsync = async (name) => {
-    const mutator = applyPriceSource(name);
-    if (mutateConfigAsync) await mutateConfigAsync(mutator);
-    else mutateConfig(mutator);
+    await mutateConfigAsync(applyPriceSource(name));
   };
 
-  return { getUpDownConfig, setUpDownPriceSource, setUpDownPriceSourceAsync };
+  return { getUpDownConfig, setUpDownPriceSourceAsync };
 };
 
 module.exports = { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS, UPDOWN_CONFIG_SCHEMA };

@@ -42,7 +42,7 @@ class PresetValidationError extends Error {
 }
 
 /** Create the settings service using the facade-owned config operations. */
-const createAggressivenessSettings = ({ loadConfig, mutateConfig, mutateConfigAsync, configLogger, validateRegimeConfig }) => {
+const createAggressivenessSettings = ({ loadConfig, mutateConfigAsync, configLogger, validateRegimeConfig }) => {
   /**
    * Whether a stored preset value satisfies the shared preset bounds. Keys with
    * no rule (e.g. historical schema-only fields) are passed through untouched.
@@ -116,32 +116,17 @@ const createAggressivenessSettings = ({ loadConfig, mutateConfig, mutateConfigAs
    * defaults (or were already explicitly stored) are persisted, so later changes
    * to default preset values still reach installs that edited one level.
    * @param {Object} updates - Presets keyed by level id with partial param overrides
-   * @returns {Object} Updated full configuration (global.aggressivenessPresets holds the effective values)
+   * @returns {Promise<Object>} Updated full configuration (global.aggressivenessPresets holds the effective values)
    */
-  const updateAggressivenessPresets = (updates) => {
+  const updateAggressivenessPresetsAsync = async (updates) => {
     const effective = {};
-    const config = mutateConfig(applyPresetUpdates(updates, effective));
+    const config = await mutateConfigAsync(applyPresetUpdates(updates, effective));
     // Return effective values for callers; the file holds only the overrides.
     config.global.aggressivenessPresets = effective;
     return config;
   };
 
-  /**
-   * Async counterpart of `updateAggressivenessPresets` that acquires the config
-   * write lock without blocking the event loop.
-   * @param {Object} updates
-   * @returns {Promise<Object>}
-   */
-  const updateAggressivenessPresetsAsync = async (updates) => {
-    const effective = {};
-    const config = mutateConfigAsync
-      ? await mutateConfigAsync(applyPresetUpdates(updates, effective))
-      : mutateConfig(applyPresetUpdates(updates, effective));
-    config.global.aggressivenessPresets = effective;
-    return config;
-  };
-
-  return { getAggressivenessPresets, updateAggressivenessPresets, updateAggressivenessPresetsAsync };
+  return { getAggressivenessPresets, updateAggressivenessPresetsAsync };
 };
 
 module.exports = { createAggressivenessSettings, PresetValidationError, PRESETS_CONFIG_SCHEMA };

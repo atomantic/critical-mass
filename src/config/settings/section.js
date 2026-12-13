@@ -10,7 +10,7 @@
  *   item instead (see `resolveList`). Only keys with a default are read, so a key
  *   the schema does not declare (or read-only metadata the schema accepts
  *   without a default) never reaches a reader.
- * - `update(updates)` merges already-validated updates into the stored
+ * - `updateAsync(updates)` merges already-validated updates into the stored
  *   section the same way, under the shared config write lock. Stored values
  *   it does not touch, valid or not, are kept as they are.
  *
@@ -48,10 +48,10 @@ const warningKey = (path, value) => `${path}:${createHash('sha256').update(Strin
 /**
  * @template {Record<string, any>} T
  * @param {SectionDeclaration & { defaults: T }} declaration
- * @param {{ loadConfig: () => any, mutateConfig: (mutator: (config: any) => void) => any, mutateConfigAsync?: (mutator: (config: any) => void) => Promise<any>, logger: SectionLogger }} deps
- * @returns {{ get: () => T, update: (updates: Record<string, any>) => any, updateAsync: (updates: Record<string, any>) => Promise<any> }}
+ * @param {{ loadConfig: () => any, mutateConfigAsync: (mutator: (config: any) => void) => Promise<any>, logger: SectionLogger }} deps
+ * @returns {{ get: () => T, updateAsync: (updates: Record<string, any>) => Promise<any> }}
  */
-const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, mutateConfigAsync, logger }) => {
+const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfigAsync, logger }) => {
   const warned = new Set();
 
   /**
@@ -165,14 +165,9 @@ const createSection = ({ key, defaults, schema }, { loadConfig, mutateConfig, mu
   };
 
   /** @param {Record<string, any>} updates */
-  const update = (updates) => mutateConfig(applyUpdates(updates));
+  const updateAsync = (updates) => mutateConfigAsync(applyUpdates(updates));
 
-  /** @param {Record<string, any>} updates */
-  const updateAsync = (updates) => (mutateConfigAsync
-    ? mutateConfigAsync(applyUpdates(updates))
-    : Promise.resolve().then(() => mutateConfig(applyUpdates(updates))));
-
-  return { get, update, updateAsync };
+  return { get, updateAsync };
 };
 
 module.exports = { createSection };

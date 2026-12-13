@@ -12,7 +12,7 @@ const path = require('path');
 const { fsyncDir } = require('../storage/fsync-dir');
 const { fsyncFile } = require('../storage/durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
-const { applyStagedFiles, applyStagedFilesAsync, STAGE_PREFIX } = require('./restore-apply');
+const { applyStagedFilesAsync, STAGE_PREFIX } = require('./restore-apply');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('../config/config-utils');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('../dca-legacy/dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../storage/placement-intent-document');
@@ -133,19 +133,6 @@ const archivedDcaImportRefusal = (journals) => ({
   code: 'archive-dca-import-pending',
   error: `This archive was taken while a DCA import was unresolved (${journals.join(', ')}), so its accounting files may be a partially published generation. `
     + 'Restore an archive taken after that import\'s recovery completed. No files were changed.',
-});
-
-/**
- * Every regular file below `root`, as `/`-separated relative paths, without
- * following symlinks.
- * @param {string} root
- * @param {string} [prefix]
- * @returns {string[]}
- */
-const listTreeFiles = (root, prefix = '') => fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-  const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-  if (entry.isDirectory()) return listTreeFiles(path.join(root, entry.name), rel);
-  return entry.isFile() ? [rel] : [];
 });
 
 /**
@@ -611,7 +598,7 @@ const mergePlacementIntentsForRestore = (snapshotFile, destinationFile) => {
 /**
  * Replace every staged fund's placement-intents.json with its union against the
  * destination's, so a full-archive restore adds blockers but never clears one
- * (the same rule restoreFundStateBackup applies). Throws on an unreadable
+ * (the same rule restoreFundStateBackupAsync applies). Throws on an unreadable
  * destination document: guessing "empty" there is the double-placement the
  * file exists to prevent.
  * @param {string} stageDir - extracted, layout-translated staging tree
@@ -687,25 +674,6 @@ const finalizeFundStateRestore = (applied, { snapshotId, exchange, pair, stageDi
  * @param {string} exchange
  * @param {string} pair
  * @param {FundStateRestoreOptions & {logger?: Object}} [options]
- * @returns {{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}}
- */
-const restoreFundStateBackup = (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
-  const staged = stageFundStateRestore(snapshotId, exchange, pair, options);
-  if (!staged.ok) return staged.response;
-  const { paths, resolved, stageDir, absent } = staged;
-  const applied = applyStagedFiles({
-    dataDir: paths.dataDir, stageDir, filename: `${snapshotId}/${exchange}/${pair}`, logger, absent,
-  });
-  return finalizeFundStateRestore(applied, { snapshotId, exchange, pair, stageDir, resolved });
-};
-
-/**
- * Async counterpart of `restoreFundStateBackup` that acquires restore ownership
- * without blocking the Node.js event loop.
- * @param {string} snapshotId
- * @param {string} exchange
- * @param {string} pair
- * @param {FundStateRestoreOptions & {logger?: Object}} [options]
  * @returns {Promise<{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}>}
  */
 const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
@@ -726,7 +694,6 @@ module.exports = {
   pendingDcaImportRefusal,
   dcaImportJournalPaths,
   archivedDcaImportRefusal,
-  listTreeFiles,
   checkPersistedPayloads,
   listStagedPayloadPaths,
   listFundStateBackups,
@@ -735,6 +702,5 @@ module.exports = {
   createFundStateBackup,
   checkFundStateRestorePreconditions,
   stageMergedPlacementIntents,
-  restoreFundStateBackup,
   restoreFundStateBackupAsync,
 };

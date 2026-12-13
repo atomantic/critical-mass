@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS } = require('../src/config/settings/updown');
-const { GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG, getUpDownConfig, setUpDownPriceSource } = require('../src/config/config-utils');
+const { GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG, getUpDownConfig, setUpDownPriceSourceAsync } = require('../src/config/config-utils');
 const { validateConfigUpdate } = require('../src/schema-validate');
 const { UPDOWN_CONFIG_SCHEMA } = require('../src/config/settings/updown');
 
@@ -11,7 +11,7 @@ const make = (global) => {
   const config = { global };
   const settings = createUpDownSettings({
     loadConfig: () => config,
-    mutateConfig: (fn) => { fn(config); return config; },
+    mutateConfigAsync: async (fn) => { fn(config); return config; },
   });
   return { config, settings };
 };
@@ -47,32 +47,32 @@ describe('UpDown price source setting', () => {
     }
   });
 
-  it('set replaces a malformed block', () => {
+  it('set replaces a malformed block', async () => {
     for (const bad of [null, 'cryptocom', ['x']]) {
       const { config, settings } = make({ updown: bad });
-      settings.setUpDownPriceSource('cryptocom');
+      await settings.setUpDownPriceSourceAsync('cryptocom');
       assert.deepEqual(config.global.updown, { priceSource: 'cryptocom' });
     }
   });
 
-  it('set persists through mutateConfig and keeps other keys', () => {
+  it('set persists through mutateConfigAsync and keeps other keys', async () => {
     const { config, settings } = make({ updown: { other: 1 } });
-    settings.setUpDownPriceSource('cryptocom');
+    await settings.setUpDownPriceSourceAsync('cryptocom');
     assert.deepEqual(config.global.updown, { other: 1, priceSource: 'cryptocom' });
     const fresh = make(undefined);
-    fresh.settings.setUpDownPriceSource('coinbase');
+    await fresh.settings.setUpDownPriceSourceAsync('coinbase');
     assert.equal(fresh.config.global.updown.priceSource, 'coinbase');
   });
 
-  it('set rejects unknown names', () => {
+  it('set rejects unknown names', async () => {
     const { config, settings } = make({});
-    assert.throws(() => settings.setUpDownPriceSource('kraken'), /kraken/);
+    await assert.rejects(settings.setUpDownPriceSourceAsync('kraken'), /kraken/);
     assert.equal(config.global.updown, undefined);
   });
 
   it('config-utils exports the accessors', () => {
     assert.equal(typeof getUpDownConfig, 'function');
-    assert.equal(typeof setUpDownPriceSource, 'function');
+    assert.equal(typeof setUpDownPriceSourceAsync, 'function');
   });
 
   it('updown block is excluded from fund config', () => {

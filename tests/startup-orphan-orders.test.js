@@ -31,7 +31,8 @@ websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
-const { recordPlacementIntent, updatePlacementIntent, getBlockingPlacementIntents, describePlacementIntents } = require('../src/storage/placement-intent-storage');
+const { updatePlacementIntentAsync, getBlockingPlacementIntents, describePlacementIntents } = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 
 const engines = [];
 after(async () => {
@@ -460,9 +461,9 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
     const orphan = sell(pair, { size, originalSize: size, price });
     // A crash after dispatch: the intent names body X and the client id, and
     // its process is gone (a foreign instance's dispatching row blocks).
-    const intent = recordPlacementIntent({ exchange: 'coinbase', pair, productId: 'BTC-USDC', action: 'body_tp', side: 'sell',
+    const intent = await seedPlacementIntent({ exchange: 'coinbase', pair, productId: 'BTC-USDC', action: 'body_tp', side: 'sell',
       price, size, bodyId: 'body-x', clientOrderId: orphan.clientOrderId });
-    updatePlacementIntent('coinbase', pair, intent.id, { instanceId: 'crashed-process' });
+    await updatePlacementIntentAsync('coinbase', pair, intent.id, { instanceId: 'crashed-process' });
 
     const { eng, events, bodies, lines } = await startWith(pair, [twin('body-x'), twin('body-y')], {
       openOrders: () => [orphan],
@@ -491,9 +492,9 @@ describe('startup rectifies this fund\'s orphaned engine sells', () => {
     const pair = nextPair();
     const intended = sell(pair, { size, originalSize: size, price, createdTime: '2026-11-21T07:53:41Z' });
     const stray = sell(pair, { size, originalSize: size, price, createdTime: '2026-11-21T07:50:00Z' });
-    const intent = recordPlacementIntent({ exchange: 'coinbase', pair, productId: 'BTC-USDC', action: 'body_tp', side: 'sell',
+    const intent = await seedPlacementIntent({ exchange: 'coinbase', pair, productId: 'BTC-USDC', action: 'body_tp', side: 'sell',
       price, size, bodyId: 'body-x', clientOrderId: intended.clientOrderId });
-    updatePlacementIntent('coinbase', pair, intent.id, { instanceId: 'crashed-process' });
+    await updatePlacementIntentAsync('coinbase', pair, intent.id, { instanceId: 'crashed-process' });
 
     const { eng, events, bodies } = await startWith(pair, [twin('body-x')], {
       openOrders: () => [stray, intended],

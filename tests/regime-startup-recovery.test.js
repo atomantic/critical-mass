@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 
 const os = require('os');
-const { createFundStateBackup, restoreFundStateBackup } = require('../src/backup/backup-service');
+const { createFundStateBackup, restoreFundStateBackupAsync } = require('../src/backup/backup-service');
 const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
@@ -341,7 +341,7 @@ describe('restore-to-startup recovery-buy ownership (#1893)', () => {
     write(path.join(paths.dataDir, 'backups', 'fund-state', created.snapshotId, 'coinbase', TEST_PAIR, 'manual-trades.json'), 'null');
     const validRecord = { trades: [{ id: 'mt-1', buyOrderId: OPEN_BUY, status: 'buy_pending' }] };
     write(path.join(fund, 'manual-trades.json'), validRecord);
-    const restored = restoreFundStateBackup(created.snapshotId, 'coinbase', TEST_PAIR, { paths });
+    const restored = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', TEST_PAIR, { paths });
     assert.equal(restored.success, false);
     const survived = JSON.parse(fs.readFileSync(path.join(fund, 'manual-trades.json'), 'utf8'));
     assert.deepEqual(survived, validRecord);

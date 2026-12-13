@@ -284,7 +284,7 @@ const mutateConfigAsync = (mutator) => withConfigWriteLockAsync(pathsModule.DATA
 //     } } } }
 //
 // All readers use `normalizeExchangeBlock` so both layouts present a uniform
-// `pairs` map internally. Writers (addFund/updateFundConfig) auto-convert from
+// `pairs` map internally. Writers (addFundAsync/updateFundConfig) auto-convert from
 // legacy → nested when a second pair is added.
 // ============================================================================
 
@@ -322,7 +322,7 @@ const getFundsForExchange = (exchange) => {
  * @param {string} pair
  */
 const getFundStateConflict = (exchange, pair) => {
-  // Leave configured duplicates and malformed identities to addFund.
+  // Leave configured duplicates and malformed identities to addFundAsync.
   if (getFundsForExchange(exchange).includes(pair) || !STRICT_PAIR_RE.test(pair)) return null;
   return getRetainedFundStateConflict(exchange, pair);
 };
@@ -498,7 +498,7 @@ const PRODUCT_ID_REQUIRED = 'productId must be a non-empty string';
  * The one fund product-identity rule: a fund's pair IS its identity, so its
  * productId must be a non-empty string trading the same base asset
  * (quote-only differences, e.g. USD -> USDC, are fine). Every config write
- * path (PUT /config, POST /funds, updateFundConfig, addFund) calls this
+ * path (PUT /config, POST /funds, updateFundConfig, addFundAsync) calls this
  * before it writes anything (#685).
  *
  * @param {string} exchange
@@ -550,7 +550,7 @@ const updateFundConfig = (exchange, pair, updates) => mutateFundBlock(exchange, 
 const updateFundConfigAsync = (exchange, pair, updates) => mutateFundBlockAsync(exchange, pair, applyFundConfigUpdate(exchange, pair, updates));
 
 /**
- * Validate inputs and build the initial fund block for `addFund` / `addFundAsync`.
+ * Validate inputs and build the initial fund block for `addFundAsync`.
  * @param {string} exchange
  * @param {string} pair
  * @param {Partial<ExchangeConfig>} [initialConfig]
@@ -607,19 +607,9 @@ const prepareAddFundBlock = (exchange, pair, initialConfig = {}) => {
  *
  * @param {string} exchange
  * @param {string} pair
- * @param {Partial<ExchangeConfig>} initialConfig - Initial fund config (productId, dryRun, regime, etc.)
- * @returns {MultiExchangeConfig} Updated full configuration
+ * @param {Partial<ExchangeConfig>} [initialConfig] - Initial fund config (productId, dryRun, regime, etc.)
+ * @returns {Promise<MultiExchangeConfig>} Updated full configuration
  * @throws {Error} If the exchange is unknown or the fund already exists
- */
-const addFund = (exchange, pair, initialConfig = {}) =>
-  updateFundConfig(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
-
-/**
- * Async counterpart of `addFund` using `acquireLockAsync`.
- * @param {string} exchange
- * @param {string} pair
- * @param {Partial<ExchangeConfig>} [initialConfig]
- * @returns {Promise<MultiExchangeConfig>}
  */
 const addFundAsync = async (exchange, pair, initialConfig = {}) =>
   updateFundConfigAsync(exchange, pair, prepareAddFundBlock(exchange, pair, initialConfig));
@@ -653,15 +643,7 @@ const applyRemoveFund = (exchange, pair) => (config) => {
  *
  * @param {string} exchange
  * @param {string} pair
- * @returns {MultiExchangeConfig} Updated full configuration
- */
-const removeFund = (exchange, pair) => mutateConfig(applyRemoveFund(exchange, pair));
-
-/**
- * Async counterpart of `removeFund` using `acquireLockAsync`.
- * @param {string} exchange
- * @param {string} pair
- * @returns {Promise<MultiExchangeConfig>}
+ * @returns {Promise<MultiExchangeConfig>} Updated full configuration
  */
 const removeFundAsync = (exchange, pair) => mutateConfigAsync(applyRemoveFund(exchange, pair));
 
@@ -758,25 +740,25 @@ const updateRegimeConfig = (exchange, pair, updates) => {
   }));
 };
 
-// Settings share fund writes' lock and fresh read through mutateConfig / mutateConfigAsync,
+// Settings share fund writes' lock and fresh read through mutateConfigAsync,
 // while reads use the cached read-only view without cloning the whole config.
-const { getNotificationConfig, updateNotificationConfig, updateNotificationConfigAsync } = createNotificationSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
+const { getNotificationConfig, updateNotificationConfigAsync } = createNotificationSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync, logger: configLogger,
 });
-const { getAggressivenessPresets, updateAggressivenessPresets, updateAggressivenessPresetsAsync } = createAggressivenessSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, configLogger, validateRegimeConfig,
+const { getAggressivenessPresets, updateAggressivenessPresetsAsync } = createAggressivenessSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync, configLogger, validateRegimeConfig,
 });
-const { getBackupConfig, updateBackupConfig, updateBackupConfigAsync } = createBackupSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
+const { getBackupConfig, updateBackupConfigAsync } = createBackupSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync, logger: configLogger,
 });
-const { getSentinelConfig, updateSentinelConfig, updateSentinelConfigAsync } = createSentinelSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
+const { getSentinelConfig, updateSentinelConfigAsync } = createSentinelSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync, logger: configLogger,
 });
-const { getUpDownConfig, setUpDownPriceSource, setUpDownPriceSourceAsync } = createUpDownSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync,
+const { getUpDownConfig, setUpDownPriceSourceAsync } = createUpDownSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync,
 });
-const { getArbitrageConfig, updateArbitrageConfig, updateArbitrageConfigAsync } = createArbitrageSettings({
-  loadConfig: loadConfigReadOnly, mutateConfig, mutateConfigAsync, logger: configLogger,
+const { getArbitrageConfig, updateArbitrageConfigAsync } = createArbitrageSettings({
+  loadConfig: loadConfigReadOnly, mutateConfigAsync, logger: configLogger,
 });
 
 /**
@@ -854,42 +836,34 @@ module.exports = {
   isDryRunFund,
   updateFundConfig,
   updateFundConfigAsync,
-  addFund,
   addFundAsync,
-  removeFund,
   removeFundAsync,
   // Regime strategy
   getRegimeConfig,
   updateRegimeConfig,
   // Notifications
   getNotificationConfig,
-  updateNotificationConfig,
   updateNotificationConfigAsync,
   // Aggressiveness presets
   getAggressivenessPresets,
-  updateAggressivenessPresets,
   updateAggressivenessPresetsAsync,
   DEFAULT_AGGRESSIVENESS_PRESETS,
   // Backups
   getBackupConfig,
-  updateBackupConfig,
   updateBackupConfigAsync,
   // UpDown
   getUpDownConfig,
-  setUpDownPriceSource,
   setUpDownPriceSourceAsync,
   UPDOWN_PRICE_SOURCES,
   UPDOWN_DEFAULTS,
   // Sentinel
   getSentinelConfig,
-  updateSentinelConfig,
   updateSentinelConfigAsync,
   SENTINEL_DEFAULTS,
   SENTINEL_POLL_INTERVAL_BOUNDS,
   SENTINEL_MAX_ALERTS_BOUNDS,
   // Cross-pair arbitrage monitor
   getArbitrageConfig,
-  updateArbitrageConfig,
   updateArbitrageConfigAsync,
   ARBITRAGE_DEFAULTS,
   DEFAULTS,

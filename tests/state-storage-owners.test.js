@@ -8,6 +8,7 @@ const path = require('node:path');
 const fundPaths = require('../src/config/fund-paths');
 const storage = require('../src/storage/fund-state-storage');
 const intents = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const quarantine = require('../src/storage/state-file-quarantine');
 const dcaState = require('../src/dca-legacy/dca-legacy-state');
 const regimeStateStore = require('../src/regime/regime-state-store');
@@ -131,8 +132,8 @@ describe('state storage owners', () => {
     assert.equal(stateReads, 1, 'external modification must trigger one disk read to preserve monotonic _saveVersion');
   });
 
-  it('shares retained intent IDs and process identity through the single placement-intent store', () => {
-    const intent = intents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR });
+  it('shares retained intent IDs and process identity through the single placement-intent store', async () => {
+    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR });
     assert.equal(intents.isBlockingPlacementIntent(intent), false);
     intents.retainPlacementIntentInProcess(intent.id);
     assert.equal(intents.isBlockingPlacementIntent(intent), true);
@@ -142,8 +143,8 @@ describe('state storage owners', () => {
     assert.equal(intents.resolvePlacementIntent(EXCHANGE, PAIR, intent.id), null, 'resolution stays exactly once');
   });
 
-  it('keeps deferred removals queued across failures and scopes retries to their fund', () => {
-    const intent = intents.recordPlacementIntent({ exchange: EXCHANGE, pair: PAIR });
+  it('keeps deferred removals queued across failures and scopes retries to their fund', async () => {
+    const intent = await seedPlacementIntent({ exchange: EXCHANGE, pair: PAIR });
     const file = intents.getPlacementIntentsFile(EXCHANGE, PAIR);
     const rename = fs.renameSync;
     const failingWrite = mock.method(fs, 'renameSync', (source, target) => {

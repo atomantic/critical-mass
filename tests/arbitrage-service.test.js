@@ -612,19 +612,19 @@ describe('arbitrage config', () => {
     assert.deepEqual(config.quoteCurrencies, ['CAD', 'USD']);
   });
 
-  it('merges per-venue updates and clamps hand-edited values', () => {
+  it('merges per-venue updates and clamps hand-edited values', async () => {
     let stored = { global: { arbitrage: { pollIntervalMs: 5, venues: { kraken: { takerFeeBps: -1 } } } } };
-    const { getArbitrageConfig, updateArbitrageConfig } = createArbitrageSettings({
+    const { getArbitrageConfig, updateArbitrageConfigAsync } = createArbitrageSettings({
       loadConfig: () => stored,
       logger: { warn: () => {} },
-      mutateConfig: (fn) => { const next = JSON.parse(JSON.stringify(stored)); fn(next); stored = next; return next; },
+      mutateConfigAsync: async (fn) => { const next = JSON.parse(JSON.stringify(stored)); fn(next); stored = next; return next; },
     });
     let config = getArbitrageConfig();
     assert.equal(config.pollIntervalMs, ARBITRAGE_DEFAULTS.pollIntervalMs);
     assert.equal(config.venues.kraken.takerFeeBps, ARBITRAGE_DEFAULTS.venues.kraken.takerFeeBps);
 
-    updateArbitrageConfig({ venues: { kraken: { enabled: false } } });
-    updateArbitrageConfig({ venues: { kraken: { takerFeeBps: 26 } } });
+    await updateArbitrageConfigAsync({ venues: { kraken: { enabled: false } } });
+    await updateArbitrageConfigAsync({ venues: { kraken: { takerFeeBps: 26 } } });
     config = getArbitrageConfig();
     assert.equal(config.venues.kraken.enabled, false);
     assert.equal(config.venues.kraken.takerFeeBps, 26);

@@ -18,7 +18,7 @@ const {
   createFundStateBackup,
   listFundStateBackups,
   checkFundStateRestorePreconditions,
-  restoreFundStateBackup,
+  restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
 
 const EXCHANGE = 'coinbase';
@@ -88,7 +88,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     fs.rmSync(fundDir, { recursive: true, force: true });
     assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).length, 0, 'precondition: the safety record is gone');
 
-    const restored = restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths });
+    const restored = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
     assert.equal(restored.success, true, JSON.stringify(restored));
 
     const blockers = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
@@ -113,7 +113,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     }] });
     const backup = snapshot();
     fs.rmSync(fundDir, { recursive: true, force: true });
-    assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);
+    assert.equal((await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths })).success, true);
     assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).map((i) => i.id), ['dead-1']);
   });
 
@@ -129,7 +129,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     assert.deepEqual(fs.readdirSync(snapshotFund).filter((name) => name.includes('.lock')), []);
 
     fs.rmSync(fundDir, { recursive: true, force: true });
-    assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);
+    assert.equal((await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths })).success, true);
     assert.deepEqual(fs.readdirSync(fundDir).filter((name) => name.includes('.lock')), []);
   });
 
@@ -140,7 +140,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PAIR, async () => { throw unknownError('coid-2'); }, scope);
     const newer = placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0];
 
-    assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);
+    assert.equal((await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths })).success, true);
     assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR).map((i) => i.id).sort(), [original.id, newer.id].sort());
   });
 
@@ -149,7 +149,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     assert.equal(backup.funds[0].files.includes('placement-intents.json'), false);
     const intent = await leaveUnresolvedIntent();
 
-    assert.equal(restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths }).success, true);
+    assert.equal((await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths })).success, true);
     assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).map((i) => i.id), [intent.id]);
   });
 
@@ -163,7 +163,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       return backup;
     };
 
-    it('is marked and refused before any engine stops, unless explicitly accepted', () => {
+    it('is marked and refused before any engine stops, unless explicitly accepted', async () => {
       const backup = makeLegacy();
       assert.equal(listFundStateBackups({ paths })[0].placementIntentsCaptured, false);
 
@@ -173,7 +173,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       assert.equal(checkFundStateRestorePreconditions(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true }).ok, true);
 
       fs.rmSync(fundDir, { recursive: true, force: true });
-      const refused = restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths });
+      const refused = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
       assert.equal(refused.success, false);
       assert.equal(refused.code, 'placement-intents-not-captured');
       assert.equal(fs.existsSync(fundDir), false, 'a refused restore changes nothing');
@@ -183,7 +183,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       const backup = makeLegacy();
       const intent = await leaveUnresolvedIntent();
 
-      const restored = restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true });
+      const restored = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true });
       assert.equal(restored.success, true, JSON.stringify(restored));
       assert.match(restored.warnings?.[0] ?? '', /NOT recovered/);
       assert.deepEqual(readJson(path.join(fundDir, 'fill-ledger.json')), ledgerOf('fill-1'));
@@ -197,7 +197,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     const file = path.join(dataDir, 'backups', 'fund-state', backup.snapshotId, EXCHANGE, PAIR, 'placement-intents.json');
     writeJson(file, { intents: [{ status: 'unresolved' }] });
     assert.equal(listFundStateBackups({ paths }).length, 0, 'a snapshot with a malformed row is not a usable recovery point');
-    const result = restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths });
+    const result = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
     assert.equal(result.success, false);
     assert.match(result.error, /malformed row/);
   });
@@ -225,7 +225,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       if (String(to) === path.join(fundDir, 'fill-ledger.json') && String(from).includes('.restore-')) throw new Error('disk full');
       return rename(from, to);
     });
-    const result = restoreFundStateBackup(backup.snapshotId, EXCHANGE, PAIR, { paths });
+    const result = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
     mock.restoreAll();
     mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(dataDir, exchange));
 

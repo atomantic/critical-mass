@@ -204,7 +204,7 @@ module.exports = (app, deps) => {
     }
 
     // Prevent a re-add before product lookup or any configuration write. The
-    // addFund implementation repeats this guard for non-route callers.
+    // addFundAsync implementation repeats this guard for non-route callers.
     const stateConflict = getFundStateConflict(exchange, pair);
     if (stateConflict) {
       return res.status(409).json({ success: false, error: stateConflict.message });

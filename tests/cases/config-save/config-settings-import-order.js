@@ -36,7 +36,7 @@ it('keeps facade, validator and snapshot contracts intact in either import order
       assert.equal(facade.SENTINEL_DEFAULTS, require('./src/config/settings/sentinel').SENTINEL_DEFAULTS);
       assert.equal(facade.SENTINEL_POLL_INTERVAL_BOUNDS, require('./src/config/settings/sentinel').SENTINEL_POLL_INTERVAL_BOUNDS);
       assert.equal(facade.SENTINEL_MAX_ALERTS_BOUNDS, require('./src/config/settings/sentinel').SENTINEL_MAX_ALERTS_BOUNDS);
-      for (const name of ['getNotificationConfig', 'updateNotificationConfig', 'getAggressivenessPresets', 'updateAggressivenessPresets', 'getBackupConfig', 'updateBackupConfig', 'getSentinelConfig', 'updateSentinelConfig']) {
+      for (const name of ['getNotificationConfig', 'updateNotificationConfigAsync', 'getAggressivenessPresets', 'updateAggressivenessPresetsAsync', 'getBackupConfig', 'updateBackupConfigAsync', 'getSentinelConfig', 'updateSentinelConfigAsync']) {
         assert.equal(typeof facade[name], 'function', name);
       }
       const schema = require('./src/config/config-schema');

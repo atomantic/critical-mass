@@ -44,11 +44,10 @@ const {
   getNewestFundStateBackupTime,
   listFundStateBackups,
   pruneFundStateBackups,
-  restoreFundStateBackup,
   restoreFundStateBackupAsync,
 } = require('./fund-state-snapshots');
 const { validateBackupArchiveAsync } = require('./backup-archive');
-const { stageRestore, applyStaged, applyStagedAsync, inspectBackup } = require('./backup-restore');
+const { stageRestore, applyStagedAsync, inspectBackup } = require('./backup-restore');
 
 /**
  * Add the manifest to an already-created archive. Written from a staging
@@ -413,10 +412,8 @@ module.exports = {
   deleteBackup,
   pruneBackups,
   pruneFundStateBackups,
-  restoreFundStateBackup,
   restoreFundStateBackupAsync,
   stageRestore,
-  applyStaged,
   applyStagedAsync,
   checkFundStateRestorePreconditions,
   inspectBackup,

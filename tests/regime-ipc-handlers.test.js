@@ -2,8 +2,9 @@ const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const {
-  loadPlacementIntents, markPlacementIntentUnresolved, recordPlacementIntent,
+  loadPlacementIntents, markPlacementIntentUnresolvedAsync,
 } = require('../src/storage/placement-intent-storage');
+const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { parseFillsQuery } = require('../src/ledger/transactions-regime-query');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 
@@ -52,9 +53,9 @@ describe('placement intent reconciliation IPC', () => {
   });
 
   it('discards just the selected blocking intent from a stopped fund on disk', async () => {
-    const unresolved = recordPlacementIntent(fund);
-    markPlacementIntentUnresolved(EXCHANGE, PAIR, unresolved.id);
-    const dispatching = recordPlacementIntent(fund);
+    const unresolved = await seedPlacementIntent(fund);
+    await markPlacementIntentUnresolvedAsync(EXCHANGE, PAIR, unresolved.id);
+    const dispatching = await seedPlacementIntent(fund);
     const warn = mock.fn();
     const logger = mock.fn(() => ({ warn }));
     const call = register({ isStartInFlight, logger });

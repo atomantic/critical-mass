@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 
 const { performRestore } = require('../src/backup/restore-coordinator');
-const { createBackup, stageRestore, applyStaged } = require('../src/backup/backup-service');
+const { createBackup, stageRestore, applyStagedAsync } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -39,7 +39,7 @@ describe('pre-restore recovery archive', () => {
     const { status, body } = await performRestore({
       filename: older.filename,
       preflight: () => stageRestore(older.filename, { paths, logger }),
-      restore: (_name, handle) => applyStaged(handle),
+      restore: (_name, handle) => applyStagedAsync(handle),
       createRecoveryPoint: () => createBackup({ paths }),
       logger,
     });
