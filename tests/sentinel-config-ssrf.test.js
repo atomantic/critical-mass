@@ -18,7 +18,7 @@ const setup = () => {
   const app = createFakeApp();
   registerSentinelRoutes(app, {
     sentinelService: {
-      getAlerts: () => [], dismissAlert: () => false, clearAlerts: () => 0,
+      getAlerts: () => [], dismissAlert: () => false, dismissAllAlerts: () => 0, clearAlerts: () => 0,
       getStatus: () => ({}),
       forcePoll: async () => {},
       applyConfig: () => { applied = true; },
@@ -97,7 +97,7 @@ describe('GET /api/sentinel/status response structure (issue #456)', () => {
   it('returns config at top level with enabled=true fixture (regression check for Dashboard toggle)', async () => {
     const app = createFakeApp();
     registerSentinelRoutes(app, {
-      sentinelService: { getStatus: () => ({ running: true, pollCount: 5 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => 0, applyConfig: async () => {} },
+      sentinelService: { getStatus: () => ({ running: true, pollCount: 5 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, dismissAllAlerts: () => 0, clearAlerts: () => 0, applyConfig: async () => {} },
       getSentinelConfig: () => ({ enabled: true, feeds: [] }),
       updateSentinelConfig: () => {},
     });
@@ -112,7 +112,7 @@ describe('GET /api/sentinel/status response structure (issue #456)', () => {
   it('returns config at top level with enabled=false fixture (regression check for Dashboard toggle)', async () => {
     const app = createFakeApp();
     registerSentinelRoutes(app, {
-      sentinelService: { getStatus: () => ({ running: false, pollCount: 0 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => 0, applyConfig: async () => {} },
+      sentinelService: { getStatus: () => ({ running: false, pollCount: 0 }), getAlerts: () => [], forcePoll: async () => {}, dismissAlert: () => false, dismissAllAlerts: () => 0, clearAlerts: () => 0, applyConfig: async () => {} },
       getSentinelConfig: () => ({ enabled: false, feeds: [] }),
       updateSentinelConfig: () => {},
     });

@@ -3,6 +3,7 @@ import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { inputClassName } from '../ui/FormControls'
 import { ScreenshotQuote } from './AppQuoteForm'
+import { recordAppQuote } from './app-quote-api'
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { Camera, Upload, Check, X, Loader2 } from '../icons'
@@ -54,6 +55,9 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem(LS_MODEL_KEY) || '')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState(null) // extracted data from AI
+  const [quoteDraft, setQuoteDraft] = useState(null) // quote body that the app accepted for this preview
+  const [recordingQuote, setRecordingQuote] = useState(false)
+  const recordingRef = useRef(false) // synchronous guard against a double click before the state update lands
   const [screenshotError, setScreenshotError] = useState('')
   const [screenshotNotice, setScreenshotNotice] = useState('')
   const [dragOver, setDragOver] = useState(false)
@@ -104,6 +108,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   }, [selectedProvider, providers])
 
   const analyzeScreenshot = useCallback(async (file) => {
+    // A new screenshot would replace the preview whose quote is being recorded: wait for that first.
+    if (recordingRef.current) return
     if (!selectedProvider) {
       setScreenshotError('Select an AI provider first')
       return
@@ -177,11 +183,28 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     return () => el.removeEventListener('paste', handlePaste)
   }, [analyzeScreenshot, dropZoneRef])
 
-  const applyPreview = async () => {
-    if (saving || !preview) return
+  const applyPreview = async ({ withQuote = false } = {}) => {
+    if (saving || !preview || recordingRef.current) return
     const extracted = preview
-    setPreview(null)
     setScreenshotError('')
+    if (withQuote) {
+      // Record the quote first: if the app refuses it, keep the preview open so nothing is lost.
+      // While the POST is pending the preview's buttons stay disabled, so no second click can start another.
+      if (!quoteDraft) return
+      recordingRef.current = true
+      setRecordingQuote(true)
+      try {
+        await recordAppQuote(quoteDraft)
+      } catch (err) {
+        setScreenshotError(`Quote not recorded, contract not applied: ${err.message}`)
+        return
+      } finally {
+        recordingRef.current = false
+        setRecordingQuote(false)
+      }
+    }
+    setPreview(null)
+    setQuoteDraft(null)
     if (!await onApply(extracted)) {
       setScreenshotError('Extracted values were applied to the form but not saved — see the error below Save Contract.')
     }
@@ -435,18 +458,38 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 </div>
               )}
             </div>
-            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} />}
+            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} locked={recordingQuote} />}
             {preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
-            <div className="flex gap-2 pt-1">
-              <Button
-                onClick={applyPreview}
-                disabled={saving}
-                variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
-              >
-                <Check size={12} /> Apply
-              </Button>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {preview.screenType === 'select' && preview.direction === 'Up' ? (
+                <>
+                  <Button
+                    onClick={() => applyPreview({ withQuote: true })}
+                    disabled={saving || recordingQuote || !quoteDraft}
+                    variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
+                  >
+                    <Check size={12} /> {recordingQuote ? 'Recording quote...' : 'Apply and record quote'}
+                  </Button>
+                  <Button
+                    onClick={() => applyPreview()}
+                    disabled={saving || recordingQuote}
+                    variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
+                  >
+                    Apply contract only
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={() => applyPreview()}
+                  disabled={saving}
+                  variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
+                >
+                  <Check size={12} /> Apply
+                </Button>
+              )}
               <Button
                 onClick={() => setPreview(null)}
+                disabled={recordingQuote}
                 variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
               >
                 <X size={12} /> Cancel

@@ -40,6 +40,13 @@ const FUND_STATE_INTERVAL_OPTIONS = [
   { label: '12 hours', value: 12 * 60 * 60 * 1000 },
 ]
 
+// The word follows the snapshot interval: "Hourly" only when the interval really is one hour.
+function fundStateRetentionHint(intervalMs) {
+  const hours = intervalMs / (60 * 60 * 1000)
+  if (!Number.isFinite(hours) || hours <= 0) return 'Recovery points retained'
+  return hours === 1 ? 'Hourly recovery points retained' : `Recovery points retained every ${hours} hours`
+}
+
 function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
@@ -408,7 +415,7 @@ function BackupRestore() {
                 onChange={value => setField('fundStateMaxBackups', clampToRule(MAX_FUND_STATE_BACKUPS, value))}
                 min={MAX_FUND_STATE_BACKUPS.min}
                 max={MAX_FUND_STATE_BACKUPS.max}
-                hint="Hourly recovery points retained"
+                hint={fundStateRetentionHint(config.fundStateIntervalMs)}
               />
             </div>
 

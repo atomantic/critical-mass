@@ -1,28 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
-import { apiDelete, apiPost, describeMutationFailure } from '../../utils/apiClient'
+import { apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread } from '../../utils/format.mjs'
+import { APP_QUOTES_URL as URL, recordAppQuote as send } from './app-quote-api'
 
 // Quotes the operator confirms from the Crypto.com app. They set the spread and the
 // listed contracts, so nothing is recorded without a click.
 
-const URL = '/api/updown/app-quotes'
 const localMs = (value) => (value ? new Date(value).getTime() : undefined)
 
-async function send(body) {
-  const res = await apiPost(URL, body)
-  if (!res.ok) throw new Error(describeMutationFailure(res, 'Could not record the quote'))
-  return res.data.quote
-}
-
-/** Offers the quote read from an Up select screenshot. */
-export function ScreenshotQuote({ extracted }) {
+/**
+ * Shows the spread for the quote read from an Up select screenshot. Recording it is the
+ * parent's job: `onDraft` gets the body to record once the app accepts it, or null.
+ */
+export function ScreenshotQuote({ extracted, onDraft, locked = false }) {
   const [captured, setCaptured] = useState('')
   const [quote, setQuote] = useState(null)
   const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [recorded, setRecorded] = useState(false)
   // The countdown in the screenshot was read as if it were taken now.
   const readAt = useRef(Date.now())
 
@@ -39,38 +34,22 @@ export function ScreenshotQuote({ extracted }) {
 
   useEffect(() => {
     let active = true
+    const body = build()
     setQuote(null)
     setError('')
-    setRecorded(false)
-    send({ preview: true, ...build() })
-      .then((q) => { if (active) setQuote(q) })
+    onDraft?.(null)
+    send({ preview: true, ...body })
+      .then((q) => { if (active) { setQuote(q); onDraft?.(body) } })
       .catch((err) => { if (active) setError(err.message) })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- build reads only these two
   }, [extracted, captured])
 
-  const save = async () => {
-    setSaving(true)
-    setError('')
-    try {
-      setQuote(await send(build()))
-      setRecorded(true)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
   return (
     <div className="border-t border-gray-700 pt-2 space-y-1.5 text-xs">
       {error && <div role="alert" className="text-red-400">{error}</div>}
-      {quote && !recorded && <div className="text-gray-200">Spread {formatSpread(quote.halfSpread)} a side</div>}
-      <div role="status" className={quote && recorded ? 'text-gray-200' : 'sr-only'}>
-        {quote && recorded && `Spread ${formatSpread(quote.halfSpread)} a side recorded`}
-      </div>
-      <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} disabled={saving} onChange={setCaptured} />
-      {quote && !recorded && <Button onClick={save} disabled={saving} variant="primary" size="compact-xs" className="w-full">Record quote</Button>}
+      {quote && <div className="text-gray-200">Spread {formatSpread(quote.halfSpread)} a side</div>}
+      <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} disabled={locked} onChange={setCaptured} />
     </div>
   )
 }

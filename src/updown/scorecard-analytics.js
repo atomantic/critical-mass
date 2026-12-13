@@ -9,6 +9,7 @@ const { calculatePerpPnl, addRoundBySource, roundBySourceNet } = require('./perp
 
 const WINDOW_MS = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000 }
 const DIRECTION_THRESHOLD = 15 // aligned with signal-engine's neutralThreshold for BUY signals
+const MIN_BEST_INDICATOR_SAMPLE = 20 // predictions before an indicator may be named "Best"
 // Prevents 1-tick noise from inflating short-window accuracy stats.
 const EVAL_NOISE_FLOORS_BPS = {
   60000: 5,      // 1m: 5 bps (~$4 on $80k BTC) — noise filter
@@ -307,7 +308,10 @@ const buildSummaryStats = (outcomes) => {
     indStats[ind] = { accuracy: total > 0 ? Math.round(correct / total * 10000) / 100 : null, total };
   }
   const sortedInds = Object.entries(indStats).filter(([, v]) => v.accuracy != null).sort(([, a], [, b]) => b.accuracy - a.accuracy);
-  const bestIndicator = sortedInds[0]?.[0] ?? null;
+  // A single lucky sample must not crown an indicator "Best".
+  const bestEligible = sortedInds.find(([, v]) => v.total >= MIN_BEST_INDICATOR_SAMPLE);
+  const bestIndicator = bestEligible?.[0] ?? null;
+  const bestIndicatorSamples = bestEligible?.[1].total ?? null;
   const worstIndicator = sortedInds[sortedInds.length - 1]?.[0] ?? null;
 
   // Best/worst timeframe
@@ -330,6 +334,7 @@ const buildSummaryStats = (outcomes) => {
     perpDirectionalAccuracy,
     perpDirectionalOutcomes: perpOutcomes.length,
     bestIndicator,
+    bestIndicatorSamples,
     worstIndicator,
     bestTimeframe,
   };
@@ -453,6 +458,7 @@ const buildScorecardAnalysis = (journalRecords) => {
       predictions: predictions.filter(p => p.compositeDirection === 'up').length,
       outcomes: outcomes.filter(o => o.compositeCorrect != null).length,
       bestIndicator: summaryStats.bestIndicator,
+      bestIndicatorSamples: summaryStats.bestIndicatorSamples,
       worstIndicator: summaryStats.worstIndicator,
       bestTimeframe: summaryStats.bestTimeframe,
       bestWindow: windowAndContractStats.bestWindow,

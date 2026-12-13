@@ -358,6 +358,8 @@ export default function SentinelDashboard() {
     : status?.feedState === 'no-feeds'
       ? 'Enabled — no feeds configured'
       : status?.running ? 'Running' : 'Stopped'
+  // Feed name -> failure category from the last poll, so each feed row can say which one failed.
+  const failedFeeds = new Map((status?.failedFeedDetails || []).map(f => [f.feed, f.category]))
 
   return (
     <div className="space-y-6">
@@ -468,6 +470,9 @@ export default function SentinelDashboard() {
                 </span>
               </button>
               <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
+              {failedFeeds.get(feed.name) && (
+                <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
+              )}
               <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
               <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
             </div>

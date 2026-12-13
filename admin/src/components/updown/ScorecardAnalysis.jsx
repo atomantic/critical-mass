@@ -45,7 +45,7 @@ function formatHour(hour) {
   // hour = "YYYY-MM-DDTHH"
   const parts = hour.split('T')
   if (parts.length < 2) return hour
-  return `${parts[0].slice(5)} ${parts[1]}:00`
+  return `${parts[0].slice(5)} ${parts[1]}:00 UTC`
 }
 
 export default function ScorecardAnalysis() {
@@ -170,6 +170,7 @@ export default function ScorecardAnalysis() {
             <StatCard
               label="Best Indicator"
               value={s.bestIndicator ? indicatorLabels[s.bestIndicator] || s.bestIndicator : null}
+              subtext={s.bestIndicatorSamples != null ? `n=${s.bestIndicatorSamples}` : 'Needs 20+ predictions'}
             />
           </div>
 
@@ -185,7 +186,14 @@ export default function ScorecardAnalysis() {
                   grid={GRID}
                   xAxis={HOUR_X_AXIS}
                   yAxes={PERCENT_AXES}
-                  tooltip={{ contentStyle: TOOLTIP_STYLE, labelFormatter: formatHour, formatter: (v) => [`${v}%`, 'Accuracy'] }}
+                  tooltip={{
+                    contentStyle: TOOLTIP_STYLE,
+                    labelFormatter: formatHour,
+                    formatter: (v, _name, entry) => {
+                      const point = entry?.datum
+                      return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
+                    },
+                  }}
                   referenceLines={COIN_FLIP_LINE}
                   series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
                 />

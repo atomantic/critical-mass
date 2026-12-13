@@ -222,7 +222,7 @@ const pagedEnvelope = (all, paging) => {
 /** @typedef {{get: RegisterRoute, put: RegisterRoute, post: RegisterRoute, delete: RegisterRoute, patch?: RegisterRoute}} RouteRegistrar */
 /** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
-/** @typedef {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'clearAlerts'|'applyConfig'>
+/** @typedef {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'dismissAllAlerts'|'clearAlerts'|'applyConfig'>
  *   & {getStatus: () => object, getAlerts: (filter: Record<string, unknown>) => object[]}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.
@@ -265,6 +265,16 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   app.post(`${prefix}/dismiss/:alertId`, (req, res) => {
     if (!monitor.dismissAlert(req.params.alertId)) return res.status(404).json({ success: false, error: 'Alert not found' });
     res.json({ success: true });
+  });
+
+  // Optional body `{ ids: string[] }` limits the batch to the alerts the caller shows.
+  // A malformed `ids` is refused rather than read as "dismiss everything".
+  app.post(`${prefix}/dismiss-all`, (req, res) => {
+    const hasIds = req.body?.ids !== undefined;
+    if (hasIds && !(Array.isArray(req.body.ids) && req.body.ids.every((id) => typeof id === 'string'))) {
+      return res.status(400).json({ success: false, error: 'ids must be an array of alert IDs' });
+    }
+    res.json({ success: true, dismissed: monitor.dismissAllAlerts(hasIds ? req.body.ids : undefined) });
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {
