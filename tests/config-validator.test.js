@@ -345,7 +345,7 @@ describe('recovery targets settings', () => {
   });
 
   it('rejects out-of-range thresholds and steps', () => {
-    for (const bad of [{ recoveryStrandedPct: -1 },
+    for (const bad of [{ recoveryStrandedPct: -1 }, { recoveryStrandedPct: 100 },
       { recoveryRetargetPct: 0.2 }, { recoveryRetargetPct: 11 }]) {
       assert.equal(validateRegimeConfig(bad).valid, false, JSON.stringify(bad));
     }

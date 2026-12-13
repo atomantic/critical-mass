@@ -354,6 +354,7 @@ describe('size-optimizer output round-trips through the shared save contract (#8
   it('keeps a sub-unit base (BTC-quoted pair) from rounding to zero', () => {
     const adj = makeOptimizer({ baseSizeUsdc: 0.002, sizeAbsoluteMinBase: 0.0001, maxUsdcDeployed: 0.02 })._calculateAdjustment(0.015);
     assert.ok(adj.baseSizeUsdc > 0 && adj.baseSizeUsdc < 0.002, String(adj.baseSizeUsdc));
+    assert.ok(adj.maxUsdcDeployed > 0.01 && adj.maxUsdcDeployed < 0.02, String(adj.maxUsdcDeployed));
   });
 
   it('handles a zero current cap without NaN', () => {

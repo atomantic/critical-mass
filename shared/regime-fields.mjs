@@ -196,8 +196,8 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     errorLabel: 'Recovery Targets',
   },
   {
-    // A negative drop would treat a body above its cost as stranded.
-    key: 'recoveryStrandedPct', default: 10, type: 'number', min: 0, max: Number.MAX_VALUE,
+    // A negative drop would treat a body above its cost as stranded; a price can never fall 100% below it.
+    key: 'recoveryStrandedPct', default: 10, type: 'number', min: 0, max: 99.9,
     card: 'takeProfit', group: 'recoveryTuning', input: 'number', editable: true, label: 'Stranded Below Cost %',
     hint: "How far the price must fall below a body's average cost before it gets a recovery target",
   },

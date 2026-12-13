@@ -243,9 +243,10 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
     const reason = limitedBase !== proposedBaseSizeUsdc || limitedDeployment !== targetDeployment
       ? 'rate_limited'
       : 'balance_based';
-    // Sub-unit sizes (BTC-quoted pairs) would round to 0 at cent precision.
-    const newBaseSizeUsdc = limitedBase < 1 ? roundAsset(limitedBase) : roundUSDC(limitedBase);
-    const newMaxUsdcDeployed = roundUSDC(limitedDeployment);
+    // Sub-unit amounts (BTC-quoted pairs) would round to 0, or above the funded amount, at cent precision.
+    const roundSize = (amount) => (amount < 1 ? roundAsset(amount) : roundUSDC(amount));
+    const newBaseSizeUsdc = roundSize(limitedBase);
+    const newMaxUsdcDeployed = roundSize(limitedDeployment);
 
     // Optionally adjust max cycle buys based on historical data
     /** @type {number|undefined} */
