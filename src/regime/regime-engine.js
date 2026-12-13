@@ -1768,7 +1768,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (!isRunning) return;
     // Last, so a slow manual-order lookup never delays the engine's own TPs.
     try {
-      await callbacks.settlePendingManualTrades?.();
+      await callbacks.settlePendingManualTrades?.(() => isRunning);
     } catch (err) {
       logger.error(`❌ [${exchange}] Pending manual trade check failed: ${err.message}`, { error: err.message });
     }

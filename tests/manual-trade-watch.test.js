@@ -137,4 +137,17 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
 
     assert.equal(lookups, 1);
   });
+
+  it('starts no further lookup once the fund stops', async () => {
+    let running = true;
+    let lookups = 0;
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => [{ id: 'a', status: STATUS.BUY_PENDING }, { id: 'b', status: STATUS.TP_PENDING }] }),
+      getImporter: () => ({ checkPendingBuy: async () => { lookups += 1; running = false; } }),
+      logger,
+    });
+    await settle(() => running);
+
+    assert.equal(lookups, 1);
+  });
 });

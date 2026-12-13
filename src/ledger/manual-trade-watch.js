@@ -19,17 +19,18 @@ const CHECK_INTERVAL_MS = 60_000;
  * @param {() => {checkPendingBuy: (payload: {tradeId: string}) => Promise<unknown>}} deps.getImporter
  * @param {{warn: (message: string, data?: Object) => void}} deps.logger
  * @param {() => number} [deps.now]
- * @returns {() => Promise<void>}
+ * @returns {(isRunning?: () => boolean) => Promise<void>} isRunning stops the pass when the fund stops
  */
 const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = Date.now }) => {
   /** @type {Map<string, number>} tradeId -> when it was last checked */
   const checkedAt = new Map();
   let running = false;
 
-  const checkDue = async () => {
+  const checkDue = async (isRunning) => {
     const due = getStore().getAll().filter((trade) => (trade.status === STATUS.BUY_PENDING || trade.status === STATUS.TP_PENDING)
       && now() - (checkedAt.get(trade.id) ?? -Infinity) >= CHECK_INTERVAL_MS);
     for (const { id } of due) {
+      if (!isRunning()) return;
       checkedAt.set(id, now());
       try {
         await getImporter().checkPendingBuy({ tradeId: id });
@@ -41,11 +42,11 @@ const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = 
 
   // A pass slowed by the exchange outlasts the reconcile interval; the next
   // tick skips it rather than queueing a second lookup of the same order.
-  return async () => {
+  return async (isRunning = () => true) => {
     if (running) return;
     running = true;
     try {
-      await checkDue();
+      await checkDue(isRunning);
     } finally {
       running = false;
     }
