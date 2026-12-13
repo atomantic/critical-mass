@@ -55,7 +55,7 @@ const DISK_FRAG = /* glsl */`
  * photon ring, and gravitational lensing glow.
  * Tooltip is pinned by parent (stays on last-hovered body)
  */
-const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
   const diskMaterialRef = useRef()
   const photonRingRef = useRef()
   const photonRingOuterRef = useRef()
@@ -170,7 +170,7 @@ const BlackHole = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurre
         <meshBasicMaterial color="#67E8F9" transparent opacity={0.16} blending={AdditiveBlending} depthWrite={false} side={DoubleSide} />
       </mesh>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
     </group>
   )
 }, bodyPropsEqual)

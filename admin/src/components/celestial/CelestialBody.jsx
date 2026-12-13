@@ -24,7 +24,7 @@ import { motionStep } from './frameMotion'
  *   Bright MeshBasicMaterial (unlit, full brightness -> bloom does the glow)
  *   + one thin BackSide halo for color tint. Bloom handles the rest.
  */
-const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
   const meshRef = useRef()
 
   const color = TIER_COLORS[body.tier] || TIER_COLORS.satellite
@@ -102,7 +102,7 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
       )}
 
       {/* Pinned tooltip */}
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.5, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
     </group>
   )
 }, (prev, next) =>
@@ -114,7 +114,8 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
   prev.body.mergeCount === next.body.mergeCount &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
-  prev.baseCurrency === next.baseCurrency
+  prev.baseCurrency === next.baseCurrency &&
+  prev.quoteCurrency === next.quoteCurrency
 )
 
 CelestialBody.displayName = 'CelestialBody'

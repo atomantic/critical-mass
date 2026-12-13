@@ -1,3 +1,5 @@
+import { isUsdQuote } from '../../utils/format.mjs'
+
 // One colour for the domain bar, tick lines and outlined labels.
 export const solidAxis = (color) => ({ stroke: color, domainFill: color, textFill: color, textStroke: color })
 
@@ -12,6 +14,12 @@ export function formatPriceCompact(value) {
   if (absValue >= 0.01) return `${sign}$${absValue.toFixed(4)}`
   return `${sign}$${absValue.toFixed(5)}`
 }
+
+// Axis-tick form for a pair's quote currency: `$` only for USD-pegged quotes.
+// Ticks carry no unit (the margins are fixed); labels name the currency.
+export const priceTickFormatter = (quoteCurrency) => isUsdQuote(quoteCurrency)
+  ? formatPriceCompact
+  : (value) => formatPriceCompact(value).replace('$', '')
 
 // Shared recharts axis tick + grid styles (dark theme)
 export const AXIS_TICK = { fontSize: 10, fill: '#9ca3af' }

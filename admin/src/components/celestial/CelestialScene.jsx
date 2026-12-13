@@ -41,7 +41,7 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', controlsRef, reducedMotion = false, fitCamera = false }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, fitCamera = false }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
 
   // Opt-in framing (previews): derive the camera from the actual hierarchy
@@ -119,6 +119,7 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
         onBodyHover={onBodyHover}
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}
+        quoteCurrency={quoteCurrency}
       />
 
       {/* Incoming buy orders as wireframe satellites */}

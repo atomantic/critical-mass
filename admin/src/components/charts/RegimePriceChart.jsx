@@ -1,7 +1,7 @@
-import { formatPrice } from '../../utils/format.mjs'
+import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, min, timeScale } from '../../lib/chart-math'
-import { formatPriceCompact, solidAxis } from './chartUtils'
+import { priceTickFormatter, solidAxis } from './chartUtils'
 import { regimeZones } from './chartSeries'
 import InfoTooltip from '../ui/InfoTooltip'
 import ChartDataAlternative from './ChartDataAlternative'
@@ -44,7 +44,11 @@ function RegimePriceChart({
   kFactor = 0.6,
   height = 280,
   className = '',
+  quoteCurrency,
 }) {
+  const { formatPrice, quoteLabel } = useMemo(() => quoteFormatters(quoteCurrency), [quoteCurrency])
+  const formatTick = useMemo(() => priceTickFormatter(quoteCurrency), [quoteCurrency])
+  const tickUnit = isUsdQuote(quoteCurrency) ? '' : ` ${quoteLabel}`
   const [containerRef, { width: containerWidth }] = useElementSize()
   const headingId = useId()
   const summaryId = useId()
@@ -82,7 +86,7 @@ function RegimePriceChart({
       getTables: () => [
         {
           caption: `Price samples from ${formatClock(start)} to ${formatClock(end)}`,
-          columns: [{ key: 'time', label: 'Time' }, { key: 'price', label: 'Price (USD)' }],
+          columns: [{ key: 'time', label: 'Time' }, { key: 'price', label: `Price (${quoteLabel})` }],
           rows: chartData,
           formatRow: d => ({ time: formatStamp(d.timestamp), price: isNum(d.price) ? formatPrice(d.price) : 'missing' }),
         },
@@ -93,7 +97,7 @@ function RegimePriceChart({
         },
       ],
     }
-  }, [chartData, sortedRegimes, anchorPrice, atr, kFactor])
+  }, [chartData, sortedRegimes, anchorPrice, atr, kFactor, formatPrice, quoteLabel])
 
   const chart = useMemo(() => {
     if (chartData.length < 2 || containerWidth === 0) return null
@@ -164,12 +168,12 @@ function RegimePriceChart({
         {rule(anchorPrice, PRICE_BLUE, '4,4')}
         {rule(upperTrigger, '#22c55e', '2,2')}
         {rule(lowerTrigger, '#ef4444', '2,2')}
-        {label(yScale(anchorPrice) - 4, PRICE_BLUE, `Anchor ${formatPriceCompact(anchorPrice)}`,
+        {label(yScale(anchorPrice) - 4, PRICE_BLUE, `Anchor ${formatTick(anchorPrice)}${tickUnit}`,
           'Anchor price: the reference price used to calculate ATR trigger bands')}
         {label(yScale(upperTrigger) - 4, '#22c55e', `+${kFactor}x ATR`,
-          `Upper trigger: ${formatPriceCompact(upperTrigger)} — price ${kFactor}× ATR above anchor signals bullish momentum`)}
+          `Upper trigger: ${formatTick(upperTrigger)}${tickUnit} — price ${kFactor}× ATR above anchor signals bullish momentum`)}
         {label(yScale(lowerTrigger) + 12, '#ef4444', `-${kFactor}x ATR`,
-          `Lower trigger: ${formatPriceCompact(lowerTrigger)} — price ${kFactor}× ATR below anchor signals bearish pressure`)}
+          `Lower trigger: ${formatTick(lowerTrigger)}${tickUnit} — price ${kFactor}× ATR below anchor signals bearish pressure`)}
       </>
     )
   }
@@ -244,13 +248,13 @@ function RegimePriceChart({
               format={formatHourMinute}
               {...solidAxis(AXIS_GRAY)}
             />
-            <Axis orient="left" scale={chart.yScale} ticks={chart.yScale.ticks(6)} format={formatPriceCompact} {...solidAxis(AXIS_GRAY)} />
+            <Axis orient="left" scale={chart.yScale} ticks={chart.yScale.ticks(6)} format={formatTick} {...solidAxis(AXIS_GRAY)} />
             <Axis
               orient="right"
               transform={`translate(${chart.innerWidth},0)`}
               scale={chart.yScale}
               ticks={rightTick}
-              format={formatPriceCompact}
+              format={formatTick}
               stroke={PRICE_BLUE}
               textFill={PRICE_BLUE}
               fontWeight="600"
