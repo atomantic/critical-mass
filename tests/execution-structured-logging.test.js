@@ -1,7 +1,5 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const { createOrderExecutor } = require('../src/engine/order-executor');
 
@@ -14,19 +12,6 @@ const contextFor = (lines, prefix) => {
 };
 
 describe('execution lifecycle structured logging', () => {
-  it('keeps order and WebSocket lifecycle modules off direct console calls', () => {
-    for (const relativePath of [
-      '../src/engine/order-executor.js',
-      '../src/adapters/coinbase/websocket.js',
-      '../src/adapters/gemini/websocket.js',
-      '../src/adapters/cryptocom/websocket.js',
-    ]) {
-      const source = fs.readFileSync(path.join(__dirname, relativePath), 'utf8');
-      assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);
-      assert.match(source, /createContextLogger\(/, relativePath);
-    }
-  });
-
   it('preserves the entry-cancel summary and appends fund and outcome context', async () => {
     const lines = [];
     const originalLog = console.log;

@@ -20,11 +20,12 @@ async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
   }
 }
 
-export default function useDcaConversion({ exchange, pairQuery, isRunning, addToast, fetchStatus, fetchFills }) {
-  // Read only while the engine is stopped (for the upgrade button).
+export default function useDcaConversion({ exchange, pairQuery, status, isRunning, addToast, fetchStatus, fetchFills }) {
+  // Read only once the status says the engine is stopped (for the upgrade button).
+  // isRunning is falsy until the first status arrives, so wait for it.
   const { data, error, reload: retryDcaState, setData: setDcaState } = useOwnedResource(
     `/api/${exchange}/state${pairQuery}`,
-    { enabled: !isRunning, errorMessage: 'Network error' },
+    { enabled: status != null && !isRunning, errorMessage: 'Network error' },
   )
   const dcaState = isRunning ? null : data
   const dcaStateError = isRunning ? null : error

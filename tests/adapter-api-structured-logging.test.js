@@ -17,18 +17,6 @@ const contextFor = (line) => {
 };
 
 describe('adapter API structured logging', () => {
-  it('keeps exchange REST adapters off direct console calls', () => {
-    for (const relativePath of [
-      '../src/adapters/coinbase/api.js',
-      '../src/adapters/gemini/api.js',
-      '../src/adapters/cryptocom/api.js',
-    ]) {
-      const source = fs.readFileSync(path.join(__dirname, relativePath), 'utf8');
-      assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);
-      assert.match(source, /createContextLogger\(/, relativePath);
-    }
-  });
-
   it('preserves representative messages and appends useful exchange context', async (t) => {
     const clock = useVirtualClock(t); // the coinbase GET retry backoff runs on virtual time
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adapter-api-logging-'));

@@ -95,13 +95,13 @@ beforeEach(() => {
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=ETH-USDC',
+    // Legacy state is read only for a stopped fund (see the stopped-fund test below).
+    'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
     'GET /api/gemini/regime/config?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/chart-data?pair=BTC-USDC',
-    // The dashboard can read legacy state while the first status is loading.
-    'GET /api/gemini/state?pair=BTC-USDC',
     'GET /api/gemini/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/gemini/config?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
@@ -856,4 +856,23 @@ it('reconciles status when the tab becomes visible and detaches its listeners on
   page.unmount()
   expect(listenerCount('regime:state')).toBe(0)
   expect(listenerCount('connect')).toBe(0)
+})
+
+it('makes no legacy state read on mount for a running fund', async () => {
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+  mount()
+  await screen.findByRole('button', { name: 'Stop', exact: true })
+  expect(read.mock.calls.map(([url]) => url).filter(url => url.startsWith('/api/coinbase/state?'))).toEqual([])
+})
+
+it('reads legacy state for a stopped fund once its status arrives', async () => {
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+  read.mockImplementation(url => {
+    if (url.includes('/coinbase/regime/status')) return response(status(false, true, 'closed'))
+    if (url.includes('/config?')) return response(config(111, true))
+    return response({})
+  })
+  mount()
+  await screen.findByRole('button', { name: 'Reopen', exact: true })
+  await waitFor(() => expect(read.mock.calls.map(([url]) => url)).toContain('/api/coinbase/state?pair=BTC-USDC'))
 })
