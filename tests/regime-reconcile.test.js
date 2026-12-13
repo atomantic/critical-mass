@@ -41,7 +41,7 @@ const make = (overrides = {}) => {
   /** @type {{isRunning: boolean, adapter: AdapterFixture, orderExecutor: import('../src/regime/regime-reconcile').ReconcileExecutor}} */
   const live = {
     isRunning: true,
-    adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) },
+    adapter: { getOrder: async () => ({ status: 'OPEN', filledSize: 0 }), getOrderFills: async () => [] },
     orderExecutor: {
       removeBodyTracking: () => assert.fail('unexpected TP removal'),
       capabilities: { liveReconciliation: true },
@@ -57,6 +57,7 @@ const make = (overrides = {}) => {
     fillLedger: {
       resumeBuyCorrections: () => { calls.push('resumeBuyCorrections'); },
       resumeSellCorrections: () => { calls.push('resumeSellCorrections'); },
+      getFillsForOrder: () => [],
     },
     healthMonitor: { recordOrderUpdate: () => { calls.push('recordOrderUpdate'); } },
     engineLocks,
@@ -225,6 +226,8 @@ describe('one status poll per body TP', () => {
   const trackedLoop = (adapter, overrides = {}) => {
     const fixture = make(overrides);
     const { live, positionState, calls } = fixture;
+    // Tests later swap methods on `adapter` itself, so default it in place.
+    adapter.getOrderFills ??= async () => [];
     live.adapter = adapter;
     const executor = createOrderExecutor('gemini', { entryOffsetBps: 10, orderStaleMs: 30_000 }, exchangeAdapterFixture(adapter), 'BTC-USD', {
       isAttachedBodyTp: id => positionState.celestialBodies.some(body => body.tpOrderId === id),
@@ -347,6 +350,7 @@ describe('take-profit absence checks', () => {
             calls.push(['getOpenOrders', productId]);
             return getOpenOrders();
           },
+          getOrderFills: async () => [],
         };
 
         await Promise.all(api.reconcileBodyTps());
@@ -439,7 +443,7 @@ describe('reconcile pass leaves the position anchor alone (issue #2572)', () => 
   it('a pass never rewrites the entry anchor, totals or cycleBuys from a ledger rebuild', async () => {
     const rebuilds = [];
     const fillLedger = {
-      resumeBuyCorrections() {}, resumeSellCorrections() {},
+      resumeBuyCorrections() {}, resumeSellCorrections() {}, getFillsForOrder: () => [],
       // A rebuild while bodies exist reports no entry anchor at all.
       rebuildPositionFromFills: () => { rebuilds.push('rebuild'); return { totalAsset: 0, cycleBuys: 0, lastEntryTime: 0, lastEntryPrice: 0, anchorPrice: 0 }; },
     };
@@ -454,5 +458,176 @@ describe('reconcile pass leaves the position anchor alone (issue #2572)', () => 
     for (const field of ['totalAsset', 'totalCostBasis', 'avgCostBasis', 'cycleBuys', 'lastEntryTime', 'lastEntryPrice', 'anchorPrice']) {
       assert.equal(positionState[field], before[field], field);
     }
+  });
+});
+
+describe('a failing pre-step does not abort the pass (issue #2992)', () => {
+  const boom = () => { throw new Error('pending correction cannot apply'); };
+  for (const step of ['resumeBuyCorrections', 'resumeSellCorrections', 'reconcilePendingPlacements']) {
+    it(`a throwing ${step} is logged and the pass still polls fills, sweeps orphans and checks TPs`, async () => {
+      const errors = [];
+      const reads = [];
+      const rebuilt = make({
+        logger: { ...noopLogger, error: (msg) => { errors.push(msg); } },
+        ...(step === 'reconcilePendingPlacements'
+          ? { reconcilePendingPlacements: async () => boom() }
+          : { fillLedger: { resumeBuyCorrections() {}, resumeSellCorrections() {}, getFillsForOrder: () => [], [step]: boom } }),
+      });
+      rebuilt.live.adapter.getOrder = async (id) => { reads.push(id); return { status: 'OPEN', filledSize: 0 }; };
+      rebuilt.live.orderExecutor.getPendingOrdersList = () => { rebuilt.calls.push('sweep'); return []; };
+      rebuilt.positionState.celestialBodies = [bodyFixture({ id: 'body-1', tpOrderId: 'tp-1', assetOnOrder: 1, tpPrice: 100 })];
+
+      const settled = await rebuilt.api.reconcileTick();
+
+      assert.ok(Array.isArray(settled));
+      assert.ok(rebuilt.calls.includes('completeOwedCycleReset'));
+      assert.ok(rebuilt.calls.includes('checkPendingOrderFills'));
+      assert.ok(rebuilt.calls.includes('sweep'));
+      assert.deepEqual(reads, ['tp-1']);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /pending correction cannot apply/);
+    });
+  }
+});
+
+describe('a not-found body TP with fills is booked, not re-placed (issue #2992)', () => {
+  const notFound = (orderId) => Object.assign(new Error(`order ${orderId} not found`), { orderNotFound: true });
+
+  /** @param {{remoteFills?: () => Promise<any[]>, localFills?: any[], assetOnOrder?: number, failBooking?: boolean}} opts */
+  const setup = ({ remoteFills = async () => [], localFills = [], assetOnOrder = 1, failBooking = false } = {}) => {
+    const placed = [];
+    const booked = [];
+    const errors = [];
+    const fixture = make({
+      logger: { ...noopLogger, error: (msg) => { errors.push(msg); } },
+      placeBodyTp: async (body) => { placed.push(body.id); return true; },
+      handleOrderFill: async (fillData) => {
+        booked.push(fillData);
+        if (failBooking) throw new Error('fill history unavailable');
+      },
+      fillLedger: {
+        resumeBuyCorrections() {}, resumeSellCorrections() {},
+        getFillsForOrder: (orderId) => (orderId === 'tp-1' ? localFills : []),
+      },
+    });
+    const body = bodyFixture({ id: 'body-1', tpOrderId: 'tp-1', tier: 'ASTEROID', tpPrice: 100, assetOnOrder });
+    fixture.positionState.celestialBodies = [body];
+    fixture.live.orderExecutor.removeBodyTracking = (id) => { fixture.calls.push(['removeBodyTracking', id]); };
+    fixture.live.adapter = {
+      getOrder: async (orderId) => { throw notFound(orderId); },
+      getOpenOrders: async () => [],
+      getOrderFills: remoteFills,
+    };
+    return { ...fixture, body, placed, booked, errors };
+  };
+
+  it('books exchange fills for a full TP through handleOrderFill and keeps the TP identity', async () => {
+    const fills = [
+      { tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 0.6, price: 100 },
+      { tradeId: 't2', orderId: 'tp-1', side: 'sell', size: 0.4, price: 101 },
+    ];
+    const { api, body, placed, booked, calls } = setup({ remoteFills: async () => fills });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(body.tpOrderId, 'tp-1');
+    assert.equal(booked.length, 1);
+    assert.equal(booked[0].orderId, 'tp-1');
+    assert.equal(booked[0].side, 'sell');
+    assert.equal(booked[0].status, 'FILLED');
+    assert.equal(booked[0].isPartialFill, false);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12);
+    assert.ok(Math.abs(booked[0].filledValue - 100.4) < 1e-9);
+    assert.deepEqual(booked[0].confirmedFills, fills);
+    assert.deepEqual(calls.filter(Array.isArray), [['markSettled', 'tp-1']]);
+  });
+
+  it('books a partial execution as a cancelled partial', async () => {
+    const { api, placed, booked } = setup({ remoteFills: async () => [{ tradeId: 't1', side: 'sell', size: 0.3, price: 100 }] });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(booked.length, 1);
+    assert.equal(booked[0].status, 'CANCELLED');
+    assert.equal(booked[0].isPartialFill, true);
+  });
+
+  it('uses ledger fills when the exchange no longer reports them', async () => {
+    const local = [{ tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 1, price: 100 }];
+    const { api, body, placed, booked } = setup({ localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(body.tpOrderId, 'tp-1');
+    assert.equal(booked.length, 1);
+    assert.deepEqual(booked[0].confirmedFills, local);
+  });
+
+  it('merges distinct trades split across the exchange and the ledger, counting a shared trade once', async () => {
+    const remote = [
+      { tradeId: 't2', orderId: 'tp-1', side: 'sell', size: 0.4, price: 101 },
+      { tradeId: 't3', orderId: 'tp-1', side: 'sell', size: 0.1, price: 100 },
+    ];
+    const local = [
+      { tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 0.5, price: 100 },
+      { tradeId: 't3', orderId: 'tp-1', side: 'sell', size: 0.1, price: 100 },
+    ];
+    const { api, placed, booked } = setup({ remoteFills: async () => remote, localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(booked.length, 1);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12);
+    assert.equal(booked[0].status, 'FILLED');
+    assert.deepEqual(booked[0].confirmedFills.map((f) => f.tradeId), ['t2', 't3', 't1']);
+  });
+
+  it('ignores a synthetic ledger row once the exchange reports real trades', async () => {
+    const remote = [{ tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 1, price: 100 }];
+    const local = [{ tradeId: 'synthetic-tp-1', orderId: 'tp-1', side: 'sell', size: 1, price: 100, syntheticCoverage: { orderId: 'tp-1' } }];
+    const { api, booked } = setup({ remoteFills: async () => remote, localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.equal(booked.length, 1);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12);
+    assert.deepEqual(booked[0].confirmedFills, remote);
+  });
+
+  it('keeps a synthetic row covering the whole TP when the exchange returns only part of its trades', async () => {
+    const remote = [{ tradeId: 't1', orderId: 'tp-1', side: 'sell', size: 0.4, price: 100 }];
+    const local = [{ tradeId: 'synthetic-tp-1', orderId: 'tp-1', side: 'sell', size: 1, price: 100, syntheticCoverage: { orderId: 'tp-1' } }];
+    const { api, placed, booked } = setup({ remoteFills: async () => remote, localFills: local });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(booked.length, 1);
+    assert.ok(Math.abs(booked[0].filledSize - 1) < 1e-12, 'the overlapping trade is not added to the coverage');
+    assert.equal(booked[0].status, 'FILLED');
+    assert.deepEqual(booked[0].confirmedFills, local);
+  });
+
+  it('keeps tracking and places nothing when the fills cannot be read', async () => {
+    const { api, body, placed, booked, calls } = setup({ remoteFills: async () => { throw new Error('503'); } });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.deepEqual(booked, []);
+    assert.equal(body.tpOrderId, 'tp-1');
+    assert.deepEqual(calls, []);
+  });
+
+  it('a failed booking keeps the TP identity for the next tick', async () => {
+    const { api, body, placed, booked, errors } = setup({
+      remoteFills: async () => [{ tradeId: 't1', side: 'sell', size: 1, price: 100 }],
+      failBooking: true,
+    });
+    await Promise.all(api.reconcileBodyTps());
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.equal(body.tpOrderId, 'tp-1');
+    assert.equal(booked.length, 2);
+    assert.equal(errors.length, 2);
+    assert.match(errors[0], /fill history unavailable/);
+  });
+
+  it('re-places only when neither the exchange nor the ledger has a fill', async () => {
+    const { api, body, placed, booked } = setup({ localFills: [{ tradeId: 'b1', side: 'buy', size: 1, price: 99 }] });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(booked, []);
+    assert.deepEqual(placed, ['body-1']);
+    assert.equal(body.tpOrderId, null);
   });
 });
