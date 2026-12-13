@@ -16,7 +16,7 @@
  * 8. Multi-Candle Horizon Prediction
  */
 
-const { calculateRSISeries, calculateStochastic, calculateMACDWithHistogramSeries, calculateBollingerBands, calculateOBV, calculateADX, calculateWilliamsR, calculateCCI, calculateSMA } = require('./indicators');
+const { calculateRSISeries, calculateStochastic, calculateMACDWithHistogramSeries, calculateBollingerBands, calculateOBV, calculateADX, calculateWilliamsR, calculateCCI, calculateSMA, emaFromValues } = require('./indicators');
 const { calculateATR, calculateVWAP, calculateEMA, calculateMomentumAcceleration, calculateTrueRange } = require('../regime/volatility-utils');
 const { detectDivergence, detectMACDDivergence } = require('./divergence');
 const { calculatePivotPoints, computePivotDampening } = require('./pivot-points');
@@ -475,14 +475,8 @@ const computeVolatilityContext = (candles5m) => {
     return { atr, baseline: atr, ratio: 1 };
   }
 
-  // EMA(50) of the ATR series as the baseline
-  const mul = 2 / 51;
-  let baseline = 0;
-  for (let i = 0; i < 50; i++) baseline += atrSeries[i];
-  baseline /= 50;
-  for (let i = 50; i < atrSeries.length; i++) {
-    baseline = (atrSeries[i] - baseline) * mul + baseline;
-  }
+  // EMA(50) of the ATR series as the baseline (same seed and recurrence as emaFromValues)
+  const baseline = emaFromValues(atrSeries, 50)[atrSeries.length - 1];
 
   const ratio = baseline > 0 ? atr / baseline : 1;
   return { atr, baseline, ratio };
