@@ -186,9 +186,9 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
                     accuracy={data?.accuracy}
                     detail={data?.total > 0 ? `${data.correct}/${data.total}${perpDetail}` : null}
                   />
-                  {data?.total > 0 && data.baseline != null && (
+                  {data?.baseline != null && (
                     <div className="text-2xs text-gray-400 text-right" title="Base: how often any sample rose past the same floor, UP call or not">
-                      UP {data.accuracy.toFixed(0)}% vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
+                      UP {data.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'} vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
                     </div>
                   )}
                 </div>
