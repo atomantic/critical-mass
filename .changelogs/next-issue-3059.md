@@ -1,0 +1,1 @@
+- Take-profit auto-management now changes your TP settings only when the recommendation differs by more than 5%, so ordinary market noise no longer rewrites them at nearly every evaluation. Older completed take-profits also count for less over time (half as much every 30 days).

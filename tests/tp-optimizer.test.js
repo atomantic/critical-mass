@@ -42,7 +42,7 @@ const makeOptimizer = (overrides = {}) =>
  * Feed `count` completed cycles with the same ATR-implied excursion, driven
  * by explicit increasing completedAt timestamps (no real sleeping).
  */
-const feedCycles = (optimizer, impliedTpPct, count, startMs = 1_700_000_000_000) => {
+const feedCycles = (optimizer, impliedTpPct, count, startMs = Date.now() - count * 60_000) => {
   for (let i = 0; i < count; i++) {
     optimizer.recordBodyFill({
       atr5m: impliedTpPct,
@@ -153,7 +153,7 @@ describe('tp-optimizer rate limiting (tpMaxChangePercent)', () => {
     // Same cycles as the first bounds test, but tpMinPercent/tpMaxPercent
     // start close enough to the natural (2.5, 5.0) proposal that 25% of the
     // current values comfortably covers the gap.
-    const optimizer = makeOptimizer({ tpMaxChangePercent: 25, tpMinPercent: 2.4, tpMaxPercent: 4.9 });
+    const optimizer = makeOptimizer({ tpMaxChangePercent: 25, tpMinPercent: 2.3, tpMaxPercent: 4.6 });
     feedCycles(optimizer, 4.9, 15);
 
     const adjustment = optimizer._calculateAdjustment();
@@ -189,7 +189,7 @@ describe('TP evaluation intervals', () => {
     const start = 1_700_000_000_000;
     t.mock.timers.enable({ apis: ['Date'], now: start });
     const optimizer = makeOptimizer({
-      tpAutoManaged: true, tpVolEvaluationMinutes: 30, tpMinPercent: 0.85, tpMaxPercent: 1.425,
+      tpAutoManaged: true, tpMinPercent: 0.85, tpMaxPercent: 1.425,
     });
     const sample = { atr5m: 1, lastPrice: 800, realizedVol: 1, volBaseline: 1 }; // 1% implied TP
     for (let i = 0; i < 52; i++) optimizer.recordVolatilitySample(sample);
@@ -216,7 +216,7 @@ describe('tp-optimizer refuses to propose an adjustment', () => {
     assert.equal(optimizer._calculateAdjustment(), null);
   });
 
-  it('returns null when the change is at or under the 0.01 no-op threshold', () => {
+  it('returns null when the proposal is within 5% of the current values', () => {
     // Cycles at 1.0% give natural proposedTpMin=0.85, proposedTpMax=1.425
     // with no clamping active (defaults leave plenty of headroom).
     const optimizer = makeOptimizer({ tpMinPercent: 0.85, tpMaxPercent: 1.425 });
@@ -225,11 +225,91 @@ describe('tp-optimizer refuses to propose an adjustment', () => {
     assert.equal(optimizer._calculateAdjustment(), null, 'an exact match to the current config must not re-write it');
   });
 
-  it('returns a real adjustment once the change clears the 0.01 boundary', () => {
-    const optimizer = makeOptimizer({ tpMinPercent: 0.82, tpMaxPercent: 1.425 }); // |0.85 - 0.82| == 0.03
+  it('returns a real adjustment once the change clears 5% of the current value', () => {
+    const optimizer = makeOptimizer({ tpMinPercent: 0.8, tpMaxPercent: 1.425 }); // 0.85 is 6.25% above 0.8
     feedCycles(optimizer, 1.0, 15);
 
     assert.notEqual(optimizer._calculateAdjustment(), null);
+  });
+
+  it('treats a proposal exactly 5% away as unchanged', () => {
+    // Proposal is (0.85, 1.425): exactly 5% above current tpMin
+    const optimizer = makeOptimizer({ tpMinPercent: 0.85 / 1.05, tpMaxPercent: 1.425 });
+    feedCycles(optimizer, 1.0, 15);
+
+    assert.equal(optimizer._calculateAdjustment(), null);
+  });
+
+  it('does not rewrite the current values when the limited step rounds away', () => {
+    const optimizer = makeOptimizer({ tpMaxChangePercent: 0.001 });
+    feedCycles(optimizer, 4.9, 15);
+
+    assert.equal(optimizer._calculateAdjustment(), null);
+  });
+
+  it('still adjusts when the rate limit equals the 5% noise threshold', () => {
+    const optimizer = makeOptimizer({ tpMaxChangePercent: 5, tpMinPercent: 0.1, tpMaxPercent: 1.0 });
+    feedCycles(optimizer, 4.9, 15);
+
+    assert.equal(optimizer._calculateAdjustment().tpMinPercent, 0.105);
+  });
+});
+
+// ============================================================================
+// Churn (#3059): noise must not rewrite config, a real shift must
+// ============================================================================
+describe('tp-optimizer adjustment churn', () => {
+  // Deterministic ±3% noise around a level
+  const noisy = (level, i) => level * (1 + 0.03 * Math.sin(i * 2.399));
+
+  const run = (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+    const config = { ...defaultConfig(), tpAutoManaged: true, tpMaxChangePercent: 25 };
+    const optimizer = createTpOptimizer('test-exchange', config, {}, 'BTC-USDC');
+    let sample = 0;
+    // Each evaluation window holds 30 one-minute samples
+    return (level, evaluations) => {
+      const adjustments = [];
+      for (let e = 0; e < evaluations; e++) {
+        for (let m = 0; m < 30; m++) {
+          t.mock.timers.tick(60_000);
+          const adjustment = optimizer.recordVolatilitySample({ atr5m: noisy(level, sample++), lastPrice: 800 });
+          if (adjustment) {
+            Object.assign(config, adjustment);
+            adjustments.push(adjustment);
+          }
+        }
+      }
+      return adjustments;
+    };
+  };
+
+  // 1.0 puts the implied TP (1%) on a histogram bucket edge, the noisiest case
+  for (const level of [1.0, 1.1]) {
+    it(`makes at most 2 adjustments over 48 stationary evaluations at atr5m ${level}`, (t) => {
+      const feed = run(t);
+      // Settle from the arbitrary starting config first
+      feed(level, 48);
+      assert.ok(feed(level, 48).length <= 2);
+    });
+  }
+
+  it('still adjusts after the movement scale doubles', (t) => {
+    const feed = run(t);
+    feed(1.0, 48);
+    assert.ok(feed(2.0, 48).length > 0);
+  });
+});
+
+describe('tp-optimizer cycle age decay', () => {
+  it('lets fresh cycles outweigh old ones, including after compression', () => {
+    const optimizer = makeOptimizer();
+    const monthMs = 30 * 24 * 60 * 60_000;
+    feedCycles(optimizer, 4.0, 60, Date.now() - 10 * monthMs);
+    feedCycles(optimizer, 1.0, 10);
+
+    assert.ok(optimizer.getStatus().percentiles.p75 < 1.25);
+    assert.ok(optimizer._getHistogram().reduce((sum, b) => sum + b.weight, 0) < 0.1);
   });
 });
 
@@ -253,7 +333,9 @@ describe('tp-optimizer tpAutoManaged off-switch', () => {
 // exportState / importState round trip
 // ============================================================================
 describe('tp-optimizer exportState / importState round trip', () => {
-  it('restores sampleCount, recentCycleCount, volSampleCount, and percentiles exactly', () => {
+  it('restores sampleCount, recentCycleCount, volSampleCount, and percentiles exactly', (t) => {
+    // Cycle weights depend on age, so compare both optimizers at one instant
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const source = makeOptimizer();
     feedCycles(source, 2.0, 8);
     source.recordVolatilitySample({ atr5m: 50, lastPrice: 60000, realizedVol: 0.02, volBaseline: 0.02 });
@@ -274,6 +356,22 @@ describe('tp-optimizer exportState / importState round trip', () => {
     assert.equal(targetStatus.volSampleCount, 2);
     assert.deepEqual(targetStatus.percentiles, sourceStatus.percentiles);
     assert.equal(targetStatus.histogramShapeMismatch, false);
+  });
+
+  it('imports saved state that still carries the removed volatility baselines', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+    const source = makeOptimizer();
+    feedCycles(source, 2.0, 8);
+    const saved = source.exportState();
+    Object.assign(saved.stats, { avgVolBaseline: 1.2, historicalVolBaseline: 0.9 });
+    saved.recentCycles.forEach(cycle => Object.assign(cycle, { volBaseline: 1.1 }));
+
+    const target = makeOptimizer();
+    target.importState(saved);
+
+    assert.equal(target.getStatus().sampleCount, 8);
+    assert.deepEqual(target.getStatus().percentiles, source.getStatus().percentiles);
+    assert.equal('avgVolBaseline' in target.exportState().stats, false);
   });
 
   it('discards a persisted histogram with the wrong bucket count, warns, and surfaces it via getStatus()', () => {
@@ -352,7 +450,8 @@ describe('TP optimizer completed-body and market evidence', () => {
     assert.ok(tpOptimizer.percentiles.p50 > 3.9 && tpOptimizer.percentiles.p50 < 4.3);
   });
 
-  it('learns above 5% from recent and compressed samples, including across a range change', () => {
+  it('learns above 5% from recent and compressed samples, including across a range change', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
     const config = defaultConfig();
     const optimizer = createTpOptimizer('test-exchange', config, {}, 'BTC-USDC');
     const recordVol = atr5m => optimizer.recordVolatilitySample({ atr5m, lastPrice: 800, realizedVol: 1, volBaseline: 1 });

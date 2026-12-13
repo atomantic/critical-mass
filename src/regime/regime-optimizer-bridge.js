@@ -125,7 +125,6 @@ const createOptimizerBridge = ({
     const adjustment = tpOptimizer.recordBodyFill({
       actualTpPct: entryPrice > 0 ? (fillPrice / entryPrice - 1) * 100 : 0,
       closesCycle,
-      volBaseline: marketState.volBaseline || 0,
       atr5m: marketState.atr5m,
       lastPrice: marketState.lastPrice,
     });
