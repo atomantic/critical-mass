@@ -10,6 +10,7 @@ const providers = {
     { id: 'keyed', name: 'Keyed API', type: 'api', enabled: true, endpoint: 'https://api.example.com', apiKey: 'REDACTED' },
     { id: 'nokey', name: 'Bare API', type: 'api', enabled: true, endpoint: 'https://api.bare.example.com', apiKey: '' },
     { id: 'local', name: 'Local Ollama', type: 'api', enabled: true, endpoint: 'http://localhost:11434', apiKey: '' },
+    { id: 'loop', name: 'Loopback LM Studio', type: 'api', enabled: true, endpoint: 'http://127.0.0.2:1234', apiKey: '' },
   ],
   activeProvider: 'keyed',
 }
@@ -23,6 +24,8 @@ it('marks a hosted provider with no key, and not a local one that needs none', a
   expect(keyed.textContent).not.toContain('No key')
   const local = screen.getByRole('heading', { name: 'Local Ollama' }).closest('div.bg-gray-800')
   expect(local.textContent).not.toContain('No key')
+  const loopback = screen.getByRole('heading', { name: 'Loopback LM Studio' }).closest('div.bg-gray-800')
+  expect(loopback.textContent).not.toContain('No key')
 })
 
 it('confirms a successful model refresh with a toast', async () => {

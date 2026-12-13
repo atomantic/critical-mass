@@ -268,9 +268,13 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   });
 
   // Optional body `{ ids: string[] }` limits the batch to the alerts the caller shows.
+  // A malformed `ids` is refused rather than read as "dismiss everything".
   app.post(`${prefix}/dismiss-all`, (req, res) => {
-    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : undefined;
-    res.json({ success: true, dismissed: monitor.dismissAllAlerts(ids) });
+    const hasIds = req.body?.ids !== undefined;
+    if (hasIds && !(Array.isArray(req.body.ids) && req.body.ids.every((id) => typeof id === 'string'))) {
+      return res.status(400).json({ success: false, error: 'ids must be an array of alert IDs' });
+    }
+    res.json({ success: true, dismissed: monitor.dismissAllAlerts(hasIds ? req.body.ids : undefined) });
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {

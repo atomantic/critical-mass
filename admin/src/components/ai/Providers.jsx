@@ -12,9 +12,12 @@ import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
 // Local endpoints (Ollama, LM Studio) authenticate with no key, so only a remote one shows "No key".
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+// The whole 127.0.0.0/8 block is loopback, not only 127.0.0.1.
 const isLocalEndpoint = (endpoint) => {
-  try { return LOCAL_HOSTS.has(new URL(endpoint).hostname) } catch { return false }
+  try {
+    const host = new URL(endpoint).hostname
+    return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  } catch { return false }
 }
 
 // Distinguishes a failed read from a legitimately empty one: resolves to

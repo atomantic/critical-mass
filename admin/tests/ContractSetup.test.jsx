@@ -898,6 +898,7 @@ describe('ContractSetup app quote', () => {
           : Response.json({ success: false, error: 'Max Loss should be about 486' }, { status: quoteStatus })
       }
       if (url === '/api/updown/contract') { calls.push({ url, method: options.method }); return Response.json({ success: true }) }
+      calls.push({ url, screenshot: true })
       return Response.json({ success: true, extracted: select })
     })
     render(<ContractSetup />)
@@ -927,8 +928,12 @@ describe('ContractSetup app quote', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Recording quote...' }).disabled).toBe(true))
     expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
+    expect(screen.getByLabelText(/captured/i).disabled).toBe(true)
+    // A new screenshot is ignored while the quote is in flight: no analyze request goes out.
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['y'], 'y.png', { type: 'image/png' })] } })
     fireEvent.click(screen.getByRole('button', { name: 'Recording quote...' }))
     expect(calls.filter(c => c.url === '/api/updown/app-quotes' && !c.preview)).toHaveLength(1)
+    expect(calls.filter(c => c.screenshot)).toHaveLength(1)
     await act(async () => { release() })
     await waitFor(() => expect(calls.filter(c => c.url === '/api/updown/contract')).toHaveLength(1))
     expect(calls.filter(c => c.url === '/api/updown/app-quotes' && !c.preview)).toHaveLength(1)

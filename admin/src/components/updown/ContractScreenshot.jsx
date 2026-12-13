@@ -108,6 +108,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   }, [selectedProvider, providers])
 
   const analyzeScreenshot = useCallback(async (file) => {
+    // A new screenshot would replace the preview whose quote is being recorded: wait for that first.
+    if (recordingRef.current) return
     if (!selectedProvider) {
       setScreenshotError('Select an AI provider first')
       return
@@ -456,7 +458,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 </div>
               )}
             </div>
-            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} />}
+            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} locked={recordingQuote} />}
             {preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
             <div className="flex flex-wrap gap-2 pt-1">
               {preview.screenType === 'select' && preview.direction === 'Up' ? (

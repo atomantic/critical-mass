@@ -14,7 +14,7 @@ const localMs = (value) => (value ? new Date(value).getTime() : undefined)
  * Shows the spread for the quote read from an Up select screenshot. Recording it is the
  * parent's job: `onDraft` gets the body to record once the app accepts it, or null.
  */
-export function ScreenshotQuote({ extracted, onDraft }) {
+export function ScreenshotQuote({ extracted, onDraft, locked = false }) {
   const [captured, setCaptured] = useState('')
   const [quote, setQuote] = useState(null)
   const [error, setError] = useState('')
@@ -49,7 +49,7 @@ export function ScreenshotQuote({ extracted, onDraft }) {
     <div className="border-t border-gray-700 pt-2 space-y-1.5 text-xs">
       {error && <div role="alert" className="text-red-400">{error}</div>}
       {quote && <div className="text-gray-200">Spread {formatSpread(quote.halfSpread)} a side</div>}
-      <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} onChange={setCaptured} />
+      <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} disabled={locked} onChange={setCaptured} />
     </div>
   )
 }
