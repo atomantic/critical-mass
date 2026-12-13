@@ -102,12 +102,15 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // (shared/cycle-pairing.mjs), so the server and the Filled Orders view
   // close a buy by the same rule.
   let heldOpenAssetQty = 0;
+  for (const buy of pairing.buys.values()) heldOpenAssetQty += buy.openQty;
+
+  // Net the rows in ledger order: summing all buys before subtracting sells can
+  // round away a satoshi-sized residual on a high-unit asset.
   let ledgerNetAsset = 0;
-  for (const buy of pairing.buys.values()) {
-    heldOpenAssetQty += buy.openQty;
-    ledgerNetAsset += buy.size;
+  for (const f of fills.values()) {
+    if (f.side === 'buy') ledgerNetAsset += f.size || 0;
+    else if (f.side === 'sell') ledgerNetAsset -= f.size || 0;
   }
-  for (const sell of pairing.sells.values()) ledgerNetAsset -= sell.size;
 
   // Foreign sells (issues #672/#750): the pairing folds the flag per order (a
   // row ingested after annotateFillsByOrderId ran carries none, yet belongs to

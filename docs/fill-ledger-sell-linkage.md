@@ -64,8 +64,10 @@ Two defects followed from reading more into it than that, both found on
 gemini/ETHUSD:
 
 **1. Inventory that vanished from the position model.**
-`computeRealizedFromCyclePairs` counts a buy as held open only when `sellOrderId` is
-absent *or* names a sell with no fills (`computeBuyOpenQty` in `shared/cycle-pairing.mjs`). Orders whose TP was sized
+`computeRealizedFromCyclePairs` then counted a buy as held open only when `sellOrderId` was
+absent *or* named a sell with no fills. That binary rule now applies only to buys without a
+valid consumption record; with one, the unsold remainder above the dust threshold stays open
+(`computeBuyOpenQty` in `shared/cycle-pairing.mjs`). Orders whose TP was sized
 from only their first tranche — see the partial-fill leak below — therefore counted
 as fully closed, and their unsold remainder left the model: in no body, no
 take-profit, absent from the UI. 1.14 ETH sat in that state.
