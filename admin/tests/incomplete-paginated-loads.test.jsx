@@ -12,7 +12,8 @@ vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a h
 const ok = data => Response.json(data)
 const unavailable = Response.json({}, { status: 503 })
 const page = (items, total = items.length, summary) => ({ success: true, items, total, summary })
-const alert = (id, severity = 'info') => ({ id, severity, title: `Synthetic alert ${id}` })
+// detectedAt keeps the fixture inside the banner's 48-hour active window.
+const alert = (id, severity = 'info') => ({ id, severity, title: `Synthetic alert ${id}`, detectedAt: new Date().toISOString() })
 const first500 = Array.from({ length: 500 }, (_, i) => alert(i))
 const critical = alert(500, 'critical')
 const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmount: 20 })
