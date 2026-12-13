@@ -49,7 +49,8 @@ const {
 /**
  * A placement whose outcome is not known to be safe to re-place. Nothing may
  * be tracked (`success` is false), and the durable placement intent keeps
- * every later placement for the fund refused until an operator reconciles it.
+ * later placements for the fund refused until it is reconciled (a body TP
+ * still passes intents that are all buys).
  * Exactly one of `blockedByIntentId` (refused before dispatch because an
  * earlier intent is unresolved) and `intentId` (this placement's own intent,
  * null when no intent scope was given) is present.
