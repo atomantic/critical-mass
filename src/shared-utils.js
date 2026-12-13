@@ -10,6 +10,7 @@ const { isIncomplete, defaultSleep: sleep } = require('./adapters/base-adapter')
 const fs = require('fs');
 const path = require('path');
 const { atomicWriteSync } = require('./storage/durable-write');
+const { fsyncDir } = require('./storage/fsync-dir');
 const { createContextLogger } = require('./logger');
 const { resolveFundDataDir } = require('./config/fund-paths');
 const { jsonReadError } = require('./storage/json-diagnostics');
@@ -118,8 +119,11 @@ const saveRegimeRunningFlag = (exchange, pair, isRunning) => {
   fs.mkdirSync(path.dirname(flagPath), { recursive: true });
   if (isRunning) {
     atomicWriteSync(flagPath, JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
-  } else if (fs.existsSync(flagPath)) {
-    fs.unlinkSync(flagPath);
+  } else {
+    // The removal must be as durable as the write: a flag that reappears after
+    // power loss would auto-resume a stopped fund.
+    fs.rmSync(flagPath, { force: true });
+    fsyncDir(path.dirname(flagPath));
   }
 };
 

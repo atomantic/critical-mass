@@ -302,6 +302,50 @@ describe('log-stream-manager flush handler (#451)', () => {
     const err = socket.emitted.find(e => e.event === 'logs:error');
     assert.ok(err);
   });
+
+  const results = (socket) => socket.emitted.filter(e => e.event === 'logs:flushed').map(e => e.payload);
+
+  it('shares one child between concurrent flushes, one result per socket', () => {
+    const { registry, socket, spawned } = setup();
+    const other = createFakeSocket('s2');
+    registerLogStreamHandlers({
+      socket: other, registry, log: noopLog, allowedProcesses: ALLOWED,
+      spawnFn: () => assert.fail('a second child was spawned'),
+    });
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    other.trigger('logs:flush', { processName: 'critical-mass' });
+    spawned[0].emit('close', 0);
+
+    assert.equal(spawned.length, 1);
+    assert.equal(results(socket).length, 1);
+    assert.equal(results(other).length, 1);
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    assert.equal(spawned.length, 2, 'a settled flush does not block the next');
+  });
+
+  it('kills a wedged child after 10s and reports the timeout once', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { socket, spawned } = setup();
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    t.mock.timers.tick(9_999);
+    assert.equal(spawned[0].killed, false);
+    t.mock.timers.tick(1);
+    spawned[0].emit('close', null);
+
+    assert.equal(spawned[0].killed, true);
+    assert.deepEqual(results(socket), [{ processName: 'critical-mass', success: false, reason: 'timed out after 10s' }]);
+  });
+
+  it('stopAll() kills an active flush child and drops its result', () => {
+    const { registry, socket, spawned } = setup();
+    socket.trigger('logs:flush', { processName: 'critical-mass' });
+    registry.stopAll();
+    spawned[0].emit('close', null);
+
+    assert.equal(spawned[0].killed, true);
+    assert.deepEqual(results(socket), []);
+  });
 });
 
 

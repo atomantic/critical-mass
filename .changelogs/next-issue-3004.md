@@ -1,0 +1,4 @@
+- Adding the same fund twice at once now refuses the second request instead of overwriting the first.
+- Stopping a fund now flushes the removal of its running flag to disk, so a power loss cannot auto-resume it.
+- A restore whose rollback did not complete now leaves engines paused instead of releasing them against mixed data.
+- Flushing logs now times out after 10 seconds, runs once per process at a time, and is cleaned up on gateway shutdown.

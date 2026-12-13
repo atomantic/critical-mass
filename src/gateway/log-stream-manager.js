@@ -8,11 +8,44 @@
 const ANSI_RE = /(?:\u001B|\u009B)(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
 const stripAnsi = (text) => text.replace(ANSI_RE, '');
 
+// A wedged PM2 daemon would otherwise leave `pm2 flush` running forever.
+const FLUSH_TIMEOUT_MS = 10_000;
+
 /**
- * Registry of active PM2 log-tail children, keyed by socket id.
+ * Registry of active PM2 children: log tails keyed by socket id, and one-shot
+ * flushes keyed by process name.
  */
 const createLogStreamRegistry = () => {
   const streams = new Map(); // socketId -> { process, processName }
+  const flushes = new Map(); // processName -> { process, timer, waiters }
+
+  // At most one flush child per process name. A request made while one is in
+  // flight joins it, and each socket gets exactly one result.
+  const flush = (processName, key, spawnChild, onResult) => {
+    const active = flushes.get(processName);
+    if (active) {
+      active.waiters.set(key, onResult);
+      return;
+    }
+    const child = spawnChild();
+    const entry = { process: child, timer: undefined, waiters: new Map([[key, onResult]]) };
+    // A failed spawn can emit both 'error' and 'close', and a killed child
+    // still emits 'close' — only the first outcome is reported.
+    const settle = (success, reason) => {
+      if (flushes.get(processName) !== entry) return;
+      clearTimeout(entry.timer);
+      flushes.delete(processName);
+      for (const done of entry.waiters.values()) done(success, reason);
+    };
+    entry.timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      settle(false, `timed out after ${FLUSH_TIMEOUT_MS / 1000}s`);
+    }, FLUSH_TIMEOUT_MS);
+    entry.timer.unref?.();
+    flushes.set(processName, entry);
+    child.on('close', (code) => settle(code === 0, code === 0 ? null : `exit code ${code}`));
+    child.on('error', (err) => settle(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed'));
+  };
 
   const start = (key, processName, childProcess) => {
     const existing = streams.get(key);
@@ -52,9 +85,14 @@ const createLogStreamRegistry = () => {
   const stopAll = () => {
     for (const entry of streams.values()) entry.process?.kill();
     streams.clear();
+    for (const entry of flushes.values()) {
+      clearTimeout(entry.timer);
+      entry.process.kill('SIGKILL');
+    }
+    flushes.clear();
   };
 
-  return { start, stop, end, get, entries, clear, stopAll };
+  return { start, stop, end, get, entries, clear, flush, stopAll };
 };
 
 /**
@@ -150,19 +188,11 @@ const registerLogStreamHandlers = ({ socket, registry, spawnFn, log, allowedProc
       socket.emit('logs:error', { error: `Invalid process: ${processName}` });
       return;
     }
-    const flushProc = spawnFn('pm2', ['flush', processName], { shell: false });
-    // A failed spawn (e.g. ENOENT) can emit both 'error' and a subsequent
-    // 'close' for the same child — settle at most once so the client never
-    // sees a duplicate (or contradictory) result for one flush request.
-    let settled = false;
-    const finish = (success, reason) => {
-      if (settled) return;
-      settled = true;
+    const spawnFlush = () => spawnFn('pm2', ['flush', processName], { shell: false });
+    registry.flush(processName, socket.id, spawnFlush, (success, reason) => {
       socket.emit('logs:flushed', { processName, success, ...(reason ? { reason } : {}) });
       log(success ? 'INFO' : 'ERROR', `📋 Log flush ${success ? 'succeeded' : 'failed'} for ${processName}${reason ? ` (${reason})` : ''}`);
-    };
-    flushProc.on('close', (code) => finish(code === 0, code === 0 ? null : `exit code ${code}`));
-    flushProc.on('error', (err) => finish(false, err.message ? `spawn failed: ${err.message}` : 'spawn failed'));
+    });
   });
 };
 
