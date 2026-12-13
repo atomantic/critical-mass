@@ -97,6 +97,37 @@ it('does not carry a pending cycle search to a newly selected fund', async () =>
   expect(searches.slice(beforeReturn).filter(entry => entry.pair === 'ETH-USDC').every(entry => entry.search === '')).toBe(true)
 })
 
+it('tells an empty filter apart from an empty history', async () => {
+  const view = createTransactionsReadView(() => [], () => 'r1')
+  const query = 'pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  mockApi([
+    `GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&${query}`,
+    `GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&${query}&revision=r1`,
+    `GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&${query.replace('side=all', 'side=buy')}&revision=r1`,
+    `GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&${query.replace('cycle=all', 'cycle=cycle-9')}&revision=r1`,
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/fills?')) return response(view.query(Object.fromEntries(new URL(url, 'http://localhost').searchParams)))
+    if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
+    if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
+  })
+  await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  const unfiltered = 'No transactions found. Start the regime engine to begin trading.'
+  const filtered = 'No transactions match this filter.'
+  expect(screen.getByText(unfiltered)).toBeTruthy()
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Buys' })) })
+  expect(screen.getByText(filtered)).toBeTruthy()
+  expect(screen.queryByText(unfiltered)).toBeNull()
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'All' })) })
+  fireEvent.change(screen.getByLabelText('Cycle ID'), { target: { value: 'cycle-9' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go to cycle' })) })
+  expect(screen.getByText(filtered)).toBeTruthy()
+})
+
 for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered options bounded at ${cycles} cycles, including refreshes and historical selection`, async () => {
   useSearchClock()
   const history = Array.from({ length: 30000 }, (_, i) => ({ tradeId: `trade-${i}`, orderId: `order-${i}`, timestamp: i + 1000,

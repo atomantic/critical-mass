@@ -1,11 +1,12 @@
-import { formatPrice, formatUsd, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Html from './Html'
 import { TIER_EMOJIS } from './celestialConstants'
 
 /**
  * HTML overlay tooltip shown on hover over a celestial body
  */
-const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const emoji = TIER_EMOJIS[body.tier] || '🛰️'
   const tpPercent = body.tpPercent
   const capitalPct = maxUsdcDeployed > 0
@@ -22,7 +23,7 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
         </div>
         <div className="space-y-0.5 text-gray-300">
           <div>{baseCurrency}: <span className="text-orange-400 font-mono">{formatAsset(body.assetQty)}</span></div>
-          <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis)}</span></div>
+          <div>Cost: <span className="text-white font-mono">{formatMoney(body.costBasis)}</span></div>
           <div>Avg: <span className="text-white font-mono">{formatPrice(body.avgPrice)}</span></div>
           {!body.tpOrderId ? (
             <div className="text-red-400">No sell order</div>

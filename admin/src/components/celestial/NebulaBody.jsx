@@ -95,7 +95,7 @@ const buildNebulaGeometry = (size) => {
   return { positions, colors }
 }
 
-const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
+const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency }) => {
   const pointsRef = useRef()
 
   const size = getBodySize(body.costBasis, maxUsdcDeployed)
@@ -147,7 +147,7 @@ const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
         />
       </points>
 
-      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} />}
+      {showTooltip && <CelestialTooltip body={body} position={[0, size + 0.8, 0]} maxUsdcDeployed={maxUsdcDeployed} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />}
     </group>
   )
 }, bodyPropsEqual)
