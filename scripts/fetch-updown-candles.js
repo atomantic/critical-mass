@@ -22,6 +22,11 @@ const FETCH_TIMEOUT_MS = 15_000
 function parseBound(value, name) {
   const ms = Date.parse(value)
   if (!Number.isFinite(ms)) throw new Error(`--${name} must be a valid date, got "${value}"`)
+  // Date.parse rolls impossible calendar days over (2026-02-30 becomes March 2); reject them instead.
+  const datePart = /^(\d{4}-\d{2}-\d{2})/.exec(value)
+  if (datePart && new Date(ms).toISOString().slice(0, 10) !== datePart[1]) {
+    throw new Error(`--${name} is not a real calendar date: "${value}"`)
+  }
   return ms
 }
 
@@ -76,8 +81,9 @@ async function main(argv) {
   console.log('Price source: Coinbase BTC-USD')
   const fromMs = parseBound(arg('from', '2026-01-15T00:00:00Z'), 'from')
   const toArg = arg('to', 'now')
-  const toMs = Math.floor((toArg === 'now' ? Date.now() : parseBound(toArg, 'to')) / MINUTE_MS) * MINUTE_MS
-  if (fromMs > toMs) throw new Error(`--from (${new Date(fromMs).toISOString()}) is after --to (${new Date(toMs).toISOString()})`)
+  const toRaw = toArg === 'now' ? Date.now() : parseBound(toArg, 'to')
+  if (fromMs > toRaw) throw new Error(`--from (${new Date(fromMs).toISOString()}) is after --to (${new Date(toRaw).toISOString()})`)
+  const toMs = Math.floor(toRaw / MINUTE_MS) * MINUTE_MS
   const out = arg('out', DEFAULT_OUT)
   const byTs = new Map(readCache(out).map(c => [c.timestamp, c]))
   // Exchange gaps (no trades in a minute) stay missing; a re-run only re-asks those.

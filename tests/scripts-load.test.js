@@ -10,11 +10,13 @@ const { spawnSync } = require('child_process');
 // child process so any import-time side effect cannot touch this process.
 // Scripts that run on import (no guard) are listed here with the reason.
 const EXECUTES_ON_IMPORT = {};
+// Matches a real top-level guard statement, not a comment or string mentioning it.
+const MAIN_GUARD = /^\s*if\s*\(\s*require\.main\s*===\s*module\s*\)/m;
 
 const scriptsDir = path.join(__dirname, '..', 'scripts');
 const guarded = fs.readdirSync(scriptsDir)
   .filter((name) => name.endsWith('.js'))
-  .filter((name) => /require\.main\s*===\s*module/.test(fs.readFileSync(path.join(scriptsDir, name), 'utf8')))
+  .filter((name) => MAIN_GUARD.test(fs.readFileSync(path.join(scriptsDir, name), 'utf8')))
   .filter((name) => !(name in EXECUTES_ON_IMPORT))
   .sort();
 
@@ -29,7 +31,7 @@ describe('scripts load', () => {
   it('every top-level script is guarded or listed in EXECUTES_ON_IMPORT', () => {
     const unguarded = fs.readdirSync(scriptsDir)
       .filter((name) => name.endsWith('.js'))
-      .filter((name) => !/require\.main\s*===\s*module/.test(fs.readFileSync(path.join(scriptsDir, name), 'utf8')))
+      .filter((name) => !MAIN_GUARD.test(fs.readFileSync(path.join(scriptsDir, name), 'utf8')))
       .filter((name) => !(name in EXECUTES_ON_IMPORT));
     assert.deepEqual(unguarded, [], 'scripts run on import; add a require.main === module guard or list them in EXECUTES_ON_IMPORT');
   });

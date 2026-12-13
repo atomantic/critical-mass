@@ -44,8 +44,9 @@ describe('coinbase venue source', () => {
       bids: [['99', '1'], ['101', '2'], ['100', '3']],
       asks: [['103', '1'], ['102', '2'], ['104', '3']],
     }));
-    const book = await createCoinbaseSource({ fetchJson }).fetchBook('BTC-USD', 2);
-    assert.equal(calls[0], 'https://api.exchange.coinbase.com/products/BTC-USD/book?level=2');
+    // A slash must be percent-encoded in the path segment.
+    const book = await createCoinbaseSource({ fetchJson }).fetchBook('BTC/USD', 2);
+    assert.equal(calls[0], 'https://api.exchange.coinbase.com/products/BTC%2FUSD/book?level=2');
     assert.deepEqual(book, { bids: [[101, 2], [100, 3]], asks: [[102, 2], [103, 1]] });
   });
 });
@@ -135,14 +136,26 @@ describe('kraken venue source', () => {
     await assert.rejects(createKrakenSource({ fetchJson }).fetchBook('NOPE', 10), /Kraken Depth: EQuery:Unknown asset pair/);
   });
 
-  it('reads the book under the requested key, falling back to the first result entry', async () => {
+  it('reads the book under the requested key, not the first result entry', async () => {
     const { fetchJson, calls } = fixture(() => ({
+      error: [],
+      result: {
+        OTHER: { bids: [['1', '1']], asks: [['2', '1']] },
+        XXBTZUSD: { bids: [['100', '1']], asks: [['101', '2']] },
+      },
+    }));
+    const source = createKrakenSource({ fetchJson });
+    const book = await source.fetchBook('XXBTZUSD', 10);
+    assert.match(calls[0], /pair=XXBTZUSD&count=10$/);
+    assert.deepEqual(book, { bids: [[100, 1]], asks: [[101, 2]] });
+  });
+
+  it('falls back to the sole result entry when the requested key is absent', async () => {
+    const { fetchJson } = fixture(() => ({
       error: [],
       result: { XXBTZUSD: { bids: [['100', '1']], asks: [['101', '2']] } },
     }));
-    const source = createKrakenSource({ fetchJson });
-    const book = await source.fetchBook('XBTUSD', 10);
-    assert.match(calls[0], /pair=XBTUSD&count=10$/);
+    const book = await createKrakenSource({ fetchJson }).fetchBook('XBTUSD', 10);
     assert.deepEqual(book, { bids: [[100, 1]], asks: [[101, 2]] });
   });
 });

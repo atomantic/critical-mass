@@ -12,6 +12,10 @@ describe('fetch-updown-candles date bounds', () => {
     assert.throws(() => parseBound('not-a-date', 'from'), /--from must be a valid date/);
     assert.throws(() => parseBound(undefined, 'to'), /--to must be a valid date/);
   });
+
+  it('rejects impossible calendar days that Date.parse would roll over', () => {
+    assert.throws(() => parseBound('2026-02-30', 'from'), /not a real calendar date/);
+  });
 });
 
 describe('fetch-updown-candles missingRanges', () => {
