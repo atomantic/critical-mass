@@ -16,6 +16,21 @@ const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 
+describe('getEntryGate', () => {
+  it('reports the caps, the macro pause and a flash-move lockout after the first buy', () => {
+    const { api, positionState, live } = make({
+      tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
+      riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
+    });
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false };
+    assert.deepEqual(api.getEntryGate(), open);
+
+    Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
+    live.macroRegime = { getMultipliers: () => ({ sizeMult: 0 }) };
+    assert.deepEqual(api.getEntryGate(), { ...open, assetCapReached: true, capitalCapReached: true, macroPaused: true, scalingDisabled: true });
+  });
+});
+
 describe('resolveEffectiveEntryMode', () => {
   const expanded = { realizedVol: 2, volBaseline: 1 };
   const automatic = { entryMode: 'reactive', ladderAutoSwitch: true };
@@ -163,7 +178,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
       '_test', 'clearAnnouncedCaps', 'evaluateEntryTrigger', 'evaluateLadderEntry',
-      'getAnnouncedCaps', 'resetCycleLatches', 'restoreAnnouncedCaps',
+      'getAnnouncedCaps', 'getEntryGate', 'resetCycleLatches', 'restoreAnnouncedCaps',
     ]);
     assert.deepEqual(CAP_ALERT_LABELS, {
       asset_cap_exceeded: 'Asset', usdc_cap_exceeded: 'USDC', cycle_buys_limit_reached: 'Cycle buys',

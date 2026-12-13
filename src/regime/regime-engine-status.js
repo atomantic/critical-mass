@@ -133,7 +133,7 @@ const buildPendingOrderFinancials = (orders, position, config) => {
 const buildRegimeEngineStatus = ({
   exchange, pair, isRunning, isDryRun, config, marketState, positionState,
   regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
-  orderExecutor, fillDrift, positionCoverage, calculateApyMetrics,
+  orderExecutor, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
   tpOptimizer, sizeOptimizer, fillLedger,
 }) => {
   const executorOrders = orderExecutor.capabilities?.liveReconciliation
@@ -174,6 +174,7 @@ const buildRegimeEngineStatus = ({
     pendingOrders: isDryRun ? [] : pendingOrders,
     fillDrift,
     positionCoverage,
+    entryGate,
     apy: calculateApyMetrics(),
     dryRun: dryRunState ? { ...dryRunState, pendingOrders } : null,
     tpOptimizer: tpOptimizer.getStatus(),
@@ -186,6 +187,7 @@ const buildRegimeEngineStatus = ({
       maxUsdcDeployed: config.maxUsdcDeployed,
       baseSizeUsdc: config.baseSizeUsdc,
       maxCycleBuys: config.maxCycleBuys,
+      trendScale: config.trendScale,
       tpMinPercent: config.tpMinPercent,
       tpMaxPercent: config.tpMaxPercent,
       holdbackRatio: config.holdbackRatio,

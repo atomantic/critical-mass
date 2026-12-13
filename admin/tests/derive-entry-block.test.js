@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
+
+const NOW = 1_000_000
+const healthy = {
+  lifecycle: { lifecycle: 'active' },
+  risk: { isDrawdownPaused: false },
+  pause: { spreadPaused: false, spreadPausedUntil: 0 },
+  position: { cycleBuys: 1 },
+  placementIntents: [{ needsAttention: false }],
+  health: { mode: 'ACTIVE' },
+  regime: { mode: 'HARVEST' },
+  entryMode: 'reactive',
+  entryGate: { insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false },
+  config: { maxCycleBuys: 10, trendScale: 0 },
+}
+const derive = patch => deriveEntryBlock({ ...healthy, ...patch }, undefined, NOW)
+const spread = { pause: { spreadPaused: true, spreadPausedUntil: NOW + 4200 } }
+
+describe('deriveEntryBlock', () => {
+  it('returns null when nothing blocks', () => {
+    expect(derive({})).toBeNull()
+    expect(deriveEntryBlock(undefined)).toBeNull()
+  })
+
+  it.each([
+    [{ lifecycle: { lifecycle: 'draining' } }, 'fund draining'],
+    [{ lifecycle: { lifecycle: 'closed' } }, 'fund closed'],
+    [{ risk: { isDrawdownPaused: true } }, 'drawdown pause'],
+    [spread, 'spread pause (5s)'],
+    [{ position: { cycleBuys: 10 } }, 'cycle buy limit'],
+    [{ entryGate: { assetCapReached: true } }, 'asset cap'],
+    [{ entryGate: { capitalCapReached: true } }, 'capital cap'],
+    [{ placementIntents: [{ needsAttention: true }] },'unresolved order placement'],
+    [{ health: { mode: 'SAFE' } }, 'health SAFE'],
+    [{ regime: { mode: 'TREND' } }, 'TREND regime'],
+    [{ entryGate: { insufficientFundsUntil: NOW + 30000 } }, 'insufficient funds (30s)'],
+    [{ entryGate: { macroPaused: true } }, 'macro pause'],
+    [{ entryGate: { scalingDisabled: true } }, 'flash move pause'],
+  ])('reports %o as %s', (patch, reason) => {
+    expect(derive(patch)).toBe(reason)
+  })
+
+  it('returns the first reason when several apply', () => {
+    expect(derive({ risk: { isDrawdownPaused: true }, health: { mode: 'SAFE' } })).toBe('drawdown pause')
+  })
+
+  it('reports only a stuck placement for a stopped engine', () => {
+    const stopped = { isRunning: false, risk: { isDrawdownPaused: true } }
+    expect(derive(stopped)).toBeNull()
+    expect(derive({ ...stopped, placementIntents: [{ needsAttention: true }] })).toBe('unresolved order placement')
+  })
+
+  it('ignores single-order pauses for a ladder, an expired spread pause and scaled TREND', () => {
+    expect(derive({ ...spread, entryMode: 'ladder', entryGate: { scalingDisabled: true } })).toBeNull()
+    expect(derive({ pause: { spreadPaused: true, spreadPausedUntil: NOW - 1 } })).toBeNull()
+    expect(deriveEntryBlock({ ...healthy, regime: { mode: 'TREND' } }, { trendScale: 0.25 }, NOW)).toBeNull()  })
+})

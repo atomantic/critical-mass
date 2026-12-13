@@ -2,9 +2,22 @@ import React from 'react'
 import { describe, expect, it } from 'vitest'
 import { render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard'
+import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
 
 
 describe('EntryStatusCard', () => {
+  it('names the block instead of Ready for a drawdown-paused status', () => {
+    const entryBlock = deriveEntryBlock({ health: { mode: 'ACTIVE' }, risk: { isDrawdownPaused: true } })
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" entryBlock={entryBlock} />)
+    expect(screen.getByText('Buys blocked: drawdown pause')).toBeTruthy()
+    expect(screen.queryByText('Ready')).toBeNull()
+  })
+
+  it('renders Ready when nothing blocks', () => {
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" entryBlock={null} />)
+    expect(screen.getByText('Ready')).toBeTruthy()
+  })
+
   it('renders Reduced with yellow dot when regimeMode is TREND and trendScale > 0', () => {
     const { container } = render(
       <EntryStatusCard
