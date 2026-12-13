@@ -16,6 +16,24 @@ const MINUTE_MS = 60_000
 const BATCH = 300
 const DEFAULT_OUT = path.join(DATA_DIR, 'updown', 'backtest', 'btc-usd-1m.json')
 const URL_BASE = 'https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles'
+const FETCH_TIMEOUT_MS = 15_000
+
+/** Parse a `--from`/`--to` date; throws instead of letting NaN flow into the request loop. */
+function parseBound(value, name) {
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) throw new Error(`--${name} must be a valid date, got "${value}"`)
+  // Date.parse rolls impossible calendar days over (2026-02-30 becomes March 2); check the
+  // written calendar date itself, before any time-zone offset is applied.
+  const datePart = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value)
+  if (datePart) {
+    const [y, m, d] = datePart.slice(1).map(Number)
+    const check = new Date(Date.UTC(y, m - 1, d))
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+      throw new Error(`--${name} is not a real calendar date: "${value}"`)
+    }
+  }
+  return ms
+}
 
 const readCache = (file) => {
   if (!fs.existsSync(file)) return []
@@ -34,7 +52,7 @@ async function fetchBatch(startMs, endMs) {
   const url = `${URL_BASE}?start=${Math.floor(startMs / 1000)}&end=${Math.floor(endMs / 1000)}&granularity=ONE_MINUTE&limit=${BATCH}`
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const res = await fetch(url)
+      const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
       if (res.status === 429) throw new Error('rate limited')
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json()
@@ -66,9 +84,11 @@ function missingRanges(have, fromMs, toMs) {
 async function main(argv) {
   const arg = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : def }
   console.log('Price source: Coinbase BTC-USD')
-  const fromMs = Date.parse(arg('from', '2026-01-15T00:00:00Z'))
+  const fromMs = parseBound(arg('from', '2026-01-15T00:00:00Z'), 'from')
   const toArg = arg('to', 'now')
-  const toMs = Math.floor((toArg === 'now' ? Date.now() : Date.parse(toArg)) / MINUTE_MS) * MINUTE_MS
+  const toRaw = toArg === 'now' ? Date.now() : parseBound(toArg, 'to')
+  if (fromMs > toRaw) throw new Error(`--from (${new Date(fromMs).toISOString()}) is after --to (${new Date(toRaw).toISOString()})`)
+  const toMs = Math.floor(toRaw / MINUTE_MS) * MINUTE_MS
   const out = arg('out', DEFAULT_OUT)
   const byTs = new Map(readCache(out).map(c => [c.timestamp, c]))
   // Exchange gaps (no trades in a minute) stay missing; a re-run only re-asks those.
@@ -91,4 +111,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(err => { console.error(err.message); process.exitCode = 1 })
-module.exports = { missingRanges }
+module.exports = { missingRanges, parseBound }
