@@ -4,7 +4,7 @@
 - **Single-user local trading system:** Runs on one operator's machine (native PM2 or Docker/Umbrel on localhost / LAN / Tailscale) — **not** a public multi-tenant internet service.
 - **Avoid over-engineering:** Do not add enterprise/public-internet defenses (e.g., cloud-metadata SSRF blocking that breaks local Ollama/LM Studio, multi-tenant auth friction, multi-checkbox confirmation rituals, or bespoke multi-job CI harnesses) for scenarios that cannot happen here. Prefer simple, direct, maintainable solutions.
 - **Keep the 3D celestial renders:** The Three.js celestial scenes are a deliberate product feature, not dead weight. That covers the fund dashboard's `CelestialVisualization`, shown in 3D above the fold at the top of the middle column over the Position card, the 3D scene on each Overview fund card, and the `/systems` page (linked as **Systems** in the top nav) with its 3D showcase and per-card Body Types previews. Never remove them, swap them for a 2D SVG stand-in, make 3D opt-in, tuck them into a collapsed section, or drop `three`/`@react-three/fiber` to cut bundle size or GPU use. Changes that did this had to be reverted (#2065, #2066, #2539, #2831, #2833). Fix performance only by rendering less: lazy mounting, `useCanvasActive` visibility gating, `frameloop="demand"` when off-screen or under reduced motion, and lower DPR. Audits and issue filers must not propose removing them.
-- **Human vs. AI docs:** Only `README.md` and the admin UI (`admin/`) are for humans. `AGENTS.md` (with `CLAUDE.md` as a `@AGENTS.md` compatibility pointer), `UPGRADE.md`, and `docs/*.md` are engineering/AI references — never expose internal `docs/*.md` paths in UI copy.
+- **Human vs. AI docs:** `README.md`, `UPGRADE.md` (operator upgrade/recovery runbook), and the admin UI (`admin/`) are operator-facing. `AGENTS.md` (with `CLAUDE.md` as a `@AGENTS.md` compatibility pointer) and `docs/*.md` are engineering/AI references — never expose internal `docs/*.md` paths in UI copy.
 
 ## Architecture Map
 - `server.js` — Gateway entry shim: loads the runtime env, runs `src/config/layout-preflight.js` (exits `78` on pre-v3.1.0 layouts so PM2 `stop_exit_codes` leaves it stopped), then calls `createGateway()` and `start()` and wires signals and process guards.
@@ -20,27 +20,32 @@
 
 ### Module & Code-Path Index (Fast Lookup)
 Find the rest of a directory with `ls src/<dir>`; this index names only the entry points and the module that owns each decision. Shared root primitives are the `src/*.js` files (`types`, `logger`, `shared-utils`, `async-mutex`, `bounded-fetch`, `jwt`, `runtime-env`, `schema-validate`, `trade-events`, `websocket-*`).
-- **`src/gateway/`** (auth, realtime, lifecycle): start at `gateway-app.js`; `operator-auth.js`, `realtime-bus.js`, `runtime-health.js`, `notifier.js`. AI providers: `src/ai/provider-store.js`.
-- **`src/routes/`** (HTTP): one `*-routes.js` per area (`exchange-routes.js`, `regime-routes.js`, `settings-routes.js`, ...), plus `config-update.js`, `route-utils.js`.
-- **`src/engine/`, `src/ipc/`** (engine lifecycle, execution, IPC): `engines/exchange-engine.js` → `engine-main.js`; order placement is `order-executor.js` (live) or `dry-run-executor.js`; `market-data-service.js`, `health-monitor.js`, `fund-start-supervisor.js`; IPC is `ipc-server.js` / `ipc-client.js` over `ws-server.js` with `ipc-secret.js`.
-- **`src/adapters/`** (exchanges): shared `base-adapter.js`, `http.js`, `normalize.js`, `increments-cache.js`, `key-validation.js`, `index.js`; each exchange (`coinbase/`, `gemini/`, `cryptocom/`) has `index.js`, `api.js`, `auth.js`.
-- **`src/config/`** (config and paths): `paths.js`, `fund-paths.js`, `exchanges.js`, `config-schema.js`, `config-reader.js`, `config-validator.js`, `settings/*`, `layout-preflight.js`.
-- **`src/regime/`** (strategy): `regime-engine.js` → `regime-entry.js` (entries), `regime-tp-placement.js` (take-profits), `regime-fill-handler.js` → `regime-buy-booking.js` / `regime-sell-booking.js` / `regime-sell-fill.js`; `regime-reconcile.js` repairs drift; `regime-state-persistence.js` saves state; `ladder-calculator.js`, `volatility-utils.js` (`calculateVolBaseline` is the volatility baseline over 4 h of 1-minute returns), `auto-aggressiveness.js`, `risk-manager.js`.
-- **`src/ledger/`** (fills and accounting): `fill-ledger.js`, `fill-ledger-realized.js` (cycle pairing), `apy-calculator.js` (APY and return percentages divide by the time-weighted `averageCapital` when a fund has `capitalHistory`), `deposited-capital.js`, `sync-fills.js`.
-- **`src/storage/`** (durability and candles): `durable-write.js`, `file-lock.js`, `fund-state-storage.js`, `state-file-quarantine.js`, `candle-cache.js`.
-- **`src/backup/`**: `backup-service.js`, `backup-scheduler.js`, `backup-restore.js`. **`src/dca-legacy/`**: `dca-converter.js`, `dca-legacy-state.js`.
+- **`src/gateway/`** (auth, realtime, lifecycle): start at `gateway-app.js`; `gateway-features.js`, `monitor-feature.js`, `gateway-shutdown.js`, `operator-auth.js`, `realtime-bus.js`, `runtime-health.js`, `notifier.js`. AI providers: `src/ai/provider-store.js`.
+- **`src/routes/`** (HTTP): 1:1 `src/routes/<area>-routes.js` per area (`exchange`, `regime`, `settings`, `updown`, `sentinel`, `arbitrage`, `btc-feed`, `ai`, `keys`, `gateway`, `legacy-dca`), plus `config-update.js`, `route-utils.js`.
+- **`src/engine/`, `src/ipc/`** (engine lifecycle, execution, IPC): `engines/exchange-engine.js` → `engine-main.js`; order placement is `order-executor.js` (live) or `dry-run-executor.js`; `market-data-service.js`, `health-monitor.js`, `fund-start-supervisor.js`, `stopped-fund-order-tracker.js`, `engine-locks.js`, `engine-backup-window.js`, `engine-shutdown.js`; IPC is `ipc-server.js` / `ipc-client.js` over `ws-server.js` with `ipc-secret.js`.
+- **`src/adapters/`** (exchanges): shared `base-adapter.js`, `http.js`, `normalize.js`, `increments-cache.js`, `key-validation.js`, `index.js`; each exchange (`coinbase/`, `gemini/`, `cryptocom/`) has `index.js`, `api.js`, `auth.js`, `websocket.js`.
+- **`src/config/`** (config and paths): `paths.js`, `fund-paths.js`, `exchanges.js`, `config-schema.js`, `config-reader.js`, `config-validator.js`, `config-snapshot.js`, `settings/*`, `layout-preflight.js`.
+- **`src/regime/`** (strategy): `regime-engine.js` → `regime-entry.js` (entries), `regime-tp-placement.js` (take-profits, including `cautionTpMult` from `shared/regime-fields.mjs`), `regime-fill-handler.js` → `regime-buy-booking.js` / `regime-sell-booking.js` / `regime-sell-fill.js`; `regime-operator-actions.js` & `body-split.js` (manual merge, roll-up, split, TP edits); `regime-reconcile.js` & `regime-startup-recovery.js` repair drift; `regime-state-persistence.js` saves state; `celestial-hierarchy.js`, `recovery-targets.js`, `regime-recovery-pass.js`, `macro-regime.js`, `ladder-calculator.js`, `volatility-utils.js` (`calculateVolBaseline` is the volatility baseline over 4 h of 1-minute returns), `auto-aggressiveness.js`, `risk-manager.js`.
+- **`src/ledger/`** (fills and accounting): `fill-ledger.js`, `fill-ledger-realized.js` (cycle pairing), `apy-calculator.js` (APY and return percentages divide by the time-weighted `averageCapital` when a fund has `capitalHistory`), `deposited-capital.js`, `sync-fills.js`, `manual-trade-import.js`, `transactions-regime-query.js`, `buy-fill-correction.js`, `sell-fill-correction.js`.
+- **`src/storage/`** (durability and candles): `durable-write.js`, `file-lock.js`, `fund-state-storage.js`, `state-file-quarantine.js`, `orphan-gate.js`, `placement-intent-storage.js`, `placement-reconcile.js`, `candle-cache.js`.
+- **`src/backup/`**: `backup-service.js`, `backup-coordinator.js`, `backup-scheduler.js`, `backup-restore.js`, `restore-coordinator.js`, `restore-apply.js`, `restore-maintenance.js`, `fund-state-snapshots.js`. **`src/dca-legacy/`**: `dca-converter.js`, `dca-legacy-state.js`.
 - **Monitors:** `src/updown/` (start at `updown-service.js`; `signal-engine.js`, `up-dip-setup.js`, `swing-dip-setup.js`, `scorecard.js`; offline tools in `updown/offline/`), `src/btc-feed/` (`btc-feed-service.js`), `src/arbitrage/` (`arbitrage-service.js`), `src/sentinel/` (`sentinel-service.js`).
+- **On-disk state (`data/`):** per-fund files live under `data/<exchange>/<pair>/` (canonical list: `PER_FUND_FILES` in `src/config/fund-paths.js`); gateway/feature state lives at `data/config.json`, `data/operator-auth.json`, `data/providers.json`, `data/ipc-secret`, `data/updown-state.json`, `data/updown/*.json`, `data/btc-feed/*.jsonl`, `data/arbitrage-state.json`, `data/sentinel-state.json`.
 - **Fees:** read fees through `quoteFeeOf` / `isBaseAssetFee` in `shared/cycle-pairing.mjs`; a fee charged in the base asset is not quote dollars.
-- **Admin UI entry hubs (`admin/src/`):** `App.jsx`, `routeChunks.js`, `components/{Overview,Systems,RegimeDashboard,TransactionsRegime,ConfigEditor,BackupRestore}.jsx`, `components/{regime,updown,arbitrage,sentinel,charts,celestial,shell,ui}/`, `hooks/{useFundStatus,useOwnedResource,useRealtimeRefresh,useCandleData}.js`, `lib/realtime.js`, `utils/{format,pnlFormat}.mjs`.
+- **Admin UI entry hubs (`admin/src/`):** `App.jsx`, `routeChunks.js`, `components/{Overview,Systems,RegimeDashboard,TransactionsRegime,ConfigEditor,BackupRestore,KeysConfig,NotificationsConfig,GatewayAccess,LogViewer}.jsx`, `components/{regime,updown,arbitrage,sentinel,manual-trades,ai,charts,celestial,shell,ui}/`, `hooks/{useFundStatus,useFundController,useOwnedResource,useRealtimeRefresh,useCandleData}.js`, `lib/realtime.js`, `utils/{format,pnlFormat}.mjs`.
 
 ### Where to start
 | Symptom | First file |
 |---|---|
 | Order was not placed | `src/regime/regime-entry.js` |
 | Take-profit wrong, or a fill booked wrongly | `src/regime/regime-tp-placement.js`, `src/regime/regime-fill-handler.js` |
+| Body merge, roll-up, split, or manual TP edit | `src/regime/regime-operator-actions.js`, `src/regime/body-split.js` |
 | P&L number looks wrong | `src/ledger/fill-ledger-realized.js`, `docs/pnl-architecture.md` |
 | APY or return percentage off | `src/ledger/apy-calculator.js` |
 | Fund will not start or engine is down | `src/engine/fund-start-supervisor.js` |
+| Backup, restore, or snapshot failure | `src/backup/backup-coordinator.js`, `src/backup/restore-apply.js` |
+| Auth, gateway startup, or shutdown | `src/gateway/operator-auth.js`, `src/gateway/gateway-app.js`, `src/gateway/gateway-shutdown.js` |
+| Exchange API or WebSocket error | `src/adapters/<exchange>/api.js`, `src/adapters/<exchange>/websocket.js` |
 | API route misbehaves | `src/routes/<area>-routes.js` |
 | Admin shows stale data | `admin/src/hooks/useFundStatus.js` |
 | UpDown signal wrong | `src/updown/signal-engine.js` |
@@ -98,5 +103,5 @@ This engine flips buy orders profitably. The accounting unit is the **cycle**, s
 ## Reference Docs (`docs/`)
 - **Accounting & execution:** `docs/pnl-architecture.md`, `docs/fill-ledger-sell-linkage.md`, `docs/buy-fill-booking.md`, `docs/regime-fill-read-api.md`
 - **Strategy & tuning:** `docs/adaptive-stale-timeout.md`, `docs/auto-aggressiveness.md`, `docs/recovery-targets.md`
-- **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`
+- **Prediction & monitors:** `docs/updown-up-dip-setup.md`, `docs/updown-validation.md`, `docs/arbitrage-monitor.md`, [BTC 1s feed](docs/pm2-architecture.md#btc-1s-feed-srcbtc-feed)
 - **Process, UI & ops:** `docs/pm2-architecture.md`, `docs/gateway-http-dependency.md`, `docs/admin-rendering.md`, `docs/RELEASING.md`, `UPGRADE.md`

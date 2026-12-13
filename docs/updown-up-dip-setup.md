@@ -129,65 +129,13 @@ discretion the rule does not capture: which weeks to trade, and when not to.
 Watch the paper panel for consistency before considering anything live. Do not
 automate it.
 
-## Selection research (2026-11; script removed)
+## Selection research summary (2026-11; script removed)
 
-The research script `scripts/research-up-selection.js` was removed once this investigation finished. Its last version is at commit a94cb59a.
+The research script `scripts/research-up-selection.js` was removed once this investigation finished (last version at commit `a94cb59a`). Key findings across the operator's 51 entries, 537 stateless rule entries (23 floor KOs, 4 in train), and 3,000 random minutes:
 
-Features at each entry: MA20/50/200 distance and slope on 1m–1d, drawdown from the
-1h/4h/24h high, 1h/24h realized volatility, RSI on 5m/15m/1h, calendar, days to
-expiry, and floor distance in 24h-volatility units. Three groups are compared: the
-operator's 51 entries; 537 stateless rule ENTER signals (first per hour), each traded
-standalone (514 wins, 23 floor knock-outs, only 4 of those in train); and 3,000 random minutes.
-
-**Operator vs rule (stable in both halves, AUC 0.75–0.83).** The operator enters
-after the dip has stabilized, while the rule fires mid-dip:
-
-| | operator median | rule median |
-|---|---|---|
-| 5m RSI | 53 | 36 |
-| 1m MA50 slope | 0.00% | −0.06% |
-| vs 3m MA20 | −0.01% | −0.28% |
-| drop from 1h high | 0.40% | 0.74% |
-
-The operator also trades when 1h volatility is high (AUC 0.70 train, 0.77 test vs random).
-
-**Winners vs knock-outs: no stable separator.** With 4 train knock-outs, the
-train-best features (1d MA50 distance and slope, hour) fall to AUC 0.55–0.63 in test.
-
-**Train-only filter fit (1–2 thresholds over the top features):** the selected
-`hourUtc >= 4` is an artifact of those 4 knock-outs. Test +$1,423 vs +$819 unfiltered,
-but hour ≥ 1 gives +$444 and hour ≥ 6 gives +$727: not robust.
-
-**Stabilization filters copied from the operator** lose money or rarely trade:
-
-| filter | test cycles | test P&L |
-|---|---|---|
-| 5m RSI ≥ 45 | 52 | −$1,549 |
-| 1m MA50 slope ≥ 0 | 10 | +$411 |
-
-The operator's edge is not reproduced by entering at the same moment on every dip.
-
-**Daily-trend filter (post hoc; test was visible when it was chosen).** Requiring
-price ≥ 4% below the 1d MA50 at most gives test 125 cycles, 96.8% wins, +$2,672,
-drawdown $1,803 and 4 knock-outs (vs 226, 94.3%, +$819, $3,473, 12). Thresholds of
-−3% and −5% are similar. It works by standing aside through whole downtrends: June
-and November in test. That is two regime episodes, not a clear edge. The 1d MA50 is
-undefined before about Mar 6 in this candle set, so its February result is missing
-data, not a signal. It would also have blocked the operator's winning February and
-November trades. **Not shipped** in the base rule; it runs only as the shadow
-paper book below.
-
-**Floor and exit variants (unfiltered, test):**
-
-| variant | P&L | drawdown | knock-outs | worst loss |
-|---|---|---|---|---|
-| floor offset $1,000 | −$143 | — | — | — |
-| floor offset $1,440 (operator median) | +$376 | — | — | — |
-| floor offset $1,850 (≈ lowest floor the operator used) | +$1,286 | $2,552 | 8 | −$977 |
-| momentum-fade exit (exit on the first red 1m bar once at target), offset $1,440 | +$1,121 | — | — | — |
-| momentum-fade exit, offset $1,000 | −$1,846 | — | — | — |
-
-Train ranks these differently from test, so none is a robust improvement.
+- **Operator vs rule (AUC 0.75–0.83):** the operator enters after a dip stabilizes (median 5m RSI 53, 1m MA50 slope 0.00%, drop from 1h high 0.40%) and during higher 1h volatility (AUC 0.70–0.77), while the rule fires mid-dip (5m RSI 36, 1m MA50 slope −0.06%, drop 0.74%).
+- **Winners vs knock-outs:** no stable out-of-sample separator (train-best features fell to AUC 0.55–0.63 in test). Copying stabilization filters lost money or barely traded (`5m RSI ≥ 45`: 52 cycles, −$1,549; `1m MA50 slope ≥ 0`: 10 cycles, +$411). Floor-offset and momentum-fade exit variants ranked inconsistently between train and test.
+- **Daily-trend filter (post hoc; test visible when chosen):** blocking entries when price is >4% below the 1d MA50 improved test from +$819 / $3,473 DD / 12 KOs to +$2,672 / $1,803 DD / 4 KOs (125 cycles, 96.8% wins) by standing aside through June and November downtrends, though it would also have blocked winning Feb/Nov operator trades. **Not shipped** in the base rule; runs only as the shadow paper book below.
 
 ## Shadow paper book: daily-trend filter (live test)
 
@@ -196,12 +144,13 @@ it runs as a second, separately labelled paper book instead of changing the rule
 `src/updown/up-dip-trend-filter.js` wraps the same `decideUpDip` decision:
 
 - ENTER → STAND_ASIDE and ADD → HOLD while BTC is more than 4% below the simple
-  average of the last 50 completed Coinbase daily closes (the gateway candle
-  cache keeps 365). EXIT, HOLD and knock-outs are unchanged, so an open shadow
-  position exits exactly as in the base book.
+  average of the last 50 completed Crypto.com daily closes (sourced via
+  `src/updown/cryptocom-candles.js` `getWitnessedCandles`). EXIT, HOLD and
+  knock-outs are unchanged, so an open shadow position exits exactly as in the
+  base book.
 - With fewer than 50 daily candles the book shows "insufficient daily history" and
   blocks new entries rather than guessing.
-- Threshold: `UPDOWN_SHADOW_MAX_BELOW_SMA_PCT` (gateway env, default 4).
+- Threshold: `UPDOWN_SHADOW_MAX_BELOW_SMA_PCT` (gateway env, default 4; applies to Shadow only).
 
 State: `data/updown/up-dip-paper-shadow.json`, separate from
 `data/updown/up-dip-paper.json`; the base book's file and tally are untouched.
@@ -214,9 +163,9 @@ places orders.
 ## Swing paper book: flush entry, multi-day hold (live test)
 
 `src/updown/swing-dip-setup.js` runs as a third paper book (`data/updown/up-dip-paper-swing.json`,
-`swing` on `GET /api/updown/up-dip`). It enters on the flush-reversal setup (`flush-setup.js`)
-instead of the small dip rule, with at least 3 days to expiry and the shadow book's daily-trend
-filter. It buys one $2000 contract with its floor about `floorOffset` below price: the floor
+`swing` on `GET /api/updown/up-dip`). It enters on the flush-reversal setup (`src/updown/flush-setup.js`)
+instead of the small dip rule, with at least 3 days to expiry and the same 50d Crypto.com daily-trend
+filter (fixed `DAILY_TREND_PARAMS` 4% threshold; does not read `UPDOWN_SHADOW_MAX_BELOW_SMA_PCT`). It buys one $2000 contract with its floor about `floorOffset` below price: the floor
 knock-out is the stop and the ceiling knock-out is the win. Its only rule exit is a sale at the
 bid after `maxHoldMin`; it never adds. Each flush entry signal resets the flush tracker, and the
 next may come 60 minutes later. With no quote recorded for the week it assumes the listing (floor

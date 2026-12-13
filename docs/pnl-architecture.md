@@ -233,19 +233,8 @@ These all happened in production. Review the relevant entry before changing P&L 
   (The file is now retired: no code reads or writes it, #2736 and #2777.)
 - **Don't**: re-introduce closed-trades as the realizedPnL source.
 
-### R4 (SUPERSEDED, history): UI per-cycle PnL sum shown as totals
-- **Original symptom**: cycles 6–9 showed negative thousands after over-broad
-  buy re-linking; the visible "total" diverged from FIFO.
-- **Original fix**: UI Summary read `position.realizedPnL` (FIFO) directly.
-- **Why superseded**: the rationale was "sells span cycles; FIFO is the only
-  honest answer." The engine actually enforces atomic cycles (verified
-  2026-05-14: 99.8% atomicity across all live ledgers; the cross-cycle
-  cases are body merges: operator roll-up / Collapse All, dust consolidation,
-  recovery auto-collapse). FIFO actively diverges from
-  the cycle-pair sum because of designed holdback, so it's wrong as a
-  summary.
-- **Current rule**: UI summary sums per-cycle pnl. Engine summary derives
-  the same way. They agree by construction.
+### R4 (SUPERSEDED, history): UI per-cycle PnL sum vs FIFO
+FIFO actively diverges from cycle-pair sums because of designed holdback; atomic cycle pairing is now the single source of truth for both the engine summary and UI totals, so they agree by construction.
 
 ### R5: Synthetic DCA-convert buys double-counted
 - **Symptom**: ledger net +515K CRO when exchange held 38K.
@@ -257,17 +246,8 @@ These all happened in production. Review the relevant entry before changing P&L 
 - **Don't**: insert synthetic position-snapshot fills into the ledger. Use a
   separate state field if you need a starting balance.
 
-### R6 (HISTORY, FIFO-era; the FIFO replay is deleted): inflation from uncovered sells
-- **Symptom**: coinbase `realizedAssetPnL` showed 2.486 BTC; correct value
-  was 2.054 BTC. Inflation of exactly 0.432 BTC.
-- **Cause**: a 1 BTC manual sell on 2026-02-08 happened before bot ledger had
-  1 BTC of buys. The old `computeFifoRealized()` silently added full
-  proceeds without cost basis for the uncovered portion.
-- **Fix (historical)**: the FIFO replay derived `remainingAssetQty` from
-  `totalBuyQty − totalSellQty` and prorated each sell's `realizedPnL`
-  contribution by the covered fraction. The replay has since been deleted.
-- **Note**: cycle-pair derivation is immune to this bug because it relies on
-  the explicit `sellOrderId` linkage, not chronological ordering.
+### R6 (HISTORY, FIFO-era; deleted): inflation from uncovered sells
+The old FIFO replay inflated `realizedAssetPnL` when a manual sell predated bot buys; FIFO replay has since been deleted, and cycle-pair derivation is immune because it uses explicit `sellOrderId` linkage rather than chronological ordering.
 
 ### R7: APY math and return-decomposition errors
 - **Symptom**: coinbase showed `estimatedApy: 1397%` and
@@ -282,10 +262,12 @@ These all happened in production. Review the relevant entry before changing P&L 
   - APY math compounded a linearly-extrapolated daily rate:
     `(1 + dailyPct)^365`. Right formula for "return r over y years" is
     `(1 + r)^(1/y) − 1`.
-- **Fix**: switch denominator to `depositedCapital`. Decompose (now the pure
-  `decomposeReturns` in `src/ledger/apy-calculator.js`; the status payload no longer
-  carries these return keys) into
-  `realizedReturn` (USD profit), `unrealizedReturn`
+- **Fix**: switch denominator to time-weighted `averageCapital` (from
+  `positionState.capitalHistory` via `averageDepositedCapital` when valid and
+  matching current principal, falling back to `depositedCapital` /
+  `initialCapital`). Decompose (now the pure `decomposeReturns` in
+  `src/ledger/apy-calculator.js`; the status payload no longer carries these
+  return keys) into `realizedReturn` (USD profit), `unrealizedReturn`
   (`position.unrealizedPnL + reserves × current_price`), and
   `totalReturn = realized + unrealized`. Use time-weighted APY formula.
 - **Don't**: re-introduce
@@ -395,8 +377,8 @@ When reviewing changes that touch P&L code, verify:
    independently. Cycle rows and grand total agree by construction.
 7. **No synthetic fills in the ledger** (DCA-convert, consolidated, dry-run-buy
    were all sources of bugs). Use a separate state field for baselines.
-8. **Return percentages use `depositedCapital` as denominator**, not
-   `initialCapital`/`maxUsdcDeployed`/`currentCapital`.
+8. **Return percentages use time-weighted `averageCapital` (falling back to `depositedCapital`) as denominator**,
+   not `initialCapital`/`maxUsdcDeployed`/`currentCapital`.
 9. **`totalReturn = realizedReturn + unrealizedReturn`**, where
    `unrealizedReturn = position.unrealizedPnL + reserves × current_price`
    and `position.unrealizedPnL` comes from `valueHeldPosition`.
@@ -407,4 +389,4 @@ When reviewing changes that touch P&L code, verify:
     placed for `body.assetOnOrder = body.assetQty − planned_holdback`. A
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
     equal to `body.assetQty`.
-12. **A fee charged in the base asset is never quote dollars.** `isBaseAssetFee` / `quoteFeeOf` in `shared/cycle-pairing.mjs` is the one rule (the same one `baseFeeCashflow` uses, so it needs the fund's `baseCurrency`): such a row contributes its fee to reserves only. Cycle pairing (buy cost, sell proceeds), fee totals, position rebuild and `getBuyOrderConsumption` read it. Not yet converted: the synthetic-coverage buy correction (`buy-fill-correction.js`), manual-trade import cost sums and entry-tranche recovery, which still add `netFee` as dollars and only matter for a legacy base-fee row that is corrected or imported. Stored `bodyPnl` annotations written before this rule are frozen history and are not rewritten; only the unannotated pairing path and displays change.
+12. **A fee charged in the base asset is never quote dollars.** `isBaseAssetFee` / `quoteFeeOf` in `shared/cycle-pairing.mjs` is the one rule (the same one `baseFeeCashflow` uses, so it needs the fund's `baseCurrency`): such a row contributes its fee to reserves only. Cycle pairing (buy cost, sell proceeds), fee totals, position rebuild, `getBuyOrderConsumption`, buy-side synthetic-coverage correction (`src/ledger/buy-fill-correction.js`), manual-trade import (`src/ledger/manual-trade-import.js`), and entry-tranche recovery (`src/regime/regime-entry-tranche-recovery.js`) all read it. Stored `bodyPnl` annotations written before this rule are frozen history and are not rewritten; only the unannotated pairing path and displays change.

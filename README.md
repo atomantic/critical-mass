@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/3fefb540-2bed-4eca-b3e9-1191af08ecc1
 
 ## How It Works
 
-Each exchange fund runs one strategy. The **Regime strategy** is the primary, recommended mode:
+Each exchange fund runs the **Regime strategy**:
 
 ### Regime Strategy (Adaptive)
 
@@ -433,7 +433,7 @@ run against a disposable data directory, so they never touch your real `data/`.
 - **Rate limit tracking** - Backs off when approaching exchange limits
 - **Stale data protection** - Pauses if market data feed goes stale
 - **Dry-run mode** - Test configuration without real trades
-- **Order execution** - Regime entries use post-only limits. Regime body take-profit sells allow taker execution, and legacy regime take-profit sells can retry without post-only after a maker rejection; maker fees are not guaranteed for those exits.
+- **Order execution** - Regime entries use post-only limits. Regime body take-profit sells allow taker execution, so maker fees are not guaranteed for exits.
 - **Auto-sync** - Detects filled sell orders and updates fund balance
 - **Fee accounting** - Accurate cost basis including fees and rebates
 - **Automatic backups** - Periodic state backups with configurable retention
