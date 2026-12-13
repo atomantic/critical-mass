@@ -200,13 +200,14 @@ const createEngineStatePersistence = ({
    * in the fill ledger, taking each sell's annotations once per orderId.
    * The retired closed-trades.json audit log is never consulted (#2777).
    *
-   *   realizedPnL      = Σ per-sell bodyPnl (sell proceeds − prorated cost)
+   *   realizedPnL      = Σ per-sell bodyPnl (sell proceeds − the whole cost
+   *                      of what the sale took from its body)
    *   realizedAssetPnL = Σ bodyHoldbackAsset − Σ bodyReservesSoldAsset
    *                      + base-asset fee cashflow (negative when the
    *                      exchange took the fee in the base asset)
    *
-   * Held-back asset (reserves) is treated as zero-cost: the cost of the
-   * un-sold portion is charged to no sell and is implicitly written off. This
+   * Held-back asset (reserves) is zero-cost: the sale that created it paid
+   * back its purchase cost (shared/cycle-pairing.mjs priceSells). This
    * matches the engine's design contract — buy(n)→sell(1) per cycle — and
    * the per-cycle UI sums in RegimeDashboard.jsx are derived the same way,
    * so the dashboard total always agrees with the cycle row sums.

@@ -83,8 +83,8 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  * Legacy boolean closure is what can break it (a partly-sold order read as
  * fully closed).
  *
- * Reserves (realizedAssetPnL) are treated as zero-cost: the held-back
- * portion's cost is charged to no sell and is implicitly written off.
+ * Reserves (realizedAssetPnL) are zero-cost: the sale that created them is
+ * charged their purchase cost, so realizedPnL is the quote currency gained.
  *
  * Side-effect-free — safe to call on every status emit and state save.
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must

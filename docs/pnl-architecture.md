@@ -29,15 +29,42 @@ A body buys `body.assetQty` of asset, then places a TP for
   healthy 100% fill — NEVER `body.assetQty`.
 - The remainder, `body.assetQty − summary.totalSize`, is intentionally
   retained as asset-side profit (reserves).
-- Cost basis attributed to this sell is prorated:
-  `proratedCostBasis = body.costBasis × (summary.totalSize / body.assetQty)`.
-  Both this proration and the partial-vs-holdback classification below live
-  in `classifyTpFill` (`src/regime/regime-sell-booking.js`), shared by the live
-  body path and the merge-snapshot path.
+- The sale pays back the body's WHOLE cost:
+  `bodyPnl = proceeds − body.costBasis`. `bodyPnl` is therefore the quote
+  currency actually gained, and the held-back quantity moves to reserves at
+  zero cost. The cost charged and the partial-vs-holdback classification below
+  live in `classifyTpFill` (`src/regime/regime-sell-booking.js`), shared by the
+  live body path and the merge-snapshot path.
 
-The unattributed cost (the cost basis of the held-back portion) is
-implicitly written off — reserves carry forward as zero-cost. This is the
-design: the bot takes profit in BOTH dollars and asset.
+This is the design: the bot takes profit in BOTH dollars and asset. The dollar
+part is cash gained. The asset part is a quantity with no cost, valued at the
+current price wherever it is shown, so Total P&L moves with the market. No
+dollar value is recorded for holdback at sell time.
+
+Example: buy 1 at $100, TP sells 0.99 at $102. `bodyPnl` is
+`100.98 − 100 = $0.98` and reserves gain 0.01. At $102 the total is
+`0.98 + 0.01 × 102 = $2.00`, the whole gain of the trade, counted once.
+
+A true partial fill is the one case that prorates: it is charged
+`body.costBasis × (summary.totalSize / body.assetQty)`, books no holdback, and
+leaves the rest of the cost in the still-open body.
+
+#### Sales booked before issue #3052
+
+Until #3052 a closing sale was charged only the sold share of the body cost.
+The holdback's purchase cost was then charged nowhere, while the holdback
+itself was valued in full as reserves, so that part of the profit counted
+twice. In the example above the old booking was `100.98 − 99 = $1.98`, and the
+total read $3.00.
+
+New sell rows carry `holdbackCostCharged: true`. Rows without it are corrected
+when read, never rewritten: `priceSells` in `shared/cycle-pairing.mjs`
+subtracts `linked buy cost × holdback / linked size` from the annotated P&L
+when the sale's linked buy quantity equals sold + holdback − reserves sold. A
+sale whose links do not add up (its buys were later re-linked to another sale
+of the same body, or it has no links, like some merge-snapshot sales) keeps its
+booked P&L, because its true cost cannot be read back from the ledger. Funds
+with such sales still overstate realized profit by those sales' holdback cost.
 
 The "partial fill" case worth defending against is
 `summary.totalSize < body.assetOnOrder` (TP placed for X, exchange filled <X
@@ -99,7 +126,7 @@ open-buy cost is derived, since the held position is valued from the bodies. `cl
 ### Why per-sell annotations
 
 `bodyPnl` and `bodyHoldbackAsset` are written by the engine when a TP fills,
-using the body's prorated cost basis at sell time. They reflect the engine's
+from the body's cost basis at sell time. They reflect the engine's
 own ledger of "what this cycle netted." Reading them back is a true cycle-pair
 derivation.
 
@@ -108,8 +135,9 @@ derivation.
 takes ONE bodyPnl value per orderId — summing across partials would multiply
 the pnl by N. See the dedup logic in `computeRealizedFromCyclePairs`.
 
-For a sell without a P&L annotation, pairing charges linked buy cost only for
-the quantity sold. If a sell exceeds its positive linked buy quantity by more
+For a sell without a P&L annotation, pairing charges the whole cost of its
+linked buys; any linked quantity beyond the sold size is its zero-cost
+holdback. If a sell exceeds its positive linked buy quantity by more
 than the one-satoshi recovery tolerance, only the covered share of net proceeds
 is realized: `net proceeds × linked size / sold size − linked cost`. The
 uncovered quantity counts toward `unpairedSellQty` and the sale books no
@@ -392,4 +420,4 @@ When reviewing changes that touch P&L code, verify:
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
     equal to `body.assetQty`.
 12. **A fee charged in the base asset is never quote dollars.** `isBaseAssetFee` / `quoteFeeOf` in `shared/cycle-pairing.mjs` is the one rule (the same one `baseFeeCashflow` uses, so it needs the fund's `baseCurrency`): such a row contributes its fee to reserves only. Cycle pairing (buy cost, sell proceeds), fee totals, position rebuild, `getBuyOrderConsumption`, buy-side synthetic-coverage correction (`src/ledger/buy-fill-correction.js`), manual-trade import (`src/ledger/manual-trade-import.js`), and entry-tranche recovery (`src/regime/regime-entry-tranche-recovery.js`) all read it. Stored `bodyPnl` annotations written before this rule are frozen history and are not rewritten; only the unannotated pairing path and displays change.
-13. **A manual pair never turns a size mismatch into reserves by default.** `importPair` in `src/ledger/manual-trade-import.js` links the buy to the sell and, when the two sizes differ, records `consumedBy: { [sellOrderId]: min(buy, sell) }` on the buy. A buy larger than its sell keeps the unsold remainder in `heldOpenAssetQty` instead of booking it as zero-cost holdback. Only the operator's explicit `remainderAsReserves` choice keeps the plain link and the reserves outcome. The Manual Trades P&L column reads the same per-sell pairing figure as Filled Orders (`getSellRealizedPnL`).
+13. **A manual pair never turns a size mismatch into reserves by default.** `importPair` in `src/ledger/manual-trade-import.js` links the buy to the sell and, when the two sizes differ, records `consumedBy: { [sellOrderId]: min(buy, sell) }` on the buy. A buy larger than its sell keeps the unsold remainder in `heldOpenAssetQty` instead of booking it as zero-cost holdback. Only the operator's explicit `remainderAsReserves` choice keeps the plain link and the reserves outcome; the sale then pays back the buy's whole cost, so its P&L is the cash difference and the remainder is zero-cost reserves. The Manual Trades P&L column reads the same per-sell pairing figure as Filled Orders (`getSellRealizedPnL`).

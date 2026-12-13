@@ -1616,12 +1616,11 @@ const createOperatorActions = ({
    * holdback — but only for the BOUNDED, PLANNED fraction
    * calculateTakeProfitSize computes at TP-placement time. Leaving a stale
    * TP in place after growing assetQty would silently balloon that fraction
-   * past what was ever planned: at sell time `proratedCostBasis` shrinks
-   * (it's `costBasis × soldQty/assetQty`, and assetQty just grew) while the
-   * unsold remainder grows, so the new fill's real cost basis is never
-   * charged to `bodyPnl` and the fill's whole value leaks into
-   * `bodyHoldbackAsset` as fabricated zero-cost profit — inflating Total
-   * P&L.
+   * past what was ever planned: the stale TP would close the body having
+   * sold only its old size, so the whole new fill lands in
+   * `bodyHoldbackAsset` as reserves while `bodyPnl` is charged its cost —
+   * the fill is never offered for sale and realized P&L takes a loss the
+   * operator did not plan.
    *
    * Idempotent across a crash between this call succeeding (saveLiveState
    * below) and the caller's own fill-ledger linkage write, AND across

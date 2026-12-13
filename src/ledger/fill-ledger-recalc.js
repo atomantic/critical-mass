@@ -296,6 +296,7 @@ const ORDER_LEVEL_FIELDS = {
   sell: [
     'isBodyOwned', 'bodyId', 'bodyTier', 'isSatellite',
     'bodyCostBasis', 'bodyAvgPrice', 'bodyBtcQty', 'bodyHoldbackAsset', 'bodyReservesSoldAsset', 'bodyPnl', 'bodyBookedSize',
+    'holdbackCostCharged',
     'satellitePnl', 'satelliteHoldbackAsset', 'sellCorrectionPnlRemainder', 'partialFill', 'mergeSnapshot', 'untrackedSell',
   ],
 };

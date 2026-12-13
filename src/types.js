@@ -414,12 +414,13 @@
  * @property {string} [sellOrderId] - Buy only: TP sell order stamped when the TP is placed; the buy counts as closed only once that sell has fills
  * @property {Object<string, number>} [consumedBy] - Buy only: per-sell-order size consumed (sold + booked holdback), keyed by sell orderId; unconsumed remainder stays held open (#607)
  * @property {number} [consumedCostFraction] - Buy only, legacy: fraction of cost already consumed, used when no consumedBy record exists
- * @property {number} [bodyCostBasis] - Sell only: prorated body cost basis attributed to this sell
+ * @property {number} [bodyCostBasis] - Sell only: body cost charged to this sell (the whole body cost on a closing sale, the sold share on a partial)
  * @property {number} [bodyAvgPrice] - Sell only: bodyCostBasis / bodyBtcQty
  * @property {number} [bodyBtcQty] - Sell only: body asset quantity the cost basis covers
  * @property {number} [bodyHoldbackAsset] - Sell only: zero-cost asset reserve retained from the body (Σ per sell = realizedAssetPnL)
  * @property {number} [bodyReservesSoldAsset] - Sell only: excess a stale TP sold out of reserves, subtracted from realizedAssetPnL (#770)
- * @property {number} [bodyPnl] - Sell only: sell proceeds minus prorated cost; summed once per orderId into realizedPnL
+ * @property {number} [bodyPnl] - Sell only: sell proceeds minus bodyCostBasis; summed once per orderId into realizedPnL
+ * @property {boolean} [holdbackCostCharged] - Sell only: bodyPnl already charges the held-back quantity's cost, so cycle pairing must not charge it again (#3052)
  * @property {number} [bodyBookedSize] - Sell only: cumulative size booked so far, the marker for additive partial-fill bookings
  * @property {number} [satellitePnl] - Sell only: satellite equivalent of bodyPnl
  * @property {number} [satelliteHoldbackAsset] - Sell only: satellite equivalent of bodyHoldbackAsset

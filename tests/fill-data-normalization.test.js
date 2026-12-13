@@ -447,8 +447,8 @@ describe('Offline full-TP startup recovery avoids freezePartialSellFill (#2808)'
       const pos = eng._getPositionState();
       assert.equal(pos.celestialBodies.length, 0, 'completed body closed, not re-listed as partial');
       near(pos.realizedAssetPnL, 0.001, 'designed holdback booked as asset reserves');
-      // Prorated cost basis = 500 * (0.009 / 0.01) = 450; proceeds = 459 - 0.45 = 458.55; pnl = 8.55
-      near(pos.realizedPnL, 8.55, 'realized USD P&L accounts for prorated cost and totalFees');
+      // The closing sale pays back the whole 500 cost; proceeds = 459 - 0.45 = 458.55; pnl = -41.45
+      near(pos.realizedPnL, -41.45, 'realized USD P&L charges the whole body cost and totalFees');
     });
   }
 });

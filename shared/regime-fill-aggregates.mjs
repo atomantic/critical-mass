@@ -9,7 +9,7 @@ const FIELDS = [
   'quoteAmount', 'fee', 'netFee', 'feeAsset', 'sellOrderId', 'bodyId', 'isBodyOwned', 'isSatellite',
   'bodyPnl', 'satellitePnl', 'bodyHoldbackAsset', 'satelliteHoldbackAsset',
   'bodyReservesSoldAsset', 'bodyCostBasis', 'satelliteCostBasis', 'duplicateTpNote',
-  'untrackedSell', 'fillTimeMs',
+  'untrackedSell', 'fillTimeMs', 'holdbackCostCharged',
 ]
 const project = row => Object.fromEntries(FIELDS.filter(field => field in row).map(field => [field, row[field]]))
 const cycleNumber = id => parseInt((id || '').replace('cycle-', ''), 10) || 0
@@ -130,7 +130,14 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
     const display = project(row)
     const paired = row.side === 'sell' ? pairing.sells.get(sellPairKey(row)) : null
     if (paired) {
-      if (paired.pnl != null) display.bodyPnl = paired.pnl
+      // The stamped pnl already charges the holdback's cost; flag it so a
+      // client that pairs these rows again does not charge it twice.
+      if (paired.pnl != null) {
+        display.bodyPnl = paired.pnl
+        display.holdbackCostCharged = true
+        // Keep the cost shown beside that pnl in step with it.
+        if (paired.costBasis != null) display[display.bodyCostBasis == null && display.satelliteCostBasis != null ? 'satelliteCostBasis' : 'bodyCostBasis'] = paired.costBasis
+      }
       display.bodyHoldbackAsset = paired.holdback
       display.bodyReservesSoldAsset = paired.reservesSold
       // The projection drops consumedBy, so the client cannot re-link buys.

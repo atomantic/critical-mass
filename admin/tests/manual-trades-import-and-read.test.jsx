@@ -128,7 +128,7 @@ it('says a larger buy keeps its remainder open and sends the reserves choice onl
   const reserves = screen.getByLabelText('Book the remainder as reserves')
   expect(reserves.checked).toBe(false)
   fireEvent.click(reserves)
-  expect(screen.getByText('0.50000000 BTC of the buy is booked as zero-cost reserves and counts as profit.')).toBeTruthy()
+  expect(screen.getByText('0.50000000 BTC of the buy is booked as zero-cost reserves, so the sale is charged the whole buy.')).toBeTruthy()
   await act(async () => { click('Import Pair') })
   expect(await posts(api, 'manual-trade-pair')[0].json()).toEqual({
     buyOrderId: bigBuy.orderId, sellOrderId: halfSell.orderId, note: '', remainderAsReserves: true,

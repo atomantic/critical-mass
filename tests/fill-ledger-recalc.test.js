@@ -249,9 +249,9 @@ describe('Recalculate Completed Cycles rows (issue #2603)', () => {
   const bodyFixture = () => [
     fill('ba1', 'buy', 'o-ba1', 0.002, 100000, 1000, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
     fill('ba2', 'buy', 'o-ba2', 0.002, 99000, 1100, 'cycle-1', body('body-a', { sellOrderId: 'o-tp-a' })),
-    fill('sa', 'sell', 'o-tp-a', 0.0035, 104000, 2000, 'cycle-1', body('body-a', { bodyPnl: 12.5, bodyHoldbackAsset: 0.0005 })),
+    fill('sa', 'sell', 'o-tp-a', 0.0035, 104000, 2000, 'cycle-1', body('body-a', { bodyPnl: 12.5, bodyHoldbackAsset: 0.0005, holdbackCostCharged: true })),
     fill('bb1', 'buy', 'o-bb1', 0.001, 98000, 3000, 'cycle-2', body('body-b', { sellOrderId: 'o-tp-b' })),
-    fill('sb', 'sell', 'o-tp-b', 0.0009, 103000, 4000, 'cycle-2', body('body-b', { bodyPnl: 6, bodyHoldbackAsset: 0.0001 })),
+    fill('sb', 'sell', 'o-tp-b', 0.0009, 103000, 4000, 'cycle-2', body('body-b', { bodyPnl: 6, bodyHoldbackAsset: 0.0001, holdbackCostCharged: true })),
     fill('c1', 'buy', 'o-c1', 0.002, 90000, 5000, 'cycle-3', { sellOrderId: 'o-tp-c' }),
     fill('sc', 'sell', 'o-tp-c', 0.002, 95000, 6000, 'cycle-3'),
     fill('bd1', 'buy', 'o-bd1', 0.005, 97000, 7000, 'cycle-4', body('body-c', { sellOrderId: 'o-tp-d' })),

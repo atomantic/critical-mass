@@ -340,7 +340,7 @@ describe('buildStoppedRegimeStatus — disk-backed (requireExistingState + real 
       price: '105000', size: '0.0009', totalCommission: '0.10', rebate: '0',
       liquidityIndicator: 'TAKER', tradeTime: '2025-01-01T01:00:00Z',
     });
-    ledger.annotateFillsByOrderId('e2e-tp-order', { bodyPnl: 3.15, bodyHoldbackAsset: 0.0001, isBodyOwned: true });
+    ledger.annotateFillsByOrderId('e2e-tp-order', { bodyPnl: 3.15, bodyHoldbackAsset: 0.0001, isBodyOwned: true, holdbackCostCharged: true });
     ledger.persist();
 
     const status = buildStoppedRegimeStatus('coinbase', 'BTC-USD', { mode: 'ENGINE_DOWN', requireExistingState: true });
