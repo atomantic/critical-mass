@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const { getFillLedgerPath } = require('../src/ledger/fill-ledger');
 const { atomicWriteSync } = require('../src/storage/durable-write');
 const { planRelink } = require('../src/ledger/fill-relink');
+const { loadFundRegimeStateReadOnly } = require('../src/regime/regime-state-store');
 
 const main = () => {
   const [exchange, pair, baseAsset, flag] = process.argv.slice(2);
@@ -25,16 +26,20 @@ const main = () => {
   }
   const file = getFillLedgerPath(exchange, pair);
   const fills = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const plan = planRelink(fills, baseAsset);
+  // The bodies say how much is really held; the ledger may hold more open.
+  const state = loadFundRegimeStateReadOnly(exchange, pair);
+  const heldQty = (state?.position?.celestialBodies || []).reduce((sum, body) => sum + (body.assetQty || 0), 0);
+  const plan = planRelink(fills, baseAsset, { heldQty });
   const money = (n) => (n == null ? 'none' : n.toFixed(2));
 
   console.log(`${exchange} ${pair}: ${plan.sales.length} sales, ${plan.changedBuys.size} buy orders to re-link`);
   console.log(`  per-sale realized: ${money(plan.before.realizedPnL)} -> ${money(plan.after.realizedPnL)}`);
-  console.log(`  reserves: ${plan.before.realizedAssetPnL} -> ${plan.after.realizedAssetPnL}; held open: ${plan.before.heldOpenAssetQty} -> ${plan.after.heldOpenAssetQty}`);
+  console.log(`  reserves: ${plan.before.realizedAssetPnL} -> ${plan.after.realizedAssetPnL}; held open: ${plan.before.heldOpenAssetQty} -> ${plan.after.heldOpenAssetQty} (bodies hold ${heldQty})`);
   const moved = plan.sales.filter(s => Math.abs((s.before ?? 0) - s.after) >= 0.005)
     .sort((a, b) => Math.abs((b.before ?? 0) - b.after) - Math.abs((a.before ?? 0) - a.after));
   console.log(`  ${moved.length} sales change; largest:`);
   for (const s of moved.slice(0, 10)) console.log(`    ${new Date(s.timestamp).toISOString().slice(0, 10)}  size ${s.size}  ${money(s.before)} -> ${money(s.after)}`);
+  if (plan.lateQty > 0) console.log(`  ${plan.lateQty} ${baseAsset} was sold or held back before the ledger shows it bought; those sales take the earliest later buys`);
   if (!plan.closes) {
     console.log(`  DOES NOT CLOSE: ${plan.shortSales.length} sales short of buys, ${plan.leftoverQty} ${baseAsset} of closed buys left over`);
     for (const s of plan.shortSales) console.log(`    sale ${s.orderId} short ${s.qty}`);
