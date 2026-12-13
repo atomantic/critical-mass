@@ -60,7 +60,9 @@ async function main() {
       await waitFor('(async () => !!(await window.__celestialProjection("#' + id + '", 0))?.count)()');
       for (const elapsed of [0, 35, 90, 210, 480, 1300]) {
         const projection = await browser.evaluate('window.__celestialProjection("#' + id + '", ' + elapsed + ')');
-        const { count, bounds, camera } = projection;
+        const { count, wireframes, bounds, camera } = projection;
+        // Two orders of four wireframe meshes each (issue #3079).
+        assert.equal(wireframes, id === 'celestial-incoming' ? 8 : 0, id + ': incoming order meshes');
         assert.ok(count > 0 && camera.every(Number.isFinite), id + ': scene must have finite camera and meshes');
         for (const [edge, value] of Object.entries(bounds)) {
           assert.ok(Number.isFinite(value) && Math.abs(value) <= PADDING_LIMIT, id + ' t=' + elapsed + ': projected ' + edge + '=' + value + ' falls outside the preview');

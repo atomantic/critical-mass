@@ -67,8 +67,10 @@ window.__celestialProjection = async (selector, elapsed = 0) => {
   scene.updateMatrixWorld(true)
   const tanV = Math.tan((camera.fov * Math.PI) / 360)
   const meshes = []
+  let wireframes = 0 // only incoming orders draw wireframe meshes
   scene.traverse(obj => {
     if (!obj.isMesh || !obj.geometry) return
+    if (obj.material?.wireframe) wireframes++
     for (let node = obj; node; node = node.parent) if (!node.visible) return
     if (obj.material?.visible === false) return
     obj.geometry.boundingSphere ??= (obj.geometry.computeBoundingSphere(), obj.geometry.boundingSphere)
@@ -83,7 +85,7 @@ window.__celestialProjection = async (selector, elapsed = 0) => {
     minX: Math.min(acc.minX, m.minX), maxX: Math.max(acc.maxX, m.maxX),
     minY: Math.min(acc.minY, m.minY), maxY: Math.max(acc.maxY, m.maxY),
   }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity })
-  return { count: meshes.length, bounds, nearest: Math.min(...meshes.map(m => m.viewDepth)), camera: camera.position.toArray(), aspect: camera.aspect }
+  return { count: meshes.length, wireframes,bounds, nearest: Math.min(...meshes.map(m => m.viewDepth)), camera: camera.position.toArray(), aspect: camera.aspect }
 }
 
 function Fixture() {
