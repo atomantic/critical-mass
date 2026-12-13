@@ -340,6 +340,19 @@ describe('dca-converter fund routing (issue #414)', () => {
     assert.equal(position.capitalHistory, undefined);
   });
 
+  it('mergeToRegime does not double count a creation seed equal to the DCA allocation (#3053)', () => {
+    const configUtils = require('../src/config/config-utils');
+    configUtils.getRegimeConfig = () => ({ ...configUtils.REGIME_DEFAULTS, maxUsdcDeployed: 1000, depositedCapital: 1000 });
+    delete require.cache[DCA_CONVERTER];
+    const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('seed') });
+
+    require('../src/dca-legacy/dca-converter').mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+
+    const { position } = JSON.parse(fs.readFileSync(path.join(dir, 'regime-state.json'), 'utf8'));
+    assert.equal(position.depositedCapital, 1000);
+    assert.equal(position.capitalHistory, undefined);
+  });
+
   it('mergeToRegime backs up and merges into the requested fund only', () => {
     seedFund(DEFAULT_PAIR, { orders: sampleOrders('btc') });
     seedFund(OTHER_PAIR, { orders: sampleOrders('eth') });
