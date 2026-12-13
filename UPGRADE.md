@@ -119,8 +119,10 @@ zero-cost quantity valued at the current price.
 No migration runs and no file is rewritten. Past sales are corrected when they
 are read, from the buys the ledger links to each sale. An older sale whose buy
 links no longer add up to what it sold and held back keeps the figure it was
-booked with, so a fund with such sales still overstates realized profit by a
-smaller amount.
+booked with. The fund total does not depend on those links: it is sales −
+buys + the cost of the open position, read straight from the ledger. Where the
+sales listed in Filled Orders add up to something else, one line under the
+total shows the difference.
 
 Two things do not correct themselves:
 

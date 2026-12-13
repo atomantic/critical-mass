@@ -18,8 +18,11 @@ const EMPTY = []
 
 function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldback, asset, fundWide, quoteCurrency }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
-  const { realizedReturn, reservesValue, priceUnknown, lastPrice } = useContext(FundReturnsContext)
+  const { realizedReturn, unattributedReturn, reservesValue, priceUnknown, lastPrice } = useContext(FundReturnsContext)
   const quotePnl = fundWide ? (realizedReturn ?? totalPnl) : totalPnl
+  // The fund total is cash gained (sales − buys + the open position's cost).
+  // Older sales that lost their buy links make the rows sum to something else.
+  const unattributed = fundWide && Math.abs(unattributedReturn || 0) >= 0.005 ? unattributedReturn : 0
   // A cycle or order-ID filter has its own holdback quantity. Use the fund's
   // market mark for that subset and the server's valuation for the full fund.
   const reservesUsd = fundWide ? reservesValue : totalHoldback * lastPrice
@@ -30,6 +33,7 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
   const showReserves = totalHoldback !== 0
   const reservesClass = totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'
   return (
+    <>
     <div className="flex items-center justify-between px-2 py-1.5 bg-gray-700/30 rounded-sm text-xs">
       <span className="text-gray-400">{plural(shownSellCount, "sell")} across {plural(shownCycleCount, "cycle")}</span>
       <span className="font-mono">
@@ -52,6 +56,15 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
         )}
       </span>
     </div>
+    {unattributed !== 0 && (
+      <div className="px-2 pt-1 text-[11px] text-gray-400">
+        Total is sales − buys + cost of the open position. The sales below add up to{' '}
+        <span className="font-mono">{formatMoney(quotePnl - unattributed, { signed: true })}</span>; the other{' '}
+        <span className={`font-mono ${pnlColorClass(unattributed)}`}>{formatMoney(unattributed, { signed: true })}</span>{' '}
+        is not tied to one sale, because older sales lost their buy links.
+      </div>
+    )}
+    </>
   )
 }
 

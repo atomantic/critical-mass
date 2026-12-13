@@ -85,10 +85,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     isDryRun, market, position, regime, health, dryRunState, pendingOrdersList, placementIntents,
     buysPaused, isDrainingOrClosed, apy, tpOptimizer, sizeOptimizer, risk, riskPosition, riskConfig, macroConfig,
   } = useDerivedDashboardStatus(status, config)
-  const { realizedReturn, reservesValue, priceUnknown } = apy
+  const { realizedReturn, unattributedReturn, reservesValue, priceUnknown } = apy
   const lastPrice = market.lastPrice
-  const fundReturns = useMemo(() => ({ realizedReturn, reservesValue, priceUnknown, lastPrice }),
-    [realizedReturn, reservesValue, priceUnknown, lastPrice])
+  const fundReturns = useMemo(() => ({ realizedReturn, unattributedReturn, reservesValue, priceUnknown, lastPrice }),
+    [realizedReturn, unattributedReturn, reservesValue, priceUnknown, lastPrice])
   // The celestial scene reads the price from a stable cell, so ticks never re-render it.
   const celestialPrice = useLivePrice(lastPrice)
   // Clicking a body filters Open Orders to its take-profit; clicking it again clears the filter.

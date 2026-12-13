@@ -2,6 +2,7 @@ import React from 'react'
 import { expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
+import { FundReturnsContext } from '../src/components/regime/FundReturnsContext'
 
 
 it('shows exact cycle and grand totals when a fragmented sell has no display rows', () => {
@@ -67,4 +68,24 @@ it('shows each cycle row\'s total cost, average entry and average exit from the 
   expect(line('Avg exit ')).toEqual(['$110.00'])
   // The closed cycle's sales reconcile to its P&L: proceeds − cost of sold.
   expect(screen.getByText(/^Sold/).textContent).toBe('Sold $165.00 − cost of sold $157.00 = +$8.00')
+})
+
+it('explains the part of the fund total that no single sale accounts for', () => {
+  const aggregates = {
+    fillCount: 2, cycleCount: 1, sellOrderCount: 1, latestCycleId: 'cycle-1', totalPnl: 8, totalHoldback: 0,
+    cycles: [{ cycleId: 'cycle-1', entryCount: 1, exitCount: 1, totalBought: 1, totalCost: 100, totalSold: 1, totalProceeds: 108, soldProceeds: 108, totalPnl: 8 }],
+    fillCycleGroups: [{ cycleId: 'cycle-1', sellCount: 1, buyCount: 1, totalSize: 1, totalPnl: 8, totalHoldback: 0, minTs: 1, maxTs: 2 }],
+    fillCycleCount: 1,
+  }
+  const section = returns => (
+    <FundReturnsContext.Provider value={{ reservesValue: 0, priceUnknown: false, lastPrice: 100, ...returns }}>
+      <FilledOrdersSection liveFills={[]} fillAggregates={aggregates} isDryRun={false} dryRunFilled={[]} pendingOrdersList={[]} asset="BTC" />
+    </FundReturnsContext.Provider>
+  )
+  const { unmount } = render(section({ realizedReturn: 5, unattributedReturn: -3 }))
+  const note = screen.getByText(/older sales lost their buy links/)
+  expect(note.textContent).toContain('The sales below add up to +$8.00; the other -$3.00 is not tied to one sale')
+  unmount()
+  render(section({ realizedReturn: 8, unattributedReturn: 0 }))
+  expect(screen.queryByText(/older sales lost their buy links/)).toBeNull()
 })

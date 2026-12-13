@@ -27,10 +27,10 @@
  *     orderId (it is written identically to every partial row). A sale's pnl
  *     charges the whole cost of what it took out of a body — sold quantity
  *     plus booked holdback — so reserves are zero-cost. Rows flagged
- *     `holdbackCostCharged` already do; an older annotation charged only the
- *     sold share, so its holdback's cost (holdback × the linked buys' average
- *     cost) is subtracted here when the linked buy quantity equals sold +
- *     holdback − reserves sold, and left as booked when the links do not add up.
+ *     `holdbackCostCharged` already do. An older annotation charged only the
+ *     sold share, so when its linked buy quantity equals sold + holdback −
+ *     reserves sold, the sale is priced here as net proceeds minus the linked
+ *     buys' cost; when the links do not add up it is left as booked.
  *     Without an annotation, pnl is net proceeds minus the linked buys' whole
  *     cost. A buy's `consumedBy` record limits its linked share. When the
  *     sale exceeds positive linked size by more than SIZE_EPSILON, prorate
@@ -463,25 +463,19 @@ function linkBuysToSells(buys, sells, redirects) {
 }
 
 /**
- * Cost of a sell's held-back quantity that its annotation never charged.
- *
- * A closing sale pays back its body's whole cost, so the holdback is zero-cost
- * reserves. Sells booked before `holdbackCostCharged` existed were charged
- * only the sold share, leaving the holdback's purchase cost in no figure. This
- * is that missing cost, priced from the buys the sale actually consumed. It is
- * zero when the row already charged it, booked no holdback, or its buy links
- * do not add up to what the sale took from its body (sold + holdback, less
- * anything drawn from reserves) — older sales whose buys were later re-linked
- * to another sale of the same body. Those keep their booked P&L, because
- * their true cost cannot be read back from the ledger.
+ * Whether a sell's buy links add up to exactly what the sale took from its
+ * body: sold + holdback, less anything drawn from reserves. Then the linked
+ * buys' cost is the cash the sale paid back, and the sale is priced from it.
+ * Links that do not add up belong to older sales whose buys were later
+ * re-linked to another sale of the same body; their true cost cannot be read
+ * back from the ledger.
  * @param {any} sell - PairedSell with holdback already resolved
- * @returns {number}
+ * @returns {boolean}
  */
-function unchargedHoldbackCost(sell) {
-  if (sell.holdbackCostCharged || !(sell.holdback > 0) || !(sell.linkedSize > 0)) return 0;
+function hasCleanLinks(sell) {
+  if (!(sell.linkedSize > 0)) return false;
   const takenFromBody = sell.size + sell.holdback - sell.reservesSold;
-  if (Math.abs(sell.linkedSize - takenFromBody) > LINKED_SIZE_TOLERANCE) return 0;
-  return sell.linkedCost * (sell.holdback / sell.linkedSize);
+  return Math.abs(sell.linkedSize - takenFromBody) <= LINKED_SIZE_TOLERANCE;
 }
 
 function priceSells(sells) {
@@ -506,9 +500,16 @@ function priceSells(sells) {
       sell.holdback = Math.max(0, sell.linkedSize - sell.size);
     }
     if (sell.hasPnlAnnotation) {
-      const holdbackCost = unchargedHoldbackCost(sell);
-      sell.pnl = sell.annotatedPnl - holdbackCost;
-      if (holdbackCost > 0 && sell.costBasis != null) sell.costBasis += holdbackCost;
+      // A row booked before `holdbackCostCharged` existed charged only the
+      // sold share of its body, and its body cost could differ from what the
+      // buys cost. With clean links it is priced from the buys it consumed;
+      // otherwise it keeps its booked P&L.
+      if (!sell.holdbackCostCharged && hasCleanLinks(sell)) {
+        sell.pnl = sell.proceeds - sell.linkedCost;
+        if (sell.costBasis != null) sell.costBasis = sell.linkedCost;
+      } else {
+        sell.pnl = sell.annotatedPnl;
+      }
     } else if (sell.linkedSize > 0 && sell.size > sell.linkedSize + SIZE_EPSILON) {
       sell.pnlProceeds = sell.proceeds * (sell.linkedSize / sell.size);
       sell.pnl = sell.pnlProceeds - sell.linkedCost;

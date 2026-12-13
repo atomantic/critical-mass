@@ -42,6 +42,7 @@ const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calc
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
+const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
 const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking, valueHeldPosition } = require('../ledger/apy-calculator');
 const { tradeEvents } = require('../trade-events');
 const dryRunState = require('../engine/dry-run-state');
@@ -2304,8 +2305,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   fillLedger.setBuyCorrectionHandler(correction => {
     const next = projectBuyCorrection(positionState, correction);
     const derived = fillLedger.getDerivedRealizedPnL();
-    next.realizedPnL = derived.realizedPnL;
-    next.realizedAssetPnL = derived.realizedAssetPnL;
+    applyDerivedRealized(next, derived);
     saveFundRegimeState(exchange, pair, { position: next, regime: regimeDetector.getState(),
       tpOptimizer: tpOptimizer.exportState(), sizeOptimizer: sizeOptimizer.exportState() });
     // Keep existing body references alive for any suspended fill/cancel path.
@@ -2322,8 +2322,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const next = structuredClone(positionState);
     next.appliedSellCorrections = [...new Set([...(next.appliedSellCorrections || []), correction.id])];
     const derived = fillLedger.getDerivedRealizedPnL();
-    next.realizedPnL = derived.realizedPnL;
-    next.realizedAssetPnL = derived.realizedAssetPnL;
+    applyDerivedRealized(next, derived);
     saveFundRegimeState(exchange, pair, { position: next, regime: regimeDetector.getState(),
       tpOptimizer: tpOptimizer.exportState(), sizeOptimizer: sizeOptimizer.exportState() });
     const bodies = positionState.celestialBodies;

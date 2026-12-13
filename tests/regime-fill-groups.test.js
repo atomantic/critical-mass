@@ -327,9 +327,9 @@ test('#697 parity: a realistic fully-annotated ledger realizes the same totals o
   const ledger = newLedger();
   buildRealisticCycleLedger(ledger);
   // The fixture's annotations sum to 14.59 and predate holdbackCostCharged, so
-  // each closing sale whose buy links add up is also charged its holdback's
-  // cost from those buys (issue #3052). Reserves never move.
-  const { server } = await assertParity(ledger, { realizedPnL: -9.59, realizedAssetPnL: 0.00027 });
+  // each sale whose buy links add up is priced from those buys instead: net
+  // proceeds − their whole cost (issue #3052). Reserves never move.
+  const { server } = await assertParity(ledger, { realizedPnL: -8.86, realizedAssetPnL: 0.00027 });
   assert.equal(server.heldOpenAssetQty, 0.0025);
   assert.equal(server.unpairedSellQty, 0);
 });

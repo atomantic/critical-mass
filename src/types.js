@@ -328,6 +328,7 @@
  * @property {number} unrealizedPnL - Current unrealized P&L
  * @property {number} realizedPnL - Cumulative realized P&L in USD
  * @property {number} realizedAssetPnL - Cumulative realized P&L in BTC (holdback reserves)
+ * @property {LedgerCash} [ledgerCash] - Ledger sums behind the cash-basis realized figure (cashRealizedPnL)
  * @property {number} assetOnOrder - BTC currently in open sell orders
  * @property {number} maxDrawdownSeen - Maximum drawdown observed
  * @property {{peakEquity: number|null, maxDrawdownSeen: number, isDrawdownPaused: boolean, drawdownPausedAt: number|null, capitalBase: number|null, equityDepleted: boolean}|null} [drawdownGuard] - Persisted drawdown-guard tracker (risk-manager getPersistedState; fund-equity unit)
@@ -451,8 +452,16 @@
  */
 
 /**
+ * @typedef {Object} LedgerCash
+ * @property {number} netCash - Net proceeds of tracked, priced sells − cost of booked buys
+ * @property {number} trackedAsset - Booked buy size − tracked sell size + base-asset fees
+ * @property {number} boughtAsset - Booked buy size
+ */
+
+/**
  * @typedef {Object} StatusReturns
  * @property {number} realizedReturn - Quote-currency profit already realized
+ * @property {number} [unattributedReturn] - Part of realizedReturn no single sale accounts for (older buy links lost)
  * @property {number} unrealizedReturn - Held position P&L plus marked reserves
  * @property {number} totalReturn - Realized and unrealized returns combined
  * @property {number} reservesValue - Marked value of reserve inventory

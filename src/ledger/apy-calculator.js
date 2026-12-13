@@ -10,6 +10,7 @@ const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { createContextLogger } = require('../logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
 const { resolveDepositedCapital, averageDepositedCapital, recordCapitalChange } = require('./deposited-capital');
+const { cashRealizedPnL } = require('./fill-ledger-realized');
 const { unrealizedAt } = require('../../shared/mark-to-market.mjs');
 
 /**
@@ -68,8 +69,11 @@ const resolveWindowEnd = (positionState) =>
 
 /**
  * Return decomposition (pure, unrounded):
- *   - realizedReturn (USD): position.realizedPnL — proceeds − cost on sells
- *     already executed. Locked in.
+ *   - realizedReturn (USD): cash gained on sells already executed — net
+ *     proceeds − what was spent on buys + the open bodies' cost
+ *     (cashRealizedPnL). Locked in.
+ *   - unattributedReturn (USD): realizedReturn − position.realizedPnL, the
+ *     part no single sale accounts for because older buy links were lost.
  *   - unrealizedReturn (USD): the held position's unrealized P&L
  *     (valueHeldPosition: Σ body qty × price − Σ body cost) plus reserves ×
  *     price (reserves are zero-cost). Moves with the market; not yet locked in.
@@ -87,19 +91,23 @@ const resolveWindowEnd = (positionState) =>
  * @param {Object} positionState
  * @param {Object} config
  * @param {Object} marketState
- * @returns {{realizedReturn: number, unrealizedReturn: number, totalReturn: number,
+ * @returns {{realizedReturn: number, unattributedReturn: number, unrealizedReturn: number, totalReturn: number,
  *   realizedReturnPercent: number, unrealizedReturnPercent: number,
  *   totalReturnPercent: number, reservesValue: number, priceUnknown: boolean, capitalBasis: number,
  *   averageCapital?: number}}
  */
 const decomposeReturns = (positionState, config, marketState) => {
   const { depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
-  const realizedReturn = positionState.realizedPnL || 0;
   const currentPrice = marketState?.lastPrice || 0;
   // Reserves are zero-cost (the sale that created them paid back their
   // cost, docs/pnl-architecture.md), so their whole market value is return.
   const reservesQty = positionState.realizedAssetPnL || 0;
   const held = valueHeldPosition(positionState, currentPrice);
+  // Cash gained, read off the ledger and the open bodies' cost, so it is
+  // right even where an older sale lost its buy links. The per-sale figures
+  // sum to position.realizedPnL; the difference is unattributedReturn.
+  const realizedReturn = cashRealizedPnL(positionState, held);
+  const unattributedReturn = roundUSDC(realizedReturn - (positionState.realizedPnL || 0));
   const priceUnknown = !(currentPrice > 0) && (reservesQty !== 0 || held.qty > 0 || held.cost > 0);
   const reservesValue = priceUnknown ? 0 : reservesQty * currentPrice;
   // The held position is valued exactly as the engine tick values it, so APY,
@@ -114,6 +122,7 @@ const decomposeReturns = (positionState, config, marketState) => {
   return {
     ...(averageCapital ? { averageCapital: roundUSDC(averageCapital) } : {}),
     realizedReturn,
+    unattributedReturn,
     unrealizedReturn,
     totalReturn,
     reservesValue,
@@ -150,11 +159,11 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const windowEnd = resolveWindowEnd(positionState);
   const startTime = positionState.engineStartTime;
   const { maxUsdcDeployed, depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
-  const { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent, averageCapital } =
+  const { realizedReturn, unattributedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent, averageCapital } =
     decomposeReturns(positionState, config, marketState);
   /** @type {import('../types').StatusReturns} */
   const returns = {
-    realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis,
+    realizedReturn, unattributedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis,
     ...(averageCapital ? { averageCapital } : {}),
   };
 

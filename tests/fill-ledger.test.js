@@ -3723,7 +3723,7 @@ describe('Fill Ledger', () => {
       ledger.getDerivedRealizedPnL();
       const countAfterCacheHit = ledger._test.getRealizedRecomputeCount();
 
-      ledger.annotateFillsByOrderId('ann-tp-1', { bodyPnl: 3.33, bodyHoldbackAsset: 0, isBodyOwned: true });
+      ledger.annotateFillsByOrderId('ann-tp-1', { bodyPnl: 3.33, bodyHoldbackAsset: 0, isBodyOwned: true, holdbackCostCharged: true });
       const after = ledger.getDerivedRealizedPnL();
 
       assert.equal(ledger._test.getRealizedRecomputeCount(), countAfterCacheHit + 1,
@@ -3748,6 +3748,7 @@ describe('Fill Ledger', () => {
       // since bodyPnl feeds computeRealizedFromCyclePairs.
       const [sellFill] = ledger.getFillsForOrder('md-tp-1');
       sellFill.bodyPnl = 9.99;
+      sellFill.holdbackCostCharged = true;
       ledger.markDirty();
 
       const after = ledger.getDerivedRealizedPnL();

@@ -75,6 +75,17 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  *                          ledgerNetAsset; broken out so position coverage
  *                          can attribute the gap they open instead of the
  *                          engine guessing which holding they drew down.
+ *   ledgerCash           = what `cashRealizedPnL` below needs:
+ *                          netCash — Σ net proceeds of tracked, priced sells
+ *                          − Σ cost of buys the engine has booked (owned by a
+ *                          body or linked to a sale); plus the open bodies'
+ *                          cost it is the cash the fund has gained, whatever
+ *                          the buy-to-sell links say. A buy row still waiting
+ *                          to be booked into a body is left out, so the
+ *                          figure does not dip while a fill is in flight.
+ *                          trackedAsset — Σ booked buy size − Σ tracked sell
+ *                          size + base-asset fees; boughtAsset — Σ booked buy
+ *                          size.
  *
  * Every body sale records sold + booked holdback as consumed, so wherever
  * sells were booked with `consumedBy` records,
@@ -90,19 +101,75 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must
  *   yield a fresh iterator on every call
  * @param {string} [baseCurrency] - Fund base, used to distinguish fees in other assets
- * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenAssetQty: number, ledgerNetAsset: number, unpairedSellQty: number, untrackedSellQty: number}}
+ * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenAssetQty: number, ledgerNetAsset: number, ledgerCash: import('../types').LedgerCash, unpairedSellQty: number, untrackedSellQty: number}}
  */
+/**
+ * Whether the engine has booked a buy order: a body owns it or a sale has
+ * consumed some of it. A row that is neither is a fill still on its way into
+ * a body.
+ * @param {any} buy - PairedBuy from cycle pairing
+ * @returns {boolean}
+ */
+const isBookedBuy = (buy) => Boolean(buy.isBodyOwned || buy.bodyId || buy.sellOrderId
+  || buy.pairedSellOrderIds.length > 0 || buy.consumedBy || buy.consumedCostFraction > 0);
+
+/**
+ * Copy the ledger-derived realized figures onto a position.
+ * @param {any} position
+ * @param {{realizedPnL: number, realizedAssetPnL: number, ledgerCash?: import('../types').LedgerCash}} derived
+ */
+const applyDerivedRealized = (position, derived) => {
+  position.realizedPnL = derived.realizedPnL;
+  position.realizedAssetPnL = derived.realizedAssetPnL;
+  position.ledgerCash = derived.ledgerCash;
+};
+
+// The ledger's asset may differ from bodies + reserves by this share of
+// everything the fund ever bought before the cash figure is distrusted.
+const LEDGER_ASSET_TOLERANCE = 0.001;
+
+/**
+ * Cash the fund has gained: every priced sale's net proceeds, less what was
+ * spent on buys, plus the cost still sitting in the open position. It needs
+ * no buy-to-sell links, so it stays true where older links were lost; the
+ * per-sale figures (`realizedPnL`) can differ from it by exactly that loss.
+ *
+ * It is only true when the ledger holds every buy, so it is used when the
+ * ledger's asset equals the open position plus reserves. A fund whose ledger
+ * is missing buys (asset that arrived without a buy row) or has no ledger
+ * cash figure (dry run) keeps `realizedPnL`.
+ * @param {any} position
+ * @param {{qty: number, cost: number}} held - the open position (valueHeldPosition)
+ * @returns {number}
+ */
+const cashRealizedPnL = (position, held) => {
+  const booked = position?.realizedPnL || 0;
+  const cash = position?.ledgerCash;
+  if (!cash || !(cash.boughtAsset > 0)) return booked;
+  const gap = cash.trackedAsset - (held.qty || 0) - (position.realizedAssetPnL || 0);
+  if (Math.abs(gap) > cash.boughtAsset * LEDGER_ASSET_TOLERANCE) return booked;
+  return roundUSDC(cash.netCash + (held.cost || 0));
+};
+
 const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // Pairing and per-sell pnl/holdback come from the shared rule set the
-  // dashboard's Filled Orders rows also use (issue #697), so the Position
-  // card and the Filled Orders grand total can never disagree.
+  // dashboard's Filled Orders rows also use (issue #697), so realizedPnL is
+  // the sum of those rows. The fund total shown is cashRealizedPnL.
   const pairing = pairCycleFills(fills.values(), baseCurrency);
 
   // Held-open quantity is each paired buy's `openQty`
   // (shared/cycle-pairing.mjs), so the server and the Filled Orders view
   // close a buy by the same rule.
   let heldOpenAssetQty = 0;
-  for (const buy of pairing.buys.values()) heldOpenAssetQty += buy.openQty;
+  let netCash = 0;
+  let trackedAsset = 0;
+  let boughtAsset = 0;
+  for (const buy of pairing.buys.values()) {
+    heldOpenAssetQty += buy.openQty;
+    if (!isBookedBuy(buy)) continue;
+    netCash -= buy.cost;
+    boughtAsset += buy.size;
+  }
 
   // Net the rows in ledger order: summing all buys before subtracting sells can
   // round away a satoshi-sized residual on a high-unit asset.
@@ -116,7 +183,16 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   // row ingested after annotateFillsByOrderId ran carries none, yet belongs to
   // the same foreign order), so every row of a flagged order counts.
   let untrackedSellQty = 0;
-  for (const sell of pairing.sells.values()) if (sell.untrackedSell) untrackedSellQty += sell.size;
+  for (const sell of pairing.sells.values()) {
+    if (sell.untrackedSell) {
+      untrackedSellQty += sell.size;
+      continue;
+    }
+    trackedAsset -= sell.size;
+    // Quantity sold with no buy anywhere in the ledger has no known cost, so
+    // its proceeds stay out, as they stay out of realizedPnL.
+    if (sell.pnl != null) netCash += sell.pnlProceeds;
+  }
 
   // A fee paid in the base asset left the account without a sell. The signed
   // cashflow is negative. It comes out of reserves (zero-cost asset) and out
@@ -130,6 +206,11 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
     realizedAssetPnL: roundAsset(pairing.realizedAssetPnL + baseFees),
     heldOpenAssetQty: roundAsset(heldOpenAssetQty),
     ledgerNetAsset: roundAsset(ledgerNetAsset),
+    ledgerCash: {
+      netCash: roundUSDC(netCash),
+      trackedAsset: roundAsset(trackedAsset + boughtAsset + baseFees),
+      boughtAsset: roundAsset(boughtAsset),
+    },
     unpairedSellQty: roundAsset(pairing.unpairedSellQty),
     untrackedSellQty: roundAsset(untrackedSellQty),
   };
@@ -161,5 +242,7 @@ module.exports = {
   sumConsumedBy,
   mergeConsumedBy,
   computeRealizedFromCyclePairs,
+  applyDerivedRealized,
+  cashRealizedPnL,
   realizedPnlBySell,
 };

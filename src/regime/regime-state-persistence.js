@@ -24,6 +24,7 @@ const { restorePersistedCycleId } = require('./regime-fill-annotations');
 const { pruneStaleTpCancelMarkers } = require('./regime-pure-helpers');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { deriveCycleBuys, remapCycleBuysBaseline } = require('../ledger/cycle-buys-baseline');
+const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
 
 // Position fields a SIGUSR1 reload merges from disk into memory.
 const RELOADABLE_STATE_FIELDS = Object.freeze(['celestialState']);
@@ -209,8 +210,10 @@ const createEngineStatePersistence = ({
    * Held-back asset (reserves) is zero-cost: the sale that created it paid
    * back its purchase cost (shared/cycle-pairing.mjs priceSells). This
    * matches the engine's design contract — buy(n)→sell(1) per cycle — and
-   * the per-cycle UI sums in RegimeDashboard.jsx are derived the same way,
-   * so the dashboard total always agrees with the cycle row sums.
+   * the per-cycle UI sums in RegimeDashboard.jsx are derived the same way.
+   * The fund total shown is cash-basis (cashRealizedPnL, from the ledgerCash
+   * stored here), so it can differ from the cycle row sums by
+   * apy.unattributedReturn.
    *
    * Safe to call on every state save and status emit (side-effect-free).
    */
@@ -220,8 +223,7 @@ const createEngineStatePersistence = ({
       return;
     }
     const derived = fillLedger.getDerivedRealizedPnL();
-    positionState.realizedPnL = derived.realizedPnL;
-    positionState.realizedAssetPnL = derived.realizedAssetPnL;
+    applyDerivedRealized(positionState, derived);
     // The held position (Σ body qty and cost) is valued by valueHeldPosition,
     // not from the ledger's open-buy cost (#2642).
   };
