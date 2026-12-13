@@ -36,8 +36,13 @@ const createAdminStatic = (distDir) => {
       if (index >= accepted.length) return next();
       const [encoding, suffix] = accepted[index];
       const headers = { 'Content-Encoding': encoding, 'Content-Type': type, 'Cache-Control': IMMUTABLE };
-      res.sendFile(`.${req.path}${suffix}`, { root: assetsDir, headers }, (err) => {
-        if (err && !res.headersSent) serve(index + 1);
+      // No byte ranges: a 416 would arrive with the encoding headers already set.
+      res.sendFile(`.${req.path}${suffix}`, { root: assetsDir, headers, acceptRanges: false }, (err) => {
+        if (!err || res.headersSent) return;
+        // A missing sibling leaves the headers untouched; other errors do not.
+        if (/** @type {any} */ (err).status === 404) return serve(index + 1);
+        res.removeHeader('Content-Encoding');
+        next(err);
       });
     };
     serve(0);

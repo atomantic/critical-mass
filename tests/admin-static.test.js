@@ -80,6 +80,12 @@ describe('admin static delivery', () => {
     }
   });
 
+  it('ignores byte ranges on a compressed sibling', async () => {
+    const res = await get('/assets/app-abc.js', { 'Accept-Encoding': 'br', Range: 'bytes=100000-' });
+    assert.equal(res.status, 200);
+    assert.equal(zlib.brotliDecompressSync(res.body).toString(), SCRIPT);
+  });
+
   it('revalidates index.html at / and on client-side routes', async () => {
     for (const url of ['/', '/systems', '/assets/gone-abc.js']) {
       const res = await get(url, { 'Accept-Encoding': 'br' });
