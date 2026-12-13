@@ -225,6 +225,8 @@ const createCryptocomCandles = ({
   let lastRunAt = -Infinity;
   let seedFailures = 0;
   let lastFetchAt = -Infinity;
+  /** The last minute any 1m request has reached; later ones are not given up unasked. */
+  let askedThrough = -Infinity;
   /** Exchange time of the last trade in minutes already settled or dropped. */
   let lastTradeTs = -Infinity;
   let running = false;
@@ -460,7 +462,7 @@ const createCryptocomCandles = ({
       const overdue = at >= t + MINUTE_MS + GIVE_UP_MS && at - waitingSince >= GIVE_UP_MS;
       const candle = rest.get(t);
       if (!(fromIndex && covered) && !candle) {
-        if (!overdue) return true;
+        if (!overdue || t > askedThrough) return true;
         logger.warn(`⚠️ 🕯️ Crypto.com minute ${new Date(t).toISOString()} has no ${fromIndex ? 'volume' : 'price'}: left out`, { action: 'cryptocom-candles-gap', minute: t });
         settle(t, 'gap', false);
         gaps.add(t);
@@ -494,6 +496,7 @@ const createCryptocomCandles = ({
     lastFetchAt = asked;
     const count = Math.min(MAX_PAGE, Math.round((floorMinute(asked) - next) / MINUTE_MS) + 2);
     const endTs = Math.min(asked, next + MAX_PAGE * MINUTE_MS - 1);
+    askedThrough = floorMinute(endTs);
     // Coinbase is asked whenever a waiting minute will be a substitute it has no word on yet, so
     // every one is asked for in the request that brings its BTC_USD candle, even behind a minute
     // waiting for volume.
@@ -589,6 +592,7 @@ const createCryptocomCandles = ({
     lastWitnessAt = -Infinity;
     lastRunAt = -Infinity;
     lastFetchAt = -Infinity;
+    askedThrough = -Infinity;
     lastTradeTs = -Infinity;
   };
 

@@ -666,6 +666,16 @@ describe('outages', () => {
     assert.ok(calls[0].endTs < M10 + 301 * MIN, 'the first page starts at the waiting minute');
   });
 
+  it('a page the exchange cannot serve is given up without giving up the pages not asked for yet', async () => {
+    const gaps = [];
+    await ready({ logger: { info() {}, warn: (_msg, meta) => { if (meta.action === 'cryptocom-candles-gap') gaps.push(meta.minute); } } });
+    for (let i = 1; i <= 300; i++) missing.add(M10 + i * MIN);
+    const wake = M10 + 360 * MIN + 10_000;
+    await walk(wake, wake + 150_000);
+    assert.deepEqual([gaps.length, gaps[0], gaps.at(-1)], [300, M11, M10 + 300 * MIN]);
+    assert.ok(candles.getCandles('1m').some((c) => c.timestamp === M10 + 301 * MIN));
+  });
+
   it('a gap is refilled for the indicators once the exchange is back and nothing waits, keeping the live bars', async () => {
     const logs = [];
     await ready({ logger: { info: (_msg, meta) => logs.push(meta), warn() {} } });
