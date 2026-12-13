@@ -129,7 +129,7 @@ describe('terminal sell economic reconciliation (#837)', () => {
 
   it('reconciles a manual sell import through the persisted accounting handler', async () => {
     const ledger = seedBookedSell();
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore(EXCHANGE, PAIR);
     const importer = createManualTradeImporter({ exchange: EXCHANGE, pair: PAIR, fundConfig: { productId: PAIR }, store,

@@ -9,7 +9,7 @@
  * locks make this safe beside a concurrent Check Status.
  */
 
-const { STATUS } = require('./manual-trades');
+const { STATUS } = require('./manual-trade-store');
 
 const CHECK_INTERVAL_MS = 60_000;
 

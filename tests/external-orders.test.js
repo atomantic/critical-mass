@@ -8,7 +8,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { createManualTradeStore } = require('../src/ledger/manual-trades');
+const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
 const { resolveFundDataDir } = require('../src/config/fund-paths');
 
 const EXCHANGE = 'external-order-test';

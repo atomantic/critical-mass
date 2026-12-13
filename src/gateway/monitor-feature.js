@@ -6,7 +6,7 @@ const { isMaintenanceActive } = require('../backup/restore-maintenance');
  * Both poll monitors persist state on shutdown. A maintenance pause preserves
  * alerts, and restoration rechecks the enabled flag from the restored config.
  * @param {string} label
- * @param {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'start' | 'stop' | 'getStatus' | 'reloadState'>} service
+ * @param {Pick<ReturnType<typeof import('./poll-monitor').createPollMonitor>, 'start' | 'stop' | 'getStatus' | 'reloadState'>} service
  * @param {() => boolean} [maintenanceActive]
  */
 const monitorLifecycle = (label, service, maintenanceActive = isMaintenanceActive) => ({

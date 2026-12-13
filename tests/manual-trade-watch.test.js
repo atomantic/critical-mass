@@ -10,7 +10,7 @@ const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-manual-trade-watch');
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
-const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trades');
+const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trade-store');
 const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
 const { createPendingManualTradeSettler } = require('../src/ledger/manual-trade-watch');
 const { tradeEvents } = require('../src/trade-events');

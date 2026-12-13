@@ -25,7 +25,7 @@
 const { markReshaped } = require('../regime/recovery-targets');
 const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfall } = require('../regime/celestial-hierarchy');
 const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-state-store');
-const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trades');
+const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trade-store');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { getBaseCurrency } = require('../config/config-utils');

@@ -27,7 +27,7 @@ const fundPaths = require('../src/config/fund-paths');
 const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
 
 const fillLedgerPath = require.resolve('../src/ledger/fill-ledger');
-const { STATUS, recoveryClientOrderId } = require('../src/ledger/manual-trades');
+const { STATUS, recoveryClientOrderId } = require('../src/ledger/manual-trade-store');
 
 const EXCHANGE = 'test-exchange';
 const PAIR = 'BTC-USDC';
@@ -135,7 +135,7 @@ describe('Manual Trade Import', () => {
     // stamped with the live cycle (issue #108).
     fillLedger.startNewCycle();
 
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     store = createManualTradeStore(EXCHANGE, PAIR);
     store.load();
   });
@@ -581,7 +581,7 @@ describe('Manual Trade Import', () => {
 
       /** A fresh store loaded from disk — what the engine sees after a restart. */
       const reloadStore = () => {
-        const { createManualTradeStore } = require('../src/ledger/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
         const reloaded = createManualTradeStore(EXCHANGE, PAIR);
         reloaded.load();
         return reloaded;
@@ -1326,7 +1326,7 @@ describe('Manual Trade Import', () => {
         // Simulate a crash after the ledger persisted but before the store
         // did: the ledger keeps buy-1 -> sell-1, manual-trades.json is gone.
         fs.rmSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'manual-trades.json'));
-        const { createManualTradeStore } = require('../src/ledger/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
         store = createManualTradeStore(EXCHANGE, PAIR);
         store.load();
 
@@ -1559,7 +1559,7 @@ describe('Manual Trade Import', () => {
 
     /** Reload the store from disk, as a gateway/engine restart would. */
     const reloadStore = () => {
-      const { createManualTradeStore } = require('../src/ledger/manual-trades');
+      const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
       store = createManualTradeStore(EXCHANGE, PAIR);
       store.load();
       return store;
@@ -2388,7 +2388,7 @@ describe('Manual Trade Import', () => {
       // Simulate an operator Collapse-All merge absorbing the manually
       // imported body into 'body-merged' — this is exactly what
       // regime-engine's mergeBodies path does to the ledger, independent of
-      // the manual-trades store record.
+      // the manual-trade store record.
       fillLedger.annotateFillsByOrderId('buy-1', { bodyId: 'body-merged', bodyTier: 'planet' });
       fillLedger.persist();
 
@@ -2990,7 +2990,7 @@ describe('Manual Trade Import', () => {
         const { createFillLedger } = require('../src/ledger/fill-ledger');
         fillLedger = createFillLedger(EXCHANGE, 'BTC-USDC', PAIR);
         fillLedger.load();
-        const { createManualTradeStore } = require('../src/ledger/manual-trades');
+        const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
         store = createManualTradeStore(EXCHANGE, PAIR);
         store.load();
       };

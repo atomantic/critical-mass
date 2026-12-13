@@ -6,7 +6,7 @@
  * touched.
  */
 
-const { STATUS } = require('./manual-trades');
+const { STATUS } = require('./manual-trade-store');
 
 const refuse = (error, statusCode = 409) => ({ success: false, statusCode, error });
 

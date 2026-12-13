@@ -67,7 +67,7 @@ const setupBuy = (fields, quotePrice = () => undefined, injectBody = null) => {
   fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'fixture', apiSecret: 'fixture' }));
   const adapter = createCryptocomAdapter(keysPath);
   const { createFillLedger } = require('../src/ledger/fill-ledger');
-  const { createManualTradeStore } = require('../src/ledger/manual-trades');
+  const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
   const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
   const ledger = createFillLedger('cryptocom', PAIR, PAIR);
   ledger.load();

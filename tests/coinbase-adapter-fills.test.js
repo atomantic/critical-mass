@@ -68,7 +68,7 @@ const withManualImporter = async (adapter, options, check) => {
     fundPaths.getExchangeDataDir = () => directory;
     delete require.cache[ledgerModule];
     const ledger = require('../src/ledger/fill-ledger').createFillLedger('coinbase', 'BTC-USDC', 'BTC-USDC', { quiet: true });
-    const store = require('../src/ledger/manual-trades').createManualTradeStore('coinbase', 'BTC-USDC');
+    const store = require('../src/ledger/manual-trade-store').createManualTradeStore('coinbase', 'BTC-USDC');
     const importer = require('../src/ledger/manual-trade-import').createManualTradeImporter({
       exchange: 'coinbase', pair: 'BTC-USDC', adapter, fillLedger: ledger, store,
       fundConfig: { productId: 'BTC-USDC' }, ...options,

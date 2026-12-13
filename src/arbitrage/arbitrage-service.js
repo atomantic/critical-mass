@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const { planVenue, analyzeVenue } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');
 const { createContextLogger } = require('../logger');
-const { createPollMonitor } = require('../engine/poll-monitor');
+const { createPollMonitor } = require('../gateway/poll-monitor');
 const { tradeEvents } = require('../trade-events');
 
 const arbitrageLogger = createContextLogger({ module: 'arbitrage-service' });
@@ -41,10 +41,10 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
 /**
  * @param {Object} io - realtime bus (src/gateway/realtime-bus.js)
  * @param {Object} deps
- * @param {import('../engine/poll-monitor').MonitorOptions['readJSON']} deps.readJSON
- * @param {import('../engine/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON
+ * @param {import('../gateway/poll-monitor').MonitorOptions['readJSON']} deps.readJSON
+ * @param {import('../gateway/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON
  * @param {string} deps.DATA_DIR
- * @param {() => import('../engine/poll-monitor').MonitorConfig} deps.getArbitrageConfig
+ * @param {() => import('../gateway/poll-monitor').MonitorConfig} deps.getArbitrageConfig
  * @param {Record<string, any>} [deps.sources] - venue sources override for tests
  * @param {Function} [deps.fetchReferenceFx] - reference FX override for tests
  * @param {(ms: number) => Promise<void>} [deps.sleep] - request spacing override for tests
@@ -83,7 +83,7 @@ const createArbitrageService = (io, deps) => {
   /** @type {Map<string, { hits: number, misses: number }>} */
   const conditions = new Map();
 
-  /** @type {import('../engine/poll-monitor').MonitorOptions['trimAlerts']} */
+  /** @type {import('../gateway/poll-monitor').MonitorOptions['trimAlerts']} */
   const trimAlerts = (alerts, { maxAlerts }) => {
     if (!(alerts.length > maxAlerts)) return alerts;
     // Trim oldest closed episodes first; an open episode is never dropped.
@@ -334,7 +334,7 @@ const createArbitrageService = (io, deps) => {
       `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtUsd(alert.peak.profitUsd)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`);
   };
 
-  /** @param {import('../engine/poll-monitor').AlertContext} context */
+  /** @param {import('../gateway/poll-monitor').AlertContext} context */
   const closeInactiveAlerts = ({ config, alerts, emitAlert }, stopped = !config.enabled) => {
     const isInactive = (venue) => stopped || !config.venues[venue]?.enabled;
     for (const key of conditions.keys()) {
@@ -361,7 +361,7 @@ const createArbitrageService = (io, deps) => {
    * @param {Array<Object>} found - conditions present this poll
    * @param {Set<string>} observedVenues - venues read successfully this poll
    * @param {Set<string>} unknownKeys - conditions this poll could not confirm either way
-   * @param {import('../engine/poll-monitor').AlertContext} context
+   * @param {import('../gateway/poll-monitor').AlertContext} context
    * @returns {boolean} whether alerts changed
    */
   const applyConditions = (found, observedVenues, unknownKeys, { config, alerts, emitAlert }) => {
@@ -435,7 +435,7 @@ const createArbitrageService = (io, deps) => {
     return changed;
   };
 
-  /** @param {import('../engine/poll-monitor').PollContext} context */
+  /** @param {import('../gateway/poll-monitor').PollContext} context */
   const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, pollCount, finishPoll }) => {
     const startedAt = now();
     await refreshReferenceFx(config, isCurrent);

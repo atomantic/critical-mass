@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { computeEntryBid } = require('../src/engine/executor-order-math');
+const { computeEntryBid, fillUnitCost, newFillCost } = require('../src/engine/executor-order-math');
 
 describe('computeEntryBid', () => {
   it('applies the offset and rounds at the configured tick', () => {
@@ -28,5 +28,30 @@ describe('computeEntryBid', () => {
         rejected: 'invalid bid/ask',
       });
     }
+  });
+});
+
+describe('fillUnitCost', () => {
+  it('takes the highest of the average, implied and limit price, then adds fees per unit', () => {
+    assert.equal(fillUnitCost({ price: 100 }, { filledSize: 2, filledValue: 190, averageFilledPrice: 95, totalFees: 1 }), 100.5);
+    assert.equal(fillUnitCost({ price: 100 }, { filledSize: 2, filledValue: 220, totalFees: 0 }), 110);
+  });
+
+  it('falls back to the limit price when the result reports no fill', () => {
+    assert.equal(fillUnitCost({ price: 100 }, {}), 100);
+  });
+});
+
+describe('newFillCost', () => {
+  const result = { filledSize: 4, filledValue: 400, totalFees: 2 };
+
+  it('prorates value and fees over the part not already booked', () => {
+    assert.equal(newFillCost({ price: 100 }, result, 0), 402);
+    assert.equal(newFillCost({ price: 100 }, result, 3), 100.5);
+    assert.equal(newFillCost({ price: 100 }, result, 4), 0);
+  });
+
+  it('never reports less than the new size at the limit price', () => {
+    assert.equal(newFillCost({ price: 110 }, result, 2), 221);
   });
 });

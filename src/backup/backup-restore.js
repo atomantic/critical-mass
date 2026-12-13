@@ -21,7 +21,7 @@ const {
 } = require('../config/config-snapshot');
 const { invalidateConfigCache, toStoredConfig } = require('../config/config-utils');
 const { materializeLegacyConfig } = require('../config/config-schema');
-const { normalizeExchangeTreeToPairs, normalizeLegacyRootToNamespace } = require('../config/migration');
+const { normalizeExchangeTreeToPairs, normalizeLegacyRootToNamespace } = require('./backup-legacy-layout');
 const {
   isRestoreSkippedPath,
   MANIFEST_FILENAME,

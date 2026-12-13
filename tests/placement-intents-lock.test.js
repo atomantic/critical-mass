@@ -134,7 +134,7 @@ describe('placement intents cross-process lock', () => {
   });
 
   it('placeWithUnknownReconcile re-checks blocking intents under the async lock before submitting', async () => {
-    const { placeWithUnknownReconcile } = require('../src/storage/placement-reconcile');
+    const { placeWithUnknownReconcile } = require('../src/storage/place-with-reconcile');
     const { tryLock } = require('../src/storage/file-lock');
     const file = placementIntents.getPlacementIntentsFile(EXCHANGE, PAIR);
     const lock = `${file}.lock`;

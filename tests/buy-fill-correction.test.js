@@ -274,7 +274,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
 
   it('manual retries refresh corrected totals without injecting or growing another body', async () => {
     const { ledger } = seed();
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore(EXCHANGE, PAIR);
     const trade = store.addManualBuy({ buyOrderId: 'buy', buySize: 1, buyPrice: 100, buyQuoteAmount: 100 });

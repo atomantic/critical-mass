@@ -160,7 +160,7 @@ describe('terminal fallback identity reconciliation (#807, #835)', () => {
     assert.equal(getBody().assetQty, 0.03);
     assert.equal(tpCount, tpCountAfterGrowth, 'replaying the same real identity is a no-op');
 
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
     const store = createManualTradeStore('coinbase', TEST_PAIR);
     const importer = createManualTradeImporter({ exchange: 'coinbase', pair: TEST_PAIR, fundConfig: { productId: TEST_PAIR },

@@ -17,7 +17,7 @@ const path = require('path');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
 const { isPlainObject } = require('../value-guards');
-const { legacyRootArtifactTarget } = require('../config/migration');
+const { legacyRootArtifactTarget } = require('./backup-legacy-layout');
 const {
   MANIFEST_FILENAME,
   MANIFEST_VERSION,

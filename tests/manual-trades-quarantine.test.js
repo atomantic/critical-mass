@@ -21,7 +21,7 @@ describe('manual-trades unreadable file', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     });
 
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const store = createManualTradeStore('coinbase', 'BTC-USDC');
     const dir = path.join(tmpRoot, 'coinbase', 'BTC-USDC');
     fs.mkdirSync(dir, { recursive: true });
@@ -51,7 +51,7 @@ describe('manual-trades transient read error', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     });
 
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const store = createManualTradeStore('coinbase', 'BTC-USDC');
     const dir = path.join(tmpRoot, 'coinbase', 'BTC-USDC');
     fs.mkdirSync(dir, { recursive: true });
@@ -83,7 +83,7 @@ describe('manual-trades wrong top-level shape', () => {
       fundPaths.getExchangeDataDir = original;
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     });
-    const { createManualTradeStore } = require('../src/ledger/manual-trades');
+    const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
     const store = createManualTradeStore('coinbase', 'BTC-USDC');
     const dir = path.join(tmpRoot, 'coinbase', 'BTC-USDC');
     fs.mkdirSync(dir, { recursive: true });

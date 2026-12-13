@@ -8,7 +8,7 @@
  * state the operator was trying to replace.
  *
  * Covers:
- *  - src/config/migration.js: normalizeExchangeTreeToPairs as a root-relative,
+ *  - src/backup/backup-legacy-layout.js: normalizeExchangeTreeToPairs as a root-relative,
  *    idempotent, skip-on-conflict relocation of staged files.
  *  - src/backup/backup-service.js: the translation running inside the staging tree
  *    (so the rollback journal covers the translated destinations), the pair
@@ -27,7 +27,7 @@ const { execFileSync } = require('child_process');
 const { createBackup, inspectBackup, stageRestore } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { inspectLegacyLayout } = require('../src/config/layout-preflight');
-const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/config/migration');
+const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/backup/backup-legacy-layout');
 const { JOURNAL_FILENAME } = require('../src/backup/restore-apply');
 const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup/backup-common');
 const { ledgerOf } = require('./helpers/ledger-fixture');

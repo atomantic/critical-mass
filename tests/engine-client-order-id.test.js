@@ -14,7 +14,7 @@ const {
 } = require('../src/engine/engine-client-order-id');
 
 // Same derivation as the former Simple DCA order manager's createDcaClientOrderId and
-// manual-trades' recoveryClientOrderId, reproduced so the test does not
+// manual-trade-store's recoveryClientOrderId, reproduced so the test does not
 // depend on those modules' internals.
 const dcaClientOrderId = (exchange) => {
   const uuid = crypto.randomUUID();
