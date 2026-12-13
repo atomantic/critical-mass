@@ -2,7 +2,7 @@
 
 ## Overview
 
-The fill ledger tracks all buy and sell fills from the exchange. Each buy fill can be annotated with a `sellOrderId` that links it to the sell order that eventually sold those BTC. This linkage powers the admin dashboard's "filled sells" view, which shows each sell grouped with its source buys.
+The fill ledger tracks all buy and sell fills from the exchange. Each buy fill can be annotated with a `sellOrderId` that links it to the sell order that eventually sold those BTC. This linkage powers the dashboard's Filled Orders view, which shows each sell grouped with its source buys.
 
 ## How Linkage Works
 
@@ -19,21 +19,21 @@ Buy fill (orderId: "abc123")
 | `sellOrderId` | Links buy to its sell order (set on buy fills) |
 | `bodyId` | Links fill to its celestial body (set on both buy and sell fills) |
 | `bodyTier` | Celestial tier (satellite, moon, planet, etc.) |
-| `isSatellite` | Marks fill as belonging to celestial body system |
-| `bodyAvgPrice` | Source buy's avg price (set on sell fills for matching) |
-| `bodyBtcQty` | Source buy's total BTC (set on sell fills for matching) |
+| `isBodyOwned` | Marks a fill as owned by a celestial body (`isSatellite` is the legacy flag; `isBodyOwnedFill` accepts either, or a `bodyId`) |
+| `bodyAvgPrice` | The body's average price at the sale (set on sell fills) |
+| `bodyBtcQty` | Body quantity this sale consumed: sold size on a partial, whole body on a close (set on sell fills) |
 
 ### Annotation Code Paths
 
-1. **Body TP placement** (`src/regime/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, all source buy fills get `sellOrderId` set to the new TP orderId
+1. **Body TP placement** (`src/regime/regime-tp-placement.js:placeBodyTp`) — When a body's TP order is placed, `linkBodyBuysToTp` stamps `sellOrderId`, `bodyId` and `bodyTier` on all source buy fills
 2. **Body TP fill** (`src/regime/regime-fill-handler.js:handleOrderFill` → `src/regime/regime-sell-fill.js`) — When a body's TP fills, source buys get linked to the fill orderId and record `consumedBy`
-3. **Retroactive annotation** (`src/regime/regime-startup-recovery.js` / `src/regime/regime-fill-annotations.js` & `src/regime/regime-reconcile.js:createReconcileLoop`) — On startup and reconcile, iterates celestial bodies and ensures their buy fills are annotated
-4. **Offline fill detection** (`src/regime/regime-startup-recovery.js:restoreAll`) — Bodies that filled while offline get annotated
+3. **Retroactive annotation** (`repairHistoricalFillAnnotations` in `src/regime/regime-fill-annotations.js`, called from `restoreAll`) — On startup, ensures the current cycle's body buy fills are annotated
+4. **Offline fill detection** (`src/regime/regime-startup-recovery.js:checkOfflineOrderFills`, called from `restoreAll`) — Bodies that filled while offline get annotated
 5. **New body creation** (`src/regime/regime-fill-handler.js:handleOrderFill` → `src/regime/regime-buy-booking.js`) — New buy fills get `bodyId` when their body is created
 
 ## Historical Lesson: Stale `sellOrderId` Mismapping (2025-06-10)
 
-An early incident left 14 satellite sells with wrong/missing linkage from three root causes (all fixed; the one-time `repair-sell-linkage.js` script was retired at commit `93fb60c`):
+An early incident left 14 satellite sells with wrong/missing linkage from three root causes (all fixed; the one-time `repair-sell-linkage.js` script was retired in commit `00c711aa`):
 
 1. **Sentinel `sourceOrderIds: ['core-migration']`:** Iterating only `sourceOrderIds` missed real buy fills on migrated bodies. **Rule:** Always iterate `body.buyOrders` alongside `sourceOrderIds` and skip `'core-migration'`.
 2. **Core TP stealing body buys:** Core TP annotation checked `!fill.isSatellite` without `!fill.bodyId`, claiming celestial buys not yet marked `isSatellite`. **Rule:** Exclude both `fill.isSatellite` and `fill.bodyId`.
@@ -80,8 +80,8 @@ true 1.14. The only identity that cannot lie is
 exchange balance == Σ body.assetQty + realizedAssetPnL (reserves)
 ```
 
-`sweepLedgerDrift` asserts exactly that (`⚖️ Position coverage gap`) and stays
-detect-only. Repair is per order: Manual Trades "Import buy" (`importBuy`) re-reads
+`checkPositionCoverage` (run at the end of `sweepLedgerDrift`) checks exactly
+that, logs `⚖️ Position coverage gap`, and stays detect-only. Repair is per order: Manual Trades "Import buy" (`importBuy`) re-reads
 one buy order's fills from the exchange and books them into a body at their real
 cost. Do not re-derive inventory from `sellOrderId` or from the exchange balance.
 
@@ -89,10 +89,12 @@ cost. Do not re-derive inventory from `sellOrderId` or from the exchange balance
 `handleOrderFill`'s buy branch dropped the order from
 `positionState.pendingEntryOrders` on *any* fill, partial included. That list is the
 only persisted mirror of order-executor's in-memory `pendingOrders` map, and Gemini
-has no order-events WebSocket (`src/adapters/gemini/websocket.js` subscribes `l2` only),
+has no order-events WebSocket (`src/adapters/gemini/websocket.js` subscribes only to public `bookTicker` and `trade` streams),
 so polling that map is the sole detector of an order completing. Losing the entry
 orphaned the unfilled remainder permanently — 61 buy fills / 1.204 ETH between May
-and September 2026. Both removals are now gated on `!fillData.isPartialFill`;
+and September 2026. A partially filled buy that is still open now stays in
+`pendingEntryOrders`/`pendingLadderOrders` (`updatePendingBuyTracking` in
+`src/regime/regime-buy-booking.js`) and is removed only once terminal;
 `tests/partial-entry-tracking.test.js` pins it.
 
 ## Per-buy consumption records (issue #607)

@@ -41,7 +41,7 @@ Consequences of the fixed timer:
 (`src/regime/regime-entry.js` → `placeEntryBid(…, entryStaleMs)`):
 
 ```
-staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  maxIntervalMs )
+staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  max(orderStaleMs, maxIntervalMs) )
 ```
 
 - **4min × (offset/ATR)²** — empirical touch-time scale: at median vol a bid
@@ -54,8 +54,9 @@ staleMs = clamp( 4min × (offsetBps / ATRbps)²,  orderStaleMs,  maxIntervalMs )
   (pending-entry guard in `evaluateReactiveEntry`), so a longer window would starve
   the buy cadence the preset promises.
 - **No regime multiplier on top.** The old HARVEST/CAUTION/TREND multiplier
-  (1.0/0.7/0.5×) still applies to orders placed *without* a per-order timeout
-  (recovered/restored orders), but not to adaptive ones: regime speed is
+  (1.0/0.7/0.5×) is only the fallback for an entry with no per-order window.
+  Placed, restored and adopted entries always carry one, so it does not
+  shorten them: regime speed is
   already encoded in the ATR term, and applying both would re-shorten exactly
   the deep bids the fix is meant to protect.
 - If ATR/price are unavailable (startup), falls back to `orderStaleMs`
@@ -91,7 +92,7 @@ Use a dry-run regime fund to observe adaptive entry behavior without placing liv
 
 ## Preset changes
 
-`DEFAULT_AGGRESSIVENESS_PRESETS` (`shared/regime-fields.mjs`, pinned by `src/config/regime-preset-contract.js`) now pin all three offsets plus the stale
+`DEFAULT_AGGRESSIVENESS_PRESETS` (`src/config/regime-preset-contract.js`, built from the `preset` values on each field in `shared/regime-fields.mjs`) now pin all three offsets plus the stale
 floor per level (previously every level inherited the global 5/15 momentum
 offsets, so a conservative fund with up-momentum bid *tighter* than its own
 neutral offset — 5 bps vs 25 bps — inverting the intent):
@@ -118,7 +119,7 @@ ATR of $60 (6 bps), the formula gives:
 | neutral, no macro adjustment | 5 bps | 166.667 s |
 | up momentum, no macro adjustment | 3 bps | 60 s (floor) |
 | down momentum, no macro adjustment | 8 bps | 426.667 s |
-| down momentum with ×1.2 macro offset | 9.6 bps | 614.4 s |
+| down momentum with ×1.2 macro offset | 10 bps (8 × 1.2 = 9.6, rounded) | 666.667 s |
 
 These are timeout calculations, not fill-probability predictions. The measured
 probabilities above describe the historical sample and its offsets, not a

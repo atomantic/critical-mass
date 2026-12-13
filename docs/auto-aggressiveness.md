@@ -4,8 +4,8 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 
 ## Signal design
 
-- **Percentile-of-range (60% weight)** over trailing 365–730d daily closes — robust to trend, does not chase price down like an MA
-- **Drawdown from trailing 365d high (30% weight)** — capped at 0%, naturally bounded
+- **Percentile-of-range (60% weight)** over the trailing `longTermLookbackDays` daily closes (default 365, range 30–1825) — robust to trend, does not chase price down like an MA
+- **Drawdown from the highest daily high in the same lookback window (30% weight)** — 0 at the high, 1.0 at 80% or more below it
 - **Z-score vs the trailing lookback mean (10% weight)** — statistical sanity check
 - Output: a continuous "depression score" `0–1` plus component breakdown, computed by `computeDepressionScore()` in `src/regime/depression-score.js` and surfaced on `src/regime/macro-regime.js` `getState()` (cached daily on disk at `data/<exchange>/long-term-candles-*.json`)
 
@@ -16,7 +16,7 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 
 ## Observe & Advisory behavior
 
-- Dashboard **Long-Term Bias** panel shows the depression score, component breakdown, `Suggested: <level>` badge, and a one-click **Apply suggested aggressiveness** action.
+- Dashboard **Long-Term Bias** panel shows the depression score, component breakdown, `Suggested: <level>` badge, and, when the suggestion differs from the current preset, a one-click **Apply Suggested (<level>)** button.
 - **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/regime/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
 - Optional Telegram notification (**Notifications → Aggressiveness Suggestions**, off by default; respects quiet hours).
 

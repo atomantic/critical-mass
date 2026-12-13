@@ -127,7 +127,7 @@ const createInitialMarketState = () => ({
 
 /**
  * Create initial position state
- * Alias for createInitialRegimePositionState (unified factory in state-tracker.js)
+ * Alias for createInitialRegimePositionState (unified factory in regime-state-store.js)
  * @returns {RegimePositionState}
  */
 const createInitialPositionState = createInitialRegimePositionState;
