@@ -291,7 +291,7 @@ const createPlacementReconciler = ({
     if (classification === 'clear-unfilled-terminal') return clearUnfilledTerminalIntent(intentId);
     if (classification === 'status-unknown') return { success: false, error: 'Exchange order status remains unknown; retrying automatically' };
     // An empty lookup may only reflect bounded history; corroborate it.
-    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent);
+    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent, { clientIdLookupEmpty: true });
     return adoptFoundPlacement(intentId, intent, lookup.found, { automatic: true });
   };
 
@@ -321,16 +321,17 @@ const createPlacementReconciler = ({
    * clears the intent, and an ambiguous or failed search retries later.
    * @param {string} intentId
    * @param {Object} intent
+   * @param {{clientIdLookupEmpty?: boolean}} [lookup] - Whether the exchange positively reported no order for the client order id
    * @returns {Promise<{success: boolean, deferred?: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
-  const resolveFromExchangeEvidence = async (intentId, intent) => {
+  const resolveFromExchangeEvidence = async (intentId, intent, { clientIdLookupEmpty = false } = {}) => {
     const lastChecked = placementEvidenceCheckedAt.get(intentId) ?? 0;
     if (Date.now() - lastChecked < PLACEMENT_EVIDENCE_INTERVAL_MS) {
       return { success: false, deferred: true, error: 'Exchange evidence search ran recently; retrying automatically' };
     }
     placementEvidenceCheckedAt.set(intentId, Date.now());
 
-    const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, ...ownedExchangeActivity() })
+    const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, clientIdLookupEmpty, ...ownedExchangeActivity() })
       .catch(err => ({ verdict: /** @type {const} */ ('inconclusive'), reason: `exchange search failed (${err.message})` }));
     if (evidence.verdict === 'inconclusive') {
       return { success: false, error: `Exchange evidence inconclusive: ${evidence.reason}; retrying automatically` };
@@ -347,7 +348,12 @@ const createPlacementReconciler = ({
         fillLedger.persist();
       }
       const removed = await releasePlacementIntent(intentId);
-      logger.warn(`🧹 [${exchange}] Cleared placement intent ${intentId} (${intent.action ?? 'order'}) — no matching open order or untracked fill on the exchange; placements resume`, {
+      const settled = 'settledByClientIdLookup' in evidence && evidence.settledByClientIdLookup === true;
+      const why = settled
+        ? `the exchange has no order for client id ${intent.clientOrderId} and, past the settle window, two open-order reads and a complete fill history show no match`
+        : 'no matching open order or untracked fill on the exchange';
+      logger.warn(`🧹 [${exchange}] Cleared placement intent ${intentId} (${intent.action ?? 'order'}) — ${why}; placements resume`, {
+        settledByClientIdLookup: settled,
         intentId,
         action: intent.action ?? null,
         clientOrderId: intent.clientOrderId ?? null,

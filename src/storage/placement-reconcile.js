@@ -125,6 +125,23 @@ const isAdoptableOrder = (found) => !!found && (!isCancelledStatus(found) || has
 // (double exposure) purely because the lookup raced ahead of propagation.
 const RECONCILE_RETRY_DELAYS_MS = [500, 1000];
 
+// Intents that can only ever have placed a buy (#3051).
+const BUY_SIDE_INTENT_ACTIONS = new Set(['entry_bid', 'entry_replacement', 'ladder_entry']);
+
+/**
+ * Whether a body take-profit may be placed past these blocking intents: every
+ * one of them is a buy. An unseen buy cannot make a body sell twice; at worst
+ * it leaves a body slightly larger than its TP, which reconciliation already
+ * repairs. Any sell-side or unidentified intent (including an unreadable intent
+ * file) still refuses the TP, and buys are always refused.
+ * @param {{action?: string}|null} scope - The placement being made
+ * @param {Array<{action?: string, side?: string}>} blocking - Blocking intents
+ * @returns {boolean}
+ */
+const mayPlaceTpPastIntents = (scope, blocking) => scope?.action === 'body_tp'
+  && blocking.length > 0
+  && blocking.every(i => BUY_SIDE_INTENT_ACTIONS.has(i?.action ?? '') && (i.side == null || String(i.side).toLowerCase() === 'buy'));
+
 /**
  * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentIfUnblockedAsync>[0]|null,
  *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
@@ -201,12 +218,17 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   //    This is the durable half of the guard: the record lives on disk, so a
   //    restarted process refuses just as a running one does, and the refusal
   //    is central — it holds no matter which caller (entry, TP, ladder level,
-  //    DCA buy, Fibonacci sell) reaches this funnel. Deferred removals are
-  //    flushed here before acquiring the write lock in step 2.
+  //    DCA buy, Fibonacci sell) reaches this funnel. The one exception is a
+  //    body TP while every blocking intent is a buy (mayPlaceTpPastIntents),
+  //    so a stuck entry cannot leave held bodies without a TP (#3051).
+  //    Deferred removals are flushed here before acquiring the write lock in
+  //    step 2.
   // ---------------------------------------------------------------------
+  /** @param {Array<any>} blocking @returns {boolean} */
+  const mayPassBlocking = (blocking) => mayPlaceTpPastIntents(intentScope, blocking);
   if (intentScope) {
     const blocking = getBlockingPlacementIntents(exchange, pair);
-    if (blocking.length > 0) return refuseBlockedPlacement(blocking);
+    if (blocking.length > 0 && !mayPassBlocking(blocking)) return refuseBlockedPlacement(blocking);
   }
 
   // ---------------------------------------------------------------------
@@ -222,7 +244,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   if (intentScope) {
     let recorded;
     try {
-      recorded = await recordPlacementIntentIfUnblockedAsync({ ...intentScope, productId });
+      recorded = await recordPlacementIntentIfUnblockedAsync({ ...intentScope, productId }, { mayPassBlocking });
     } catch (err) {
       logger.error(`🚫 Placement not submitted — could not persist the placement intent: ${err.message}`, {
         action: intentScope.action ?? null,
@@ -232,6 +254,14 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     }
     if (recorded.blocked) return refuseBlockedPlacement(recorded.blocking);
     intent = recorded.intent;
+    if (recorded.passed.length > 0) {
+      const [oldest] = recorded.passed;
+      logger.warn(`⚠️ Placing body TP past ${recorded.passed.length} unresolved buy-side placement intent(s); oldest is ${oldest.action} ${oldest.id} — an unseen buy cannot sell a body twice`, {
+        action: intentScope.action ?? null,
+        bodyId: intentScope.bodyId ?? null,
+        passedIntentIds: recorded.passed.map(i => i.id),
+      });
+    }
   }
 
   /** Drop the intent — the outcome is now definitively known. */

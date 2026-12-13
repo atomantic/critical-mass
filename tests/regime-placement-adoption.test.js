@@ -13,6 +13,7 @@ configUtils.updateRegimeConfig = originalUpdate;
 const placementIntents = require('../src/storage/placement-intent-storage');
 const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { createOrderExecutor } = require('../src/engine/order-executor');
+const { CLIENT_ID_SETTLE_MS } = require('../src/storage/placement-evidence');
 const PAIR = 'BTC-USDC';
 let root;
 let engine;
@@ -308,6 +309,42 @@ describe('automatic placement recovery from exchange evidence', () => {
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
     assert.equal(scans, 1);
+  });
+
+  // Gemini ETHUSD, 2026-12-12: a dead process's entry bid held every body TP,
+  // and with no trades the evidence search could never date the fill history.
+  it('places a body TP past a stranded entry bid on a quiet fund, then clears the bid after the settle window (#3051)', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+    seedBody();
+    const seeded = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108, clientOrderId: 'stranded-bid' });
+    placementIntents.savePlacementIntents(
+      placementIntents.loadPlacementIntents('coinbase', PAIR).map(i => ({ ...i, instanceId: 'a-process-that-died' })), 'coinbase', PAIR,
+    );
+    adapter.findOrderByClientOrderId = async () => null;
+    adapter.placeLimitSell = async () => ({ success: true, orderId: 'tp-1', status: 'OPEN', baseSize: 0.9, limitPrice: 130 });
+    withExchange({ fills: [] });
+
+    const tp = await executor.placeBodyTpOrder(0.9, 130, 'body-1');
+    assert.equal(tp.success, true, 'the stranded buy does not hold the body TP');
+    assert.equal(tp.orderId, 'tp-1');
+    adapter.getOpenOrders = async () => [{ orderId: 'tp-1', side: 'SELL', price: 130, size: 0.9, originalSize: 0.9, createdTime: new Date().toISOString() }];
+
+    let submittedBuys = 0;
+    adapter.placeLimitBuy = async () => { submittedBuys += 1; return { success: true, orderId: 'buy-2', status: 'OPEN' }; };
+    const entry = await executor.placeEntryBid(108, 119, 121);
+    assert.equal(entry.pending, true, 'a new entry is still refused');
+    assert.equal(submittedBuys, 0);
+
+    offsetMs = 3 * 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.deepEqual(placementIntents.loadPlacementIntents('coinbase', PAIR).map(i => i.id), [seeded.id], 'kept inside the settle window');
+
+    offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(executor.getPendingCounts().total, 1, 'only the TP is tracked; nothing was adopted for the bid');
   });
 
   it('keeps the intent when the exchange search fails', async () => {

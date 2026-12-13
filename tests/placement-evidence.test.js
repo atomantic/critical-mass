@@ -3,7 +3,7 @@
 // for intents with no client order id or whose id lookup came back empty.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { findPlacementOnExchange, MIN_INTENT_AGE_MS } = require('../src/storage/placement-evidence');
+const { findPlacementOnExchange, MIN_INTENT_AGE_MS, CLIENT_ID_SETTLE_MS } = require('../src/storage/placement-evidence');
 
 const DISPATCHED_AT = Date.parse('2026-10-20T03:46:30.811Z');
 const NOW = DISPATCHED_AT + 12 * 60 * 60_000;
@@ -253,6 +253,54 @@ describe('findPlacementOnExchange', () => {
       };
       assert.deepEqual(await search(adapter), { verdict: 'absent' });
       assert.deepEqual(calls, ['open', 'fills', 'open']);
+    });
+  });
+
+  describe('a quiet fund whose client-id lookup found nothing (#3051)', () => {
+    // No trade anywhere: the fund placed nothing while the intent blocked it.
+    const quiet = (extra = {}) => makeAdapter({ fills: [], ...extra });
+    const settledAt = DISPATCHED_AT + CLIENT_ID_SETTLE_MS;
+
+    it('reports absent past the settle window from two empty open-order reads and a complete history', async () => {
+      let reads = 0;
+      const adapter = { ...quiet(), getOpenOrders: async () => { reads += 1; return []; } };
+      const result = await search(adapter, { clientIdLookupEmpty: true, now: settledAt });
+      assert.deepEqual(result, { verdict: 'absent', settledByClientIdLookup: true });
+      assert.equal(reads, 2, 'the absent verdict still needs the agreeing re-read');
+    });
+
+    it('still needs a trade dating the history inside the settle window', async () => {
+      const result = await search(quiet(), { clientIdLookupEmpty: true, now: settledAt - 1 });
+      assert.equal(result.verdict, 'inconclusive');
+    });
+
+    it('still needs a trade dating the history without a positive client-id not-found', async () => {
+      assert.equal((await search(quiet())).verdict, 'inconclusive');
+    });
+
+    it('stays inconclusive when the history is incomplete or its scan ends before the read', async () => {
+      const incomplete = Object.defineProperty([], 'incomplete', { value: true });
+      const endsEarly = Object.defineProperty([], 'coveredThrough', { value: NOW - 1 });
+      for (const fills of [incomplete, endsEarly]) {
+        const result = await search(makeAdapter({ fills }), { clientIdLookupEmpty: true });
+        assert.equal(result.verdict, 'inconclusive');
+      }
+    });
+
+    it('stays inconclusive when the re-read lists a matching order', async () => {
+      let reads = 0;
+      const adapter = { ...quiet(), getOpenOrders: async () => (++reads === 1 ? [] : [openOrder()]) };
+      const result = await search(adapter, { clientIdLookupEmpty: true });
+      assert.equal(result.verdict, 'inconclusive');
+    });
+
+    it('still matches an untracked fill rather than clearing', async () => {
+      const result = await search(makeAdapter({ fills: [fill()] }), { clientIdLookupEmpty: true });
+      assert.equal(result.verdict, 'match');
+    });
+
+    it('does not mark an absent verdict that a recent trade already dated', async () => {
+      assert.deepEqual(await search(makeAdapter(), { clientIdLookupEmpty: true }), { verdict: 'absent' });
     });
   });
 

@@ -15,7 +15,9 @@
  * the open-order read can be missing from both if the fill history lags. An
  * absent verdict therefore needs the fill history to cover a moment after the
  * first open-order read, and a second open-order read taken after the fills
- * that also shows no match; any disagreement is left to the next pass.
+ * that also shows no match; any disagreement is left to the next pass. An
+ * intent whose client-order-id lookup positively found nothing may skip the
+ * fill-history dating once it is older than CLIENT_ID_SETTLE_MS.
  */
 
 const { isIncomplete } = require('../adapters/base-adapter');
@@ -27,6 +29,9 @@ const CREATED_BEFORE_INTENT_MS = 10_000;
 const CREATED_AFTER_INTENT_MS = 120_000;
 // Wait until any dispatch tied to the intent has landed on the exchange.
 const MIN_INTENT_AGE_MS = 2 * 60_000;
+// Past this age, an intent whose client-order-id lookup positively found
+// nothing no longer needs a post-read trade to date the fill history (#3051).
+const CLIENT_ID_SETTLE_MS = 10 * 60_000;
 // Each untracked fill's order costs a status request; above this the result is
 // treated as inconclusive rather than spending a burst of requests.
 const MAX_ORDER_LOOKUPS = 20;
@@ -133,7 +138,9 @@ const fillsFitIntent = (fills, intent, side, candidates) => {
 };
 
 /**
- * @typedef {{verdict: 'absent'}
+ * `settledByClientIdLookup` marks an absent verdict that needed the
+ * client-order-id settle rule because no trade dated the fill history.
+ * @typedef {{verdict: 'absent', settledByClientIdLookup?: true}
  *   | {verdict: 'match', order: import('../types').OrderDetails, resting: boolean}
  *   | {verdict: 'inconclusive', reason: string}} PlacementEvidence
  */
@@ -146,11 +153,14 @@ const fillsFitIntent = (fills, intent, side, candidates) => {
  * @param {Object} params.intent - Persisted placement intent
  * @param {(orderId: string) => boolean} params.isKnownOrder - True for orders this fund already owns
  * @param {(tradeId: string) => boolean} params.isKnownTrade - True for fills already in this fund's ledger
+ * @param {boolean} [params.clientIdLookupEmpty] - The exchange positively reported no order for the intent's client order id
  * @param {number} [params.now] - Clock override for tests
  * @param {() => number} [params.clock] - Read-time clock override for tests
  * @returns {Promise<PlacementEvidence>}
  */
-const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrder, isKnownTrade, now = Date.now(), clock = Date.now }) => {
+const findPlacementOnExchange = async ({
+  adapter, productId, intent, isKnownOrder, isKnownTrade, clientIdLookupEmpty = false, now = Date.now(), clock = Date.now,
+}) => {
   const inconclusive = (reason) => ({ verdict: /** @type {const} */ ('inconclusive'), reason });
   const side = String(intent?.side ?? '').toLowerCase();
   if ((side !== 'buy' && side !== 'sell') || !(intent.size > 0) || !Number.isFinite(intent.createdAt)) {
@@ -222,8 +232,15 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
   if (candidates.size === 0) {
     // The requested range can extend beyond what the exchange has indexed.
     // A trade on either side, even one already in the ledger, dates the history.
+    // A fund whose placements are all refused makes no trades, so a quiet fund
+    // could never date it. Once the intent is past the settle window and its
+    // client-order-id lookup positively found nothing, a complete history and
+    // two agreeing open-order reads are enough (#3051). Inside the window the
+    // trade is still required, so a fill lagging the reads is not missed (#2041).
     const hasRecentTrade = fills?.some(fill => Number.isFinite(fill?.timestamp) && fill.timestamp >= firstOpenReadAt);
-    if (!hasRecentTrade || (Number.isFinite(fills.coveredThrough) && fills.coveredThrough < firstOpenReadAt)) {
+    const settledByClientIdLookup = !hasRecentTrade && clientIdLookupEmpty && now - intent.createdAt >= CLIENT_ID_SETTLE_MS;
+    if ((!hasRecentTrade && !settledByClientIdLookup)
+      || (Number.isFinite(fills.coveredThrough) && fills.coveredThrough < firstOpenReadAt)) {
       return inconclusive('the fill history does not yet reach past the open-order read');
     }
     // An order that filled between the reads can be missing from the first
@@ -234,7 +251,7 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
     if (restingAfterFills.size > 0) {
       return inconclusive(`untracked order(s) ${[...restingAfterFills].join(', ')} matching the intent appeared between open-order reads`);
     }
-    return { verdict: 'absent' };
+    return settledByClientIdLookup ? { verdict: 'absent', settledByClientIdLookup: true } : { verdict: 'absent' };
   }
   if (candidates.size > 1) {
     return inconclusive(`${candidates.size} untracked exchange orders (${[...candidates].join(', ')}) match the intent`);
@@ -248,4 +265,5 @@ const findPlacementOnExchange = async ({ adapter, productId, intent, isKnownOrde
 module.exports = {
   findPlacementOnExchange,
   MIN_INTENT_AGE_MS,
+  CLIENT_ID_SETTLE_MS,
 };

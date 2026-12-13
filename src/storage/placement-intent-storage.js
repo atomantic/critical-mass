@@ -234,18 +234,21 @@ const buildPlacementIntentRecord = (descriptor) => {
  * THROWS if the write fails, and the caller must let that propagate without
  * submitting: an order dispatched with no durable record is precisely the case
  * (crash between dispatch and response) this guards against.
+ * `mayPassBlocking` lets a caller proceed past blocking intents it has judged
+ * harmless for this placement; it is evaluated against the fresh, locked read.
  * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor
- * @returns {Promise<{blocked: true, blocking: Array<Object>} | {blocked: false, intent: Object}>}
+ * @param {{mayPassBlocking?: ((blocking: Array<Object>) => boolean)|null}} [options]
+ * @returns {Promise<{blocked: true, blocking: Array<Object>} | {blocked: false, intent: Object, passed: Array<Object>}>}
  */
-const recordPlacementIntentIfUnblockedAsync = async (descriptor) => {
+const recordPlacementIntentIfUnblockedAsync = async (descriptor, { mayPassBlocking = null } = {}) => {
   const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
   const file = getPlacementIntentsFile(exchange, pair);
   return withPlacementIntentsLockAsync(file, () => {
     const existing = loadPlacementIntentsFresh(file);
     const blocking = existing.filter(isBlockingPlacementIntent);
-    if (blocking.length > 0) return { blocked: /** @type {const} */ (true), blocking };
+    if (blocking.length > 0 && !mayPassBlocking?.(blocking)) return { blocked: /** @type {const} */ (true), blocking };
     savePlacementIntents([...existing, intent], exchange, pair);
-    return { blocked: /** @type {const} */ (false), intent };
+    return { blocked: /** @type {const} */ (false), intent, passed: blocking };
   });
 };
 
