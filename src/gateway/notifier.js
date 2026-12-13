@@ -32,6 +32,8 @@ const TELEGRAM_RETRY_MAX_DELAY_MS = 30_000;
 // The gateway gives the whole shutdown 30s (SHUTDOWN_TIMEOUT_MS) and awaits
 // stop() first, so the notifier's drain must finish well inside that.
 const STOP_DRAIN_DEADLINE_MS = 10_000;
+const DIGEST_SEPARATOR = '\n---\n';
+const DIGEST_RETRY_MS = 5 * 60_000;
 
 const defaultSleep = (ms) => new Promise((resolve) => {
   const timer = setTimeout(resolve, ms);
@@ -129,19 +131,26 @@ const computeDailySummaryDelay = (hour, now = new Date()) => {
   return target.getTime() - now.getTime();
 };
 
-/** Combine messages into Telegram-sized batches. */
+/**
+ * Group messages so each group, joined by `separator`, fits one Telegram message.
+ * @param {string[]} messages
+ * @param {string} separator
+ * @returns {string[][]}
+ */
 const batchMessages = (messages, separator) => {
-  const batches = [];
-  let batch = null;
+  const groups = [];
+  let length = 0;
   for (const msg of messages) {
-    if (batch === null) batch = msg;
-    else if (batch.length + separator.length + msg.length > MAX_MESSAGE_LENGTH) {
-      batches.push(batch);
-      batch = msg;
-    } else batch += separator + msg;
+    const joined = length + separator.length + msg.length;
+    if (groups.length === 0 || joined > MAX_MESSAGE_LENGTH) {
+      groups.push([msg]);
+      length = msg.length;
+    } else {
+      groups[groups.length - 1].push(msg);
+      length = joined;
+    }
   }
-  if (batch) batches.push(batch);
-  return batches;
+  return groups;
 };
 
 /**
@@ -164,8 +173,10 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
   let flushTimer = null;
   let dailySummaryTimer = null;
   // Non-critical messages held during quiet hours, sent as one digest after it
+  /** @type {Array<{text: string}>} */
   let held = [];
   let heldDropped = 0;
+  let digestInFlight = false;
   let quietTimer = null;
   let tradeHandler = null;
   const pendingSends = new Set();
@@ -360,7 +371,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       notifyStatsChanged();
     };
 
-    const batches = batchMessages(messages, '\n---\n');
+    const batches = batchMessages(messages, DIGEST_SEPARATOR).map((group) => group.join(DIGEST_SEPARATOR));
 
     if (urgent) {
       // Bypass the serialized tail but keep this flush's own batches in order
@@ -437,28 +448,58 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     }
   };
 
-  /** Move the held messages into the send queue as one digest. */
+  /**
+   * Send the digest batch by batch. A held message is forgotten only once
+   * Telegram accepted it, so a failure or restart resumes with the rest.
+   * @returns {Promise<boolean>}
+   */
+  const sendDigest = async () => {
+    const dropped = heldDropped;
+    const header = [`🌙 Quiet hours digest (${held.length})`];
+    if (dropped > 0) header.push(droppedNotice(dropped, 'during quiet hours'));
+    const items = [...header.map((text) => ({ text })), ...held];
+    let noticePending = dropped;
+    for (const group of batchMessages(items.map((item) => item.text), DIGEST_SEPARATOR)) {
+      if (!(await sendTelegram(group.join(DIGEST_SEPARATOR)))) return false;
+      const delivered = new Set(items.splice(0, group.length));
+      held = held.filter((entry) => !delivered.has(entry));
+      heldDropped -= noticePending;
+      noticePending = 0;
+      persistHeld();
+      stats.queueDepth = queueDepth();
+      notifyStatsChanged();
+    }
+    return true;
+  };
+
+  /** Deliver what quiet hours held, once they are over. */
   const releaseHeld = () => {
-    if (held.length === 0) return;
+    if (held.length === 0 || digestInFlight || stopping) return;
     // A timer can fire early, or the window can have been edited.
     if (isQuietHours(config.quietHours)) {
       armQuietTimer();
       return;
     }
     clearQuietTimer();
-    const messages = held.splice(0);
-    const header = [`🌙 Quiet hours digest (${messages.length})`];
-    if (heldDropped > 0) header.push(droppedNotice(heldDropped, 'during quiet hours'));
-    heldDropped = 0;
-    persistHeld();
-    // Pushed directly: the digest was capped while held, and must keep its header.
-    queue.push(...header, ...messages);
-    flushQueue();
-    if (queue.length > 0 && !flushTimer) armFlushTimer();
+    digestInFlight = true;
+    trackSend(sendDigest()).then((sent) => {
+      digestInFlight = false;
+      if (stopping) return;
+      if (sent) {
+        releaseHeld();
+        return;
+      }
+      clearQuietTimer();
+      quietTimer = setTimeout(() => {
+        quietTimer = null;
+        releaseHeld();
+      }, DIGEST_RETRY_MS);
+      quietTimer.unref?.();
+    });
   };
 
   const hold = (text) => {
-    held.push(text);
+    held.push({ text });
     if (held.length > MAX_QUEUED_MESSAGES) heldDropped += capMessages(held);
     persistHeld();
     stats.queueDepth = queueDepth();
@@ -555,7 +596,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     stats.dailyResetAt = Date.now();
     notifyStatsChanged();
 
-    const results = await Promise.all(batchMessages(lines, '\n').map((batch) => sendTelegram(batch)));
+    const results = await Promise.all(batchMessages(lines, '\n').map((group) => sendTelegram(group.join('\n'))));
     const sent = results.every(Boolean);
     // An undelivered summary keeps its period, so the next one covers it.
     if (sent) summary.commit();
@@ -594,8 +635,11 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
 
     // Pick up what quiet hours held before a restart.
     const saved = readNotifierState();
-    held = Array.isArray(saved.held) ? saved.held : [];
-    heldDropped = Number(saved.heldDropped) || 0;
+    // A digest still in flight from before a stop already owns the list.
+    if (!digestInFlight) {
+      held = Array.isArray(saved.held) ? saved.held : [];
+      heldDropped = Number(saved.heldDropped) || 0;
+    }
     releaseHeld();
 
     notifierLogger.info('ℹ️ 📨 Notifier started', { action: 'start' });
@@ -620,10 +664,11 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     // Held messages stay saved for the next start; switching notifications off
     // discards them.
     clearQuietTimer();
-    const discard = !config.enabled && held.length > 0;
-    held = [];
-    heldDropped = 0;
-    if (discard) persistHeld();
+    if (!config.enabled && held.length > 0) {
+      held = [];
+      heldDropped = 0;
+      persistHeld();
+    }
 
     // Abandon retry backoff: wake any sleeping retry and refuse further retries.
     stopping = true;

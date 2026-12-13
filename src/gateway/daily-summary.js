@@ -130,17 +130,19 @@ const loadStatus = async (exchange, pair, requestStatus) => {
  * @param {string} exchange
  * @param {string} pair
  * @param {Object} fundConfig
- * @param {number} since - Epoch ms
+ * @param {number} since - Epoch ms, exclusive
+ * @param {number} until - Epoch ms, inclusive; the next summary's `since`
  * @returns {Array<{orderId: string, side: string}>}
  */
-const loadFillsSince = (exchange, pair, fundConfig, since) => {
+const loadFills = (exchange, pair, fundConfig, since, until) => {
+  const within = (at) => at > since && at <= until;
   if (fundConfig.dryRun === true) {
     const orders = dryRunState.peekState(exchange, pair)?.executor?.filledOrders || [];
-    return orders.filter((order) => (order.filledAt || 0) > since);
+    return orders.filter((order) => within(order.filledAt || 0));
   }
   return getCachedFillLedger(exchange, fundConfig.productId || pair, pair)
     .getAllFills()
-    .filter((fill) => fill.timestamp > since);
+    .filter((fill) => within(fill.timestamp));
 };
 
 /**
@@ -169,9 +171,12 @@ const buildDailySummary = async ({ requestStatus, logger }) => {
       // Paper and live totals are unrelated, so a mode switch starts over.
       const baseline = baselines[key]?.dryRun === dryRun ? baselines[key] : null;
       const since = baseline ? Date.parse(baseline.date) : midnight;
-      const fills = loadFillsSince(exchange, pair, fundConfig, since);
+      // Cut off after the snapshot: a fill arriving while it was read belongs
+      // to this period only.
+      const cutoff = new Date();
+      const fills = loadFills(exchange, pair, fundConfig, since, cutoff.getTime());
       const lines = formatFundSummaryLines(exchange, pair, status ?? {}, fundConfig, { baseline, fills });
-      baselines[key] = { date: now.toISOString(), realizedPnL: status?.position?.realizedPnL || 0, dryRun };
+      baselines[key] = { date: cutoff.toISOString(), realizedPnL: status?.position?.realizedPnL || 0, dryRun };
       return lines;
     } catch (err) {
       // The exception text can carry local paths or fragments of the state

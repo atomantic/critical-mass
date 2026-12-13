@@ -1022,6 +1022,32 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.equal(notifier.getStats().queueDepth, 0);
   });
 
+  it('keeps the digest until Telegram accepts it', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    let down = true;
+    const calls = stubFetch(async () => (down
+      ? { ok: false, status: 400, statusText: 'Bad Request', json: async () => ({}) }
+      : { ok: true, status: 200, statusText: 'OK', json: async () => ({}) }));
+    const saved = () => JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held.map((entry) => entry.text);
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', 'RETRIED');
+
+    t.mock.timers.tick(5 * HOUR_MS);
+    for (let i = 0; i < 5; i++) await flushMicrotasks();
+    assert.equal(calls.length, 1);
+    assert.equal(saved().length, 1);
+
+    down = false;
+    t.mock.timers.tick(5 * 60 * 1000);
+    for (let i = 0; i < 5; i++) await flushMicrotasks();
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].body.text, /RETRIED/);
+    assert.deepEqual(saved(), []);
+  });
+
   it('releases held events when quiet hours are switched off', async (t) => {
     enableNightTimers(t);
     setupFsMocks(QUIET_CONFIG);
