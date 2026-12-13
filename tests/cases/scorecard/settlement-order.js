@@ -98,7 +98,7 @@ describe('scorecard settlement order and rolling tallies (#2525)', () => {
     assert.equal(metrics.totalEvaluated, 8, 'A’s 1h window was backfilled')
     assert.deepEqual(metrics.lastPrediction, { ts: b.ts, price: b.price, direction: 'up', signalType: 'STRONG_BUY' })
     assert.equal(metrics.byTimeframe['3m'], undefined)
-    assert.equal(metrics.overall.streak, -4, 'the streak counts B’s four losses, newest first')
+    assert.equal(metrics.overall.streak, -1, 'B’s 5m loss, the newest, ends A’s 5m win')
   })
 
   it('keeps adaptive weights fixed between half-hour updates and resumes the recorded blend', async (t) => {
