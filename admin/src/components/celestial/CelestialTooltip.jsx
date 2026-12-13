@@ -24,7 +24,9 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
           <div>{baseCurrency}: <span className="text-orange-400 font-mono">{formatAsset(body.assetQty)}</span></div>
           <div>Cost: <span className="text-white font-mono">{formatUsd(body.costBasis)}</span></div>
           <div>Avg: <span className="text-white font-mono">{formatPrice(body.avgPrice)}</span></div>
-          {body.tpPrice > 0 && (
+          {!body.tpOrderId ? (
+            <div className="text-red-400">No sell order</div>
+          ) : body.tpPrice > 0 && (
             <div>TP: <span className="text-purple-400 font-mono">{formatPrice(body.tpPrice)}</span> <span className="text-green-400">{tpPercent == null ? '—' : `${Number(tpPercent) >= 0 ? '+' : ''}${tpPercent}%`}</span></div>
           )}
         </div>

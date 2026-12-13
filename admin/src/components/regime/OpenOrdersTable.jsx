@@ -58,7 +58,7 @@ function OpenOrdersTable({
     return <LoadingState message="Loading open orders…" className="text-sm text-center py-4" />
   }
 
-  if (pendingOrdersList.length === 0) {
+  if (pendingOrdersList.length === 0 && celestialBodies.every(b => b.tpOrderId)) {
     return <div className="text-gray-400 text-sm text-center py-4">No open orders</div>
   }
 
@@ -91,7 +91,7 @@ function OpenOrdersTable({
   }
 
   const ordersWithCalcs = deriveOpenOrderRows(pendingOrdersList, {
-    bodyLookup, index: relationIndex,
+    bodyLookup, index: relationIndex, bodies: celestialBodies,
   })
 
   // Find highest body TP price for roll-up button visibility
@@ -106,10 +106,14 @@ function OpenOrdersTable({
     return false
   }
   const isEntry = (o) => o.type === 'entry' || o.type === 'ladder_entry'
-  const sellOrders = ordersWithCalcs.filter(o => !isEntry(o) && matchesOpenSearch(o))
+  const isUncovered = (o) => o.type === 'body_no_tp'
+  // Uncovered bodies ignore the ID filter: a warning must not be filtered away.
+  const sellRows = ordersWithCalcs.filter(o => !isEntry(o) && (isUncovered(o) || matchesOpenSearch(o)))
+  const sellOrders = sellRows.filter(o => !isUncovered(o))
+  const uncoveredCount = sellRows.length - sellOrders.length
   const entryOrders = ordersWithCalcs.filter(o => isEntry(o) && matchesOpenSearch(o))
 
-  // Sell order totals
+  // Sell order totals (resting orders only)
   const totalSellSize = sellOrders.reduce((sum, o) => sum + (o.size || 0), 0)
   const avgSellCostBasis = totalSellSize > 0 && sellOrders.every(o => Number.isFinite(o.estCostBasis))
     ? sellOrders.reduce((sum, o) => sum + o.estCostBasis, 0) / totalSellSize
@@ -127,9 +131,13 @@ function OpenOrdersTable({
       {openFillsTruncated && <p className="text-xs text-gray-400 mb-2">Open order buy details exceed the display limit; estimates use position and order data.</p>}
       <div className="space-y-4">
       {/* Sell Orders Table */}
-      {sellOrders.length > 0 && (
+      {sellRows.length > 0 && (
       <div>
-        <div className="text-xs text-gray-400 mb-1">{plural(sellOrders.length, 'sell order')}</div>
+        <div className="text-xs text-gray-400 mb-1">
+          {sellOrders.length > 0 && plural(sellOrders.length, 'sell order')}
+          {sellOrders.length > 0 && uncoveredCount > 0 && ' · '}
+          {uncoveredCount > 0 && <span className="text-red-400">{plural(uncoveredCount, 'body', 'bodies')} without a sell order</span>}
+        </div>
         <table className="w-full text-sm">
         <thead>
           <tr className="text-gray-400 text-xs border-b border-gray-700">
@@ -146,7 +154,7 @@ function OpenOrdersTable({
             <th className="py-2 w-6"></th>
           </tr>
         </thead>
-          {sellOrders.map((order) => {
+          {sellRows.map((order) => {
             const isExpanded = expandedOrders.has(order.orderId)
             const detailsId = `${disclosureId}-open-${encodeURIComponent(order.orderId)}`
             const isTp = isTpOrderType(order.type)
@@ -168,7 +176,7 @@ function OpenOrdersTable({
                     ) : null}
                   </td>
                   <td className="py-2 pr-2 font-mono text-gray-400 text-xs">
-                    {order.orderId}
+                    {isUncovered(order) ? `Body ${order.orderId.slice(-8)}` : order.orderId}
                     {hasBuys && <span className="text-gray-400 ml-1">({plural(order.relatedBuys.length, 'buy')})</span>}
                   </td>
                   <td className="py-2 pr-2">
@@ -211,7 +219,7 @@ function OpenOrdersTable({
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-white">
                     <span className="inline-flex items-center gap-1 justify-end">
-                      {formatPrice(order.price)}
+                      {isUncovered(order) ? <span className="text-red-400">No sell order</span> : formatPrice(order.price)}
                       <TargetModeBadge body={bodyLookup.get(order.orderId)} />
                       {renderTpEditBtn(order, 'price')}
                     </span>
@@ -222,7 +230,7 @@ function OpenOrdersTable({
                     )}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
-                    {formatMoney(order.size * order.price)}
+                    {isUncovered(order) ? '—' : formatMoney(order.size * order.price)}
                   </td>
                   <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatMoney(order.estSellFee, { decimals: 4 })}` : undefined}>
                     {Number.isFinite(order.estPnl) ? formatMoney(order.estPnl, { signed: true }) : '—'}
@@ -233,7 +241,7 @@ function OpenOrdersTable({
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
-                    <OrderAge placedAt={order.placedAt} />
+                    {isUncovered(order) ? '—' : <OrderAge placedAt={order.placedAt} />}
                   </td>
                   <td className="py-2 text-center whitespace-nowrap">
                     {(() => {
@@ -319,6 +327,7 @@ function OpenOrdersTable({
               </React.Fragment>
             )
           })}
+        {sellOrders.length > 0 && (
         <tfoot>
           <tr className="border-t border-gray-600 text-xs font-semibold">
             <td className="py-2 pr-1"></td>
@@ -343,6 +352,7 @@ function OpenOrdersTable({
             <td className="py-2"></td>
           </tr>
         </tfoot>
+        )}
       </table>
       </div>
       )}

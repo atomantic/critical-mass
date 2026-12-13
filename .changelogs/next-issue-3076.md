@@ -1,0 +1,1 @@
+- **A position with no sell order is now visible:** Open Orders lists each body that has no resting take-profit, marked "No sell order" in red, and the 3D body tooltip says the same.

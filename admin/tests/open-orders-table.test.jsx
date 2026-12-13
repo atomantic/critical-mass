@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import { formatTimestamp } from '../src/components/regime/regimeFormat'
-import { formatDuration } from '../src/utils/format.mjs'
+import { formatAsset, formatDuration } from '../src/utils/format.mjs'
 
 
 const baseProps = (overrides = {}) => ({
@@ -31,6 +31,30 @@ describe('OpenOrdersTable', () => {
     render(<OpenOrdersTable {...baseProps()} />)
     expect(screen.getByText('No open orders')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  const uncovered = { id: 'body-uncovered-12345678', tier: 'moon', emoji: '🌙', tpOrderId: null, tpPrice: 0, assetQty: 0.02, costBasis: 1000, avgPrice: 50000 }
+
+  it('shows a body with no sell order instead of the empty state', () => {
+    render(<OpenOrdersTable {...baseProps({ celestialBodies: [uncovered], setSplitTp: () => {} })} />)
+    expect(screen.queryByText('No open orders')).toBeNull()
+    expect(screen.getByText('1 body without a sell order')).toBeTruthy()
+    const row = screen.getByText('Body 12345678').closest('tr')
+    expect(within(row).getByText('No sell order').className).toContain('text-red-400')
+    expect(within(row).getByText(formatAsset(0.02))).toBeTruthy()
+    expect(within(row).getByText('avg. $50,000.00')).toBeTruthy()
+    expect(within(row).queryByRole('button')).toBeNull()
+    expect(screen.queryByText('Totals')).toBeNull()
+  })
+
+  it('leaves the footer totals unchanged by a body with no sell order', () => {
+    const props = baseProps({ pendingOrdersList: [sellOrder] })
+    const { rerender } = render(<OpenOrdersTable {...props} />)
+    const totals = () => screen.getByText('Totals').closest('tr').textContent
+    const before = totals()
+    rerender(<OpenOrdersTable {...props} celestialBodies={[uncovered]} openSearchId={sellOrder.orderId} />)
+    expect(totals()).toBe(before)
+    expect(screen.getByText('No sell order')).toBeTruthy()
   })
 
   it('renders sell and entry rows in separate tables with counts', () => {
