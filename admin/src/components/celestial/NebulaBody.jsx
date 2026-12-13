@@ -131,9 +131,10 @@ const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
       </group>
 
       <points ref={pointsRef}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" count={TOTAL} array={positions} itemSize={3} />
-          <bufferAttribute attach="attributes-color" count={TOTAL} array={colors} itemSize={3} />
+        {/* Keyed so a resized body gets fresh GPU buffers and bounds */}
+        <bufferGeometry key={size}>
+          <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+          <bufferAttribute attach="attributes-color" args={[colors, 3]} />
         </bufferGeometry>
         <shaderMaterial
           vertexShader={NEBULA_VERT}

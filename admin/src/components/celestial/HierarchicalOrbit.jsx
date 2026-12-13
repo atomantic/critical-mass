@@ -29,13 +29,9 @@ const ChildOrbitRing = ({ radius, tier }) => {
 
   return (
     <line>
-      <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          count={points.length / 3}
-          array={points}
-          itemSize={3}
-        />
+      {/* Keyed so a new radius gets fresh GPU buffers and bounds */}
+      <bufferGeometry key={radius}>
+        <bufferAttribute attach="attributes-position" args={[points, 3]} />
       </bufferGeometry>
       <lineBasicMaterial color={color} transparent opacity={opacity} />
     </line>

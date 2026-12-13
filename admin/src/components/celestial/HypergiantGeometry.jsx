@@ -37,11 +37,13 @@ const HYPERGIANT_FRAG = /* glsl */`
 const HypergiantGeometry = ({ size }) => {
   const bandRef = useRef()
   const outerBandRef = useRef()
+  const materialRef = useRef()
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
   useFrame((state) => {
     const time = state.clock.elapsedTime
-    uniforms.uTime.value = time
+    // R3F copies each uniform onto the material, so write to the material's own
+    if (materialRef.current) materialRef.current.uniforms.uTime.value = time
     if (bandRef.current) {
       bandRef.current.rotation.z += 0.0012
       bandRef.current.material.opacity = 0.26 + Math.sin(time * 1.9) * 0.04
@@ -56,7 +58,7 @@ const HypergiantGeometry = ({ size }) => {
     <group>
       <mesh>
         <sphereGeometry args={[size, 48, 48]} />
-        <shaderMaterial vertexShader={SURFACE_VERT} fragmentShader={HYPERGIANT_FRAG} uniforms={uniforms} />
+        <shaderMaterial ref={materialRef} vertexShader={SURFACE_VERT} fragmentShader={HYPERGIANT_FRAG} uniforms={uniforms} />
       </mesh>
 
       <FresnelGlow size={size} scale={1.28} color="#C084FC" power={2.2} intensity={0.85} pulse={0.1} pulseSpeed={1.3} />
