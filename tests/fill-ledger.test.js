@@ -1860,7 +1860,7 @@ describe('Fill Ledger', () => {
       ledger.ingestFill(makeSellFill({ tradeId: 'h-s1', orderId: 'tp-1', price: '105000', size: '0.0005' }));
       ledger.ingestFill(makeSellFill({ tradeId: 'h-s2', orderId: 'tp-1', price: '105000', size: '0.0004' }));
       // Engine annotates every partial row with the same per-sell values
-      ledger.annotateFillsByOrderId('tp-1', { bodyPnl: 4.2, bodyHoldbackAsset: 0.0001, isBodyOwned: true });
+      ledger.annotateFillsByOrderId('tp-1', { bodyPnl: 4.2, bodyHoldbackAsset: 0.0001, isBodyOwned: true, holdbackCostCharged: true });
 
       const derived = ledger.getDerivedRealizedPnL();
       assert.equal(derived.heldOpenAssetQty, 0, 'filled sell releases the buy quantity');
@@ -1914,7 +1914,7 @@ describe('Fill Ledger', () => {
       ledger.annotateFillsByOrderId('buy-c', { sellOrderId: 'tp-c', bodyId: 'body-c' });
       // Body held 0.001: TP sold 0.0009, holdback 0.0001 booked as reserves.
       ledger.ingestFill(makeSellFill({ tradeId: 'c-s1', orderId: 'tp-c', price: '110000', size: '0.0009', totalCommission: '0.10' }));
-      ledger.annotateFillsByOrderId('tp-c', { bodyPnl: 8.8, bodyHoldbackAsset: 0.0001, isBodyOwned: true });
+      ledger.annotateFillsByOrderId('tp-c', { bodyPnl: 8.8, bodyHoldbackAsset: 0.0001, isBodyOwned: true, holdbackCostCharged: true });
     };
 
     it('without a record, the boolean rule loses the unsold remainder (the defect)', () => {
@@ -2522,7 +2522,8 @@ describe('Fill Ledger', () => {
       ledger.ingestFill(sell('as-1', 'a-tp', 11, '0.0009'), null, { cycleId: 'cycle-1' });
       ledger.annotateFillsByOrderId('a-tp', {
         isBodyOwned: true, bodyId: 'body-A', bodyTier: 'moon',
-        bodyCostBasis: 180, bodyAvgPrice: 100000, bodyBtcQty: 0.002, bodyHoldbackAsset: 0.0002, bodyPnl: 7.5,
+        bodyCostBasis: 200, bodyAvgPrice: 100000, bodyBtcQty: 0.002, bodyHoldbackAsset: 0.0002, bodyPnl: 7.5,
+        holdbackCostCharged: true,
       });
       // The TP's second partial row, re-imported null by sync-fills.
       ledger.ingestFill(sell('as-2', 'a-tp', 11.5, '0.0009'), null, { cycleId: null });
@@ -2663,7 +2664,7 @@ describe('Fill Ledger', () => {
         tradeId: 'ba-sell', orderId: 'bodyA-sell', price: '105', size: '0.95',
         totalCommission: '0', rebate: '0', tradeTime: '2026-01-01T01:00:00Z',
       }), null, { cycleId: 'cycle-1' });
-      ledger.annotateFillsByOrderId('bodyA-sell', { bodyId: 'body-A', isBodyOwned: true, bodyPnl: 9.5, bodyHoldbackAsset: 0.05 });
+      ledger.annotateFillsByOrderId('bodyA-sell', { bodyId: 'body-A', isBodyOwned: true, bodyPnl: 9.5, bodyHoldbackAsset: 0.05, holdbackCostCharged: true });
 
       // Body B: buy 0.5 in the SAME cycle. Its TP was never placed (min-size
       // body / placement failure / crash), so it legitimately carries no

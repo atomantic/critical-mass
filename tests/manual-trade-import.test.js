@@ -1034,7 +1034,9 @@ describe('Manual Trade Import', () => {
         const realized = fillLedger.getDerivedRealizedPnL();
         assert.equal(realized.realizedAssetPnL, 0.5);
         assert.equal(realized.heldOpenAssetQty, 0);
-        assert.equal(realized.realizedPnL, SOLD_PNL);
+        // Reserves are zero-cost, so the sale pays back the whole buy:
+        // 0.5 × 102000 − 0.1 − (100000 + 0.1).
+        assert.equal(realized.realizedPnL, -49000.2);
       });
 
       it('records the matched quantity for a sell larger than its buy, whatever the reserves flag', async () => {

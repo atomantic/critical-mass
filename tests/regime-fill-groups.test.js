@@ -33,7 +33,7 @@ test('later partial annotations, legacy satellite annotations and zero P&L remai
   assert.equal(result.totalHoldback, 0.5);
 });
 
-test('old TP redirects learn shared body IDs and fallback charges only sold quantity including fees', async () => {
+test('old TP redirects learn shared body IDs and fallback charges the whole linked cost including fees', async () => {
   const { deriveRegimeFillGroups } = await load();
   const result = deriveRegimeFillGroups([
     buy('b1', { sellOrderId: 'old', bodyId: 'body', netFee: 2 }),
@@ -41,7 +41,7 @@ test('old TP redirects learn shared body IDs and fallback charges only sold quan
     sell('new', { bodyId: 'body', size: 3, quoteAmount: 360, netFee: 1 })
   ]);
   assert.deepEqual(result.sellGroups[0].buys.map(b => b.orderId), ['b1', 'b2']);
-  assert.equal(result.totalPnl, 57.5); // 359 proceeds - 402 linked cost x 3/4 sold (AGENTS.md proration, #697)
+  assert.equal(result.totalPnl, -43); // 359 proceeds - 402 linked cost; the unsold 1 is zero-cost holdback
   assert.equal(result.totalHoldback, 1);
   assert.deepEqual(result.orphanCandidates, []);
 });
@@ -100,7 +100,7 @@ test('search recomputes visible totals and pending TP visibility never mutates c
   const snapshot = structuredClone(history);
   assert.equal(searchRegimeFillGroups(history, ''), history);
   const searched = searchRegimeFillGroups(history, 'buy-a');
-  assert.equal(searched.totalPnl, 20);
+  assert.equal(searched.totalPnl, -80); // 120 − 200: the unsold 1 is zero-cost holdback
   assert.equal(searched.totalHoldback, 1);
   assert.equal(searched.cycleGroups[0].sells.length, 1);
   assert.equal(searchRegimeFillGroups(history, 'missing').cycleGroups.length, 0);
@@ -261,14 +261,14 @@ const assertParity = async (ledger, expected) => {
   return { server, client };
 };
 
-test('#697 A: unannotated sell with holdback charges prorated linked cost on both sides', async () => {
+test('#697 A: unannotated sell with holdback charges the whole linked cost on both sides', async () => {
   const ledger = newLedger();
   ingest(ledger, 'buy', 'b1', 100, 1);
   ingest(ledger, 'buy', 'b2', 100, 1);
   ledger.annotateFillsByOrderIds(['b1', 'b2'], { sellOrderId: 's1' });
   ingest(ledger, 'sell', 's1', 120, 1.8);
-  // proceeds 216 − 200 × (1.8 / 2) = 36; holdback 0.2
-  await assertParity(ledger, { realizedPnL: 36, realizedAssetPnL: 0.2 });
+  // proceeds 216 − 200 = 16; holdback 0.2 at zero cost
+  await assertParity(ledger, { realizedPnL: 16, realizedAssetPnL: 0.2 });
 });
 
 test('#697 B: buys stamped with a re-placed TP id pair with the real sell through bodyId', async () => {
@@ -277,20 +277,20 @@ test('#697 B: buys stamped with a re-placed TP id pair with the real sell throug
   ledger.annotateFillsByOrderId('b1', { sellOrderId: 'old', bodyId: 'body1' });
   ingest(ledger, 'sell', 's-new', 110, 0.9);
   ledger.annotateFillsByOrderId('s-new', { bodyId: 'body1' });
-  // 99 − 100 × 0.9 = 9; holdback 0.1
-  const { server, client } = await assertParity(ledger, { realizedPnL: 9, realizedAssetPnL: 0.1 });
+  // 99 − 100 = −1; holdback 0.1 at zero cost
+  const { server, client } = await assertParity(ledger, { realizedPnL: -1, realizedAssetPnL: 0.1 });
   assert.deepEqual(client.sellGroups[0].buys.map(b => b.orderId), ['b1']);
   // It is booked on the sell, so it must not also be held open.
   assert.equal(server.heldOpenAssetQty, 0);
 });
 
-test('#697 C: a body-owned sell with only a holdback annotation uses it and prorates cost', async () => {
+test('#697 C: a body-owned sell with only a holdback annotation uses it and charges the whole linked cost', async () => {
   const ledger = newLedger();
   ingest(ledger, 'buy', 'b1', 100, 1);
   ledger.annotateFillsByOrderId('b1', { sellOrderId: 's1', isBodyOwned: true });
   ingest(ledger, 'sell', 's1', 110, 0.9);
   ledger.annotateFillsByOrderId('s1', { isBodyOwned: true, bodyHoldbackAsset: 0.08 });
-  await assertParity(ledger, { realizedPnL: 9, realizedAssetPnL: 0.08 });
+  await assertParity(ledger, { realizedPnL: -1, realizedAssetPnL: 0.08 });
 });
 
 test('#697: a holdback annotation wins even without isBodyOwned', async () => {
@@ -299,7 +299,7 @@ test('#697: a holdback annotation wins even without isBodyOwned', async () => {
   ledger.annotateFillsByOrderId('b1', { sellOrderId: 's1' });
   ingest(ledger, 'sell', 's1', 110, 0.9);
   ledger.annotateFillsByOrderId('s1', { bodyHoldbackAsset: 0.05 });
-  await assertParity(ledger, { realizedPnL: 9, realizedAssetPnL: 0.05 });
+  await assertParity(ledger, { realizedPnL: -1, realizedAssetPnL: 0.05 });
 });
 
 test('#697: no-orderId buys linked to different sells stay distinct', async () => {
@@ -323,12 +323,13 @@ test('#697: no-orderId buys linked to different sells stay distinct', async () =
   assert.deepEqual(client.orphanCandidates, []);
 });
 
-test('#697 parity: a realistic fully-annotated ledger keeps its pre-#697 realized totals on both sides', async () => {
+test('#697 parity: a realistic fully-annotated ledger realizes the same totals on both sides', async () => {
   const ledger = newLedger();
   buildRealisticCycleLedger(ledger);
-  // Captured from the pre-#697 server implementation over this fixture —
-  // annotated ledgers must never move.
-  const { server } = await assertParity(ledger, { realizedPnL: 14.59, realizedAssetPnL: 0.00027 });
+  // The fixture's annotations sum to 14.59 and predate holdbackCostCharged, so
+  // each closing sale whose buy links add up is also charged its holdback's
+  // cost from those buys (issue #3052). Reserves never move.
+  const { server } = await assertParity(ledger, { realizedPnL: -9.59, realizedAssetPnL: 0.00027 });
   assert.equal(server.heldOpenAssetQty, 0.0025);
   assert.equal(server.unpairedSellQty, 0);
 });
@@ -384,7 +385,7 @@ test('base-asset fees reconcile between Position, Filled Orders, and Transaction
     });
     ledger.ingestFill({ tradeId: 's', orderId: 's', side: 'sell', price: 0.1, size: 534 });
     ledger.annotateFillsByOrderId('b', { sellOrderId: 's' });
-    ledger.annotateFillsByOrderId('s', { isBodyOwned: true, bodyPnl: 1, bodyHoldbackAsset: 10 });
+    ledger.annotateFillsByOrderId('s', { isBodyOwned: true, bodyPnl: 1, bodyHoldbackAsset: 10, holdbackCostCharged: true });
     return ledger;
   };
   const cases = [

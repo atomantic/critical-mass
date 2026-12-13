@@ -45,17 +45,25 @@ const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
  *
  * @param {Object} args
  * @param {{assetQty: number, costBasis: number, assetOnOrder?: number}} args.body - Pre-sale body or merge snapshot
+ * Cost charged to the sale: a sale that closes the body pays back the body's
+ * WHOLE cost, so the held-back remainder moves to reserves at zero cost and
+ * `pnl` is the quote currency actually gained. A true partial leaves the body
+ * open and is charged only the sold share. `closesBody` overrides the default
+ * (`!isPartial`) for the merge-snapshot path, where whether the body closed is
+ * not the same question as whether the fill was partial.
+ *
  * @param {{totalSize: number, totalValue: number, totalFees: number}} args.summary - aggregateFills result for the sale
  * @param {*} [args.isPartialFill] - The fill's own partial flag (body path only)
- * @returns {{proceeds: number, soldRatio: number, proratedCostBasis: number, pnl: number,
- *   holdbackAsset: number, reservesSoldAsset: number, soldWholeBody: boolean, isPartial: boolean}}
+ * @param {boolean} [args.closesBody] - Whether this sale closes the body (default: not a partial)
+ * @returns {{proceeds: number, soldRatio: number, proratedCostBasis: number, chargedCostBasis: number,
+ *   closesBody: boolean, pnl: number, holdbackAsset: number, reservesSoldAsset: number,
+ *   soldWholeBody: boolean, isPartial: boolean}}
  */
-const classifyTpFill = ({ body, summary, isPartialFill }) => {
+const classifyTpFill = ({ body, summary, isPartialFill, closesBody }) => {
   const proceeds = summary.totalValue - summary.totalFees;
-  // Prorate cost basis when sell doesn't cover full body (stale TP / partial fill)
+  // The sold share of the body's cost: what a true partial is charged.
   const soldRatio = body.assetQty > 0 ? Math.min(summary.totalSize / body.assetQty, 1) : 1;
   const proratedCostBasis = roundUSDC(body.costBasis * soldRatio);
-  const pnl = proceeds - proratedCostBasis;
   const { holdbackAsset, reservesSoldAsset } = splitTpHoldback(roundAsset(body.assetQty - summary.totalSize));
 
   const onOrder = body.assetOnOrder || 0;
@@ -65,7 +73,14 @@ const classifyTpFill = ({ body, summary, isPartialFill }) => {
       ? summary.totalSize < onOrder * 0.99 // 1% tolerance for rounding/fees
       : soldRatio < 0.95));
 
-  return { proceeds, soldRatio, proratedCostBasis, pnl, holdbackAsset, reservesSoldAsset, soldWholeBody, isPartial };
+  const closes = closesBody ?? !isPartial;
+  const chargedCostBasis = closes ? roundUSDC(body.costBasis) : proratedCostBasis;
+  const pnl = proceeds - chargedCostBasis;
+
+  return {
+    proceeds, soldRatio, proratedCostBasis, chargedCostBasis, closesBody: closes, pnl,
+    holdbackAsset, reservesSoldAsset, soldWholeBody, isPartial,
+  };
 };
 
 /**
@@ -87,7 +102,7 @@ const classifyTpFill = ({ body, summary, isPartialFill }) => {
  *   recordBodyConsumption argument; `sellBooking` the commitSellBooking annotation
  */
 const planBodyTpBooking = ({ body, summary, fill, sellOrderId, additive }) => {
-  const { isPartial, proratedCostBasis, holdbackAsset, reservesSoldAsset, pnl } = fill;
+  const { isPartial, chargedCostBasis, holdbackAsset, reservesSoldAsset, pnl } = fill;
   return {
     consumption: {
       entries: body.buyOrders,
@@ -102,12 +117,13 @@ const planBodyTpBooking = ({ body, summary, fill, sellOrderId, additive }) => {
       isBodyOwned: true,
       bodyId: body.id,
       bodyTier: body.tier,
-      bodyCostBasis: proratedCostBasis,
+      bodyCostBasis: chargedCostBasis,
       bodyAvgPrice: body.avgPrice,
       bodyBtcQty: isPartial ? summary.totalSize : body.assetQty,
       bodyHoldbackAsset: isPartial ? 0 : holdbackAsset,
       ...(!isPartial && reservesSoldAsset > 0 && { bodyReservesSoldAsset: reservesSoldAsset }),
       bodyPnl: pnl,
+      ...(fill.closesBody && { holdbackCostCharged: true }),
       ...(isPartial && { partialFill: true }),
     },
   };
@@ -227,8 +243,8 @@ const planClosedSnapshotDetach = ({ liveMerged, mergeSnapshot, snapshotTranches 
 
 /**
  * The commitSellBooking annotation for a merge-snapshot sale. bodyCostBasis is
- * the prorated cost of the SOLD tranche, matching the live body path (it equals
- * the full snapshot cost when soldRatio is 1).
+ * the cost charged to the sale, matching the live body path: the whole
+ * snapshot cost when the sale closed it, else the sold share.
  * @param {Object} args
  * @param {Object} args.mergeSnapshot
  * @param {{totalSize: number}} args.summary
@@ -237,17 +253,18 @@ const planClosedSnapshotDetach = ({ liveMerged, mergeSnapshot, snapshotTranches 
  * @returns {Object}
  */
 const buildMergedSnapshotSellBooking = ({ mergeSnapshot, summary, fill, liveOwnsRemainder }) => {
-  const { proratedCostBasis, holdbackAsset, reservesSoldAsset, pnl } = fill;
+  const { chargedCostBasis, holdbackAsset, reservesSoldAsset, pnl } = fill;
   return {
     isBodyOwned: true,
     bodyId: mergeSnapshot.id,
     bodyTier: mergeSnapshot.tier,
-    bodyCostBasis: proratedCostBasis,
+    bodyCostBasis: chargedCostBasis,
     bodyAvgPrice: mergeSnapshot.avgPrice,
     bodyBtcQty: liveOwnsRemainder ? summary.totalSize : mergeSnapshot.assetQty,
     bodyHoldbackAsset: liveOwnsRemainder ? 0 : holdbackAsset,
     ...(!liveOwnsRemainder && reservesSoldAsset > 0 && { bodyReservesSoldAsset: reservesSoldAsset }),
     bodyPnl: pnl,
+    ...(fill.closesBody && { holdbackCostCharged: true }),
     mergeSnapshot: true,
     ...(liveOwnsRemainder && { partialFill: true }),
   };

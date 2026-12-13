@@ -35,9 +35,9 @@ test('orphaned sellOrderId redirects to the latest filled sell of the body, lear
   const p = pairCycleFills(fills);
   assert.deepEqual(p.sells.get('late')?.buyKeys, ['b1', 'b2']);
   assert.equal(p.buys.get('b2')?.pairedSellOrderId, 'late');
-  // 165 − 200 × 1.5/2 = 15, plus the annotated 1
-  assert.equal(p.sells.get('late')?.pnl, 15);
-  assert.equal(p.realizedPnL, 16);
+  // 165 − 200 (the whole linked cost; the 0.5 left over is zero-cost holdback), plus the annotated 1
+  assert.equal(p.sells.get('late')?.pnl, -35);
+  assert.equal(p.realizedPnL, -34);
   assert.equal(p.realizedAssetPnL, 0.5);
   assert.deepEqual(fills, snapshot, 'input is never mutated');
 });
@@ -214,14 +214,15 @@ test('#2840: multi-sell consumedBy links every sell by its exact share and count
   assert.ok(Math.abs((s1?.linkedCost ?? 0) - 40) < 1e-12);
   assert.ok(Math.abs((s2?.linkedSize ?? 0) - 0.6) < 1e-12);
   assert.ok(Math.abs((s2?.linkedCost ?? 0) - 60) < 1e-12);
-  // S1: 45.6 - 40 * (0.38 / 0.4) = 7.6, holdback 0.02
-  // S2: 74.1 - 60 * (0.57 / 0.6) = 17.1, holdback 0.03
-  assert.ok(Math.abs((s1?.pnl ?? 0) - 7.6) < 1e-12);
+  // Each sell pays back the whole cost of what it consumed; its holdback is zero-cost.
+  // S1: 45.6 - 40 = 5.6, holdback 0.02
+  // S2: 74.1 - 60 = 14.1, holdback 0.03
+  assert.ok(Math.abs((s1?.pnl ?? 0) - 5.6) < 1e-12);
   assert.ok(Math.abs((s1?.holdback ?? 0) - 0.02) < 1e-12);
-  assert.ok(Math.abs((s2?.pnl ?? 0) - 17.1) < 1e-12);
+  assert.ok(Math.abs((s2?.pnl ?? 0) - 14.1) < 1e-12);
   assert.ok(Math.abs((s2?.holdback ?? 0) - 0.03) < 1e-12);
   assert.equal(p.unpairedSellQty, 0);
-  assert.ok(Math.abs(p.realizedPnL - 24.7) < 1e-12);
+  assert.ok(Math.abs(p.realizedPnL - 19.7) < 1e-12);
   assert.ok(Math.abs(p.realizedAssetPnL - 0.05) < 1e-12);
 
   assert.deepStrictEqual(b1?.pairedSellOrderIds, ['S1', 'S2']);
@@ -308,4 +309,76 @@ test('quote-currency and unlabeled fees compute exactly as before', () => {
     const p = pairCycleFills([row, { orderId: 's1', side: 'sell', size: 1, price: 102, quoteAmount: 102, netFee: 0.5, sellOrderId: undefined, timestamp: 5 }], base);
     assert.equal(p.buys.get('b1')?.cost, 100.75);
   }
+});
+
+// Issue #3052: a closing sale pays back its body's whole cost, so held-back
+// reserves are zero-cost. Sells booked before `holdbackCostCharged` existed
+// were charged only the sold share; the pairing charges the rest at read time.
+test('#3052: a sell booked without holdbackCostCharged is charged its holdback cost from its linked buys', () => {
+  // Bought 1 for $100; the TP sold 0.99 at $102 and held back 0.01.
+  const rows = (sellExtra) => [
+    buy('b', { sellOrderId: 's', consumedBy: { s: 1 } }),
+    sell('s', { size: 0.99, price: 102, quoteAmount: 100.98, bodyHoldbackAsset: 0.01, ...sellExtra }),
+  ];
+  // Old booking: 100.98 − 100 × 0.99 = 1.98, leaving the 0.01's $1 cost charged nowhere.
+  const legacy = pairCycleFills(rows({ bodyPnl: 1.98, bodyCostBasis: 99 }));
+  assert.ok(Math.abs(legacy.realizedPnL - 0.98) < 1e-9, `cash gained, got ${legacy.realizedPnL}`);
+  assert.ok(Math.abs((legacy.sells.get('s')?.costBasis ?? 0) - 100) < 1e-9);
+  assert.equal(legacy.realizedAssetPnL, 0.01);
+  // Total at the sale price is the trade's whole gain, counted once.
+  assert.ok(Math.abs(legacy.realizedPnL + legacy.realizedAssetPnL * 102 - 2) < 1e-9);
+
+  // New booking already charged the whole cost: nothing is taken twice.
+  const charged = pairCycleFills(rows({ bodyPnl: 0.98, bodyCostBasis: 100, holdbackCostCharged: true }));
+  assert.ok(Math.abs(charged.realizedPnL - 0.98) < 1e-9);
+  assert.equal(charged.sells.get('s')?.costBasis, 100);
+
+  // The flag is per order: one flagged partial row covers the others.
+  const twoRows = pairCycleFills([
+    buy('b', { sellOrderId: 's', consumedBy: { s: 1 } }),
+    sell('s', { size: 0.5, quoteAmount: 51, bodyPnl: 0.98, bodyHoldbackAsset: 0.01, holdbackCostCharged: true }),
+    sell('s', { size: 0.49, quoteAmount: 49.98, bodyPnl: 0.98, bodyHoldbackAsset: 0.01 }),
+  ]);
+  assert.ok(Math.abs(twoRows.realizedPnL - 0.98) < 1e-9);
+});
+
+test('#3052: a sell whose buy links do not add up to sold + holdback keeps its booked P&L', () => {
+  // The body's buys were later re-linked to another sale, so this sell's links
+  // cover more than it took: its true cost cannot be read back from the ledger.
+  const overLinked = pairCycleFills([
+    buy('b1', { sellOrderId: 's' }), buy('b2', { sellOrderId: 's' }),
+    sell('s', { size: 0.99, quoteAmount: 100.98, bodyPnl: 1.98, bodyHoldbackAsset: 0.01 }),
+  ]);
+  assert.equal(overLinked.realizedPnL, 1.98);
+  // No links at all (a merge-snapshot sale): also left as booked.
+  const unlinked = pairCycleFills([sell('s', { size: 0.99, quoteAmount: 100.98, bodyPnl: 1.98, bodyHoldbackAsset: 0.01 })]);
+  assert.equal(unlinked.realizedPnL, 1.98);
+});
+
+test('#3052: a true partial fill books no holdback and is charged only the sold share', () => {
+  const p = pairCycleFills([
+    buy('b', { sellOrderId: 'next', consumedBy: { s: 0.4 } }),
+    sell('s', { size: 0.4, quoteAmount: 44, bodyPnl: 4, bodyHoldbackAsset: 0, partialFill: true }),
+  ]);
+  assert.equal(p.realizedPnL, 4);
+  assert.equal(p.realizedAssetPnL, 0);
+  assert.ok(Math.abs((p.buys.get('b')?.openQty ?? 0) - 0.6) < 1e-12, 'the unsold remainder stays open at its own cost');
+});
+
+test('#3052: realized P&L is cash in minus cash out once every buy is closed', () => {
+  // Three bodies closed by a legacy sell, a flagged sell and an unannotated one.
+  const fills = [
+    buy('b1', { quoteAmount: 100, netFee: 0.2, sellOrderId: 's1', consumedBy: { s1: 1 } }),
+    sell('s1', { size: 0.97, quoteAmount: 104, netFee: 0.2, bodyPnl: 103.8 - 100.2 * 0.97, bodyHoldbackAsset: 0.03 }),
+    buy('b2', { quoteAmount: 90, netFee: 0.1, sellOrderId: 's2', consumedBy: { s2: 1 } }),
+    sell('s2', { size: 0.98, quoteAmount: 95, netFee: 0.1, bodyPnl: 94.9 - 90.1, bodyHoldbackAsset: 0.02, holdbackCostCharged: true }),
+    buy('b3', { quoteAmount: 80, sellOrderId: 's3' }),
+    sell('s3', { size: 0.95, quoteAmount: 83 }),
+  ];
+  const p = pairCycleFills(fills);
+  const cashOut = 100.2 + 90.1 + 80;
+  const cashIn = 103.8 + 94.9 + 83;
+  assert.ok(Math.abs(p.realizedPnL - (cashIn - cashOut)) < 1e-9, `${p.realizedPnL} vs ${cashIn - cashOut}`);
+  assert.ok(Math.abs(p.realizedAssetPnL - 0.1) < 1e-12);
+  for (const b of p.buys.values()) assert.equal(b.openQty, 0);
 });
