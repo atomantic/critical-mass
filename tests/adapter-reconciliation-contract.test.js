@@ -213,6 +213,26 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
     assert.equal(calls, 1);
   });
 
+  for (const [name, create, pair] of /** @type {const} */ ([
+    ['coinbase', createCoinbaseAdapter, 'BTC-USDC'],
+    ['gemini', createGeminiAdapter, 'BTC-USD'],
+    ['cryptocom', createCryptocomAdapter, 'CRO-USDT'],
+  ])) {
+    it(`${name} cancels the in-flight reconciliation request when aborted`, async () => {
+      const controller = new AbortController();
+      global.fetch = fetchFixture((_url, options) => new Promise((_, reject) => {
+        const signal = /** @type {AbortSignal} */ (options?.signal);
+        signal.addEventListener('abort', () => reject(signal.reason));
+        setImmediate(() => controller.abort());
+      }));
+      const adapter = create(writeKeys(name));
+      await assert.rejects(
+        adapter.getReconciliationFills(pair, Date.now() - 1000, { signal: controller.signal }),
+        { name: 'AbortError' },
+      );
+    });
+  }
+
   it('coalesces equivalent Coinbase fills and rejects conflicts in both readers', async () => {
     const [coinbaseCase] = cases;
     const [trade] = coinbaseCase.response.fills;

@@ -163,13 +163,15 @@ const createExchangeRequester = ({
         let response;
         const transportFailure = err => {
           if (placement) throw ambiguous(err.message);
+          // A caller's cancellation is not a transport fault: no retry, no rewrap.
+          req.signal?.throwIfAborted();
           delay = retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
           if (delay !== null) return retry;
           throw toNetworkError?.(req, err)
             ?? createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
         };
         try {
-          response = await fetch(url, { ...options, signal });
+          response = await fetch(url, { ...options, signal: req.signal ? AbortSignal.any([signal, req.signal]) : signal });
         } catch (err) {
           return transportFailure(err);
         }
@@ -207,6 +209,7 @@ const createExchangeRequester = ({
         } catch (err) {
           if (response.ok) {
             if (placement) throw ambiguous(`undecodable response: ${err.message}`);
+            req.signal?.throwIfAborted();
             // Native response.json() also reads the socket. Custom parsers here operate on complete text.
             delay = parseBody ? null : retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
             if (delay !== null) return retry;

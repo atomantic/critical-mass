@@ -2,7 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { withAbortTimeout, createNetworkError, createPublicNetworkError, DEFAULT_REQUEST_TIMEOUT_MS } = require('../src/adapters/http');
+const { fetchFixture } = require('./helpers/fetch-fixture');
+const { createExchangeRequester, withAbortTimeout, createNetworkError, createPublicNetworkError, DEFAULT_REQUEST_TIMEOUT_MS } = require('../src/adapters/http');
 
 describe('withAbortTimeout', () => {
   it('uses a 30s default deadline', () => {
@@ -164,5 +165,32 @@ describe('Coinbase private read envelopes', () => {
     fetch.mock.mockImplementation(async () => Response.json({ candles: [] }));
     assert.deepEqual(await read(), []);
     assert.equal(fetch.mock.callCount(), 6);
+  });
+});
+
+describe('createExchangeRequester caller cancellation', () => {
+  it('aborts the in-flight fetch at once, without retrying or rewrapping', async (t) => {
+    const controller = new AbortController();
+    let calls = 0;
+    t.mock.method(global, 'fetch', fetchFixture((_url, options) => new Promise((_, reject) => {
+      calls++;
+      const signal = /** @type {AbortSignal} */ (options?.signal);
+      signal.addEventListener('abort', () => reject(signal.reason));
+      setImmediate(() => controller.abort());
+    })));
+    const request = createExchangeRequester({
+      label: 'Test',
+      buildRequest: () => ({ url: 'http://test.invalid/', options: {} }),
+      isPlacement: () => false,
+      clientOrderIdOf: () => '',
+      classifyAck: () => true,
+      toApiError: () => null,
+      retryPolicy: () => 0,
+    });
+    await assert.rejects(
+      request({ method: 'GET', path: '/', endpoint: '/', signal: controller.signal }),
+      { name: 'AbortError' },
+    );
+    assert.equal(calls, 1);
   });
 });

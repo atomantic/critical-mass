@@ -457,3 +457,14 @@ describe('Crypto.com transport failures', () => {
     }
   });
 });
+
+describe('Crypto.com getOrderFills fill-scan pacing', () => {
+  it('waits between incomplete scans on the injected sleep', async (t) => {
+    const clock = useVirtualClock(t);
+    const waits = [];
+    const paced = createCryptocomAdapter(keysPath, { sleep: async (ms) => { waits.push(ms); } });
+    mockReply({ code: 0, result: { order_id: 'o1', instrument_name: 'CRO_USDT', cumulative_quantity: '1', create_time: clock.now(), data: [] } });
+    await assert.rejects(clock.run(paced.getOrderFills('o1')), { incompleteFills: true });
+    assert.deepEqual(waits.filter(ms => ms === 750), [750, 750]);
+  });
+});

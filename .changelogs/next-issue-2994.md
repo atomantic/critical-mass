@@ -1,0 +1,2 @@
+- A fund that entered SAFE mode for high REST latency now recovers once the slow samples are more than five minutes old, even if it makes no further exchange requests.
+- Cancelling a fill reconciliation now interrupts the exchange request in flight instead of waiting for it to time out.

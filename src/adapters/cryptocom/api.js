@@ -886,6 +886,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       label: 'Crypto.com',
       orderId,
       sumOf: (trade) => trade.size,
+      sleep,
       fetchMatching: async () => {
         const rawTrades = await walkTrades({
           instrument,
