@@ -14,10 +14,13 @@ const {
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const { SHUTDOWN_WATCHDOG_MS: watchdogMs } = require('../src/engine/engine-main');
 const compose = read('docker-compose.yml');
-const graceMs = (() => {
-  const m = /stop_grace_period:\s*(\d+)(s|m)/.exec(compose);
+const graceOf = (file) => {
+  const m = /^\s*stop_grace_period:\s*(\d+)(s|m)\s*$/m.exec(read(file));
+  assert.ok(m, `${file} must set stop_grace_period`);
   return Number(m[1]) * (m[2] === 'm' ? 60000 : 1000);
-})();
+};
+// The shortest grace any shipped Compose file allows.
+const graceMs = Math.min(...['docker-compose.yml', 'umbrel/docker-compose.yml'].map(graceOf));
 const deadlineFor = (app) => (app.name === 'critical-mass' ? SHUTDOWN_TIMEOUT_MS : watchdogMs);
 
 describe('PM2 kill_timeout ordering', () => {
