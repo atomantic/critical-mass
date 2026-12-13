@@ -222,7 +222,7 @@ const pagedEnvelope = (all, paging) => {
 /** @typedef {{get: RegisterRoute, put: RegisterRoute, post: RegisterRoute, delete: RegisterRoute, patch?: RegisterRoute}} RouteRegistrar */
 /** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
-/** @typedef {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'clearAlerts'|'applyConfig'>
+/** @typedef {Pick<ReturnType<typeof import('../engine/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'dismissAllAlerts'|'clearAlerts'|'applyConfig'>
  *   & {getStatus: () => object, getAlerts: (filter: Record<string, unknown>) => object[]}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.
@@ -265,6 +265,10 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   app.post(`${prefix}/dismiss/:alertId`, (req, res) => {
     if (!monitor.dismissAlert(req.params.alertId)) return res.status(404).json({ success: false, error: 'Alert not found' });
     res.json({ success: true });
+  });
+
+  app.post(`${prefix}/dismiss-all`, (req, res) => {
+    res.json({ success: true, dismissed: monitor.dismissAllAlerts() });
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {

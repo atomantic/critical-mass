@@ -3,6 +3,7 @@ import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { inputClassName } from '../ui/FormControls'
 import { ScreenshotQuote } from './AppQuoteForm'
+import { recordAppQuote } from './app-quote-api'
 import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { Camera, Upload, Check, X, Loader2 } from '../icons'
@@ -54,6 +55,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem(LS_MODEL_KEY) || '')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState(null) // extracted data from AI
+  const [quoteDraft, setQuoteDraft] = useState(null) // quote body that the app accepted for this preview
   const [screenshotError, setScreenshotError] = useState('')
   const [screenshotNotice, setScreenshotNotice] = useState('')
   const [dragOver, setDragOver] = useState(false)
@@ -177,11 +179,22 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     return () => el.removeEventListener('paste', handlePaste)
   }, [analyzeScreenshot, dropZoneRef])
 
-  const applyPreview = async () => {
+  const applyPreview = async ({ withQuote = false } = {}) => {
     if (saving || !preview) return
     const extracted = preview
-    setPreview(null)
     setScreenshotError('')
+    if (withQuote) {
+      // Record the quote first: if the app refuses it, keep the preview open so nothing is lost.
+      if (!quoteDraft) return
+      try {
+        await recordAppQuote(quoteDraft)
+      } catch (err) {
+        setScreenshotError(`Quote not recorded, contract not applied: ${err.message}`)
+        return
+      }
+    }
+    setPreview(null)
+    setQuoteDraft(null)
     if (!await onApply(extracted)) {
       setScreenshotError('Extracted values were applied to the form but not saved — see the error below Save Contract.')
     }
@@ -435,16 +448,35 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 </div>
               )}
             </div>
-            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} />}
+            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} />}
             {preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
-            <div className="flex gap-2 pt-1">
-              <Button
-                onClick={applyPreview}
-                disabled={saving}
-                variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
-              >
-                <Check size={12} /> Apply
-              </Button>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {preview.screenType === 'select' && preview.direction === 'Up' ? (
+                <>
+                  <Button
+                    onClick={() => applyPreview({ withQuote: true })}
+                    disabled={saving || !quoteDraft}
+                    variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
+                  >
+                    <Check size={12} /> Apply and record quote
+                  </Button>
+                  <Button
+                    onClick={() => applyPreview()}
+                    disabled={saving}
+                    variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
+                  >
+                    Apply contract only
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={() => applyPreview()}
+                  disabled={saving}
+                  variant="purple" size="compact-xs" className="flex-1 font-medium gap-1"
+                >
+                  <Check size={12} /> Apply
+                </Button>
+              )}
               <Button
                 onClick={() => setPreview(null)}
                 variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"

@@ -241,6 +241,16 @@ const createPollMonitor = ({
     return true;
   };
 
+  // One state write and one broadcast for the whole batch.
+  const dismissAllAlerts = () => {
+    const pending = alerts.filter((entry) => !entry.dismissed);
+    if (!pending.length) return 0;
+    for (const entry of pending) entry.dismissed = true;
+    persistState();
+    emitStatus();
+    return pending.length;
+  };
+
   const clearAlerts = () => {
     alerts = alerts.filter(retainOnClear);
     persistState();
@@ -250,7 +260,7 @@ const createPollMonitor = ({
   reloadState();
 
   return {
-    start, stop, applyConfig, reloadState, getStatus, dismissAlert, clearAlerts,
+    start, stop, applyConfig, reloadState, getStatus, dismissAlert, dismissAllAlerts, clearAlerts,
     getAlerts: (filter = {}) => selectAlerts(alerts, filter),
     forcePoll: () => poll(true),
   };

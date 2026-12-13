@@ -263,13 +263,13 @@ describe('ScorecardAnalysis charts', () => {
       name: `${name} chart: use the left and right arrow keys to inspect samples`,
     }).parentElement)
     const [xAxis, yAxis] = axes(accuracy)
-    expect(tickLabels(xAxis)).toEqual(['10-18 09:00', '10-18 10:00', '10-18 11:00'])
+    expect(tickLabels(xAxis)).toEqual(['10-18 09:00 UTC', '10-18 10:00 UTC', '10-18 11:00 UTC'])
     expect(tickLabels(yAxis)).toEqual(['0', '20', '40', '60', '80', '100'])
     // Plot spans y 5..157 (192 - 2×5 margin - 30 axis): 50% is its midpoint.
     expect(Number(accuracy.querySelector('.reference-line line').getAttribute('y1'))).toBe(81)
 
     fireEvent.mouseMove(accuracy.querySelector('rect.overlay'), { clientX: 240, clientY: 20 })
-    expect(accuracy.querySelector('.chart-tooltip p').textContent).toBe('10-18 10:00')
+    expect(accuracy.querySelector('.chart-tooltip p').textContent).toBe('10-18 10:00 UTC')
     expect(tooltipRows(accuracy)).toEqual(['Accuracy : 55%'])
 
     expect([...trends.parentElement.querySelectorAll('.chart-legend li')].map((li) => li.textContent)).toEqual(['MACD', 'RSI'])

@@ -230,6 +230,7 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
                   <div className="font-mono text-2xs">
                     {data?.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'}
                   </div>
+                  <div className="text-2xs text-gray-400">n={data?.predictions ?? 0}</div>
                 </div>
               )
             })}

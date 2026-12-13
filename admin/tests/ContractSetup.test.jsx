@@ -313,7 +313,7 @@ describe('ContractSetup failure recovery', () => {
     })
     render(<ContractSetup />)
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply contract only' }))
 
     const alerts = await screen.findAllByRole('alert')
     expect(alerts.map(alert => alert.textContent)).toEqual([
@@ -530,7 +530,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
 
     // Upload screenshot to get preview
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
-    const applyButton = await screen.findByRole('button', { name: 'Apply' })
+    const applyButton = await screen.findByRole('button', { name: 'Apply contract only' })
     expect(applyButton).toBeTruthy()
 
     // Start Save Contract
@@ -540,10 +540,10 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy())
     expect(putCalls).toHaveLength(1)
     // Apply button is disabled while saving
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply' }).disabled).toBe(true))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true))
 
     // Attempting to click Apply does not fire a second PUT
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract only' }))
     expect(putCalls).toHaveLength(1)
 
     // Resolve Save
@@ -874,5 +874,55 @@ describe('ContractSetup app quote', () => {
     const posts = await upload(extracted)
     expect(screen.queryByRole('button', { name: /record quote/i })).toBeNull()
     expect(posts).toHaveLength(0)
+  })
+
+  // Shared by the Apply tests: records every call so each test can count quote POSTs and contract PUTs.
+  const uploadWithWrites = async ({ quoteStatus = 200 } = {}) => {
+    const calls = []
+    const values = new Map([['updown-screenshot-provider', 'provider-a'], ['updown-screenshot-model', 'model-a']])
+    vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/app-quotes',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+      'PUT /api/updown/contract',
+    ], async (url, options = {}) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url === '/api/updown/app-quotes') {
+        const body = JSON.parse(options.body)
+        calls.push({ url, preview: Boolean(body.preview) })
+        if (body.preview) return Response.json({ success: true, quote: { halfSpread: 49 } })
+        return quoteStatus === 200
+          ? Response.json({ success: true, quote: { halfSpread: 49 } })
+          : Response.json({ success: false, error: 'Max Loss should be about 486' }, { status: quoteStatus })
+      }
+      if (url === '/api/updown/contract') { calls.push({ url, method: options.method }); return Response.json({ success: true }) }
+      return Response.json({ success: true, extracted: select })
+    })
+    render(<ContractSetup />)
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
+    await screen.findByText('Extracted Values')
+    await screen.findByText(/spread \$49 a side/i)
+    return calls
+  }
+
+  it('Apply and record quote issues one recorded quote POST, then one contract PUT', async () => {
+    const calls = await uploadWithWrites()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply and record quote' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply and record quote' }))
+    await waitFor(() => expect(calls.filter(c => c.url === '/api/updown/contract')).toHaveLength(1))
+    const recorded = calls.filter(c => c.url === '/api/updown/app-quotes' && !c.preview)
+    expect(recorded).toHaveLength(1)
+    expect(calls.filter(c => c.url === '/api/updown/contract')).toEqual([{ url: '/api/updown/contract', method: 'PUT' }])
+    expect(calls.indexOf(recorded[0])).toBeLessThan(calls.findIndex(c => c.url === '/api/updown/contract'))
+  })
+
+  it('keeps the preview open and writes no contract when the quote POST is refused', async () => {
+    const calls = await uploadWithWrites({ quoteStatus: 400 })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply and record quote' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply and record quote' }))
+    expect((await screen.findByText(/quote not recorded, contract not applied/i))).toBeTruthy()
+    expect(calls.filter(c => c.url === '/api/updown/contract')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Apply and record quote' })).toBeTruthy()
   })
 })

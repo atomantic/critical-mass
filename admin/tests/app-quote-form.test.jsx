@@ -17,21 +17,22 @@ beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(NOW); api.post.mockReso
 afterEach(() => { vi.restoreAllMocks(); api.post.mockReset() })
 
 describe('quote from a screenshot', () => {
-  it('shows the spread it would record, and records nothing until clicked', async () => {
-    render(<ScreenshotQuote extracted={extracted} />)
+  it('shows the spread and hands the parent the body to record, without recording it', async () => {
+    const onDraft = vi.fn()
+    render(<ScreenshotQuote extracted={extracted} onDraft={onDraft} />)
     expect(await screen.findByText(/spread \$49 a side/i)).toBeTruthy()
     expect(bodies()).toEqual([{ preview: true, source: 'screenshot', direction: 'Up', range: 2000, shown: 61118.69, up: 61172, down: 61074, floor: 60200, ceiling: 62200, maxLoss: '-$486.00', expiry: extracted.expiryMs }])
-    fireEvent.click(record())
-    expect(await screen.findByText(/recorded/i)).toBeTruthy()
-    expect(bodies()[1].preview).toBeUndefined()
-    expect(bodies()[1].up).toBe(61172)
+    expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'screenshot', up: 61172, floor: 60200 }))
+    expect(onDraft.mock.calls.at(-1)[0].preview).toBeUndefined()
     expect(screen.queryByRole('button', { name: /record quote/i })).toBeNull()
   })
 
-  it('shows why a quote cannot be recorded and offers no button', async () => {
+  it('shows why a quote cannot be recorded and gives the parent no body to record', async () => {
     api.post.mockResolvedValue(bad('Max Loss should be about 486'))
-    render(<ScreenshotQuote extracted={extracted} />)
+    const onDraft = vi.fn()
+    render(<ScreenshotQuote extracted={extracted} onDraft={onDraft} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Max Loss should be about 486')
+    expect(onDraft).toHaveBeenLastCalledWith(null)
     expect(screen.queryByRole('button', { name: /record quote/i })).toBeNull()
   })
 
@@ -68,29 +69,13 @@ describe('quote from a screenshot', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('locks the capture time and prevents a second write while saving', async () => {
-    render(<ScreenshotQuote extracted={extracted} />)
+  it('hands the parent a fresh body when the capture time changes', async () => {
+    const onDraft = vi.fn()
+    render(<ScreenshotQuote extracted={extracted} onDraft={onDraft} />)
     await screen.findByText(/spread \$49 a side/i)
-    let finish
-    api.post.mockReturnValue(new Promise(resolve => { finish = resolve }))
-    const captured = screen.getByLabelText(/captured/i)
-    fireEvent.click(record())
-    expect(captured.disabled).toBe(true)
-    expect(record().disabled).toBe(true)
-    fireEvent.click(record())
-    expect(bodies()).toHaveLength(2)
-    await act(async () => { finish(ok()) })
-    expect(captured.disabled).toBe(false)
-    expect(await screen.findByText(/recorded/i)).toBeTruthy()
-  })
-
-  it('keeps the button after a failed save', async () => {
-    render(<ScreenshotQuote extracted={extracted} />)
-    await screen.findByText(/spread \$49 a side/i)
-    api.post.mockResolvedValue(bad('gateway down'))
-    fireEvent.click(record())
-    expect((await screen.findByRole('alert')).textContent).toContain('gateway down')
-    expect(record().disabled).toBe(false)
+    const captured = new Date(2026, 10, 23, 10, 0, 5).getTime()
+    fireEvent.change(screen.getByLabelText(/captured/i), { target: { value: '2026-11-23T10:00:05' } })
+    await waitFor(() => expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ capturedAt: captured })))
   })
 })
 

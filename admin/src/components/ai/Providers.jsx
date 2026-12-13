@@ -11,6 +11,11 @@ import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
+// Local endpoints (Ollama, LM Studio) authenticate with no key, so only a remote one shows "No key".
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const isLocalEndpoint = (endpoint) => {
+  try { return LOCAL_HOSTS.has(new URL(endpoint).hostname) } catch { return false }
+}
 
 // Distinguishes a failed read from a legitimately empty one: resolves to
 // { data } on success, or { error } for a network failure, non-OK status or an
@@ -115,7 +120,11 @@ export default function AIProviders() {
   }
 
   const handleRefreshModels = async (id) => {
-    await runMutation(`refresh:${id}`, () => apiPost(`/api/providers/${id}/refresh-models`, undefined, { allowEmpty: true }), loadData)
+    const name = providers.find(p => p.id === id)?.name || 'Provider'
+    await runMutation(`refresh:${id}`, () => apiPost(`/api/providers/${id}/refresh-models`, undefined, { allowEmpty: true }), () => {
+      notify('success', `${name} models refreshed.`)
+      loadData()
+    })
   }
 
   // Opening the list reads it; clicking again while it is open reads it again.
@@ -279,6 +288,9 @@ export default function AIProviders() {
                   )}
                   {provider.type === 'api' && !provider.enabled && (
                     <span className="text-xs px-2 py-0.5 rounded-sm bg-gray-500/20 text-gray-400">DISABLED</span>
+                  )}
+                  {provider.type === 'api' && !provider.apiKey && !isLocalEndpoint(provider.endpoint) && (
+                    <span className="text-xs px-2 py-0.5 rounded-sm bg-red-500/20 text-red-300">No key</span>
                   )}
                 </div>
 

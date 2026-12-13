@@ -1,0 +1,8 @@
+- Screenshot quotes are recorded with **Apply and record quote**, which posts the quote before the contract and keeps the preview open if the app refuses it; **Apply contract only** skips the quote.
+- Sentinel feed rows name the feed that failed on the last poll and its failure category.
+- Sentinel and arbitrage banners dismiss all active alerts in one request, labelled with the count.
+- Scorecard "Best Indicator" needs at least 20 predictions and shows its sample size; timeframe tiles show n, and hourly points show UTC with correct/total in the tooltip.
+- AI Providers shows **No key** on a remote API provider without a key (local endpoints excluded), and a successful model refresh confirms with a toast.
+- The perp position tracker's unrealized P&L is computed from the saved position; edits show as a labelled preview until saved.
+- A buy row's fill duration appears under Filled instead of the P&L column.
+- The backup retention hint states the real spacing when the fund-state snapshot interval is not one hour.

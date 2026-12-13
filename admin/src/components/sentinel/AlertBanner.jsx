@@ -131,9 +131,9 @@ export default function AlertBanner() {
   const dismissAll = async () => {
     setDismissing(true)
     try {
-      const results = await Promise.all(activeAlerts.map(alert => apiPost(`/api/sentinel/dismiss/${alert.id}`)))
+      const result = await apiPost('/api/sentinel/dismiss-all')
       await reload()
-      setDismissError(results.some(result => !result.ok) ? 'Could not dismiss alerts.' : null)
+      setDismissError(result.ok ? null : 'Could not dismiss alerts.')
     } finally {
       setDismissing(false)
     }
@@ -179,7 +179,7 @@ export default function AlertBanner() {
       disabled={dismissing}
       className="shrink-0 min-h-11 px-3 text-xs font-medium underline hover:no-underline disabled:opacity-50"
     >
-      {dismissing ? 'Dismissing...' : 'Dismiss'}
+      {dismissing ? 'Dismissing...' : `Dismiss all (${activeAlerts.length})`}
     </button>}
     {loadError && (
       <RetryBanner
