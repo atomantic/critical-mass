@@ -690,11 +690,12 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
 
   // Completed cycles (sells have closed most of the position) get a row.
   const completedCycleIds = [];
-  // The live cycle is still open, even once half of it has sold: it is never
-  // counted here, or Cycles N reads one high until the real close.
+  // The live cycle is still open at half sold: it is counted only once its
+  // sells cover all of its buys. Below that, Cycles N would read one high
+  // until the real close (#3099).
   for (const [cycleId, cycleFills] of cycleMap) {
-    if (cycleId === liveCycleId) continue;
-    if (isCompletedCycle(cycleFills, cycleCompletionRatio)) completedCycleIds.push(cycleId);
+    const threshold = cycleId === liveCycleId ? 1 : cycleCompletionRatio;
+    if (isCompletedCycle(cycleFills, threshold)) completedCycleIds.push(cycleId);
   }
   let orphansFixed = attributed.length;
   /** @type {string|null} */
