@@ -703,6 +703,26 @@ describe('silent history re-reads', () => {
     expect(result.current.error).toBeNull()
     expect(result.current.isLoading).toBe(false)
     expect(result.current.chartData[0].price).toBe(100)
+
+    // A reconnect in a new bucket leaves that bucket's delayed read in place.
+    vi.setSystemTime(721_000)
+    await act(async () => { realtime.reconnect() })
+    await tick(170, 722_000)
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it('ignores a slow initial read that fails after a newer re-read succeeded', async () => {
+    let failFirst
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { failFirst = resolve }))
+      .mockImplementation(async () => answer([bar(540_000, 100, 10)]))
+    const { result, tick } = await mount(fetchMock)
+
+    await tick(150, 601_000) // a first tick, in the load's own bucket
+    await tick(160, 661_000)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await act(async () => { failFirst(Response.json({ error: 'down' }, { status: 500 })) })
+    expect(result.current.error).toBeNull()
   })
 })
 
