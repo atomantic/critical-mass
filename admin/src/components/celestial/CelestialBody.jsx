@@ -110,6 +110,7 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
   prev.body.tier === next.body.tier &&
   prev.body.costBasis === next.body.costBasis &&
   prev.body.tpPrice === next.body.tpPrice &&
+  prev.body.tpOrderId === next.body.tpOrderId &&
   prev.body.mergeCount === next.body.mergeCount &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&

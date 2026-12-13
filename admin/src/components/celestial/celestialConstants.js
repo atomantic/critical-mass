@@ -179,6 +179,7 @@ export const bodyPropsEqual = (prev, next) =>
   prev.body.id === next.body.id &&
   prev.body.costBasis === next.body.costBasis &&
   prev.body.tpPrice === next.body.tpPrice &&
+  prev.body.tpOrderId === next.body.tpOrderId &&
   prev.body.mergeCount === next.body.mergeCount &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&

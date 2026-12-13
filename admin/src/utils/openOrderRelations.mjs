@@ -156,17 +156,32 @@ export function relatedBuysForOrder(order, { bodyLookup, index, fills, dryRunFil
  * The Open Orders table rows: preserve the server estimates and attach related
  * buys, sorted by price descending. Age is not derived here: the table renders it
  * from `placedAt` with its own clock so it keeps counting between status pushes.
+ * After them comes one `body_no_tp` row per body with no `tpOrderId`: asset held
+ * with no sell order resting. It has no price, estimates or placement time.
  * @param {object[]} pendingOrders - status pending orders (any status)
  * @param {object} ctx
  * @param {Map<string, object>} ctx.bodyLookup - celestial bodies by tpOrderId
  * @param {ReturnType<typeof buildOpenOrderRelationIndex>} ctx.index
+ * @param {object[]} [ctx.bodies] - celestial bodies from the fund status
  */
-export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index }) {
-  return pendingOrders
+export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, bodies = [] }) {
+  const orderRows = pendingOrders
     .filter(o => o.status === 'open')
     .map(order => ({
       ...order,
       relatedBuys: relatedBuysForOrder(order, { bodyLookup, index }),
     }))
     .sort((a, b) => (b.price || 0) - (a.price || 0))
+  const uncoveredRows = bodies
+    .filter(body => !body.tpOrderId)
+    .map(body => ({
+      orderId: body.id,
+      type: 'body_no_tp',
+      bodyTier: body.tier,
+      tierEmoji: body.emoji,
+      size: body.assetQty,
+      estCostBasis: body.costBasis,
+      relatedBuys: [],
+    }))
+  return [...orderRows, ...uncoveredRows]
 }
