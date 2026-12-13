@@ -199,6 +199,7 @@ const createExchangeRequester = ({
             rawText = await response.text();
           } catch (err) {
             if (response.ok || placement) return transportFailure(err);
+            req.signal?.throwIfAborted();
             // A known HTTP rejection is still actionable without its error body.
             rawText = '';
           }
@@ -207,9 +208,10 @@ const createExchangeRequester = ({
         try {
           body = parseBody ? parseBody(rawText, response.ok) : await response.json();
         } catch (err) {
+          // A placement keeps its outcome: ambiguous on 2xx, a definitive rejection otherwise.
+          if (!placement) req.signal?.throwIfAborted();
           if (response.ok) {
             if (placement) throw ambiguous(`undecodable response: ${err.message}`);
-            req.signal?.throwIfAborted();
             // Native response.json() also reads the socket. Custom parsers here operate on complete text.
             delay = parseBody ? null : retryDelay?.(req, { attempt, httpRetries, error: err }) ?? null;
             if (delay !== null) return retry;

@@ -220,16 +220,21 @@ describe('adapter fill reconciliation contract (issue #252)', () => {
   ])) {
     it(`${name} cancels the in-flight reconciliation request when aborted`, async () => {
       const controller = new AbortController();
+      let forwarded = false;
       global.fetch = fetchFixture((_url, options) => new Promise((_, reject) => {
-        const signal = /** @type {AbortSignal} */ (options?.signal);
-        signal.addEventListener('abort', () => reject(signal.reason));
-        setImmediate(() => controller.abort());
+        setImmediate(() => {
+          controller.abort();
+          // Read before any timeout can fire, so only a forwarded signal counts.
+          forwarded = options?.signal?.aborted === true;
+          reject(controller.signal.reason);
+        });
       }));
       const adapter = create(writeKeys(name));
       await assert.rejects(
         adapter.getReconciliationFills(pair, Date.now() - 1000, { signal: controller.signal }),
         { name: 'AbortError' },
       );
+      assert.equal(forwarded, true);
     });
   }
 
