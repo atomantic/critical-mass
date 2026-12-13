@@ -3,8 +3,7 @@
 const { lstatSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { getConfiguredFunds, getGlobalConfig } = require('../config/config-utils');
-const { DATA_DIR } = require('../config/paths');
-const { resolveFundPath } = require('../config/fund-paths');
+const { resolveFundDataDir } = require('../config/fund-paths');
 const { log: writeLog } = require('../logger');
 const { fundLabel } = require('../shared-utils');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('../storage/placement-intent-document');
@@ -17,14 +16,10 @@ const FLAG_SET_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has bee
 const orderStatuses = new Set(LEGACY_DCA_ORDER_STATUSES);
 
 /** @param {string} exchange @param {string} pair */
-const fundDirPath = (exchange, pair) => resolveFundPath(resolveFundPath(DATA_DIR, exchange), pair);
-
-/** @param {string} exchange @param {string} pair */
-const stateFilePath = (exchange, pair) => join(fundDirPath(exchange, pair), 'state.json');
+const stateFilePath = (exchange, pair) => join(resolveFundDataDir(exchange, pair), 'state.json');
 
 /**
- * A fund's persisted placement intents, read without creating any directory
- * (placement-intent-storage resolves its path through a creating helper).
+ * A fund's persisted placement intents, read without side effects.
  * A missing or unreadable file yields no rows; the fund dashboard's
  * Unresolved Placements panel already reports an unreadable one.
  * @param {string} exchange
@@ -32,7 +27,7 @@ const stateFilePath = (exchange, pair) => join(fundDirPath(exchange, pair), 'sta
  * @returns {Array<any>}
  */
 const readPlacementIntents = (exchange, pair) => {
-  const file = join(fundDirPath(exchange, pair), PLACEMENT_INTENTS_FILENAME);
+  const file = join(resolveFundDataDir(exchange, pair), PLACEMENT_INTENTS_FILENAME);
   try {
     return parsePlacementIntentsDocument(readFileSync(file, 'utf8'), file);
   } catch {
