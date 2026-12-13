@@ -465,8 +465,12 @@ describe('gemini heartbeat failure alert', () => {
     for (let i = 0; i < 5; i++) await beat();
     assert.deepEqual(actions, ['heartbeat-failed']);
 
+    // A restart during the outage still reports the recovery.
+    adapter.stopHeartbeat('gemini/BTC-USD');
     response = { result: 'ok' };
-    await beat();
+    t.mock.timers.tick(60000);
+    adapter.startHeartbeat('gemini/BTC-USD');
+    await settle();
     await beat();
     assert.deepEqual(actions, ['heartbeat-failed', 'heartbeat-recovered']);
 

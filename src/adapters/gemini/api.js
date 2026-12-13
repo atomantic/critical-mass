@@ -870,6 +870,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   let heartbeatTimer = null;
   let heartbeatRun = 0;
   let heartbeatFailures = 0;
+  // Outlives a stop/start, so a reported outage still gets its recovery line.
+  let heartbeatAlerted = false;
   const heartbeatOwners = new Set();
   const heartbeatContext = (owner) => ({
     pair: owner.includes('/') ? owner.slice(owner.indexOf('/') + 1) : undefined,
@@ -895,11 +897,13 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       // A reply that lands after the heartbeat stopped says nothing about now.
       if (run !== heartbeatRun || !heartbeatTimer) return;
       if (ok) {
-        if (heartbeatFailures >= HEARTBEAT_ALERT_FAILURES) {
+        if (heartbeatAlerted) {
+          heartbeatAlerted = false;
           tradeEvents.error('gemini', 'Heartbeat recovered', { action: 'heartbeat-recovered' });
         }
         heartbeatFailures = 0;
-      } else if (++heartbeatFailures === HEARTBEAT_ALERT_FAILURES) {
+      } else if (++heartbeatFailures >= HEARTBEAT_ALERT_FAILURES && !heartbeatAlerted) {
+        heartbeatAlerted = true;
         tradeEvents.error('gemini', `Heartbeat failed ${HEARTBEAT_ALERT_FAILURES} times in a row — a key with Requires Heartbeat has its open orders cancelled about 5 min after the last success`, { action: 'heartbeat-failed' });
       }
     };
