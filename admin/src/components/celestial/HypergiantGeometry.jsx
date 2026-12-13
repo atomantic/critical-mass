@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { motionStep } from './frameMotion'
+import { motionStep, motionTime } from './frameMotion'
 import { DoubleSide } from 'three'
 import { NOISE_GLSL, SURFACE_VERT } from './noiseGLSL'
 import FresnelGlow from './FresnelGlow'
@@ -42,7 +42,7 @@ const HypergiantGeometry = ({ size }) => {
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
   useFrame((state, delta) => {
-    const time = state.clock.elapsedTime
+    const time = motionTime(state)
     const step = motionStep(state, delta)
     // R3F copies each uniform onto the material, so write to the material's own
     if (materialRef.current) materialRef.current.uniforms.uTime.value = time

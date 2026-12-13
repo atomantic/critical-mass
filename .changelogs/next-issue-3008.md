@@ -1,3 +1,3 @@
 - 3D celestial scenes on **Systems** and the Overview fund cards now release their graphics context once scrolled well off screen and rebuild it before they scroll back in, so a long page of scenes no longer blanks earlier ones when the browser runs out of WebGL contexts.
-- Celestial bodies now spin at the same speed on 60 Hz and 120/144 Hz displays, and a paused scene no longer turns when you drag its camera.
-- **Pause motion** on one Overview fund card now pauses or resumes every 3D scene on the page at once (and in other open tabs).
+- Celestial bodies now spin at the same speed on 60 Hz and 120/144 Hz displays, and a paused scene no longer spins or moves its orbits when you drag its camera.
+- **Pause motion** on one fund card now pauses or resumes every 3D scene at once, including the other Overview cards, the **Systems** page and other open tabs, and still works when the browser cannot save the choice.

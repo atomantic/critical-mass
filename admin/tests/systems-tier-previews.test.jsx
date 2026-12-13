@@ -70,6 +70,19 @@ it('keeps cards still when the OS asks for reduced motion', () => {
   for (const preview of tierPreviews()) expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
 })
 
+it('follows the shared Pause motion choice, which wins over the OS setting', () => {
+  window.localStorage.setItem('celestial-motion-paused', 'true')
+  const { unmount } = render(<Systems />)
+  const frameloops = () => screen.getAllByTestId('canvas-host').map(host => host.dataset.frameloop)
+  expect(new Set(frameloops())).toEqual(new Set(['demand']))
+  unmount()
+  window.localStorage.setItem('celestial-motion-paused', 'false')
+  state.reducedMotion = true
+  render(<Systems />)
+  expect(new Set(frameloops())).toEqual(new Set(['always']))
+  window.localStorage.clear()
+})
+
 it('keeps the Preview button that shows the body in the showcase', () => {
   render(<Systems />)
   for (const tier of TIER_ORDER) expect(screen.getByRole('button', { name: `Preview ${tier.replace('_', ' ')}` })).toBeTruthy()

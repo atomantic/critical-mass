@@ -3,7 +3,7 @@ import Button from './ui/Button'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
-import useReducedMotion from '../hooks/useReducedMotion'
+import useMotionPaused from '../hooks/useMotionPaused'
 import BloomEffect from './celestial/BloomEffect'
 import OrbitControlsLite from './celestial/OrbitControlsLite'
 import CelestialScene from './celestial/CelestialScene'
@@ -104,13 +104,14 @@ const TIER_CARD_DPR = [1, 1]
  * A Body Types card's own rotating body. The canvas is mounted only while the
  * card is near the viewport (so the page never holds more WebGL contexts than
  * the browser allows), renders frames only while it is on screen in a visible
- * tab, and stays still under reduced motion.
+ * tab, and stays still while motion is paused (the shared Pause motion choice,
+ * or the OS reduced-motion setting until one is made).
  */
 const TierPreview = ({ tier, body }) => {
   const boxRef = useRef(null)
   const { active, nearView } = useCanvasActive(boxRef)
-  const reducedMotion = useReducedMotion()
-  const paused = reducedMotion || !active
+  const [motionPaused] = useMotionPaused()
+  const paused = motionPaused || !active
 
   return (
     <div ref={boxRef} role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-48" style={{ background: CANVAS_BG }}>
@@ -136,8 +137,8 @@ const Systems = () => {
   const controlsRef = useRef(null)
   const showcaseRef = useRef(null)
   const { active, nearView } = useCanvasActive(showcaseRef)
-  const reducedMotion = useReducedMotion()
-  const paused = reducedMotion || !active
+  const [motionPaused] = useMotionPaused()
+  const paused = motionPaused || !active
   const selectedBody = TIER_BODIES[view]
 
   const selectView = (view) => setSelection(previous => ({ view, revision: previous.revision + 1 }))

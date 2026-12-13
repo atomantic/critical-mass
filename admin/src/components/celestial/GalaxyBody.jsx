@@ -1,6 +1,6 @@
 import { useRef, useMemo, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { motionStep } from './frameMotion'
+import { motionStep, motionTime } from './frameMotion'
 import { AdditiveBlending, Color, DoubleSide } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import CelestialTooltip from './CelestialTooltip'
@@ -173,7 +173,7 @@ const GalaxyBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
   const dust = useMemo(() => buildDustGeometry(size), [size])
 
   useFrame((state, delta) => {
-    const time = state.clock.elapsedTime
+    const time = motionTime(state)
     const step = motionStep(state, delta)
     if (mainRef.current) mainRef.current.rotation.y += 0.0025 * step
     if (dustRef.current) dustRef.current.rotation.y += 0.0018 * step

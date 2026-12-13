@@ -1,5 +1,6 @@
 import { useRef, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionTime } from './frameMotion'
 import CelestialBody from './CelestialBody'
 import BlackHole from './BlackHole'
 import GalaxyBody from './GalaxyBody'
@@ -47,7 +48,7 @@ const OrbitingGroup = ({ radius, speed, angleOffset = 0, children }) => {
 
   useFrame((state) => {
     if (!groupRef.current || radius === 0) return
-    const angle = state.clock.elapsedTime * speed + angleOffset
+    const angle = motionTime(state) * speed + angleOffset
     groupRef.current.position.x = Math.cos(angle) * radius
     groupRef.current.position.z = Math.sin(angle) * radius
   })

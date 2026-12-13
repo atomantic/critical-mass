@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Issue #3008: celestial rotation advances by frame time, not frame count, so
 // spin speed is the same on 60 Hz and 120/144 Hz displays, and a paused
-// (demand-rendered) scene does not creep when a camera drag redraws it. The
+// (demand-rendered) scene neither spins nor orbits when a camera drag redraws it. The
 // wireframe satellite (an incoming order) builds no outline geometry.
 const fiber = vi.hoisted(() => ({ frames: [] }))
 vi.mock('@react-three/fiber', () => ({
@@ -19,8 +19,9 @@ vi.mock('three', async (importOriginal) => {
   return { ...actual, EdgesGeometry: CountingEdgesGeometry }
 })
 
-import { motionStep } from '../src/components/celestial/frameMotion'
+import { motionStep, motionTime, seekMotionTime } from '../src/components/celestial/frameMotion'
 import CelestialBody from '../src/components/celestial/CelestialBody'
+import IncomingOrder from '../src/components/celestial/IncomingOrder'
 import SatelliteGeometry from '../src/components/celestial/SatelliteGeometry'
 
 beforeEach(() => {
@@ -39,6 +40,43 @@ it('scales motion to 60 Hz frames, clamps stalls, and stops while demand-rendere
   expect(motionStep(running, 2)).toBeCloseTo(3)
   expect(motionStep(running, -1)).toBe(0)
   expect(motionStep(paused, 1 / 60)).toBe(0)
+})
+
+it('runs the scene animation clock only on running frames, so paused redraws hold still', () => {
+  const clock = { elapsedTime: 10 }
+  const at = (elapsedTime, frameloop) => { clock.elapsedTime = elapsedTime; return motionTime({ frameloop, clock }) }
+  expect(at(10, 'always')).toBe(0)
+  expect(at(10.016, 'always')).toBeCloseTo(0.016)
+  expect(at(10.032, 'always')).toBeCloseTo(0.032)
+  // Paused: a camera drag 30 s later redraws, but nothing moves.
+  expect(at(40, 'demand')).toBeCloseTo(0.032)
+  expect(at(40.5, 'demand')).toBeCloseTo(0.032)
+  // Resumed: picks up where it stopped; a long gap counts as one clamped frame.
+  expect(at(60, 'always')).toBeCloseTo(0.082)
+  // A posed paused scene reads the sought time on its next redraw.
+  seekMotionTime({ clock }, 90)
+  expect(at(61, 'demand')).toBe(90)
+  // A manually advanced canvas keeps the caller's own timeline.
+  expect(motionTime({ frameloop: 'never', clock: { elapsedTime: 4 } })).toBe(4)
+})
+
+it('keeps an incoming order still on its orbit while paused', () => {
+  const { container } = render(<IncomingOrder order={{ orderId: 'o1' }} index={0} total={1} />)
+  // jsdom renders the groups as unknown elements; give them what the frame writes.
+  const [group, body] = container.querySelectorAll('group')
+  const positions = []
+  group.position = { set: (...xyz) => positions.push(xyz) }
+  body.traverse = () => {}
+  body.rotation = { x: 0, y: 0 }
+  const clock = { elapsedTime: 0 }
+  const orbit = fiber.frames[0]
+  for (const t of [0, 0.016, 5, 20]) {
+    clock.elapsedTime = t
+    orbit({ frameloop: t < 0.02 ? 'always' : 'demand', clock }, 0.016)
+  }
+  expect(positions[2]).toEqual(positions[1])
+  expect(positions[3]).toEqual(positions[1])
+  expect(positions[1]).not.toEqual(positions[0])
 })
 
 // Render a plain-sphere body, run its self-rotation frame callback `frames`

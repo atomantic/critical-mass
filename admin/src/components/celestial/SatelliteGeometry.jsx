@@ -1,5 +1,6 @@
 import { useRef, useMemo, useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionTime } from './frameMotion'
 import { BoxGeometry, Color, ConeGeometry, EdgesGeometry } from 'three'
 
 const OUTLINE_OPACITY = 0.55
@@ -60,7 +61,7 @@ const SatelliteGeometry = ({ size, color, emissiveInt, wireframe }) => {
   useFrame((state) => {
     if (ledRef.current) {
       // Blinking red status LED
-      ledRef.current.material.emissiveIntensity = 2 + Math.sin(state.clock.elapsedTime * 10) * 2
+      ledRef.current.material.emissiveIntensity = 2 + Math.sin(motionTime(state) * 10) * 2
     }
   })
 

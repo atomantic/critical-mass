@@ -106,6 +106,18 @@ it('follows a pause chosen in another tab', async () => {
   expect(screen.getByRole('button', { name: 'Paused' })).toBeTruthy()
 })
 
+it('still pauses every card when storage refuses to save the choice', async () => {
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+  render(<><CelestialVisualization celestial={celestial} /><CelestialVisualization celestial={celestial} /></>)
+  await screen.findAllByTestId('canvas-host')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Pause motion' })[0])
+  expect(screen.getAllByRole('button', { name: 'Paused' })).toHaveLength(2)
+  setItem.mockRestore()
+  // A preference saved from another tab replaces the unsaved one.
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null })) })
+  expect(screen.getAllByRole('button', { name: 'Pause motion' })).toHaveLength(2)
+})
+
 it('names the real canvas element from the tier and order counts', async () => {
   render(<CelestialVisualization celestial={celestial} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
   const canvas = await screen.findByRole('img', { name: /^Celestial system:/ })

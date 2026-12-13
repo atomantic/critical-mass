@@ -2,7 +2,7 @@ import { useRef, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { ORBITAL_RADII, ORBITAL_SPEEDS, TIER_COLORS } from './celestialConstants'
 import SatelliteGeometry from './SatelliteGeometry'
-import { motionStep } from './frameMotion'
+import { motionStep, motionTime } from './frameMotion'
 
 /**
  * Open buy orders rendered as wireframe "under construction" satellites
@@ -19,7 +19,7 @@ const IncomingOrder = memo(({ order, index, total }) => {
 
   useFrame((state, delta) => {
     if (!groupRef.current) return
-    const time = state.clock.elapsedTime
+    const time = motionTime(state)
     const angle = time * speed + angleOffset
 
     groupRef.current.position.set(
