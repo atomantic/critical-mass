@@ -15,8 +15,9 @@ const path = require('node:path');
 const REPO_ROOT = path.join(__dirname, '..');
 const TAG = /^v(\d+\.\d+\.\d+)$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const IMAGE_LINE = /^(\s*image:\s*)ghcr\.io\/atomantic\/critical-mass:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}(\s*)$/m;
-const VERSION_LINE = /^version:\s*"?\d+\.\d+\.\d+"?\s*$/m;
+// Horizontal whitespace only: `\s` would also consume the line endings around the match.
+const IMAGE_LINE = /^([ \t]*image:[ \t]*)ghcr\.io\/atomantic\/critical-mass:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}([ \t]*)$/m;
+const VERSION_LINE = /^version:[ \t]*"?\d+\.\d+\.\d+"?[ \t]*$/m;
 
 /**
  * @param {{ root?: string, tag: string, digest: string }} opts
@@ -37,8 +38,18 @@ function pinUmbrel({ root = REPO_ROOT, tag, digest }) {
   if (!VERSION_LINE.test(app)) throw new Error(`No version line found in ${appPath}`);
 
   const image = `ghcr.io/atomantic/critical-mass:v${version}@${digest}`;
-  fs.writeFileSync(composePath, compose.replace(IMAGE_LINE, (_m, indent, trailing) => `${indent}${image}${trailing}`));
-  fs.writeFileSync(appPath, app.replace(VERSION_LINE, `version: "${version}"`));
+  const nextCompose = compose.replace(IMAGE_LINE, (_m, indent, trailing) => `${indent}${image}${trailing}`);
+  const nextApp = app.replace(VERSION_LINE, `version: "${version}"`);
+
+  // Write the app manifest first; if that fails, the compose file is still untouched.
+  // If the compose write fails after the app write, restore the app manifest.
+  fs.writeFileSync(appPath, nextApp);
+  try {
+    fs.writeFileSync(composePath, nextCompose);
+  } catch (err) {
+    fs.writeFileSync(appPath, app);
+    throw err;
+  }
   return version;
 }
 

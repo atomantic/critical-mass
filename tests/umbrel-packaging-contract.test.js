@@ -116,12 +116,14 @@ describe('Umbrel packaging contract', () => {
         fs.copyFileSync(path.join(REPO_ROOT, 'umbrel', file), path.join(root, 'umbrel', file));
       }
       const digest = `sha256:${'ab'.repeat(32)}`;
+      const originalApp = read('umbrel/umbrel-app.yml');
       assert.equal(pinUmbrel({ root, tag: 'v9.9.9', digest }), '9.9.9');
 
       const compose = fs.readFileSync(path.join(root, 'umbrel', 'docker-compose.yml'), 'utf8');
       const app = fs.readFileSync(path.join(root, 'umbrel', 'umbrel-app.yml'), 'utf8');
       assert.match(compose, new RegExp(`^\\s*image: ${IMAGE_REPOSITORY}:v9\\.9\\.9@${digest}$`, 'm'));
       assert.match(app, /^version: "9\.9\.9"$/m);
+      assert.equal(app.split('\n').length, originalApp.split('\n').length, 'version rewrite must not change line structure');
       assert.throws(() => pinUmbrel({ root, tag: '9.9.9', digest }), /Tag must be vX\.Y\.Z/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
