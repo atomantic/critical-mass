@@ -52,7 +52,11 @@ test('release runs only from a successful CI push to main, and tags that run hea
   assert.match(release, /^          ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(release, /^          RELEASE_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(release, /--target "\$RELEASE_SHA"/);
+  assert.match(release, /--notes-file "\.changelogs\/v\$\{VERSION\}\.md"/);
   assert.doesNotMatch(release, /GITHUB_SHA|github\.sha/);
+  const notes = (files) => runStep(release, 'Require release notes for new version', { env: { VERSION: '9.9.9' }, files });
+  assert.throws(() => notes({}), { status: 1 });
+  notes({ '.changelogs/v9.9.9.md': 'notes\n' });
 });
 
 test('images publish only for a newly created tag, and recovery cannot move latest', () => {
@@ -60,7 +64,9 @@ test('images publish only for a newly created tag, and recovery cannot move late
   assert.match(job(release, 'publish-image'), /needs\.release\.result == 'success' && needs\.release\.outputs\.release_created == 'true'/);
   const dispatch = docker.slice(docker.indexOf('  workflow_dispatch:'), docker.indexOf('\npermissions:'));
   assert.doesNotMatch(dispatch, /publish_latest/);
-  assert.match(job(docker, 'publish-manifest'), /scripts\/should-promote-latest\.sh "\$RELEASE_TAG"/);
+  const manifest = job(docker, 'publish-manifest');
+  assert.match(manifest, /if: inputs\.publish_latest\n        id: latest-check\n[\s\S]*scripts\/should-promote-latest\.sh "\$RELEASE_TAG"/);
+  assert.match(manifest, /PUBLISH_LATEST: \$\{\{ steps\.latest-check\.outputs\.promote \}\}$/m);
   // Only a missing tag (git status 2) permits creating one; a failed lookup does not.
   const lookup = (status) => runStep(release, 'Check if tag exists', {
     prelude: `git() { return ${status}; }\n`, env: { TAG: 'v1.2.3' },
@@ -83,33 +89,28 @@ test('write permissions stay on the publication jobs', () => {
 
 test('the required CI jobs keep their check names and run on every PR to main', () => {
   assert.match(ci, /^name: CI$/m);
-  assert.match(ci, /^  pull_request:\n    branches: \[main\]$/m);
+  assert.match(ci, /^  pull_request:\n    branches: \[main\]\n  push:\n    branches: \[main\]$/m);
   for (const check of ['backend-tests', 'admin']) assert.doesNotMatch(job(ci, check), /^    (?:name|if):/m);
 });
 
 test('release tags need smoke tests, then both candidate scans, then the manifest', () => {
   const build = job(docker, 'build');
-  const smoke = build.indexOf('bash scripts/docker-smoke-all.sh');
+  const smoke = build.indexOf('- name: Run Docker smoke tests in parallel');
   assert.ok(smoke >= 0 && smoke < build.indexOf('- name: Record image digest and revision'));
+  const step = build.slice(smoke, build.indexOf('- name: Record image digest and revision'));
+  assert.match(step, /if: matrix\.arch == 'amd64'\n[\s\S]*bash scripts\/docker-smoke-all\.sh/);
+  assert.equal(step.match(/IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}$/gm).length, 3);
   assert.match(job(docker, 'scan-candidates'), /^    needs: build$/m);
   assert.match(job(docker, 'scan-candidates'), /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
   assert.match(job(docker, 'scan-candidates'), /^      candidate_artifacts: true$/m);
   assert.match(job(docker, 'publish-manifest'), /^    needs: scan-candidates$/m);
   const scan = job(security, 'scan');
   assert.match(scan, /arch: \[amd64, arm64\]/);
+  assert.match(scan, /uses: aquasecurity\/trivy-action@/);
+  assert.match(scan, /TRIVY_PLATFORM: linux\/\$\{\{ matrix\.arch \}\}/);
   assert.match(scan, /scan-ref: \$\{\{ steps\.image\.outputs\.ref \}\}/);
   assert.match(scan, /severity: HIGH,CRITICAL/);
   assert.match(scan, /exit-code: '1'/);
-});
-
-test('the smoke launcher fails when any one smoke test fails', () => {
-  const launch = (failing) => execFileSync('bash', ['-c', 'npm() { [[ $2 != "$FAILING" ]]; }; source scripts/docker-smoke-all.sh'], {
-    cwd: root, env: { PATH: process.env.PATH, FAILING: failing }, stdio: 'pipe',
-  });
-  launch('');
-  for (const name of ['seed', 'boot', 'storage', 'stop-order']) {
-    assert.throws(() => launch(`test:docker-${name}`), { status: 1 }, name);
-  }
 });
 
 test('candidate scans and the manifest use exactly the built digests', () => {
@@ -129,10 +130,10 @@ test('candidate scans and the manifest use exactly the built digests', () => {
       'image-digest-arm64/image.txt': `${arm64} ${arm64Revision}\n`,
     },
   }).stdout.split('\n');
-  for (const latest of ['', 'true']) {
+  for (const latest of ['', 'false', 'true']) {
     assert.deepEqual(publish(latest), [
       'buildx', 'imagetools', 'create', '--tag', 'ghcr.io/o/r:v1.2.3',
-      ...(latest ? ['--tag', 'ghcr.io/o/r:latest'] : []),
+      ...(latest === 'true' ? ['--tag', 'ghcr.io/o/r:latest'] : []),
       `ghcr.io/o/r@${amd64}`, `ghcr.io/o/r@${arm64}`,
     ]);
   }

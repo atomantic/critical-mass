@@ -109,7 +109,9 @@ jobs:
           if [[ -f scripts/docker-smoke-all.sh ]]; then
             bash scripts/docker-smoke-all.sh
           else
-            for test in seed boot storage stop-order; do npm run "test:docker-${test}"; done
+            failed=0
+            for test in seed boot storage stop-order; do npm run "test:docker-${test}" || failed=1; done
+            exit "$failed"
           fi
 
       - name: Record image digest and revision
