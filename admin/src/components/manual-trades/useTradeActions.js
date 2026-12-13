@@ -104,6 +104,8 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
     try {
       const result = await apiDelete(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}${pairQuery}`)
       if (result.ok) {
+        // Drop the row even if the read below fails and keeps the last list.
+        onTradesChange(prev => prev.filter(trade => trade.id !== tradeId))
         onRefresh()
       } else {
         setRowNotice(tradeId, { error: mutationError(result, 'Delete failed') })

@@ -77,6 +77,17 @@ describe('manual trade removal', () => {
     assert.equal(store.isFillDismissed('sell-1'), false);
   });
 
+  it('reverses a reserves booking, which exists only through the pair’s link', async () => {
+    for (const fill of [...FILLS['buy-1'], ...FILLS['sell-1']]) ledger.ingestFill(fill, null, { cycleId: null });
+    const before = ledger.computeRealizedFromCyclePairs();
+    const imported = await importer().importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1', remainderAsReserves: true });
+    assert.equal(ledger.computeRealizedFromCyclePairs().realizedAssetPnL, 0.5);
+
+    assert.equal((await remove(imported.trade.id)).success, true);
+
+    assert.deepEqual(ledger.computeRealizedFromCyclePairs(), before);
+  });
+
   it('keeps the pair linked when its record cannot be removed', async () => {
     const imported = await importer().importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
     assert.equal(imported.success, true, imported.error);

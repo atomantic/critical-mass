@@ -162,7 +162,9 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
-        notify('success', `Restored order ${truncId(orderId)}. Fetch again to list it.`)
+        // Zero means a tracked trade owns the order now; the re-read drops it.
+        if (result.data.restored === 0) notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+        else notify('success', `Restored order ${truncId(orderId)}. Fetch again to list it.`)
         fetchManualTrades()
       } else {
         notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
