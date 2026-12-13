@@ -1,5 +1,6 @@
 import { useRef, useMemo, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionStep } from './frameMotion'
 import { AdditiveBlending, Color } from 'three'
 import { getBodySize, bodyPropsEqual } from './celestialConstants'
 import CelestialTooltip from './CelestialTooltip'
@@ -102,10 +103,11 @@ const NebulaBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseCurr
 
   const { positions, colors } = useMemo(() => buildNebulaGeometry(size), [size])
 
-  useFrame(() => {
+  useFrame((state, delta) => {
     if (pointsRef.current) {
-      pointsRef.current.rotation.y += 0.002
-      pointsRef.current.rotation.x += 0.0005
+      const step = motionStep(state, delta)
+      pointsRef.current.rotation.y += 0.002 * step
+      pointsRef.current.rotation.x += 0.0005 * step
     }
   })
 

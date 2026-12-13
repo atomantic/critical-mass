@@ -1,5 +1,6 @@
 import { useRef, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { motionStep, motionTime } from './frameMotion'
 import { AdditiveBlending, DoubleSide } from 'three'
 import { NOISE_GLSL, SURFACE_VERT } from './noiseGLSL'
 import FresnelGlow from './FresnelGlow'
@@ -42,20 +43,21 @@ const SunGeometry = ({ size }) => {
   const materialRef = useRef()
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
-  useFrame((state) => {
-    const time = state.clock.elapsedTime
+  useFrame((state, delta) => {
+    const time = motionTime(state)
+    const step = motionStep(state, delta)
     // R3F copies each uniform onto the material, so write to the material's own
     if (materialRef.current) materialRef.current.uniforms.uTime.value = time
     if (innerBandRef.current) {
-      innerBandRef.current.rotation.z += 0.0022
+      innerBandRef.current.rotation.z += 0.0022 * step
       innerBandRef.current.material.opacity = 0.22 + Math.sin(time * 2.4) * 0.04
     }
     if (outerBandRef.current) {
-      outerBandRef.current.rotation.z -= 0.0014
+      outerBandRef.current.rotation.z -= 0.0014 * step
       outerBandRef.current.material.opacity = 0.14 + Math.sin(time * 1.8 + 1.2) * 0.03
     }
     if (flareSpokesRef.current) {
-      flareSpokesRef.current.rotation.z += 0.0016
+      flareSpokesRef.current.rotation.z += 0.0016 * step
       flareSpokesRef.current.children.forEach((child, i) => {
         if (!child.material) return
         const base = i % 2 === 0 ? 0.22 : 0.13

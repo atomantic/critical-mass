@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Each Body Types card on /systems animates its own body again, but only once
 // seen, only while visible, and never under reduced motion.
-const state = vi.hoisted(() => ({ canvas: { active: true, everInView: true }, reducedMotion: false }))
+const state = vi.hoisted(() => ({ canvas: { active: true, nearView: true }, reducedMotion: false }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
@@ -35,7 +35,7 @@ import { TIER_ORDER } from '../src/components/celestial/celestialConstants'
 const tierPreviews = () => TIER_ORDER.map((tier) => screen.getByRole('img', { name: `${tier.replace('_', ' ')} body preview` }))
 
 beforeEach(() => {
-  state.canvas = { active: true, everInView: true }
+  state.canvas = { active: true, nearView: true }
   state.reducedMotion = false
 })
 afterEach(() => cleanup())
@@ -52,14 +52,14 @@ it('animates each body type in its own card once seen, at low power', () => {
   }
 })
 
-it('mounts no card canvas before the card has been seen', () => {
-  state.canvas = { active: false, everInView: false }
+it('mounts no card canvas while the card is far from the viewport', () => {
+  state.canvas = { active: false, nearView: false }
   render(<Systems />)
   for (const preview of tierPreviews()) expect(within(preview).queryByTestId('canvas-host')).toBeNull()
 })
 
 it('renders cards on demand only while off-screen or in a hidden tab', () => {
-  state.canvas = { active: false, everInView: true }
+  state.canvas = { active: false, nearView: true }
   render(<Systems />)
   for (const preview of tierPreviews()) expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
 })
@@ -68,6 +68,19 @@ it('keeps cards still when the OS asks for reduced motion', () => {
   state.reducedMotion = true
   render(<Systems />)
   for (const preview of tierPreviews()) expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+})
+
+it('follows the shared Pause motion choice, which wins over the OS setting', () => {
+  window.localStorage.setItem('celestial-motion-paused', 'true')
+  const { unmount } = render(<Systems />)
+  const frameloops = () => screen.getAllByTestId('canvas-host').map(host => host.dataset.frameloop)
+  expect(new Set(frameloops())).toEqual(new Set(['demand']))
+  unmount()
+  window.localStorage.setItem('celestial-motion-paused', 'false')
+  state.reducedMotion = true
+  render(<Systems />)
+  expect(new Set(frameloops())).toEqual(new Set(['always']))
+  window.localStorage.clear()
 })
 
 it('keeps the Preview button that shows the body in the showcase', () => {
