@@ -150,6 +150,9 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       // now selected.
       pendingFlushRef.current = null
       setFlushing(false)
+      // A completed flush result belongs to the process it was for; drop it
+      // so switching processes never re-fires the previous toast.
+      setFlushResult(null)
     }
   }, [processName, lines, resetLogs, flushPending])
 
@@ -159,10 +162,13 @@ export function useLogStream(processName, { lines = 500 } = {}) {
 
   const flush = useCallback(() => {
     if (!processName || pendingFlushRef.current) return
+    const socket = getRealtimeClient()
+    // Disconnected: no 'logs:flushed' reply can arrive, so don't start a flush
+    // that would leave the button stuck on "Flushing...".
+    if (!socket.connected) return
     pendingFlushRef.current = { processName }
     setFlushing(true)
     setFlushResult(null)
-    const socket = getRealtimeClient()
     socket.emit('logs:flush', { processName })
   }, [processName])
 

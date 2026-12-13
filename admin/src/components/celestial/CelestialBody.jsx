@@ -12,6 +12,7 @@ import HypergiantGeometry from './HypergiantGeometry'
 import AsteroidGeometry from './AsteroidGeometry'
 import SunGeometry from './SunGeometry'
 import PlanetGeometry from './PlanetGeometry'
+import { motionStep } from './frameMotion'
 
 /**
  * Individual celestial body (visual only — parent handles orbital positioning).
@@ -35,10 +36,10 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
   const isStellar = STELLAR_TIERS.has(body.tier)
   const coreColor = CORE_COLORS[body.tier] || '#ffffff'
 
-  useFrame(() => {
+  useFrame((state, delta) => {
     // Slow self-rotation
     if (meshRef.current) {
-      meshRef.current.rotation.y += 0.005
+      meshRef.current.rotation.y += 0.005 * motionStep(state, delta)
     }
   })
 

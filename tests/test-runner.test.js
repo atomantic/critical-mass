@@ -103,6 +103,8 @@ if (mode === 'leak' || mode === 'fail') {
 `;
 
 // These cases start real Node processes, some with a short owned-run deadline.
+const DEFAULT_CONCURRENCY = `--test-concurrency=${os.availableParallelism()}`;
+
 describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
   /**
    * Per-test state: a private TMPDIR parent for the runners, a control directory
@@ -359,7 +361,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
       '--require', './tests/quiet-console.js',
       '--require', './tests/isolated-data-root.js',
       '--require', './tests/skip-fsync.js',
-      '--test', '--test-timeout=120000', '--test-name-pattern=foo',
+      '--test', '--test-timeout=120000', '--test-name-pattern=foo', DEFAULT_CONCURRENCY,
       `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`,
       path.join('tests', 'runtime-env.test.js'),
     ]);
@@ -383,9 +385,9 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
     `);
     const fixtureArgs = ['--test-timeout', '50', '--test-reporter=tap', fixture];
     const childArgs = defaultChildArgs(fixtureArgs);
-    assert.deepEqual(childArgs.slice(7), fixtureArgs);
+    assert.deepEqual(childArgs.slice(7), [...fixtureArgs.slice(0, -1), DEFAULT_CONCURRENCY, fixture]);
     assert.deepEqual(defaultChildArgs(['--test-timeout=50', fixture]).slice(7), [
-      '--test-timeout=50', `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`, fixture,
+      '--test-timeout=50', DEFAULT_CONCURRENCY, `--test-reporter=${path.join(REPO_ROOT, 'tests/helpers/quiet-reporter.js')}`, fixture,
     ]);
     const run = startRunner([path.join(REPO_ROOT, 'scripts/test.js'), ...fixtureArgs]);
     assert.deepEqual(await run.exit, { code: 1, signal: null });

@@ -5,25 +5,39 @@
  * and replaying it only for failed gates.
  */
 const { spawn } = require('node:child_process');
-const { constants } = require('node:os');
+const fs = require('node:fs');
+const { constants, tmpdir } = require('node:os');
 const path = require('node:path');
 const { checkInstall } = require('./check-install');
 const { signalProcessGroup, stopProcessGroup } = require('./lib/process-group');
 
 const ROOT = path.join(__dirname, '..');
-const GATES = [
-  { name: 'backend tests', script: 'test', ownsTestGroup: true },
-  { name: 'admin tests', script: 'test:admin' },
-  { name: 'admin lint', script: 'lint:admin' },
-  { name: 'typecheck', script: 'typecheck' },
-  { name: 'build', script: 'build' },
+
+/**
+ * Each gate runs its tool directly (installs are validated once, below).
+ * `node` gates run a script with Node; `npm` gates run an admin/ package script.
+ * @param {string} buildDir where the verification build writes, so a gateway
+ *   serving admin/dist is never touched by a check
+ * @returns {{name: string, node?: string[], npm?: string[], cwd?: string, ownsTestGroup?: boolean}[]}
+ */
+const gates = (buildDir) => [
+  { name: 'backend tests', node: ['scripts/test.js'], ownsTestGroup: true },
+  { name: 'admin tests', npm: ['test', '--prefix', 'admin'] },
+  { name: 'admin lint', npm: ['run', 'lint', '--prefix', 'admin'] },
+  { name: 'typecheck', node: ['scripts/typecheck.js'] },
+  // Vite runs without a shell so a temporary path containing spaces stays one argument.
+  {
+    name: 'build',
+    node: [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'build', '--outDir', buildDir, '--emptyOutDir'],
+    cwd: path.join(ROOT, 'admin'),
+  },
 ];
 
 const WINDOWS = process.platform === 'win32';
 const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM']);
 const KILL_GRACE_MS = 5000;
 
-/** @param {typeof GATES[number]} gate
+/** @param {ReturnType<typeof gates>[number]} gate
  * @param {Map<import('node:child_process').ChildProcess, boolean>} children
  */
 async function runGate(gate, children) {
@@ -34,13 +48,13 @@ async function runGate(gate, children) {
     // The test runner owns a second, detached group and cleans it and its temp
     // directory on signal. Call it directly so an npm wrapper cannot hide its
     // exit or make the check finish before that cleanup.
-    const command = gate.ownsTestGroup ? process.execPath : WINDOWS ? 'npm.cmd' : 'npm';
-    const args = gate.ownsTestGroup ? ['scripts/test.js'] : ['run', gate.script];
+    const command = gate.node ? process.execPath : WINDOWS ? 'npm.cmd' : 'npm';
+    const args = gate.node ?? gate.npm;
     const child = spawn(command, args, {
-      cwd: ROOT,
+      cwd: gate.cwd ?? ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: !WINDOWS,
-      shell: WINDOWS && !gate.ownsTestGroup,
+      shell: WINDOWS && !gate.node,
       env: { ...process.env, CRITICAL_MASS_SKIP_INSTALL_CHECK: '1' },
     });
     children.set(child, Boolean(gate.ownsTestGroup));
@@ -98,22 +112,26 @@ async function main() {
     return /** @type {const} */ ([signal, handler]);
   });
 
+  let buildDir;
   try {
-    console.log(`Running ${GATES.length} gates in parallel: ${GATES.map((g) => g.name).join(', ')}`);
-    const results = await Promise.all(GATES.map((gate) => runGate(gate, children)));
+    buildDir = fs.mkdtempSync(path.join(tmpdir(), 'cm-check-build-'));
+    const planned = gates(buildDir);
+    console.log(`Running ${planned.length} gates in parallel: ${planned.map((g) => g.name).join(', ')}`);
+    const results = await Promise.all(planned.map((gate) => runGate(gate, children)));
     if (interrupted) {
       console.log(`Check interrupted by ${interrupted}`);
       return 128 + constants.signals[interrupted];
     }
 
     const failed = results.filter((r) => r.code !== 0);
-    for (const r of failed) console.log(`\n===== ${r.name} (npm run ${r.script}) FAILED =====\n${r.output}`);
+    for (const r of failed) console.log(`\n===== ${r.name} (${r.node ? `node ${r.node.join(' ')}` : `npm ${r.npm.join(' ')}`}) FAILED =====\n${r.output}`);
     console.log('\nSummary:');
     for (const r of results) console.log(`  ${r.code === 0 ? 'PASS' : 'FAIL'}  ${r.name} (${r.seconds}s)`);
     return failed.length ? 1 : 0;
   } finally {
     clearTimeout(killTimer);
     for (const [signal, handler] of handlers) process.off(signal, handler);
+    if (buildDir) fs.rmSync(buildDir, { recursive: true, force: true });
   }
 }
 

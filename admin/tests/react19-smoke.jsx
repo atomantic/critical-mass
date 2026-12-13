@@ -9,6 +9,7 @@ import SignalAnnotationRenderer from '../src/components/charts/SignalAnnotationR
 import { _roots } from '@react-three/fiber'
 import CelestialVisualization from '../src/components/celestial/CelestialVisualization'
 import { TIER_ORDER } from '../src/components/celestial/celestialConstants'
+import { seekMotionTime } from '../src/components/celestial/frameMotion'
 import { mockApi } from './fixtures/mockApi'
 
 // Pause motion so previews mount in the supported static state (also what a reduced-motion operator gets).
@@ -52,12 +53,12 @@ const celestialOf = bodies => ({ enabled: true, bodies })
 
 // Projects every visible mesh's world bounding sphere through the scene's real camera into
 // normalized device coordinates; the smoke asserts all of them sit inside [-1, 1].
-// `elapsed` seeds the orbit clock so nested motion can be checked away from phase zero.
+// `elapsed` seeds the orbit clock (the scene animation clock, which a paused canvas never advances) so nested motion can be checked away from phase zero.
 window.__celestialProjection = async (selector, elapsed = 0) => {
   const state = _roots.get(document.querySelector(selector + ' canvas'))?.store.getState()
   if (!state) return null
   const frames = window.__smokeDraws
-  state.clock.elapsedTime = elapsed
+  seekMotionTime(state, elapsed)
   state.invalidate()
   while (window.__smokeDraws < frames + 2) await new Promise(resolve => requestAnimationFrame(resolve))
   const { camera, scene } = state

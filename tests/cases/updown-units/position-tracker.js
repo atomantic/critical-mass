@@ -7,7 +7,7 @@ describe('UpDown position tracker pricing', async () => {
     PERP_CONTRACT_SIZE_BTC,
     isFreshTick,
     calculateManualPositionPnl,
-  } = await import('../admin/src/components/updown/position-tracker-math.js');
+  } = await import('../../../admin/src/components/updown/position-tracker-math.js');
   const now = Date.UTC(2026, 0, 1);
 
   it('accepts fresh ticks through the service freshness boundary', () => {

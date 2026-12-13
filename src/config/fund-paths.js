@@ -21,22 +21,14 @@ const configReader = require('./config-reader');
 const { reportReloadFailure } = configReader;
 
 /**
- * Get data directory for an exchange (exchange-level files only).
+ * Path of an exchange's data directory (exchange-level files only). Does not
+ * create it: writers make their own parent directory.
  * Use getFundDataDir(exchange, pair) for per-fund files.
  *
  * @param {string} exchange - Exchange name
  * @returns {string} Path to exchange data directory
  */
-const getExchangeDataDir = (exchange) => {
-  // NOTE: this mkdirs the exchange directory on every call, even for callers
-  // that only want a path (resolveFundDataDir below is documented as
-  // non-creating but reaches it). Kept as-is when this code moved out of
-  // migration.js (issue #1973); changing who creates directories is a
-  // separate piece of work.
-  const dir = path.join(DATA_DIR, exchange);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-};
+const getExchangeDataDir = (exchange) => path.join(DATA_DIR, exchange);
 
 /** @type {Map<string, string>} fund key -> redirected data dir (see withFundDataDirOverride) */
 const fundDataDirOverrides = new Map();
@@ -44,9 +36,10 @@ const fundOverrideKey = (exchange, pair) => `${exchange}\u0000${pair}`;
 
 /**
  * Resolve the per-fund data directory PATH for (exchange, pair) WITHOUT
- * creating it. Use this on read paths (loadState, loadRegimeState, etc.)
- * so we never accidentally create empty subdirectories that subsequent
- * reads then mistake for "no data". Use getFundDataDir for write paths.
+ * creating it or its parent. Use this on read paths (loadState,
+ * loadRegimeState, etc.) so we never accidentally create empty directories
+ * that subsequent reads then mistake for "no data". Use getFundDataDir for
+ * write paths.
  *
  * If `pair` is omitted, falls back to the exchange's default pair via
  * the shared config reader.
@@ -61,12 +54,7 @@ const resolveFundDataDir = (exchange, pair) => {
     resolvedPair = configReader.getDefaultPair(exchange, reportReloadFailure) || 'default';
   }
   // Resolve the exchange dir via module.exports so tests that patch
-  // fundPaths.getExchangeDataDir continue to work. The parent dir gets mkdir'd as
-  // a side effect, which is harmless: any non-empty install already has
-  // the exchange dir, and the test mock points it at a tmp dir anyway.
-  // Crucially, we do NOT mkdir the per-fund subdirectory here — that would
-  // turn read-side path resolution into directory creation, which is what
-  // caused empty BTC-USDC dirs to appear and mask legacy state.
+  // fundPaths.getExchangeDataDir continue to work.
   const override = fundDataDirOverrides.get(fundOverrideKey(exchange, resolvedPair));
   if (override) return override;
   return module.exports.resolveFundPath(module.exports.getExchangeDataDir(exchange), resolvedPair);

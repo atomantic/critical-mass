@@ -6,8 +6,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const registerSentinelRoutes = require('../src/routes/sentinel-routes');
-const { createFakeApp, createRes } = require('./helpers/route-harness');
+const registerSentinelRoutes = require('../../../src/routes/sentinel-routes');
+const { createFakeApp, createRes } = require('../../helpers/route-harness');
 
 const setup = (enabled) => {
   let forcePolls = 0;

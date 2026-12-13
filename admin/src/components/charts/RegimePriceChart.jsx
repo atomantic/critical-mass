@@ -98,7 +98,7 @@ function RegimePriceChart({
   const chart = useMemo(() => {
     if (chartData.length < 2 || containerWidth === 0) return null
     const margin = { top: 20, right: 60, bottom: 30, left: 60 }
-    const innerWidth = containerWidth - margin.left - margin.right
+    const innerWidth = Math.max(0, containerWidth - margin.left - margin.right)
     const innerHeight = height - margin.top - margin.bottom
 
     const xExtent = extent(chartData, d => d.timestamp)

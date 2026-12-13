@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import CumulativePnlChart from '../charts/CumulativePnlChart'
-import { formatUsd } from '../../utils/format.mjs'
+import { quoteFormatters } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { deriveRegimeCumulativePnl } from '../../utils/regimeFillGroups.mjs'
 
@@ -14,7 +14,8 @@ const countDistinctOrders = (fills, side) =>
 // Display only: live funds plot the server's cycle-paired `pnlPoints`, and
 // dry-run funds plot the same client derivation the simulated ledger uses.
 // Nothing here recomputes realized P&L.
-function CumulativePnlCard({ isDryRun, dryRunFilled = EMPTY_ORDERS, fillAggregates, fillsLoading, fillsUnavailable }) {
+function CumulativePnlCard({ isDryRun, dryRunFilled = EMPTY_ORDERS, fillAggregates, fillsLoading, fillsUnavailable, quoteCurrency = 'USD' }) {
+  const { formatMoney } = quoteFormatters(quoteCurrency)
   const points = useMemo(() => (isDryRun
     ? deriveRegimeCumulativePnl({ dryRunFilled })
     : (fillAggregates?.pnlPoints || []).map(point => ({ date: new Date(point.timestamp), pnl: point.pnl, cumulative: point.cumulative }))
@@ -34,10 +35,10 @@ function CumulativePnlCard({ isDryRun, dryRunFilled = EMPTY_ORDERS, fillAggregat
     body = (
       <>
         {!isDryRun && fillAggregates?.pnlPointsTruncated && <p className="text-xs text-gray-400 mb-2">Chart samples historical sells; cumulative total includes every sell.</p>}
-        <CumulativePnlChart points={points} />
+        <CumulativePnlChart points={points} quoteCurrency={quoteCurrency} />
         <div className="flex justify-between text-xs text-gray-400 mt-2">
           <span>First Fill</span>
-          <span className={pnlColorClass(total)}>Total: {formatUsd(total)}</span>
+          <span className={pnlColorClass(total)}>Total: {formatMoney(total)}</span>
           <span>Latest</span>
         </div>
       </>

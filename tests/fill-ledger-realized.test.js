@@ -139,6 +139,20 @@ describe('fill-ledger-realized (issue #1613)', () => {
     assert.equal(ledger._test.getRealizedRecomputeCount(), count + 1, 'version bump recomputes');
   });
 
+  it('#2995: held-open follows shared/cycle-pairing for invalid consumedBy entries and dust', () => {
+    const heldOpen = (rows) => realized.computeRealizedFromCyclePairs(rows).heldOpenAssetQty;
+    const sold = fill('s', 'sell', 'S', 1, 110, 2);
+    const buyRow = (consumedBy) => fill('b', 'buy', 'B', 1, 100, 1, { sellOrderId: 'S', consumedBy });
+
+    // Only invalid entries is no record at all: the filled sellOrderId closes the buy.
+    assert.equal(heldOpen([buyRow({ S: -1, T: NaN }), sold]), 0);
+    // A valid entry beside an invalid one still counts.
+    assert.equal(heldOpen([buyRow({ S: 0.4, T: -1 }), sold]), 0.6);
+    // A remainder under one satoshi is dust; without the clamp these would sum to 2e-8.
+    const dust = ['B1', 'B2', 'B3', 'B4'].map(id => fill(id, 'buy', id, 1, 100, 1, { consumedBy: { S: 1 - 5e-9 } }));
+    assert.equal(heldOpen([...dust, sold]), 0);
+  });
+
   it('consumedBy helpers: sum ignores invalid entries, merge keeps the max per sell', () => {
     assert.equal(realized.sumConsumedBy({ a: 0.5, b: -1, c: NaN, d: 0.25 }), 0.75);
     assert.deepStrictEqual(

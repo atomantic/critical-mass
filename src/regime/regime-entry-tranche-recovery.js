@@ -44,7 +44,7 @@ const createEntryTrancheRecovery = ({
         if (!(size > 0)) { unmeasured.add(entry.orderId); continue; }
         measured.add(entry.orderId);
         const prior = Number.isFinite(entry.consumedQty)
-          ? entry.consumedQty
+          ? /** @type {number} */ (entry.consumedQty)
           : size * Math.min(Math.max(fillLedger.getBuyOrderConsumption(entry.orderId)?.consumedCostFraction ?? 0, 0), 1);
         openQtyByOrder.set(entry.orderId, (openQtyByOrder.get(entry.orderId) || 0) + Math.max(0, size - prior));
       }
@@ -60,7 +60,7 @@ const createEntryTrancheRecovery = ({
     const trackedOrderIds = [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]
       .map(e => e?.orderId).filter(Boolean);
     for (const orderId of new Set(trackedOrderIds)) {
-      if (isBuyAlreadyCommitted(positionState.celestialBodies, orderId)) continue;
+      if (isBuyAlreadyCommitted(/** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies), orderId)) continue;
       const unbooked = fillLedger.getFillsForOrder(orderId)
         .filter(isUnsettledBuyRow)
         .reduce((sum, f) => sum + (Number(f.size) || 0), 0);
@@ -129,7 +129,7 @@ const createEntryTrancheRecovery = ({
       seenOrders.add(orderId);
       const ledger = fillLedger.getBuyOrderConsumption(orderId);
       if (!ledger || !(ledger.size > 0)) continue;
-      const measure = measureUnbookedOrderQty(positionState.celestialBodies, orderId, ledger);
+      const measure = measureUnbookedOrderQty(/** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies), orderId, ledger);
       if (!measure.owned) {
         // A body that owned the order and stamped every row of it may be gone
         // (its TP sold) while a tranche it never held is still in the ledger.
@@ -192,7 +192,7 @@ const createEntryTrancheRecovery = ({
       const lastFillAt = Math.max(...buyRows.map(f => f.timestamp || 0));
       if (lastFillAt > 0) {
         body.lastMergedAt = lastFillAt;
-        body.buyOrders[0].filledAt = lastFillAt;
+        /** @type {NonNullable<typeof body.buyOrders>} */ (body.buyOrders)[0].filledAt = lastFillAt;
       }
       positionState.celestialBodies = positionState.celestialBodies || [];
       positionState.celestialBodies.push(body);
@@ -266,8 +266,9 @@ const createEntryTrancheRecovery = ({
       });
     }
     if (recovered > 0) {
-      celestialHierarchy.checkPromotions(positionState.celestialBodies, config.maxUsdcDeployed, logger);
-      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+      const bodies = /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies);
+      celestialHierarchy.checkPromotions(bodies, config.maxUsdcDeployed, logger);
+      celestialHierarchy.syncPositionState(positionState, bodies);
       saveLiveState();
     }
     return recovered;

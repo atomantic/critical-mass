@@ -1,6 +1,6 @@
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
-import { formatUsd, formatPrice, formatAsset, formatDuration } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
@@ -40,7 +40,9 @@ function OpenOrdersTable({
   setTpEditModal,
   setRollUpConfirm,
   setSplitTp,
+  quoteCurrency = 'USD',
 }) {
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const disclosureId = useId()
   const [expandedOrders, setExpandedOrders] = useState(new Set())
   // Historical fill scans depend only on the fill snapshot, never on the ~1s status tick.
@@ -215,14 +217,14 @@ function OpenOrdersTable({
                     </span>
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
-                    {formatUsd(order.size * order.price)}
+                    {formatMoney(order.size * order.price)}
                   </td>
-                  <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatUsd(order.estSellFee, { decimals: 4 })}` : undefined}>
-                    {Number.isFinite(order.estPnl) ? formatUsd(order.estPnl, { signed: true }) : '—'}
+                  <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatMoney(order.estSellFee, { decimals: 4 })}` : undefined}>
+                    {Number.isFinite(order.estPnl) ? formatMoney(order.estPnl, { signed: true }) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-xs text-cyan-400">
                     {Number.isFinite(order.estHoldback) ? (
-                      <span title={`≈${formatUsd(order.estHoldback * order.price)}`}>+{formatAsset(order.estHoldback)}</span>
+                      <span title={`≈${formatMoney(order.estHoldback * order.price)}`}>+{formatAsset(order.estHoldback)}</span>
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
@@ -234,7 +236,7 @@ function OpenOrdersTable({
                       const hasPartialFill = order.filledSize > 0
                       const bodyData = bodyLookup.get(order.orderId)
                       if (!isBodyTp || !isRunning || hasPartialFill || !bodyData) return null
-                      const bodyLabel = `${bodyData.id?.slice(-8)} (${formatUsd(bodyData.costBasis, { decimals: 0 })})`
+                      const bodyLabel = `${bodyData.id?.slice(-8)} (${formatMoney(bodyData.costBasis, { decimals: 0 })})`
                       const canSplit = setSplitTp && (bodyData.buyOrders?.length || 0) >= 2
                       const canRollUp = celestialBodies.length >= 2 && order.price < highestBodyTpPrice
                       const targetBody = canRollUp
@@ -243,9 +245,10 @@ function OpenOrdersTable({
                           .sort((a, b) => a.tpPrice - b.tpPrice)[0]
                         : null
                       // A partially filled target cannot be merged into.
-                      const targetOrder = targetBody ? sellOrders.find(o => o.orderId === targetBody.tpOrderId) : null
+                      // Look up unfiltered: an active order-ID search must not hide the target's fill state.
+                      const targetOrder = targetBody ? ordersWithCalcs.find(o => o.orderId === targetBody.tpOrderId) : null
                       const showRollUp = Boolean(targetBody) && !(targetOrder?.filledSize > 0)
-                      const tgtLabel = targetBody ? `${targetBody.id?.slice(-8)} (${formatUsd(targetBody.costBasis, { decimals: 0 })})` : ''
+                      const tgtLabel = targetBody ? `${targetBody.id?.slice(-8)} (${formatMoney(targetBody.costBasis, { decimals: 0 })})` : ''
                       return (
                         <>
                           {canSplit && (
@@ -297,7 +300,7 @@ function OpenOrdersTable({
                       {formatPrice(buy.price)}
                     </td>
                     <td className="text-right py-1 pr-2 font-mono text-xs text-gray-400">
-                      {formatUsd(buy.sizeUsdc)}
+                      {formatMoney(buy.sizeUsdc)}
                     </td>
                     <td className="py-1 pr-2"></td>
                     <td className="py-1 pr-2"></td>
@@ -324,12 +327,12 @@ function OpenOrdersTable({
                 {avgSellCostBasis === null ? '—' : formatPrice(avgSellCostBasis)}
               </div>
             </td>
-            <td className="text-right py-2 pr-2 font-mono text-gray-300">{formatUsd(totalSellValue)}</td>
-            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: ${formatUsd(totalSellFees, { decimals: 4 })}` : undefined}>
-              {hasPnl ? formatUsd(totalSellPnl, { signed: true }) : '—'}
+            <td className="text-right py-2 pr-2 font-mono text-gray-300">{formatMoney(totalSellValue)}</td>
+            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: ${formatMoney(totalSellFees, { decimals: 4 })}` : undefined}>
+              {hasPnl ? formatMoney(totalSellPnl, { signed: true }) : '—'}
             </td>
             <td className="text-right py-2 pr-2 font-mono text-cyan-400">
-              {hasHoldback ? <span title={`≈${formatUsd(totalHoldbackValue)}`}>+{formatAsset(totalHoldback)}</span> : '—'}
+              {hasHoldback ? <span title={`≈${formatMoney(totalHoldbackValue)}`}>+{formatAsset(totalHoldback)}</span> : '—'}
             </td>
             <td className="py-2 pr-2"></td>
             <td className="py-2"></td>
@@ -362,7 +365,7 @@ function OpenOrdersTable({
                 {formatPrice(order.price)}
               </td>
               <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
-                {formatUsd(order.size * order.price)}
+                {formatMoney(order.size * order.price)}
               </td>
               <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs"><OrderAge placedAt={order.placedAt} /></td>
             </tr>

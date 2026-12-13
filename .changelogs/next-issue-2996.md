@@ -1,0 +1,1 @@
+- The strict null typecheck now covers sell-fill handling and the other core trading and ledger modules (entries, ladder, risk caps, reconcile, startup recovery, body splits and manual trade import), with no change in trading behavior.

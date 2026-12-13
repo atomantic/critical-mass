@@ -32,13 +32,17 @@ const { resolveDepositedCapital } = require('../ledger/deposited-capital');
 const createRiskManager = (exchange, config, productId) => {
   const logger = createContextLogger({ exchange, pair: productId });
   const assetLabel = productId ? getBaseCurrency(productId).toLowerCase() : 'asset';
+  /** @type {number|null} */
   let peakEquity = null; // null = uninitialized, will be set to first observed equity
   let maxDrawdownSeen = 0;
   let isDrawdownPaused = false;
+  /** @type {number|null} */
   let drawdownPausedAt = null; // Timestamp when drawdown pause started
+  /** @type {number|null} */
   let lastCapitalBase = null; // capitalBase seen on the previous updateDrawdown (peak re-basing)
   let lastDrawdownPercent = 0; // drawdown on the most recent observation (dashboard)
   let isEquityDepleted = false; // true while paused because fund equity is <= 0 (fail-closed; no auto-reset — see updateDrawdown)
+  /** @type {number|null} */
   let cycleBuysLimitReachedAt = null; // Timestamp when ladder limit was first reached
   // Once an episode ends, a repeated restore of its old snapshot must not revive it.
   let cycleBuysTrackingCleared = false;
@@ -163,13 +167,13 @@ const createRiskManager = (exchange, config, productId) => {
   const applyCapitalBaseChange = (capitalBase) => {
     if (!Number.isFinite(capitalBase)) return;
     if (peakEquity !== null && lastCapitalBase !== null && capitalBase !== lastCapitalBase) {
-      const delta = capitalBase - lastCapitalBase;
+      const delta = /** @type {number} */ (capitalBase) - lastCapitalBase;
       peakEquity += delta;
       logger.info(`💵 [${exchange}] Drawdown peak re-based by ${delta >= 0 ? '+' : ''}${delta.toFixed(2)} for capital change`, {
         capitalBase, lastCapitalBase, peakEquity,
       });
     }
-    lastCapitalBase = capitalBase;
+    lastCapitalBase = /** @type {number} */ (capitalBase);
   };
 
   /**
@@ -202,10 +206,10 @@ const createRiskManager = (exchange, config, productId) => {
       const peakBefore = peakEquity;
       if (peakBefore !== null && peakBefore > 0) {
         applyCapitalBaseChange(capitalBase);
-        if (!(peakEquity > 0)) peakEquity = peakBefore;
+        if (!(/** @type {number} */ (peakEquity) > 0)) peakEquity = peakBefore;
       } else if (Number.isFinite(capitalBase) && capitalBase !== 0) {
-        peakEquity = Math.abs(capitalBase);
-        lastCapitalBase = capitalBase;
+        peakEquity = Math.abs(/** @type {number} */ (capitalBase));
+        lastCapitalBase = /** @type {number} */ (capitalBase);
       }
       if (peakEquity !== null && peakEquity > 0) {
         lastDrawdownPercent = 100;
@@ -428,9 +432,10 @@ const createRiskManager = (exchange, config, productId) => {
 
   /**
    * Get current risk state
-   * @returns {{peakEquity: number, maxDrawdownSeen: number, currentDrawdownPercent: number, isDrawdownPaused: boolean, drawdownPausedAt: number|null, drawdownPausedHours: number|null, drawdownResetHours: number, equityDepleted: boolean}}
+   * @returns {{peakEquity: number|null, maxDrawdownSeen: number, currentDrawdownPercent: number, isDrawdownPaused: boolean, drawdownPausedAt: number|null, drawdownPausedHours: number|null, drawdownResetHours: number, equityDepleted: boolean}}
    */
   const getState = () => {
+    /** @type {number|null} */
     let drawdownPausedHours = null;
     if (isDrawdownPaused && drawdownPausedAt) {
       drawdownPausedHours = (Date.now() - drawdownPausedAt) / (1000 * 60 * 60);
@@ -515,10 +520,11 @@ const createRiskManager = (exchange, config, productId) => {
       isDrawdownPaused = false;
       drawdownPausedAt = null;
       isEquityDepleted = false;
-      if (Number.isFinite(currentEquity) && currentEquity > 0) {
-        peakEquity = currentEquity; // Reset peak to current equity
+      const equity = /** @type {number} */ (currentEquity);
+      if (Number.isFinite(equity) && equity > 0) {
+        peakEquity = equity; // Reset peak to current equity
         lastDrawdownPercent = 0;
-        if (Number.isFinite(capitalBase)) lastCapitalBase = capitalBase;
+        if (Number.isFinite(capitalBase)) lastCapitalBase = /** @type {number} */ (capitalBase);
       }
       logger.info(`▶️ [${exchange}] Manually resumed from drawdown pause, peak reset to ${(peakEquity ?? 0).toFixed(2)}`, {
         peakEquity, resumeType: 'manual',

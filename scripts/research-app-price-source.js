@@ -239,9 +239,9 @@ const secondTouch = (ko, seconds, source) => {
 
 /**
  * Whether each source touched a knock-out's bound in the window before it: from the seconds
- * when they settle it, else from minute candles (high/low; "no touch" only when every minute is
- * there), else `partial` or no data. Only a
- * definite touch or no touch can make a disagreement.
+ * when they settle it, else from minute candles (high/low; a touch only from a minute wholly inside
+ * the window, "no touch" only when every minute is there and none crosses), else `partial` or no
+ * data. Only a definite touch or no touch can make a disagreement.
  * @param {Item} ko
  * @param {Map<number, SecondRow>} seconds
  * @param {Record<string, Map<number, Candle>>} candles
@@ -260,9 +260,11 @@ const knockOutTouches = (ko, seconds, candles) => {
     const bars = []
     let missing = 0
     for (let m = minuteOf(win.from); m <= win.to; m += MINUTE_MS) { const c = candles[source]?.get(m); if (c) bars.push(c); else missing++ }
-    const bar = bars.find((c) => (boundType === 'floor' ? c.l <= bound : c.h >= bound))
-    // A touch counts from any candle; "no touch" needs every minute, since the missing one could hold it.
-    if (bar || !missing) {
+    const crossed = bars.filter((c) => (boundType === 'floor' ? c.l <= bound : c.h >= bound))
+    // A touch counts only from a candle wholly inside the window (`to` covers its whole second): a
+    // boundary candle's cross may lie outside it. "No touch" needs every minute and no cross at all.
+    const bar = crossed.find((c) => c.t >= win.from && c.t + MINUTE_MS <= win.to + SECOND_MS)
+    if (bar || (!missing && !crossed.length)) {
       sources[source] = { touched: Boolean(bar), level: 'minute', atSec: bar ? atSec(bar.t) : null, coverage }
       continue
     }

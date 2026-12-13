@@ -290,6 +290,7 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
     assert.equal(body.error, 'rollback failed');
     assert.equal(body.restartedEngines, undefined);
     assert.deepEqual(calls.filter((c) => c.startsWith('regime:start')), [], 'never trade on a mixed generation');
+    assert.deepEqual(calls.filter((c) => c.startsWith('engine:maintenance')), ['engine:maintenance:true coinbase'], 'the engine window stays open');
     assert.equal(maintenance.isMaintenanceActive(), true, 'the gateway gate stays held');
   });
 });

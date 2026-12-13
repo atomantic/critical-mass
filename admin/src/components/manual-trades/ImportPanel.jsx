@@ -1,11 +1,12 @@
 import Button from '../ui/Button'
-import { formatUsd, formatPrice, formatAsset } from '../../utils/format.mjs'
+import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
 import { truncId } from './tradeRules'
 
 /** Import one unaccounted order as an orphan or as a pair; `panel` comes from useImportPanel. */
 function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { draft, importError, matchSuggestions, buttonState, close, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
   const { order, importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
 
@@ -27,7 +28,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
         </div>
         <div>
           <span className="text-gray-400">Total:</span>
-          <span className="ml-1 text-gray-300">{formatUsd(order.totalUsdc)}</span>
+          <span className="ml-1 text-gray-300">{formatMoney(order.totalUsdc)}</span>
         </div>
       </div>
 
@@ -130,6 +131,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
           selectedMatch={selectedMatch}
           onToggle={toggleMatch}
           baseCurrency={baseCurrency}
+          quoteCurrency={quoteCurrency}
         />
       )}
 

@@ -42,6 +42,8 @@ const EVAL_WINDOWS = [60_000, 300_000, 900_000, 3_600_000]
 const WINDOW_LABELS = { 60000: '1m', 300000: '5m', 900000: '15m', 3600000: '1h' }
 /** Tick-to-tick products (CDC Up options, Coinbase perp flips) live on 1m/5m. */
 const PRIMARY_WINDOWS = ['1m', '5m']
+/** One window, so a single call moves the streak by one, not once per window it settles. */
+const STREAK_WINDOW = '5m'
 /**
  * Newest fixed-window outcomes kept for live accuracy and adaptive weights. At
  * four training windows per 60 s sample this spans roughly 8 hours, so the
@@ -1139,11 +1141,15 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       cachedOutcomeMetrics = {
         version: outcomeVersion,
         totalEvaluated: evaluated.length,
+        // UP calls behind totalEvaluated. totalPredictions spans 7 days of journals
+        // plus this session; the outcome ring is far shorter.
+        ringPredictions: new Set(evaluated.map(o => o.predictionId)).size,
         overall: {
           accuracy: evaluated.length > 0 ? Math.round(correct.length / evaluated.length * 10000) / 100 : null,
           correct: correct.length,
           incorrect: incorrect.length,
-          streak: computeOutcomeStreak(evaluated),
+          streak: computeOutcomeStreak(evaluated.filter(o => o.window === STREAK_WINDOW)),
+          streakWindow: STREAK_WINDOW,
           avgCorrectBps,
           avgIncorrectBps,
         },
@@ -1167,6 +1173,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     return {
       totalPredictions,
       totalEvaluated: outcomeMetrics.totalEvaluated,
+      ringPredictions: outcomeMetrics.ringPredictions,
       totalSkipped,
       overall: outcomeMetrics.overall,
       overallPerp: outcomeMetrics.overallPerp,

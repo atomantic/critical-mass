@@ -32,6 +32,29 @@ describe('scorecard restart hydration', () => {
     scorecard.stop()
   })
 
+  it('moves the streak once per call and counts the calls behind the ring', async (t) => {
+    const dir = tempDir(t, 'scorecard-streak-')
+    const predictions = ['10', '11'].map(hour => ({
+      type: 'prediction', id: `p${hour}`, ts: `2026-08-30T${hour}:00:00.000Z`, price: 100,
+      compositeScore: 30, compositeDirection: 'up', timeframes: {}, contract: null,
+    }))
+    const rows = predictions.flatMap(prediction => [prediction, ...[60_000, 300_000, 900_000, 3_600_000].map(windowMs =>
+      buildOutcomeRecord(prediction, windowMs, 101, { ts: new Date(Date.parse(prediction.ts) + windowMs).toISOString() }))])
+    await fs.writeFile(path.join(dir, '2026-08-30.jsonl'), rows.map((record) => JSON.stringify(record)).join('\n') + '\n')
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit: () => {} }) }, lastPriceFn: () => 101,
+      journalWriter: () => Promise.resolve(), scorecardDir: dir,
+    })
+    stopOnExit(t, scorecard)
+
+    await scorecard.start(() => ({ score: 0, type: 'NEUTRAL', timeframes: {} }))
+    const metrics = scorecard.getMetrics()
+    assert.equal(metrics.totalEvaluated, 8)
+    assert.equal(metrics.ringPredictions, 2)
+    assert.equal(metrics.overall.streak, 2)
+    assert.equal(metrics.overall.streakWindow, '5m')
+  })
+
   it('does not double retained outcomes across stop/start and ignores duplicate keys', async (t) => {
     const dir = tempDir(t, 'scorecard-hydration-')
     const prediction = {

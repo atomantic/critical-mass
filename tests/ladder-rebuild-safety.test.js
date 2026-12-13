@@ -15,6 +15,7 @@
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
+require('./virtual-clock').skipRealDelays();
 const isolated = createIsolatedDataDir('cm-ladder-rebuild-safety');
 
 const configUtils = require('../src/config/config-utils');

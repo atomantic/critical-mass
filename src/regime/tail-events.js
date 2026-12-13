@@ -44,7 +44,9 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
 
   let lastPrice = 0;
   let scalingDisabled = false;
+  /** @type {string|null} */
   let scalingDisabledReason = null;
+  /** @type {ReturnType<typeof setTimeout>|null} */
   let scalingReenableTimeout = null;
 
   /**

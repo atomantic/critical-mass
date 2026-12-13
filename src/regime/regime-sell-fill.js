@@ -309,7 +309,7 @@ const createSellFillBooking = ({
     // close tranches a live body still carries.
     const snapshotTranches = new Set(mergeSnapshot.buyOrders || []);
     const snapshotClosed = isMergedSnapshotClosed({
-      snapshotTranches, bodies: positionState.celestialBodies, liveMerged, liveOwnsRemainder,
+      snapshotTranches, bodies: /** @type {any[]} */ (positionState.celestialBodies), liveMerged, liveOwnsRemainder,
     });
     recordBodyConsumption({
       entries: mergeSnapshot.buyOrders,
@@ -517,14 +517,15 @@ const createSellFillBooking = ({
     // confirmed keeps the body so reconciliation can still find that order.
     if (liveMerged && snapshotClosed && !(liveMerged.assetQty > 0) && !liveMerged.tpOrderId) {
       // In place: the buy-merge caller still holds this array.
-      const drainedIdx = positionState.celestialBodies.indexOf(liveMerged);
+      const bodies = /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies);
+      const drainedIdx = bodies.indexOf(liveMerged);
       if (drainedIdx !== -1) {
-        positionState.celestialBodies.splice(drainedIdx, 1);
+        bodies.splice(drainedIdx, 1);
         clearDustWaitLog(liveMerged.id);
       }
     }
 
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
 
     // Re-place a correctly-sized TP on the deducted body (issue #201) —
     // unless booking its stale TP's cancel-race execution just closed and
@@ -591,7 +592,7 @@ const createSellFillBooking = ({
     body.assetOnOrder = 0;
 
     // Sync aggregate fields
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
 
     logger.info(`${tierCfg.emoji} [${exchange}] Body TP PARTIAL fill (${body.tier}): ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}, remaining=${remainingAsset} ${baseCurrency}, capital: $${prevMaxUsdc}→$${config.maxUsdcDeployed}`);
 
@@ -624,16 +625,16 @@ const createSellFillBooking = ({
     const { pnl, holdbackAsset, reservesSoldAsset } = fill;
     // FULL FILL: remove body entirely
     // Remove body from array
-    positionState.celestialBodies.splice(bodyIdx, 1);
+    /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies).splice(bodyIdx, 1);
     clearDustWaitLog(body.id);
 
     // Remove executor tracking
     getOrderExecutor().removeBodyTracking(fillData.orderId);
 
     // Sync aggregate fields
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+    celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
 
-    const remaining = positionState.celestialBodies.length;
+    const remaining = /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies).length;
     logger.info(`${tierCfg.emoji} [${exchange}] Body TP filled (${body.tier}): ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}, holdback=${holdbackAsset.toFixed(6)} ${baseCurrency}${reservesSoldAsset > 0 ? ` (sold ${reservesSoldAsset.toFixed(6)} ${baseCurrency} beyond the body — drawn from reserves, #770)` : ''}, capital: $${prevMaxUsdc}→$${config.maxUsdcDeployed} (${remaining} remaining)`);
 
     tradeEvents.emitTradeEvent('body_tp_filled', exchange, `${tierCfg.emoji} ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}`, {
@@ -651,7 +652,7 @@ const createSellFillBooking = ({
 
     // No bodies left: the cycle closes. The reset runs in the caller, after
     // this sell's P&L annotation is committed (#766).
-    return positionState.celestialBodies.length === 0;
+    return /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies).length === 0;
   };
 
   /**

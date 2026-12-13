@@ -586,6 +586,15 @@ describe('the Coinbase witness', () => {
     assert.equal(candles.getStatus().gapsLastHour, 0);
   });
 
+  it('is asked page by page after a long sleep, so no substitute waits to be given up on', async () => {
+    await ready(witness());
+    coinbaseCalls.length = 0;
+    await at(M10 + 360 * MIN + 10_000);
+    assert.equal(last().timestamp, M10 + 359 * MIN);
+    assert.ok(candles.getCandles('1m').every((c) => c.coinbase?.complete === true));
+    assert.deepEqual(coinbaseCalls, [[M11, M10 + 300 * MIN], [M10 + 301 * MIN, M10 + 359 * MIN]]);
+  });
+
   it('is asked for a thin minute waiting behind one that needs volume', async () => {
     await ready(witness());
     covered = (t) => t !== M11;
@@ -647,16 +656,24 @@ describe('outages', () => {
     assert.equal(candles.getCandles('1m').find((c) => c.timestamp === M11)?.substitute, true);
   });
 
-  it('a sleep longer than one request leaves out what the page cannot reach and keeps the rest', async () => {
+  it('a sleep longer than one request pages forward and catches up at once, with no gaps', async () => {
     const gaps = [];
     await ready({ logger: { info() {}, warn: (_msg, meta) => { if (meta.action === 'cryptocom-candles-gap') gaps.push(meta.minute); } } });
+    await at(M10 + 660 * MIN + 10_000);
+    assert.equal(last().timestamp, M10 + 659 * MIN);
+    assert.deepEqual(gaps, [], 'nowhere in the catch-up');
+    assert.deepEqual(calls.map((c) => [c.tf, c.count]), [['1m', 300], ['1m', 300], ['1m', 61]]);
+    assert.ok(calls[0].endTs < M10 + 301 * MIN, 'the first page starts at the waiting minute');
+  });
+
+  it('a page the exchange cannot serve is given up without giving up the pages not asked for yet', async () => {
+    const gaps = [];
+    await ready({ logger: { info() {}, warn: (_msg, meta) => { if (meta.action === 'cryptocom-candles-gap') gaps.push(meta.minute); } } });
+    for (let i = 1; i <= 300; i++) missing.add(M10 + i * MIN);
     const wake = M10 + 360 * MIN + 10_000;
-    await at(wake);
-    assert.deepEqual([calls[0].tf, calls[0].count], ['1m', 300], 'one page');
-    assert.deepEqual(gaps, [], 'asks for two minutes first');
-    await walk(wake + 5_000, wake + 120_000);
-    assert.deepEqual([gaps.length, gaps[0], gaps.at(-1)], [60, M11, M10 + 60 * MIN]);
-    assert.ok(last().timestamp >= M10 + 359 * MIN, new Date(last().timestamp).toISOString());
+    await walk(wake, wake + 150_000);
+    assert.deepEqual([gaps.length, gaps[0], gaps.at(-1)], [300, M11, M10 + 300 * MIN]);
+    assert.ok(candles.getCandles('1m').some((c) => c.timestamp === M10 + 301 * MIN));
   });
 
   it('a gap is refilled for the indicators once the exchange is back and nothing waits, keeping the live bars', async () => {

@@ -12,6 +12,7 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
@@ -172,17 +173,54 @@ const archivePayloadMembers = (entries) => {
 };
 
 /**
- * Restore's verdict on one accounting member read from an archive.
- * @returns {{ok: true} | {ok: false, code: string, error: string}}
+ * Restore's verdict on every accounting member of an archive. One `unzip` call
+ * extracts them all into a private temporary directory, so the process count
+ * does not grow with the number of funds.
+ * @param {string} zipPath
+ * @param {Map<string, string>} members
+ * @param {Array<{entry: string, target: string}>} payloads
+ * @returns {Promise<{ok: true} | {ok: false, code: string, error: string, transient?: boolean}>}
+ *   `transient` marks a failure of this machine, not a verdict on the archive.
  */
-const payloadMemberVerdict = (entry, target, read) => {
-  if (read.error || read.status !== 0) {
-    return { ok: false, code: 'archive-corrupt', error: `Unable to read ${entry} from the archive. No files were changed.` };
+const checkArchivePayloadsAsync = async (zipPath, members, payloads) => {
+  // With no member arguments unzip would extract the whole archive.
+  if (!payloads.length) return { ok: true };
+  const unreadable = (what) => ({ ok: false, code: 'archive-corrupt', error: `Unable to read ${what} from the archive. No files were changed.` });
+  const unverified = (detail) => ({ ok: false, code: 'verify-unavailable', transient: true, error: `Unable to check the archive's accounting files (temporary storage or unzip failed: ${detail}). No files were changed.` });
+  let dir;
+  try {
+    dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cm-backup-verify-'));
+  } catch (error) {
+    return unverified(error.message);
   }
-  const checked = validatePersistedPayload(target, read.stdout);
-  return checked.ok === true
-    ? { ok: true }
-    : { ok: false, code: 'payload-incompatible', error: `Archive accounting is not readable by this build: ${checked.error}. No files were changed.` };
+  try {
+    const names = payloads.map(({ entry }) => unzipMember(members.get(entry)));
+    const extracted = await spawnAsync('unzip', ['-q', '-n', zipPath, ...names, '-d', dir]);
+    if (extracted.error) return unverified(extracted.error.message);
+    // Info-ZIP exit 50: the disk filled during extraction.
+    if (extracted.status === 50) return unverified('the disk is full');
+    if (extracted.status !== 0) return unreadable('the accounting files');
+    for (const { entry, target } of payloads) {
+      const file = path.join(dir, entry);
+      // A member stored as a symlink must not be followed out of the archive.
+      let content;
+      try {
+        content = (await fs.promises.lstat(file)).isFile() ? await fs.promises.readFile(file) : null;
+      } catch (error) {
+        // Only a member that was never written is the archive's fault.
+        if (error.code !== 'ENOENT') return unverified(error.message);
+        content = null;
+      }
+      if (content === null) return unreadable(entry);
+      const checked = validatePersistedPayload(target, content);
+      if (checked.ok !== true) {
+        return { ok: false, code: 'payload-incompatible', error: `Archive accounting is not readable by this build: ${checked.error}. No files were changed.` };
+      }
+    }
+    return { ok: true };
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 };
 
 /** @param {string[]} entries */
@@ -199,20 +237,15 @@ const checkArchivedDcaImports = (entries) => {
 const checkArchiveRestorableAsync = async (zipPath, { entries, members }, { deep = true } = {}) => {
   const refusal = checkArchivedDcaImports(entries);
   if (refusal) return { ok: false, ...refusal };
-  // Listing skips the per-member read (one unzip spawn per accounting file);
-  // creation and restore staging still validate every payload.
+  // Listing skips reading the accounting files; creation and restore staging
+  // still validate every payload.
   if (!deep) return { ok: true };
-  for (const { entry, target } of archivePayloadMembers(entries)) {
-    const read = await spawnAsync('unzip', ['-p', zipPath, unzipMember(members.get(entry))]);
-    const verdict = payloadMemberVerdict(entry, target, read);
-    if (verdict.ok === false) return verdict;
-  }
-  return { ok: true };
+  return checkArchivePayloadsAsync(zipPath, members, archivePayloadMembers(entries));
 };
 
 /**
  * Validate an archive. Only listing may admit the supported pre-manifest format.
- * @returns {Promise<{ok: boolean, error?: string, code?: string}>}
+ * @returns {Promise<{ok: boolean, error?: string, code?: string, transient?: boolean}>}
  */
 const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep = true } = {}) => {
   const integrity = await spawnAsync('unzip', ['-tq', zipPath]);

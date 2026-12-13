@@ -1,10 +1,10 @@
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
-import { lazy, memo, useMemo, useState, useRef, Suspense } from 'react'
+import { lazy, memo, useMemo, useRef, Suspense } from 'react'
 import { Pause, Play } from '../icons'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from './celestialConstants'
-import useReducedMotion from '../../hooks/useReducedMotion'
+import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
 
@@ -12,17 +12,6 @@ const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
 
 const EMPTY_BODIES = []
 const EMPTY_ORDERS = []
-const MOTION_PAUSED_STORAGE_KEY = 'celestial-motion-paused'
-
-// Explicit operator choice wins over the OS preference; null means "follow
-// the media query" (the default until the operator touches the toggle).
-function readStoredMotionPreference() {
-  if (typeof window === 'undefined') return null
-  const raw = window.localStorage.getItem(MOTION_PAUSED_STORAGE_KEY)
-  if (raw === 'true') return true
-  if (raw === 'false') return false
-  return null
-}
 
 /**
  * Card wrapper: header, 3D canvas container, and legend
@@ -30,24 +19,18 @@ function readStoredMotionPreference() {
 const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC' }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
-  const prefersReducedMotion = useReducedMotion()
-  const [explicitMotionPaused, setExplicitMotionPaused] = useState(readStoredMotionPreference)
-  const motionPaused = explicitMotionPaused ?? prefersReducedMotion
+  // Shared across every mounted card, so pausing one pauses them all.
+  const [motionPaused, setMotionPaused] = useMotionPaused()
 
-  // Create the WebGL canvas the first time the card is seen, and stop rendering
-  // frames while it is off-screen or the tab is hidden. The motion toggle /
-  // reduced-motion still win: they never resume motion.
+  // Mount the WebGL canvas only while the card is near the viewport (releasing
+  // its context once scrolled far away), and stop rendering frames while it is
+  // off-screen or the tab is hidden. The motion toggle / reduced-motion still
+  // win: they never resume motion.
   const canvasBoxRef = useRef(null)
-  const { active: canvasActive, everInView } = useCanvasActive(canvasBoxRef)
+  const { active: canvasActive, nearView } = useCanvasActive(canvasBoxRef)
   const frameloop = motionPaused || !canvasActive ? 'demand' : 'always'
 
-  const toggleMotionPaused = () => {
-    const next = !motionPaused
-    setExplicitMotionPaused(next)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(MOTION_PAUSED_STORAGE_KEY, String(next))
-    }
-  }
+  const toggleMotionPaused = () => setMotionPaused(!motionPaused)
 
   // Filter open buy orders
   const buyOrders = useMemo(() =>
@@ -106,7 +89,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
             No celestial bodies yet
           </div>
-        ) : everInView && (
+        ) : nearView && (
           <Suspense fallback={
             <LoadingState message="Loading 3D scene..." className="absolute inset-0 flex items-center justify-center text-xs" />
           }>

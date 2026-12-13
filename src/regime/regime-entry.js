@@ -177,8 +177,8 @@ const createEntryEvaluator = ({
    */
   const cancelCalmAutoLadder = (autoSwitch, flatOnAutoMode) => {
     const hasRungs = getOrderExecutor().getPendingCounts().ladderEntries > 0
-      || positionState.pendingLadderOrders.length > 0;
-    const anyFilled = positionState.pendingLadderOrders.some((o) => (o.knownFilledSize || 0) > 0);
+      || /** @type {any[]} */ (positionState.pendingLadderOrders).length > 0;
+    const anyFilled = /** @type {NonNullable<typeof positionState.pendingLadderOrders>} */ (positionState.pendingLadderOrders).some((o) => (o.knownFilledSize || 0) > 0);
     if (!autoSwitch || autoSwitch.wouldTrigger || !flatOnAutoMode || !hasRungs || anyFilled
       || engineLocks.isLadderBusy()) {
       autoLadderCalmSince = 0;
@@ -268,7 +268,7 @@ const createEntryEvaluator = ({
 
     // Skip if any ladder orders are still pending (live rungs or unbooked
     // cancel-time fills awaiting polling).
-    if (positionState.pendingLadderOrders.length > 0) {
+    if (/** @type {any[]} */ (positionState.pendingLadderOrders).length > 0) {
       return;
     }
 
@@ -368,7 +368,7 @@ const createEntryEvaluator = ({
           }
           return;
         }
-        const { ladder } = plan;
+        const ladder = /** @type {import('./ladder-calculator').LadderResult} */ (plan.ladder);
 
         // Every ladder-level cap passed (the cycle-buys check above, the asset cap here)
         reportEntryRiskCheck({ allowed: true, reason: null });
@@ -555,7 +555,7 @@ const createEntryEvaluator = ({
       return;
     }
     lowBalancePauseLogged = false;
-    sizing.sizeUsdc = budget.sizeUsdc;
+    sizing.sizeUsdc = /** @type {number} */ (budget.sizeUsdc);
 
     // A stop/close that landed during the balance await closes admission (#1009).
     if (!isAdmitted()) {

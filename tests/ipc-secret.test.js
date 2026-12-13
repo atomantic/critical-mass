@@ -74,10 +74,19 @@ describe('IPC shared secret (#1580)', () => {
     await assert.rejects(() => client.request('failure:test', {}), { message: 'Internal server error' });
   });
 
-  it('refuses a client with a wrong secret', async () => {
+  it('refuses a client with a wrong secret', async (t) => {
     const port = await startServer('s3cret');
-    const client = connectClient(port, 'wrong');
-    await new Promise((r) => setTimeout(r, 400));
+    let refused;
+    let accepted;
+    const refusal = new Promise((resolve, reject) => { refused = resolve; accepted = reject; });
+    t.mock.method(console, 'warn', (line) => { if (String(line).includes('IPC connection refused')) refused(); });
+    const client = createIPCClient(`ws://127.0.0.1:${port}`, 'test', {
+      secret: 'wrong',
+      onConnect: () => accepted(new Error('a wrong secret was accepted')),
+    });
+    client.connect();
+    cleanup.push(() => client.disconnect());
+    await refusal;
     assert.equal(client.isConnected(), false);
   });
 
