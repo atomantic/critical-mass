@@ -116,6 +116,7 @@ const CelestialBody = memo(({ body, showTooltip, onHover, maxUsdcDeployed, baseC
           intensity={glowInt * 0.5}
           segments={16}
           intensityScale={() => tpGlowScale() - 1}
+          interactive={false}
         />
       )}
 

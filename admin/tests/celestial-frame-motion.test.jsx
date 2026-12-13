@@ -175,6 +175,12 @@ it('scales the TP proximity from cost to target and ignores bodies without a liv
   expect(getTpProximity(tpBody, 200)).toBe(1)
   expect(getTpProximity({ ...tpBody, tpOrderId: null }, 109)).toBe(0)
   expect(getTpProximity(tpBody, 0)).toBe(0)
+  // A target at or below cost has no cost-to-target path: full brightness once reached.
+  for (const tpPrice of [100, 95]) {
+    const below = { ...tpBody, tpPrice }
+    expect(getTpProximity(below, tpPrice - 1)).toBe(0)
+    expect(getTpProximity(below, tpPrice)).toBe(1)
+  }
 })
 
 it('sizes an incoming order by its notional on the body-size curve', () => {

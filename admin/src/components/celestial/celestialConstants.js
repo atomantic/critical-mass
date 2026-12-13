@@ -130,19 +130,25 @@ export const TP_GLOW_BOOST = 2
 
 /**
  * How far the price has travelled from a body's average cost to its resting
- * take-profit: 0 at (or below) cost, 1 at the TP. 0 without a live TP order
- * or a known price.
+ * take-profit: 0 at (or below) cost, 1 at the TP. A TP at or below cost
+ * (some recovery targets) has no such path, so it is 1 once the price reaches
+ * it and 0 before. 0 without a live TP order or a known price.
  */
 export const getTpProximity = (body, price) => {
   const avg = body?.avgPrice
   const tp = body?.tpPrice
-  if (!body?.tpOrderId || !(price > 0) || !(avg > 0) || !(tp > avg)) return 0
+  if (!body?.tpOrderId || !(price > 0) || !(tp > 0)) return 0
+  if (!(avg > 0) || tp <= avg) return price >= tp ? 1 : 0
   return Math.min(Math.max((price - avg) / (tp - avg), 0), 1)
 }
 
 // Target-mode markers: recovery bodies get a cool dashed ring, manual ones an amber marker.
 export const RECOVERY_RING_COLOR = '#38BDF8'
 export const MANUAL_MARKER_COLOR = '#F59E0B'
+// Ring/marker distance past the body's visual extent, and the marker's own size.
+export const TARGET_MARKER_GAP = 0.15
+export const MANUAL_MARKER_LIFT = 0.1
+export const MANUAL_MARKER_SIZE = 0.12
 
 // Tier rank lookup (lower = higher rank = closer to center in hierarchy)
 export const TIER_RANK = Object.fromEntries(TIER_ORDER.map((t, i) => [t, i]))
@@ -183,6 +189,20 @@ export const getBodyVisualExtent = (body, maxUsdcDeployed) => {
   if (body.tier === 'planet' && body.mergeCount > 2) return size * 2.0
   const scale = VISUAL_EXTENT_SCALE[body.tier] || 1.4
   return size * scale
+}
+
+/**
+ * Where a body's target-mode marker sits and how far the body reaches with it:
+ * the recovery ring's radius widens it, the manual marker's height raises it.
+ */
+export const getTargetMarkerReach = (body, maxUsdcDeployed) => {
+  const extent = getBodyVisualExtent(body, maxUsdcDeployed)
+  const markerAt = extent + TARGET_MARKER_GAP
+  if (body.targetMode === 'recovery') return { extent, markerAt, radius: markerAt, height: extent }
+  if (body.targetMode === 'manual') {
+    return { extent, markerAt, radius: extent, height: markerAt + MANUAL_MARKER_LIFT + MANUAL_MARKER_SIZE }
+  }
+  return { extent, markerAt, radius: extent, height: extent }
 }
 
 /**

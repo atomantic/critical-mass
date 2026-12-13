@@ -164,6 +164,18 @@ describe('incoming buy order ring (issue #3079)', () => {
     assert.deepEqual(getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 2 }), { radius: ring, height: bodiesOnly.height, incomingRadius: ring })
   })
 
+  // Issue #3080: a recovery ring widens and a manual marker raises the framed envelope.
+  it('frames target-mode markers past the body they mark', () => {
+    const solo = [body('planet', 800)]
+    const plain = getSystemBounds(solo, MAX)
+    const recovery = getSystemBounds([{ ...solo[0], targetMode: 'recovery' }], MAX)
+    const manual = getSystemBounds([{ ...solo[0], targetMode: 'manual' }], MAX)
+    assert.ok(recovery.radius > plain.radius)
+    assert.equal(recovery.height, plain.height)
+    assert.equal(manual.radius, plain.radius)
+    assert.ok(manual.height > plain.height)
+  })
+
   // Issue #3080: markers are sized by order notional, so the frame reaches past the ring by the largest one.
   it('frames the largest incoming marker past its ring', () => {
     const bodiesOnly = getSystemBounds(FIVE_TIERS, MAX)

@@ -60,6 +60,13 @@ describe('live tooltip lines', () => {
     expect(screen.getByText(/To TP:/).textContent).toContain('at target')
   })
 
+  it('keeps the age current while the price stays flat', () => {
+    render(<CelestialTooltip body={{ ...liveBody, buyOrders: [], createdAt: NOW - 50 * 60_000 }} livePrice={createLivePrice(51000)} />)
+    expect(screen.getByText('age 50m')).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(20 * 60_000) })
+    expect(screen.getByText('age 1h')).toBeTruthy()
+  })
+
   it('shows a dash for unrealized P&L while the price is unknown', () => {
     render(<CelestialTooltip body={liveBody} livePrice={createLivePrice(0)} />)
     expect(screen.getByText('Unrealized:').textContent).toContain('—')

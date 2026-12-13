@@ -6,8 +6,8 @@ import BlackHole from './BlackHole'
 import GalaxyBody from './GalaxyBody'
 import NebulaBody from './NebulaBody'
 import {
-  getHierarchicalRadius, getHierarchicalSpeed, getBodyVisualExtent,
-  TIER_COLORS, RING_OPACITY, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR,
+  getHierarchicalRadius, getHierarchicalSpeed, getTargetMarkerReach,
+  TIER_COLORS, RING_OPACITY, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR, MANUAL_MARKER_LIFT, MANUAL_MARKER_SIZE,
 } from './celestialConstants'
 import { splitOrbitChain, getSiblingOrbitRadius } from './orbitLayout'
 
@@ -56,13 +56,13 @@ const ChildOrbitRing = ({ radius, tier, color: colorOverride, opacity: opacityOv
  */
 const TargetModeMarker = ({ body, maxUsdcDeployed }) => {
   if (body.targetMode !== 'recovery' && body.targetMode !== 'manual') return null
-  const reach = getBodyVisualExtent(body, maxUsdcDeployed) + 0.15
+  const { markerAt } = getTargetMarkerReach(body, maxUsdcDeployed)
   if (body.targetMode === 'recovery') {
-    return <ChildOrbitRing radius={reach} color={RECOVERY_RING_COLOR} opacity={0.6} dashed />
+    return <ChildOrbitRing radius={markerAt} color={RECOVERY_RING_COLOR} opacity={0.6} dashed />
   }
   return (
-    <mesh position={[0, reach + 0.1, 0]} name="manual-target-marker">
-      <octahedronGeometry args={[0.12, 0]} />
+    <mesh position={[0, markerAt + MANUAL_MARKER_LIFT, 0]} name="manual-target-marker">
+      <octahedronGeometry args={[MANUAL_MARKER_SIZE, 0]} />
       <meshBasicMaterial color={MANUAL_MARKER_COLOR} />
     </mesh>
   )

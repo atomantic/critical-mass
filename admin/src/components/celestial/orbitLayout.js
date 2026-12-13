@@ -3,7 +3,7 @@
  * camera framing in cameraFit.js, so the framing can never drift from the
  * radii and grouping the scene actually uses.
  */
-import { TIER_RANK, getDynamicOrbitRadius, getBodyVisualExtent, getOrderNotional } from './celestialConstants.js'
+import { TIER_RANK, getDynamicOrbitRadius, getBodyVisualExtent, getOrderNotional, getTargetMarkerReach } from './celestialConstants.js'
 
 /**
  * Largest-first order: tier rank ascending (higher tier = closer to center),
@@ -49,7 +49,8 @@ export const getSiblingOrbitRadius = (depth, current, siblings, maxUsdcDeployed)
 const chainReach = (bodies, depth, maxUsdcDeployed) => {
   if (bodies.length === 0) return 0
   const { current, siblings, descendants } = splitOrbitChain(bodies)
-  const ownExtent = getBodyVisualExtent(current, maxUsdcDeployed)
+  // A recovery ring reaches a little past the body itself.
+  const ownExtent = getTargetMarkerReach(current, maxUsdcDeployed).radius
   if (siblings.length === 0) return ownExtent
   const childOrbitRadius = getSiblingOrbitRadius(depth, current, siblings, maxUsdcDeployed)
   const deepest = Math.max(...siblings.map((child, i) =>
@@ -76,7 +77,7 @@ export const getIncomingOrderExtent = (order, maxUsdcDeployed) =>
 export const getSystemBounds = (bodies, maxUsdcDeployed, { incomingCount = 0, incomingExtent = 0 } = {}) => {
   const sorted = sortCelestialBodies(bodies || [])
   const bodyRadius = chainReach(sorted, 0, maxUsdcDeployed)
-  const bodyHeight = sorted.reduce((max, b) => Math.max(max, getBodyVisualExtent(b, maxUsdcDeployed)), 0)
+  const bodyHeight = sorted.reduce((max, b) => Math.max(max, getTargetMarkerReach(b, maxUsdcDeployed).height), 0)
   if (incomingCount === 0) return { radius: bodyRadius, height: bodyHeight }
   const incomingRadius = getIncomingOrbitRadius({ radius: bodyRadius })
   return {

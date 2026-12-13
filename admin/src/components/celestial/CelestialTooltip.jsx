@@ -5,6 +5,7 @@ import { unrealizedAt } from '../../../../shared/mark-to-market.mjs'
 import Html from './Html'
 import { TIER_EMOJIS } from './celestialConstants'
 import { useLivePriceValue } from './livePrice'
+import { useNow } from '../../hooks/useNow'
 
 const DAY_MS = 86_400_000
 
@@ -18,11 +19,18 @@ const formatTargetMode = (body) => {
 }
 
 // createdAt is epoch ms; older state may carry an ISO string.
-const formatBodyAge = (createdAt, now) => {
+const bodyBirth = (createdAt) => {
   const born = typeof createdAt === 'string' ? Date.parse(createdAt) : createdAt
-  if (!Number.isFinite(born) || born <= 0) return null
-  const ageMs = now - born
-  return ageMs >= DAY_MS ? `${Math.floor(ageMs / DAY_MS)}d` : formatDuration(ageMs, 'age')
+  return Number.isFinite(born) && born > 0 ? born : null
+}
+
+const formatBodyAge = (ageMs) =>
+  ageMs >= DAY_MS ? `${Math.floor(ageMs / DAY_MS)}d` : formatDuration(ageMs, 'age')
+
+// Its own component so the shared clock re-renders only this text, even while the price is flat.
+const BodyAge = ({ born }) => {
+  const now = useNow()
+  return `age ${formatBodyAge(now - born)}`
 }
 
 /**
@@ -42,7 +50,7 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
   const toTpPct = hasTpOrder && price > 0 ? ((body.tpPrice - price) / price) * 100 : null
   const targetMode = formatTargetMode(body)
   const buyCount = body.buyOrders?.length
-  const age = formatBodyAge(body.createdAt, Date.now())
+  const born = bodyBirth(body.createdAt)
 
   return (
     <Html position={position} style={{ pointerEvents: 'none' }}>
@@ -71,11 +79,11 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
             <div>To TP: <span className="text-white font-mono">{toTpPct > 0 ? `+${toTpPct.toFixed(2)}%` : 'at target'}</span></div>
           )}
           {targetMode && <div>Target: <span className="text-white">{targetMode}</span></div>}
-          {(buyCount > 0 || age) && (
+          {(buyCount > 0 || born) && (
             <div className="text-gray-400">
               {buyCount > 0 && plural(buyCount, 'buy')}
-              {buyCount > 0 && age && ' · '}
-              {age && `age ${age}`}
+              {buyCount > 0 && born && ' · '}
+              {born && <BodyAge born={born} />}
             </div>
           )}
         </div>
