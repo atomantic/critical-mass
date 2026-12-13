@@ -22,10 +22,15 @@ const FETCH_TIMEOUT_MS = 15_000
 function parseBound(value, name) {
   const ms = Date.parse(value)
   if (!Number.isFinite(ms)) throw new Error(`--${name} must be a valid date, got "${value}"`)
-  // Date.parse rolls impossible calendar days over (2026-02-30 becomes March 2); reject them instead.
-  const datePart = /^(\d{4}-\d{2}-\d{2})/.exec(value)
-  if (datePart && new Date(ms).toISOString().slice(0, 10) !== datePart[1]) {
-    throw new Error(`--${name} is not a real calendar date: "${value}"`)
+  // Date.parse rolls impossible calendar days over (2026-02-30 becomes March 2); check the
+  // written calendar date itself, before any time-zone offset is applied.
+  const datePart = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(value)
+  if (datePart) {
+    const [y, m, d] = datePart.slice(1).map(Number)
+    const check = new Date(Date.UTC(y, m - 1, d))
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+      throw new Error(`--${name} is not a real calendar date: "${value}"`)
+    }
   }
   return ms
 }

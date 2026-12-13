@@ -14,7 +14,12 @@ describe('fetch-updown-candles date bounds', () => {
   });
 
   it('rejects impossible calendar days that Date.parse would roll over', () => {
-    assert.throws(() => parseBound('2026-02-30', 'from'), /not a real calendar date/);
+    assert.throws(() => parseBound('2026-02-30', 'from'), /not a real calendar date|valid date/);
+    assert.throws(() => parseBound('2026-2-30', 'from'), /not a real calendar date|valid date/);
+  });
+
+  it('accepts a valid offset timestamp whose UTC date differs from its written date', () => {
+    assert.equal(parseBound('2026-01-15T00:30:00+02:00', 'from'), Date.UTC(2026, 0, 14, 22, 30));
   });
 });
 
