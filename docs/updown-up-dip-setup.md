@@ -294,3 +294,7 @@ then starts the book empty and resumes it; the panel shows the archive in one li
 `POST /api/updown/paper/reset {book}` with `book` set to `main`, `shadow`, `swing` or `perp` (the perp
 paper book archives to `perp-<iso>.json`). The route answers 409 and writes nothing during a price
 source hold or a backup/restore.
+
+A swing reset also starts its flush tracker over, cooldown included; restarts and restores keep
+the tracker (`rule` in the book file). A perp reset also drops the composite hold and any active
+flush setup so neither reopens the lot; the perp flush cooldown stays.
