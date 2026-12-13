@@ -8,7 +8,7 @@
  */
 
 const { WebSocketServer, OPEN, DEFAULT_MAX_PAYLOAD } = require('./ws-server');
-const { MSG_TYPE, IPC_CHANNELS, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy, IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, createMessage, serialize, deserialize } = require('./ipc-protocol');
+const { MSG_TYPE, IPC_CHANNELS, IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, createMessage, serialize, deserialize } = require('./ipc-protocol');
 const { createContextLogger } = require('../logger');
 const { trackPendingWrite } = require('../storage/pending-writes');
 const { setEngineMaintenance, refuseDuringMaintenance } = require('../engine/engine-maintenance');
@@ -76,10 +76,6 @@ const createIPCServer = (port, name, options = {}) => {
   /** @type {string[]} Serialized held event frames, oldest first. */
   let heldFrames = [];
   let droppedHeldFrames = 0;
-  // Server-wide, across every gateway connection. Only handler settlement
-  // releases capacity; losing the requester does not cancel engine work.
-  const activeRequests = { ordinary: 0, control: 0 };
-
   // Built-in, registered for every engine: the gateway opens a maintenance
   // window here before a backup restore so this process stops mutating the
   // files being replaced (issue #429). Registering it centrally keeps the three
@@ -274,12 +270,6 @@ const createIPCServer = (port, name, options = {}) => {
         return;
       }
 
-      const lane = ipcRequestLane(channel);
-      if (activeRequests[lane] >= IPC_REQUEST_LIMITS[lane]) {
-        sendReply(ws, createMessage(MSG_TYPE.RESPONSE, msg.channel, engineBusy(), { id: msg.id }));
-        return;
-      }
-      activeRequests[lane]++;
       try {
         const run = () => handler(msg.payload, msg.exchange, msg.pair);
         const result = await ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME].includes(channel) ? run() : trackPendingWrite(`ipc:${channel}`, run));
@@ -310,8 +300,6 @@ const createIPCServer = (port, name, options = {}) => {
           error,
         });
         sendReply(ws, response);
-      } finally {
-        activeRequests[lane]--;
       }
       return;
     }

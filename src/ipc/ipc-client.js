@@ -9,7 +9,7 @@
  */
 
 const { connectWebSocket } = require('../websocket-connection');
-const { MSG_TYPE, IPC_ERROR_CODE, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy, IPC_SECRET_HEADER, getIpcSecret, DEFAULT_TIMEOUT, createMessage, serialize, deserialize } = require('./ipc-protocol');
+const { MSG_TYPE, IPC_ERROR_CODE, IPC_SECRET_HEADER, getIpcSecret, DEFAULT_TIMEOUT, createMessage, serialize, deserialize } = require('./ipc-protocol');
 const { createContextLogger } = require('../logger');
 
 const CALLBACK_ERROR_LOG_MS = 10_000;
@@ -84,7 +84,7 @@ const createIPCClient = (url, name, options = {}) => {
     handshakeTimer = null;
   };
 
-  /** @type {Map<string, { resolve: Function, reject: Function, timer: NodeJS.Timeout, lane: string }>} */
+  /** @type {Map<string, { resolve: Function, reject: Function, timer: NodeJS.Timeout }>} */
   const pendingRequests = new Map();
 
   /** @type {Map<string, number>} callback key -> last time a failure was logged */
@@ -303,18 +303,13 @@ const createIPCClient = (url, name, options = {}) => {
         return reject(ipcError(`IPC not connected (${name})`, IPC_ERROR_CODE.TRANSPORT));
       }
 
-      const lane = ipcRequestLane(channel);
-      let pendingInLane = 0;
-      for (const pending of pendingRequests.values()) if (pending.lane === lane) pendingInLane++;
-      if (pendingInLane >= IPC_REQUEST_LIMITS[lane]) return resolve(engineBusy());
-
       const msg = createMessage(type, channel, payload, { exchange, pair });
       const timer = setTimeout(() => {
         pendingRequests.delete(msg.id);
         reject(ipcError(`IPC request timeout: ${channel} (${name})`, IPC_ERROR_CODE.TIMEOUT));
       }, timeout);
 
-      pendingRequests.set(msg.id, { resolve, reject, timer, lane });
+      pendingRequests.set(msg.id, { resolve, reject, timer });
       if (!ws || !ws.isOpen()) {
         clearTimeout(timer);
         pendingRequests.delete(msg.id);

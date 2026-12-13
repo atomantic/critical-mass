@@ -44,16 +44,10 @@ at `<data dir>/ipc-secret`; whichever process needs it first creates the file, a
 matching header is refused, so a local process that is not the gateway or an
 engine cannot drive manual trades or config updates.
 
-Both the gateway IPC client and each engine server admit at most **32 ordinary
-requests** and **4 control requests** at a time, with no waiting queue. Status,
-stop/stop-all, maintenance and backup pause/resume use the control lane; all
-other channels, including config updates, use ordinary capacity. Excess work
-returns `{ success: false, code: "engine-busy", statusCode: 503 }`, which the
-HTTP gateway preserves as a 503 response. Config updates receive correlated
-acknowledgements and share the client's pending-request bound. Client deadlines
-bound pending replies; engine slots remain owned until the actual handler
-settles, even after timeout, disconnect or shutdown. Internal fills do not use
-request slots, and engine lock/reentrancy rules are unchanged.
+Requests are not limited by count: the gateway is each engine's only client, on
+loopback, so a Stop is never refused behind slow status reads. Client deadlines
+bound pending replies, and the byte caps below bound memory. Config updates
+receive correlated acknowledgements. Engine lock/reentrancy rules apply as usual.
 
 Each engine bounds queued event output (broadcasts and held-event replay) to
 **8 MiB per IPC peer**, including the next UTF-8 message and its WebSocket frame
