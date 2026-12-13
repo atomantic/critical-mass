@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import PositionCard from '../src/components/regime/PositionCard'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
@@ -167,7 +167,9 @@ describe('Overview summary bar with mixed quotes', () => {
     expect(capital.textContent).toContain('$100.00')
     expect(capital.textContent).toContain('250.00 EUR')
     expect(capital.textContent).not.toContain('350')
-    expect(tile('Deposit-weighted total-return APY').textContent).toContain('10.0% EUR')
+    const apy = within(tile('Deposit-weighted total-return APY'))
+    expect(apy.getByText('EUR').parentElement.textContent).toContain('10.0%')
+    expect(within(capital).getByText('EUR').parentElement.textContent).toContain('250.00 EUR')
     expect(screen.getByText('Total Realized (USD / EUR + Reserves)')).toBeTruthy()
   })
 

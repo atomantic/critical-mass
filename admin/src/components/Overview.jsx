@@ -85,8 +85,14 @@ function summarizeQuoteGroup(quoteLabel, cards) {
   }
 }
 
-// Separates the currencies inside a summary tile; a single currency adds no markup.
-const QuoteSection = ({ mixed, children }) => mixed ? <div className="mt-2">{children}</div> : children
+// Separates and names the currencies inside a summary tile (amounts can be
+// truncated, taking their unit with them); a single currency adds no markup.
+const QuoteSection = ({ label, mixed, children }) => mixed ? (
+  <div className="mt-2">
+    <div className="text-2xs font-medium text-gray-400">{label}</div>
+    {children}
+  </div>
+) : children
 
 // The gateway lists each (exchange, pair) fund separately.
 const fundKey = (ex) => `${ex.name}::${ex.pair || ex.productId || ex.name || 'default'}`
@@ -418,7 +424,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Capital</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
               <div className="text-base sm:text-lg font-bold text-white truncate">{formatMoney(totals.deployed)}</div>
               <div className="text-xs text-gray-400">deployed</div>
               <div className="text-sm text-cyan-400 truncate">{formatMoney(totals.available)}</div>
@@ -429,7 +435,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
               <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
                 {formatMoney(totals.unrealized, { signed: true })}
               </div>
@@ -447,7 +453,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
-            <QuoteSection key={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
               <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
                 {totals.reservesPriceUnknown ? 'Price unavailable' : formatMoney(totals.realized, { signed: true })}
               </div>
@@ -467,9 +473,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
-            <QuoteSection key={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
               <div className={`text-base sm:text-lg font-bold ${pnlColorClass(weightedApy)}`}>
-                {`${weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}${mixed ? ` ${quoteLabel}` : ''}`}
+                {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
               </div>
               {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
               {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}

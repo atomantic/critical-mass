@@ -211,6 +211,8 @@ function RegimePriceChart({
                 <rect x={0} y={0} width={chart.innerWidth} height={chart.innerHeight} />
               </clipPath>
             </defs>
+            {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
+            {tickUnit && <text x={-chart.margin.left} y={-8} fill="#9ca3af" fontSize="10px">Price ({quoteLabel})</text>}
             {chart.zones.map(({ mode, x, width }, i) => (
               <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
             ))}
