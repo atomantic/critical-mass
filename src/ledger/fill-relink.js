@@ -155,9 +155,14 @@ const planRelink = (fills, baseCurrency, { heldQty, collapse } = {}) => {
   let reservesDrawn = 0;
   for (const sell of sells) {
     let want = Math.max(0, sell.size + sell.holdback - sell.reservesSold);
-    // Its own surviving links first, oldest buy first; never quantity bought after the sale.
+    // Its own surviving links first, oldest buy first. A link to quantity bought
+    // after the sale (a sell-first flip, or an earlier last-resort take) is kept
+    // and reported, so an applied plan reads back unchanged.
     for (const link of links.get(sell.orderId).sort((a, b) => timeOf(a.buy.key) - timeOf(b.buy.key))) {
-      want -= take(sell, link.buy, Math.min(want, link.qty));
+      const inTime = take(sell, link.buy, Math.min(want, link.qty));
+      const late = take(sell, link.buy, Math.min(want - inTime, link.qty - inTime), free, true);
+      want -= inTime + late;
+      lateQty += late;
     }
     for (const sameBody of [true, false]) {
       for (const buy of latestFirst) {
