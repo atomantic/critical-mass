@@ -306,7 +306,7 @@ describe('createOperatorActions (issue #1978)', () => {
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
-    assert.deepEqual(seen, [[live.marketState, 250, 0.5, 100, undefined, undefined]]);
+    assert.deepEqual(seen, [[live.marketState, 247.52, 0.5, 100, undefined, undefined]]); // 250 less fee headroom
     assert.equal(res.preview.currentPrice, 123);
     assert.equal(res.preview.ath, 400);
     assert.equal(res.preview.exchangeBalance, 250);

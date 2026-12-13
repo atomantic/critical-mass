@@ -142,6 +142,27 @@ describe('executeEntry insufficient-funds cooldown (#1233)', () => {
   });
 });
 
+describe('wallet-limited entry fee headroom (#3097)', () => {
+  it('places one order the exchange accepts instead of looping on the cooldown', async () => {
+    const accepted = [];
+    const { eng, calls } = await makeEngine({
+      balance: 8.79,
+      config: { minOrderSizeUsdc: 5 },
+      place: (sizeUsdc) => {
+        // The exchange holds notional plus a 0.4% fee.
+        if (sizeUsdc * 1.004 > 8.79) return { success: false, errorMessage: 'Insufficient funds' };
+        accepted.push(sizeUsdc);
+        return { success: true, orderId: 'headroom-1', price: 100, assetQty: sizeUsdc / 100 };
+      },
+    });
+    logLines.length = 0;
+    await eng._test.evaluateEntryTrigger();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(accepted, [8.7]);
+    assert.equal(pauseLines().length, 0);
+  });
+});
+
 describe('executeEntry risk-block logging', () => {
   const blockedLines = () => logLines.filter((l) => l.includes('Entry blocked'));
 

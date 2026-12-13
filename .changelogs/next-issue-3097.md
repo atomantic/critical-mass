@@ -1,0 +1,1 @@
+- Buys and ladders limited by the wallet balance now leave 1% free for the exchange's fee hold, so the last tranche deploys instead of being rejected for insufficient funds every minute.
