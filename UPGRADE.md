@@ -41,10 +41,19 @@ npm run upgrade
 ```
 
 Run from the repository on a branch that tracks an upstream and can fast-forward.
-The command checks tracked changes before stopping the stack, pulls updates,
-installs both locked dependency sets, and builds the admin UI before restarting.
-If installation or build fails, fix the reported step before retrying the upgrade.
-Run `npm start` if you need to restart using the code currently checked out.
+The command checks tracked changes and fetches first, and exits without
+stopping anything when the checkout is already current. When only the admin UI,
+docs or tests changed, it updates (and rebuilds the UI if needed) with the stack
+running. Otherwise it stops the stack, backs up `data/` (the archive name is
+printed), pulls, installs each dependency set whose lockfile changed, builds the
+admin UI, restarts, and reports how long the stack was stopped.
+If installation or build fails, fix the reported step and run the upgrade again.
+Run `npm start` if you need to restart using the code currently checked out. If
+you updated the checkout by hand, run `npm run install:all`, `npm run build` and
+`npm start` instead.
+
+A Gemini key with **Requires Heartbeat** has its open orders cancelled about five
+minutes after the last heartbeat, so a longer stop cancels resting orders.
 
 **Docker Compose**
 

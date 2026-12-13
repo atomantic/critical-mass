@@ -1,0 +1,1 @@
+- `npm run upgrade` now exits without stopping anything when already current, keeps engines running for UI, docs or test changes, reinstalls only dependency sets whose lockfile changed, backs up data before pulling, and reports how long the stack was stopped.

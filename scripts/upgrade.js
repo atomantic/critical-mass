@@ -6,6 +6,12 @@ const { main: runStack } = require('./pm2-stack');
 
 const ROOT = path.resolve(__dirname, '..');
 const stoppedRecovery = 'The Critical Mass stack is stopped. Run npm start to bring it back using the currently checked-out code.';
+const runningRecovery = 'The engines were not stopped. Fix the failed step and run npm run upgrade again.';
+// Holds the revision an unfinished upgrade started from, so a retry after a
+// failed install or build redoes that work although HEAD already moved.
+const PENDING_REF = 'refs/critical-mass/upgrade-pending';
+// Changes under these paths cannot affect a running engine or gateway process.
+const NO_RESTART = /^(?:admin|docs|tests|\.changelogs|\.github)\/|\.md$/;
 
 /**
  * Start a command without blocking, so independent installs can overlap.
@@ -22,18 +28,29 @@ function spawnAsync(program, args, options) {
   });
 }
 
-/** @param {{run?: import('./pm2-stack').CommandRunner, probe?: (port: number) => Promise<unknown>, log?: (message: string) => void}} [options] */
-async function upgrade({ run = spawnSync, probe, log = console.log } = {}) {
+/** Archive the data directory in this process; only safe while every writer is stopped. */
+function backupData() {
+  // Loaded here, after the runtime env, because paths resolve at require time.
+  require('../src/runtime-env').loadRuntimeEnv();
+  return require('../src/backup/backup-service').createBackup();
+}
+
+/**
+ * @param {{run?: import('./pm2-stack').CommandRunner, probe?: (port: number) => Promise<unknown>,
+ *   backup?: () => Promise<{success: boolean, filename?: string, error?: string}>, log?: (message: string) => void}} [options]
+ */
+async function upgrade({ run = spawnSync, probe, backup = backupData, log = console.log } = {}) {
   // An injected runner also serves the concurrent installs, so it never reaches a real npm.
   const runConcurrent = run === spawnSync ? spawnAsync : async (program, args, options) => run(program, args, options);
 
-  async function installDependencies() {
-    // Engines are stopped here, so the two installs run side by side. Both are
-    // awaited before reporting: neither may outlive a failed upgrade.
+  /** @param {string[]} changed Paths that differ from the upgraded revision. */
+  async function installDependencies(changed) {
+    // The two installs run side by side. Both are awaited before reporting:
+    // neither may outlive a failed upgrade.
     const installs = [
-      { args: ['ci'], failure: 'Installing root dependencies (npm ci) failed.' },
-      { args: ['ci', '--prefix', 'admin'], failure: 'Installing admin dependencies (npm ci --prefix admin) failed.' },
-    ];
+      { lockfile: 'package-lock.json', args: ['ci'], failure: 'Installing root dependencies (npm ci) failed.' },
+      { lockfile: 'admin/package-lock.json', args: ['ci', '--prefix', 'admin'], failure: 'Installing admin dependencies (npm ci --prefix admin) failed.' },
+    ].filter(({ lockfile }) => changed.includes(lockfile));
     const results = await Promise.all(installs.map(({ args }) => runConcurrent('npm', args, { cwd: ROOT, stdio: 'inherit' })));
     const failures = installs.filter((_, i) => results[i].error || results[i].status !== 0).map(({ failure }) => failure);
     if (failures.length) throw new Error(failures.join(' '));
@@ -55,6 +72,46 @@ async function upgrade({ run = spawnSync, probe, log = console.log } = {}) {
   command('git', ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
     'The current branch needs an upstream that it can fast-forward to. Resolve the branch state before upgrading.');
 
+  const revisions = command('git', ['rev-parse', 'HEAD', '@{upstream}'], 'Could not read the upgrade revisions.', true);
+  const [head, upstream] = revisions.trim().split('\n');
+  // Exits non-zero without output when no upgrade is pending.
+  const pendingResult = run('git', ['rev-parse', '--verify', '--quiet', PENDING_REF], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  const pending = pendingResult.status === 0 ? pendingResult.stdout.trim() : '';
+  if (head === upstream && !pending) {
+    log('Already up to date.');
+    return;
+  }
+
+  // Without rename detection, a file moved out of the runtime tree still shows its old path.
+  const changed = command('git', ['diff', '--name-only', '--no-renames', pending || head, upstream], 'Could not list the incoming changes.', true)
+    .split('\n').filter(Boolean);
+  if (!pending) command('git', ['update-ref', PENDING_REF, head], 'Could not record the pending upgrade.');
+  const finish = () => command('git', ['update-ref', '-d', PENDING_REF], 'Could not clear the pending upgrade marker.');
+
+  function pull() {
+    command('git', ['pull', '--ff-only'], 'git pull --ff-only failed.');
+  }
+  function build() {
+    command('npm', ['run', 'build'], 'Building the admin UI (npm run build) failed.');
+  }
+
+  if (changed.every(file => NO_RESTART.test(file))) {
+    try {
+      pull();
+      // The gateway reads admin/dist from disk on each request, so a rebuilt UI needs no restart.
+      if (changed.some(file => file.startsWith('admin/'))) {
+        await installDependencies(changed);
+        build();
+      }
+    } catch (error) {
+      throw new Error(`${error.message} ${runningRecovery}`);
+    }
+    finish();
+    log('Upgraded without stopping the stack: no engine or gateway code changed.');
+    return;
+  }
+
+  const stoppedAt = Date.now();
   try {
     await runStack('stop', { run });
   } catch (error) {
@@ -63,9 +120,12 @@ async function upgrade({ run = spawnSync, probe, log = console.log } = {}) {
 
   let version;
   try {
-    command('git', ['pull', '--ff-only'], 'git pull --ff-only failed.');
-    await installDependencies();
-    command('npm', ['run', 'build'], 'Building the admin UI (npm run build) failed.');
+    const saved = await backup();
+    if (!saved.success) throw new Error(`Backing up data before the upgrade failed: ${saved.error}`);
+    log(`Backed up data to ${saved.filename}.`);
+    pull();
+    await installDependencies(changed);
+    build();
     ({ version } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')));
   } catch (error) {
     throw new Error(`${error.message} ${stoppedRecovery}`);
@@ -82,6 +142,8 @@ async function upgrade({ run = spawnSync, probe, log = console.log } = {}) {
     }
     throw new Error(`${failure} ${stoppedRecovery}`);
   }
+  log(`The stack was stopped for ${Math.round((Date.now() - stoppedAt) / 1000)}s.`);
+  finish();
   log(`Critical Mass v${version} is running.`);
   log('Check fund status on the dashboard.');
 }
