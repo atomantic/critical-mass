@@ -1,10 +1,10 @@
 # Release Changelogs
 
-This directory contains detailed release notes for each version of Critical Mass.
+This directory contains release notes starting with v2.19.4 and a selection of earlier notes. The [v2.23.1 notes](https://github.com/atomantic/critical-mass/releases/tag/v2.23.1) are available on GitHub.
 
 ## Structure
 
-Each release since v2.19.4 has its own markdown file (earlier history is partial: `v2.1.0.md`, `v2.5.x.md`; the rest is in git):
+Release notes are stored in versioned Markdown files. Earlier notes include `v2.1.0.md` and `v2.5.x.md`. Additional history is in Git.
 
 ```
 v{major}.{minor}.{patch}.md

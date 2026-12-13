@@ -57,6 +57,19 @@ minutes after the last heartbeat, so a longer stop cancels resting orders.
 
 **Docker Compose**
 
+Compose builds from the local checkout. Choose the target tag from the
+[published releases](https://github.com/atomantic/critical-mass/releases), then
+replace `vX.Y.Z` with that tag before running:
+
+```bash
+release_tag=vX.Y.Z
+git fetch origin tag "$release_tag" &&
+  git switch --detach "refs/tags/$release_tag" &&
+  docker compose up -d --build
+```
+
+If you intentionally track `main`, run this from your local `main` branch:
+
 ```bash
 git pull --ff-only && docker compose up -d --build
 ```
