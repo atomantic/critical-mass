@@ -241,6 +241,24 @@ describe('research-app-price-source', () => {
     assert.deepEqual([holed.touched, holed.level], [null, 'partial']);
   });
 
+  it('does not count a touch seen only in a minute candle straddling the window edge (#3028)', async () => {
+    // Window 10:10:30..10:21:30, so the 10:10 and 10:21 candles each reach outside it.
+    const ko = T0 + 20 * MIN + 30_000;
+    writeData({ orders: [koOrder(ko)] });
+    const coinbase = async (crossAt) => {
+      const rows = Array.from({ length: 12 }, (_, i) => T0 + (10 + i) * MIN)
+        .map((m) => [m / 1000, m === crossAt ? 88980 : 89010, 89050, 89030, 89040, 1]);
+      const { report } = await research({ fetchJson: async (url) => (url.includes('coinbase') ? rows : { result: { data: [] } }) });
+      const { touched, level, atSec } = report.knockOuts.rows[0].sources.coinbase;
+      return { touched, level, atSec };
+    };
+    const partial = { touched: null, level: 'partial', atSec: null };
+    assert.deepEqual(await coinbase(T0 + 10 * MIN), partial);
+    assert.deepEqual(await coinbase(T0 + 21 * MIN), partial);
+    assert.deepEqual(await coinbase(T0 + 11 * MIN), { touched: true, level: 'minute', atSec: -570 });
+    assert.deepEqual(await coinbase(T0 + 20 * MIN), { touched: true, level: 'minute', atSec: -30 });
+  });
+
   it('counts each fill once and excludes substitute and unknown-source fills', async () => {
     const { orders, seconds } = indexFixture(4);
     const [first] = orders[0].fills;
