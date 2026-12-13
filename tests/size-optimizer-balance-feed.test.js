@@ -38,6 +38,8 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createOptimizerBridge } = require('../src/regime/regime-optimizer-bridge');
+const { createSizeOptimizer } = require('../src/regime/size-optimizer');
 
 const TEST_PAIR = '__test694__';
 const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
@@ -240,5 +242,40 @@ describe('issue #694 — recordCycleForSizeOptimizer feeds the real adapter bala
     const { sizeOptimizer } = eng.getStatus();
     assert.equal(sizeOptimizer.totalCycleCount, 1, 'the cycle must still reach the optimizer even though resetCycle() itself failed');
     assert.equal(sizeOptimizer.lastKnownBalance, 777.77, 'and with the real balance, not lost or zeroed');
+  });
+});
+
+describe('issue #3145 — a dry-run cycle close never sizes from the real wallet', () => {
+  it('makes no balance call and leaves sizing alone, even with a reading restored from saved state', async () => {
+    let balanceCalls = 0;
+    const config = {
+      sizeAutoManaged: true, sizeEvaluationCycles: 1, sizeMinSampleSize: 1,
+      baseSizeUsdc: 10, maxUsdcDeployed: 1000, maxCycleBuys: 20,
+    };
+    const sizeOptimizer = createSizeOptimizer('coinbase', config);
+    sizeOptimizer.importState({ balanceBasis: 'fund-equity', lastKnownBalance: 50000 });
+
+    const bridge = createOptimizerBridge({
+      ctx: /** @type {any} */ ({
+        exchange: 'coinbase', pair: TEST_PAIR, productId: TEST_PAIR, fundLabel: 'dry', isDryRun: true, config,
+        logger: { warn: () => {} }, positionState: {},
+        getAdapter: () => ({ getAccountBalance: async () => { balanceCalls += 1; return { available: '50000' }; } }),
+        lookupOrNull: async (_method, _arg, promise) => promise,
+      }),
+      fundEventData: {},
+      tpOptimizer: /** @type {any} */ ({}),
+      sizeOptimizer,
+      fencedWrite: (_label, run) => run(),
+      getAllocatedCapital: () => 0,
+      saveLiveStateGuarded: () => {},
+      saveDryRunState: () => {},
+    });
+
+    await bridge.recordCycleForSizeOptimizer({ stepsUsed: 3 });
+
+    assert.equal(balanceCalls, 0);
+    assert.equal(config.maxUsdcDeployed, 1000);
+    assert.equal(config.baseSizeUsdc, 10);
+    assert.equal(sizeOptimizer.getStatus().totalCycleCount, 1);
   });
 });

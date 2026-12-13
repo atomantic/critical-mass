@@ -188,8 +188,12 @@ const createOptimizerBridge = ({
     // — sizeOptimizer.recordCycle() already treats availableBalance<=0 there
     // as "no fresh reading" and correctly keeps the last verified balance,
     // since a transient failure is expected to recover on its own.
+    // A paper fund has no wallet of its own: the real one must not size it, and
+    // its remaining paper balance would shrink the cap on every evaluation
+    // (#694). Dry-run takes no reading, so its sizing never moves (#3145).
     const balanceAmbiguous = sharingQuote.length > 1;
-    const quoteBalance = !balanceAmbiguous
+    const skipBalance = isDryRun || balanceAmbiguous;
+    const quoteBalance = !skipBalance
       ? await lookupOrNull('getAccountBalance', quoteCurrency, ctx.getAdapter().getAccountBalance(quoteCurrency))
       : null;
     const availableQuote = quoteBalance ? Number(quoteBalance.available ?? NaN) : NaN;
@@ -207,22 +211,19 @@ const createOptimizerBridge = ({
     // updateRegimeConfig disk write) is therefore also caught and swallowed
     // internally, so it can never become an unhandled rejection.
     try {
-      if (balanceAmbiguous) {
+      // Also drops a reading restored from saved state.
+      if (skipBalance) {
         sizeOptimizer.invalidateBalance();
       }
       // Open bodies are valued at cost. The wallet's free quote already
       // excludes live buy holds, so add the remaining commitments once.
-      // Paper orders never reduce that wallet's quoted available balance.
       let fundEquity = 0;
       if (Number.isFinite(availableQuote) && availableQuote >= 0) {
-        fundEquity = availableQuote;
-        if (!isDryRun) {
-          fundEquity += getAllocatedCapital();
-          // Partial-fill booking shrinks these tracked rows by the cost
-          // booked into a body, so sizeUsdc is already the remaining hold.
-          for (const order of [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]) {
-            fundEquity += order.sizeUsdc || 0;
-          }
+        fundEquity = availableQuote + getAllocatedCapital();
+        // Partial-fill booking shrinks these tracked rows by the cost
+        // booked into a body, so sizeUsdc is already the remaining hold.
+        for (const order of [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]) {
+          fundEquity += order.sizeUsdc || 0;
         }
       }
       const adjustment = sizeOptimizer.recordCycle({
