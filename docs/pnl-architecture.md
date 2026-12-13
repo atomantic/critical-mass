@@ -88,6 +88,29 @@ reserves to within 0.1% of everything bought. Otherwise, as on a fund whose
 asset arrived without buy rows, the total falls back to the per-sale sum.
 Untracked sales and sales with no price stay out of both sides, as before.
 
+#### Rebuilding lost links
+
+`scripts/relink-fills.js` (planner: `src/ledger/fill-relink.js`) rebuilds a
+fund's buy-to-sell links so every bought unit is consumed by exactly one sale
+or stays in the open position. It rewrites `consumedBy` (and the
+`sellOrderId` stamp of fully closed buys) on buy rows only; sell rows and the
+open position's buys are untouched. After it, every sale's links add up, so the
+per-sale sum equals the cash-basis total and `apy.unattributedReturn` is zero.
+
+A broken sale keeps its surviving links, then takes the latest earlier buys
+that nothing else claims, same body first. That choice is a rule, not a fact:
+the fund total does not depend on it, but individual sales' P&L does.
+
+```bash
+node scripts/relink-fills.js <exchange> <pair> <baseAsset>           # preview
+node scripts/relink-fills.js <exchange> <pair> <baseAsset> --apply   # engine stopped
+```
+
+The preview prints the per-sale realized figure before and after and the
+sales that move most. `--apply` refuses a plan that does not close (a sale
+with no earlier buy left to take) and copies the ledger beside itself first.
+Stop the gateway and then the fund's engine before applying.
+
 The "partial fill" case worth defending against is
 `summary.totalSize < body.assetOnOrder` (TP placed for X, exchange filled <X
 before something interrupted) — distinct from designed holdback.

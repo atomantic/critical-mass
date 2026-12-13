@@ -1,0 +1,1 @@
+- New operator tool `scripts/relink-fills.js` previews and applies a rebuild of a fund's buy-to-sell links, so older sales that lost their buys get a checkable P&L and the sales in Filled Orders add up to the fund total.
