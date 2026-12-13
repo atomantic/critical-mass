@@ -10,7 +10,7 @@ vi.mock('../src/utils/apiClient', () => ({
   apiPost: vi.fn(),
   apiGet: vi.fn(async (url) => url.endsWith('/status')
     ? { ok: true, data: { criticalAlerts: 1, warningAlerts: 0 } }
-    : { ok: true, data: { items: [{ id: 'a1', title: 'Feed down', severity: 'critical' }], total: 1, limit: 500, offset: 0 } }),
+    : { ok: true, data: { items: [{ id: 'a1', title: 'Feed down', severity: 'critical', detectedAt: new Date().toISOString() }], total: 1, limit: 500, offset: 0 } }),
 }))
 
 

@@ -17,11 +17,13 @@ const initialConfig = {
 let config
 let write
 let readbackFails
+let aiStatus
 const reply = (body, status = 200) => jsonReply(body, status)
 
 beforeEach(() => {
   config = structuredClone(initialConfig)
   readbackFails = false
+  aiStatus = {}
   write = vi.fn(async updates => {
     config = {
       ...config,
@@ -39,7 +41,7 @@ beforeEach(() => {
   ], async (url, options) => {
     if (url === '/api/sentinel/status') {
       if (readbackFails) return reply({ error: 'Status unavailable' }, 503)
-      return reply({ running: true, config })
+      return reply({ running: true, config, ...aiStatus })
     }
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return write(JSON.parse(options.body))
     return reply({ items: [] })
@@ -59,6 +61,14 @@ const change = (name, value) => fireEvent.change(field(name), { target: { value 
 const save = () => fireEvent.click(button('Save Settings'))
 
 describe('Sentinel dashboard settings', () => {
+  it('shows the last AI classification error beside the AI toggle', async () => {
+    aiStatus = { aiLastError: 'provider returned HTTP 401', aiLastErrorAt: '2026-12-13T12:00:00.000Z', aiLastSuccessAt: null }
+    await openSettings()
+
+    expect(await screen.findByText(/Last AI classification failed \(provider returned HTTP 401\)/)).toBeTruthy()
+    expect(screen.queryByText(/Last AI classification succeeded/)).toBeNull()
+  })
+
   it('loads persisted values and sends the edited settings once on explicit save', async () => {
     await openSettings()
 

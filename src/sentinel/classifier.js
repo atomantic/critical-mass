@@ -19,12 +19,17 @@ const classifierLogger = createContextLogger({ module: 'sentinel-classifier' });
 const warnedPolls = new WeakSet();
 
 /**
+ * Log one AI classification failure per poll and tell the status reporter.
  * @param {string} error
  * @param {AbortSignal} [deadlineSignal]
+ * @param {{ recordError: (error: string) => void } | undefined} [status]
  */
-const warnProviderConfig = (error, deadlineSignal) => {
+const warnProviderConfig = (error, deadlineSignal, status) => {
+  // A cancelled poll is not a provider failure: record and log nothing.
+  if (deadlineSignal?.aborted) return;
+  status?.recordError(error);
   if (deadlineSignal) {
-    if (deadlineSignal.aborted || warnedPolls.has(deadlineSignal)) return;
+    if (warnedPolls.has(deadlineSignal)) return;
     warnedPolls.add(deadlineSignal);
   }
   classifierLogger.warn(`⚠️ Sentinel AI classification skipped: ${error}`, {
@@ -135,9 +140,10 @@ const hasAIQuota = (maxPerHour) => {
  * @param {Object} item - Normalized feed item
  * @param {{ enabled: boolean, maxPerHour: number }} aiConfig - AI classification config
  * @param {AbortSignal} [deadlineSignal] - Shared poll deadline
+ * @param {{ recordError: (error: string) => void, recordSuccess: () => void }} [status] - Receives the last failure or success for the Sentinel status
  * @returns {Promise<{ category: string, severity: string, summary: string, suggestedAction: string } | null>}
  */
-const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
+const classifyByAI = async (providers, item, aiConfig, deadlineSignal, status) => {
   if (!aiConfig?.enabled || deadlineSignal?.aborted) return null;
 
   const maxPerHour = aiConfig.maxPerHour || 10;
@@ -147,11 +153,11 @@ const classifyByAI = async (providers, item, aiConfig, deadlineSignal) => {
   try {
     activeProvider = await providers?.resolveActive(deadlineSignal);
   } catch (error) {
-    warnProviderConfig(error.message, deadlineSignal);
+    warnProviderConfig(error.message, deadlineSignal, status);
     return null;
   }
   if (!activeProvider) {
-    warnProviderConfig('No enabled API provider is configured', deadlineSignal);
+    warnProviderConfig('No enabled API provider is configured', deadlineSignal, status);
     return null;
   }
 
@@ -195,21 +201,44 @@ Return:
     });
     if (deadlineSignal?.aborted) return null;
     if (result.ok === false) {
-      if (result.kind === 'http') return null;
+      if (result.kind === 'http') {
+        // The status code is the only detail logged: the error body is never read.
+        warnProviderConfig(`provider returned HTTP ${result.status}`, deadlineSignal, status);
+        return null;
+      }
       throw new Error(result.error);
     }
 
+    // Unusable content is a failure, so the messages never echo provider text.
     const json = extractJsonObject(stripThinkBlocks(result.content));
-    if (json === null) return null;
-
-    const parsed = JSON.parse(json);
+    if (json === null) {
+      warnProviderConfig('provider returned no usable classification', deadlineSignal, status);
+      return null;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      warnProviderConfig('provider returned an unparseable classification', deadlineSignal, status);
+      return null;
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      warnProviderConfig('provider returned an unparseable classification', deadlineSignal, status);
+      return null;
+    }
 
     // Validate against the enum rather than defaulting severity to 'info' — a missing/
     // invalid severity must fall back to the keyword classification via resolveSeverity()
     // in the caller, not silently become 'info' (which would BE the downgrade, issue #212F).
     const rawSeverity = typeof parsed.severity === 'string' ? parsed.severity.toLowerCase().trim() : null;
     const rawCategory = typeof parsed.category === 'string' ? parsed.category.toLowerCase().trim() : null;
+    if (!VALID_SEVERITIES.has(rawSeverity) && !VALID_CATEGORIES.has(rawCategory)) {
+      // Nothing usable to classify with: keyword severity stays, and this is not a success.
+      warnProviderConfig('provider returned no usable classification', deadlineSignal, status);
+      return null;
+    }
 
+    status?.recordSuccess();
     return {
       category: VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'other',
       severity: VALID_SEVERITIES.has(rawSeverity) ? rawSeverity : null,
@@ -218,11 +247,7 @@ Return:
     };
   } catch (err) {
     if (deadlineSignal?.aborted) return null;
-    const error = scrubSecretText(err.message, [activeProvider.apiKey]);
-    classifierLogger.warn(`⚠️ Sentinel AI classification failed: ${error}`, {
-      action: 'classify',
-      error,
-    });
+    warnProviderConfig(scrubSecretText(err.message, [activeProvider.apiKey]), deadlineSignal, status);
     return null;
   }
 };

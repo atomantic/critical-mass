@@ -1,5 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
+import { isActiveSentinelAlert } from '../../../../shared/sentinel-alert-window.mjs'
 import { useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../../lib/router'
 import { apiGet, apiPost } from '../../utils/apiClient'
@@ -36,7 +37,7 @@ export default function AlertBanner() {
       const page = await apiGet('/api/sentinel/alerts', { signal })
       if (!page.ok) throw new Error('Alerts unavailable')
       const items = await completePagedItems('/api/sentinel/alerts', page.data, { signal })
-      const alerts = items.filter(a => !a.dismissed && (a.severity === 'critical' || a.severity === 'warning'))
+      const alerts = items.filter(a => isActiveSentinelAlert(a) && (a.severity === 'critical' || a.severity === 'warning'))
       return { ok: true, data: { alerts, detailsUnavailable: false } }
     } catch (error) {
       if (signal?.aborted) throw error

@@ -9,7 +9,11 @@ beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
 vi.mock('../src/lib/router', () => ({ Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a> }))
 vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }))
 
-const alerts = (items) => ({ ok: true, data: { items, total: items.length, limit: 500, offset: 0 } })
+// Fixture alerts are detected now unless a test sets detectedAt, since the banner only counts recent alerts.
+const alerts = (items) => ({
+  ok: true,
+  data: { items: items.map(item => ({ detectedAt: new Date().toISOString(), ...item })), total: items.length, limit: 500, offset: 0 },
+})
 const status = (criticalAlerts, warningAlerts) => ({ ok: true, data: { criticalAlerts, warningAlerts } })
 
 // Newest first, matching the order the alerts endpoint returns.
@@ -71,4 +75,19 @@ it('dismisses active alerts inline from the banner', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   await waitFor(() => expect(screen.queryByText('Lone warning')).toBeNull())
   expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss/w1')
+})
+
+it('counts only alerts detected within the last 48 hours', async () => {
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+  apiGet.mockImplementation(async (url) => url.endsWith('/status') ? status(0, 2) : alerts([
+    { id: 'old', title: 'Stale warning', severity: 'warning', detectedAt: old },
+    { id: 'fresh', title: 'Fresh warning', severity: 'warning' },
+  ]))
+
+  render(<AlertBanner />)
+  const link = await screen.findByRole('link', { name: /View details/ })
+
+  expect(link.textContent).toContain('Fresh warning')
+  expect(link.textContent).not.toContain('Stale warning')
+  expect(link.textContent).not.toContain('more')
 })
