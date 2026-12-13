@@ -215,6 +215,11 @@ function OpenOrdersTable({
                       <TargetModeBadge body={bodyLookup.get(order.orderId)} />
                       {renderTpEditBtn(order, 'price')}
                     </span>
+                    {order.estCostBasis > 0 && order.size > 0 && (
+                      <div className="text-2xs text-amber-400" title="Average cost basis of the buys under this order">
+                        avg. {formatPrice(order.estCostBasis / order.size)}
+                      </div>
+                    )}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
                     {formatMoney(order.size * order.price)}
