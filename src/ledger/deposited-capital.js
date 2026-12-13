@@ -45,7 +45,7 @@ const CAPITAL_HISTORY_LIMIT = 32;
  * aside when it no longer describes the fund: its newest entry is 0
  * (auto-derive, so it does not know the principal in effect), or differs from
  * `currentCapital` because something changed the principal without recording
- * it (a Convert DCA merge, the auto-derive rewrite at engine start).
+ * it (e.g. a Convert DCA merge made before #3053).
  *
  * @param {Array<{at: number, depositedCapital: number}>|undefined} history
  * @param {number|null|undefined} startTime

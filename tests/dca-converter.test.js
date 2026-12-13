@@ -293,6 +293,68 @@ describe('dca-converter fund routing (issue #414)', () => {
     assert.deepEqual(enabledCalls, [], 'DCA engine must stay enabled');
   });
 
+  it('mergeToRegime dates the attributed capital in capitalHistory (#3053)', (t) => {
+    const { recordCapitalChange, averageDepositedCapital } = require('../src/ledger/deposited-capital');
+    const day = (n) => Date.UTC(2025, 0, 1) + n * 86400000;
+    const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('cap') });
+    const dcaPath = path.join(dir, 'state.json');
+    const dca = JSON.parse(fs.readFileSync(dcaPath, 'utf8'));
+    fs.writeFileSync(dcaPath, JSON.stringify({ ...dca, totalAllocated: 50000 }));
+    const regimePath = path.join(dir, 'regime-state.json');
+    fs.writeFileSync(regimePath, JSON.stringify({
+      position: {
+        celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+        engineStartTime: day(0),
+        depositedCapital: 100000,
+        capitalHistory: [{ at: day(0), depositedCapital: 90000 }, { at: day(1), depositedCapital: 100000 }],
+      },
+      regime: { currentRegime: 'calm' },
+    }));
+    t.mock.method(Date, 'now', () => day(100));
+
+    converter.mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+
+    const { position } = JSON.parse(fs.readFileSync(regimePath, 'utf8'));
+    assert.deepEqual(position.capitalHistory.at(-1), { at: day(100), depositedCapital: 150000 });
+    recordCapitalChange(position, 150000, 151000, day(300));
+    const average = averageDepositedCapital(position.capitalHistory, day(0), day(365), 151000);
+    const expected = (90000 * 1 + 100000 * 99 + 150000 * 200 + 151000 * 65) / 365;
+    assert.ok(Math.abs(average - expected) < 0.005, `average ${average} != ${expected}`);
+  });
+
+  it('mergeToRegime adds no capitalHistory entry when it attributes nothing (#3053)', () => {
+    const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('none') });
+    const regimePath = path.join(dir, 'regime-state.json');
+    fs.writeFileSync(regimePath, JSON.stringify({
+      position: {
+        celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+        depositedCapital: 1000,
+        dcaImportedAllocation: 1000,
+      },
+      regime: { currentRegime: 'calm' },
+    }));
+
+    converter.mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+
+    const { position } = JSON.parse(fs.readFileSync(regimePath, 'utf8'));
+    assert.equal(position.capitalHistory, undefined);
+  });
+
+  // 1000 is the creation seed (equal to the DCA allocation); 7000 exceeds it.
+  for (const seed of [1000, 7000]) {
+    it(`mergeToRegime neither double counts nor lowers a config-only principal of ${seed} (#3053)`, () => {
+      configUtils.getRegimeConfig = () => ({ ...configUtils.REGIME_DEFAULTS, maxUsdcDeployed: 500, depositedCapital: seed });
+      delete require.cache[DCA_CONVERTER];
+      const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('seed') });
+
+      require('../src/dca-legacy/dca-converter').mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+
+      const { position } = JSON.parse(fs.readFileSync(path.join(dir, 'regime-state.json'), 'utf8'));
+      assert.equal(position.depositedCapital, seed);
+      assert.equal(position.capitalHistory, undefined);
+    });
+  }
+
   it('mergeToRegime backs up and merges into the requested fund only', () => {
     seedFund(DEFAULT_PAIR, { orders: sampleOrders('btc') });
     seedFund(OTHER_PAIR, { orders: sampleOrders('eth') });

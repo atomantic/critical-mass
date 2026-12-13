@@ -9,7 +9,7 @@
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { createContextLogger } = require('../logger');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
-const { resolveDepositedCapital, averageDepositedCapital } = require('./deposited-capital');
+const { resolveDepositedCapital, averageDepositedCapital, recordCapitalChange } = require('./deposited-capital');
 
 /**
  * Value the held position at a price — the one formula every surface uses.
@@ -264,7 +264,10 @@ const initializeApyTracking = (positionState, config, exchange, getFilledOrders,
   }
 
   if (!positionState.depositedCapital) {
+    const prevPrincipal = resolveDepositedCapital(positionState, config);
     positionState.depositedCapital = resolveCapitalBasis(positionState, config).depositedCapital;
+    // Only an auto-derived value changes the principal in effect (#3053).
+    recordCapitalChange(positionState, prevPrincipal, positionState.depositedCapital);
   }
 
   const logTrackingState = (trackingMode, message) => {
