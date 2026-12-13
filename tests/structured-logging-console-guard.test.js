@@ -8,10 +8,9 @@ const path = require('node:path');
 // the context logger, so centralized sinks see structured fields. Each new
 // module is covered automatically; only the files below may call console.*.
 const SRC_DIR = path.join(__dirname, '../src');
-const CONSOLE_METHOD = '(?:log|warn|error|info|debug)';
-// Dot notation (console.warn), literal bracket notation (console['warn']) and
-// dynamic bracket access (console[channel]), which any module but the logger can't use.
-const CONSOLE_CALL = new RegExp(`\\bconsole\\s*(?:\\.\\s*${CONSOLE_METHOD}\\b|\\[)`);
+// Any member access on `console`: dot, optional-chain and bracket forms, e.g.
+// console.warn(...), console?.warn(...), console['warn'](...) and console[channel](...).
+const CONSOLE_CALL = /\bconsole\s*(?:\?\.|\.|\[)/;
 
 /** Modules that must keep direct console calls (the logger itself and two lock-cleanup paths). */
 const CONSOLE_ALLOW_LIST = new Set([
@@ -21,8 +20,8 @@ const CONSOLE_ALLOW_LIST = new Set([
 ]);
 
 /**
- * Blank out comments, keeping string literals intact so bracket-notation method
- * names still match. A `//` or `/*` inside a string is not a comment.
+ * Blank out comments and string contents, so only code remains. A `//` or `/*`
+ * inside a string is not a comment, and text such as 'console.warn' is not a call.
  */
 const stripComments = source => {
   let code = '';
@@ -39,7 +38,7 @@ const stripComments = source => {
     } else if (char === '"' || char === "'" || char === '`') {
       let end = i + 1;
       while (end < source.length && source[end] !== char) end += source[end] === '\\' ? 2 : 1;
-      code += source.slice(i, end + 1);
+      code += char + char;
       i = end + 1;
     } else {
       code += char;
@@ -76,12 +75,15 @@ describe('structured logging console guard', () => {
     }
   });
 
-  it('flags console calls in both notations and ignores ones in comments', () => {
+  it('flags console member access in every notation and ignores comments and string text', () => {
     assert.equal(usesConsole("console.warn('x')"), true);
+    assert.equal(usesConsole("console?.warn('x')"), true);
     assert.equal(usesConsole("console['error'](x)"), true);
     assert.equal(usesConsole('console [ "log" ](x)'), true);
+    assert.equal(usesConsole('console[channel](output)'), true);
     assert.equal(usesConsole('// console.warn is discussed here'), false);
     assert.equal(usesConsole('/* console.log(x) */ const y = 1'), false);
-    assert.equal(usesConsole('console[channel](output)'), true);
+    assert.equal(usesConsole("const example = 'console.warn'"), false);
+    assert.equal(usesConsole('const url = "http://console.example"'), false);
   });
 });
