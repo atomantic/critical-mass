@@ -384,7 +384,9 @@ When reviewing changes that touch P&L code, verify:
    and `position.unrealizedPnL` comes from `valueHeldPosition`.
    Never `realizedReturn + asset_market_value`.
 10. **APY uses time-weighted compounding**: `(1 + totalReturn)^(1/years) − 1`,
-    not `(1 + daily_rate)^365`.
+    not `(1 + daily_rate)^365`. Below 30 days it is simple annualisation
+    (`totalReturn × 365 / days`, `apyBasis: 'simple'`). A closed fund's window
+    ends at `lifecycleChangedAt`.
 11. **Don't conflate `body.assetQty` with the planned TP size.** The TP is
     placed for `body.assetOnOrder = body.assetQty − planned_holdback`. A
     healthy 100% fill has `summary.totalSize === body.assetOnOrder`, never
