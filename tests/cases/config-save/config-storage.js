@@ -8,7 +8,7 @@ const { spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const pathsModule = require('../../../src/config/paths');
 const {
-  initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock, loadConfig, saveConfig, updateFundConfig, invalidateConfigCache,
+  initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock, loadConfig, mutateConfig, updateFundConfigAsync, invalidateConfigCache,
 } = require('../../../src/config/config-utils');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../../../src/config/config-schema');
 const { readStoredConfig, LEGACY_BASE_SNAPSHOT_FILENAME } = require('../../../src/config/config-reader');
@@ -208,21 +208,20 @@ test('an interrupted snapshot removal leaves a complete file and the next start 
   assert.deepEqual(f.stored(), upgraded);
 });
 
-test('saveConfig never replaces a corrupt or newer-format file', (t) => {
+test('config writes never replace a corrupt or newer-format file', (t) => {
   const f = fixture(t);
   initializeConfig(f.paths);
   useDataDir(t, f.dataDir);
-  const config = loadConfig();
   for (const contents of ['{"secret":"DO_NOT_LOG",', '{"configFormat":3}']) {
     fs.writeFileSync(f.userFile, contents);
-    assert.throws(() => saveConfig(config), (error) => !error.stack.includes('DO_NOT_LOG') && Boolean(error.code));
+    assert.throws(() => mutateConfig(() => {}), (error) => !error.stack.includes('DO_NOT_LOG') && Boolean(error.code));
     assert.equal(fs.readFileSync(f.userFile, 'utf8'), contents);
   }
 });
 
 // Issue #1396: the read-modify-write must happen under the lock, or a stale
 // read re-applies an old copy of another process's update and loses it.
-test('updateFundConfig reads data/config.json only while holding the write lock', (t) => {
+test('updateFundConfigAsync reads data/config.json only while holding the write lock', async (t) => {
   const f = fixture(t);
   initializeConfig(f.paths);
   useDataDir(t, f.dataDir);
@@ -234,7 +233,7 @@ test('updateFundConfig reads data/config.json only while holding the write lock'
     if (file === f.userFile) lockHeldAtRead.push(fs.existsSync(lock));
     return read(file, ...args);
   });
-  updateFundConfig('coinbase', 'BTC-USDC', { totalAllocation: 1234 });
+  await updateFundConfigAsync('coinbase', 'BTC-USDC', { totalAllocation: 1234 });
   t.mock.restoreAll();
   assert.ok(lockHeldAtRead.length > 0, 'the write re-reads data/config.json');
   assert.deepEqual(lockHeldAtRead.filter(held => !held), [], 'every read holds the lock');
@@ -309,7 +308,7 @@ test('concurrent startups and settings saves serialize onto one complete file', 
   const expected = f.stored().config;
   const script = `${CHILD_PRELUDE}
     config.initializeConfig(options);
-    config.saveConfig(config.loadRawConfig());`;
+    config.mutateConfig(() => {});`;
   await runChildren(Array.from({ length: 6 }, () => [script, f.paths]));
   assert.deepEqual(f.stored(), { config: expected, source: 'complete' });
   assert.deepEqual(fs.readdirSync(f.dataDir), ['config.json']);
@@ -317,7 +316,7 @@ test('concurrent startups and settings saves serialize onto one complete file', 
 
 // Two writer processes start together and update different funds through the
 // public writer in a tight loop; neither update may be lost.
-test('concurrent updateFundConfig writers on different funds keep both updates', async (t) => {
+test('concurrent updateFundConfigAsync writers on different funds keep both updates', async (t) => {
   const f = fixture(t);
   initializeConfig(f.paths);
   const barrier = path.join(f.root, 'barrier');
@@ -332,10 +331,12 @@ test('concurrent updateFundConfig writers on different funds keep both updates',
       if (Date.now()>deadline) throw new Error('the other writer never started');
       Atomics.wait(pause, 0, 0, 5);
     }
-    for (let i=1;i<=${ROUNDS};i++) {
-      config.loadConfig();
-      config.updateFundConfig('coinbase', options.pair, { totalAllocation: 1000 + i });
-    }`;
+    (async () => {
+      for (let i=1;i<=${ROUNDS};i++) {
+        config.loadConfig();
+        await config.updateFundConfigAsync('coinbase', options.pair, { totalAllocation: 1000 + i });
+      }
+    })();`;
   await runChildren(['BTC-USDC', 'ETH-USDC'].map((pair) => [script, { dataDir: f.dataDir, barrier, pair }]));
   const { pairs } = f.stored().config.exchanges.coinbase;
   assert.deepEqual(

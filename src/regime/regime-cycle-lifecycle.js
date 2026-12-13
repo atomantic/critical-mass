@@ -177,12 +177,12 @@ const createCycleLifecycle = ({
     const sweepContext = { ...resetContext, baselineTurnoverGeneration: cycleResetGeneration };
 
     // Cancel remaining ladder orders - check both positionState and executor tracking
-    const executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders ? ctx.getOrderExecutor().getPendingLadderOrders() : [];
+    const executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders();
     const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0) || executorLadderOrders.length > 0;
     let cancelResult = null;
     if (positionState.ladderActive || hasTrackedLadder) {
       preSweepTradeIds = preSweepTradeIds || new Set(closingCycleFills().map(f => f.tradeId));
-      cancelResult = ctx.getOrderExecutor().cancelAllLadderOrders ? await ctx.getOrderExecutor().cancelAllLadderOrders() : { cancelled: 0, remainingTracked: 0 };
+      cancelResult = await ctx.getOrderExecutor().cancelAllLadderOrders();
       const cancelled = cancelResult?.cancelled || 0;
       const partialFills = cancelResult?.partialFills || 0;
       if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} unfilled ladder orders${partialFills > 0 ? ` (${partialFills} partially filled during the cancel and were booked)` : ''}`);
@@ -348,9 +348,7 @@ const createCycleLifecycle = ({
    * @returns {Promise<void>}
    */
   const sweepLadderOrdersForDrain = async () => {
-    let executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders
-      ? ctx.getOrderExecutor().getPendingLadderOrders()
-      : [];
+    let executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders();
     const hasTrackedLadder = (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
       || executorLadderOrders.length > 0;
     if (!positionState.ladderActive && !hasTrackedLadder) return;
@@ -358,7 +356,7 @@ const createCycleLifecycle = ({
     // Ensure every saved ladder rung without an already-known partial fill is
     // tracked by the executor before sweeping (e.g. if a previous restart
     // loaded pendingLadderOrders with ladderActive=false and skipped restore).
-    if (!isDryRun && ctx.getOrderExecutor().restorePendingOrder && positionState.pendingLadderOrders?.length > 0) {
+    if (!isDryRun && positionState.pendingLadderOrders?.length > 0) {
       const trackedIds = new Set(executorLadderOrders.map(o => o.orderId));
       let restored = false;
       for (const saved of positionState.pendingLadderOrders) {
@@ -374,25 +372,19 @@ const createCycleLifecycle = ({
         trackedIds.add(saved.orderId);
         restored = true;
       }
-      if (restored && ctx.getOrderExecutor().getPendingLadderOrders) {
-        executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders();
-      }
+      if (restored) executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders();
     }
 
     const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
     let result = null;
     let cancelError = null;
     try {
-      result = ctx.getOrderExecutor().cancelAllLadderOrders
-        ? await ctx.getOrderExecutor().cancelAllLadderOrders()
-        : { cancelled: 0, remainingTracked: 0 };
+      result = await ctx.getOrderExecutor().cancelAllLadderOrders();
     } catch (err) {
       cancelError = err;
     }
 
-    const remainingOrders = ctx.getOrderExecutor().getPendingLadderOrders
-      ? ctx.getOrderExecutor().getPendingLadderOrders()
-      : [];
+    const remainingOrders = ctx.getOrderExecutor().getPendingLadderOrders();
     const remainingIds = new Set(remainingOrders.map(o => o.orderId));
     const cancelled = result?.cancelled || 0;
     const partialFills = result?.partialFills || 0;

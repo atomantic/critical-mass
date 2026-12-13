@@ -27,7 +27,6 @@ const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const CONNECTING = 0;
 const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
@@ -311,11 +310,9 @@ class WebSocketConnection extends EventEmitter {
   _onFrame(fin, opcode, payload) {
     switch (opcode) {
       case OPCODE.PING:
-        this.emit('ping', payload);
         if (this.readyState === OPEN) this._socket.write(encodeFrame(OPCODE.PONG, payload));
         return;
       case OPCODE.PONG:
-        this.emit('pong', payload);
         return;
       case OPCODE.CLOSE:
         this._onCloseFrame(payload);
@@ -543,5 +540,5 @@ class WebSocketServer extends EventEmitter {
 
 module.exports = {
   WebSocketServer, WebSocketConnection, handshakeRefusal, refuseUpgrade, acceptUpgrade,
-  CONNECTING, OPEN, CLOSING, CLOSED, DEFAULT_MAX_PAYLOAD,
+  OPEN, DEFAULT_MAX_PAYLOAD,
 };

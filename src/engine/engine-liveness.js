@@ -3,8 +3,7 @@
  * Is a fund's engine (or the gateway) live right now?
  *
  * The CLI's DCA commands use checkGatewayStopped / claimGatewayListeners below
- * for the same reason the repair scripts use checkEngineStopped: a live writer
- * owns the fund's files.
+ * because a live writer owns the fund's files.
  *
  * Operator repair scripts must never write `fill-ledger.json` or
  * `regime-state.json` under a running engine — it holds both in memory and
@@ -17,58 +16,14 @@
  * that has simply been up a while, and treating an ABSENT file as "stopped" is
  * worse still — the file is missing on any fund whose directory was recreated,
  * which is exactly the situation a repair script is called for.
- *
- * So: the flag is authoritative only when it says `running: true` or when it
- * says `running: false`. Anything else falls back to asking whether the
- * exchange's engine process is accepting IPC connections.
  */
 
-const fs = require('fs');
 const net = require('net');
-const path = require('path');
 
-const { resolveFundDataDir } = require('../config/fund-paths');
 const { resolveListenHosts } = require('../gateway/gateway-listen');
 const { PORTS } = require('../../ecosystem.config.cjs');
-const exchanges = require('../config/exchanges');
-const { IPC_PORT_DEFAULT: IPC_PORT } = require('./ipc-port-defaults');
 
 const RUNNING_FLAG = 'regime-engine-running.json';
-
-/**
- * Ports an exchange's engine might be listening on, most likely first.
- *
- * Probing only the PM2 value fails OPEN — the dangerous direction — for an
- * engine started outside PM2 or with an env override, because the probe finds
- * nothing and the caller concludes "stopped". The engines resolve their own
- * port from env or the registered default (issue #690), so check all of
- * those candidates.
- * @param {string} exchange
- * @returns {number[]} distinct candidate ports, empty for an unknown exchange
- */
-const candidatePorts = (exchange) => {
-  const topology = exchanges.find(({ name }) => name === exchange);
-  if (!topology) return [];
-  const candidates = [Number(process.env.EXCHANGE_IPC_PORT), Number(process.env[topology.portEnv]), topology.ipcPort];
-  return [...new Set(candidates.filter(port => Number.isInteger(port) && port > 0))];
-};
-
-/**
- * The fund's persisted running flag.
- * @param {string} exchange
- * @param {string} pair
- * @returns {boolean|null} true/false as recorded, null when absent or unreadable
- */
-const readRunningFlag = (exchange, pair) => {
-  const file = path.join(resolveFundDataDir(exchange, pair), RUNNING_FLAG);
-  if (!fs.existsSync(file)) return null;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return typeof parsed?.running === 'boolean' ? parsed.running : null;
-  } catch {
-    return null;
-  }
-};
 
 /**
  * Does something accept TCP connections on `port`? Proves an engine process is
@@ -97,41 +52,6 @@ const isPortListening = (port, timeoutMs = 750, host = '127.0.0.1') => new Promi
   socket.once('error', () => done(false));
   socket.connect(port, host);
 });
-
-/**
- * Decide whether a repair may write this fund's files.
- * @param {string} exchange
- * @param {string} pair
- * @returns {Promise<{safe: boolean, reason: string}>}
- */
-const checkEngineStopped = async (exchange, pair) => {
-  const flag = readRunningFlag(exchange, pair);
-  if (flag === true) {
-    return { safe: false, reason: `${RUNNING_FLAG} records the engine as RUNNING` };
-  }
-
-  const ports = candidatePorts(exchange);
-  if (ports.length === 0) {
-    // Unknown exchange: the flag is all we have. An explicit false is trusted.
-    return flag === false
-      ? { safe: true, reason: `${RUNNING_FLAG} records the engine as stopped` }
-      : { safe: false, reason: `no ${RUNNING_FLAG} for ${exchange}/${pair} and no known IPC port to probe` };
-  }
-
-  for (const port of ports) {
-    if (await isPortListening(port)) {
-      return { safe: false, reason: `the ${exchange} engine is accepting IPC on 127.0.0.1:${port}` };
-    }
-  }
-
-  const probed = ports.join(', ');
-  return {
-    safe: true,
-    reason: flag === false
-      ? `${RUNNING_FLAG} records the engine as stopped and nothing is listening on 127.0.0.1:{${probed}}`
-      : `no engine is listening on 127.0.0.1:{${probed}}`,
-  };
-};
 
 /**
  * $PORT and the PM2 port, deduplicated, valid ports only.
@@ -206,4 +126,4 @@ const claimGatewayListeners = async ({ defaultPort = PORTS.API, hosts = resolveL
   return { claimed: true, release };
 };
 
-module.exports = { RUNNING_FLAG, checkEngineStopped, checkGatewayStopped, claimGatewayListeners, readRunningFlag, isPortListening, IPC_PORT };
+module.exports = { RUNNING_FLAG, checkGatewayStopped, claimGatewayListeners, isPortListening };

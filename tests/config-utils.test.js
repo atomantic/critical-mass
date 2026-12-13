@@ -25,7 +25,6 @@ const {
   normalizeToMultiExchange,
   loadRawConfig,
   loadConfig,
-  saveConfig,
   getConfiguredExchanges,
   getGlobalConfig,
   getRegimeConfig,
@@ -34,7 +33,7 @@ const {
   getBackupConfig,
   getSentinelConfig,
   SENTINEL_DEFAULTS,
-  updateFundConfig,
+  updateFundConfigAsync,
   addFundAsync,
   updateRegimeConfig,
   updateNotificationConfigAsync,
@@ -48,6 +47,16 @@ const {
   isMaskedSecret,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
 } = configUtils;
+
+/**
+ * Replace the whole stored configuration through the public read-modify-write
+ * path, so the write is serialized under the config write lock.
+ * @param {Object} next - Complete configuration to store
+ */
+const replaceConfig = (next) => configUtils.mutateConfig((config) => {
+  for (const key of Object.keys(config)) delete config[key];
+  Object.assign(config, structuredClone(next));
+});
 
 // Resolved paths matching what config-utils.js computes internally
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
@@ -73,7 +82,7 @@ const contextFor = (lines, prefix) => {
  * @param {Object} [opts]
  * @param {Object|null} [opts.base] - Base config (null = file does not exist)
  * @param {Object|null} [opts.user] - User config (null = file does not exist)
- * @returns {{ written: () => Object|null, writtenMode: () => number|undefined }} accessor for data written by saveConfig
+ * @returns {{ written: () => Object|null, writtenMode: () => number|undefined }} accessor for data written by the config writers
  */
 const setupFsMocks = ({ base = null, user = null } = {}) => {
   let writtenData = null;
@@ -101,7 +110,7 @@ const setupFsMocks = ({ base = null, user = null } = {}) => {
   // from the mocked file presence so the cache key changes with each setup.
   let mtimeCounter = 0;
   mock.method(fs, 'statSync', (filePath) => {
-    // Include a realistic mode (0600) so saveConfig's permission-preserving
+    // Include a realistic mode (0600) so the config write's permission-preserving
     // atomic write reads back the operator's chosen mode under the mock.
     if (filePath === BASE_CONFIG_FILE && base !== null) return { mtimeMs: ++mtimeCounter, mode: 0o100600 };
     if (filePath === USER_CONFIG_FILE && user !== null) return { mtimeMs: ++mtimeCounter, mode: 0o100600 };
@@ -113,7 +122,7 @@ const setupFsMocks = ({ base = null, user = null } = {}) => {
     writtenMode = opts && opts.mode;
   });
 
-  // saveConfig writes atomically (tmp + rename); the tmp file never really
+  // The config write is atomic (tmp + rename); the tmp file never really
   // exists under the fs mocks, so stub renameSync to a no-op.
   mock.method(fs, 'renameSync', () => {});
 
@@ -653,7 +662,7 @@ describe('loadConfig', () => {
 
   // Issue #416: loadConfig() used to return the live _configCache object
   // itself, so every update*Config helper mutated the shared cache before
-  // saveConfig ever touched disk. A failed saveConfig then left the cache
+  // the write ever touched disk. A failed write then left the cache
   // permanently diverged from disk for the rest of the process lifetime.
   it('returns a fresh clone on every call — mutating one result never affects another', () => {
     const baseConfig = {
@@ -679,12 +688,12 @@ describe('loadConfig', () => {
 });
 
 // ============================================================================
-// saveConfig (complete-config persistence, #2534)
+// replaceConfig via mutateConfig (complete-config persistence, #2534)
 // ============================================================================
 
 const STORED = { configFormat: 2 };
 
-describe('saveConfig', () => {
+describe('complete-config persistence', () => {
   afterEach(() => mock.restoreAll());
 
   it('persists the complete configuration, which later base edits never reach', (t) => {
@@ -698,7 +707,7 @@ describe('saveConfig', () => {
       exchanges: { coinbase: { enabled: true, productId: 'BTC-USDC' } },
       global: { schedulerInterval: 30000 },
     };
-    saveConfig(fullConfig);
+    replaceConfig(fullConfig);
     assert.deepStrictEqual(mocks.user(), { ...STORED, ...fullConfig });
 
     base.exchanges.coinbase.productId = 'ETH-USDC';
@@ -716,7 +725,7 @@ describe('saveConfig', () => {
 
     assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'celestialEnabled'), undefined);
     assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'celestialEnabled'), undefined);
-    saveConfig(loadConfig());
+    replaceConfig(loadConfig());
 
     assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
       coinbase: { productId: 'BTC-USDC', regime: { maxCelestialBodies: 6 } },
@@ -733,7 +742,7 @@ describe('saveConfig', () => {
 
     assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'tpUpdateThresholdPct'), undefined);
     assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'tpUpdateThresholdPct'), undefined);
-    saveConfig(loadConfig());
+    replaceConfig(loadConfig());
 
     assert.deepEqual(mocks.written(), { ...STORED, exchanges: {
       coinbase: { productId: 'BTC-USDC', regime: { maxCelestialBodies: 6 } },
@@ -743,14 +752,14 @@ describe('saveConfig', () => {
 
   it('tightens an existing config file to 0600 on the atomic write', (t) => {
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } }, user: { global: { schedulerInterval: 2 } }, mode: 0o640 });
-    saveConfig({ global: { schedulerInterval: 3 } });
+    replaceConfig({ global: { schedulerInterval: 3 } });
     assert.deepStrictEqual(mocks.user(), { ...STORED, global: { schedulerInterval: 3 } });
     assert.equal(mocks.mode(), 0o600, 'published file must tighten the existing mode');
   });
 
   it('uses a restrictive 0600 mode for a brand-new config file', (t) => {
     const mocks = setupPublishedConfig(t, { base: { global: { schedulerInterval: 1 } } });
-    saveConfig({ global: { schedulerInterval: 3 } });
+    replaceConfig({ global: { schedulerInterval: 3 } });
     assert.deepStrictEqual(mocks.user(), { ...STORED, global: { schedulerInterval: 3 } });
     assert.equal(mocks.mode(), 0o600, 'new published config must be 0600 (may hold secrets)');
   });
@@ -942,32 +951,32 @@ describe('getConfiguredExchanges', () => {
 });
 
 // ============================================================================
-// updateFundConfig
+// updateFundConfigAsync
 // ============================================================================
 
-describe('updateFundConfig', () => {
+describe('updateFundConfigAsync', () => {
   afterEach(() => mock.restoreAll());
 
-  it('merges updates into existing exchange config and saves', () => {
+  it('merges updates into existing exchange config and saves', async () => {
     const baseConfig = {
       exchanges: { coinbase: { enabled: false, productId: 'BTC-USDC' } },
       global: {},
     };
     const mocks = setupFsMocks({ base: baseConfig, user: null });
-    const result = updateFundConfig('coinbase', 'BTC-USDC', { enabled: true });
+    const result = await updateFundConfigAsync('coinbase', 'BTC-USDC', { enabled: true });
     assert.equal(result.exchanges.coinbase.enabled, true);
     assert.equal(result.exchanges.coinbase.productId, 'BTC-USDC');
     // Verify it was saved
     assert.ok(mocks.written() !== null);
   });
 
-  it('creates exchange entry with DEFAULTS when exchange does not exist', () => {
+  it('creates exchange entry with DEFAULTS when exchange does not exist', async () => {
     const baseConfig = {
       exchanges: { coinbase: { enabled: true } },
       global: {},
     };
     setupFsMocks({ base: baseConfig, user: null });
-    const result = updateFundConfig('kraken', DEFAULTS.productId, { productId: 'XBT-USD' });
+    const result = await updateFundConfigAsync('kraken', DEFAULTS.productId, { productId: 'XBT-USD' });
     assert.ok(result.exchanges.kraken);
     assert.equal(result.exchanges.kraken.productId, 'XBT-USD');
     // Should have defaults filled in
@@ -1282,10 +1291,10 @@ describe('updateRegimeConfig', () => {
 
   // Issue #416: a failed disk write must not leave the in-process config
   // cache reflecting the un-persisted edit. Before the fix, updateRegimeConfig
-  // mutated the live _configCache before saveConfig ever attempted the write,
-  // so a thrown fs error still left the phantom value visible to every later
+  // mutated the live _configCache before the write was attempted, so a thrown
+  // fs error still left the phantom value visible to every later
   // getRegimeConfig() call in the same process.
-  it('propagates a saveConfig disk-write failure and leaves the config cache at the pre-edit value', () => {
+  it('propagates a config disk-write failure and leaves the config cache at the pre-edit value', () => {
     const baseConfig = {
       exchanges: { coinbase: { regime: { enabled: false, baseSizeUsdc: 100 } } },
       global: {},
@@ -1739,7 +1748,7 @@ describe('fund deletion', () => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     await configUtils.removeFundAsync('coinbase', 'ETH-USDC');
 
-    configUtils.updateFundConfig('coinbase', 'BTC-USDC', { dryRun: true });
+    await configUtils.updateFundConfigAsync('coinbase', 'BTC-USDC', { dryRun: true });
 
     mocks.restart();
     assert.deepStrictEqual(configUtils.getFundsForExchange('coinbase'), ['BTC-USDC']);
@@ -1762,12 +1771,12 @@ describe('fund deletion', () => {
     assert.equal(configUtils.getRegimeConfig('coinbase', 'ETH-USDC').kFactor, 2);
   });
 
-  it('rejects blank product IDs without writing or changing the stored fund', (t) => {
+  it('rejects blank product IDs without writing or changing the stored fund', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     const before = JSON.stringify(mocks.user());
     for (const productId of ['', '   ']) {
-      assert.throws(
-        () => configUtils.updateFundConfig('coinbase', 'ETH-USDC', { productId }),
+      await assert.rejects(
+        () => configUtils.updateFundConfigAsync('coinbase', 'ETH-USDC', { productId }),
         /productId must be a non-empty string/,
       );
       assert.equal(JSON.stringify(mocks.user()), before);
@@ -1775,16 +1784,16 @@ describe('fund deletion', () => {
     }
   });
 
-  it('refuses to change an existing fund\'s traded asset (#685 defence in depth)', (t) => {
+  it('refuses to change an existing fund\'s traded asset (#685 defence in depth)', async (t) => {
     const mocks = setupPublishedConfig(t, { base: TWO_FUND_SEED });
     const before = JSON.stringify(mocks.user());
-    assert.throws(
-      () => configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'ETH-USDC' }),
+    await assert.rejects(
+      () => configUtils.updateFundConfigAsync('coinbase', 'BTC-USDC', { productId: 'ETH-USDC' }),
       { status: 400, message: 'productId "ETH-USDC" (ETH) does not match fund coinbase/BTC-USDC (BTC); a fund\'s traded asset must match its pair' },
     );
     assert.equal(JSON.stringify(mocks.user()), before, 'a refused save must not write');
     // A quote-only change on the same asset is still allowed.
-    configUtils.updateFundConfig('coinbase', 'BTC-USDC', { productId: 'BTC-USD' });
+    await configUtils.updateFundConfigAsync('coinbase', 'BTC-USDC', { productId: 'BTC-USD' });
   });
 });
 

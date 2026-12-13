@@ -12,58 +12,11 @@
 // every fund whose directory was recreated — exactly when a repair runs.
 //
 // Disk safety: sentinel pair '__testliveness__' per tests/no-live-fund-in-tests.
-const { describe, it, after } = require('node:test');
+const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
 const net = require('net');
-const path = require('path');
 
-const { checkEngineStopped, checkGatewayStopped, claimGatewayListeners, readRunningFlag, isPortListening } = require('../src/engine/engine-liveness');
-const { resolveFundDataDir } = require('../src/config/fund-paths');
-
-const TEST_PAIR = '__testliveness__';
-// An exchange with no known IPC port, so checkEngineStopped has only the flag
-// to go on — that is the branch these cases exercise.
-const UNPROBEABLE = '__testexchange__';
-const JUNK_DIR = path.join(require('../src/config/paths').DATA_DIR, 'coinbase', TEST_PAIR);
-const UNPROBEABLE_DIR = path.join(require('../src/config/paths').DATA_DIR, UNPROBEABLE);
-const FLAG = path.join(JUNK_DIR, 'regime-engine-running.json');
-
-after(() => {
-  fs.rmSync(JUNK_DIR, { recursive: true, force: true });
-  fs.rmSync(UNPROBEABLE_DIR, { recursive: true, force: true });
-});
-
-const writeFlag = (value) => {
-  fs.mkdirSync(JUNK_DIR, { recursive: true });
-  fs.writeFileSync(FLAG, JSON.stringify(value));
-};
-
-/** Write the flag where checkEngineStopped will look for THIS exchange. */
-const writeFlagFor = (exchange, value) => {
-  const dir = resolveFundDataDir(exchange, TEST_PAIR);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'regime-engine-running.json'), JSON.stringify(value));
-};
-
-describe('readRunningFlag', () => {
-  it('reports the recorded state, and null when absent or unreadable', () => {
-    fs.rmSync(JUNK_DIR, { recursive: true, force: true });
-    assert.equal(readRunningFlag('coinbase', TEST_PAIR), null, 'absent file is unknown, not "stopped"');
-
-    writeFlag({ running: true, startedAt: new Date().toISOString() });
-    assert.equal(readRunningFlag('coinbase', TEST_PAIR), true);
-
-    writeFlag({ running: false });
-    assert.equal(readRunningFlag('coinbase', TEST_PAIR), false);
-
-    fs.writeFileSync(FLAG, '{ not json');
-    assert.equal(readRunningFlag('coinbase', TEST_PAIR), null, 'corrupt file is unknown, not "stopped"');
-
-    writeFlag({ startedAt: 'no running key' });
-    assert.equal(readRunningFlag('coinbase', TEST_PAIR), null);
-  });
-});
+const { checkGatewayStopped, claimGatewayListeners, isPortListening } = require('../src/engine/engine-liveness');
 
 describe('isPortListening', () => {
   it('detects a listening socket and reports a closed port as free', async () => {
@@ -75,28 +28,6 @@ describe('isPortListening', () => {
 
     await new Promise((resolve) => server.close(resolve));
     assert.equal(await isPortListening(port), false, 'a closed port is free');
-  });
-});
-
-describe('checkEngineStopped', () => {
-  it('refuses when the flag records the engine as running, without probing', async () => {
-    writeFlag({ running: true, startedAt: '2020-01-01T00:00:00.000Z' });
-    const result = await checkEngineStopped('coinbase', TEST_PAIR);
-    assert.equal(result.safe, false);
-    assert.match(result.reason, /RUNNING/);
-    // The old check would have passed this: the flag is years stale.
-  });
-
-  it('refuses an unknown exchange with no flag rather than assuming stopped', async () => {
-    fs.rmSync(UNPROBEABLE_DIR, { recursive: true, force: true });
-    const result = await checkEngineStopped(UNPROBEABLE, TEST_PAIR);
-    assert.equal(result.safe, false, 'unknown liveness must fail closed');
-  });
-
-  it('trusts an explicit stopped flag on an exchange it cannot probe', async () => {
-    writeFlagFor(UNPROBEABLE, { running: false });
-    const result = await checkEngineStopped(UNPROBEABLE, TEST_PAIR);
-    assert.equal(result.safe, true);
   });
 });
 

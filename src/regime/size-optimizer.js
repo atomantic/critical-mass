@@ -24,7 +24,6 @@ const { createAdjustmentHistory } = require('../ledger/adjustment-history');
 /**
  * @typedef {Object} CycleRecord
  * @property {number} stepsUsed - Number of buys used in cycle
- * @property {number} capitalDeployed - USDC deployed in cycle
  * @property {number} completedAt - Timestamp when cycle completed
  * @property {number} availableBalance - Fund equity in USDC at cycle completion
  */
@@ -84,7 +83,6 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
   const recordCycle = (cycleData) => {
     recentCycles.push({
       stepsUsed: cycleData.stepsUsed,
-      capitalDeployed: cycleData.capitalDeployed,
       completedAt: cycleData.completedAt || Date.now(),
       availableBalance: cycleData.availableBalance || 0,
     });

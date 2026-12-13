@@ -16,4 +16,4 @@ const COINBASE_ADVANCED_BTC_1M_URL = 'https://api.coinbase.com/api/v3/brokerage/
 const coinbaseAdvancedCandlesUrl = (startSec, endSec, limit) =>
   `${COINBASE_ADVANCED_BTC_1M_URL}?granularity=ONE_MINUTE&start=${startSec}&end=${endSec}&limit=${limit}`;
 
-module.exports = { COINBASE_ADVANCED_BTC_1M_URL, coinbaseAdvancedCandlesUrl };
+module.exports = { coinbaseAdvancedCandlesUrl };

@@ -1107,7 +1107,7 @@ const createOperatorActions = ({
     if (engineLocks.isEntryInProgress()) {
       return { success: false, message: 'Entry in progress — try again once it settles' };
     }
-    if (positionState.pendingEntryOrders?.length || getOrderExecutor().getPendingCounts?.().entries > 0) {
+    if (positionState.pendingEntryOrders?.length || getOrderExecutor().getPendingCounts().entries > 0) {
       return { success: false, message: 'Wait for the pending single order to fill or cancel before building a ladder' };
     }
 
@@ -1126,7 +1126,7 @@ const createOperatorActions = ({
         message: `Asset exposure cap reached (${positionState.totalAsset}/${config.maxAssetExposure}) — cannot rebuild ladder`,
       };
     }
-    if (Number.isFinite(config.maxOpenOrders) && typeof getOrderExecutor().getPendingCounts === 'function') {
+    if (Number.isFinite(config.maxOpenOrders)) {
       const pendingCounts = getOrderExecutor().getPendingCounts();
       const nonLadderOpen = Math.max(0, (pendingCounts.total || 0) - (pendingCounts.ladderEntries || 0));
       if (nonLadderOpen + 2 > config.maxOpenOrders) {
@@ -1145,9 +1145,7 @@ const createOperatorActions = ({
       return { success: false, message: preCancelGate.message };
     }
 
-    const executorLadderOrders = typeof getOrderExecutor().getPendingLadderOrders === 'function'
-      ? getOrderExecutor().getPendingLadderOrders()
-      : [];
+    const executorLadderOrders = getOrderExecutor().getPendingLadderOrders();
     const hasExistingLadder = Boolean(
       positionState.ladderActive
       || (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)
@@ -1230,7 +1228,7 @@ const createOperatorActions = ({
             message: `Asset exposure cap reached (${assetCheck.reason || `maxAssetExposure=${config.maxAssetExposure}`}) — cannot rebuild ladder`,
           };
         }
-        if (previewTrimmed.levels.length > 0 && Number.isFinite(config.maxOpenOrders) && typeof getOrderExecutor().getPendingCounts === 'function') {
+        if (previewTrimmed.levels.length > 0 && Number.isFinite(config.maxOpenOrders)) {
           const pendingCounts = getOrderExecutor().getPendingCounts();
           const nonLadderOpen = Math.max(0, (pendingCounts.total || 0) - (pendingCounts.ladderEntries || 0));
           const requiredSlots = previewTrimmed.levels.length + 1;
@@ -1483,9 +1481,7 @@ const createOperatorActions = ({
       return { success: false, message: engineLocks.describeBusy('position') };
     }
 
-    const executorLadderOrders = typeof getOrderExecutor().getPendingLadderOrders === 'function'
-      ? getOrderExecutor().getPendingLadderOrders()
-      : [];
+    const executorLadderOrders = getOrderExecutor().getPendingLadderOrders();
     const hadLadder = Boolean(
       positionState.ladderActive
       || (positionState.pendingLadderOrders && positionState.pendingLadderOrders.length > 0)

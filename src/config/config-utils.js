@@ -173,7 +173,7 @@ const writeUserConfigFile = (value, file = getUserConfigFile()) => {
 /**
  * Write `config` to data/config.json as the complete configuration. The
  * caller MUST already hold the config write lock (`withConfigWriteLock`) —
- * see `saveConfig`/`mutateConfig`.
+ * see `mutateConfig`.
  * @param {StoredConfigInput} config - Full configuration to save
  * @returns {void}
  */
@@ -195,22 +195,6 @@ const writeConfigLocked = (config) => {
   // before the OS updates mtime.
   invalidateConfigCache();
 };
-
-/**
- * Save the complete configuration to data/config.json.
- *
- * Only the write is serialized: `config` was read before the lock, so a key
- * another process wrote in between is reverted. Read-modify-write callers
- * must use `mutateConfig` instead (issue #1396).
- * @param {StoredConfigInput} config - Full configuration to save
- * @returns {void}
- */
-const saveConfig = (config) => withConfigWriteLock(pathsModule.DATA_DIR, () => {
-  // Never replace a corrupt or newer-format file with the caller's copy,
-  // which predates it: the fresh read throws instead.
-  configReader.loadRawConfig({ fresh: true });
-  writeConfigLocked(config);
-});
 
 /** Load a fresh deep clone for callers to edit without affecting the shared cache. */
 const loadConfig = () => configReader.loadConfig({ onReloadFailed: reportReloadFailure });
@@ -241,7 +225,7 @@ const getExchangePairs = (block) => {
  * writes nothing. A failed re-read leaves this process's last-good cache in
  * place and aborts the write rather than saving from a stale copy.
  *
- * The lock is not re-entrant: `mutator` must not call `saveConfig` or another
+ * The lock is not re-entrant: `mutator` must not call `mutateConfig` or another
  * writer.
  * @param {(config: MultiExchangeConfig) => void} mutator - Edits `config` in place
  * @returns {MultiExchangeConfig} The configuration as written
@@ -814,7 +798,6 @@ module.exports = {
   toStoredConfig,
   BACKUP_INTERVAL_BOUNDS,
   loadConfig,
-  saveConfig,
   mutateConfig,
   mutateConfigAsync,
   loadRawConfig,
@@ -838,7 +821,6 @@ module.exports = {
   getRequiredFunds,
   getFundConfig,
   isDryRunFund,
-  updateFundConfig,
   updateFundConfigAsync,
   addFundAsync,
   removeFundAsync,
@@ -881,7 +863,6 @@ module.exports = {
   getFundStateConflict,
   USER_CONFIG_FILE,
   deepMerge,
-  writeUserConfigFile,
   resolveBaseConfigFile,
   // Global section classification
   GLOBAL_SECRET_KEYS,

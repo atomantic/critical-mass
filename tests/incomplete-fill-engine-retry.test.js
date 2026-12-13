@@ -78,6 +78,7 @@ const makeExecutor = (over = {}) => ({
   removeBodyTracking: () => {},
   handleOrderFill: () => {},
   getPendingCounts: () => ({ total: 0 }),
+  getPendingLadderOrders: () => [],
   getOrderPlacedAt: () => null,
   isLadderOrder: () => false,
   restorePendingOrder: () => {},

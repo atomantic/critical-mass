@@ -135,6 +135,7 @@ const makeEngine = (pair, { openOrders = () => [], cancelOrder, getOrder, getOrd
     isBodyTpOrder: () => false,
     setPriceIncrement: () => {},
     getPendingCounts: () => ({ total: 0 }),
+    getPendingLadderOrders: () => [],
     getOrderPlacedAt: () => null,
     isLadderOrder: () => false,
     restorePendingOrder: () => {},

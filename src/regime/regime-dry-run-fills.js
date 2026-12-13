@@ -27,7 +27,7 @@
  * @property {Pick<typeof import('../trade-events').tradeEvents, 'emitTradeEvent'>} tradeEvents
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {(fill: {entryPrice: number, fillPrice: number, closesCycle: boolean}) => void} recordBodyFillForOptimizer
- * @property {(cycle: {stepsUsed: number, capitalDeployed: number}) => Promise<void>} recordCycleForSizeOptimizer
+ * @property {(cycle: {stepsUsed: number}) => Promise<void>} recordCycleForSizeOptimizer
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveDryRunState']} saveDryRunState
  * @property {() => void} resaveAfterSizeOptimizerDryRun
  * @property {typeof import('./volatility-utils').roundPrice} roundPrice
@@ -165,10 +165,8 @@ const createDryRunFillHandlers = ({
         try {
           await resetCycle();
         } finally {
-          recordCycleForSizeOptimizer({
-            stepsUsed: cycleBuysAtClose,
-            capitalDeployed: body.costBasis,
-          }).catch(() => {}).finally(resaveAfterSizeOptimizerDryRun);
+          recordCycleForSizeOptimizer({ stepsUsed: cycleBuysAtClose })
+            .catch(() => {}).finally(resaveAfterSizeOptimizerDryRun);
         }
       }
     } else {

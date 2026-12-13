@@ -18,7 +18,11 @@ const net = require('node:net');
 const { once } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-const { WebSocketServer, OPEN, CLOSING, CLOSED } = require('../src/ipc/ws-server');
+const { WebSocketServer, OPEN } = require('../src/ipc/ws-server');
+
+// RFC 6455 readyState values for CLOSING and CLOSED (not exported by the module).
+const CLOSING = 2;
+const CLOSED = 3;
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const acceptFor = (key) => crypto.createHash('sha1').update(key + GUID).digest('base64');
@@ -139,12 +143,10 @@ const serverWithRecorder = async (options = {}) => {
   const started = await listen(options);
   const connections = [];
   started.server.on('connection', (connection, req) => {
-    const record = { connection, req, messages: [], closes: [], errors: [], pings: [], pongs: [] };
+    const record = { connection, req, messages: [], closes: [], errors: [] };
     connection.on('message', (data, isBinary) => record.messages.push({ data, isBinary }));
     connection.on('close', (code, reason) => record.closes.push({ code, reason }));
     connection.on('error', (err) => record.errors.push(err));
-    connection.on('ping', (data) => record.pings.push(data));
-    connection.on('pong', (data) => record.pongs.push(data));
     connections.push(record);
   });
   return { ...started, connections };
@@ -250,18 +252,16 @@ describe('ws-server data frames', () => {
     assert.equal(pong.payload.toString(), 'keepalive');
     await until(() => connections[0]?.messages.length === 1, 'fragmented message');
     assert.deepEqual(connections[0].messages[0], { data: 'hello world', isBinary: false });
-    assert.deepEqual(connections[0].pings.map(String), ['keepalive']);
   });
 
-  it('echoes ping payloads as pongs and surfaces unsolicited pongs without replying', async () => {
-    const { port, connections } = await serverWithRecorder();
+  it('echoes ping payloads as pongs and does not answer unsolicited pongs', async () => {
+    const { port } = await serverWithRecorder();
     const { socket, reader } = await rawHandshake(port);
     socket.write(frame(0xa, 'unsolicited'));
     socket.write(frame(0x9, ''));
     const pong = await reader.next();
     assert.equal(pong.opcode, 0xa);
     assert.equal(pong.payload.length, 0);
-    assert.deepEqual(connections[0].pongs.map(String), ['unsolicited']);
     assert.equal(reader.frames.length, 0, 'a pong must not be answered');
   });
 });

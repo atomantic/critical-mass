@@ -104,7 +104,7 @@ const makeEngine = ({ cancelResult, adapter = {}, executor = {}, productDetails 
     markSettled: () => {},
     removeBodyTracking: () => {},
     handleOrderFill: () => {},
-    getPendingCounts: () => ({ total: 0 }),
+    getPendingCounts: () => ({ total: 0 }), getPendingLadderOrders: () => [],
     getOrderPlacedAt: () => null,
     isLadderOrder: () => false,
     ...executor,
@@ -253,7 +253,7 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
           return { success: true, orderId: `tp-new-${placed.length}` };
         },
         // Force findMergeTarget to pick the single existing body.
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     });
 
@@ -590,7 +590,7 @@ const runMergeSnapshotStaleCancel = async ({ pair, staleCancel, adapter = {}, ex
     executor: {
       cancelBodyTpOrder: async () => (++cancelCalls === 1 ? { cancelled: true, filled: false, filledSize: 0 } : staleCancel),
       // Force findMergeTarget to pick the single existing body.
-      getPendingCounts: () => ({ total: 1_000_000 }),
+      getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       ...executor,
     },
   });
@@ -717,7 +717,7 @@ describe('#744 merge-snapshot stale-TP cancel books an execution during the canc
           }
           return secondCancel;
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     }));
     seedBuy(eng);
@@ -974,7 +974,7 @@ describe('#770 buy-merge #227 cancel-with-execution after an in-flight snapshot 
           }
           return { cancelled: true, filled: false, filledSize: 0 };
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     }));
     seedBuy(eng);
@@ -1081,7 +1081,7 @@ describe('#770 buy-merge #227 cancel-with-execution after an in-flight snapshot 
           }
           return { cancelled: true, filled: false, filledSize: 0 };
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     }));
     seedBuy(eng);
@@ -1152,7 +1152,7 @@ describe('#770 buy-merge #227 cancel-with-execution after an in-flight snapshot 
           }
           return { cancelled: true, filled: false, filledSize: 0 };
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     }));
     seedBuy(eng);
@@ -1202,7 +1202,7 @@ describe('#770 buy-merge #227 cancel-with-execution after an in-flight snapshot 
           }
           return { cancelled: true, filled: false, filledSize: 0 };
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     }));
     seedBuy(eng);
@@ -1260,7 +1260,7 @@ describe('#770 a stale TP that sells the whole body is never booked as a partial
       },
       executor: {
         cancelBodyTpOrder: async () => { cancelCalls += 1; return { cancelled: true, filled: false, filledSize: 0 }; },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     });
     seedBuy(eng);
@@ -1319,7 +1319,7 @@ describe('#1123 merge-snapshot sell settlement is complete before stale-TP recov
           };
           return staleCancel;
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
       },
     });
     engRef = eng;
@@ -1367,7 +1367,7 @@ describe('#1123 merge-snapshot sell settlement is complete before stale-TP recov
           }
           return { cancelled: false, filled: true, filledSize: 0.005 };
         },
-        getPendingCounts: () => ({ total: 1_000_000 }),
+        getPendingCounts: () => ({ total: 1_000_000 }), getPendingLadderOrders: () => [],
         handleOrderFill: (orderId) => log.push(`ack:${orderId}`),
       },
     }));
