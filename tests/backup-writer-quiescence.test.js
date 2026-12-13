@@ -230,6 +230,21 @@ describe('engine backup producer pause and drain', () => {
     await new Promise((r) => setImmediate(r)); assert.equal(done, false);
     gate.resolve(); assert.equal((await draining).drained, true);
   });
+  it('leaves no waiter behind when a drain times out', async () => {
+    const hung = deferred();
+    const writer = trackPendingWrite('hung', () => hung.promise);
+    let evaluations = 0;
+    const drain = await drainPendingWrites(0, () => { evaluations++; return true; });
+    assert.equal(drain.drained, false);
+    assert.deepEqual(drain.pending.map((w) => w.label), ['hung']);
+    const settledEvaluations = evaluations;
+    // A live waiter would re-select its cohort on this park/unpark.
+    await trackPendingWrite('parker', () => parkPendingWrites(Promise.resolve()));
+    hung.resolve();
+    await writer;
+    await settle();
+    assert.equal(evaluations, settledEvaluations);
+  });
 });
 
 // Quiesce in place (#1909, #1945): live engines are held, never stopped or rebuilt.

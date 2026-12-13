@@ -98,38 +98,32 @@ const drainPendingWrites = async (timeoutMs = 30_000, matches = () => true) => {
   const entries = [...pending].filter(matches);
   if (entries.length === 0) return { drained: true, pending: [] };
 
-  /** @type {NodeJS.Timeout|undefined} */
-  let timer = undefined;
-  const expired = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
-    // This timer resolves an awaited drain; it must keep the process alive
-    // even when the outstanding writer has no active event-loop handles.
-  });
+  let timedOut = false;
+  /** @type {() => void} */
+  let wake = () => {};
+  // The timer ends the loop, so a timed-out drain leaves no waiter behind. It
+  // must keep the process alive even when the outstanding writer has no active
+  // event-loop handles.
+  const timer = setTimeout(() => { timedOut = true; wake(); }, timeoutMs);
   // allSettled: a cycle that rejected has stopped writing, which is what we need.
   // A park/unpark re-evaluates the cohort: `matches` may select on isParkedWrite.
-  const settled = (async () => {
-    let batch = entries;
-    while (batch.length) {
-      /** @type {() => void} */
-      let wake = () => {};
-      const parkChanged = new Promise((resolve) => { wake = () => resolve(undefined); });
-      parkWaiters.add(wake);
-      try {
-        await Promise.race([Promise.allSettled(batch.map((e) => e.promise)), parkChanged]);
-      } finally {
-        parkWaiters.delete(wake);
-      }
-      batch = [...pending].filter(matches);
+  let batch = entries;
+  while (!timedOut && batch.length) {
+    const woken = new Promise((resolve) => { wake = () => resolve(undefined); });
+    parkWaiters.add(wake);
+    try {
+      await Promise.race([Promise.allSettled(batch.map((e) => e.promise)), woken]);
+    } finally {
+      parkWaiters.delete(wake);
     }
-    return true;
-  })();
-
-  const drained = await Promise.race([settled, expired]);
+    batch = [...pending].filter(matches);
+  }
   clearTimeout(timer);
 
-  return drained
-    ? { drained: true, pending: [] }
-    : { drained: false, pending: [...pending].filter(matches).map((e) => ({ label: e.label, runningMs: Date.now() - e.startedAt })) };
+  return {
+    drained: batch.length === 0,
+    pending: batch.map((e) => ({ label: e.label, runningMs: Date.now() - e.startedAt })),
+  };
 };
 
 module.exports = { trackPendingWrite, getPendingWrites, drainPendingWrites, parkPendingWrites, isParkedWrite };
