@@ -27,11 +27,11 @@ const { findInvalidManualTradesReason } = require('../storage/persisted-payload-
  * @typedef {Object} ManualTrade
  * @property {number} [buyQuoteAmount] - Quote amount of the buy fills
  * @property {string} id
- * @property {string} sellOrderId
- * @property {number} sellPrice
- * @property {number} sellSize
- * @property {number} sellQuoteAmount
- * @property {number} sellTimestamp
+ * @property {string|null} sellOrderId - null on buy-first trades
+ * @property {number|null} sellPrice
+ * @property {number|null} sellSize
+ * @property {number|null} sellQuoteAmount
+ * @property {number|null} sellTimestamp
  * @property {string[]} sellFillTradeIds
  * @property {string|null} buyOrderId
  * @property {number|null} buyPrice
@@ -142,7 +142,10 @@ const STATUS = Object.freeze({
   DISMISSED: 'dismissed',
 });
 
-/** @returns {RecoveryAttempt} */
+/**
+ * @param {{orderId: string, kind: 'placed'|'linked', price?: number|null, size?: number|null, startedAt?: number|null}} args
+ * @returns {RecoveryAttempt}
+ */
 const newAttempt = ({ orderId, kind, price = null, size = null, startedAt = Date.now() }) => ({
   orderId,
   kind,
@@ -728,7 +731,7 @@ const createManualTradeStore = (exchange, pair) => {
     trade.recoveryIntent = null;
     const now = Date.now();
     normalizeRecoveryAttempts(trade);
-    trade.recoveryAttempts.push(newAttempt({ orderId: buyOrderId, kind: 'placed', price: buyPrice, size: buySize, startedAt: now }));
+    /** @type {RecoveryAttempt[]} */ (trade.recoveryAttempts).push(newAttempt({ orderId: buyOrderId, kind: 'placed', price: buyPrice, size: buySize, startedAt: now }));
     trade.buyOrderId = buyOrderId;
     trade.buyPrice = buyPrice;
     trade.buySize = buySize;
@@ -753,7 +756,7 @@ const createManualTradeStore = (exchange, pair) => {
     if (!trade) return null;
 
     normalizeRecoveryAttempts(trade);
-    trade.recoveryAttempts.push(newAttempt({ orderId: buyOrderId, kind: 'linked' }));
+    /** @type {RecoveryAttempt[]} */ (trade.recoveryAttempts).push(newAttempt({ orderId: buyOrderId, kind: 'linked' }));
     trade.buyOrderId = buyOrderId;
     trade.status = STATUS.BUY_PENDING;
     trade.lastCheck = null;
@@ -784,7 +787,7 @@ const createManualTradeStore = (exchange, pair) => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
     normalizeRecoveryAttempts(trade);
-    const attempt = trade.recoveryAttempts.find((a) => a.orderId === trade.buyOrderId && !a.outcome);
+    const attempt = /** @type {RecoveryAttempt[]} */ (trade.recoveryAttempts).find((a) => a.orderId === trade.buyOrderId && !a.outcome);
     if (!attempt) return null;
 
     const now = Date.now();
@@ -879,8 +882,8 @@ const createManualTradeStore = (exchange, pair) => {
         orderId: row.orderId,
         note: typeof row.note === 'string' ? row.note : (typeof existing.note === 'string' ? existing.note : ''),
         recordedAt: Number.isFinite(row.recordedAt)
-          ? row.recordedAt
-          : (Number.isFinite(existing.recordedAt) ? existing.recordedAt : Date.now()),
+          ? /** @type {number} */ (row.recordedAt)
+          : (Number.isFinite(existing.recordedAt) ? /** @type {number} */ (existing.recordedAt) : Date.now()),
       };
       const clientOrderId = typeof row.clientOrderId === 'string' && row.clientOrderId
         ? row.clientOrderId

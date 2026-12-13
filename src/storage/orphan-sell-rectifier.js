@@ -143,7 +143,7 @@ const planUntrackedSellRectification = ({
     }
     const { body, sizeDiff } = owner;
     if (!claims.has(body)) claims.set(body, []);
-    claims.get(body).push({ order, sizeDiff });
+    /** @type {any[]} */ (claims.get(body)).push({ order, sizeDiff });
   }
 
   for (const [body, claimed] of claims) {

@@ -328,7 +328,7 @@ const createManualTradeImporter = ({
       const invalidLink = await verifyOrderIdentity(null, existingBuyOrderId, 'buy');
       if (invalidLink) return fail(invalidLink);
     }
-    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, sellFills, sellOrderId, 'sell', quoteCurrency);
+    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (sellFills), sellOrderId, 'sell', quoteCurrency);
     fillLedger.persist();
 
     // Idempotent by sellOrderId — a retry returns the existing record.
@@ -398,6 +398,7 @@ const createManualTradeImporter = ({
       return { blocked: true, error };
     };
 
+    /** @type {import('../types').OrderDetails|null} */
     let found = null;
     for (let attempt = 0; ; attempt++) {
       try {
@@ -441,7 +442,7 @@ const createManualTradeImporter = ({
     const trade = store.getById(tradeId);
     if (!trade?.recoveryIntent) return null;
     const resolved = await reconcileRecoveryIntent(trade);
-    return resolved.blocked ? resolved.error : null;
+    return resolved.blocked ? /** @type {string} */ (resolved.error) : null;
   };
 
   /**
@@ -467,6 +468,7 @@ const createManualTradeImporter = ({
     }
 
     let result;
+    /** @type {string|null} */
     let ambiguous = null;
     try {
       result = await adapter.placeLimitBuy(productId, size, price, { postOnly: false, clientOrderId: intent.clientOrderId });
@@ -607,7 +609,7 @@ const createManualTradeImporter = ({
     }
 
     const remainingBefore = getUncoveredSize(trade);
-    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, buyFills, buyOrderId, 'buy', quoteCurrency);
+    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
     if (buyFills.length > 0) {
       // Pair the buy to its sell so it is not counted as an open position.
       fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId: trade.sellOrderId });
@@ -762,7 +764,7 @@ const createManualTradeImporter = ({
     if (existing) return { bodyId: existing.id, tier: existing.tier };
     saved.position.celestialBodies.push(body);
     syncPositionState(saved.position, saved.position.celestialBodies);
-    saveFundRegimeState(exchange, pair, saved);
+    saveFundRegimeState(exchange, /** @type {string} */ (pair), saved);
     return { bodyId: body.id, tier: body.tier };
   };
 
@@ -786,7 +788,7 @@ const createManualTradeImporter = ({
    * @param {string} buyOrderId
    * @param {string|null|undefined} bodyId - Expected id (intent or ledger)
    * @param {boolean} [closingSaleOnly] - Require a completed TP booking for status checks
-   * @returns {{bodyId: string, tier?: string, live: true, tpOrderId?: string, tpPrice?: number} | {bodyId: string, live: false, sellOrderId: string, tier?: undefined} | null}
+   * @returns {{bodyId: string, tier?: string, live: true, tpOrderId?: string|null, tpPrice?: number} | {bodyId: string, live: false, sellOrderId: string, tier?: undefined} | null}
    */
   const findCommittedBody = (buyOrderId, bodyId, closingSaleOnly = false) => {
     const persisted = loadFundRegimeState(exchange, pair).position?.celestialBodies
@@ -904,8 +906,8 @@ const createManualTradeImporter = ({
     markReshaped(body, Date.now());
     const hadTp = !!body.tpOrderId;
     if (hadTp) body.needsTpReprice = true;
-    syncPositionState(saved.position, saved.position.celestialBodies);
-    saveFundRegimeState(exchange, pair, saved);
+    syncPositionState(saved.position, /** @type {import('../regime/celestial-hierarchy').CelestialBody[]} */ (saved.position.celestialBodies));
+    saveFundRegimeState(exchange, /** @type {string} */ (pair), saved);
     return { success: true, bodyId: body.id, tier: body.tier, needsTpReprice: hadTp };
   };
 
@@ -947,7 +949,7 @@ const createManualTradeImporter = ({
     const quoteCurrency = getFundQuoteCurrency();
     const invalidBuy = validateAdapterFills(buyFills, buyOrderId, 'buy', quoteCurrency);
     if (invalidBuy) return fail(invalidBuy);
-    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, buyFills, buyOrderId, 'buy', quoteCurrency);
+    const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
     fillLedger.persist();
 
     const avgBuyPrice = averagePrice(totalQuote, totalSize);
@@ -1429,8 +1431,8 @@ const createManualTradeImporter = ({
     // another sell's lock) may have claimed an order while the fetches ran.
     const conflict = findPairOwnershipConflict(buyOrderId, sellOrderId);
     if (conflict) return fail(conflict);
-    const buyTotals = ingestAdapterFills(fillLedger, buy.fills, buyOrderId, 'buy', quoteCurrency);
-    const sellTotals = ingestAdapterFills(fillLedger, sell.fills, sellOrderId, 'sell', quoteCurrency);
+    const buyTotals = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buy.fills), buyOrderId, 'buy', quoteCurrency);
+    const sellTotals = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (sell.fills), sellOrderId, 'sell', quoteCurrency);
 
     // Link buy fills to their sell so the cycle is closed for P&L.
     fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId });

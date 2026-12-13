@@ -7,6 +7,18 @@
     "src/ledger/fill-ledger*.js",
     "src/regime/regime-*-booking.js",
     "src/ledger/apy-calculator.js",
+    "src/ledger/manual-trade-import.js",
+    "src/ledger/manual-trades.js",
+    "src/ledger/sync-fills.js",
+    "src/ledger/fill-drift-classifier.js",
+    "src/regime/regime-sell-fill.js",
+    "src/regime/regime-entry.js",
+    "src/regime/body-split.js",
+    "src/regime/ladder-calculator.js",
+    "src/regime/ladder-admission.js",
+    "src/regime/risk-manager.js",
+    "src/regime/regime-reconcile.js",
+    "src/regime/regime-startup-recovery.js",
     "src/regime/recovery-targets.js",
     "shared/*.mjs"
   ]
