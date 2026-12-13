@@ -508,6 +508,9 @@ const createTpOptimizer = (exchange, config, callbacks = {}, productId) => {
     const spreadFloor = Math.min(Math.max(newTpMin * 1.5, roundedSpreadFloor), absoluteMax);
     newTpMax = clamp(Math.round(newTpMax * 10000) / 10000, spreadFloor, absoluteMax);
 
+    // Rate limiting and rounding can land back on the current values.
+    if (newTpMin === currentTpMin && newTpMax === currentTpMax) return null;
+
     // Preserve the configured base profit allocation (default 0.5).
     // The sizer applies tier scaling and the effective cap at TP placement.
     const currentHoldbackRatio = config.holdbackRatio ?? 0.5;

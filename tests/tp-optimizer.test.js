@@ -240,6 +240,13 @@ describe('tp-optimizer refuses to propose an adjustment', () => {
     assert.equal(optimizer._calculateAdjustment(), null);
   });
 
+  it('does not rewrite the current values when the limited step rounds away', () => {
+    const optimizer = makeOptimizer({ tpMaxChangePercent: 0.001 });
+    feedCycles(optimizer, 4.9, 15);
+
+    assert.equal(optimizer._calculateAdjustment(), null);
+  });
+
   it('still adjusts when the rate limit equals the 5% noise threshold', () => {
     const optimizer = makeOptimizer({ tpMaxChangePercent: 5, tpMinPercent: 0.1, tpMaxPercent: 1.0 });
     feedCycles(optimizer, 4.9, 15);
