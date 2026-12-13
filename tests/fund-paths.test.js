@@ -166,10 +166,11 @@ describe('fund-paths ownership (issue #1973)', () => {
 
     const helpers = PATH_HELPERS.join('|');
     // `migration.<helper>`, `mock.method(migration, '<helper>'` and
-    // `require('…/migration').<helper>` all stop redirecting silently.
+    // `require('…/backup-legacy-layout').<helper>` all stop redirecting silently.
+    const alias = '(?:migration|legacyLayout|backupLegacyLayout)\\w*';
     const offending = new RegExp(
-      `(?:\\bmigration\\w*\\s*\\.\\s*(?:${helpers})\\b)` +
-      `|(?:method\\(\\s*migration\\w*\\s*,\\s*['"](?:${helpers})['"])` +
+      `(?:\\b${alias}\\s*\\.\\s*(?:${helpers})\\b)` +
+      `|(?:method\\(\\s*${alias}\\s*,\\s*['"](?:${helpers})['"])` +
       `|(?:src/backup/backup-legacy-layout['"]\\s*\\)\\s*\\.\\s*(?:${helpers})\\b)` +
       `|(?:\\{[^}]*\\b(?:${helpers})\\b[^}]*\\}\\s*=\\s*require\\([^)]*src/backup/backup-legacy-layout['"]\\))`,
     );
