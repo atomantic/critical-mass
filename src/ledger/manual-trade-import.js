@@ -29,6 +29,7 @@ const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manu
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { getBaseCurrency } = require('../config/config-utils');
+const { tradeEvents } = require('../trade-events');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const { hasOrderExecution } = require('../engine/order-status');
 const { isFilledStatus, isCancelledStatus, sleep } = require('../shared-utils');
@@ -641,6 +642,15 @@ const createManualTradeImporter = ({
       message,
     });
     if (!settled) return checkFailed(`Buy order ${buyOrderId} has no open recovery attempt on manual trade ${tradeId}`);
+
+    // The attempt closes exactly once, so this is the one notification for it
+    // whether an operator or the reconcile tick ran the check (issue #3090).
+    const eventData = { pair, tradeId, orderId: buyOrderId, assetAmount: totalSize };
+    if (filled || settled.status === STATUS.COMPLETED) {
+      tradeEvents.emitTradeEvent('manual_recovery_filled', exchange, `${message}: ${totalSize} ${baseCurrency} on ${pair}`, eventData);
+    } else {
+      tradeEvents.emitTradeEvent('manual_recovery_cancelled', exchange, `${message} (${pair})`, eventData);
+    }
 
     if (settled.status === STATUS.COMPLETED) {
       log.info(`ℹ️ ✅ [${exchange}] Manual trade completed: sold ${trade.sellSize} @ $${trade.sellPrice.toFixed(2)}, bought back ${settled.buySize} @ $${settled.buyPrice.toFixed(2)}`, {

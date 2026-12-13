@@ -1765,6 +1765,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     } catch (err) {
       logger.error(`❌ [${exchange}] Recovery pass failed: ${err.message}`, { error: err.message });
     }
+    if (!isRunning) return;
+    // Last, so a slow manual-order lookup never delays the engine's own TPs.
+    try {
+      await callbacks.settlePendingManualTrades?.();
+    } catch (err) {
+      logger.error(`❌ [${exchange}] Pending manual trade check failed: ${err.message}`, { error: err.message });
+    }
   };
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
