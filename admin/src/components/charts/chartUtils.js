@@ -19,7 +19,10 @@ export function formatPriceCompact(value) {
 // Ticks carry no unit (the margins are fixed); labels name the currency.
 export const priceTickFormatter = (quoteCurrency) => isUsdQuote(quoteCurrency)
   ? formatPriceCompact
-  : (value) => formatPriceCompact(value).replace('$', '')
+  // Crypto quotes price far below a cent, where fixed decimals collapse ticks.
+  : (value) => value && Math.abs(value) < 0.01
+    ? value.toLocaleString('en-US', { maximumSignificantDigits: 4 })
+    : formatPriceCompact(value).replace('$', '')
 
 // Shared recharts axis tick + grid styles (dark theme)
 export const AXIS_TICK = { fontSize: 10, fill: '#9ca3af' }

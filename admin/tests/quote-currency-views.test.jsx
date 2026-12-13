@@ -17,6 +17,7 @@ import FillRecalculation from '../src/components/regime/FillRecalculation'
 import CelestialTooltip from '../src/components/celestial/CelestialTooltip'
 import RegimePriceChart from '../src/components/charts/RegimePriceChart'
 import VolatilityChart from '../src/components/charts/VolatilityChart'
+import { priceTickFormatter } from '../src/components/charts/chartUtils'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -171,6 +172,14 @@ describe('Overview summary bar with mixed quotes', () => {
     expect(apy.getByText('EUR').parentElement.textContent).toContain('10.0%')
     expect(within(capital).getByText('EUR').parentElement.textContent).toContain('250.00 EUR')
     expect(screen.getByText('Total Realized (USD / EUR + Reserves)')).toBeTruthy()
+  })
+
+  it('names a single non-USD currency outside the truncatable amounts', () => {
+    funds.statuses = { 'BTC-EUR': status(250, 7) }
+    renderFunds(['BTC-EUR'])
+
+    expect(within(tile('Capital')).getByText('EUR')).toBeTruthy()
+    expect(priceTickFormatter('BTC')(0.000002)).toBe('0.000002')
   })
 
   it('adds USD-pegged quotes together as one total', () => {

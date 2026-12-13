@@ -165,7 +165,7 @@ function VolatilityChart({
             ))}
             {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
             {!isUsdQuote(quoteCurrency) && <text x={-chart.margin.left} y={-8} fill="#9ca3af" fontSize="10px">ATR ({quoteLabel})</text>}
-            <path d={chart.atr5mArea}fill="rgba(139, 92, 246, 0.2)" />
+            <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
             <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
             <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
             <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} />

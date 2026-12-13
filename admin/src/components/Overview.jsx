@@ -85,9 +85,10 @@ function summarizeQuoteGroup(quoteLabel, cards) {
   }
 }
 
-// Separates and names the currencies inside a summary tile (amounts can be
-// truncated, taking their unit with them); a single currency adds no markup.
-const QuoteSection = ({ label, mixed, children }) => mixed ? (
+// Separates and names the currencies inside a summary tile. `truncates` marks a
+// tile whose amounts can lose their trailing unit, so a lone non-USD quote is
+// named there too. A USD-only tile adds no markup.
+const QuoteSection = ({ label, mixed, truncates, children }) => mixed || (truncates && label !== 'USD') ? (
   <div className="mt-2">
     <div className="text-2xs font-medium text-gray-400">{label}</div>
     {children}
@@ -424,7 +425,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Capital</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
               <div className="text-base sm:text-lg font-bold text-white truncate">{formatMoney(totals.deployed)}</div>
               <div className="text-xs text-gray-400">deployed</div>
               <div className="text-sm text-cyan-400 truncate">{formatMoney(totals.available)}</div>
@@ -435,7 +436,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
               <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
                 {formatMoney(totals.unrealized, { signed: true })}
               </div>

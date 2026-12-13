@@ -141,7 +141,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
             <PanelErrorBoundary title="Price chart">
-              <RegimePriceChart quoteCurrency={quoteCurrency} priceData={priceHistory}regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
+              <RegimePriceChart quoteCurrency={quoteCurrency} priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
             </PanelErrorBoundary>
           )}
         </>
