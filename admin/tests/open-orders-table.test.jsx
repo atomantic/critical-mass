@@ -77,6 +77,14 @@ describe('OpenOrdersTable', () => {
     expect(cells[headers.findIndex(header => header.textContent === 'Age')].textContent).toBe(formatTimestamp(buy.timestamp))
   })
 
+  it('shows each sell order average cost basis under its price', () => {
+    const { rerender } = render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [sellOrder, entryOrder] })} />)
+    expect(screen.getByText('avg. $50,000.00')).toBeTruthy()
+
+    rerender(<OpenOrdersTable {...baseProps({ pendingOrdersList: [{ ...sellOrder, estCostBasis: null }, entryOrder] })} />)
+    expect(screen.queryByText(/^avg\. /)).toBeNull()
+  })
+
   it('shows the size-weighted cost basis for the sell orders included in Totals', () => {
     const bodyOrder = {
       ...sellOrder, orderId: 'body-tp', type: 'body_tp', size: 0.03, price: 65000,

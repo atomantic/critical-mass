@@ -1,0 +1,1 @@
+- Open Orders now shows each take-profit order's average cost basis (`avg.`) under its limit price.
