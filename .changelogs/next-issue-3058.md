@@ -1,0 +1,1 @@
+- Caution, trend and macro take-profit multipliers now change placed take-profits. Before, the take-profit minimum usually overrode them; they now apply on top of it, and a multiplier below 1 never takes a take-profit under the minimum. Most take-profits widen while a fund is in CAUTION (by 1.5× at the default).
