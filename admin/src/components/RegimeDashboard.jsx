@@ -148,7 +148,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         <>
           {/* Live Status Bar */}
           <PanelErrorBoundary title="Live status">
-            <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset}market={market} position={position} config={config}
+            <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
               macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch} />
           </PanelErrorBoundary>
