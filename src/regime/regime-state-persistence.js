@@ -123,6 +123,15 @@ const createEngineStatePersistence = ({
   };
 
   /**
+   * Hydrate the macro detector as soon as the position is loaded: every save
+   * copies the detector's state back over `positionState.macroRegime`, and
+   * startup recovery saves (and prices TPs) before the detector starts.
+   */
+  const restoreMacroState = () => {
+    if (positionState.macroRegime) ctx.macroRegime?.restoreState(positionState.macroRegime);
+  };
+
+  /**
    * Load dry-run state from disk
    * @returns {boolean} Whether state was loaded
    */
@@ -140,6 +149,7 @@ const createEngineStatePersistence = ({
     // Restore position state
     if (savedState.position) {
       replacePositionState({ ...createInitialPositionState(), ...savedState.position });
+      restoreMacroState();
       restoreEpisodeState(positionState);
     }
 
@@ -497,6 +507,7 @@ const createEngineStatePersistence = ({
     }
 
     replacePositionState({ ...createInitialPositionState(), ...savedState.position });
+    restoreMacroState();
     if (savedState.regime) {
       regimeDetector.restoreState(savedState.regime);
     }

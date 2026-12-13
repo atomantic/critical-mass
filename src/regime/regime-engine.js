@@ -82,6 +82,8 @@ const { LIVE_STATE_SAVE_INTERVAL_MS, DRY_RUN_STATE_SAVE_INTERVAL_MS } = require(
 /** Interval between periodic metrics/regime-classification updates (ms) */
 const METRICS_INTERVAL_MS = 60000;
 const HOURLY_SUMMARY_EVENT_MS = 60 * 60 * 1000;
+/** Oldest ticker/trade price the macro score may use in place of the last hourly close. */
+const MACRO_LIVE_PRICE_MAX_AGE_MS = 5 * 60 * 1000;
 // How long the TP safety net may defer to merges/reconciles/fills before it
 // warns (and then at most this often).
 const TP_SAFETY_NET_DEFERRED_WARN_MS = 10 * 60 * 1000;
@@ -502,10 +504,14 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     });
   };
 
+  // A quiet or dropped feed must not outrank the hourly candle close.
+  const getLiveMacroPrice = () => (
+    Date.now() - marketState.lastUpdate <= MACRO_LIVE_PRICE_MAX_AGE_MS ? marketState.lastPrice : 0
+  );
+  const buildMacroRegime = () => createMacroRegime(exchange, config, adapter, productId, getLiveMacroPrice);
+
   // Create Macro Regime detector (multi-timeframe EMA overlay)
-  let macroRegime = config.macroEnabled
-    ? createMacroRegime(exchange, config, adapter, productId)
-    : null;
+  let macroRegime = config.macroEnabled ? buildMacroRegime() : null;
 
   let isRunning = false;
   let isStarting = false; // reentrancy guard for start() (#113)
@@ -916,8 +922,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
     // Read the latest settings after the asynchronous startup work.
     if (config.macroEnabled) {
-      macroRegime ??= createMacroRegime(exchange, config, adapter, productId);
-      if (positionState.macroRegime) macroRegime.restoreState(positionState.macroRegime);
+      // An instance that already exists was hydrated when the position loaded.
+      if (!macroRegime) {
+        macroRegime = buildMacroRegime();
+        if (positionState.macroRegime) macroRegime.restoreState(positionState.macroRegime);
+      }
       macroRegime.start();
     } else {
       macroRegime = null;
@@ -2101,7 +2110,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         // under the new macro setting before it can submit.
         invalidateEntryAdmission();
         if (config.macroEnabled) {
-          macroRegime = createMacroRegime(exchange, config, adapter, productId);
+          macroRegime = buildMacroRegime();
           macroRegime.start();
         } else {
           macroRegime.stop();
