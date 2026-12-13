@@ -9,7 +9,7 @@ const COINBASE_ADVANCED_BTC_1M_URL = 'https://api.coinbase.com/api/v3/brokerage/
 
 /**
  * @param {number} startSec unix seconds, inclusive
- * @param {number} endSec unix seconds, exclusive end of the request window
+ * @param {number} endSec unix seconds, sent as Coinbase's `end` parameter unchanged
  * @param {number} limit at most 300 candles per request
  * @returns {string}
  */
