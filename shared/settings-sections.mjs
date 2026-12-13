@@ -24,11 +24,13 @@ export const notifications = (() => {
     // One boolean per switch in the shared event catalog.
     events: notificationEventDefaults(),
     rateLimitMs: 5000,
+    dailySummaryEnabled: true,
     dailySummaryHour: 20,
     quietHours: { enabled: false, start: 23, end: 7 },
   }
   const schema = {
     enabled: { type: 'boolean' },
+    dailySummaryEnabled: { type: 'boolean' },
     dailySummaryHour: hour,
     // Telegram allows about one message a second per chat; the ceiling is the timer limit.
     rateLimitMs: { type: 'number', min: 1000, max: 2147483647, integer: true },

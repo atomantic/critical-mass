@@ -27,6 +27,9 @@ const {
   computeDailySummaryDelay,
   CRITICAL_EVENTS,
 } = require('../src/gateway/notifier');
+const { STATE_FILE } = require('../src/gateway/daily-summary');
+
+const { existsSync: realExistsSync, readFileSync: realReadFileSync } = fs;
 
 // issue #397 — Telegram's legacy Markdown parse_mode rejects unescaped
 // reserved characters with an HTTP 400 "can't parse entities" error, which
@@ -115,15 +118,38 @@ describe('formatFundSummaryLines multi-fund daily summary (issue #397)', () => {
     const lines = formatFundSummaryLines('kraken', 'BTC-USD', {}, { productId: 'BTC-USD' });
     assert.match(lines[0], /N\/A/);
     assert.match(lines[1], /0\.00000000 BTC/);
-    assert.match(lines[2], /\$0\.00/);
-    assert.match(lines[3], /Cycles: 0, Current buys: 0/);
+    assert.match(lines[2], /n\/a \(first summary\)/);
+    assert.match(lines[6], /\$0\.00/);
+    assert.match(lines[7], /Cycles: 0, Current buys: 0/);
   });
 
-  it('formats realized P&L and position quantity for a healthy fund', () => {
-    const lines = formatFundSummaryLines('coinbase', 'SOL-USDC', state, { productId: 'SOL-USDC' });
+  it('formats position, delta since the baseline, fills, reserves at mark and unrealized P&L', () => {
+    const lines = formatFundSummaryLines('coinbase', 'SOL-USDC', {
+      ...state,
+      market: { lastPrice: 100 },
+      position: { ...state.position, realizedAssetPnL: 0.5, unrealizedPnL: -4.5 },
+    }, { productId: 'SOL-USDC' }, {
+      baseline: { date: new Date(2024, 0, 1, 20).toISOString(), realizedPnL: 100 },
+      fills: [{ orderId: 'a', side: 'buy' }, { orderId: 'a', side: 'buy' }, { orderId: 'b', side: 'sell' }],
+    });
     assert.match(lines[1], /0\.25000000 SOL/);
-    assert.match(lines[2], /\$123\.45/);
-    assert.match(lines[3], /Cycles: 3, Current buys: 2/);
+    assert.match(lines[2], /since Jan 1.*: \+\$23\.45$/);
+    assert.match(lines[3], /: 2 \(1 buy, 1 sell\)$/);
+    assert.match(lines[4], /0\.50000000 SOL \(\$50\.00\)/);
+    assert.match(lines[5], /-\$4\.50/);
+    assert.match(lines[6], /\$123\.45/);
+    assert.match(lines[7], /Cycles: 3, Current buys: 2/);
+  });
+
+  it('uses the quote currency, never $, for a BTC-quoted fund', () => {
+    const lines = formatFundSummaryLines('coinbase', 'ETH-BTC', {
+      market: { lastPrice: 0.05 },
+      position: { totalAsset: 2, realizedPnL: 0.003, realizedAssetPnL: 0.1, unrealizedPnL: -0.0002 },
+    }, { productId: 'ETH-BTC' }, { baseline: { date: new Date().toISOString(), realizedPnL: 0.001 } });
+    assert.doesNotMatch(lines.join('\n'), /\$/);
+    assert.match(lines[2], /\+0\.00200000 BTC/);
+    assert.match(lines[4], /0\.00500000 BTC/);
+    assert.match(lines[5], /-0\.00020000 BTC/);
   });
 });
 
@@ -283,7 +309,7 @@ describe('TP notification switches cover celestial body events (issue #1031)', (
 // issue #2619 — these emitted types had no switch, so they were always delivered.
 describe('notification switches for the formerly unmutable events (issue #2619)', () => {
   const NEW_SWITCHES = [
-    'api_key_denied', 'entry_placed', 'ladder_placed', 'body_rollup',
+    'api_key_denied', 'body_rollup',
     'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_reactivated', 'fund_closed',
   ];
   const cfg = (events) => ({
@@ -354,6 +380,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     global.fetch = originalFetch;
     mock.restoreAll();
     configUtils._resetConfigCacheForTests();
+    fs.rmSync(STATE_FILE, { force: true });
   });
 
   /** Capture every fetch call; resolve `ok:true` unless `respond` overrides it. */
@@ -909,6 +936,104 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       assert.equal(calls.length, 0);
       assert.equal(notifier.getStats().isRunning, false);
     });
+  });
+
+  // issue #3093 — quiet hours hold non-critical events instead of dropping them.
+  const QUIET_CONFIG = { ...RUNNING_CONFIG, quietHours: { enabled: true, start: 23, end: 7 } };
+  const enableNightTimers = (t) => t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: new Date(2024, 0, 2, 2).getTime(),
+  });
+  const HOUR_MS = 60 * 60 * 1000;
+  /** Let reads of the saved notifier state reach the disposable test data dir. */
+  const keepStateFileReal = () => {
+    const { existsSync, readFileSync } = fs; // the config mocks
+    mock.method(fs, 'existsSync', (file) => (file === STATE_FILE ? realExistsSync : existsSync)(file));
+    mock.method(fs, 'readFileSync', (file, ...rest) => (file === STATE_FILE ? realReadFileSync : readFileSync)(file, ...rest));
+  };
+
+  it('delivers quiet-hours events in one digest when the window ends; critical events go at once', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    emit('buy_filled', 'HELD-ONE');
+    emit('tp_filled', 'HELD-TWO');
+    emit('fatal_error', 'URGENT');
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    await flushMicrotasks();
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].body.text, /URGENT/);
+    assert.doesNotMatch(calls[0].body.text, /HELD/);
+    assert.equal(notifier.getStats().queueDepth, 2);
+
+    t.mock.timers.tick(5 * HOUR_MS);
+    await flushMicrotasks();
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].body.text, /Quiet hours digest \(2\)[\s\S]*HELD-ONE[\s\S]*HELD-TWO/);
+    assert.equal(notifier.getStats().queueDepth, 0);
+  });
+
+  it('caps held events at 200 and reports how many were dropped', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+
+    for (let i = 0; i < 205; i++) emit('buy_filled', `held ${i};`);
+    t.mock.timers.tick(5 * HOUR_MS);
+    for (let i = 0; i < 20; i++) await flushMicrotasks();
+
+    const text = calls.map((call) => call.body.text).join('\n');
+    assert.match(text, /5 older notifications were dropped during quiet hours/);
+    assert.doesNotMatch(text, /held 4;/);
+    assert.match(text, /held 204;/);
+  });
+
+  it('keeps held events across a restart, and discards them when notifications are switched off', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', 'BEFORE-RESTART');
+    await notifier.stop();
+    assert.equal(calls.length, 0, 'a restart at night sends nothing');
+
+    notifier = createNotifier();
+    notifier.start();
+    t.mock.timers.tick(5 * HOUR_MS);
+    await flushMicrotasks();
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].body.text, /BEFORE-RESTART/);
+
+    t.mock.timers.tick(19 * HOUR_MS); // back to 02:00
+    await flushMicrotasks();
+    calls.length = 0;
+    emit('buy_filled', 'SWITCHED-OFF');
+    setupFsMocks({ ...QUIET_CONFIG, enabled: false });
+    keepStateFileReal();
+    notifier.updateConfig();
+    assert.deepEqual(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held, []);
+    assert.equal(notifier.getStats().queueDepth, 0);
+  });
+
+  it('releases held events when quiet hours are switched off', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', 'RELEASED');
+    setupFsMocks(RUNNING_CONFIG);
+    notifier.updateConfig();
+    await flushMicrotasks();
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].body.text, /RELEASED/);
   });
 
   it('updateConfig reschedules the daily summary when a changed dailySummaryHour takes effect while running', (t) => {

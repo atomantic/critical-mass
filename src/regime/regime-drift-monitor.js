@@ -23,6 +23,7 @@ const { getUnaccountedFills } = require('../ledger/sync-fills');
 const { createFillDriftClassifier } = require('../ledger/fill-drift-classifier');
 const { getBaseCurrency, getConfiguredFunds } = require('../config/config-utils');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
+const { tradeEvents } = require('../trade-events');
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 
@@ -193,6 +194,24 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   });
 
   /**
+   * Notify once when the fund's own fills first go missing and once when they
+   * are all back. The flag lives on positionState so a restart does not repeat
+   * the alert. An unclassified order may still be the fund's, so it holds off
+   * the all-clear.
+   */
+  const alertOnDriftChange = () => {
+    const drifting = fillDrift.own.orders > 0;
+    if (drifting === Boolean(positionState.ledgerDriftAlerted)) return;
+    if (!drifting && fillDrift.unknownOrders > 0) return;
+    positionState.ledgerDriftAlerted = drifting;
+    tradeEvents.emitTradeEvent('ledger_drift', exchange,
+      drifting
+        ? `Ledger drift: ${fillDrift.own.fills} fill(s) across ${fillDrift.own.orders} of this fund's order(s) are missing from the ledger (net ${fillDrift.own.netAsset} ${baseCurrency}). Import them from Manual Trades.`
+        : 'Ledger drift cleared: no missing fills for this fund.',
+      { pair: productId, ownOrders: fillDrift.own.orders, netAsset: fillDrift.own.netAsset });
+  };
+
+  /**
    * Detect-only sweep: ask the exchange for every fill since engine start and
    * report the ones the local ledger never recorded. Runs on its own timer
    * (fillDriftSweepMs), never under the reconcile lock.
@@ -265,6 +284,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
       },
       unknownOrders: classified.unknown.length,
     };
+    alertOnDriftChange();
 
     if (fillDrift.own.orders > 0) {
       logger.warn(

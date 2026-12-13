@@ -52,14 +52,16 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'cap_reached', label: 'Cap Reached', group: 'Critical', emoji: '🚫', critical: true, defaultEnabled: true },
   { key: 'fatal_error', label: 'Fatal Errors', group: 'Critical', emoji: '💥', critical: true, defaultEnabled: true },
   { key: 'api_key_denied', label: 'API Key Denied', group: 'Critical', emoji: '🔑', critical: true, defaultEnabled: true },
+  { key: 'ledger_drift', label: 'Ledger Drift', group: 'Critical', emoji: '🩸', critical: true, defaultEnabled: true },
 
   // Trading
   { key: 'buy_filled', label: 'Buy Filled', group: 'Trading', emoji: '🛒', defaultEnabled: true },
   { key: 'tp_filled', label: 'TP Filled', group: 'Trading', emoji: '💰', defaultEnabled: true },
   { key: 'tp_placed', label: 'TP Placed', group: 'Trading', emoji: '📤', defaultEnabled: false },
   { key: 'cycle_reset', label: 'Cycle Reset', group: 'Trading', emoji: '♻️', defaultEnabled: true },
-  { key: 'entry_placed', label: 'Entry Placed', group: 'Trading', emoji: '📥', defaultEnabled: true },
-  { key: 'ladder_placed', label: 'Ladder Placed', group: 'Trading', emoji: '🪜', defaultEnabled: true },
+  // One message per order: off for new configurations (src/config/settings/notification.js).
+  { key: 'entry_placed', label: 'Entry Placed', group: 'Trading', emoji: '📥', defaultEnabled: false },
+  { key: 'ladder_placed', label: 'Ladder Placed', group: 'Trading', emoji: '🪜', defaultEnabled: false },
   { key: 'body_rollup', label: 'Body Roll-up', group: 'Trading', emoji: '🧩', defaultEnabled: true },
   { key: 'body_split', label: 'Body Split', group: 'Trading', emoji: '✂️', defaultEnabled: true },
   { key: 'body_recovery_target', label: 'Recovery Target', group: 'Trading', emoji: '🧭', defaultEnabled: false },

@@ -240,6 +240,13 @@ function NotificationsConfig() {
                 />
               </div>
 
+              <ToggleSwitch
+                name="daily-summary-enabled"
+                label="Daily Summary"
+                checked={config.dailySummaryEnabled !== false}
+                onChange={next => setField('dailySummaryEnabled', next)}
+              />
+
               {/* Quiet hours */}
               <div>
                 <div className="flex items-center gap-3 mb-3">
@@ -249,7 +256,7 @@ function NotificationsConfig() {
                     checked={config.quietHours.enabled}
                     onChange={next => setField('quietHours', prev => ({ ...prev, enabled: next }))}
                   />
-                  <span className="text-xs text-gray-400">(enabled critical events still sent)</span>
+                  <span className="text-xs text-gray-400">(other events arrive in one digest afterwards; enabled critical events are sent at once)</span>
                 </div>
                 <p className="mb-3 text-xs text-gray-400">Start and end hours use server time ({config.timezone || 'timezone unavailable'}).</p>
                 {config.quietHours.enabled && (
