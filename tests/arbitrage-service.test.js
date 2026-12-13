@@ -22,13 +22,13 @@ const HEALTHY = {
 };
 const SLIPPED = { ...HEALTHY, BTCCAD: { bids: [[67_100, 0.5]], asks: [[67_200, 0.5], [134_500, 5]] } };
 
-const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null, beforeFetchBook = null, now = Date.now } = {}) => {
+const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePublicSources = false, savedState = null, beforeFetchBook = null, now = Date.now, spacingMs = 0, sleep = /** @type {(ms: number) => Promise<void>} */ (async () => {}) } = {}) => {
   let books = HEALTHY;
   let fail = false;
   const source = {
     id: 'kraken',
     label: 'Kraken',
-    minRequestSpacingMs: 0,
+    minRequestSpacingMs: spacingMs,
     parity: [],
     listMarkets: async () => markets,
     fetchBook: async (symbol) => {
@@ -59,9 +59,9 @@ const makeService = ({ configOverrides = {}, markets = MARKETS, fx = null, usePu
     DATA_DIR: os.tmpdir(),
     getArbitrageConfig: () => config,
     sources: usePublicSources ? undefined : { kraken: source },
-    sleep: async () => {},
+    sleep,
     now,
-    fetchReferenceFx: async () => fx || {},
+    fetchReferenceFx: async (home) => (typeof fx === 'function' ? fx(home) : fx || {}),
   });
   return {
     service,
@@ -177,27 +177,102 @@ describe('arbitrage service episodes', () => {
     assert.equal(alert.current.profitUsd, route.alertBest.profitUsd);
   });
 
-  it('fetches FX first and rejects an otherwise profitable route when its FX book is too far from its BTC books', async () => {
-    const requests = [];
+  // Kraken-shaped pacing on a fake clock: 1100ms between books, and 14 more BTC
+  // pairs (reference FX only, so no conversion books) between USDCAD and BTCUSD.
+  const slowPoll = ({ onFetch = /** @type {(symbol: string, count: number) => number|void} */ (() => {}) } = {}) => {
     let time = Date.UTC(2026, 0, 1);
-    let fxToBtcDelay = 5001;
-    const { service, setBooks } = makeService({
-      configOverrides: { confirmPolls: 1 },
+    const requests = [];
+    const extra = ['AUD', 'CHF', 'DAI', 'EUR', 'EURC', 'GBP', 'GUSD', 'JPY', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG', 'USDT'];
+    const made = makeService({
+      markets: [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote }))],
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs: 1100,
       now: () => time,
+      sleep: async (ms) => { time += ms; },
       beforeFetchBook: (symbol) => {
         requests.push(symbol);
-        if (symbol === 'BTCCAD') time += fxToBtcDelay;
+        time += onFetch(symbol, requests.length) || 0;
       },
     });
+    return { ...made, requests };
+  };
+
+  it('keeps routes and edges on a slow poll, and alerts only from a tight re-fetch of the route', async () => {
+    const { service, setBooks, requests } = slowPoll();
+    await service.forcePoll();
+    const scanned = requests.length;
+    let { analysis } = service.getSnapshot().venues.kraken;
+    assert.ok(analysis.routes.length > 0);
+    assert.ok(analysis.pairs.every((p) => p.priceBasis !== 'executable' || Number.isFinite(p.edgeBps)));
+    assert.equal(service.getAlerts().length, 0);
+    const [kraken] = service.getStatus().venues.filter((v) => v.id === 'kraken');
+    assert.ok(kraken.bookSpanMs > 5000);
+    assert.equal(kraken.skewSkippedRoutes, 2);
+
+    requests.length = 0;
     setBooks(SLIPPED);
     await service.forcePoll();
-    assert.deepEqual(requests, ['USDCAD', 'BTCCAD', 'BTCUSD']);
-    assert.equal(service.getSnapshot().venues.kraken.analysis.routes.length, 0);
-    assert.equal(service.getAlerts().length, 0);
-
-    fxToBtcDelay = 5000;
-    await service.forcePoll();
+    assert.deepEqual(requests.slice(scanned), ['USDCAD', 'BTCCAD', 'BTCUSD']);
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+    ({ analysis } = service.getSnapshot().venues.kraken);
+    assert.equal(analysis.routes.find((r) => r.id === 'BTCCAD>BTCUSD').stale, true);
+  });
+
+  it('raises nothing when the re-fetch shows the edge is gone', async () => {
+    let scan = 0;
+    const made = slowPoll({
+      onFetch: (_symbol, count) => { if (scan && count > scan) made.setBooks(HEALTHY); },
+    });
+    await made.service.forcePoll();
+    scan = made.requests.length;
+    made.requests.length = 0;
+    made.setBooks(SLIPPED);
+    await made.service.forcePoll();
+    assert.ok(made.requests.length > scan, 'the candidate was re-read');
+    assert.equal(made.service.getAlerts().length, 0);
+  });
+
+  it('neither opens nor closes an episode while the re-fetch is too slow', async () => {
+    let scan = 0;
+    let delay = 0;
+    const { service, setBooks, requests } = slowPoll({
+      onFetch: (symbol, count) => (scan && count > scan && symbol === 'BTCUSD' ? delay : 0),
+    });
+    await service.forcePoll();
+    scan = requests.length;
+    setBooks(SLIPPED);
+    const poll = async () => { requests.length = 0; await service.forcePoll(); };
+
+    delay = 5000;
+    await poll();
+    assert.equal(service.getAlerts().length, 0);
+    delay = 0;
+    await poll();
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+    delay = 5000;
+    await poll();
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+  });
+
+  it('refetches reference FX as soon as homeCurrency changes, dropping the old rates', async () => {
+    const homes = [];
+    const { service, config } = makeService({
+      fx: (home) => {
+        homes.push(home);
+        if (home === 'EUR') throw new Error('down');
+        return { CAD: 0.7 };
+      },
+    });
+    await service.forcePoll();
+    await service.forcePoll();
+    assert.deepEqual(homes, ['USD']);
+    config.homeCurrency = 'CAD';
+    await service.forcePoll();
+    assert.deepEqual(homes, ['USD', 'CAD']);
+    config.homeCurrency = 'EUR';
+    await service.forcePoll();
+    assert.equal(service.getStatus().referenceFx.currencies, 0);
+    assert.equal(service.getStatus().referenceFx.error, 'down');
   });
 
   it('runs one queued follow-up after an in-flight poll', async () => {
