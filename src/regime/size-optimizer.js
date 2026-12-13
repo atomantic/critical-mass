@@ -247,6 +247,8 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
     const roundSize = (amount) => (amount < 1 ? roundAsset(amount) : roundUSDC(amount));
     const newBaseSizeUsdc = roundSize(limitedBase);
     const newMaxUsdcDeployed = roundSize(limitedDeployment);
+    // A base below the smallest representable amount cannot be ordered or saved.
+    if (!(newBaseSizeUsdc > 0)) return null;
 
     // Optionally adjust max cycle buys based on historical data
     /** @type {number|undefined} */
