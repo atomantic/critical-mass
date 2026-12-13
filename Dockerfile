@@ -6,7 +6,7 @@ WORKDIR /app
 ENV npm_config_ignore_scripts=true
 
 COPY admin/package.json admin/package-lock.json ./admin/
-RUN cd admin && npm ci
+RUN --mount=type=cache,target=/root/.npm cd admin && npm ci
 
 COPY admin/ ./admin/
 COPY shared/ ./shared/
@@ -22,7 +22,7 @@ ENV npm_config_ignore_scripts=true
 # Install the container process manager from its dedicated dependency lock
 COPY docker/pm2/package.json docker/pm2/package-lock.json /opt/pm2/
 # Build with the pinned Node image’s npm. The runtime image drops npm below.
-RUN npm ci --omit=dev --prefix /opt/pm2
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefix /opt/pm2
 ENV PATH="/opt/pm2/node_modules/.bin:${PATH}"
 # PM2 otherwise calls version.pm2.io daily with TLS verification disabled
 ENV PM2_DISABLE_VERSION_CHECK=1
@@ -42,7 +42,7 @@ USER 1000:1000
 
 # Install production dependencies as the runtime user.
 COPY --chown=1000:1000 package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=cache,uid=1000,gid=1000,target=/home/node/.npm npm ci --omit=dev
 
 # npm is only used at build time. Drop its bundled tooling from the runtime image.
 USER root

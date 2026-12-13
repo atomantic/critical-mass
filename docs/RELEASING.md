@@ -26,7 +26,7 @@ single multi-platform manifest assembled from the two image digests.
 
 ### Container publication gates
 
-Docker Build pushes each candidate by digest. It pulls the amd64 digest for the seed-config and boot smoke tests, then calls **Image Security** to scan the amd64 and arm64 digests with Trivy. Each scan reports fixable HIGH and CRITICAL findings in its job summary. The smoke tests and both scans must pass before Docker Build assigns the `vX.Y.Z` or `latest` image tags. A gate failure can leave the GitHub Release and digest-addressable candidates in place. Inspect the failed job and use the recovery procedure below when appropriate. Manual **Image Security** runs scan both platforms of `latest`.
+Docker Build pushes each candidate by digest. It pulls the amd64 digest and runs the seed-config, boot, storage, and stop-order smoke tests against it in parallel, then calls **Image Security** to scan the amd64 and arm64 digests with Trivy. Each scan reports fixable HIGH and CRITICAL findings in its job summary. The smoke tests and both scans must pass before Docker Build assigns the `vX.Y.Z` or `latest` image tags. A gate failure can leave the GitHub Release and digest-addressable candidates in place. Inspect the failed job and use the recovery procedure below when appropriate. Manual **Image Security** runs scan both platforms of `latest`.
 
 ## Automation compatibility
 

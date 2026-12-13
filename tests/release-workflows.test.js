@@ -127,14 +127,19 @@ test('Docker checks run for packaging changes without duplicating application te
 test('release tags depend on amd64 smoke tests and both candidate scans', () => {
   const build = jobBlock(dockerWorkflow, 'build');
   const record = build.indexOf('- name: Record image digest and revision');
-  for (const [name, smoke] of [['Seed config', 'seed'], ['Boot', 'boot']]) {
-    const step = build.match(new RegExp(`^      - name: ${name} smoke test\\n(?:^ {8,}[^\\n]*\\n)+`, 'm'))?.[0];
-    assert.ok(step, `Found ${smoke} smoke test`);
-    assert.match(step, /if: matrix\.arch == 'amd64'/);
-    assert.match(step, /IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}/);
-    assert.ok(step.includes(`run: npm run test:docker-${smoke}`));
-    assert.ok(build.indexOf(step) + step.length <= record, 'Smoke tests run before the digest is recorded');
+  const smoke = build.indexOf('- name: Run Docker smoke tests in parallel');
+  assert.ok(smoke >= 0 && smoke < record, 'Smoke tests run before the digest is recorded');
+  const step = build.slice(smoke, record);
+  assert.match(step, /if: matrix\.arch == 'amd64'/);
+  for (const name of ['IMAGE', 'ALPINE_IMAGE', 'NODE_IMAGE']) {
+    assert.match(step, new RegExp(`^          ${name}: ghcr\\.io/\\$\\{\\{ github\\.repository \\}\\}@\\$\\{\\{ steps\\.image\\.outputs\\.digest \\}\\}$`, 'm'));
   }
+  // The launcher's behaviour is covered against the Docker check copy below.
+  assert.equal(
+    workflowScript(dockerWorkflow, 'Run Docker smoke tests in parallel').trim(),
+    workflowScript(dockerCheckWorkflow, 'Run Docker smoke tests in parallel').trim(),
+  );
+  assert.doesNotMatch(jobBlock(dockerWorkflow, 'publish-manifest'), /setup-buildx-action/);
   const scan = jobBlock(dockerWorkflow, 'scan-candidates');
   assert.match(scan, /^    needs: build$/m);
   assert.match(scan, /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
