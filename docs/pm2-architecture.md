@@ -55,10 +55,21 @@ bound pending replies; engine slots remain owned until the actual handler
 settles, even after timeout, disconnect or shutdown. Internal fills do not use
 request slots, and engine lock/reentrancy rules are unchanged.
 
-Each engine bounds queued output to **8 MiB per IPC peer**, including the next
-UTF-8 message and its WebSocket frame header. Events, held-event replay, replies
-and refusals share the bound. A peer that would exceed it is terminated immediately
-so the gateway can reconnect; healthy peers and producers continue independently.
+Each engine bounds queued event output (broadcasts and held-event replay) to
+**8 MiB per IPC peer**, including the next UTF-8 message and its WebSocket frame
+header; bytes of queued replies do not count. A peer that would exceed it is
+terminated immediately so the gateway can reconnect; healthy peers and producers
+continue independently. RPC responses and refusals answer a request the gateway
+is waiting on, so they get a separate ceiling: one may be up to the 100 MiB wire
+limit and may queue behind a full event backlog. A response that does not fit is
+replaced by an error response for that request alone (too large, or queue full,
+retry); the peer is terminated only when even that error cannot be queued. PONG
+is always queued.
+
+The gateway client pings each engine every 10 seconds. Any inbound frame counts
+as liveness; after two unanswered pings (about 30 seconds of silence) the socket
+is terminated and reconnected, which raises `ENGINE_DOWN`. An upgrade that has
+not completed within 10 seconds is abandoned and retried by the same backoff.
 Pending send callbacks and shutdown flushes settle on disconnect or error. Events
 remain best effort: acceptance into a socket is not an acknowledgement from the
 gateway. A `hold:true` trade event refused by every peer stays in the existing

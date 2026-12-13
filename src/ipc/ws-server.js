@@ -543,5 +543,5 @@ class WebSocketServer extends EventEmitter {
 
 module.exports = {
   WebSocketServer, WebSocketConnection, handshakeRefusal, refuseUpgrade, acceptUpgrade,
-  CONNECTING, OPEN, CLOSING, CLOSED,
+  CONNECTING, OPEN, CLOSING, CLOSED, DEFAULT_MAX_PAYLOAD,
 };

@@ -7,7 +7,7 @@
  * - Broadcasts events back to the gateway (for realtime bus forwarding)
  */
 
-const { WebSocketServer, OPEN } = require('./ws-server');
+const { WebSocketServer, OPEN, DEFAULT_MAX_PAYLOAD } = require('./ws-server');
 const { MSG_TYPE, IPC_CHANNELS, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy, IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, createMessage, serialize, deserialize } = require('./ipc-protocol');
 const { createContextLogger } = require('../logger');
 const { trackPendingWrite } = require('../storage/pending-writes');
@@ -27,7 +27,19 @@ const ipcServerLogger = (name) => createContextLogger({ module: 'ipc-server', pe
 // the next subscribing gateway instead of being dropped. Bounded: the oldest
 // go first so a long gateway outage cannot grow engine memory.
 const MAX_HELD_EVENTS = 200;
+// Slow-reader cap for events (broadcasts and held replay): a gateway that lets
+// this much event data queue up is disconnected. Bytes of queued replies are
+// not counted, so one large RPC reply cannot get the socket killed on the
+// next status tick.
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
+// RPC responses answer a request the gateway is waiting on. One may be as
+// large as the wire limit, and may queue behind a full event backlog. A
+// response that does not fit is replaced by an error response for that request
+// alone; the socket is dropped only when even that cannot fit. PONG is exempt
+// (see sendFrame).
+const MAX_REPLY_BYTES = DEFAULT_MAX_PAYLOAD;
+// Room for a full event backlog plus one wire-limit reply and its frame header.
+const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_BYTES + 10;
 const encodedFrameBytes = (data) => {
   const bytes = Buffer.byteLength(data);
   return bytes + (bytes < 126 ? 2 : bytes < 65536 ? 4 : 10);
@@ -198,7 +210,9 @@ const createIPCServer = (port, name, options = {}) => {
    */
   const handleIncoming = async (ws, msg) => {
     if (msg.type === MSG_TYPE.PING) {
-      sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)));
+      // One queued PONG already answers: a peer that stopped draining cannot
+      // grow the queue one PONG per ping.
+      if (!pongQueued.has(ws)) sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)), 'ping', 'pong');
       return;
     }
 
@@ -218,7 +232,7 @@ const createIPCServer = (port, name, options = {}) => {
         statusCode: 503,
         error: 'Engine is initializing; retry after startup recovery completes.',
       };
-      sendFrame(ws, serialize(createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id })));
+      sendReply(ws, createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id }));
       return;
     }
 
@@ -231,7 +245,7 @@ const createIPCServer = (port, name, options = {}) => {
           error: 'Engine is shutting down; request rejected.',
         };
         try {
-          sendFrame(ws, serialize(createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id })));
+          sendReply(ws, createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id }));
         } catch { /* client disconnected */ }
       }
       return;
@@ -245,7 +259,7 @@ const createIPCServer = (port, name, options = {}) => {
           id: msg.id,
           error: `No handler for channel: ${msg.channel}`,
         });
-        sendFrame(ws, serialize(response));
+        sendReply(ws, response);
         return;
       }
 
@@ -256,13 +270,13 @@ const createIPCServer = (port, name, options = {}) => {
         logger.warn(`⚠️ 🔗 [${name}] Refused "${msg.channel}" during maintenance (${refusal.heldBy})`, {
           channel: msg.channel, exchange: msg.exchange, pair: msg.pair,
         });
-        sendFrame(ws, serialize(createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id })));
+        sendReply(ws, createMessage(MSG_TYPE.RESPONSE, msg.channel, refusal, { id: msg.id }));
         return;
       }
 
       const lane = ipcRequestLane(channel);
       if (activeRequests[lane] >= IPC_REQUEST_LIMITS[lane]) {
-        sendFrame(ws, serialize(createMessage(MSG_TYPE.RESPONSE, msg.channel, engineBusy(), { id: msg.id })));
+        sendReply(ws, createMessage(MSG_TYPE.RESPONSE, msg.channel, engineBusy(), { id: msg.id }));
         return;
       }
       activeRequests[lane]++;
@@ -270,7 +284,7 @@ const createIPCServer = (port, name, options = {}) => {
         const run = () => handler(msg.payload, msg.exchange, msg.pair);
         const result = await ([IPC_CHANNELS.ENGINE_MAINTENANCE, IPC_CHANNELS.ENGINE_BACKUP_PAUSE, IPC_CHANNELS.ENGINE_BACKUP_RESUME].includes(channel) ? run() : trackPendingWrite(`ipc:${channel}`, run));
         const response = createMessage(MSG_TYPE.RESPONSE, msg.channel, result, { id: msg.id });
-        sendFrame(ws, serialize(response));
+        sendReply(ws, response);
       } catch (err) {
         logger.error(`❌ 🔗 [${name}] IPC handler failed: ${err?.message}`, {
           event: 'handler-error',
@@ -295,7 +309,7 @@ const createIPCServer = (port, name, options = {}) => {
           id: msg.id,
           error,
         });
-        sendFrame(ws, serialize(response));
+        sendReply(ws, response);
       } finally {
         activeRequests[lane]--;
       }
@@ -323,19 +337,70 @@ const createIPCServer = (port, name, options = {}) => {
   };
 
   /**
+   * Whether a reply frame may be queued on `client` now.
+   * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
+   * @param {string} data - Serialized frame
+   */
+  const replyFits = (client, data) => Buffer.byteLength(data) <= MAX_REPLY_BYTES
+    && client.bufferedAmount + encodedFrameBytes(data) <= MAX_REPLY_BACKLOG_BYTES;
+
+  /**
+   * Send an RPC RESPONSE. One that does not fit becomes an error RESPONSE for
+   * the same request, so only that request fails; the shared socket and its
+   * sibling requests stay up.
+   * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
+   * @param {{ id: string, channel: string }} message
+   */
+  const sendReply = (client, message) => {
+    let data = serialize(message);
+    if (client.readyState === OPEN && !replyFits(client, data)) {
+      const bytes = Buffer.byteLength(data);
+      const oversized = bytes > MAX_REPLY_BYTES;
+      logger.warn(`⚠️ 🔗 [${name}] IPC reply cannot be queued (${bytes} bytes, ${client.bufferedAmount} buffered); sending an error reply instead`, {
+        channel: message.channel, event: 'oversized-reply', bytes, buffered: client.bufferedAmount,
+      });
+      data = serialize(createMessage(MSG_TYPE.RESPONSE, message.channel, null, {
+        id: message.id,
+        error: oversized
+          ? `Engine reply for ${message.channel} is too large to send over IPC (${bytes} bytes); narrow the request`
+          : `Engine reply queue is full; retry ${message.channel} shortly`,
+      }));
+    }
+    return sendFrame(client, data, message.channel, 'reply');
+  };
+
+  /** @type {WeakMap<object, number>} Reply bytes queued per client and not yet flushed. */
+  const queuedReplyBytes = new WeakMap();
+  /** @type {WeakSet<object>} Clients with a PONG queued and not yet flushed. */
+  const pongQueued = new WeakSet();
+
+  /**
+   * Queue one frame, or terminate a peer that would exceed its cap.
+   * `event` frames are held to MAX_PENDING_BYTES of queued event data, `reply`
+   * frames to the reply ceiling, and a `pong` is always queued: it is tiny and
+   * at most one is outstanding per peer, and dropping the socket for it would fail every
+   * pending request of an engine that is still answering.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
    * @param {string} data - Serialized frame
    * @param {string} channel - For the failure log
+   * @param {'event' | 'reply' | 'pong'} [kind]
    */
-  const sendFrame = (client, data, channel = 'response') => {
+  const sendFrame = (client, data, channel, kind = 'event') => {
     if (client.readyState !== OPEN) return false;
     // bufferedAmount includes encoded WebSocket bytes, so include the next
     // frame's UTF-8 payload and unmasked framing header before queueing it.
-    if (client.bufferedAmount + encodedFrameBytes(data) > MAX_PENDING_BYTES) {
+    const bytes = encodedFrameBytes(data);
+    const reply = kind !== 'event';
+    const fits = kind === 'pong'
+      || (kind === 'reply' ? replyFits(client, data)
+        : client.bufferedAmount - (queuedReplyBytes.get(client) ?? 0) + bytes <= MAX_PENDING_BYTES);
+    if (!fits) {
       logger.warn(`⚠️ 🔗 [${name}] Disconnecting slow IPC client`, { channel, event: 'backpressure' });
       client.terminate();
       return false;
     }
+    if (reply) queuedReplyBytes.set(client, (queuedReplyBytes.get(client) ?? 0) + bytes);
+    if (kind === 'pong') pongQueued.add(client);
     let complete;
     const sent = new Promise((resolve) => { complete = resolve; });
     pendingBroadcasts.add(sent);
@@ -344,10 +409,12 @@ const createIPCServer = (port, name, options = {}) => {
       if (settled) return;
       settled = true;
       pendingBroadcasts.delete(sent);
+      if (reply) queuedReplyBytes.set(client, (queuedReplyBytes.get(client) ?? 0) - bytes);
+      if (kind === 'pong') pongQueued.delete(client);
       complete();
       if (err && client.readyState === OPEN) {
         client.terminate();
-        logger.error(`❌ 🔗 [${name}] IPC event send failed: ${err.message}`, {
+        logger.error(`❌ 🔗 [${name}] IPC send failed: ${err.message}`, {
           channel, event: 'broadcast', error: err.message,
         });
       }
@@ -447,4 +514,4 @@ const createIPCServer = (port, name, options = {}) => {
   };
 };
 
-module.exports = { createIPCServer, MAX_HELD_EVENTS, MAX_PENDING_BYTES };
+module.exports = { createIPCServer, MAX_HELD_EVENTS, MAX_PENDING_BYTES, MAX_REPLY_BYTES };
