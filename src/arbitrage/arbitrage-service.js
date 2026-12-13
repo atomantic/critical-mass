@@ -182,8 +182,9 @@ const createArbitrageService = (io, deps) => {
         }
         const confirmed = analyze({ ...books, ...freshBooks }, { ...bookFetchedAt, ...freshAt })
           .routes.find((r) => r.id === route.id);
-        if (!confirmed?.alertBest) return null;
-        return confirmed.stale ? undefined : confirmed;
+        // A late re-read says nothing either way, even if it shows no edge.
+        if (confirmed?.stale) return undefined;
+        return confirmed?.alertBest ? confirmed : null;
       };
       result.analysis = analyze(books, bookFetchedAt);
       // A venue whose BTC books all failed has nothing to say this poll.
@@ -228,7 +229,10 @@ const createArbitrageService = (io, deps) => {
       candidates.sort((a, b) => b.alertBest.profitUsd - a.alertBest.profitUsd);
       let route = null;
       let unread = false;
-      for (const candidate of candidates.slice(0, MAX_CONFIRM_ROUTES)) {
+      let rereads = 0;
+      for (const candidate of candidates) {
+        // The cap is on venue requests; an already fresh candidate costs none.
+        if (candidate.stale && rereads++ >= MAX_CONFIRM_ROUTES) continue;
         const confirmed = candidate.stale ? await confirmRoute(candidate) : candidate;
         if (confirmed === undefined) unread = true;
         if (confirmed) { route = confirmed; break; }

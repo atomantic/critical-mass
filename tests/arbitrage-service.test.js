@@ -235,8 +235,13 @@ describe('arbitrage service episodes', () => {
   it('neither opens nor closes an episode while the re-fetch is too slow', async () => {
     let scan = 0;
     let delay = 0;
+    let gone = false;
     const { service, setBooks, requests } = slowPoll({
-      onFetch: (symbol, count) => (scan && count > scan && symbol === 'BTCUSD' ? delay : 0),
+      onFetch: (symbol, count) => {
+        if (!scan || count <= scan) return 0;
+        if (gone) setBooks(HEALTHY);
+        return symbol === 'BTCUSD' ? delay : 0;
+      },
     });
     await service.forcePoll();
     scan = requests.length;
@@ -249,7 +254,9 @@ describe('arbitrage service episodes', () => {
     delay = 0;
     await poll();
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+    // Late and showing no edge: still not a miss.
     delay = 5000;
+    gone = true;
     await poll();
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
   });
