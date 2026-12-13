@@ -8,6 +8,8 @@
  * ticks, so time only moves when a test asks it to.
  */
 
+const { beforeEach, afterEach, mock } = require('node:test');
+
 const DEFAULT_NOW = 1_700_000_000_000;
 const DEFAULT_STEP_MS = 50;
 const DEFAULT_MAX_MS = 120_000;
@@ -55,4 +57,29 @@ const useVirtualClock = (t, { now = DEFAULT_NOW, stepMs = DEFAULT_STEP_MS, maxMs
   return { advance, run, now: () => Date.now() };
 };
 
-module.exports = { useVirtualClock, settle };
+/**
+ * Keep virtual time running for every test in the calling file, for suites whose
+ * production waits (cancel verification, retry backoff) sit too deep to step by
+ * hand. Only for tests whose assertions do not depend on how much time passed.
+ */
+const skipRealDelays = () => {
+  let stop = async () => {};
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    let running = true;
+    const pump = (async () => {
+      while (running) {
+        mock.timers.tick(DEFAULT_STEP_MS);
+        await settle(1);
+      }
+    })();
+    stop = async () => {
+      running = false;
+      await pump;
+      mock.timers.reset();
+    };
+  });
+  afterEach(() => stop());
+};
+
+module.exports = { useVirtualClock, skipRealDelays, settle };

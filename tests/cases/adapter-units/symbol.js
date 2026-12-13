@@ -2,8 +2,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { toGeminiSymbol, splitGeminiSymbol } = require('../src/adapters/gemini/symbol');
-const { toCryptocomSymbol } = require('../src/adapters/cryptocom/symbol');
+const { toGeminiSymbol, splitGeminiSymbol } = require('../../../src/adapters/gemini/symbol');
+const { toCryptocomSymbol } = require('../../../src/adapters/cryptocom/symbol');
 
 describe('exchange symbol helpers', () => {
   it('maps standard product IDs to Gemini symbols, aliasing usdc to usd', () => {

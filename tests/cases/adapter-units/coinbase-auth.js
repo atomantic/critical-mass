@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 
-const { preparePrivateKey, generateJWT, getAuthHeaders } = require('../src/adapters/coinbase/auth');
+const { preparePrivateKey, generateJWT, getAuthHeaders } = require('../../../src/adapters/coinbase/auth');
 
 // Coinbase CDP request tokens: every REST call signs one, so a malformed token
 // means no trading. These pin the claim/header contract Coinbase documents and

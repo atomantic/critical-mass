@@ -1,11 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
 
 const root = path.resolve(__dirname, '..');
 
@@ -16,7 +19,7 @@ test('each npm package disables dependency lifecycle scripts', () => {
   }
 });
 
-test('npm resolves ignore-scripts from each package with a clean home', (t) => {
+test('npm resolves ignore-scripts from each package with a clean home', async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), 'critical-mass-npm-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home };
@@ -27,16 +30,17 @@ test('npm resolves ignore-scripts from each package with a clean home', (t) => {
     { directory: '.', prefix: 'docker/pm2' },
   ];
 
-  for (const { directory, prefix } of checks) {
+  // Settle every npm process before asserting, so teardown never removes a home still in use.
+  const results = await Promise.allSettled(checks.map(({ directory, prefix }) => {
     const args = ['config', 'get', 'ignore-scripts', '--globalconfig', path.join(home, 'global-npmrc')];
     if (prefix) args.push('--prefix', prefix);
-    const value = execFileSync('npm', args, {
-      cwd: path.join(root, directory),
-      encoding: 'utf8',
-      env,
-    });
-    assert.equal(value.trim(), 'true', `cwd=${directory}, prefix=${prefix ?? '(default)'}`);
-  }
+    return execFileAsync('npm', args, { cwd: path.join(root, directory), env });
+  }));
+  results.forEach((result, i) => {
+    const { directory, prefix } = checks[i];
+    if (result.status === 'rejected') throw result.reason;
+    assert.equal(result.value.stdout.trim(), 'true', `cwd=${directory}, prefix=${prefix ?? '(default)'}`);
+  });
 });
 
 test('Dockerfile disables lifecycle scripts before npm runs in each stage', () => {
