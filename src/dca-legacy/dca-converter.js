@@ -1000,8 +1000,9 @@ const stageMerge = (exchange, pair, importId) => {
   // With no stored principal, a config value may be the fund-creation seed
   // (defaults to totalAllocation, this same money), so it is not added to; it
   // still must not be lowered by the conversion (#3053).
-  position.depositedCapital = position.depositedCapital > 0 || !(capitalAttributed > 0)
-    ? (position.depositedCapital || 0) + capitalAttributed
+  const storedPrincipal = position.depositedCapital || 0;
+  position.depositedCapital = storedPrincipal > 0 || !(capitalAttributed > 0)
+    ? storedPrincipal + capitalAttributed
     : Math.max(prevPrincipal, capitalAttributed);
   // Dates the jump for the time-weighted APY denominator (#3053).
   if (capitalAttributed > 0) recordCapitalChange(position, prevPrincipal, position.depositedCapital);
