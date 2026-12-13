@@ -12,5 +12,7 @@ export const SENTINEL_ACTIVE_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const isActiveSentinelAlert = (alert, now = Date.now()) => {
   if (!alert || alert.dismissed) return false;
   const detectedMs = Date.parse(alert.detectedAt ?? '');
-  return Number.isFinite(detectedMs) && now - detectedMs <= SENTINEL_ACTIVE_WINDOW_MS;
+  // A future timestamp (clock moved back since detection) is not a recent alert.
+  const ageMs = now - detectedMs;
+  return Number.isFinite(detectedMs) && ageMs >= 0 && ageMs <= SENTINEL_ACTIVE_WINDOW_MS;
 };

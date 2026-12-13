@@ -232,6 +232,11 @@ Return:
     // in the caller, not silently become 'info' (which would BE the downgrade, issue #212F).
     const rawSeverity = typeof parsed.severity === 'string' ? parsed.severity.toLowerCase().trim() : null;
     const rawCategory = typeof parsed.category === 'string' ? parsed.category.toLowerCase().trim() : null;
+    if (!VALID_SEVERITIES.has(rawSeverity) && !VALID_CATEGORIES.has(rawCategory)) {
+      // Nothing usable to classify with: keyword severity stays, and this is not a success.
+      warnProviderConfig('provider returned no usable classification', deadlineSignal, status);
+      return null;
+    }
 
     status?.recordSuccess();
     return {
@@ -242,12 +247,7 @@ Return:
     };
   } catch (err) {
     if (deadlineSignal?.aborted) return null;
-    const error = scrubSecretText(err.message, [activeProvider.apiKey]);
-    status?.recordError(error);
-    classifierLogger.warn(`⚠️ Sentinel AI classification failed: ${error}`, {
-      action: 'classify',
-      error,
-    });
+    warnProviderConfig(scrubSecretText(err.message, [activeProvider.apiKey]), deadlineSignal, status);
     return null;
   }
 };

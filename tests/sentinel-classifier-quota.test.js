@@ -7,6 +7,22 @@ const { loadClassifier, keywords, successfulResponse } = require('./helpers/sent
 const item = { title: 'Trading halt', description: 'Market halt announced', source: 'test' };
 const aiConfig = { enabled: true, maxPerHour: 10 };
 
+describe('Sentinel active alert window', () => {
+  const { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } = require('../shared/sentinel-alert-window.mjs');
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  const at = (ms) => ({ detectedAt: new Date(now - ms).toISOString() });
+  it('counts undismissed alerts detected within 48 hours, including the boundary', () => {
+    assert.equal(isActiveSentinelAlert(at(1000), now), true);
+    assert.equal(isActiveSentinelAlert(at(SENTINEL_ACTIVE_WINDOW_MS), now), true);
+    assert.equal(isActiveSentinelAlert(at(SENTINEL_ACTIVE_WINDOW_MS + 1), now), false);
+  });
+  it('does not count dismissed alerts, future timestamps, or alerts without a detection time', () => {
+    assert.equal(isActiveSentinelAlert({ ...at(1000), dismissed: true }, now), false);
+    assert.equal(isActiveSentinelAlert(at(-60_000), now), false);
+    assert.equal(isActiveSentinelAlert({}, now), false);
+  });
+});
+
 describe('Sentinel default keyword severity', () => {
   const { classifyByKeywords } = require('../src/sentinel/classifier');
   it('treats the FOMC statement as critical and bare rate moves as warnings', () => {
@@ -100,6 +116,30 @@ describe('Sentinel AI provider selection and cancellation', () => {
     assert.equal(await fixture.classifier.classifyByAI(item, aiConfig, undefined, status), null);
     assert.deepEqual(status.recordError.mock.calls.map((call) => call.arguments), [['provider returned no usable classification']]);
     assert.equal(status.recordSuccess.mock.callCount(), 0);
+  });
+
+  it('does not count an empty classification object as a success', async () => {
+    const fixture = loadClassifier({
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{}' } }] }) }),
+    });
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    assert.equal(await fixture.classifier.classifyByAI(item, aiConfig, undefined, status), null);
+    assert.equal(status.recordSuccess.mock.callCount(), 0);
+    assert.equal(status.recordError.mock.callCount(), 1);
+  });
+
+  it('logs one warning per poll for transport failures and records each one', async () => {
+    const warnings = [];
+    const fixture = loadClassifier({
+      warn: (message) => warnings.push(message),
+      fetch: async () => { throw new TypeError('socket hang up'); },
+    });
+    const deadline = new AbortController();
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    await fixture.classifier.classifyByAI(item, aiConfig, deadline.signal, status);
+    await fixture.classifier.classifyByAI({ ...item, guid: 'second' }, aiConfig, deadline.signal, status);
+    assert.equal(warnings.length, 1);
+    assert.equal(status.recordError.mock.callCount(), 2);
   });
 
   it('does not record a cancelled poll as a provider error', async () => {
