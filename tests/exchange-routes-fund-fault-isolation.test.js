@@ -5,7 +5,7 @@
  * - POST /api/:exchange/funds maps only validation/conflict errors to 4xx and
  *   rethrows I/O failures so errorMiddleware answers 500.
  */
-const { describe, it, beforeEach, afterEach, mock } = require('node:test');
+const { describe, it, beforeEach, afterEach, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -179,4 +179,9 @@ describe('POST /api/:exchange/funds maps errors to the right status', () => {
       'the handler must reject so errorMiddleware answers 500',
     );
   });
+});
+
+after(() => {
+  pathsModule.DATA_DIR = originalDataDir;
+  realFs.rmSync(configDataDir, { recursive: true, force: true });
 });

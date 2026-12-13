@@ -14,6 +14,7 @@ const path = require('path');
 
 const configUtils = require('../src/config/config-utils');
 const dryRunState = require('../src/engine/dry-run-state');
+const { tradeEvents } = require('../src/trade-events');
 const { createNotifier } = require('../src/gateway/notifier');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
@@ -79,10 +80,18 @@ describe('Telegram daily summary fault isolation (issue #3003)', () => {
       return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
     });
 
+    const flush = async () => { for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
     notifier = createNotifier();
     notifier.start();
-    t.mock.timers.tick(8 * 60 * 60 * 1000);
-    for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    // Seed a counted message so the daily reset is observable: one buy event
+    // sent after the rate-limit window bumps dailySent to 1 before the summary.
+    tradeEvents.emit('trade', { type: 'buy_filled', exchange: 'coinbase', message: 'seed', data: {}, timestamp: new Date().toISOString() });
+    t.mock.timers.tick(NOTIFICATIONS.rateLimitMs);
+    await flush();
+    assert.equal(notifier.getStats().dailySent, 1, 'a counted message exists before the summary');
+    t.mock.timers.tick(8 * 60 * 60 * 1000 - NOTIFICATIONS.rateLimitMs);
+    await flush();
 
     const summary = bodies.map((b) => String(b.text)).find((text) => text.includes('Daily Summary'));
     assert.ok(summary, 'the daily summary was sent despite the unreadable fund');

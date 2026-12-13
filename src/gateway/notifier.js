@@ -526,10 +526,12 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {} } = {}
           : loadFundRegimeState(exchange, pair);
         lines.push(...formatFundSummaryLines(exchange, pair, state ?? {}, fundConfig));
       } catch (err) {
+        // The exception text can carry local paths or fragments of the state
+        // file, so the chat gets a fixed line and the detail stays in the log.
         notifierLogger.warn(`⚠️ 📨 Daily summary could not read ${exchange}/${pair}: ${err.message}`, {
           action: 'daily-summary', exchange, pair, error: err.message,
         });
-        lines.push(`*${exchange}* ${escapeTelegramMarkdown(pair)}: state unreadable (${escapeTelegramMarkdown(err.message)})`, '');
+        lines.push(`*${exchange}* ${escapeTelegramMarkdown(pair)}: state unreadable (see server log)`, '');
       }
     }
 
