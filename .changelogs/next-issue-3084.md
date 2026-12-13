@@ -1,0 +1,1 @@
+- Umbrel releases no longer trail behind: the release run now prints the image digest and a ready-to-paste `image:` line in its summary, and `node scripts/pin-umbrel.js` pins the Umbrel manifests to a release in one step.

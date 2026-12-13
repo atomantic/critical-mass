@@ -38,8 +38,8 @@ If publication was interrupted, inspect the existing tag and release before retr
 
 The Umbrel manifests (`umbrel/docker-compose.yml`, `umbrel/umbrel-app.yml`) have their own version history and are not bumped by the Release workflow. They must select a published, immutable release image, not `latest` or an unversioned build. Update them only after step 8 above has verified that release's image.
 
-1. Resolve the multi-platform manifest digest for the verified tag and pin it: `docker buildx imagetools inspect ghcr.io/atomantic/critical-mass:vX.Y.Z` prints the index digest; set `image:` to `ghcr.io/atomantic/critical-mass:vX.Y.Z@sha256:<digest>`.
-2. Set `version:` in `umbrel/umbrel-app.yml` to the same `X.Y.Z` and write user-facing `releaseNotes` for the Umbrel update.
+1. Read the index digest from the **Umbrel image pin** section of the release run's summary (written by the **Publish release image** job after the multi-arch check).
+2. Run `node scripts/pin-umbrel.js vX.Y.Z sha256:<digest>`. It rewrites the `image:` pin in `umbrel/docker-compose.yml` and the `version:` in `umbrel/umbrel-app.yml`. Then write user-facing `releaseNotes` for the Umbrel update by hand.
 3. Run `npm test`. `tests/umbrel-packaging-contract.test.js` checks, offline and without credentials, that the image is digest-pinned, that both manifests record the same version, that the selected release is not older than the gateway port migration, and that `APP_PORT`, `umbrel-app.yml` `port`, the Dockerfile `EXPOSE` and `ecosystem.config.cjs` `PORTS.API` all agree.
 4. Start the pinned image with a fresh disposable data directory bound to `/app/data`. Read `data/operator-bootstrap-secret` from the mounted directory and complete operator enrollment. Restart the container against the same data directory and confirm the enrolled operator and configuration survive the upgrade path.
 
