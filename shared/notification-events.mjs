@@ -64,6 +64,8 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'body_split', label: 'Body Split', group: 'Trading', emoji: '✂️', defaultEnabled: true },
   { key: 'body_recovery_target', label: 'Recovery Target', group: 'Trading', emoji: '🧭', defaultEnabled: false },
   { key: 'body_auto_collapse', label: 'Auto-collapse', group: 'Trading', emoji: '🧲', defaultEnabled: true },
+  { key: 'manual_recovery_filled', label: 'Recovery Buy Filled', group: 'Trading', emoji: '🔁', defaultEnabled: true },
+  { key: 'manual_recovery_cancelled', label: 'Recovery Buy Cancelled', group: 'Trading', emoji: '↩️', defaultEnabled: true },
 
   // Informational
   { key: 'regime_change', label: 'Regime Change', group: 'Informational', emoji: '🔄', defaultEnabled: true },

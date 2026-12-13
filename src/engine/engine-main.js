@@ -44,6 +44,7 @@ const { getChartDataBuffer, getChartData, removeChartDataBuffer, shutdownAllBuff
 const { createFillLedger, getFillLedgerPath } = require('../ledger/fill-ledger');
 const { parseFillsQuery } = require('../ledger/transactions-regime-query');
 const { createManualTradeImporter } = require('../ledger/manual-trade-import');
+const { createPendingManualTradeSettler } = require('../ledger/manual-trade-watch');
 const { createUnaccountedFillsJobs } = require('../ledger/unaccounted-fills-jobs');
 const { createIPCServer } = require('../ipc/ipc-server');
 const { registerRegimeIpcHandlers } = require('../ipc/regime-ipc-handlers');
@@ -222,6 +223,19 @@ const runEngine = ({ proc = process } = {}) => {
     // The shared per-fund store, so the ledger drift sweep sees the same
     // dismissals the Manual Trades handlers write.
     getManualTradeStore: () => getManualTradeStore(exchange, pair),
+    settlePendingManualTrades: createPendingManualTradeSettler({
+      getStore: () => getManualTradeStore(exchange, pair),
+      getImporter: () => createManualTradeImporter({
+        exchange,
+        pair,
+        adapter: getAdapter(exchange),
+        fillLedger: getActiveLedger(exchange, pair),
+        store: getManualTradeStore(exchange, pair),
+        fundConfig: getFundConfig(exchange, pair),
+        logger: engineLogger(exchange, pair),
+      }),
+      logger: engineLogger(exchange, pair),
+    }),
     onHealthChange: (mode, reason) =>
       ioProxy.emit('regime:health', { exchange, pair, mode, reason, message: reason || `Health: ${mode}` }),
     onStatusUpdate: (status) => {

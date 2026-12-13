@@ -1,0 +1,1 @@
+- A manual recovery buy that fills (or is cancelled) while its fund is running is now settled within about a minute, without clicking Check Status, and sends a new "Recovery Buy Filled" or "Recovery Buy Cancelled" notification (on by default).
