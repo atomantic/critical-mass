@@ -26,7 +26,7 @@ const openClients = [];
 
 /**
  * Create + connect a client, returning the underlying fake socket.
- * `open` starts a 15s ping interval, so every client is torn down in
+ * `open` starts the ping interval, so every client is torn down in
  * afterEach to avoid leaking a timer that keeps `node --test` alive.
  * @param {object} [options]
  */

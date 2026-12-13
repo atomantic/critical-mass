@@ -201,6 +201,13 @@ describe('IPC request lifecycle on a controlled socket', () => {
     client.connect();
     const sock = FakeWebSocket.instances[0];
     sock.open();
+    // A live engine answers every ping, so long deadlines here are not cut
+    // short by the client's liveness check (covered in ipc-client-liveness).
+    const send = sock.send.bind(sock);
+    sock.send = (data) => {
+      send(data);
+      if (JSON.parse(String(data)).type === MSG_TYPE.PING) sock.receive(JSON.stringify(createMessage(MSG_TYPE.PONG, 'ping', null)));
+    };
     return { client, sock, ...timers };
   };
   const respond = (sock, request, extra = {}) =>

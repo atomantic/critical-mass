@@ -13,6 +13,15 @@ const { MSG_TYPE, IPC_ERROR_CODE, IPC_REQUEST_LIMITS, ipcRequestLane, engineBusy
 const { createContextLogger } = require('../logger');
 
 const CALLBACK_ERROR_LOG_MS = 10_000;
+// Liveness: the engine answers every PING with a PONG, and any inbound frame
+// proves it alive. After MAX_MISSED_PINGS pings with nothing heard back the
+// socket is terminated, so a wedged engine reads as down within ~30s and the
+// reconnect path takes over.
+const PING_INTERVAL_MS = 10_000;
+const MAX_MISSED_PINGS = 2;
+// An upgrade the engine accepts at TCP but never answers would otherwise hold
+// the socket in CONNECTING forever, and connect() refuses to start another.
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 /**
  * Build the Error a request rejects with, tagged with its IPC failure kind.
@@ -63,6 +72,16 @@ const createIPCClient = (url, name, options = {}) => {
   let reconnectTimer = null;
   /** @type {NodeJS.Timeout | null} */
   let pingTimer = null;
+  /** @type {NodeJS.Timeout | null} */
+  let handshakeTimer = null;
+  let missedPings = 0;
+
+  const clearSocketTimers = () => {
+    if (pingTimer) clearInterval(pingTimer);
+    if (handshakeTimer) clearTimeout(handshakeTimer);
+    pingTimer = null;
+    handshakeTimer = null;
+  };
 
   /** @type {Map<string, { resolve: Function, reject: Function, timer: NodeJS.Timeout, lane: string }>} */
   const pendingRequests = new Map();
@@ -114,17 +133,37 @@ const createIPCClient = (url, name, options = {}) => {
     // lands after disconnect() or a reconnect must not touch its successor.
     const isCurrent = () => ws === socket;
 
+    clearSocketTimers();
+    handshakeTimer = setTimeout(() => {
+      handshakeTimer = null;
+      if (!isCurrent() || !socket.isConnecting()) return;
+      logger.error(`❌ 🔗 [${name}] IPC handshake not complete after ${HANDSHAKE_TIMEOUT_MS / 1000}s; terminating to retry`, {
+        event: 'handshake-timeout', url, timeoutMs: HANDSHAKE_TIMEOUT_MS,
+      });
+      socket.terminate('handshake timeout');
+    }, HANDSHAKE_TIMEOUT_MS);
+
     socket.on('open', () => {
       if (!isCurrent()) return;
+      clearSocketTimers();
       connected = true;
       reconnectDelay = reconnectMin;
+      missedPings = 0;
       logger.info(`ℹ️ 🔗 [${name}] IPC connected to ${url}`, { event: 'open', url });
 
       pingTimer = setInterval(() => {
-        if (socket.isOpen()) {
-          socket.send(serialize(createMessage(MSG_TYPE.PING, 'ping', null)));
+        if (!socket.isOpen()) return;
+        if (missedPings >= MAX_MISSED_PINGS) {
+          const silentMs = missedPings * PING_INTERVAL_MS;
+          logger.error(`❌ 🔗 [${name}] IPC engine silent for ${silentMs / 1000}s (${missedPings} pings unanswered); terminating to reconnect`, {
+            event: 'pong-timeout', missedPings, silentMs,
+          });
+          socket.terminate('pong timeout');
+          return;
         }
-      }, 15_000);
+        socket.send(serialize(createMessage(MSG_TYPE.PING, 'ping', null)));
+        missedPings++;
+      }, PING_INTERVAL_MS);
 
       // Only an event consumer takes the engine's held events; a tool that
       // connects just to issue requests must not swallow them. Older engines
@@ -136,6 +175,7 @@ const createIPCClient = (url, name, options = {}) => {
 
     socket.on('message', (data) => {
       if (!isCurrent()) return;
+      missedPings = 0;
       let msg;
       try {
         msg = deserialize(data.toString());
@@ -153,10 +193,7 @@ const createIPCClient = (url, name, options = {}) => {
       if (!isCurrent()) return;
       const wasConnected = connected;
       connected = false;
-      if (pingTimer) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      clearSocketTimers();
 
       // Reject all pending requests
       for (const [, pending] of pendingRequests) {
@@ -197,6 +234,7 @@ const createIPCClient = (url, name, options = {}) => {
     // `null`); guard before dereferencing so it can't throw out of the handler.
     if (!msg || typeof msg !== 'object') return;
 
+    // Liveness was already recorded when the frame arrived.
     if (msg.type === MSG_TYPE.PONG) return;
 
     if (msg.type === MSG_TYPE.RESPONSE) {
@@ -298,10 +336,7 @@ const createIPCClient = (url, name, options = {}) => {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    if (pingTimer) {
-      clearInterval(pingTimer);
-      pingTimer = null;
-    }
+    clearSocketTimers();
 
     for (const [, pending] of pendingRequests) {
       clearTimeout(pending.timer);

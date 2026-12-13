@@ -76,7 +76,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   }
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
   const ipcDependencies = {
-    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1 },
+    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1, DEFAULT_MAX_PAYLOAD: 100 * 1024 * 1024 },
     '../src/storage/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
     '../src/engine/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
