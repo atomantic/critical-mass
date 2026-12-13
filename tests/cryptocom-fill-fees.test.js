@@ -118,30 +118,60 @@ describe('Crypto.com quote fee ingestion (#1800)', () => {
 });
 
 describe('Crypto.com non-quote fees (#2793)', () => {
-  for (const { currency, fees, price, expected } of [
-    { currency: 'CRO', fees: '-2', price: '0.125', expected: 0.25 },
-    { currency: 'BTC', fees: '-0.0025', price: undefined, expected: 0.25 },
-  ]) {
-    it(`values ${currency} in quote units before reporting fees or booking cost basis`, async (t) => {
-      const clock = useVirtualClock(t);
-      const { now, adapter, ledger, importer } = setupBuy(
-        { fee_instrument_name: currency, fees },
-        () => price,
-        async (body) => {
-          assert.equal(body.costBasis, 100.25);
-          return { success: true };
-        },
-      );
-      const [fill] = await clock.run(adapter.getOrderFills('buy-1'));
-      assert.equal(fill.commission, expected);
-      assert.equal(fill.netFee, expected);
-      const [reconciled] = await clock.run(adapter.getReconciliationFills(PAIR, now - 3000));
-      assert.equal(reconciled.fee, expected);
-      assert.equal(reconciled.feeCurrency, 'USDT');
-      assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: true }))).success, true);
-      assert.equal(ledger.getAllFills()[0].netFee, expected);
-    });
-  }
+  it('values a third-currency (CRO) fee in quote units before reporting fees or booking cost basis', async (t) => {
+    const clock = useVirtualClock(t);
+    const { now, adapter, ledger, importer } = setupBuy(
+      { fee_instrument_name: 'CRO', fees: '-2' },
+      () => '0.125',
+      async (body) => {
+        assert.equal(body.costBasis, 100.25);
+        return { success: true };
+      },
+    );
+    const [fill] = await clock.run(adapter.getOrderFills('buy-1'));
+    assert.equal(fill.commission, 0.25);
+    assert.equal(fill.netFee, 0.25);
+    assert.equal(fill.commissionAsset, 'USDT');
+    const [reconciled] = await clock.run(adapter.getReconciliationFills(PAIR, now - 3000));
+    assert.equal(reconciled.fee, 0.25);
+    assert.equal(reconciled.feeCurrency, 'USDT');
+    assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: true }))).success, true);
+    const [row] = ledger.getAllFills();
+    assert.equal(row.netFee, 0.25);
+    assert.equal(row.feeAsset, 'USDT');
+  });
+
+  it('keeps a base-asset (BTC) fee in base units through import, ledger net and reserves (#2989)', async (t) => {
+    const clock = useVirtualClock(t);
+    const { now, adapter, createFillLedger, ledger, importer } = setupBuy(
+      { fee_instrument_name: 'BTC', fees: '-0.0025' },
+      () => assert.fail('a base-asset fee needs no conversion price'),
+      async (body) => {
+        assert.equal(body.costBasis, 100, 'no phantom quote fee in cost basis');
+        return { success: true };
+      },
+    );
+    const [fill] = await clock.run(adapter.getOrderFills('buy-1'));
+    assert.equal(fill.size, 1);
+    assert.equal(fill.commission, -0.0025);
+    assert.equal(fill.netFee, -0.0025);
+    assert.equal(fill.commissionAsset, 'BTC');
+    const [reconciled] = await clock.run(adapter.getReconciliationFills(PAIR, now - 3000));
+    assert.equal(reconciled.fee, -0.0025);
+    assert.equal(reconciled.feeCurrency, 'BTC');
+    assert.equal((await clock.run(importer.importBuy({ buyOrderId: 'buy-1', createBody: true }))).success, true);
+
+    const reloaded = createFillLedger('cryptocom', PAIR, PAIR);
+    reloaded.load();
+    for (const l of [ledger, reloaded]) {
+      const [row] = l.getAllFills();
+      assert.equal(row.feeAsset, 'BTC');
+      assert.equal(row.netFee, -0.0025);
+      const derived = l.getDerivedRealizedPnL();
+      assert.equal(derived.ledgerNetAsset, 0.9975, 'ledger net matches the wallet after the fee');
+      assert.equal(derived.realizedAssetPnL, -0.0025, 'the fee comes out of reserves');
+    }
+  });
 
   it('leaves the fill unbooked while the CRO price is unavailable and allows a retry', async (t) => {
     const clock = useVirtualClock(t);

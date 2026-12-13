@@ -857,6 +857,35 @@ describe('Fill Ledger', () => {
     assert.equal(result.fill.liquidityIndicator, 'MAKER');
   });
 
+  it('keeps a feeCurrency base-asset fee out of quote cost and in the ledger net (#2989)', () => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    const { fill } = ledger.ingestFill({
+      tradeId: 'base-fee-1', orderId: 'base-fee-order', side: 'buy',
+      price: 100000, size: 0.01, fee: -0.00001, feeCurrency: 'BTC',
+    });
+    assert.equal(fill.feeAsset, 'BTC');
+    assert.equal(fill.netFee, -0.00001);
+    assert.equal(ledger.aggregateFills([fill]).totalFees, 0, 'no quote fee in cost basis');
+    assert.equal(ledger.getDerivedRealizedPnL().ledgerNetAsset, 0.00999);
+  });
+
+  it('a TP capped at the fee-net quantity closes the body with reserves and ledger net at zero (#2989)', () => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    ledger.ingestFill({
+      tradeId: 'b', orderId: 'b', side: 'buy', price: 50000, size: 0.02,
+      netFee: -0.00002, commissionAsset: 'BTC',
+    });
+    // The TP sold assetQty less the base fee; the body books that remainder as holdback.
+    ledger.ingestFill({ tradeId: 's', orderId: 's', side: 'sell', price: 51000, size: 0.01998, netFee: 0 });
+    ledger.annotateFillsByOrderId('b', { sellOrderId: 's' });
+    ledger.annotateFillsByOrderId('s', { isBodyOwned: true, bodyPnl: 18.98, bodyHoldbackAsset: 0.00002 });
+    const derived = ledger.getDerivedRealizedPnL();
+    assert.equal(derived.realizedAssetPnL + 0, 0, 'the fee is counted once: holdback offsets the base-fee cashflow');
+    assert.equal(derived.ledgerNetAsset + 0, 0, 'the wallet is empty and so is the ledger');
+  });
+
   // =======================================================================
   // 34. annotateFillsByOrderId
   // =======================================================================

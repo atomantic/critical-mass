@@ -259,6 +259,8 @@ const collectOrderFillsWithRetry = async ({
  * @param {number} [f.netFee] - Default totalCommission - rebate
  * @param {string} f.tradeTime - ISO timestamp (or the exchange's raw value)
  * @param {string|undefined} f.liquidityIndicator
+ * @param {string} [f.feeCurrency] - Fee denomination, published as
+ *   `commissionAsset` so the ledger can tell a base-asset fee from quote dollars
  * @returns {OrderFill}
  */
 const buildFill = ({
@@ -269,7 +271,9 @@ const buildFill = ({
   rebate = 0,
   netFee = totalCommission - rebate,
   tradeTime, liquidityIndicator,
+  feeCurrency,
 }) => ({
+  ...(feeCurrency ? { commissionAsset: feeCurrency } : {}),
   tradeId,
   orderId,
   productId,

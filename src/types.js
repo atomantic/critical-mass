@@ -230,10 +230,13 @@
  * @property {number} price - Fill price
  * @property {number} size - Fill size in base currency
  * @property {number} sizeInQuote - Fill size in quote currency
- * @property {number} commission - Commission charged
+ * @property {number} commission - Commission charged (quote units; when
+ *   `commissionAsset` is the base asset, a signed base-asset cashflow where a
+ *   charge is negative — the ledger's base-fee convention)
  * @property {number} totalCommission - Total commission
  * @property {number} rebate - Rebate received
  * @property {number} netFee - Net fee (commission - rebate)
+ * @property {string} [commissionAsset] - Fee denomination when the venue reports it
  * @property {string} tradeTime - ISO timestamp of trade
  * @property {string|undefined} liquidityIndicator - MAKER or TAKER
  */
@@ -662,7 +665,8 @@
  * @property {number} price
  * @property {number} size - Base-asset quantity
  * @property {number} quoteAmount
- * @property {number} fee
+ * @property {number} fee - Quote units, or a signed base-asset cashflow
+ *   (charge negative) when `feeCurrency` is the base asset
  * @property {number} [rebate]
  * @property {string} feeCurrency
  * @property {number} timestamp - Milliseconds since epoch

@@ -841,3 +841,117 @@ describe('planBodyTp prices the sell fee at the observed rate when above the con
     assert.equal(b.tpOrderId, null);
   });
 });
+
+// #2989: a buy whose fee the exchange charged in the base asset delivers
+// size - fee to the wallet, while body.assetQty stays the gross quantity (the
+// ledger charges that fee to reserves). A TP must never try to sell more base
+// than the wallet holds for the body, even with no holdback to absorb it.
+describe('TP sell size is capped at the base the wallet holds after base-asset buy fees (#2989)', () => {
+  const ledgerWith = (fills) => ({
+    annotateFillsByOrderIds: () => {},
+    getCurrentCycleFills: () => [],
+    getFillsForOrder: (orderId) => fills.filter((f) => f.orderId === orderId),
+  });
+  /** A buy fill of `size` BTC at $50,000 that paid `baseFee` BTC as its fee. */
+  const baseFeeBuy = (orderId, size, baseFee) => ({
+    orderId, side: 'buy', size, quoteAmount: size * 50_000, feeAsset: 'BTC', netFee: -baseFee,
+  });
+  const btcBody = (orderId, qty) => celestialHierarchy.createNewBody(
+    { totalSize: qty, totalValue: qty * 50_000, totalFees: 0, avgPrice: 50_000 }, orderId
+  );
+  const withFills = (fills, configPatch = {}) => {
+    const h = make({ fillLedger: ledgerWith(fills) });
+    Object.assign(h.config, { tpMinPercent: 1, tpMaxPercent: 5 }, configPatch);
+    h.live.productDetails = { baseMinSize: '0.00001', baseIncrement: '0.00000001' };
+    return h;
+  };
+
+  it('with holdbackRatio 0 the TP sells assetQty less the base fee, and the placed order matches', async () => {
+    const b = btcBody('buy-1', 0.02);
+    const { api, calls, positionState } = withFills([baseFeeBuy('buy-1', 0.02, 0.00002)], { holdbackRatio: 0 });
+    const plan = api.planBodyTp(b);
+    assert.ok('sellQty' in plan);
+    assert.equal(plan.sellQty, 0.01998);
+    assert.equal(plan.holdbackQty, 0.00002);
+    positionState.celestialBodies = [b];
+    assert.equal(await api.placeBodyTp(b), true);
+    assert.equal(calls[0][1], 0.01998);
+  });
+
+  it('a full-quantity fallback sells the held quantity, not the gross body', () => {
+    const b = btcBody('buy-small', 0.002);
+    const { api, live } = withFills([baseFeeBuy('buy-small', 0.002, 0.000002)], { holdbackRatio: 0.9, tpMaxPercent: 2 });
+    live.productDetails = { baseMinSize: '0.00199', baseIncrement: '0.00000001' };
+    const plan = api.planBodyTp(b);
+    assert.ok('sellQty' in plan);
+    assert.ok(plan.fullQtyFallback, 'expected fullQtyFallback');
+    assert.equal(plan.sellQty, 0.001998);
+    assert.equal(plan.fullQtyFallback.fullQty, 0.001998);
+  });
+
+  it('floors the capped quantity to the base increment', () => {
+    const b = btcBody('buy-1', 0.02);
+    const { api, live } = withFills([baseFeeBuy('buy-1', 0.02, 0.0000234)], { holdbackRatio: 0 });
+    live.productDetails = { baseMinSize: '0.0001', baseIncrement: '0.0001' };
+    const sized = api.sizeBodyTpAt(b, 51_000);
+    assert.ok(!('dust' in sized));
+    assert.equal(sized.sellQty, 0.0199);
+  });
+
+  it('leaves the plan unchanged when the holdback already covers the base fee', () => {
+    const b = btcBody('buy-1', 0.02);
+    const withFee = withFills([baseFeeBuy('buy-1', 0.02, 0.00000002)], { holdbackRatio: 0.5 }).api.planBodyTp(b);
+    const without = withFills([], { holdbackRatio: 0.5 }).api.planBodyTp(b);
+    assert.deepEqual(withFee, without);
+  });
+
+  it('a merged body reserves the base fee of every source buy', () => {
+    const merged = celestialHierarchy.mergeBodies(btcBody('buy-a', 0.01), btcBody('buy-b', 0.01), 100_000);
+    const fills = [baseFeeBuy('buy-a', 0.01, 0.00001), baseFeeBuy('buy-b', 0.006, 0.000006), baseFeeBuy('buy-b', 0.004, 0.000004)];
+    const sized = withFills(fills, { holdbackRatio: 0 }).api.sizeBodyTpAt(merged, 51_000);
+    assert.ok(!('dust' in sized));
+    assert.equal(sized.sellQty, 0.01998);
+  });
+
+  it('split bodies sharing one source order each reserve only their own share of its fee', () => {
+    const whole = btcBody('buy-1', 0.02);
+    const half = (id) => ({
+      ...whole, id, assetQty: 0.01, costBasis: 500,
+      buyOrders: [{ ...whole.buyOrders[0], assetQty: 0.01, sizeUsdc: 500 }],
+    });
+    const { api } = withFills([baseFeeBuy('buy-1', 0.02, 0.00002)], { holdbackRatio: 0 });
+    for (const b of [half('body-a'), half('body-b')]) {
+      const sized = api.sizeBodyTpAt(b, 51_000);
+      assert.ok(!('dust' in sized));
+      assert.equal(sized.sellQty, 0.00999, `${b.id} sells its half less half the fee`);
+    }
+  });
+
+  it('a sub-satoshi prorated fee floors the sell instead of rounding it away', () => {
+    const whole = btcBody('buy-1', 0.03);
+    const third = (id) => ({
+      ...whole, id, assetQty: 0.01, costBasis: 500,
+      buyOrders: [{ ...whole.buyOrders[0], assetQty: 0.01, sizeUsdc: 500 }],
+    });
+    const { api } = withFills([baseFeeBuy('buy-1', 0.03, 0.00000001)], { holdbackRatio: 0 });
+    let sold = 0;
+    for (const b of [third('body-a'), third('body-b'), third('body-c')]) {
+      const sized = api.sizeBodyTpAt(b, 51_000);
+      assert.ok(!('dust' in sized));
+      assert.equal(sized.sellQty, 0.00999999);
+      sold += sized.sellQty;
+    }
+    assert.ok(sold <= 0.03 - 0.00000001, 'the three sells fit in the fee-net wallet');
+  });
+
+  it('ignores quote fees and base-asset rebates', () => {
+    const b = btcBody('buy-1', 0.02);
+    const fills = [
+      { orderId: 'buy-1', side: 'buy', size: 0.01, quoteAmount: 500, feeAsset: 'USDC', netFee: 1 },
+      { orderId: 'buy-1', side: 'buy', size: 0.01, quoteAmount: 500, feeAsset: 'BTC', netFee: 0.00001 },
+    ];
+    const sized = withFills(fills, { holdbackRatio: 0 }).api.sizeBodyTpAt(b, 51_000);
+    const plain = withFills([], { holdbackRatio: 0 }).api.sizeBodyTpAt(b, 51_000);
+    assert.deepEqual(sized, plain);
+  });
+});

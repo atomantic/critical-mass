@@ -23,7 +23,7 @@ const { fmtCurrency } = require('../shared-utils');
 const { LEDGER_FORMAT_VERSION, maxLedgerFormatVersion, findInvalidLedgerReason } = require('../storage/persisted-payload-validation');
 const { createContextLogger } = require('../logger');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { isBodyOwnedFill, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, isBaseAssetFee, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 // Realized P&L derivation (issue #1613).
 const realized = require('./fill-ledger-realized');
 const { createCycleApplication } = require('./fill-ledger-cycle-application');
@@ -618,7 +618,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       // totalFees/fee but no totalCommission, and were previously persisted with
       // fee:0, permanently overstating that order's P&L (issue #210-C).
       fee,
-      feeAsset: fillData.commissionAsset || fillData.fee_asset || 'USDC',
+      // A base-asset fee keeps its denomination (#2989): baseFeeCashflow
+      // takes it out of reserves and the ledger net, not quote cost.
+      feeAsset: fillData.commissionAsset || fillData.feeCurrency || fillData.fee_asset || 'USDC',
       rebate,
       // Honor an explicitly-provided netFee (e.g. synthetic fills); otherwise
       // derived from the gross fee minus rebate (see normalizeFillInput).
@@ -680,7 +682,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     resumeSellCorrections();
 
     const fillTimeStr = fillTimeMs !== null ? ` (fill time: ${(fillTimeMs / 1000).toFixed(1)}s)` : '';
-    logger.info(`📝 [${exchange}] Fill ingested: tradeId=${tradeId} orderId=${row.orderId} ${row.side} ${row.size} ${baseCurrency} @ ${fmtPrice(row.price)} (fee: $${row.netFee.toFixed(4)})${fillTimeStr}`, {
+    const feeStr = isBaseAssetFee(row, baseCurrency) ? `${row.netFee} ${baseCurrency}` : `$${row.netFee.toFixed(4)}`;
+    logger.info(`📝 [${exchange}] Fill ingested: tradeId=${tradeId} orderId=${row.orderId} ${row.side} ${row.size} ${baseCurrency} @ ${fmtPrice(row.price)} (fee: ${feeStr})${fillTimeStr}`, {
       tradeId,
       orderId: row.orderId,
       side: row.side,
