@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync, rmSync } = require('node:fs');
 const { main: runStack } = require('./pm2-stack');
 
 const ROOT = path.resolve(__dirname, '..');
 const stoppedRecovery = 'The Critical Mass stack is stopped. Run npm start to bring it back using the currently checked-out code.';
 const runningRecovery = 'The engines were not stopped. Fix the failed step and run npm run upgrade again.';
-// Holds the revision an unfinished upgrade started from, so a retry after a
-// failed install or build redoes that work although HEAD already moved.
-const PENDING_REF = 'refs/critical-mass/upgrade-pending';
+// Lists the changed paths an unfinished upgrade still has to act on, so a retry
+// after a failed install or build redoes that work although HEAD already moved,
+// even if upstream has since reverted it. Kept in this worktree's git directory.
+const PENDING_FILE = 'critical-mass-upgrade-pending.json';
 // Changes under these paths cannot affect a running engine or gateway process.
 const NO_RESTART = /^(?:admin|docs|tests|\.changelogs|\.github)\/|\.md$/;
 
@@ -72,24 +73,29 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
   command('git', ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
     'The current branch needs an upstream that it can fast-forward to. Resolve the branch state before upgrading.');
 
-  const revisions = command('git', ['rev-parse', 'HEAD', '@{upstream}'], 'Could not read the upgrade revisions.', true);
-  const [head, upstream] = revisions.trim().split('\n');
-  // Exits non-zero without output when no upgrade is pending.
-  const pendingResult = run('git', ['rev-parse', '--verify', '--quiet', PENDING_REF], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-  const pending = pendingResult.status === 0 ? pendingResult.stdout.trim() : '';
+  // Everything below acts on this one revision, even if upstream moves on meanwhile.
+  const [head, upstream] = command('git', ['rev-parse', 'HEAD', '@{upstream}'], 'Could not read the upgrade revisions.', true).trim().split('\n');
+  const pendingFile = path.resolve(ROOT, command('git', ['rev-parse', '--git-path', PENDING_FILE], 'Could not locate the pending upgrade record.', true).trim());
+  /** @type {string[] | null} */
+  let pending = null;
+  try {
+    pending = JSON.parse(readFileSync(pendingFile, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw new Error(`Could not read ${pendingFile}: ${error.message}`);
+  }
   if (head === upstream && !pending) {
     log('Already up to date.');
     return;
   }
 
   // Without rename detection, a file moved out of the runtime tree still shows its old path.
-  const changed = command('git', ['diff', '--name-only', '--no-renames', pending || head, upstream], 'Could not list the incoming changes.', true)
-    .split('\n').filter(Boolean);
-  if (!pending) command('git', ['update-ref', PENDING_REF, head], 'Could not record the pending upgrade.');
-  const finish = () => command('git', ['update-ref', '-d', PENDING_REF], 'Could not clear the pending upgrade marker.');
+  const incoming = command('git', ['diff', '--name-only', '-z', '--no-renames', head, upstream], 'Could not list the incoming changes.', true);
+  const changed = [...new Set([...(pending ?? []), ...incoming.split('\0').filter(Boolean)])];
+  writeFileSync(pendingFile, JSON.stringify(changed));
+  const finish = () => rmSync(pendingFile, { force: true });
 
   function pull() {
-    command('git', ['pull', '--ff-only'], 'git pull --ff-only failed.');
+    command('git', ['merge', '--ff-only', upstream], 'git merge --ff-only failed.');
   }
   function build() {
     command('npm', ['run', 'build'], 'Building the admin UI (npm run build) failed.');

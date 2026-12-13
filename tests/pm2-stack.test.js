@@ -300,10 +300,13 @@ test('the Node port probe detects a live listener and releases an available port
 const RUNTIME_CHANGE = ['src/regime/regime-engine.js', 'package-lock.json', 'admin/package-lock.json'];
 
 function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect = () => {}, intercept = () => undefined,
-  changed = RUNTIME_CHANGE, head = 'old', pending = '', backupResult = { success: true, filename: 'backup-fixture.zip' } } = {}) {
+  changed = RUNTIME_CHANGE, head = 'old', pending = null, backupResult = { success: true, filename: 'backup-fixture.zip' } } = {}) {
   const pm2 = fakeTools(scenario, names);
   const calls = [];
   const logs = [];
+  const gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-git-'));
+  const marker = path.join(gitDir, 'pending.json');
+  if (pending) fs.writeFileSync(marker, JSON.stringify(pending));
   const run = (program, args) => {
     const call = [program, ...args.filter(arg => arg !== '--silent')];
     calls.push(call);
@@ -314,14 +317,15 @@ function upgradeFixture({ dirty = false, failingCommand, scenario = '', inspect 
     if (call.join(' ') === failingCommand) return { status: 1, stdout: '' };
     const git = program === 'git' ? call.slice(1).join(' ') : '';
     if (git === 'rev-parse HEAD @{upstream}') return { status: 0, stdout: `${head}\nnew\n` };
-    if (git.startsWith('rev-parse --verify')) return pending ? { status: 0, stdout: `${pending}\n` } : { status: 1, stdout: '' };
-    if (git.startsWith('diff ')) return { status: 0, stdout: `${changed.join('\n')}\n` };
+    if (git.startsWith('rev-parse --git-path')) return { status: 0, stdout: `${marker}\n` };
+    if (git.startsWith('diff ')) return { status: 0, stdout: changed.map(file => `${file}\0`).join('') };
     return { status: 0, stdout: dirty && args[0] === 'status' ? ' M package.json\n' : '' };
   };
   const backup = async () => { calls.push(['backup']); return backupResult; };
   return {
     calls,
     logs,
+    get pending() { return fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, 'utf8')) : null; },
     run: () => upgrade({ run, probe: async () => {}, backup, log: message => logs.push(message) }),
     get state() { return pm2.state; },
   };
@@ -345,13 +349,12 @@ test('npm upgrade checks the branch, drains and rebuilds the stack, then reports
     ['git', 'fetch', '--prune'],
     ['git', 'merge-base', '--is-ancestor', 'HEAD', '@{upstream}'],
     ['git', 'rev-parse', 'HEAD', '@{upstream}'],
-    ['git', 'rev-parse', '--verify', '--quiet', 'refs/critical-mass/upgrade-pending'],
-    ['git', 'diff', '--name-only', '--no-renames', 'old', 'new'],
-    ['git', 'update-ref', 'refs/critical-mass/upgrade-pending', 'old'],
+    ['git', 'rev-parse', '--git-path', 'critical-mass-upgrade-pending.json'],
+    ['git', 'diff', '--name-only', '-z', '--no-renames', 'old', 'new'],
     ['pm2', 'stop', '0'],
     ['pm2', 'stop', '1', '2', '3', '4'],
     ['backup'],
-    ['git', 'pull', '--ff-only'],
+    ['git', 'merge', '--ff-only', 'new'],
     ['npm', 'ci'],
     ['npm', 'ci', '--prefix', 'admin'],
     ['npm', 'run', 'build'],
@@ -359,8 +362,8 @@ test('npm upgrade checks the branch, drains and rebuilds the stack, then reports
     ['pm2', 'start', 'ecosystem.config.cjs', '--only', names.slice(1, 4).join(',')],
     ['pm2', 'start', 'ecosystem.config.cjs', '--only', names[0]],
     ['pm2', 'save'],
-    ['git', 'update-ref', '-d', 'refs/critical-mass/upgrade-pending'],
   ]);
+  assert.equal(fixture.pending, null);
   assert.match(fixture.logs.splice(1, 1)[0], /^The stack was stopped for \d+s\.$/);
   assert.deepEqual(fixture.logs, [
     'Backed up data to backup-fixture.zip.',
@@ -404,7 +407,7 @@ test('npm upgrade refuses dirty tracked files and a non-fast-forward branch befo
 
 test('npm upgrade leaves the stack stopped and reports the failed step and recovery command', async () => {
   for (const [failingCommand, reason] of [
-    ['git pull --ff-only', /git pull --ff-only failed/],
+    ['git merge --ff-only new', /git merge --ff-only failed/],
     ['npm ci', /root dependencies/],
     ['npm ci --prefix admin', /admin dependencies/],
     ['npm run build', /Building the admin UI/],
@@ -418,7 +421,7 @@ test('npm upgrade leaves the stack stopped and reports the failed step and recov
     assert.equal(fixture.calls.some(call => call[1] === 'start' || call[1] === 'save'), false);
     assert.ok(fixture.state.filter(app => names.includes(app.name)).every(app => app.pid === 0));
     assert.deepEqual(fixture.logs, ['Backed up data to backup-fixture.zip.']);
-    assert.equal(fixture.calls.some(call => call[1] === 'update-ref' && call[2] === '-d'), false);
+    assert.deepEqual(fixture.pending, RUNTIME_CHANGE);
   }
 });
 
@@ -435,7 +438,8 @@ test('npm upgrade does nothing to an already current checkout', async () => {
   const fixture = upgradeFixture({ head: 'new' });
   await fixture.run();
   assert.equal(fixture.calls.every(([program]) => program === 'git'), true);
-  assert.equal(fixture.calls.some(call => ['pull', 'update-ref'].includes(call[1])), false);
+  assert.equal(fixture.calls.some(call => call[1] === 'merge'), false);
+  assert.equal(fixture.pending, null);
   assert.deepEqual(fixture.logs, ['Already up to date.']);
 });
 
@@ -449,7 +453,7 @@ test('npm upgrade leaves the stack running when only UI, docs or test files chan
     await fixture.run();
     assert.deepEqual(fixture.calls.filter(([program]) => program === 'npm').map(call => call.join(' ')), expected);
     assert.equal(fixture.calls.some(([program]) => program === 'pm2' || program === 'backup'), false);
-    assert.equal(fixture.calls.at(-1).join(' '), 'git update-ref -d refs/critical-mass/upgrade-pending');
+    assert.equal(fixture.pending, null);
   }
 });
 
@@ -457,7 +461,7 @@ test('npm upgrade keeps engines running and the upgrade pending when a UI-only b
   const fixture = upgradeFixture({ changed: ['admin/src/App.jsx'], failingCommand: 'npm run build' });
   await assert.rejects(fixture.run(), /Building the admin UI.*engines were not stopped/);
   assert.equal(fixture.calls.some(([program]) => program === 'pm2'), false);
-  assert.equal(fixture.calls.some(call => call[1] === 'update-ref' && call[2] === '-d'), false);
+  assert.deepEqual(fixture.pending, ['admin/src/App.jsx']);
 });
 
 test('npm upgrade installs only the dependency sets whose lockfile changed', async () => {
@@ -466,16 +470,18 @@ test('npm upgrade installs only the dependency sets whose lockfile changed', asy
   assert.deepEqual(fixture.calls.filter(([program]) => program === 'npm'), [['npm', 'run', 'build']]);
 });
 
-test('npm upgrade redoes an unfinished upgrade although HEAD already moved', async () => {
-  const fixture = upgradeFixture({ head: 'new', pending: 'old' });
-  await fixture.run();
-  assert.ok(fixture.calls.some(call => call.join(' ') === 'git diff --name-only --no-renames old new'));
-  assert.ok(fixture.calls.some(call => call.join(' ') === 'npm ci'));
-  assert.equal(fixture.calls.some(call => call[1] === 'update-ref' && call[2] !== '-d'), false);
+test('npm upgrade redoes an unfinished upgrade, including work upstream has since reverted', async () => {
+  for (const [head, changed] of [['new', []], ['old', ['docs/a.md']]]) {
+    const fixture = upgradeFixture({ head, changed, pending: RUNTIME_CHANGE });
+    await fixture.run();
+    assert.ok(fixture.calls.some(call => call.join(' ') === 'npm ci'));
+    assert.ok(fixture.calls.some(([program]) => program === 'pm2'));
+    assert.equal(fixture.pending, null);
+  }
 });
 
 test('npm upgrade does not pull when the backup fails', async () => {
   const fixture = upgradeFixture({ backupResult: { success: false, error: 'disk full' } });
   await assert.rejects(fixture.run(), /disk full.*stack is stopped/);
-  assert.equal(fixture.calls.some(call => call[1] === 'pull'), false);
+  assert.equal(fixture.calls.some(call => call[1] === 'merge'), false);
 });
