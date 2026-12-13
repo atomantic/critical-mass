@@ -4,7 +4,7 @@ This directory contains detailed release notes for each version of Critical Mass
 
 ## Structure
 
-Each version has its own markdown file:
+Each release since v2.19.4 has its own markdown file (earlier history is partial: `v2.1.0.md`, `v2.5.x.md`; the rest is in git):
 
 ```
 v{major}.{minor}.{patch}.md

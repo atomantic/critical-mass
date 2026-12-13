@@ -58,7 +58,7 @@ minutes after the last heartbeat, so a longer stop cancels resting orders.
 **Docker Compose**
 
 ```bash
-docker compose pull && docker compose up -d
+git pull --ff-only && docker compose up -d --build
 ```
 
 The native command drains and confirms the gateway is stopped before stopping
@@ -205,7 +205,7 @@ The scorecard backfill replay (`scripts/backfill-scorecard.js`) is retired: it c
 
 The UpDown state file (`data/updown-state.json`) becomes format v2 on its first save, even on Coinbase. To roll back to an older build you need a backup taken before the upgrade.
 
-The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Full backups include these files, so they grow by the same amount.
+The gateway now writes `data/btc-feed/seconds-*.jsonl`, about 6.4 MB a day (about 190 MB at the 30-day limit). Scheduled and manual backups leave `data/btc-feed/` out; only the recovery point taken automatically before a restore includes it.
 
 ---
 
@@ -405,7 +405,7 @@ Archives created by this release and later need neither step.
 
 ### Future archives
 
-An archive whose **manifest version** is newer than the running build is rejected with an actionable error and no destination changes — upgrade critical-mass before restoring it.
+An archive whose **manifest version** differs from the one this build supports is rejected with an actionable error and no destination changes — upgrade critical-mass before restoring it.
 
 Inside the manifest, the configuration snapshot carries **two** markers, and they answer different questions:
 
