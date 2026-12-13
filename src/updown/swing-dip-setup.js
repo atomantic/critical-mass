@@ -21,7 +21,7 @@
  */
 
 const { FLUSH_SETUP_PARAMS, STALE_ENTRY_RESET, createFlushSetupTracker } = require('./flush-setup');
-const { nextExpiryMs, pickContract, markPosition } = require('./up-dip-setup');
+const { nextExpiryMs, pickContract, markPosition, ASSUMED_LISTING_REASON } = require('./up-dip-setup');
 const { settlementProceeds } = require('./app-order-history');
 const { entryCost } = require('./app-pricing');
 
@@ -130,7 +130,7 @@ const createSwingDipRule = ({ params = SWING_DIP_PARAMS, flushParams = FLUSH_SET
     return {
       action: 'ENTER', size: 1, contract,
       reasons: [`flush bounce at ${f.entry.price.toLocaleString()}`, ...(a ? [`flushed ${fmt(a.dropPct)}%, RSI ${fmt(a.rsi)}`] : []),
-        ...(contract.assumedListing ? ['assumed listing: no quote recorded this week'] : [])],
+        ...(contract.assumedListing ? [ASSUMED_LISTING_REASON] : [])],
       expected: { costUsd: r2(cost), targetBtc: contract.ceiling, targetPnlUsd: r2(settlementProceeds(contract.ceiling, contract) - cost), floorLossUsd: -r2(cost) },
     };
   };

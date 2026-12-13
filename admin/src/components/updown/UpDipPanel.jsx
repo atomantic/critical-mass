@@ -28,6 +28,7 @@ const FEE_PER_SIDE = 1.99
 /** Dollars a $2,000 contract moves per BTC dollar. */
 const SLOPE = 0.5
 const LISTING_LABEL = { legacy: ', any $100 floor', grid: ', listed floors only' }
+const regenerate = (script, report) => `node scripts/${script}.js --candles data/updown/backtest/btc-usd-1m.json --orders data/updown/import/order-history.jsonl --out data/updown/backtest/${report}.json`
 
 function SourceGap({ label, gap }) {
   return <span>{label} {gap.median == null ? `not enough yet (${gap.n}/10)` : `${formatUsd(gap.median, { signed: true })}, 90% within ${formatUsd(gap.p90)}`}</span>
@@ -44,7 +45,7 @@ function Costs({ quotes }) {
         Spread {formatSpread(spread.value)} a side ({spread.source === 'quote' ? `your quote, ${formatDuration(spread.ageMs, 'age')} old` : 'default: no quote in 24h'})
         {' · '}Round trip {formatUsd(roundTrip)} a contract{last && ` (${((100 * roundTrip) / (SLOPE * (last.up - last.floor) + FEE_PER_SIDE)).toFixed(1)}% of cost)`}
       </div>
-      {!quotes.listingSeen && <div className="text-amber-300">No contract seen this week: record a quote to paper-trade</div>}
+      {!quotes.listingSeen && <div className="text-amber-300">No contract seen this week: paper entries assume the listing until you record a quote</div>}
       <div className="text-gray-400">
         App price against: <SourceGap label="Coinbase" gap={coinbase} /> · <SourceGap label="Crypto.com index" gap={index} /> · <SourceGap label="Crypto.com BTC_USD" gap={btcUsd} /> (late uploads are noisy)
       </div>
@@ -81,6 +82,25 @@ function BacktestLine({ label, s }) {
       <span className="font-mono">
         {s.cycles} cyc · {s.winRate ?? '---'}% · <span className={pnlColor(s.pnl)}>{formatUsd(s.pnl, { signed: true })}</span> · DD {formatUsd(s.maxDrawdown)}
       </span>
+    </div>
+  )
+}
+
+function StaleBacktest({ command }) {
+  return (
+    <div data-testid="up-dip-backtest-stale" className="text-2xs border-t border-gray-700 pt-1.5 text-amber-300">
+      The saved backtest predates the spread, so it is hidden. Regenerate it with <code className="font-mono wrap-anywhere">{command}</code>
+    </div>
+  )
+}
+
+// Cycles on a contract a quote showed, apart from those on an assumed one.
+function ListingSplit({ summary }) {
+  if (!summary.cycles || !summary.assumed) return null
+  const part = (label, t) => <span>{label}: {t.wins}/{t.losses} W/L, <span className={pnlColor(t.pnl)}>{formatUsd(t.pnl, { signed: true })}</span></span>
+  return (
+    <div data-testid="up-dip-listing-split" className="text-2xs text-gray-400 mb-2">
+      {part('Listed contracts', summary.listed)} · {part('Assumed listing', summary.assumed)}
     </div>
   )
 }
@@ -198,9 +218,11 @@ function SideBook({ book, bookKey, onReset }) {
           </div>
         </div>
       )}
+      {s && <ListingSplit summary={s} />}
 
       <CyclesTable cycles={book.cycles} />
-      {book.backtest && (
+      {book.backtest?.stale && <StaleBacktest command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
+      {book.backtest && !book.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
           <BacktestLine label={`Train to ${book.backtest.split?.slice(0, 10)}`} s={book.backtest.train} />
@@ -311,12 +333,14 @@ function UpDipPanel({ data, error, load }) {
           </div>
         </div>
       )}
+      {s && <ListingSplit summary={s} />}
 
       <CyclesTable cycles={data?.cycles} />
 
-      {data?.backtest && (
+      {data?.backtest?.stale && <StaleBacktest command={regenerate('backtest-up-dip', 'up-dip-report')} />}
+      {data?.backtest && !data.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
-          <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, {data.backtest.spread > 0 ? `spread ${formatSpread(data.backtest.spread)} a side` : 'no spread'}{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>
+          <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>
           <BacktestLine label={`Train to ${data.backtest.split?.slice(0, 10)}`} s={data.backtest.train} />
           <BacktestLine label="Held out after" s={data.backtest.test} />
           <div className="text-amber-300/80">High win rate, rare full-cost floor knock-outs.</div>

@@ -125,7 +125,7 @@ describe('real costs', () => {
 
   it('asks for a quote when no contract has been seen this week', async () => {
     await show({ quotes: quotes({ listingSeen: false }) })
-    expect(costs()).toContain('No contract seen this week: record a quote to paper-trade')
+    expect(costs()).toContain('No contract seen this week: paper entries assume the listing until you record a quote')
     unmountRendered()
     await show({ quotes: quotes() })
     expect(costs()).not.toContain('No contract seen')
@@ -162,11 +162,20 @@ describe('real costs', () => {
     await show({ backtest: { ...backtest, spread: 35, listing: 'grid' } })
     expect(screen.getByText(/spread \$35 a side, listed floors only/)).toBeTruthy()
     unmountRendered()
-    await show({ backtest: { ...backtest, spread: null, listing: null } })
-    expect(screen.getByText(/no spread/)).toBeTruthy()
-    unmountRendered()
-    await show({ backtest: { ...backtest, spread: 0, listing: 'legacy' } })
-    expect(screen.getByText(/no spread/)).toBeTruthy()
+  })
+
+  it('hides a pre-spread backtest and names the command that replaces it', async () => {
+    await show({ backtest: { stale: 'pricing' } })
+    expect(screen.getByTestId('up-dip-backtest-stale').textContent).toContain('predates the spread')
+    expect(screen.getByTestId('up-dip-backtest-stale').textContent).toContain('node scripts/backtest-up-dip.js')
+    expect(screen.queryByText(/Held out after/)).toBeNull()
+  })
+
+  it('totals listed and assumed cycles apart', async () => {
+    const summary = { cycles: 3, wins: 2, losses: 1, pnl: 12, worst: -4, gaps: 0,
+      listed: { cycles: 1, wins: 1, losses: 0, pnl: 10 }, assumed: { cycles: 2, wins: 1, losses: 1, pnl: 2 } }
+    await show({ summary })
+    expect(screen.getByTestId('up-dip-listing-split').textContent).toBe('Listed contracts: 1/0 W/L, +$10.00 · Assumed listing: 1/1 W/L, +$2.00')
   })
 
   it('shows the archived book with its open loss', async () => {

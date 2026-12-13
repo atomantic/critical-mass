@@ -110,11 +110,11 @@ describe('the report', () => {
     it(`refuses ${bad.join(' ')}`, () => assert.throws(() => parseArgs(bad), new RegExp(bad[0])));
   }
 
-  it('from before costs reads as having no recorded spread', () => {
+  it('from before costs is reported stale, not shown', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'up-dip-report-'));
     fs.writeFileSync(path.join(dir, 'r.json'), JSON.stringify({ from: 'a', split: 'b', to: 'c', defaults: {} }));
     const book = createUpDipPaper({ getCandles: () => [], getHalfSpread: () => 0, statePath: path.join(dir, 'b.json'), writeJSON: () => {}, backtestPath: path.join(dir, 'r.json') });
-    assert.deepEqual([book.getStatus().backtest.spread, book.getStatus().backtest.listing], [null, null]);
+    assert.deepEqual(book.getStatus().backtest, { stale: 'pricing' });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

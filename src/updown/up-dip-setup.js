@@ -37,6 +37,7 @@ const { FEE_PER_CONTRACT, maxPayoutForRange, expiryMs } = require('./app-order-h
 const { requireHalfSpread, entryCost, exitProceeds, effectiveHalfSpread } = require('./app-pricing');
 const { calculateRSI: rsi } = require('./indicators');
 
+const ASSUMED_LISTING_REASON = 'assumed listing: no quote recorded this week';
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 
@@ -209,7 +210,8 @@ const decideUpDip = ({ features: f, position, now, halfSpread, lastExitAt = null
   const contract = pick(f.price, now, params);
   if (!contract) return { action: 'STAND_ASIDE', reasons: ['no listed contract seen this week'] };
   const cost = entryCost(f.price, contract, halfSpread);
-  return { action: 'ENTER', size: 1, contract, reasons: dipReasons,
+  return { action: 'ENTER', size: 1, contract,
+    reasons: contract.assumedListing ? [...dipReasons, ASSUMED_LISTING_REASON] : dipReasons,
     expected: { costUsd: Math.round(cost * 100) / 100, ...targetFor({ contract, contracts: 1, cost }, params, halfSpread) } };
 };
 
@@ -230,5 +232,5 @@ const targetFor = (pos, params, halfSpread) => {
 };
 
 module.exports = {
-  UP_DIP_PARAMS, nextExpiryMs, pickContract, computeUpDipFeatures, decideUpDip, markPosition, ema, rsi,
+  UP_DIP_PARAMS, ASSUMED_LISTING_REASON, nextExpiryMs, pickContract, computeUpDipFeatures, decideUpDip, markPosition, ema, rsi,
 };

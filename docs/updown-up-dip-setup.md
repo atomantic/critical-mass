@@ -40,7 +40,10 @@ would otherwise set the week's grid.
 **Listed contracts.** $2000 floors use one $400 grid per expiry week (all 13 weeks traded),
 offset differently each week. One quote for the current expiry teaches it; the rule then picks
 the grid floor nearest `price − floorOffset`, between $300 and $1,900 below price. With no
-quote for the week it stands aside: at least one a week is needed to paper-trade.
+quote for the week the paper books assume the listing (floor rounded down to $100, the spread in
+force, $35 without a fresh quote), mark the cycle `assumedListing`, and total those cycles apart
+from listed ones (`summary.assumed` / `summary.listed`). A backtest report priced without a spread
+is reported as `backtest: {stale: 'pricing'}` and not shown.
 
 **Not established:** which price the app knocks out on, that Down is the Up close price, and
 why the spread varies. Each quote stores Coinbase and the index beside the app's shown price;
