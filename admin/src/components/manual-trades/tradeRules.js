@@ -8,6 +8,12 @@ export const needsAttention = (trade) => isOutstandingRecovery(trade) || isPendi
 export const canContinueRecovery = (trade) =>
   trade.tradeType === 'sell_first' && (trade.status === 'buy_cancelled' || trade.status === 'sell_recorded')
 
+// The records the server lets the operator delete (issue #3089): a pair, a
+// recorded sell or a dismissed trade, never one whose buy may be live.
+export const canDeleteTrade = (trade) =>
+  trade.status !== 'buy_pending' && !trade.recoveryIntent &&
+  (trade.tradeType === 'paired' || trade.status === 'sell_recorded' || trade.status === 'dismissed')
+
 /** Quantity recovered by a sell-first trade's settled attempts. */
 export const recoveredSize = (trade) =>
   (trade.recoveryAttempts || []).filter(a => a.outcome).reduce((sum, a) => sum + (a.filledSize || 0), 0)

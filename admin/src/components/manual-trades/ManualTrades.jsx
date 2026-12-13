@@ -20,7 +20,10 @@ import { needsAttention, truncId } from './tradeRules'
 
 function ManualTrades({ exchange = 'coinbase', pair }) {
   const [expanded, setExpanded] = useState(false)
-  const [startDate, setStartDate] = useState('')
+  // null until the operator edits the date; until then the last sweep's start applies.
+  const [typedStartDate, setStartDate] = useState(null)
+  const [showDismissed, setShowDismissed] = useState(false)
+  const [restoring, setRestoring] = useState(null)
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
   const [loading, setLoading] = useState(false)
   const [scanProgress, setScanProgress] = useState(null)
@@ -46,6 +49,20 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     setLoading(false)
     setScanProgress(null)
   }, [exchange, pairQuery, scanRequest])
+
+  // Load tracked trades with the page, not on first expand, so an outstanding
+  // recovery is visible (and expanded) after a cold reload (issue #1034). A
+  // failed refresh keeps the last good list on screen.
+  const tradesUrl = `/api/${exchange}/regime/manual-trades${pairQuery}`
+  const tracked = useOwnedResource(async (options) => {
+    const result = await apiGet(tradesUrl, options)
+    return result.ok && Array.isArray(result.data.trades)
+      ? { ok: true, data: result.data }
+      : { ok: false, error: result.error }
+  }, { key: tradesUrl, errorMessage: 'Failed to load manual trades' })
+  const manualTrades = tracked.data?.trades ?? []
+  const dismissedOrderIds = tracked.data?.dismissedOrderIds ?? []
+  const startDate = typedStartDate ?? tracked.data?.scanStartDate?.slice(0, 10) ?? ''
 
   const fetchUnaccounted = useCallback(async () => {
     if (!startDate) return
@@ -73,18 +90,6 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     setLoading(false)
   }, [exchange, pairQuery, startDate, scanRequest])
 
-  // Load tracked trades with the page, not on first expand, so an outstanding
-  // recovery is visible (and expanded) after a cold reload (issue #1034). A
-  // failed refresh keeps the last good list on screen.
-  const tradesUrl = `/api/${exchange}/regime/manual-trades${pairQuery}`
-  const tracked = useOwnedResource(async (options) => {
-    const result = await apiGet(tradesUrl, options)
-    return result.ok && Array.isArray(result.data.trades)
-      ? { ok: true, data: result.data.trades }
-      : { ok: false, error: result.error }
-  }, { key: tradesUrl, errorMessage: 'Failed to load manual trades' })
-  const manualTrades = tracked.data ?? []
-
   const fetchManualTrades = () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload())
 
   // Runs a resume import with tracked-trades reads held. Revoking the read in
@@ -108,7 +113,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   useEffect(() => {
     if (tracked.loading || autoExpandedFor.current === tradesUrl) return
     autoExpandedFor.current = tradesUrl
-    if (!tracked.data || tracked.data.some(needsAttention)) setExpanded(true)
+    if (!tracked.data || tracked.data.trades.some(needsAttention)) setExpanded(true)
   }, [tradesUrl, tracked.loading, tracked.data])
 
   const handleExpand = () => {
@@ -132,7 +137,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     exchange,
     pairQuery,
     onRefresh: fetchManualTrades,
-    onTradesChange: tracked.setData,
+    onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
   })
 
@@ -142,11 +147,27 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
+        fetchManualTrades()
       } else {
         notify('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
       }
     } finally {
       setDismissing(null)
+    }
+  }
+
+  const handleRestore = async (orderId) => {
+    setRestoring(orderId)
+    try {
+      const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
+      if (result.ok) {
+        notify('success', `Restored order ${truncId(orderId)}. Fetch again to list it.`)
+        fetchManualTrades()
+      } else {
+        notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
+      }
+    } finally {
+      setRestoring(null)
     }
   }
 
@@ -201,6 +222,30 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
               <div className="mb-2 p-2 rounded-sm text-xs bg-red-900/30 border border-red-700/50 text-red-400">
                 {error}
                 <Button onClick={() => setError(null)} variant="quiet-danger" size="inline" className="ml-2">&times;</Button>
+              </div>
+            )}
+
+            {dismissedOrderIds.length > 0 && (
+              <div className="mb-2 text-xs">
+                <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="secondary" size="micro">
+                  Dismissed ({dismissedOrderIds.length})
+                </Button>
+                {showDismissed && (
+                  <ul className="mt-1 max-h-32 overflow-y-auto">
+                    {dismissedOrderIds.map((orderId) => (
+                      <li key={orderId} className="flex items-center gap-2 py-0.5">
+                        <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
+                        <Button
+                          onClick={() => handleRestore(orderId)}
+                          disabled={restoring === orderId}
+                          variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
+                        >
+                          {restoring === orderId ? '...' : 'Restore'}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 

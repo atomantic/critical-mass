@@ -200,6 +200,38 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
   };
 
   /**
+   * Undo a paired manual import's link (issue #3089): no buy row names the sell
+   * in `sellOrderId` or `consumedBy` afterwards. The paired buy also loses a
+   * legacy seal, which could only have been derived from that link. The fill
+   * rows themselves stay. Persists when anything changed.
+   * @param {string} sellOrderId
+   * @param {string} pairedBuyOrderId
+   */
+  const unlinkSell = (sellOrderId, pairedBuyOrderId) => {
+    let changed = false;
+    for (const f of fills.values()) {
+      if (f.side !== 'buy') continue;
+      if (f.sellOrderId === sellOrderId) {
+        delete f.sellOrderId;
+        changed = true;
+      }
+      if (!f.consumedBy) continue;
+      const consumedBy = { ...f.consumedBy };
+      delete consumedBy[sellOrderId];
+      if (f.orderId === pairedBuyOrderId) delete consumedBy[LEGACY_CONSUMPTION_KEY];
+      const left = Object.keys(consumedBy).length;
+      if (left === Object.keys(f.consumedBy).length) continue;
+      if (left) f.consumedBy = consumedBy;
+      else delete f.consumedBy;
+      changed = true;
+    }
+    if (!changed) return;
+    setDirty();
+    bumpLedgerVersion();
+    persist();
+  };
+
+  /**
    * One-time seal of legacy closure (issue #607). A buy order no sell has
    * recorded consumption against, whose sellOrderId names a sell WITH fills,
    * is "closed" under the legacy boolean rule. That linkage is fragile: the
@@ -299,6 +331,7 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
     getUnbookedSellFills,
     getBuyOrderConsumption,
     recordBuyConsumption,
+    unlinkSell,
     sealLegacyClosedBuys,
     claimCapitalCredit,
   };

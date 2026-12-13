@@ -4,7 +4,7 @@ import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
-import { canContinueRecovery, isOutstandingRecovery, isPendingBodyImport, recoveredSize, trackedTradePnl, truncId } from './tradeRules'
+import { canContinueRecovery, canDeleteTrade, isOutstandingRecovery, isPendingBodyImport, recoveredSize, trackedTradePnl, truncId } from './tradeRules'
 
 const STATUS_COLORS = {
   sell_recorded: 'bg-blue-600/30 text-blue-400 border-blue-500/30',
@@ -34,6 +34,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
   const {
     checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
+    confirmingDelete, setConfirmingDelete, deleting, handleDelete,
   } = actions
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
 
@@ -151,6 +152,23 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                           </Button>
                         </span>
                       )}
+                      {canDeleteTrade(trade) && (confirmingDelete === trade.id ? (
+                        <span className="flex flex-wrap items-center gap-1 mt-1">
+                          <span className="text-2xs text-gray-300">
+                            {trade.tradeType === 'paired' ? 'Unpair and delete? Ledger fills stay.' : 'Delete this record? Ledger fills stay.'}
+                          </span>
+                          <Button type="button" onClick={() => handleDelete(trade.id)} disabled={deleting === trade.id} variant="soft-warning" size="micro">
+                            {deleting === trade.id ? 'Deleting...' : 'Confirm delete'}
+                          </Button>
+                          <Button type="button" onClick={() => setConfirmingDelete(null)} variant="secondary" size="micro">
+                            Keep
+                          </Button>
+                        </span>
+                      ) : (
+                        <Button type="button" onClick={() => setConfirmingDelete(trade.id)} variant="secondary" size="micro" className="ml-1">
+                          Delete
+                        </Button>
+                      ))}
                     </td>
                   </tr>
                   {(showRecovery || pendingImport || notice) && (

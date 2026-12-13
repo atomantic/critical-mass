@@ -23,6 +23,7 @@ const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
 const placementIntentStorage = require('../storage/placement-intent-storage');
 const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
+const { removeManualTrade } = require('../ledger/manual-trade-removal');
 
 /**
  * Validate the operator-selected lower bound before an IPC scan reserves a
@@ -556,7 +557,34 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_MANUAL_TRADES, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const store = getManualTradeStore(exchange, resolvedPair);
-    return { success: true, exchange, pair: resolvedPair, trades: withRealizedPnl(exchange, resolvedPair, store.getAll()) };
+    return {
+      success: true,
+      exchange,
+      pair: resolvedPair,
+      trades: withRealizedPnl(exchange, resolvedPair, store.getAll()),
+      dismissedOrderIds: store.getDismissedOrderIds(),
+      // Where the last drift sweep started: the scan's default start date.
+      scanStartDate: regimeEngines.get(fundKey(exchange, resolvedPair))?.getFillDrift?.()?.since ?? null,
+    };
+  });
+
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_MANUAL_TRADE_DELETE, async (payload, exchange, pair) => {
+    const parsed = parseTradeIdPayload(payload);
+    if (!parsed.payload) return { success: false, statusCode: 400, error: parsed.error };
+    const resolvedPair = resolvePair(exchange, pair);
+    const { tradeId } = parsed.payload;
+    return stoppedFundWrites.run(exchange, resolvedPair, 'manual trade delete', async () => {
+      try {
+        const result = await removeManualTrade({
+          store: getManualTradeStore(exchange, resolvedPair),
+          getFillLedger: () => getActiveLedger(exchange, resolvedPair),
+          tradeId,
+        });
+        return { exchange, pair: resolvedPair, ...result };
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    });
   });
 
   // The importer owns trade accounting and order placement.
@@ -577,6 +605,17 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     store.dismissFills(orderIds);
 
     return { success: true, exchange, pair: resolvedPair, dismissed: orderIds.length };
+  });
+
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_UNDISMISS_FILLS, async (payload, exchange, pair) => {
+    const parsed = parseDismissFills(payload);
+    if (!parsed.payload) return { success: false, statusCode: 400, error: parsed.error };
+    const resolvedPair = resolvePair(exchange, pair);
+    const { orderIds } = parsed.payload;
+
+    getManualTradeStore(exchange, resolvedPair).undismissFills(orderIds);
+
+    return { success: true, exchange, pair: resolvedPair, restored: orderIds.length };
   });
 
   /**

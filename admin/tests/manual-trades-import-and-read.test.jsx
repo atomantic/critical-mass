@@ -59,12 +59,15 @@ it('keeps the last good list on screen when a refresh fails', async () => {
 
 it('starts every Import click from a fresh draft with the recovery price 3% below the average', async () => {
   await openImport([sellOrder])
+  click('Place Recovery Buy')
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.4250')
   change('Note (optional)', 'first try')
   click('Link Existing Buy')
   change('Existing Buy Order ID', 'buy-xyz')
 
   click('Import')
+  expect(screen.getByRole('button', { name: 'Record Sell' })).toBeTruthy()
+  click('Place Recovery Buy')
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.4250')
   expect(screen.getByLabelText('Note (optional)').value).toBe('')
   expect(screen.queryByLabelText('Existing Buy Order ID')).toBeNull()
@@ -72,6 +75,7 @@ it('starts every Import click from a fresh draft with the recovery price 3% belo
 
 it('flags an invalid recovery price on the field and clears it on the next edit', async () => {
   const api = await openImport([sellOrder])
+  click('Place Recovery Buy')
   change('Recovery Buy Limit Price (USDC)', '0')
   click('Import & Place Buy')
   const price = screen.getByLabelText('Recovery Buy Limit Price (USDC)')
@@ -88,6 +92,7 @@ it('flags an invalid recovery price on the field and clears it on the next edit'
 it('places a recovery buy for an orphan sell with the same request body, then closes and re-reads', async () => {
   const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: { success: true } })
   change('Note (optional)', 'rebalance')
+  click('Place Recovery Buy')
   await act(async () => { click('Import & Place Buy') })
   const [request] = posts(api, 'manual-trade')
   expect(await request.text()).toBe('{"sellOrderId":"sell-order-1234567890","note":"rebalance","recoveryBuyPrice":2.425}')
@@ -102,6 +107,46 @@ it('links an existing buy for an orphan sell with the same request body', async 
   change('Existing Buy Order ID', 'buy-xyz')
   await act(async () => { click('Import & Link Buy') })
   expect(await posts(api, 'manual-trade')[0].text()).toBe('{"sellOrderId":"sell-order-1234567890","note":"","existingBuyOrderId":"buy-xyz"}')
+})
+
+it('records a sell on its own by default, sending no price and no buy id (#3089)', async () => {
+  const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: { success: true } })
+  // A buy id typed under another mode must not ride along.
+  click('Link Existing Buy')
+  change('Existing Buy Order ID', 'buy-xyz')
+  click('Record Only')
+  await act(async () => { click('Record Sell') })
+  expect(await posts(api, 'manual-trade')[0].json()).toEqual({ sellOrderId: sellOrder.orderId, note: '' })
+})
+
+it('defaults the scan date to the last drift sweep start (#3089)', async () => {
+  await mount({ [tradesRead]: { ...trades(), scanStartDate: '2026-08-15T09:30:00.000Z' } })
+  await act(async () => { click(/Manual Trades/) })
+  expect(screen.getByLabelText('Start Date for Unaccounted Fills').value).toBe('2026-08-15')
+  change('Start Date for Unaccounted Fills', '')
+  expect(screen.getByLabelText('Start Date for Unaccounted Fills').value).toBe('')
+})
+
+it('restores a dismissed order from the Dismissed list (#3089)', async () => {
+  const api = await mount({
+    [tradesRead]: { ...trades(), dismissedOrderIds: ['order-abc'] },
+    [`POST ${base}/undismiss-fills${pair}`]: { success: true },
+  })
+  await act(async () => { click(/Manual Trades/) })
+  click('Dismissed (1)')
+  await act(async () => { click('Restore order order-abc') })
+  expect(await posts(api, 'undismiss-fills')[0].json()).toEqual({ orderIds: ['order-abc'] })
+})
+
+it('deletes a tracked pair only after its confirmation (#3089)', async () => {
+  const path = `DELETE ${base}/manual-trade/trade-1${pair}`
+  const api = await mount({ [tradesRead]: trades(completedTrade), [path]: { success: true } })
+  await act(async () => { click(/Manual Trades/) })
+  const deletes = () => api.calls.filter(call => call.method === 'DELETE')
+  click('Delete')
+  expect(deletes()).toHaveLength(0)
+  await act(async () => { click('Confirm delete') })
+  expect(deletes()).toHaveLength(1)
 })
 
 it('imports a pair with the same request body', async () => {
@@ -168,6 +213,7 @@ it('gives the five Manual Trades fields the shared field style', async () => {
   await openImport([sellOrder])
   const shared = inputClassName('compact')
   expect(screen.getByLabelText('Start Date for Unaccounted Fills').className).toBe(shared)
+  click('Place Recovery Buy')
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').className).toContain(shared)
   expect(screen.getByLabelText('Note (optional)').className).toContain(shared)
   click('Link Existing Buy')
@@ -179,6 +225,7 @@ it('gives the five Manual Trades fields the shared field style', async () => {
 it('keeps an import in flight from being submitted again when its order is reopened', async () => {
   const pending = deferred()
   const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: () => pending.promise })
+  click('Place Recovery Buy')
   click('Import & Place Buy')
   click('Import')
   expect(screen.getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
@@ -190,6 +237,7 @@ it('keeps an import in flight from being submitted again when its order is reope
 
 it('keeps the import draft when the section is collapsed and reopened', async () => {
   await openImport([sellOrder])
+  click('Place Recovery Buy')
   change('Recovery Buy Limit Price (USDC)', '2.31')
   change('Note (optional)', 'keep me')
   click(/Manual Trades/)

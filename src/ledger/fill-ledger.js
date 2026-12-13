@@ -1187,6 +1187,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     getUnbookedSellFills,
     getBuyOrderConsumption,
     recordBuyConsumption,
+    unlinkSell,
     sealLegacyClosedBuys,
     claimCapitalCredit,
   } = createBookingStore({
@@ -1292,6 +1293,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     updateFillCycleId,
     getBuyOrderConsumption,
     recordBuyConsumption,
+    unlinkSell,
     sealLegacyClosedBuys,
     annotateFillsByOrderId,
     annotateFillsByOrderIds,

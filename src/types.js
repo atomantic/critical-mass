@@ -659,6 +659,7 @@
  *
  * @typedef {Object} FillDrift
  * @property {number} checkedAt - Milliseconds since epoch
+ * @property {string} since - ISO start of the history the sweep read
  * @property {number} fills
  * @property {number} orders
  * @property {number} netAsset

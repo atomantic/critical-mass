@@ -2395,6 +2395,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     cancelLadder,
     injectBody,
     extendBody,
+    getFillDrift: driftMonitor.getFillDrift,
     // Dry-run specific methods
     isDryRun,
     isStateRestored: () => !isStarting || stateRestored,
