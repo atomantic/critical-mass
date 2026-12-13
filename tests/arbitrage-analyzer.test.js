@@ -93,6 +93,21 @@ describe('analyzeVenue', () => {
     assert.ok(analysis.routes.every((r) => r.best === null && r.atNotional.netBps < 0));
   });
 
+  it('charges the taker fee once per leg: net = gross × (1 − fee)^legs', () => {
+    const books = healthyBooks();
+    books.XXBTZCAD = { bids: [[67_100, 0.5], [67_000, 1]], asks: [[67_200, 0.5], [134_500, 5]] };
+    const notionalUsd = 1000;
+    const feeBps = 40;
+    const free = analyzeVenue({ venue: 'kraken', plan, books, feeBps: 0, notionalUsd }).routes[0];
+    const paid = analyzeVenue({ venue: 'kraken', plan, books, feeBps, notionalUsd }).routes[0];
+    assert.equal(paid.legs.length, 3);
+    const gross = 1 + free.atNotional.netBps / 10_000;
+    const net = 1 + paid.atNotional.netBps / 10_000;
+    const expected = gross * (1 - feeBps / 10_000) ** paid.legs.length;
+    // Net bps are rounded to 0.1, so the ratio is only exact to about 1e-5.
+    assert.ok(Math.abs(net - expected) < 1e-5, `net ${net} expected ${expected}`);
+  });
+
   it('flags a BTC/CAD book trading ~50% under and sizes the loop by real depth', () => {
     const books = healthyBooks();
     // 0.5 BTC offered at half price, then the normal book behind it.

@@ -488,6 +488,35 @@ describe('BTC feed stall recovery', () => {
     assert.equal(trades.length, 3);
   });
 
+  it('does not recreate a quiet Crypto.com trade feed that keeps answering heartbeats for 45s', (t) => {
+    const { trades, indexes, tradeClients, trade, index, live, tick } = setup(t);
+    live();
+    for (let i = 0; i < 9; i++) {
+      trade(trades[0]);
+      index(indexes[0]);
+      tradeClients[0].callbacks.onHeartbeat();
+      tick(5_000);
+    }
+    assert.equal(tradeClients.length, 1);
+    assert.equal(indexes.length, 1);
+  });
+
+  it('recreates a Crypto.com trade feed with no trades for 5 minutes, even while heartbeats arrive', (t) => {
+    const { trades, indexes, tradeClients, trade, index, live, tick } = setup(t);
+    live();
+    for (let i = 0; i < 59; i++) {
+      trade(trades[0]);
+      index(indexes[0]);
+      tradeClients[0].callbacks.onHeartbeat();
+      tick(5_000);
+    }
+    assert.equal(tradeClients.length, 1);
+    tradeClients[0].callbacks.onHeartbeat();
+    tick(5_000);
+    assert.equal(tradeClients.length, 2);
+    assert.equal(tradeClients[0].disconnects, 1);
+  });
+
   it('leaves a source alone while it is delivering', (t) => {
     const { trades, indexes, trade, index, live, tick } = setup(t);
     live();
