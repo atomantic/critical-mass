@@ -8,6 +8,7 @@ import {
   computeMACDSeries,
 } from '../utils/computeIndicatorSeries'
 import { createSharedGet } from '../utils/sharedGet'
+import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import computeHeikinAshi from '../utils/computeHeikinAshi'
 import { createCandleLabelCache } from '../utils/candleLabels.mjs'
 import { syncChartData, floorBucketTimestamp } from '../utils/candleSync.mjs'
@@ -471,6 +472,11 @@ export default function useCandleData(exchange, options) {
   const { historyUrl, expectedSource } = options
   const seriesKey = `${historyUrl}:${candleTf}`
 
+  // Tick-built candles carry no volume (and a dropped socket leaves gaps), so
+  // history is re-read silently as new buckets open and after a reconnect.
+  const rereadHistoryRef = useRef(null)
+  const lastReadBucketRef = useRef(-Infinity)
+
   // Fetch history on mount and when the timeframe or endpoint changes.
   // Retries once after 5s if the requested candleTf is missing (derived TFs may not be ready yet)
   useEffect(() => {
@@ -495,6 +501,7 @@ export default function useCandleData(exchange, options) {
 
     setIsLoading(true)
     setError(null)
+    lastReadBucketRef.current = floorBucketTimestamp(getNow(), bucketMs)
     const read = async (get) => {
       const clockOffset = getNow() - Date.now()
       const result = await get(historyUrl, { signal })
@@ -504,6 +511,27 @@ export default function useCandleData(exchange, options) {
       return { ...result, requestTime: result.startedAt + clockOffset }
     }
     const offSource = (result) => Boolean(expectedSource && result.data?.source && result.data.source !== expectedSource)
+    const apply = (result) => {
+      const candles = result.data?.candles?.[candleTf]
+      setOverlayCloses(result.data?.overlay?.closes?.[candleTf] ?? NO_CLOSES)
+      setHistorySource(result.data?.source ?? null)
+      if (candles?.length) {
+        mergeHistoricalCandlesRef.current(candles, result.requestTime, result.seq)
+        dirtyRef.current = true
+        syncChartRef.current()
+      }
+    }
+    rereadHistoryRef.current = async (get, bucket) => {
+      lastReadBucketRef.current = bucket
+      try {
+        const result = await read(get)
+        if (signal.aborted || offSource(result) || !result.data?.candles?.[candleTf]?.length) return
+        apply(result)
+        setError(null)
+      } catch {
+        // Silent: the chart keeps what it has and the next bucket reads again.
+      }
+    }
     const load = async () => {
       try {
         let result = await read(readHistory)
@@ -517,14 +545,7 @@ export default function useCandleData(exchange, options) {
           if (signal.aborted) return
         }
         if (offSource(result)) throw new Error(`Chart history is on ${result.data.source}, not ${expectedSource}; reload the page`)
-        const candles = result.data?.candles?.[candleTf]
-        setOverlayCloses(result.data?.overlay?.closes?.[candleTf] ?? NO_CLOSES)
-        setHistorySource(result.data?.source ?? null)
-        if (candles?.length) {
-          mergeHistoricalCandlesRef.current(candles, result.requestTime, result.seq)
-          dirtyRef.current = true
-          syncChartRef.current()
-        }
+        apply(result)
       } catch (err) {
         if (!signal.aborted) setError(err?.message || 'Candle history request failed')
       } finally {
@@ -532,8 +553,11 @@ export default function useCandleData(exchange, options) {
       }
     }
     load()
-    return () => controller.abort()
-  }, [historyUrl, expectedSource, candleTf, retryNonce, seriesKey, getNow])
+    return () => {
+      rereadHistoryRef.current = null
+      controller.abort()
+    }
+  }, [historyUrl, expectedSource, candleTf, bucketMs, retryNonce, seriesKey, getNow])
 
   // Derive projection on display limit / range / bucket aggregation / annotations change
   useEffect(() => {
@@ -643,12 +667,22 @@ export default function useCandleData(exchange, options) {
       }
       updateFromSourceCandles()
       syncChart()
+      // At most one read per bucket, delayed so the venue has finalized the
+      // candle that just closed (and shared with the other charts).
+      if (bKey > lastReadBucketRef.current) rereadHistoryRef.current?.(retryHistory, bKey)
     }
     lastBucketKeyRef.current = bKey
   }, [bucketMs, syncChart, updateFromSourceCandles, seriesKey])
 
   const { subscribeTicks } = options
   useEffect(() => subscribeTicks?.(tick => observeTick(tick.price, tick.timestamp)), [observeTick, subscribeTicks])
+
+  const isLive = Boolean(subscribeTicks)
+  useEffect(() => {
+    if (!isLive) return undefined
+    return subscribeToReconnect(getRealtimeClient(), () =>
+      rereadHistoryRef.current?.(readHistory, floorBucketTimestamp(getNow(), bucketMs)))
+  }, [isLive, bucketMs, getNow])
 
   useEffect(() => () => labelCacheRef.current.clear(), [])
 
