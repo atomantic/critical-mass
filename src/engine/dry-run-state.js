@@ -68,7 +68,6 @@ const pendingStates = new Map();
  */
 
 const STATE_VERSION = 1;
-const STALE_STATE_DAYS = 7;
 
 /** Shared envelope for normal writes and cleared state.
  * @param {ExchangeDryRunState|null} [state]
@@ -197,28 +196,19 @@ const loadState = (exchange, pair) => {
     return null;
   }
 
-  // A snapshot without a usable timestamp cannot be aged, and restoring an
-  // unknown-age simulation is exactly what the staleness check exists to
-  // prevent — discard it rather than let `new Date(undefined)` throw below.
-  const savedAt = Number(fundState.savedAt);
-  if (!Number.isFinite(savedAt)) {
-    logger.warn(`⚠️ [${key}] Dry-run state has no usable savedAt timestamp, discarding`, {
+  // Every save stamps `savedAt`, so a snapshot without one is damaged. Keep
+  // the bytes aside (the next save would overwrite them) and start fresh. Age
+  // is not checked: a paper position has no exchange orders that go stale.
+  const { savedAt } = fundState;
+  // `new Date` turns an out-of-range number into an invalid date, which
+  // toISOString() below would throw on.
+  if (typeof savedAt !== 'number' || Number.isNaN(new Date(savedAt).getTime())) {
+    const quarantinePath = quarantineFile(stateFile, logger);
+    logger.warn(`⚠️ [${key}] Dry-run state has no usable savedAt timestamp, starting fresh`, {
       fundKey: key,
       stateFile,
+      quarantinePath,
       savedAt: fundState.savedAt ?? null,
-    });
-    return null;
-  }
-
-  // Check if state is stale (older than 7 days)
-  const ageMs = Date.now() - savedAt;
-  const ageDays = ageMs / (1000 * 60 * 60 * 24);
-  if (ageDays > STALE_STATE_DAYS) {
-    logger.warn(`⚠️ [${key}] Dry-run state is ${ageDays.toFixed(1)} days old, discarding`, {
-      fundKey: key,
-      stateFile,
-      ageDays,
-      savedAt,
     });
     return null;
   }
@@ -236,11 +226,9 @@ const peekCache = new Map();
 
 /**
  * Read-only view of a fund's saved state for status display (#2648). Unlike
- * `loadState` it never discards an old snapshot (the seven-day limit guards an
- * engine restore, not a stopped fund's paper figures), never quarantines or
- * logs, and re-parses only when the file changed, so the once-a-second stopped
- * status stream stays cheap. The returned object is shared: callers copy what
- * they change.
+ * `loadState` it never quarantines or logs, and re-parses only when the file
+ * changed, so the once-a-second stopped status stream stays cheap. The returned
+ * object is shared: callers copy what they change.
  * @param {string} exchange - Exchange name
  * @param {string} [pair] - Pair name
  * @returns {ExchangeDryRunState|null}

@@ -354,20 +354,17 @@ check the marker, so the guard only protects rollbacks from this release onward.
 
 ---
 
-## Dry-Run State Storage & Simulation Age Limit
+## Dry-Run State Storage
 
 Dry-run simulation state is stored per fund at `data/<exchange>/<pair>/dry-run-state.json` (written atomically via `atomicWriteSync`, included in backups and restores, and preserved on mounted Docker/Umbrel volumes). Legacy root `dry-run-state.json` is no longer imported automatically on startup — `src/config/layout-preflight.js` refuses startup (exit code `78`) if it is present; use the [v3.1.0 bridge](#minimum-data-layout-v310) to migrate legacy installs first.
 
-### Simulation age limit
+### Resuming a simulation
 
-On startup, the dry-run loader rejects a simulation whose `savedAt` is more than
-seven days old, or has no usable timestamp, and starts a fresh simulation. This
-also applies to files recovered from a full archive or an hourly snapshot.
-Restore preserves `savedAt`; it does not refresh the simulation's age. The
-loader leaves the rejected bytes on disk, but subsequent simulation saves can
-replace them. Preserve the recovery point before starting the fund if you need
-to inspect an older simulation; restoring its file is not a promise that it will
-resume. See `src/engine/dry-run-state.js` and `src/regime/regime-state-persistence.js`.
+A saved simulation resumes however old it is, including one recovered from a
+full archive or an hourly snapshot. A file the loader cannot use (unreadable,
+unrecognized version, or no `savedAt` timestamp) is renamed aside and a fresh
+simulation starts. See `src/engine/dry-run-state.js` and
+`src/regime/regime-state-persistence.js`.
 
 ---
 

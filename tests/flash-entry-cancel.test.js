@@ -10,6 +10,7 @@
 // websocket feed, disposable data root; no persisted configuration is written.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+require('./helpers/wallet-backed-dry-run');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-flash-entry-cancel');
 const configUtils = require('../src/config/config-utils');
