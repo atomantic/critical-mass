@@ -996,10 +996,13 @@ const stageMerge = (exchange, pair, importId) => {
   const allocation = state.totalAllocated || 0;
   const alreadyAttributed = Number.isFinite(position.dcaImportedAllocation) ? /** @type {number} */ (position.dcaImportedAllocation) : 0;
   const capitalAttributed = Math.max(0, allocation - alreadyAttributed);
-  // prevPrincipal is for the history only, not an addend: a config-only value is
-  // the fund-creation seed, which defaults to totalAllocation — this same money.
   const prevPrincipal = resolveDepositedCapital(position, regimeConfig);
-  position.depositedCapital = (position.depositedCapital || 0) + capitalAttributed;
+  // With no stored principal, a config value may be the fund-creation seed
+  // (defaults to totalAllocation, this same money), so it is not added to; it
+  // still must not be lowered by the conversion (#3053).
+  position.depositedCapital = position.depositedCapital > 0 || !(capitalAttributed > 0)
+    ? (position.depositedCapital || 0) + capitalAttributed
+    : Math.max(prevPrincipal, capitalAttributed);
   // Dates the jump for the time-weighted APY denominator (#3053).
   if (capitalAttributed > 0) recordCapitalChange(position, prevPrincipal, position.depositedCapital);
   position.dcaImportedAllocation = Math.max(alreadyAttributed, allocation);

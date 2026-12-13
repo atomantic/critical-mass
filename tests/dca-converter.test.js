@@ -340,18 +340,20 @@ describe('dca-converter fund routing (issue #414)', () => {
     assert.equal(position.capitalHistory, undefined);
   });
 
-  it('mergeToRegime does not double count a creation seed equal to the DCA allocation (#3053)', () => {
-    const configUtils = require('../src/config/config-utils');
-    configUtils.getRegimeConfig = () => ({ ...configUtils.REGIME_DEFAULTS, maxUsdcDeployed: 1000, depositedCapital: 1000 });
-    delete require.cache[DCA_CONVERTER];
-    const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('seed') });
+  // 1000 is the creation seed (equal to the DCA allocation); 7000 exceeds it.
+  for (const seed of [1000, 7000]) {
+    it(`mergeToRegime neither double counts nor lowers a config-only principal of ${seed} (#3053)`, () => {
+      configUtils.getRegimeConfig = () => ({ ...configUtils.REGIME_DEFAULTS, maxUsdcDeployed: 500, depositedCapital: seed });
+      delete require.cache[DCA_CONVERTER];
+      const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('seed') });
 
-    require('../src/dca-legacy/dca-converter').mergeToRegime(EXCHANGE, DEFAULT_PAIR);
+      require('../src/dca-legacy/dca-converter').mergeToRegime(EXCHANGE, DEFAULT_PAIR);
 
-    const { position } = JSON.parse(fs.readFileSync(path.join(dir, 'regime-state.json'), 'utf8'));
-    assert.equal(position.depositedCapital, 1000);
-    assert.equal(position.capitalHistory, undefined);
-  });
+      const { position } = JSON.parse(fs.readFileSync(path.join(dir, 'regime-state.json'), 'utf8'));
+      assert.equal(position.depositedCapital, seed);
+      assert.equal(position.capitalHistory, undefined);
+    });
+  }
 
   it('mergeToRegime backs up and merges into the requested fund only', () => {
     seedFund(DEFAULT_PAIR, { orders: sampleOrders('btc') });
