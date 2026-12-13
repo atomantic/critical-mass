@@ -2,6 +2,7 @@ import { useRef, memo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { ORBITAL_RADII, ORBITAL_SPEEDS, TIER_COLORS } from './celestialConstants'
 import SatelliteGeometry from './SatelliteGeometry'
+import { motionStep } from './frameMotion'
 
 /**
  * Open buy orders rendered as wireframe "under construction" satellites
@@ -16,7 +17,7 @@ const IncomingOrder = memo(({ order, index, total }) => {
   const angleOffset = total > 1 ? (index / total) * Math.PI * 2 + Math.PI : Math.PI // Offset from real satellites
   const size = 0.08
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     if (!groupRef.current) return
     const time = state.clock.elapsedTime
     const angle = time * speed + angleOffset
@@ -43,8 +44,9 @@ const IncomingOrder = memo(({ order, index, total }) => {
         mat.opacity = opacity
         mat.transparent = opacity < 1
       })
-      meshRef.current.rotation.y += 0.01
-      meshRef.current.rotation.x += 0.005
+      const step = motionStep(state, delta)
+      meshRef.current.rotation.y += 0.01 * step
+      meshRef.current.rotation.x += 0.005 * step
     }
   })
 

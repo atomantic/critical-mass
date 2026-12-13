@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // The fund-system card creates its WebGL canvas only once it has been seen, so a
 // page of fund cards doesn't open a GPU context per card up front.
-const state = vi.hoisted(() => ({ canvas: { active: false, everInView: false }, loadScene: vi.fn() }))
+const state = vi.hoisted(() => ({ canvas: { active: false, nearView: false }, loadScene: vi.fn() }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
@@ -31,24 +31,34 @@ beforeEach(() => {
 afterEach(() => { delete window.matchMedia })
 
 it('loads the scene only after a card with content has been in view', async () => {
-  state.canvas = { active: true, everInView: true }
+  state.canvas = { active: true, nearView: true }
   const { rerender } = render(<CelestialVisualization celestial={{ bodies: [] }} />)
   expect(screen.getByText('No celestial bodies yet')).toBeTruthy()
   expect(screen.queryByTestId('canvas-host')).toBeNull()
   expect(state.loadScene).not.toHaveBeenCalled()
 
-  state.canvas = { active: false, everInView: false }
-  rerender(<CelestialVisualization celestial={celestial} />)
+  state.canvas = { active: false, nearView: false }
+  rerender(<CelestialVisualization celestial={{ ...celestial }} />)
   expect(screen.getByText(/sun/)).toBeTruthy()
   expect(screen.queryByTestId('canvas-host')).toBeNull()
   expect(state.loadScene).not.toHaveBeenCalled()
 
-  state.canvas = { active: true, everInView: true }
+  state.canvas = { active: true, nearView: true }
   rerender(<CelestialVisualization celestial={{ bodies: [] }} pendingOrders={[{ side: 'buy', status: 'open' }]} />)
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
   expect(state.loadScene).toHaveBeenCalledTimes(1)
 
-  state.canvas = { active: false, everInView: true }
+  state.canvas = { active: false, nearView: true }
   rerender(<CelestialVisualization celestial={celestial} />)
   expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+
+  // Scrolled far away: the canvas unmounts so its WebGL context is released,
+  // and it mounts again when the card comes back near the viewport.
+  // (A fresh props object each time: the card is memoized.)
+  state.canvas = { active: false, nearView: false }
+  rerender(<CelestialVisualization celestial={{ ...celestial }} />)
+  expect(screen.queryByTestId('canvas-host')).toBeNull()
+  state.canvas = { active: true, nearView: true }
+  rerender(<CelestialVisualization celestial={{ ...celestial }} />)
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
 })

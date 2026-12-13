@@ -101,19 +101,20 @@ const TIER_CARD_GL = { antialias: false, alpha: false, powerPreference: 'low-pow
 const TIER_CARD_DPR = [1, 1]
 
 /**
- * A Body Types card's own rotating body. The canvas is created the first time
- * the card is seen, renders frames only while it is on screen in a visible tab,
- * and stays still under reduced motion.
+ * A Body Types card's own rotating body. The canvas is mounted only while the
+ * card is near the viewport (so the page never holds more WebGL contexts than
+ * the browser allows), renders frames only while it is on screen in a visible
+ * tab, and stays still under reduced motion.
  */
 const TierPreview = ({ tier, body }) => {
   const boxRef = useRef(null)
-  const { active, everInView } = useCanvasActive(boxRef)
+  const { active, nearView } = useCanvasActive(boxRef)
   const reducedMotion = useReducedMotion()
   const paused = reducedMotion || !active
 
   return (
     <div ref={boxRef} role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-48" style={{ background: CANVAS_BG }}>
-      {everInView && (
+      {nearView && (
         <Canvas
           dpr={TIER_CARD_DPR}
           camera={TIER_CARD_CAMERA}
@@ -134,7 +135,7 @@ const Systems = () => {
   const [{ view, revision }, setSelection] = useState({ view: 'perspective', revision: 0 })
   const controlsRef = useRef(null)
   const showcaseRef = useRef(null)
-  const { active, everInView } = useCanvasActive(showcaseRef)
+  const { active, nearView } = useCanvasActive(showcaseRef)
   const reducedMotion = useReducedMotion()
   const paused = reducedMotion || !active
   const selectedBody = TIER_BODIES[view]
@@ -169,7 +170,7 @@ const Systems = () => {
       </div>
 
       <div ref={showcaseRef} tabIndex={-1} role="region" aria-label={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial system preview'} className="rounded-lg overflow-hidden border border-gray-700 bg-gray-900" style={{ aspectRatio: '16/9' }}>
-        {everInView && (
+        {nearView && (
           <Canvas
             dpr={[1, 1.5]}
             camera={SHOWCASE_CAMERA}

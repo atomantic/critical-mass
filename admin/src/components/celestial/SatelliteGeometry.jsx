@@ -30,8 +30,10 @@ const SatelliteGeometry = ({ size, color, emissiveInt, wireframe }) => {
     [color]
   )
 
-  // Edge geometries are expensive to build — memoize per size and dispose on change
+  // Edge geometries are expensive to build — memoize per size and dispose on
+  // change. The wireframe variant draws no outlines, so it builds none.
   const edges = useMemo(() => {
+    if (wireframe) return null
     const bus = new BoxGeometry(busW, busH, busD)
     const panel = new BoxGeometry(panelW, panelH, panelD)
     const antenna = new ConeGeometry(antennaR, antennaH, 6)
@@ -44,9 +46,10 @@ const SatelliteGeometry = ({ size, color, emissiveInt, wireframe }) => {
     panel.dispose()
     antenna.dispose()
     return result
-  }, [busW, busH, busD, panelW, panelH, panelD, antennaR, antennaH])
+  }, [wireframe, busW, busH, busD, panelW, panelH, panelD, antennaR, antennaH])
 
   useEffect(() => () => {
+    if (!edges) return
     edges.bus.dispose()
     edges.panel.dispose()
     edges.antenna.dispose()
