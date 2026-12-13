@@ -145,9 +145,16 @@ module.exports = (app, deps) => {
       // reports lifecycle 'unknown' with stateError rather than failing the list.
       // Dry-run funds keep their paper state in dry-run-state, not the live
       // regime-state file, so read the same store regime:status uses for them.
-      const { state: regimeState, error: stateError } = config.dryRun === true
-        ? { state: dryRunState.peekState(exchange, pair), error: null }
-        : regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+      // Same isolation as the live branch: one unreadable fund lists as 'unknown'.
+      const readFundState = () => {
+        if (config.dryRun !== true) return regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+        try {
+          return { state: dryRunState.peekState(exchange, pair), error: null };
+        } catch (err) {
+          return { state: null, error: err.message };
+        }
+      };
+      const { state: regimeState, error: stateError } = readFundState();
       const lifecycle = stateError ? 'unknown' : (regimeState?.position?.lifecycle || 'active');
       return {
         name: exchange,

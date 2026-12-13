@@ -133,6 +133,21 @@ describe('GET /api/exchanges reads dry-run state for dry-run funds', () => {
     assert.equal(btc.stateError, null);
     assert.equal(eth.lifecycle, 'active', 'a live fund with no file keeps the active default');
   });
+
+  it('lists an unreadable dry-run fund as unknown and still lists the healthy fund', async () => {
+    const app = setup();
+    mock.method(dryRunState, 'peekState', (exchange, pair) => {
+      if (pair === 'BTC-USDC') throw new Error('EACCES: permission denied');
+      return null;
+    });
+    const res = await invoke(app, 'GET /api/exchanges');
+    assert.equal(res.statusCode, 200);
+    const btc = res.body.exchanges.find((fund) => fund.pair === 'BTC-USDC');
+    const eth = res.body.exchanges.find((fund) => fund.pair === 'ETH-USDC');
+    assert.ok(eth, 'the healthy fund stays in the list');
+    assert.equal(btc.lifecycle, 'unknown');
+    assert.match(btc.stateError, /EACCES/);
+  });
 });
 
 describe('POST /api/:exchange/funds maps errors to the right status', () => {
