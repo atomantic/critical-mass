@@ -32,7 +32,7 @@ const { REGIME_DEFAULTS } = require('../../shared/regime-fields.mjs');
 const { expectedRecoveryLevels, planRecoveryTp, handBackRecoveryBodies } = require('./recovery-targets');
 const { tradeEvents } = require('../trade-events');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
-const { isBaseAssetFee } = require('../../shared/cycle-pairing.mjs');
+const { isBaseAssetFee, baseFeeCashflow } = require('../../shared/cycle-pairing.mjs');
 const { fmtCurrency: fmtPrice, floorToIncrement, sleep } = require('../shared-utils');
 const { clamp, roundAsset, roundPrice } = require('./volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('../timing-constants');
@@ -116,20 +116,72 @@ const createTpPlacement = ({
   };
 
   /**
+   * Base asset the body's buys paid as fees (#2989). The exchange delivered
+   * each such buy net of its fee, while `body.assetQty` stays the gross
+   * matched quantity (the fee is charged to reserves in the ledger), so the
+   * wallet holds this much less than the body for its own buys. Each tranche
+   * in `body.buyOrders` carries its order's fee in proportion to the
+   * tranche's share of that order. Merged bodies list every tranche they
+   * absorbed, and split bodies list only their own share, so bodies that
+   * share a source order never reserve its fee twice. A source order with no
+   * sized tranche (legacy record) reserves its whole fee. Rebates never raise
+   * the sellable quantity.
+   * @param {import('./celestial-hierarchy').CelestialBody} body
+   * @returns {number}
+   */
+  const baseBuyFeeQtyFor = (body) => {
+    if (typeof fillLedger?.getFillsForOrder !== 'function') return 0;
+    /** @type {Map<string, number|null>} orderId -> body's share of the order (null = whole order) */
+    const shares = new Map();
+    for (const tranche of body.buyOrders || []) {
+      if (!tranche?.orderId) continue;
+      const qty = Number(tranche.assetQty);
+      const prior = shares.get(tranche.orderId);
+      if (qty > 0) shares.set(tranche.orderId, (prior ?? 0) + qty);
+      else if (prior === undefined) shares.set(tranche.orderId, null);
+    }
+    for (const orderId of body.sourceOrderIds || []) {
+      if (orderId && !shares.has(orderId)) shares.set(orderId, null);
+    }
+    let feeQty = 0;
+    for (const [orderId, share] of shares) {
+      let size = 0;
+      let charged = 0;
+      for (const fill of fillLedger.getFillsForOrder(orderId)) {
+        if (fill.side !== 'buy') continue;
+        size += Number(fill.size) || 0;
+        charged -= baseFeeCashflow(fill, baseCurrency);
+      }
+      if (!(charged > 0) || !(size > 0)) continue;
+      feeQty += share === null ? charged : charged * Math.min(share / size, 1);
+    }
+    return feeQty;
+  };
+
+  /**
    * The sell quantity a body's TP carries at a given price: the position
    * sizer's holdback split for the body's tier floored to `baseIncrement` when
    * product details are loaded, or the floored full body when the holdback
    * would push the sell below the exchange minimum. Returns `{ dust: true, ... }`
-   * when even the floored full body is below the minimum.
+   * when even the floored full body is below the minimum. The sell never
+   * exceeds what the wallet holds for the body: `assetQty` less the base
+   * asset its buys paid as fees (#2989). The capped remainder books as
+   * holdback, which the ledger's base-fee cashflow offsets, so reserves and
+   * the ledger net count the fee once.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {number} tpPrice - TP price
+   * @param {number} [baseFeeQty] - Precomputed baseBuyFeeQtyFor(body)
    * @returns {{sellQty: number, holdbackQty: number, incrementApplied: boolean} & ({fullQtyFallback: true, belowMinSellQty: number, baseMinSize: number}|{fullQtyFallback: false})|{dust: true, fullQty: number, roundedFullQty: number, baseMinSize: number}}
    */
-  const sizeBodyTpAt = (body, tpPrice) => {
+  const sizeBodyTpAt = (body, tpPrice, baseFeeQty = baseBuyFeeQtyFor(body)) => {
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
-    const raw = positionSizer.calculateTakeProfitSize(
+    const sized = positionSizer.calculateTakeProfitSize(
       body.assetQty, body.avgPrice, tpPrice, tierCfg.holdbackScale
     );
+    const heldQty = baseFeeQty > 0 ? Math.max(0, roundAsset(body.assetQty - baseFeeQty)) : body.assetQty;
+    const raw = sized.sellQty > heldQty
+      ? { sellQty: heldQty, holdbackQty: roundAsset(body.assetQty - heldQty) }
+      : sized;
     const productDetails = ctx.productDetails;
     const parsedIncrement = parseFloat(productDetails?.baseIncrement ?? '');
     const hasBaseIncrement = Number.isFinite(parsedIncrement) && parsedIncrement > 0;
@@ -147,7 +199,7 @@ const createTpPlacement = ({
         ? flooredSellQty
         : Math.max(0, roundAsset(floorToIncrement(raw.sellQty, baseIncrement)));
       if (checkQty < effectiveMinSize) {
-        const fullQty = roundAsset(body.assetQty);
+        const fullQty = roundAsset(heldQty);
         const roundedFullQty = Math.max(0, roundAsset(floorToIncrement(fullQty, baseIncrement)));
         if (roundedFullQty < effectiveMinSize) {
           return { dust: true, fullQty, roundedFullQty, baseMinSize: effectiveMinSize };
@@ -320,7 +372,8 @@ const createTpPlacement = ({
     // Calculate sell qty with tier-specific holdback, floored to baseIncrement
     // (and checked against exchange minimum order size) so P&L validation runs
     // on the actual quantity the exchange will accept.
-    let sized = sizeBodyTpAt(body, tpPrice);
+    const baseFeeQty = baseBuyFeeQtyFor(body);
+    let sized = sizeBodyTpAt(body, tpPrice, baseFeeQty);
     if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
 
     // Post-hoc P&L validation: simulate the fill and bump TP% if rounding
@@ -331,7 +384,7 @@ const createTpPlacement = ({
       if (estPnl >= 0.01 && (sized.fullQtyFallback || sized.holdbackQty >= 0.00000001)) break;
       finalTpPct += 0.01;
       tpPrice = roundPrice(body.avgPrice * (1 + finalTpPct / 100), getPriceIncrement());
-      sized = sizeBodyTpAt(body, tpPrice);
+      sized = sizeBodyTpAt(body, tpPrice, baseFeeQty);
       if ('dust' in sized) return { skip: 'dust', tpPrice, ...sized };
     }
 
