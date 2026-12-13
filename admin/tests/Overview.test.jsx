@@ -259,6 +259,7 @@ it('weights total-return APY by deposits and separates the realized run rate fro
   await screen.findByText('-18.0%')
   expect(screen.getByText('Total return annualised, 2 days')).toBeTruthy()
   expect(screen.getByText('Total-return APY')).toBeTruthy()
+  expect(screen.getByText('Blends in simple annualised returns (under 30 days)')).toBeTruthy()
   expect(screen.getByText('82.0% (capped)')).toBeTruthy()
   expect(screen.getByText('Realized run rate: $730.00/yr')).toBeTruthy()
   expect(screen.getAllByText('if sold now')).toHaveLength(1)
