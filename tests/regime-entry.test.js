@@ -20,7 +20,7 @@ describe('getEntryGate', () => {
   it('reports the caps, the macro pause and a flash-move lockout after the first buy', () => {
     const { api, positionState, live } = make({
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
-      riskManager: createRiskManager({ ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'coinbase'),
+      riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
     const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false };
     assert.deepEqual(api.getEntryGate(), open);
