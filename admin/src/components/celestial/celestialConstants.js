@@ -142,6 +142,13 @@ export const getTpProximity = (body, price) => {
   return Math.min(Math.max((price - avg) / (tp - avg), 0), 1)
 }
 
+// Pixels a pointer may travel between press and release and still count as a
+// click on a body; further is a camera drag.
+const CLICK_DRAG_TOLERANCE_PX = 4
+
+/** True for an R3F click that was not the end of a camera drag. */
+export const isClickWithoutDrag = (event) => !(event?.delta > CLICK_DRAG_TOLERANCE_PX)
+
 // Target-mode markers: recovery bodies get a cool dashed ring, manual ones an amber marker.
 export const RECOVERY_RING_COLOR = '#38BDF8'
 export const MANUAL_MARKER_COLOR = '#F59E0B'

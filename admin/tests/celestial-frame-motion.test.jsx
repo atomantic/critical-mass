@@ -25,7 +25,7 @@ import IncomingOrder from '../src/components/celestial/IncomingOrder'
 import SatelliteGeometry from '../src/components/celestial/SatelliteGeometry'
 import HierarchicalOrbit from '../src/components/celestial/HierarchicalOrbit'
 import { createLivePrice } from '../src/components/celestial/livePrice'
-import { TP_GLOW_BOOST, getBodySize, getIncomingOrderSize, getTpProximity } from '../src/components/celestial/celestialConstants'
+import { TP_GLOW_BOOST, getBodySize, getIncomingOrderSize, getTpProximity, isClickWithoutDrag } from '../src/components/celestial/celestialConstants'
 
 beforeEach(() => {
   fiber.frames.length = 0
@@ -219,6 +219,14 @@ it('selects a body on click, not its orbiting children', () => {
   fireEvent.click(clickable[0])
   expect(onBodySelect).toHaveBeenLastCalledWith(parent)
   expect(onBodySelect).toHaveBeenCalledTimes(1)
+})
+
+it('treats a camera drag that ends over a body as a drag, not a selection', () => {
+  // R3F reports the pointer travel between press and release as `delta` (px).
+  expect(isClickWithoutDrag({ delta: 0 })).toBe(true)
+  expect(isClickWithoutDrag({ delta: 3 })).toBe(true)
+  expect(isClickWithoutDrag({ delta: 40 })).toBe(false)
+  expect(isClickWithoutDrag({})).toBe(true)
 })
 
 it('builds outline edges for a solid satellite but none for the wireframe one', () => {

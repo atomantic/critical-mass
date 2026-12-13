@@ -183,7 +183,8 @@ describe('incoming buy order ring (issue #3079)', () => {
     const extent = getIncomingOrderExtent(order, MAX)
     assert.ok(extent > getIncomingOrderExtent({ size: '0.001', price: '60000' }, MAX))
     const bounds = getSystemBounds(FIVE_TIERS, MAX, { incomingCount: 1, incomingExtent: extent })
-    assert.equal(bounds.incomingRadius, getIncomingOrbitRadius(bodiesOnly))
+    // The marker's inner edge keeps the full gap from the outermost body.
+    assert.ok(Math.abs(bounds.incomingRadius - extent - getIncomingOrbitRadius(bodiesOnly)) < 1e-9)
     assert.equal(bounds.radius, bounds.incomingRadius + extent)
   })
 

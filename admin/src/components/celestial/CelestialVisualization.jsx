@@ -7,6 +7,8 @@ import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKE
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
+import { formatPrice } from '../../utils/format.mjs'
+import { FormSelect } from '../ui/FormControls'
 
 const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
 
@@ -17,9 +19,10 @@ const EMPTY_ORDERS = []
  * Card wrapper: header, 3D canvas container, and legend.
  * `livePrice` (from useLivePrice) is a stable cell, so price ticks reach the
  * scene's glow and tooltip without re-rendering this card. `onBodySelect`
- * makes bodies clickable.
+ * makes bodies clickable (and adds a body picker for the keyboard); it toggles
+ * the filter, whose current value is `selectedTpOrderId`.
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', livePrice, onBodySelect }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', livePrice, onBodySelect, selectedTpOrderId }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -50,6 +53,17 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
     }
     return { tierSummary: counts, targetModeCounts: modes }
   }, [bodies])
+
+  // Bodies with a resting TP can filter Open Orders; `selectedTpOrderId` is the active filter.
+  const selectableBodies = useMemo(() => bodies.filter(b => b.tpOrderId), [bodies])
+  const selectedBody = selectableBodies.find(b => b.tpOrderId === selectedTpOrderId) ?? null
+  const bodyOptions = useMemo(() => [
+    { value: '', label: 'All orders' },
+    ...selectableBodies.map(b => ({
+      value: b.tpOrderId,
+      label: `${TIER_EMOJIS[b.tier] || ''} ${b.tier.replace('_', ' ')} · avg ${formatPrice(b.avgPrice)} · TP ${formatPrice(b.tpPrice)}`,
+    })),
+  ], [selectableBodies])
 
   // Accessible name for the canvas, since a 3D scene has no text content of
   // its own — mirrors the tier legend below it.
@@ -146,8 +160,21 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           </div>
         )}
       </div>
-      {onBodySelect && bodies.length > 0 && (
-        <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
+      {onBodySelect && selectableBodies.length > 0 && (
+        <>
+          <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
+          {/* The same filter without a pointer: keyboard and screen reader users pick the body here. */}
+          <FormSelect
+            className="mt-2 max-w-xs"
+            label="Filter Open Orders by body"
+            value={selectedBody?.tpOrderId ?? ''}
+            options={bodyOptions}
+            onChange={(tpOrderId) => {
+              const target = tpOrderId ? selectableBodies.find(b => b.tpOrderId === tpOrderId) : selectedBody
+              if (target) onBodySelect(target)
+            }}
+          />
+        </>
       )}
     </Card>
   )

@@ -216,6 +216,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                     baseCurrency={asset}
                     livePrice={celestialPrice}
                     onBodySelect={selectCelestialBody}
+                    selectedTpOrderId={openSearchId}
                   />
                 </Suspense>
               </PanelErrorBoundary>

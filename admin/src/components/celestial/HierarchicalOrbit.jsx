@@ -6,7 +6,7 @@ import BlackHole from './BlackHole'
 import GalaxyBody from './GalaxyBody'
 import NebulaBody from './NebulaBody'
 import {
-  getHierarchicalRadius, getHierarchicalSpeed, getTargetMarkerReach,
+  getHierarchicalRadius, getHierarchicalSpeed, getTargetMarkerReach, isClickWithoutDrag,
   TIER_COLORS, RING_OPACITY, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR, MANUAL_MARKER_LIFT, MANUAL_MARKER_SIZE,
 } from './celestialConstants'
 import { splitOrbitChain, getSiblingOrbitRadius } from './orbitLayout'
@@ -119,8 +119,12 @@ const HierarchicalOrbit = ({ bodies, depth = 0, activeBodyId, onBodyHover, onBod
 
   return (
     <OrbitingGroup radius={radius} speed={speed} angleOffset={angleOffset}>
-      {/* Clicks on the body (not its orbiting children) select it */}
-      <group onClick={onBodySelect ? (e) => { e.stopPropagation(); onBodySelect(current) } : undefined}>
+      {/* Clicks on the body (not its orbiting children) select it; a drag that
+          rotates the camera and ends over the body does not. */}
+      <group onClick={onBodySelect ? (e) => {
+        e.stopPropagation()
+        if (isClickWithoutDrag(e)) onBodySelect(current)
+      } : undefined}>
         {bodyElement}
       </group>
       <TargetModeMarker body={current} maxUsdcDeployed={maxUsdcDeployed} />

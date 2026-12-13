@@ -71,15 +71,17 @@ export const getIncomingOrderExtent = (order, maxUsdcDeployed) =>
 /**
  * Bounding envelope of the whole system around the scene origin: `radius` is
  * the in-plane (XZ) reach, `height` the largest vertical half-extent. With
- * incoming orders, `incomingRadius` is their ring and `radius` reaches past it
- * by the largest marker's extent, so the camera frames them too.
+ * incoming orders, `incomingRadius` is their ring, set out by the largest
+ * marker's extent so no marker can touch a body, and `radius` reaches past it
+ * by that extent again, so the camera frames them too.
  */
 export const getSystemBounds = (bodies, maxUsdcDeployed, { incomingCount = 0, incomingExtent = 0 } = {}) => {
   const sorted = sortCelestialBodies(bodies || [])
   const bodyRadius = chainReach(sorted, 0, maxUsdcDeployed)
   const bodyHeight = sorted.reduce((max, b) => Math.max(max, getTargetMarkerReach(b, maxUsdcDeployed).height), 0)
   if (incomingCount === 0) return { radius: bodyRadius, height: bodyHeight }
-  const incomingRadius = getIncomingOrbitRadius({ radius: bodyRadius })
+  // The largest marker clears the outermost body by the gap, and the frame clears the marker.
+  const incomingRadius = getIncomingOrbitRadius({ radius: bodyRadius + incomingExtent })
   return {
     radius: incomingRadius + incomingExtent,
     height: Math.max(bodyHeight, incomingExtent),
