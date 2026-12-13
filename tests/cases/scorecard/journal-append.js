@@ -115,7 +115,13 @@ it('startup hydrates after a bounded wait when an append stalls', async (t) => {
   scorecard.recordPrediction({ score: 20, type: 'BUY', confidence: 0.8, timeframes: {} }, 'signal_change');
   scorecard.stop();
   const restarted = scorecard.start(() => null).then(() => 'started');
-  const outcome = await Promise.race([restarted, new Promise(resolve => setTimeout(() => resolve('blocked'), 2000))]);
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let guard;
+  const outcome = await Promise.race([
+    restarted,
+    new Promise(resolve => { guard = setTimeout(() => resolve('blocked'), 2000); }),
+  ]);
+  clearTimeout(guard);
   release();
   assert.equal(outcome, 'started');
   await restarted;

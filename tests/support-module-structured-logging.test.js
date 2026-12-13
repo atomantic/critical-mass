@@ -14,7 +14,7 @@ const { fetchFeedOutcome } = require('../src/sentinel/feed-poller');
 // #253 covered the core trading modules; this suite guards the rest.
 // ---------------------------------------------------------------------------
 
-/** Every source file that must be free of console.* and the bare log() helper. */
+/** Every source file that must be free of the bare log() helper (console.* is guarded in structured-logging-console-guard.test.js). */
 const GUARDED_SOURCES = [
   '../src/routes/ai-routes.js',
   '../src/routes/exchange-routes.js',
@@ -70,7 +70,6 @@ describe('support module structured logging', () => {
   it('keeps the non-core modules on the canonical context logger', () => {
     for (const relativePath of GUARDED_SOURCES) {
       const source = readSource(relativePath);
-      assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);
       // The log(level, message) helper carries no structured context, in either
       // its bare `log('WARN', …)` or module-qualified `logger.log('WARN', …)`
       // form — these modules must route through createContextLogger instead.
