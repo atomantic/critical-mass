@@ -346,9 +346,14 @@ describe('size-optimizer output round-trips through the shared save contract (#8
     assert.equal(high.baseSizeUsdc, 300);
   });
 
-  it('never proposes a base above the shared 2000 ceiling', () => {
+  it("honours the fund's own max base, however large", () => {
     const adj = makeOptimizer({ sizeAbsoluteMaxBase: 99999, sizeMaxChangePercent: 100000 })._calculateAdjustment(1e9);
-    assert.equal(adj.baseSizeUsdc, 2000);
+    assert.equal(adj.baseSizeUsdc, 99999);
+  });
+
+  it('keeps a sub-unit base (BTC-quoted pair) from rounding to zero', () => {
+    const adj = makeOptimizer({ baseSizeUsdc: 0.002, sizeAbsoluteMinBase: 0.0001, maxUsdcDeployed: 0.02 })._calculateAdjustment(0.015);
+    assert.ok(adj.baseSizeUsdc > 0 && adj.baseSizeUsdc < 0.002, String(adj.baseSizeUsdc));
   });
 
   it('handles a zero current cap without NaN', () => {

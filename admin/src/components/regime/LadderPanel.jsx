@@ -26,6 +26,11 @@ function trimMessage({ builtCount, reason, cycleBuys, maxCycleBuys }, keptCount)
   return `${dropped}: ${cycleBuys} of ${maxCycleBuys} cycle buys used. Raise Max Cycle Buys to ${cycleBuys + builtCount} or reset the cycle to place all ${builtCount}.`
 }
 
+function rangeHint({ min, max, exclusiveMin }) {
+  const floor = exclusiveMin ? `above ${min}` : `${min} or more`
+  return max === Number.MAX_VALUE ? `Range: ${floor}` : `Range: ${floor}, up to ${max}`
+}
+
 function parseSettings(draft) {
   const settings = {}
   for (const { key } of LADDER_FIELDS) {
@@ -33,7 +38,7 @@ function parseSettings(draft) {
     const value = draft[key]
     if (rule.type === 'number') {
       const number = value.trim() ? Number(value) : NaN
-      if (!Number.isFinite(number) || number < rule.min || number > rule.max) return null
+      if (!Number.isFinite(number) || (rule.exclusiveMin ? number <= rule.min : number < rule.min) || number > rule.max) return null
       settings[key] = number
     } else {
       if (!rule.enum.includes(value)) return null
@@ -267,7 +272,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
               }
               const rule = REGIME_FIELD_RULES[key]
               const props = { label: labels[key], value: draft[key], onChange: value => edit(key, value) }
-              const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : `Range: ${rule.min}–${rule.max}`
+              const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : rangeHint(rule)
               return rule.type === 'number'
                 ? <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
                 : <FormSelect key={key} {...props} options={rule.enum.map(value => ({

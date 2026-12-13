@@ -1,0 +1,1 @@
+- Removed or widened settings limits that had no technical reason. Base order size and the size auto-management base limits now accept any amount above 0 (the 2,000 cap is gone, and BTC-quoted pairs can size below 1). Strategy, backup, notification and Sentinel limits are relaxed the same way. Saved settings and presets are unchanged.

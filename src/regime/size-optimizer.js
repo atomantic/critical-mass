@@ -16,8 +16,7 @@
  * - State persistence for continuity across restarts
  */
 
-const { BASE_SIZE_USDC_BOUNDS } = require('./regime-sizing-contract');
-const { clamp, roundUSDC } = require('./volatility-utils');
+const { clamp, roundUSDC, roundAsset } = require('./volatility-utils');
 const { createContextLogger } = require('../logger');
 const { createAdjustmentHistory } = require('../ledger/adjustment-history');
 
@@ -208,10 +207,8 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
    */
   const calculateAdjustment = (fundEquity) => {
     // Safety bounds from config or defaults
-    // Configured clamp, additionally bounded by the shared save contract so the
-    // output always round-trips through manual config saves.
-    const absoluteMinBase = Math.max(BASE_SIZE_USDC_BOUNDS.min, config.sizeAbsoluteMinBase || 10);
-    const absoluteMaxBase = Math.min(BASE_SIZE_USDC_BOUNDS.max, config.sizeAbsoluteMaxBase || 500);
+    const absoluteMinBase = config.sizeAbsoluteMinBase || 10;
+    const absoluteMaxBase = config.sizeAbsoluteMaxBase || 500;
     const targetUtilization = config.sizeTargetUtilization || 0.90; // 90% by default
     const maxChangeFraction = (config.sizeMaxChangePercent || 25) / 100;
 
@@ -246,7 +243,8 @@ const createSizeOptimizer = (exchange, config, callbacks = {}, productId) => {
     const reason = limitedBase !== proposedBaseSizeUsdc || limitedDeployment !== targetDeployment
       ? 'rate_limited'
       : 'balance_based';
-    const newBaseSizeUsdc = roundUSDC(limitedBase);
+    // Sub-unit sizes (BTC-quoted pairs) would round to 0 at cent precision.
+    const newBaseSizeUsdc = limitedBase < 1 ? roundAsset(limitedBase) : roundUSDC(limitedBase);
     const newMaxUsdcDeployed = roundUSDC(limitedDeployment);
 
     // Optionally adjust max cycle buys based on historical data

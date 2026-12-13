@@ -8,7 +8,10 @@ function boundsHint(field) {
   if (field.type !== 'number') return ''
   if (field.hint?.includes('{min') && field.hint.includes('{max')) return ''
   const unit = field.input === 'duration' ? ' ms' : ''
-  if (field.exclusiveMin) return `Use more than ${field.min} and at most ${field.max}${unit}.`
+  if (field.exclusiveMin) {
+    const ceiling = field.max === Number.MAX_VALUE ? '' : ` and at most ${field.max}`
+    return `Use more than ${field.min}${ceiling}${unit}.`
+  }
   const range = field.max === Number.MAX_VALUE ? `${field.min} or more` : `${field.min} to ${field.max}`
   return `Use ${field.allowZero ? '0 or ' : ''}${range}${unit}.`
 }

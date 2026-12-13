@@ -68,13 +68,14 @@ describe('validateConfigUpdate', () => {
 
   it('accepts shared boundaries and rejects invalid values for every canonical field', () => {
     for (const key of PRESET_KEYS) {
-      const { min, max } = PRESET_FIELD_RULES[key];
-      for (const boundary of [min, max]) {
+      const { min, max, exclusiveMin } = PRESET_FIELD_RULES[key];
+      for (const boundary of [exclusiveMin ? 0.001 : min, max]) {
         const result = validateConfigUpdate(AGGRESSIVENESS_SCHEMA, { [key]: boundary });
         assert.deepStrictEqual(result.errors, [], key);
         assert.deepStrictEqual(result.value, { [key]: boundary });
       }
-      for (const invalid of [min - 1, max + 1, NaN, Infinity, -Infinity, null, '2', true]) {
+      const above = max === Number.MAX_VALUE ? [] : [max + 1];
+      for (const invalid of [min - 1, ...above, NaN, Infinity, -Infinity, null, '2', true]) {
         const result = validateConfigUpdate(AGGRESSIVENESS_SCHEMA, { [key]: invalid });
         assert.equal(result.errors.length, 1, key);
         assert.deepStrictEqual(result.value, {});
@@ -82,8 +83,8 @@ describe('validateConfigUpdate', () => {
     }
   });
 
-  it('rejects the four values formerly accepted at save but rejected at application', () => {
-    for (const update of [{ kFactor: 0.9 }, { minIntervalMs: 1000 }, { maxIntervalMs: 86400000 }, { maxCycleBuys: 1 }]) {
+  it('rejects the same unusable values at save and at application', () => {
+    for (const update of [{ kFactor: 0 }, { minIntervalMs: 999 }, { maxIntervalMs: 2_147_483_648 }, { maxCycleBuys: 0 }]) {
       assert.equal(validateConfigUpdate(AGGRESSIVENESS_SCHEMA, update).errors.length, 1);
     }
   });
@@ -222,7 +223,7 @@ describe('regime unknown-to-validated boundary (#495)', () => {
     ['trendConfirmationPeriods', 1, 100, true],
     ['volContractionMult', 0.5, 3, false],
     ['ladderAutoSwitchVolMult', 1, 10, false],
-    ['longTermLookbackDays', 30, 1825, true],
+    ['longTermLookbackDays', 1, 7300, true],
     ['maxRestErrors', 1, 100, true],
     ['maxRateLimits', 1, 100, true],
     ['maxSpreadBps', 1, 10_000, false],
@@ -317,15 +318,15 @@ describe('regime unknown-to-validated boundary (#495)', () => {
 describe('shared sizing contract (#867)', () => {
   const { validateRegimeConfig } = require('../src/config/config-validator');
 
-  it('accepts base sizes up to 2000 and caps >= 0', () => {
-    for (const update of [{ baseSizeUsdc: 1 }, { baseSizeUsdc: 1250 }, { baseSizeUsdc: 2000 }, { maxUsdcDeployed: 0 }, { maxUsdcDeployed: 900 }]) {
+  it('accepts any positive base size and caps >= 0', () => {
+    for (const update of [{ baseSizeUsdc: 0.001 }, { baseSizeUsdc: 5000 }, { sizeAbsoluteMaxBase: 50000 }, { maxUsdcDeployed: 0 }, { maxUsdcDeployed: 900 }]) {
       assert.deepEqual(validateRegimeConfig(update).errors, [], JSON.stringify(update));
     }
   });
 
-  it('rejects out-of-range, negative, nonfinite and wrong-type values', () => {
+  it('rejects nonpositive, negative, nonfinite and wrong-type values', () => {
     for (const update of [
-      { baseSizeUsdc: 0.5 }, { baseSizeUsdc: 2001 }, { baseSizeUsdc: NaN }, { baseSizeUsdc: '100' },
+      { baseSizeUsdc: 0 }, { baseSizeUsdc: -1 }, { baseSizeUsdc: NaN }, { baseSizeUsdc: '100' },
       { maxUsdcDeployed: -1 }, { maxUsdcDeployed: NaN }, { maxUsdcDeployed: Infinity }, { maxUsdcDeployed: '900' },
     ]) {
       assert.equal(validateRegimeConfig(update).valid, false, JSON.stringify(update));
@@ -344,7 +345,7 @@ describe('recovery targets settings', () => {
   });
 
   it('rejects out-of-range thresholds and steps', () => {
-    for (const bad of [{ recoveryStrandedPct: 1 }, { recoveryStrandedPct: 51 },
+    for (const bad of [{ recoveryStrandedPct: -1 },
       { recoveryRetargetPct: 0.2 }, { recoveryRetargetPct: 11 }]) {
       assert.equal(validateRegimeConfig(bad).valid, false, JSON.stringify(bad));
     }

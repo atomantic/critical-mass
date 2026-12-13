@@ -110,8 +110,8 @@ describe('Sentinel dashboard settings', () => {
     expect(screen.getByRole('alert').textContent).toContain('between 1 minute and 24 hours')
     expect(write).not.toHaveBeenCalled()
     change('Poll Interval', '5')
-    change('Max Alerts Retained', '5001')
-    expect(field('Max Alerts Retained').validity.rangeOverflow).toBe(true)
+    change('Max Alerts Retained', '0')
+    expect(field('Max Alerts Retained').validity.rangeUnderflow).toBe(true)
     save()
     expect(write).not.toHaveBeenCalled()
 

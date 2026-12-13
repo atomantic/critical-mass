@@ -319,8 +319,8 @@ describe('validateRegimeConfig', () => {
   });
 
   it('reports atrPeriod out of range', () => {
-    assert.equal(validateRegimeConfig({ atrPeriod: 4 }).valid, false);
-    assert.equal(validateRegimeConfig({ atrPeriod: 31 }).valid, false);
+    assert.equal(validateRegimeConfig({ atrPeriod: 0.5 }).valid, false);
+    assert.equal(validateRegimeConfig({ atrPeriod: 200 }).valid, true);
     assert.equal(validateRegimeConfig({ atrPeriod: 14 }).valid, true);
   });
 
@@ -365,30 +365,32 @@ describe('validateRegimeConfig', () => {
   it('uses the preset rules for all shared field boundaries and malformed values', () => {
     const { PRESET_KEYS, PRESET_FIELD_RULES } = require('../src/config/regime-preset-contract');
     for (const key of PRESET_KEYS) {
-      const { min, max } = PRESET_FIELD_RULES[key];
-      for (const value of [min, max]) {
+      const { min, max, exclusiveMin } = PRESET_FIELD_RULES[key];
+      // An exclusive floor is not itself valid; MAX_VALUE has no representable successor.
+      for (const value of [exclusiveMin ? 0.001 : min, max]) {
         assert.equal(validateRegimeConfig({ [key]: value }).valid, true, key);
       }
-      for (const value of [min - 1, max + 1, NaN, Infinity, -Infinity, null, '2', true]) {
+      const above = max === Number.MAX_VALUE ? [] : [max + 1];
+      for (const value of [min - 1, ...above, NaN, Infinity, -Infinity, null, '2', true]) {
         assert.equal(validateRegimeConfig({ [key]: value }).valid, false, key);
       }
     }
   });
 
   it('reports kFactor out of range', () => {
-    assert.equal(validateRegimeConfig({ kFactor: 0.1 }).valid, false);
-    assert.equal(validateRegimeConfig({ kFactor: 0.9 }).valid, false);
+    assert.equal(validateRegimeConfig({ kFactor: 0 }).valid, false);
+    assert.equal(validateRegimeConfig({ kFactor: 2 }).valid, true);
     assert.equal(validateRegimeConfig({ kFactor: 0.5 }).valid, true);
   });
 
-  it('reports minIntervalMs below 30000', () => {
-    assert.equal(validateRegimeConfig({ minIntervalMs: 20000 }).valid, false);
-    assert.equal(validateRegimeConfig({ minIntervalMs: 30000 }).valid, true);
+  it('reports minIntervalMs below 1000', () => {
+    assert.equal(validateRegimeConfig({ minIntervalMs: 999 }).valid, false);
+    assert.equal(validateRegimeConfig({ minIntervalMs: 1000 }).valid, true);
   });
 
-  it('reports maxIntervalMs above 14400000', () => {
-    assert.equal(validateRegimeConfig({ maxIntervalMs: 15000000 }).valid, false);
-    assert.equal(validateRegimeConfig({ maxIntervalMs: 14400000 }).valid, true);
+  it('reports maxIntervalMs above the timer limit', () => {
+    assert.equal(validateRegimeConfig({ maxIntervalMs: 2_147_483_648 }).valid, false);
+    assert.equal(validateRegimeConfig({ maxIntervalMs: 86400000 }).valid, true);
   });
 
 
@@ -1449,7 +1451,7 @@ describe('aggressiveness preset override persistence (#1400)', () => {
   });
 
   it('ignores stored out-of-range legacy values and falls back to the default', () => {
-    setupFsMocks({ base: { exchanges: {}, global: {} }, user: { global: { aggressivenessPresets: { moderate: { kFactor: 0.9 } } } } });
+    setupFsMocks({ base: { exchanges: {}, global: {} }, user: { global: { aggressivenessPresets: { moderate: { kFactor: 0 } } } } });
     mock.method(console, 'warn', () => {});
     mock.method(console, 'log', () => {});
     assert.equal(getAggressivenessPresets().moderate.kFactor, DEFAULT_AGGRESSIVENESS_PRESETS.moderate.kFactor);
@@ -1606,7 +1608,7 @@ describe('getSentinelConfig', () => {
     });
   }
 
-  for (const unsafe of [0, -5, 5001, 12.5, null, '200']) {
+  for (const unsafe of [0, -5, 12.5, null, '200']) {
     it(`uses the safe default for a hand-edited maxAlerts: ${JSON.stringify(unsafe)}`, () => {
       setupFsMocks({
         base: { exchanges: {}, global: { sentinel: { maxAlerts: unsafe } } },
