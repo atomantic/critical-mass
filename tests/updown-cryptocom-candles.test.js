@@ -657,10 +657,11 @@ describe('outages', () => {
   });
 
   it('a sleep longer than one request pages forward and catches up at once, with no gaps', async () => {
-    await ready();
+    const gaps = [];
+    await ready({ logger: { info() {}, warn: (_msg, meta) => { if (meta.action === 'cryptocom-candles-gap') gaps.push(meta.minute); } } });
     await at(M10 + 660 * MIN + 10_000);
     assert.equal(last().timestamp, M10 + 659 * MIN);
-    assert.equal(candles.getStatus().gapsLastHour, 0);
+    assert.deepEqual(gaps, [], 'nowhere in the catch-up');
     assert.deepEqual(calls.map((c) => [c.tf, c.count]), [['1m', 300], ['1m', 300], ['1m', 61]]);
     assert.ok(calls[0].endTs < M10 + 301 * MIN, 'the first page starts at the waiting minute');
   });

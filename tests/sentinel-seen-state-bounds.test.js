@@ -139,22 +139,25 @@ describe('Sentinel seen-state resource bounds', () => {
     assert.equal(writes.at(-1).seenGuidsVersion, 2);
   });
 
-  it('keeps the v1 cutoff across a failed first poll and a restart', async () => {
+  it('keeps the v1 cutoff across failed and partial polls and restarts until every feed succeeds', async () => {
     const item = { ...makeItem('still-in-feed', { matching: true }), pubDate: new Date(Date.now() - 60_000).toISOString() };
     const saved = { seenGuidsVersion: 1, seenGuids: {}, lastSuccessfulFetchAt: new Date().toISOString() };
+    const poll = async (state, items, enabled, failed) => {
+      const fixture = makeService({ items: { items, enabled, succeeded: enabled - failed, failed, failures: [] }, saved: state });
+      await fixture.service.forcePoll();
+      assert.equal(fixture.service.getAlerts().length, 0);
+      // A poll with no feeds writes nothing, leaving the state on disk as it was.
+      return fixture.writes.at(-1) ?? state;
+    };
 
-    for (const enabled of [1, 0]) {
-      const down = makeService({ items: { items: [], enabled, succeeded: 0, failed: enabled, failures: [] }, saved });
-      await down.service.forcePoll();
-      // A poll with no feeds writes nothing, leaving the v1 state on disk.
-      const onDisk = down.writes.at(-1) ?? saved;
-      assert.equal(onDisk.seenGuidsVersion, 1);
-
-      const resumed = makeService({ items: [item], saved: onDisk });
-      await resumed.service.forcePoll();
-      assert.equal(resumed.service.getAlerts().length, 0);
-      assert.equal(resumed.writes.at(-1).seenGuidsVersion, 2);
+    let state = await poll(saved, [], 0, 0);
+    assert.equal(state, saved);
+    for (const [enabled, failed] of [[2, 2], [2, 1]]) {
+      state = await poll(state, [], enabled, failed);
+      assert.equal(state.legacyCutoff, Date.parse(saved.lastSuccessfulFetchAt));
     }
+    state = await poll(state, [item], 2, 0);
+    assert.equal(state.legacyCutoff, undefined);
   });
 
   it('evicts the oldest entries FIFO beyond the count cap', async () => {
