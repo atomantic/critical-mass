@@ -126,7 +126,7 @@ export const getIncomingOrderSize = (order, maxUsdcDeployed) =>
   getBodySize(getOrderNotional(order), maxUsdcDeployed)
 
 // How much brighter a body's glow gets at its take-profit (1 + this, times its base).
-export const TP_GLOW_BOOST = 1.5
+export const TP_GLOW_BOOST = 2
 
 /**
  * How far the price has travelled from a body's average cost to its resting
