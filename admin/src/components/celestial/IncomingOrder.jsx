@@ -7,15 +7,14 @@ import { motionStep, motionTime } from './frameMotion'
 /**
  * Open buy orders rendered as wireframe "under construction" satellites
  */
-const IncomingOrder = memo(({ order, index, total }) => {
+const IncomingOrder = memo(({ order, index, total, radius = ORBITAL_RADII.satellite + 1 }) => {
   const groupRef = useRef()
   const meshRef = useRef()
   const materialsRef = useRef(null)
 
-  const radius = ORBITAL_RADII.satellite + 1 // Slightly outside satellite orbit
   const speed = ORBITAL_SPEEDS.satellite * 0.7
   const angleOffset = total > 1 ? (index / total) * Math.PI * 2 + Math.PI : Math.PI // Offset from real satellites
-  const size = 0.08
+  const size = 0.14
 
   useFrame((state, delta) => {
     if (!groupRef.current) return
@@ -60,6 +59,7 @@ const IncomingOrder = memo(({ order, index, total }) => {
 }, (prev, next) =>
   prev.index === next.index &&
   prev.total === next.total &&
+  prev.radius === next.radius &&
   prev.order?.orderId === next.order?.orderId
 )
 

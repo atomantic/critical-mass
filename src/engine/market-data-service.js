@@ -323,19 +323,8 @@ const createMarketDataService = (exchange, pair) => {
     marketState.volume24h = data.volume24h ?? marketState.volume24h;
     marketState.lastUpdate = Date.now();
 
-    // Classify regime with the latest price + metrics. Same call shape as
-    // the live engine (regime-engine.js updateMetrics): classify(marketState)
-    // reads lastPrice/atr1m/realizedVol/volBaseline/vwap directly.
-    if (regimeDetector && marketState.atr1m > 0) {
-      regimeDetector.classify(marketState);
-
-      const mode = regimeDetector.getMode();
-      if (mode !== regimeState.mode) {
-        regimeState.mode = mode;
-        regimeState.since = Date.now();
-        regimeState.reason = `Detected via market data service`;
-      }
-    }
+    // Regime is classified once per metrics refresh (updateMetrics), not per
+    // tick: trendConfirmationPeriods must not be satisfied by one burst of ticks.
 
     // Push live data to UI + chart buffer
     emitStatus();
@@ -430,6 +419,20 @@ const createMarketDataService = (exchange, pair) => {
 
     const config = getRegimeConfig(exchange, resolvedPair);
     applyMarketMetrics(marketState, candles1m, candles5m, config);
+
+    // Classify once per refresh with the latest price + metrics. Same call
+    // shape as the live engine (regime-engine.js updateMetrics): classify
+    // reads lastPrice/atr1m/realizedVol/volBaseline/vwap from marketState.
+    if (regimeDetector && marketState.atr1m > 0) {
+      regimeDetector.classify(marketState);
+
+      const mode = regimeDetector.getMode();
+      if (mode !== regimeState.mode) {
+        regimeState.mode = mode;
+        regimeState.since = Date.now();
+        regimeState.reason = `Detected via market data service`;
+      }
+    }
   };
 
   /**

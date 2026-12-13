@@ -72,7 +72,16 @@ const parsePairImport = (body) => {
   if (buyId === sellId) return invalid('buyOrderId and sellOrderId must be different');
   const error = noteError(note);
   if (error) return invalid(error);
-  return { payload: { buyOrderId: buyId, sellOrderId: sellId, ...(note !== undefined && { note }) } };
+  // Default: a buy larger than its sell keeps the unsold remainder open
+  // (issue #3088). true books that remainder as zero-cost reserves instead.
+  const remainderAsReserves = readBooleanFlag(body, 'remainderAsReserves', false);
+  if (remainderAsReserves.error) return invalid(remainderAsReserves.error);
+  return { payload: {
+    buyOrderId: buyId,
+    sellOrderId: sellId,
+    ...(note !== undefined && { note }),
+    ...(remainderAsReserves.value && { remainderAsReserves: true }),
+  } };
 };
 
 /** @param {Object} body */

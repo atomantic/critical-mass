@@ -26,6 +26,13 @@ it('shows no reset when the perp book has no pre-cost history', () => {
   expect(screen.queryByRole('button', { name: 'Reset book' })).toBeNull()
 })
 
+it('shows one result line per setup', () => {
+  const bySource = { 'flush-setup': { rounds: 2, wins: 1, net: -3.5 }, unknown: { rounds: 1, wins: 1, net: 4 } }
+  render(<ScorecardPanel scorecard={{}} perp={perp({ bySource })} />)
+  expect(screen.getByTestId('setup-flush-setup').textContent).toContain('Flush setup2 rounds · 1W')
+  expect(screen.getByTestId('setup-unknown').textContent).toContain('Unknown setup')
+})
+
 it('shows the training accuracy behind each adaptive weight', () => {
   const scorecard = {
     totalEvaluated: 40,
@@ -36,4 +43,14 @@ it('shows the training accuracy behind each adaptive weight', () => {
   render(<ScorecardPanel scorecard={scorecard} perp={perp()} />)
   expect(screen.getByTestId('training-rsi').textContent).toContain('44.3% (n=600)')
   expect(screen.getByText(/UP calls, strength-weighted/)).toBeTruthy()
+})
+
+it('shows each window against its base rate with the entry count', () => {
+  const scorecard = { totalEvaluated: 32, byWindow: {
+    '1h': { accuracy: 26.2, correct: 8, total: 32, baseline: 24.9 },
+    '1m': { accuracy: null, correct: 0, total: 0, baseline: 25.4 },
+  } }
+  render(<ScorecardPanel scorecard={scorecard} perp={perp()} />)
+  expect(screen.getByText('UP 26% vs base 25% · 32 entries')).toBeTruthy()
+  expect(screen.getByText('UP --- vs base 25% · 0 entries')).toBeTruthy()
 })

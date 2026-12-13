@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Vector2 } from 'three'
+import { HalfFloatType, Vector2, WebGLRenderTarget } from 'three'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -21,7 +21,11 @@ const BloomEffect = ({ threshold = 0.7, strength = 0.35, radius = 0.5, smoothWid
   const [parts, setParts] = useState(null)
 
   useEffect(() => {
-    const composer = new EffectComposer(gl)
+    // The composer's default targets have no samples, so the scene would be
+    // drawn aliased. Multisample them here; the canvases need no `antialias`.
+    // Both sizes are placeholders until the size effect below runs.
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 })
+    const composer = new EffectComposer(gl, target)
     const bloom = new UnrealBloomPass(new Vector2(1, 1))
     composer.addPass(new RenderPass(scene, camera))
     composer.addPass(bloom)

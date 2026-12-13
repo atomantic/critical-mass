@@ -30,7 +30,7 @@ const baseMarketState = () => ({
 
 // Keep the APY and return status fields identical in both metrics paths.
 const APY_KEYS = [
-  'availableCapital', 'capitalBasis', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
+  'apyBasis', 'availableCapital', 'capitalBasis', 'cyclesPerDay', 'depositedCapital', 'deployedInPosition',
   'elapsedDays', 'engineStartTime', 'estimatedApy', 'estimatedDailyAsset',
   'estimatedDailyUsdc', 'initialCapital', 'isApyClamped', 'maxUsdcDeployed',
   'priceUnknown', 'projectionReady', 'realizedReturn', 'reservesValue', 'totalReturn', 'unrealizedReturn',
@@ -241,7 +241,7 @@ describe('calculateApyMetrics', () => {
   // --------------------------------------------------------------------------
   // Wait for a full day before annualizing
   // --------------------------------------------------------------------------
-  it('returns zero projections when elapsed time < 1 hour', () => {
+  it('returns zero projections when elapsed time < 24 hours', () => {
     const pos = basePositionState();
     pos.engineStartTime = Date.now() - 30 * 60 * 1000; // 30 minutes ago
     pos.realizedPnL = 5;
@@ -250,9 +250,9 @@ describe('calculateApyMetrics', () => {
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    assert.equal(result.estimatedApy, 0, 'APY should be 0 under 1 hour');
-    assert.equal(result.estimatedDailyUsdc, 0, 'Daily USDC should be 0 under 1 hour');
-    assert.equal(result.cyclesPerDay, 0, 'Cycles per day should be 0 under 1 hour');
+    assert.equal(result.estimatedApy, 0, 'APY should be 0 under 24 hours');
+    assert.equal(result.estimatedDailyUsdc, 0, 'Daily USDC should be 0 under 24 hours');
+    assert.equal(result.cyclesPerDay, 0, 'Cycles per day should be 0 under 24 hours');
   });
 
   it('calculates projections after a full day', () => {
@@ -273,32 +273,67 @@ describe('calculateApyMetrics', () => {
   // Compound APY calculation
   // --------------------------------------------------------------------------
   it('calculates compound APY correctly for known total return', () => {
-    // 10% total return over 10 days on $10000 principal
+    // 10% total return over 30 days on $10000 principal
     const pos = basePositionState();
-    pos.engineStartTime = Date.now() - 10 * MS_PER_DAY;
+    pos.engineStartTime = Date.now() - 30 * MS_PER_DAY;
     pos.realizedPnL = 1000;
     pos.depositedCapital = 10000;  // explicit principal so denom is deterministic
     pos.cyclesCompleted = 100;
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    // Period-compound: APY = (1 + r)^(1/t) − 1 = (1.10)^(365/10) − 1 ≈ 3143%
-    assert.ok(result.estimatedApy > 3000, `APY should be > 3000%: ${result.estimatedApy}`);
-    assert.ok(result.estimatedApy < 4000, `APY should be < 4000%: ${result.estimatedApy}`);
+    // Period-compound: APY = (1 + r)^(1/t) − 1 = (1.10)^(365/30) − 1 ≈ 219%
+    assert.equal(result.apyBasis, 'compound');
+    assert.ok(Math.abs(result.estimatedApy - (Math.pow(1.1, 365 / 30) - 1) * 100) < 0.1, `${result.estimatedApy}`);
   });
 
-  it('caps daily return decimal at 10% to prevent extreme APY', () => {
-    // 50% return in 1 day — period compound of (1.50)^365 dwarfs the 99999 cap
+  it('annualises linearly below 30 days', (t) => {
+    const now = 1_800_000_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const at = (days, pnl) => calculateApyMetrics(
+      { ...basePositionState(), engineStartTime: now - days * MS_PER_DAY, realizedPnL: pnl, depositedCapital: 10000 },
+      baseConfig(), baseMarketState(),
+    );
+    assert.equal(at(2, 100).estimatedApy, 182.5);
+    assert.equal(at(2, 100).apyBasis, 'simple');
+    assert.equal(at(2, -300).estimatedApy, -547.5);
+    assert.equal(at(29, 100).apyBasis, 'simple');
+    assert.equal(at(30, 100).apyBasis, 'compound');
+  });
+
+  it("freezes a closed fund's APY and run rate at the close time", (t) => {
+    const closedAt = 1_800_000_000_000;
+    let now = closedAt;
+    t.mock.method(Date, 'now', () => now);
+    for (const days of [2, 56]) {
+      now = closedAt;
+      const position = {
+        ...basePositionState(), engineStartTime: closedAt - days * MS_PER_DAY, realizedPnL: 755,
+        depositedCapital: 10000, cyclesCompleted: 8, lifecycle: 'closed', lifecycleChangedAt: closedAt,
+        capitalHistory: [
+          { at: closedAt - days * MS_PER_DAY, depositedCapital: 5000 },
+          { at: closedAt - MS_PER_DAY, depositedCapital: 10000 },
+        ],
+      };
+      const atClose = calculateApyMetrics(position, baseConfig(), baseMarketState());
+      now = closedAt + 200 * MS_PER_DAY;
+      assert.deepEqual(calculateApyMetrics(position, baseConfig(), baseMarketState()), atClose);
+      assert.ok(atClose.estimatedApy > 0);
+    }
+  });
+
+  it('caps an extreme APY at 99999%', () => {
+    // 200% return in 30 days: 3^(365/30) dwarfs the cap
     const pos = basePositionState();
-    pos.engineStartTime = Date.now() - 1 * MS_PER_DAY;
-    pos.realizedPnL = 5000;
+    pos.engineStartTime = Date.now() - 30 * MS_PER_DAY;
+    pos.realizedPnL = 20000;
     pos.depositedCapital = 10000;
     pos.cyclesCompleted = 10;
 
     const result = calculateApyMetrics(pos, baseConfig(), baseMarketState());
 
-    // APY is clamped at 99999
-    assert.ok(result.estimatedApy <= 99999, `APY should be capped at 99999: ${result.estimatedApy}`);
+    assert.equal(result.isApyClamped, true);
+    assert.equal(result.estimatedApy, 99999);
   });
 
   // --------------------------------------------------------------------------
@@ -405,7 +440,7 @@ describe('calculateApyMetrics', () => {
     const metrics = () => calculateApyMetrics(position, baseConfig(), { lastPrice: 100 });
     const unrealized = () => decomposeReturns(position, baseConfig(), { lastPrice: 100 }).unrealizedReturn;
     assert.equal(unrealized(), 20);
-    assert.equal(metrics().isApyClamped, true);
+    assert.equal(metrics().estimatedApy, 3650);  // 10% in one day, annualised linearly
     position.celestialBodies = [{ assetQty: 2, costBasis: 180 }];
     assert.equal(unrealized(), 20);
   });

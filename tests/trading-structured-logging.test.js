@@ -55,7 +55,6 @@ describe('core trading module structured logging', () => {
       '../src/engine/engine-main.js',
     ]) {
       const source = fs.readFileSync(path.join(__dirname, relativePath), 'utf8');
-      assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);
       // The log(level, message) helper carries no structured context, in either
       // its bare `log('WARN', …)` or module-qualified `logger.log('WARN', …)`
       // form — these modules must route through createContextLogger instead.

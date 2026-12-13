@@ -653,6 +653,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   let lastEmitTs = -Infinity
   let lastWeightUpdateTs = -Infinity
   let lastPrediction = null
+  // Entry times of flush trades already journaled as an UP call: the setup keeps
+  // publishing BUY for hours, and one trade is one call.
+  const countedFlushEntries = new Set()
   let totalPredictions = 0
   let totalSkipped = 0
   /** @type {Record<string, number>} */
@@ -706,7 +709,11 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     const price = lastPriceFn()
     if (!price) return null
 
-    const compositeDirection = scorecardDirection(result)
+    const flushEnteredAt = result.source === 'flush-setup' && result.type === 'BUY'
+      ? result.flushSetup?.enteredAt ?? null
+      : null
+    const compositeDirection = countedFlushEntries.has(flushEnteredAt) ? 'neutral' : scorecardDirection(result)
+    if (flushEnteredAt != null) countedFlushEntries.add(flushEnteredAt)
     const id = `pred_${Date.now()}_${++predictionCounter}`
 
     const timeframes = {}
@@ -748,6 +755,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
       confidence: result.confidence,
       trigger,
       trainIndicators: true,
+      // Lets a restart recognise a flush trade it already counted.
+      ...(flushEnteredAt != null ? { flushEnteredAt } : {}),
       timeframes,
       regime,
       contract,
@@ -1073,6 +1082,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   const computeWindowMetrics = (scoredOutcomes) => {
     const byWindow = {}
     for (const label of Object.values(WINDOW_LABELS)) {
+      // Base rate: how often any sample (UP call or not) cleared the same floor.
+      const sampled = outcomeBuffer.filter(o => o.window === label && Number.isFinite(o.priceChangeBps))
+      const rose = sampled.filter(o => evaluateDirection('up', o.priceChangeBps, WINDOW_MS[label], 'options')).length
       const windowOutcomes = scoredOutcomes.filter(o => o.window === label && o.compositeCorrect != null)
       const wCorrect = windowOutcomes.filter(o => o.compositeCorrect === true).length
       const perpWindow = scoredOutcomes.filter(o => o.window === label && resolvePerpCorrect(o) != null)
@@ -1082,6 +1094,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
         correct: wCorrect,
         incorrect: windowOutcomes.length - wCorrect,
         total: windowOutcomes.length,
+        baseline: sampled.length > 0 ? Math.round(rose / sampled.length * 10000) / 100 : null,
         perpAccuracy: perpWindow.length > 0 ? Math.round(perpHits / perpWindow.length * 10000) / 100 : null,
         perpCorrect: perpHits,
         perpTotal: perpWindow.length,
@@ -1200,8 +1213,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
   const recordPerpFill = (record) => {
     persistRecord({
       type: 'perp_fill',
-      ts: new Date((record.ts || Date.now())).toISOString(),
       ...record,
+      // After the spread: the caller's numeric ts must not replace the ISO string.
+      ts: new Date(record.ts ?? Date.now()).toISOString(),
       ...substituteFlag(),
     })
   }
@@ -1219,6 +1233,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
         totalPredictions = 0
         totalSkipped = 0
         lastPrediction = null
+        countedFlushEntries.clear()
         lastWeightUpdateTs = -Infinity
         adaptiveWeights = { ...BASE_WEIGHTS }
       }
@@ -1251,6 +1266,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     const skipped = tally.skipCount
     clearOutcomes()
     addOutcomes(tally.outcomes)
+    countedFlushEntries.clear()
+    for (const record of allRecords) {
+      if (record?.type === 'prediction' && record.flushEnteredAt != null) countedFlushEntries.add(record.flushEnteredAt)
+    }
 
     // Issue #212E: predictions in flight at shutdown are otherwise never settled —
     // their evaluation lived only in a setTimeout that stop() cleared. Backfill
@@ -1515,6 +1534,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     totalPredictions = 0
     totalSkipped = 0
     lastPrediction = null
+    countedFlushEntries.clear()
     lastWeightUpdateTs = -Infinity
     lastSampleTs = 0
     lastEmitTs = -Infinity

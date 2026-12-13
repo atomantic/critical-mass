@@ -52,6 +52,19 @@ const resolveCapitalBasis = (positionState, config) => {
   return { maxUsdcDeployed, depositedCapital, initialCapital };
 };
 
+/** Below this many days the APY is annualised linearly; compounding short windows is noise (#3054). */
+const COMPOUND_MIN_DAYS = 30;
+
+/**
+ * End of the window every time-based figure is measured over: the close time of
+ * a closed fund (so its figures stop moving), otherwise now.
+ *
+ * @param {{lifecycle?: string, lifecycleChangedAt?: number|null}} positionState
+ * @returns {number}
+ */
+const resolveWindowEnd = (positionState) =>
+  (positionState.lifecycle === 'closed' && positionState.lifecycleChangedAt) || Date.now();
+
 /**
  * Return decomposition (pure, unrounded):
  *   - realizedReturn (USD): position.realizedPnL — proceeds − cost on sells
@@ -94,7 +107,7 @@ const decomposeReturns = (positionState, config, marketState) => {
   const totalReturn = realizedReturn + unrealizedReturn;
   const capitalBasis = depositedCapital || initialCapital;
   const averageCapital = averageDepositedCapital(
-    positionState.capitalHistory, positionState.engineStartTime, Date.now(), depositedCapital
+    positionState.capitalHistory, positionState.engineStartTime, resolveWindowEnd(positionState), depositedCapital
   );
   const denom = averageCapital || capitalBasis || 1;
   return {
@@ -122,10 +135,10 @@ const decomposeReturns = (positionState, config, marketState) => {
  *     depositedCapital if the user has authorized leveraging realized profits.
  *   - initialCapital: legacy starting capital; only a fallback denominator.
  *
- * APY math: time-weighted compounding over decomposeReturns().totalReturnPercent.
- * Given a total return r over t years, APY = (1 + r)^(1/t) − 1. The old form
- * (1 + r/t/365)^365 conflated "extrapolate daily return" with "compound it
- * daily" — and could only be tamed by a 10%/day clamp and a 99,999% APY ceiling.
+ * APY math over decomposeReturns().totalReturnPercent. From COMPOUND_MIN_DAYS
+ * (apyBasis 'compound'), total return r over t years gives APY = (1 + r)^(1/t) − 1.
+ * Below it (apyBasis 'simple') the return is annualised linearly, r × 365 / days,
+ * and is not floored at -100%. The window ends at close for a closed fund.
  *
  * @param {Object} positionState - Current position state
  * @param {Object} config - Regime config
@@ -133,7 +146,7 @@ const decomposeReturns = (positionState, config, marketState) => {
  * @returns {Object} APY metrics
  */
 const calculateApyMetrics = (positionState, config, marketState) => {
-  const now = Date.now();
+  const windowEnd = resolveWindowEnd(positionState);
   const startTime = positionState.engineStartTime;
   const { maxUsdcDeployed, depositedCapital, initialCapital } = resolveCapitalBasis(positionState, config);
   const { realizedReturn, unrealizedReturn, totalReturn, reservesValue, priceUnknown, capitalBasis, totalReturnPercent, averageCapital } =
@@ -158,7 +171,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
   const reservesQty = positionState.realizedAssetPnL || 0;
   const activeQty = valueHeldPosition(positionState, marketState?.lastPrice || 0).qty;
 
-  const hasEnoughData = Boolean(startTime && now - startTime >= 24 * 60 * 60 * 1000);
+  const hasEnoughData = Boolean(startTime && windowEnd - startTime >= 24 * 60 * 60 * 1000);
   // Projections need both enough history and a price to value open inventory.
   const canProject = hasEnoughData && !priceUnknown;
 
@@ -172,6 +185,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     estimatedDailyUsdc: 0,
     estimatedDailyAsset: 0,
     estimatedApy: 0,
+    apyBasis: 'compound',
     cyclesPerDay: 0,
     isApyClamped: false,
     projectionReady: hasEnoughData,
@@ -181,24 +195,24 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     return zeroMetrics;
   }
 
-  const elapsedDays = (now - startTime) / (1000 * 60 * 60 * 24);
+  const elapsedDays = (windowEnd - startTime) / (1000 * 60 * 60 * 24);
+  const apyBasis = elapsedDays < COMPOUND_MIN_DAYS ? 'simple' : 'compound';
 
-  // Time-weighted APY: if return r over y years, APY = (1+r)^(1/y) − 1.
-  // Uses totalReturnPercent (realized + unrealized) as the basis since that's
-  // the economically meaningful return rate.
+  // totalReturnPercent (realized + unrealized) is the economically meaningful
+  // return rate.
   let estimatedApy = 0;
   let isApyClamped = false;
   if (canProject && elapsedDays > 0) {
-    const yearsFraction = elapsedDays / 365;
-    const totalReturnFraction = totalReturnPercent / 100;
-    // Loss case: -100% return floors at -100% APY (can't lose more than principal).
-    if (totalReturnFraction <= -1) {
-      estimatedApy = -100;
+    let rawApy;
+    if (apyBasis === 'simple') {
+      rawApy = totalReturnPercent * 365 / elapsedDays;
     } else {
-      const rawApy = (Math.pow(1 + totalReturnFraction, 1 / yearsFraction) - 1) * 100;
-      isApyClamped = rawApy > 99999;
-      estimatedApy = Math.min(Math.max(rawApy, -100), 99999);
+      // A loss of the whole principal or more cannot compound: -100% APY.
+      const growth = Math.max(0, 1 + totalReturnPercent / 100);
+      rawApy = (Math.pow(growth, 365 / elapsedDays) - 1) * 100;
     }
+    isApyClamped = rawApy > 99999;
+    estimatedApy = Math.min(rawApy, 99999);
   }
 
   const cyclesPerDay = hasEnoughData && elapsedDays > 0
@@ -221,6 +235,7 @@ const calculateApyMetrics = (positionState, config, marketState) => {
     estimatedDailyAsset: roundAsset(estimatedDailyAsset),
     estimatedApy: roundUSDC(estimatedApy * 100) / 100,
     isApyClamped,
+    apyBasis,
     projectionReady: canProject,
     cyclesPerDay: roundUSDC(cyclesPerDay * 100) / 100,
   };

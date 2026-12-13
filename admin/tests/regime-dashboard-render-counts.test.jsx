@@ -64,7 +64,6 @@ beforeEach(() => {
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
-    'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/presets/aggressiveness',
   ], async (url) => {
     if (url.includes('/regime/config')) return { config }
@@ -93,8 +92,9 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     // outranks the HTTP read, whose parsed objects jsdom keeps in another realm).
     await push(statusAt(60000))
     await screen.findByText(/1 sell across 1 cycle/)
-    // Every setup read must have been issued, then let their commits flush.
-    await vi.waitFor(() => expect(api.calls).toHaveLength(7), { timeout: 10000 })
+    // Every setup read must have been issued (none for legacy state: the fund is
+    // running), then let their commits flush.
+    await vi.waitFor(() => expect(api.calls).toHaveLength(6), { timeout: 10000 })
     await act(async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0)) })
   }
 

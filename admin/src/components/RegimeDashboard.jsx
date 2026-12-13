@@ -67,7 +67,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const {
     dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm,
     handlePreviewConvert, handleExecuteConvert,
-  } = useDcaConversion({ exchange, pairQuery, isRunning, addToast, fetchStatus, fetchFills })
+  } = useDcaConversion({ exchange, pairQuery, status, isRunning, addToast, fetchStatus, fetchFills })
   const {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,
     setCollapseAllConfirm, drawdownResumeConfirm, setDrawdownResumeConfirm,

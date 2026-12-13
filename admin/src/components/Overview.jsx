@@ -15,7 +15,7 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
-import { pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
+import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 
 // The gateway lists each (exchange, pair) fund separately.
@@ -276,6 +276,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       cyclesPerDay,
       projectionReady,
       isApyClamped: Boolean(apy?.isApyClamped),
+      apyBasis: apy?.apyBasis,
       estimatedDailyUsdc,
       estimatedDailyAsset,
       totalLiquidValuePercent,
@@ -431,6 +432,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
           </div>
           {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
+          {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
           {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
             <div className="mt-1">
               <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
@@ -632,7 +634,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : pnlColorClass(card.totalReturn)}`}>
             {card.priceUnknown ? 'Price unavailable' : formatMoney(card.totalReturn, { signed: true })}
           </div>
-          <div className="text-xs text-gray-400 mt-1">Total-return APY</div>
+          <div className="text-xs text-gray-400 mt-1">{apyLabel(card.apyBasis, card.elapsedDays)}</div>
           <div className={`font-mono ${card.priceUnknown ? 'text-amber-400' : card.projectionReady ? pnlColorClass(card.estimatedApy) : 'text-gray-400'}`}>
             {card.priceUnknown ? 'Price unavailable' : card.projectionReady ? `${card.estimatedApy.toFixed(1)}%${card.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}
           </div>

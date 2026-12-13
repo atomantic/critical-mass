@@ -524,10 +524,39 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { exchange, pair: resolvedPair, ...unaccountedFillsJobs.status(jobId) };
   });
 
+  /**
+   * Attach each completed trade's realized P&L under the cycle pairing
+   * (issue #3088): `realizedPnl` is the figure Filled Orders shows for the
+   * trade's sell, net of fees, or null when the pairing prices none. When the
+   * ledger cannot be read, completed trades carry `realizedPnlUnavailable`
+   * so the table says so instead of showing an unpriced dash.
+   * @param {string} exchange
+   * @param {string} resolvedPair
+   * @param {Object[]} trades
+   * @returns {Object[]}
+   */
+  const withRealizedPnl = (exchange, resolvedPair, trades) => {
+    const isPriceable = (t) => t.status === 'completed' && t.sellOrderId;
+    const sellIds = trades.filter(isPriceable).map((t) => t.sellOrderId);
+    if (sellIds.length === 0) return trades;
+    let pnlBySell;
+    try {
+      const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+      const ledger = engine ? engine.getFillLedger() : getStandaloneLedger(exchange, resolvedPair);
+      pnlBySell = ledger.getSellRealizedPnL(sellIds);
+    } catch (err) {
+      logger(exchange, resolvedPair).warn(`⚠️ [${fundLabel(exchange, resolvedPair)}] Manual trades: realized P&L unavailable (${err.message})`);
+      return trades.map((t) => (isPriceable(t) ? { ...t, realizedPnlUnavailable: true } : t));
+    }
+    return trades.map((t) => (isPriceable(t) && pnlBySell.has(t.sellOrderId)
+      ? { ...t, realizedPnl: pnlBySell.get(t.sellOrderId) }
+      : t));
+  };
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_MANUAL_TRADES, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const store = getManualTradeStore(exchange, resolvedPair);
-    return { success: true, exchange, pair: resolvedPair, trades: store.getAll() };
+    return { success: true, exchange, pair: resolvedPair, trades: withRealizedPnl(exchange, resolvedPair, store.getAll()) };
   });
 
   // The importer owns trade accounting and order placement.

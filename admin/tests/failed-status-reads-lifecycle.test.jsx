@@ -14,7 +14,7 @@ const fail = (status, body = {}) => jsonReply(body, status)
 it('DCA state read failure keeps dcaState null, reports the error and recovers on retry', async () => {
   let down = true
   mockApi(['GET /api/coinbase/state'], async () => down ? fail(500, { error: 'boom', orders: [{ status: 'pending' }] }) : ok({ orders: [{ status: 'pending' }] }))
-  const { result } = renderHook(() => useDcaConversion({ exchange: 'coinbase', pairQuery: '', isRunning: false, addToast: vi.fn() }))
+  const { result } = renderHook(() => useDcaConversion({ exchange: 'coinbase', pairQuery: '', status: {}, isRunning: false, addToast: vi.fn() }))
   await waitFor(() => expect(result.current.dcaStateError).toBe('boom'))
   expect(result.current.dcaState).toBeNull()
   down = false

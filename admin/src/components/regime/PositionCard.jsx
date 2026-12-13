@@ -1,7 +1,7 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import CapitalAdjust from './CapitalAdjust'
-import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
+import { apyLabel, pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
 function PositionCard({ position, apy, market, celestial, config, asset, isDryRun, dryRunState, exchange, pairQuery, fetchConfig, fetchStatus, addToast, quoteCurrency = 'USD' }) {
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(quoteCurrency)
@@ -114,7 +114,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             <span>Deposited: {formatMoney(capitalBasis)}</span>
             <span className="text-green-400">Max: {formatMoney(apy.maxUsdcDeployed)}</span>
             <CapitalAdjust quoteCurrency={quoteCurrency} apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
-            <span>Total-return APY: {priceUnknown ? 'Price unavailable' : projectionReady
+            <span>{apyLabel(apy.apyBasis, apy.elapsedDays)}: {priceUnknown ? 'Price unavailable' : projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
             <span>Running: {Number.isFinite(apy.elapsedDays) ? `${apy.elapsedDays.toFixed(1)}d` : '—'}</span>
             <span>{Number.isFinite(apy.cyclesPerDay) ? `${apy.cyclesPerDay.toFixed(1)} cycles/day` : '—'}</span>

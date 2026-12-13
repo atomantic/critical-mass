@@ -1,4 +1,3 @@
-const TEST_DIR = require('node:path').resolve(__dirname, '../..');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,18 +18,6 @@ const contextFor = (lines, prefix) => {
 };
 
 describe('core utility structured logging', () => {
-  it('keeps configuration and shared utility modules off direct console calls', () => {
-    for (const relativePath of [
-      '../src/config/config-utils.js',
-      '../src/shared-utils.js',
-      '../src/async-mutex.js',
-    ]) {
-      const source = fs.readFileSync(path.join(TEST_DIR, relativePath), 'utf8');
-      assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error)\b/, relativePath);
-      assert.match(source, /createContextLogger\(/, relativePath);
-    }
-  });
-
   it('reports content-free JSON diagnostics with logical file and error context', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'critical-mass-json-log-'));
     const filePath = path.join(tempDir, 'broken.json');

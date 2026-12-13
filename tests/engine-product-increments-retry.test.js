@@ -14,7 +14,12 @@ const oldFeed = feedModule.createWebSocketFeed;
 feedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 const dryRunState = require('../src/engine/dry-run-state');
 const oldForceSave = dryRunState.forceSave;
+const oldSaveState = dryRunState.saveState;
+// Stub both writers: saveState's second call inside the 5 s window arms a
+// debounce timer that would otherwise keep the worker alive for 5 s after the
+// tests finish.
 dryRunState.forceSave = () => {};
+dryRunState.saveState = () => {};
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
@@ -26,6 +31,7 @@ after(() => {
   configUtils.updateRegimeConfig = oldUpdate;
   feedModule.createWebSocketFeed = oldFeed;
   dryRunState.forceSave = oldForceSave;
+  dryRunState.saveState = oldSaveState;
   isolated.cleanup();
 });
 
