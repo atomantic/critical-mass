@@ -53,11 +53,27 @@ test('release runs only from a successful CI push to main, and tags that run hea
   assert.match(release, /^          ref: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(release, /^          RELEASE_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m);
   assert.match(release, /--target "\$RELEASE_SHA"/);
-  assert.match(release, /--notes-file "\.changelogs\/v\$\{VERSION\}\.md"/);
+  assert.match(release, /--title "\$TITLE" --notes-file "\$BODY_FILE"/);
   assert.doesNotMatch(release, /GITHUB_SHA|github\.sha/);
-  const notes = (files) => runStep(release, 'Require release notes for new version', { env: { VERSION: '9.9.9' }, files });
-  assert.throws(() => notes({}), { status: 1 });
-  notes({ '.changelogs/v9.9.9.md': 'notes\n' });
+});
+
+test('release notes come from .changelog/RELEASE.md and must name the new version', () => {
+  const script = fs.readFileSync(path.join(root, 'scripts/release-title.js'), 'utf8');
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'release-runner-'));
+  try {
+    // GitHub runs run: blocks with bash -eo pipefail.
+    const notes = (text) => runStep(release, 'Prepare release notes', {
+      prelude: 'set -eo pipefail\n',
+      env: { VERSION: '9.9.9', RUNNER_TEMP: runnerTemp },
+      files: { 'scripts/release-title.js': script, ...(text === undefined ? {} : { '.changelog/RELEASE.md': text }) },
+    }).output;
+    assert.throws(() => notes(undefined), { status: 1 });
+    assert.throws(() => notes('# Release v9.9.8 - Stale\n\n- old\n'), { status: 1 });
+    assert.equal(notes('# Release v9.9.9 - Bright Nova\n\n- new\n'), `title=Release v9.9.9 - Bright Nova\nbody_file=${runnerTemp}/release-body.md`);
+    assert.equal(fs.readFileSync(path.join(runnerTemp, 'release-body.md'), 'utf8'), '- new\n');
+  } finally {
+    fs.rmSync(runnerTemp, { recursive: true, force: true });
+  }
 });
 
 test('images publish only for a newly created tag, and recovery cannot move latest', () => {

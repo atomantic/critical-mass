@@ -14,7 +14,7 @@ const runningRecovery = 'The engines were not stopped. Fix the failed step and r
 // even if upstream has since reverted it. Kept in this worktree's git directory.
 const PENDING_FILE = 'critical-mass-upgrade-pending.json';
 // Changes under these paths cannot affect a running engine or gateway process.
-const NO_RESTART = /^(?:admin|docs|tests|\.changelogs|\.github)\/|\.md$/;
+const NO_RESTART = /^(?:admin|docs|tests|\.github)\/|\.md$/;
 
 /**
  * Start a command without blocking, so independent installs can overlap.

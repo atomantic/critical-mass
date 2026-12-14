@@ -21,11 +21,11 @@ const docFiles = [
 ];
 
 // Repo-relative paths named in prose or code, e.g. `src/regime/regime-engine.js:runEngine`.
-const PATH_RE = /(?<![\w./-])((?:admin\/(?:src|tests)|src|scripts|engines|shared|tests|docs|\.changelogs)\/[A-Za-z0-9_./-]+\.(?:jsx|js|mjs|cjs|ts|json|sh|md))(?![\w/-])/g;
+const PATH_RE = /(?<![\w./-])((?:admin\/(?:src|tests)|src|scripts|engines|shared|tests|docs|\.changelog)\/[A-Za-z0-9_./-]+\.(?:jsx|js|mjs|cjs|ts|json|sh|md))(?![\w/-])/g;
 const LINK_RE = /\]\(([^)\s]+)\)/g;
 // Lines that mention a path only to say it no longer exists are historical, not stale.
 const HISTORICAL_RE = /\b(retired|removed|deleted)\b/i;
-// Release-file templates such as .changelogs/vX.Y.Z.md name a version, not a file.
+// Templates that name a vX.Y.Z version stand for a file, not a real path.
 const PLACEHOLDER_RE = /X\.Y\.Z/;
 
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
