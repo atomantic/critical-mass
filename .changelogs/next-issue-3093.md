@@ -1,4 +1,0 @@
-- **Telegram quiet hours no longer lose alerts.** Non-critical events are held (up to 200, kept across restarts) and arrive as one digest when the window ends; critical events are still sent at once.
-- **The Telegram Daily Summary now reports the day.** Each fund shows realized P&L and filled orders since the previous summary, reserves at the current price and unrealized P&L, in the fund's quote currency. It has its own on/off switch, on by default.
-- **New Ledger Drift alert** (critical, on by default): sent once when a fund's own fills go missing from the ledger and once when they are back.
-- **Entry Placed and Ladder Placed alerts are off by default for new notification setups.** Saved settings are unchanged.

@@ -365,7 +365,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                         {' − '}cost <span className="text-gray-300">{formatMoney(costOfSold)}</span>
                         {' = '}<span className={pnlColorClass(sellPnl)}>{formatMoney(sellPnl, { signed: true })}</span>
                         {buys.length === 0 && !sell.duplicateTpNote && !sell.untrackedSell && (
-                          <span className="ml-2 font-sans italic text-yellow-600/70">No buys are linked to this sale. They are listed under another sale of the same position.</span>
+                          <span className="ml-2 font-sans italic text-yellow-600/70">No linked buys are available for this sale.</span>
                         )}
                       </td>
                     </tr>

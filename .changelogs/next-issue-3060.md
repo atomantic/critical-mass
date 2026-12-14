@@ -1,1 +1,0 @@
-- A take-profit or entry that fills while its fund is stopped is now booked once, when you next start the fund, instead of being written to the fund's ledger while it is stopped. The stopped fund still shows its live price, metrics and open orders, and manual trade imports, Recalculate and DCA imports on a stopped fund no longer wait for a background fill monitor to finish.

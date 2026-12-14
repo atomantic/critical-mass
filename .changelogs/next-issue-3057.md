@@ -1,2 +1,0 @@
-- Fixed: a manual-trade import or Recalculate on a stopped fund is no longer erased when a resting order fills afterwards. While an engine is starting or stopping, or another write to the fund is running, these now ask you to try again.
-- Fixed: an error while recording a stopped fund's order update is logged instead of shutting down the whole exchange engine.

@@ -1,1 +1,0 @@
-- On Coinbase, a recovery buy placed from **Manual Trades** is no longer also booked by the running fund as a new position with its own take-profit when it fills. The manual trade alone settles it against your manual sell, so the asset is not counted twice.

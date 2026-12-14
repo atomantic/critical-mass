@@ -1,2 +1,0 @@
-- The UpDown dip-buy (flush-reversal) signal is now labelled **unproven** on the signal banner. Its documented record covers the whole replayed period, gross and net of fees and slippage, instead of only the windows it was tuned on.
-- The flush-setup replay script now reports results net of costs and can split them by date range.

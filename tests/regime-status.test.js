@@ -207,7 +207,7 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
     const regimeState = makeRegimeState({
       celestialBodies: [
         { id: 'body-1', tier: 'MOON', tpOrderId: 'tp-closed', assetQty: 0.001, costBasis: 100, avgPrice: 100000, tpPrice: 105000 },
-        { id: 'body-2', tier: 'moon', tpOrderId: 'tp-open', assetQty: 0.001, assetOnOrder: 0.0009, costBasis: 100, avgPrice: 100000, tpPrice: 105000 },
+        { id: 'body-2', tier: 'moon', tpOrderId: 'tp-open', assetQty: 0.001, assetOnOrder: 0.0009, costBasis: 100, avgPrice: 100000, tpPrice: 120000 },
       ],
     });
     const getOrderStatus = (orderId) => (orderId === 'tp-closed' ? 'filled' : null);
@@ -221,13 +221,13 @@ describe('buildStoppedRegimeStatus (issue #357)', () => {
 
     assert.deepEqual(status.pendingOrders.map(o => o.orderId), ['tp-open']);
     assert.partialDeepStrictEqual(status.pendingOrders[0], {
-      type: 'body_tp', side: 'sell', status: 'open', size: 0.0009, price: 105000,
+      type: 'body_tp', side: 'sell', status: 'open', size: 0.0009, price: 120000,
     });
     const [tp] = status.pendingOrders;
     assert.ok(tp.tierEmoji);
     assert.equal(tp.estCostBasis, 90);
-    assert.equal(tp.estSellFee, 0.0945);
-    assert.ok(Math.abs(tp.estPnl - 4.4055) < 1e-9);
+    assert.equal(tp.estSellFee, 0.108);
+    assert.ok(Math.abs(tp.estPnl - 7.892) < 1e-9);
     assert.ok(Math.abs(tp.estHoldback - 0.0001) < 1e-10);
     assert.equal(status.celestial.expectedGainAtTarget, tp.estPnl);
   });

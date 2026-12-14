@@ -1,1 +1,0 @@
-- `scripts/relink-fills.js` keeps a sale linked to a buy made after it (a sell-first flip), so running it again on a rebuilt ledger changes nothing.

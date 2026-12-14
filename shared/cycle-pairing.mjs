@@ -32,18 +32,18 @@
  *     reserves sold, the sale is priced here as net proceeds minus the linked
  *     buys' cost; when the links do not add up it is left as booked.
  *     Without an annotation, pnl is net proceeds minus the linked buys' whole
- *     cost. A buy's `consumedBy` record limits its linked share. When the
- *     sale exceeds positive linked size by more than SIZE_EPSILON, prorate
- *     proceeds by linked size / sold and count the excess as unpairedSellQty.
- *     Without links or a P&L annotation the whole sell is unpaired (pnl null).
+ *     cost. A buy's `consumedBy` record limits its linked share. The known
+ *     sale quantity is covered by linked buys and any annotated reserve draw.
+ *     Prorate proceeds when only part of the sale is covered, and count the
+ *     rest as unpairedSellQty. With no coverage or P&L annotation, pnl is null.
  *   - Per-sell holdback: 0 for the partly covered sale above. Otherwise
  *     use bodyHoldbackAsset/satelliteHoldbackAsset (or the legacy
  *     bodyHoldbackBtc/satelliteHoldbackBtc) whenever non-null, else
- *     max(0, linked size − sold). A negative annotation is clamped to 0.
+ *     max(0, linked size + reserves sold − sold). A negative annotation is clamped to 0.
  *   - Per-sell reserves sold: the bodyReservesSoldAsset annotation (issue
  *     #770), taken once per orderId. A stale TP that sold more than its body
  *     still held drew the excess out of the zero-cost reserves; its proceeds
- *     are already in the sell's pnl, so it is subtracted from
+ *     are included in the sell's pnl, so it is subtracted from
  *     realizedAssetPnL — never booked as a negative holdback.
  *
  * Pure: never mutates its input. Each paired buy's `openQty` is the held-open
@@ -494,10 +494,11 @@ function priceSells(sells) {
       continue;
     }
     const paired = sell.buyKeys.length > 0;
+    const coveredSize = sell.linkedSize + sell.reservesSold;
     if (sell.hasHoldbackAnnotation) {
       sell.holdback = sell.annotatedHoldback > 0 ? sell.annotatedHoldback : 0;
     } else if (paired) {
-      sell.holdback = Math.max(0, sell.linkedSize - sell.size);
+      sell.holdback = Math.max(0, coveredSize - sell.size);
     }
     if (sell.hasPnlAnnotation) {
       // A row booked before `holdbackCostCharged` existed charged only the
@@ -510,12 +511,12 @@ function priceSells(sells) {
       } else {
         sell.pnl = sell.annotatedPnl;
       }
-    } else if (sell.linkedSize > 0 && sell.size > sell.linkedSize + SIZE_EPSILON) {
-      sell.pnlProceeds = sell.proceeds * (sell.linkedSize / sell.size);
+    } else if (coveredSize > 0 && sell.size > coveredSize + SIZE_EPSILON) {
+      sell.pnlProceeds = sell.proceeds * (coveredSize / sell.size);
       sell.pnl = sell.pnlProceeds - sell.linkedCost;
-      unpairedSellQty += sell.size - sell.linkedSize;
+      unpairedSellQty += sell.size - coveredSize;
       sell.holdback = 0;
-    } else if (paired) {
+    } else if (paired || sell.reservesSold > 0) {
       // The linked buys' whole cost: the remainder beyond the sold size was
       // booked above as zero-cost holdback.
       sell.pnl = sell.proceeds - sell.linkedCost;

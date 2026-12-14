@@ -68,6 +68,9 @@ const formatSince = (date) => date.toLocaleString('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
+/** @param {Object} [status] - Running or stopped fund status */
+const realizedQuoteOf = (status) => status?.apy?.realizedReturn ?? status?.position?.realizedPnL ?? 0;
+
 /**
  * Lines for one fund. Pure with respect to its inputs.
  * @param {string} exchange
@@ -86,7 +89,7 @@ const formatFundSummaryLines = (exchange, pair, status, fundConfig, { baseline =
   const productId = fundConfig?.productId || pair;
   const asset = getBaseCurrency(fundConfig?.productId);
   const quote = getQuoteCurrency(productId);
-  const realized = pos.realizedPnL || 0;
+  const realized = realizedQuoteOf(status);
   const reserves = pos.realizedAssetPnL || 0;
   const held = pos.totalAsset || 0;
 
@@ -176,7 +179,7 @@ const buildDailySummary = async ({ requestStatus, logger }) => {
       const cutoff = new Date();
       const fills = loadFills(exchange, pair, fundConfig, since, cutoff.getTime());
       const lines = formatFundSummaryLines(exchange, pair, status ?? {}, fundConfig, { baseline, fills });
-      baselines[key] = { date: cutoff.toISOString(), realizedPnL: status?.position?.realizedPnL || 0, dryRun };
+      baselines[key] = { date: cutoff.toISOString(), realizedPnL: realizedQuoteOf(status), dryRun };
       return lines;
     } catch (err) {
       // The exception text can carry local paths or fragments of the state

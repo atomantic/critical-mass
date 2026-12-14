@@ -74,7 +74,7 @@ describe('Telegram daily summary fault isolation (issue #3003)', () => {
 
   const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-  it('reports the delta between two summaries of a BTC-quoted fund without any $ (issue #3093)', async (t) => {
+  it('reports the dashboard realized return and its daily delta in the fund quote currency', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2024, 0, 1, 12).getTime() });
     setupFsMocks({
       exchanges: { coinbase: { pairs: { 'ETH-BTC': { productId: 'ETH-BTC', enabled: true } } } },
@@ -86,24 +86,30 @@ describe('Telegram daily summary fault isolation (issue #3003)', () => {
       texts.push(String(parseFixtureJson(options.body).text));
       return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
     });
-    let realizedPnL = 0.001;
+    let realizedReturn = 0;
     notifier = createNotifier({
       requestStatus: async () => ({
         success: true,
-        status: { position: { totalAsset: 1, realizedPnL, unrealizedPnL: 0.0001 }, market: { lastPrice: 0.05 } },
+        status: {
+          position: { totalAsset: 1, realizedPnL: 0.001, unrealizedPnL: 0.0001 },
+          market: { lastPrice: 0.05 },
+          apy: { realizedReturn },
+        },
       }),
     });
     notifier.start();
 
     t.mock.timers.tick(8 * 60 * 60 * 1000);
     await settle();
-    realizedPnL = 0.0045;
+    realizedReturn = 0.0035;
     t.mock.timers.tick(24 * 60 * 60 * 1000);
     await settle();
 
     assert.equal(texts.length, 2);
     assert.match(texts[0], /n\/a \(first summary\)/);
+    assert.match(texts[0], /Realized all-time: 0\.00000000 BTC/);
     assert.match(texts[1], /Realized since Jan 1.*: \+0\.00350000 BTC/);
+    assert.match(texts[1], /Realized all-time: 0\.00350000 BTC/);
     for (const text of texts) assert.doesNotMatch(text, /\$/);
   });
 

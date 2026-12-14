@@ -1,2 +1,0 @@
-- Arbitrage monitor: slow polls (Kraken, Gemini) no longer silently drop currency-converted routes and pair edges. An alert candidate built from books read too far apart now has its own books re-read before it can alert.
-- Arbitrage monitor: changing the home currency now refreshes reference FX rates on the next poll instead of up to an hour later.

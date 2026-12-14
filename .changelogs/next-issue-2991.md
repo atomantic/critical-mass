@@ -1,1 +1,0 @@
-- A holdback ratio of 0 now sells the whole position at the take-profit. Previously a 1-satoshi holdback could drop a full unit off the sell on pairs with coarse size increments, forcing an unwanted holdback and leaving small take-profits unplaced.

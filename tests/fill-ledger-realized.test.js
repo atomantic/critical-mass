@@ -271,6 +271,21 @@ describe('cash-basis realized P&L', () => {
       { netCash: -90, trackedAsset: 1, boughtAsset: 2 });
   });
 
+  it('counts full proceeds of a priced sale that lost some of its buy links', () => {
+    const rows = [
+      row('b1', 'buy', 'b1', 1, 100, { bodyId: 'body', consumedBy: { s1: 1 } }),
+      row('b2', 'buy', 'b2', 1, 100, { bodyId: 'body' }),
+      row('s1', 'sell', 's1', 2, 220, { bodyId: 'body' }),
+      row('foreign', 'sell', 'foreign', 1, 120, { untrackedSell: true, bodyPnl: 90 }),
+    ];
+    const derived = realized.computeRealizedFromCyclePairs(rows);
+    assert.equal(derived.realizedPnL, 10);
+    assert.equal(derived.unpairedSellQty, 1);
+    assert.equal(realized.cashRealizedPnL(derived, { qty: 0, cost: 0 }), 20);
+    rows.push(row('unpriced', 'sell', 'unpriced', 1, 150));
+    assert.equal(realized.computeRealizedFromCyclePairs(rows).ledgerCash.netCash, 20);
+  });
+
   it('keeps the booked figure when the ledger does not hold every buy, or has no cash figure', () => {
     const derived = realized.computeRealizedFromCyclePairs(brokenLinks());
     // The position holds 2 but the ledger accounts for 1: a buy row is missing.

@@ -1,1 +1,0 @@
-- UpDown paper rounds now record which setup opened them, and the Prediction Scorecard shows rounds, wins and net P&L per setup. Rounds opened before this change show as an unknown setup.

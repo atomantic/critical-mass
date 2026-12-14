@@ -1,1 +1,0 @@
-- Dry-run funds with auto-managed sizing no longer resize from your real exchange balance; their configured base size and capital cap now stay as you set them.

@@ -929,6 +929,8 @@ describe('ContractSetup app quote', () => {
     expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
     expect(screen.getByLabelText(/captured/i).disabled).toBe(true)
+    expect(screen.getByLabelText('AI Provider').disabled).toBe(true)
+    expect(screen.getByLabelText('AI Model').disabled).toBe(true)
     // A new screenshot is ignored while the quote is in flight: no analyze request goes out.
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['y'], 'y.png', { type: 'image/png' })] } })
     fireEvent.click(screen.getByRole('button', { name: 'Recording quote...' }))

@@ -1,1 +1,0 @@
-- The fund page shows the Cumulative P&L card in the middle column, under the Position card, so the three columns are closer in height.

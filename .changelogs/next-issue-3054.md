@@ -1,2 +1,0 @@
-- APY for a fund younger than 30 days is now a simple annualisation, labelled "annualised, N days", instead of compounding a few days of mark-to-market into an extreme figure.
-- A closed fund's APY, run rate and running days are now fixed at the time it closed instead of shrinking every day afterward.
