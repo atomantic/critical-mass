@@ -1,1 +1,0 @@
-- Trimmed history narrative and repeated passages from the long reference docs (P&L architecture, fill ledger linkage, adaptive stale timeout, UpDown, recovery targets and PM2 architecture) and from `UPGRADE.md`. Current behaviour, invariants, recovery steps and the operator upgrade steps are unchanged; dated UpDown results moved to an appendix.

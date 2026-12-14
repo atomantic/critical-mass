@@ -68,24 +68,28 @@ test('body TP: a naive 0.5 (untiered) ratio understates holdback vs. the real pl
   assert.ok(Math.abs(estHoldback - holdbackQty) < 1e-8);
 });
 
-test('estPnl uses the configured feeRatePerSide, not a hard-coded 6 bps guess', () => {
+test('a closing TP estimates quote P&L after the configured sell fee and whole body cost', () => {
   const order = { type: 'body_tp', orderId: 'tp-1', size: 1, price: 50000 };
-  const bodyData = { assetQty: 1.2, avgPrice: 40000, costBasis: 1.2 * 40000, tier: 'satellite' };
+  const bodyData = { assetQty: 1.2, assetOnOrder: 1, avgPrice: 40000, costBasis: 48000, tier: 'satellite' };
 
   const feeRate = 0.0012; // deliberately NOT 0.0006, the old hard-coded value
-  const { estPnl, estSellFee } = estimate(order, bodyData, { feeRate });
+  const { estPnl, estSellFee, estCostBasis } = estimate(order, bodyData, { feeRate });
 
   const sellValue = order.size * order.price;
   assert.equal(estSellFee, sellValue * feeRate);
 
-  const proratedCost = (bodyData.costBasis / bodyData.assetQty) * order.size;
-  const expectedPnl = (sellValue - estSellFee) - proratedCost;
-  assert.ok(Math.abs(estPnl - expectedPnl) < 1e-9);
+  assert.equal(estCostBasis / order.size, bodyData.avgPrice);
+  assert.equal(estPnl, sellValue - estSellFee - bodyData.costBasis);
+});
 
-  // Sanity: the old hard-coded fee would have produced a different (higher) est. P&L.
-  const oldEstSellFee = sellValue * 0.0006;
-  const oldEstPnl = (sellValue - oldEstSellFee) - proratedCost;
-  assert.notEqual(estPnl, oldEstPnl);
+test('a TP smaller than the planned sell estimates a partial with no holdback', () => {
+  const order = { type: 'body_tp', orderId: 'tp-1', size: 0.5, price: 120 };
+  const bodyData = { assetQty: 1, assetOnOrder: 0.9, avgPrice: 100, costBasis: 100, tier: 'planet' };
+  const { estPnl, estCostBasis, estHoldback } = estimate(order, bodyData, { feeRate: 0 });
+
+  assert.equal(estCostBasis, 50);
+  assert.equal(estPnl, 10);
+  assert.equal(estHoldback, 0);
 });
 
 test('non-body (legacy/core) TP falls back to the ratio formula with tier scale 1.0, matching the untiered engine call', () => {

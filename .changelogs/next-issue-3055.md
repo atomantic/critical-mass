@@ -1,2 +1,0 @@
-- Reserves now include the holdback recorded on sells booked 8-14 February 2026, which was previously under-counted.
-- Filled Orders now lists a buy under every sell that consumed part of it, not only the last one.

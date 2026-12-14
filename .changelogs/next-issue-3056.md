@@ -1,2 +1,0 @@
-- Restarting a fund now keeps its saved macro regime mode instead of resetting it to RANGING, so buy sizing no longer jumps after a restart.
-- The macro regime score now follows the live market price, not only the last hourly candle close.

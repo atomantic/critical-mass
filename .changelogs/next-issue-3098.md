@@ -1,2 +1,0 @@
-- Dry-run funds are now sized against a paper balance (the fund's capital limit less what the simulation holds and has resting), not your real exchange wallet.
-- A dry-run simulation is no longer reset after seven days stopped; it resumes where it left off.

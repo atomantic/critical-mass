@@ -1,1 +1,0 @@
-- The admin UI loads faster over slow links such as Tailscale on a phone: scripts and styles are sent compressed (about 2 MB down to under 600 KB) and cached until the next build changes them. Rebuild the admin UI to get the compressed files.

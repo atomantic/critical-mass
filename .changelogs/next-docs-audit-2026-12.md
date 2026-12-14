@@ -1,1 +1,0 @@
-- Corrected the contributor guide, README feature list, upgrade notes and reference docs where they had drifted from the code (reserve fee accounting, backup contents, Docker Compose upgrade command, shutdown order, UpDown spread defaults), and added missing "where to start" pointers.

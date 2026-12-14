@@ -1,1 +1,0 @@
-- Internal: the trading engine's cycle reset and fund close/drain handling, its missing-fill (ledger drift) check, and its auto-tuning hooks now live in their own modules. Trading, fund close and reactivation work exactly as before.

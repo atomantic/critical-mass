@@ -1,1 +1,0 @@
-- The regime dashboard no longer requests legacy Simple DCA state for a running fund on every mount; it waits for the first status and reads it only when the fund is stopped.

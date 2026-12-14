@@ -1,2 +1,0 @@
-- The BTC feed no longer reconnects a quiet Crypto.com BTC_USD market while it keeps answering heartbeats. A silent socket (no trades and no heartbeats) still reconnects once 30 seconds pass, and a live socket with no trades for 5 minutes reconnects too. Each BTC feed still waits at least a minute between watchdog reconnects.
-- An arbitrage opportunity on a tied two-leg route is now filed under the pair farther from the venue median, so one event raises one alert on the pair that moved.

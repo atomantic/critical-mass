@@ -1,1 +1,0 @@
-- Internal cleanup: the Crypto.com public BTC feed sockets share one connection helper, the UpDown signal ATR baseline reuses the shared EMA routine (same numbers), and UpDown and research scripts share the Coinbase Advanced Trade candle URL. No change to displayed values or trading behavior.

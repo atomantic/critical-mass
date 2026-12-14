@@ -1,3 +1,0 @@
-- Crypto.com candles catch up after a long sleep instead of stalling for two minutes and leaving out the older minutes.
-- Sentinel no longer re-alerts old news when the first poll after an upgrade fails.
-- The UpDown scorecard streak counts 5m outcomes only, and the panel says which counts cover recent outcomes and which cover 7+ days.

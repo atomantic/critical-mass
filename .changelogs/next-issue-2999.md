@@ -1,3 +1,0 @@
-- UpDown offline backtests and validation now roll candles up and simulate the up-dip book through the live code, so a missing final minute no longer drops a higher-timeframe bar.
-- Walk-forward `minScore` candidates replay on their own, so a refused weak entry no longer blocks later flush setups, and held longs are no longer counted as new UP calls.
-- The app price-source research no longer reports "no touch" for a knock-out window with missing minute candles.

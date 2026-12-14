@@ -127,3 +127,21 @@ test('a sale keeps its link to a buy made after it', () => {
   assert.equal(plan.lateQty, 1);
   assert.equal(plan.after.realizedPnL, 20);
 });
+
+test('collapse prices unannotated sales from linked buys and zero-cost reserves', () => {
+  const rows = [
+    row('buy', 'b1', 1, 100, 1, { cycleId: 'cycle-1', consumedBy: { s1: 1 } }),
+    row('sell', 's1', 0.9, 99, 2, { cycleId: 'cycle-1', bodyHoldbackAsset: 0.1 }),
+    row('buy', 'b2', 1, 120, 3, { cycleId: 'cycle-2', consumedBy: { s2: 1 } }),
+    row('sell', 's2', 1.05, 147, 4, { cycleId: 'cycle-2' }),
+    row('sell', 's3', 0.02, 3, 5, { cycleId: 'cycle-3' }),
+  ];
+  const collapse = { closedCycleId: 'cycle-1', carriedCycleId: 'cycle-4', openCycleId: 'cycle-5' };
+  const plan = planRelink(rows, 'ETH', { heldQty: 0, collapse });
+  assert.equal(plan.closes, true);
+  assert.equal(plan.reservesDrawn, 0.07);
+  assert.equal(plan.after.realizedAssetPnL, 0.03);
+  assert.equal(plan.after.unpairedSellQty, 0);
+  assert.equal(plan.after.realizedPnL, 29);
+  assert.equal(plan.after.ledgerCash.netCash, 29);
+});

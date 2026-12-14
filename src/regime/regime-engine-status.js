@@ -11,6 +11,7 @@ const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { TIER_HOLDBACK_SCALE } = require('../../shared/celestial-tiers.mjs');
 const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
 const { getLadderAutoSwitch, resolveEffectiveEntryMode } = require('./regime-pure-helpers');
+const { classifyTpFill } = require('./regime-sell-booking');
 
 /**
  * Build the dashboard pendingOrders payload: enrich the executor's tracked
@@ -71,8 +72,9 @@ const buildPendingOrders = (executorOrders, positionState) => {
 };
 
 /**
- * Estimate a resting TP from its order and body. Size is the quantity on
- * order after planned holdback, so estimate sold cost on that portion only.
+ * Estimate a resting TP from its order and body. Keep the sold share of
+ * cost for the displayed average. Quote P&L follows the booking rule and
+ * charges the whole body when the order would close it.
  * @param {Object} order
  * @param {Object|null|undefined} body
  * @param {Object} position
@@ -86,10 +88,18 @@ const estimateTakeProfit = (order, body, position, config) => {
   const bodyQty = order.bodyBtcQty || body?.assetQty;
   const proratedCost = bodyCost && bodyQty ? (bodyCost / bodyQty) * order.size : null;
   const estCostBasis = proratedCost || (avgCost > 0 ? avgCost * order.size : null);
-  const estPnl = avgCost > 0 ? sellValue - estSellFee - estCostBasis : null;
+  const fill = body && Number.isFinite(bodyCost) && bodyQty > 0
+    ? classifyTpFill({
+      body: { assetQty: bodyQty, costBasis: bodyCost, assetOnOrder: body.assetOnOrder || order.size },
+      summary: { totalSize: order.size, totalValue: sellValue, totalFees: estSellFee },
+    })
+    : null;
+  const estPnl = fill?.pnl ?? (estCostBasis === null ? null : sellValue - estSellFee - estCostBasis);
 
   let estHoldback = null;
-  if (typeof body?.assetQty === 'number' && body.assetQty >= order.size) {
+  if (fill?.isPartial) {
+    estHoldback = 0;
+  } else if (typeof body?.assetQty === 'number' && body.assetQty >= order.size) {
     // Equality is intentional when the exchange minimum requires selling the full body.
     estHoldback = body.assetQty - order.size;
   } else if (order.price > avgCost) {

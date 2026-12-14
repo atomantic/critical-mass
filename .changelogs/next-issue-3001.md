@@ -1,1 +1,0 @@
-- Backups and restores no longer fail, or hold live trading paused for 30 seconds, because a screenshot analysis, connection test, provider test or notification test is still running.

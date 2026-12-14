@@ -1,1 +1,0 @@
-- Config Editor: a save the running engine did not apply now stays unsaved in the form, so pressing Save again re-sends it. Previously the form looked clean and the fund had to be stopped and started.

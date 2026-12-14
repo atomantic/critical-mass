@@ -1,1 +1,0 @@
-- Fixed: a sell fee charged in the fund's base asset is no longer counted as dollars when real trades replace a placeholder fill or when a finished order's missing fill is priced, so it can no longer distort P&L, deployed capital or the recorded fee.

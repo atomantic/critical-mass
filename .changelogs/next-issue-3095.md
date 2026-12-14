@@ -1,1 +1,0 @@
-- UpDown charts now re-read candle history quietly as new candles open and after a realtime reconnect, so VWAP and volume no longer freeze at their page-load values and gaps fill in.

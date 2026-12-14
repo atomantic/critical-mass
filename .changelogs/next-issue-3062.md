@@ -1,2 +1,0 @@
-- A notification is now sent when an exchange engine stays unreachable for 2 minutes while one of its funds is meant to be running (including an engine that never started), and again when it reconnects.
-- A notification is now sent when the Gemini heartbeat fails three times in a row, and again when it recovers.

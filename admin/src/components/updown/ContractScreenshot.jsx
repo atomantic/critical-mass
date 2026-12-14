@@ -102,10 +102,10 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   // Auto-select model when provider changes
   useEffect(() => {
     const p = providers?.find(p => p.id === selectedProvider)
-    if (!p) return
+    if (!p || recordingRef.current) return
     // Keep current model if it belongs to this provider
     setSelectedModel(model => p.models?.includes(model) ? model : p.defaultModel || p.models?.[0] || '')
-  }, [selectedProvider, providers])
+  }, [selectedProvider, providers, recordingQuote])
 
   const analyzeScreenshot = useCallback(async (file) => {
     // A new screenshot would replace the preview whose quote is being recorded: wait for that first.
@@ -231,7 +231,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
             aria-label="AI Provider"
             value={selectedProvider}
             onChange={e => setSelectedProvider(e.target.value)}
-            className={inputClassName('compact')}
+            disabled={recordingQuote}
+            className={`${inputClassName('compact')} disabled:opacity-50`}
           >
             <option value="">Provider...</option>
             {(providers || []).map(p => (
@@ -243,7 +244,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
             aria-label="AI Model"
             value={selectedModel}
             onChange={e => setSelectedModel(e.target.value)}
-            disabled={!currentProviderModels.length}
+            disabled={recordingQuote || !currentProviderModels.length}
             className={`${inputClassName('compact')} disabled:opacity-50`}
           >
             <option value="">Model...</option>

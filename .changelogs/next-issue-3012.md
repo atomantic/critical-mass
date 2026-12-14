@@ -1,3 +1,0 @@
-- `npm run upgrade` now installs the gateway and admin dependencies at the same time, shortening the window in which live engines are stopped.
-- `npm run check` no longer overwrites `admin/dist/`: its verification build goes to a temporary directory, so a running gateway keeps serving the UI you built.
-- Development checks run faster: the typecheck projects run in parallel and the test suite uses every CPU.

@@ -1,1 +1,0 @@
-- Convert DCA now dates the capital it adds in the fund's capital history, so APY and return percentages are no longer overstated after a later deposit or withdrawal. Conversions already done are not back-filled.

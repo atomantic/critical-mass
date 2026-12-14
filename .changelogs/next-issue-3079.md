@@ -1,1 +1,0 @@
-- 3D celestial views: incoming buy orders now circle just outside the outermost body and stay inside the camera frame, and body edges, rings and orbit lines are anti-aliased.

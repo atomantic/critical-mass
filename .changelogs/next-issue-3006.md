@@ -1,1 +1,0 @@
-- Removed unused blocking (synchronous) config, restore and placement-intent writers, so no request handler can stall the app on one by accident. No change in behavior.

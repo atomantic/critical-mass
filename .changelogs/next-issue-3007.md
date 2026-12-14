@@ -1,1 +1,0 @@
-- Fixed frozen 3D celestial effects: the sun, hypergiant and black hole surfaces and the pulsing glows animate again, and orbit rings and galaxy and nebula particle clouds now resize as bodies grow.

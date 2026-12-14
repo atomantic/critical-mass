@@ -1,1 +1,0 @@
-- Fund cards, the fund dashboard, filled and open orders, and the transactions page now show a non-USD pair's own currency (for example EUR) instead of `$`. Overview summary totals are unchanged.

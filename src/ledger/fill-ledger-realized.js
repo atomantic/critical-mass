@@ -189,9 +189,10 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
       continue;
     }
     trackedAsset -= sell.size;
-    // Quantity sold with no buy anywhere in the ledger has no known cost, so
-    // its proceeds stay out, as they stay out of realizedPnL.
-    if (sell.pnl != null) netCash += sell.pnlProceeds;
+    // The cash figure already charges all booked buys, including any with
+    // missing links. Count the full proceeds of each priced sale so an
+    // incomplete link cannot reduce the cash actually received.
+    if (sell.pnl != null) netCash += sell.proceeds;
   }
 
   // A fee paid in the base asset left the account without a sell. The signed

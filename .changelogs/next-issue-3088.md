@@ -1,2 +1,0 @@
-- Manual Trades: pairing a buy with a smaller sell now keeps the unsold part of the buy open instead of counting it as zero-cost reserves profit. The pair preview says how much of the buy stays open and offers a "Book the remainder as reserves" choice for a deliberate holdback.
-- Manual Trades: the tracked trades P&L column now shows the realized P&L after fees, the same figure Filled Orders shows for that sell.
