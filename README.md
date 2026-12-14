@@ -407,7 +407,7 @@ npm run pm2:stop       # Stop
 
 Use `pm2 logs` to view the gateway and all exchange engine logs together.
 
-Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Check `UPGRADE.md` and `.changelogs/` for any version-specific operator actions before upgrading.
+Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Check `UPGRADE.md` and the [release notes](https://github.com/atomantic/critical-mass/releases) for any version-specific operator actions before upgrading.
 
 ## Testing
 

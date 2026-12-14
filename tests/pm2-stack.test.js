@@ -447,7 +447,7 @@ test('npm upgrade does nothing to an already current checkout', async () => {
 
 test('npm upgrade leaves the stack running when only UI, docs or test files changed', async () => {
   for (const [changed, expected] of [
-    [['admin/src/App.jsx', 'docs/a.md', '.changelogs/next-x.md'], ['npm run build']],
+    [['admin/src/App.jsx', 'docs/a.md', '.changelog/RELEASE.md'], ['npm run build']],
     [['admin/package-lock.json'], ['npm ci --prefix admin', 'npm run build']],
     [['README.md', 'tests/a.test.js', '.github/workflows/ci.yml'], []],
   ]) {
