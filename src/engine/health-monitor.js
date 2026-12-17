@@ -15,6 +15,7 @@
 
 const { createContextLogger } = require('../logger');
 const { restQueueTiming } = require('../adapters/base-adapter');
+const { isPostOnlyRejection } = require('../shared-utils');
 
 /**
  * Consecutive failed state persists before the engine trips into SAFE mode
@@ -571,7 +572,9 @@ const instrumentAdapterForHealth = (adapter, healthMonitor) => {
           // blocked API.
           if (isAuthDeniedError(err)) healthMonitor.recordAuthDenied(err.message);
           else if (isRateLimitError(err)) healthMonitor.recordRateLimit();
-          else healthMonitor.recordRestError();
+          // A post-only rejection is a healthy answer about price. Coinbase
+          // returns it, Crypto.com throws it; neither may trip SAFE mode.
+          else if (!isPostOnlyRejection(err)) healthMonitor.recordRestError();
           throw err;
         });
     };

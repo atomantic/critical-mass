@@ -538,6 +538,15 @@ describe('Adapter instrumentation', () => {
     assert.equal(monitor.getState().mode, 'AUTH_DENIED');
   });
 
+  it('a thrown post-only rejection is not counted as a REST failure', async () => {
+    const monitor = createHealthMonitor('test', createTestConfig());
+    const wrapped = instrumentAdapterForHealth({
+      placeLimitBuy: async () => { throw new Error('Crypto.com API error: POST_ONLY_REJ (code: 43005)'); },
+    }, monitor);
+    await assert.rejects(wrapped.placeLimitBuy());
+    assert.equal(monitor.getState().healthChecks.restErrorCount, 0);
+  });
+
   it('isAuthDeniedError returns false for non-auth errors', () => {
     assert.ok(!isAuthDeniedError({ status: 429 }));
     assert.ok(!isAuthDeniedError({ status: 500 }));
