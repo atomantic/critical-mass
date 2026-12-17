@@ -250,6 +250,23 @@ describe('fund lifecycle routes', () => {
       assert.ok(!fsMocks.user(), 'direct refusal must not write config');
     });
 
+    it('refuses to re-add a removed paper fund whose dry-run history remains (#3170)', async () => {
+      mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
+      const { app, fsMocks } = setup();
+      const dir = fundDir('coinbase', 'PAPER-USD');
+      realFs.mkdirSync(dir, { recursive: true });
+      realFs.writeFileSync(path.join(dir, 'dry-run-state.json'), '{"version":1,"state":{"isDryRun":true}}');
+
+      const res = await invoke(app, 'POST /api/:exchange/funds', {
+        params: { exchange: 'coinbase' }, body: { pair: 'PAPER-USD' },
+      });
+
+      assert.equal(res.statusCode, 409, JSON.stringify(res.body));
+      assert.match(res.body.error, /Move or archive that directory/);
+      await assert.rejects(() => configUtils.addFundAsync('coinbase', 'PAPER-USD'), { code: 'FUND_STATE_EXISTS' });
+      assert.ok(!fsMocks.user(), 'refusal must not write config');
+    });
+
     it('does not let a caller override dryRun:false on creation (still defaults safe)', async () => {
       // The handler computes dryRun as `dryRun !== false` — i.e. an explicit
       // `dryRun: false` in the request IS honored (operator opt-in), but

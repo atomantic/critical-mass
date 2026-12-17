@@ -50,7 +50,6 @@ const {
   saveFundRegimeState,
   LIFECYCLE,
   createInitialRegimePositionState,
-  closeDrainedEmptyPosition,
 } = require('./regime-state-store');
 const { createEngineStatePersistence } = require('./regime-state-persistence');
 const { buildRegimeEngineStatus } = require('./regime-engine-status');
@@ -747,7 +746,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // declared later in this closure, so they are passed as thunks that resolve at
   // call time.
   const {
-    snapshotDryRunState, saveDryRunState, saveDryRunStateGuarded, loadDryRunState,
+    restoreSavedDryRunConfig, snapshotDryRunState, saveDryRunState, saveDryRunStateGuarded, loadDryRunState,
     refreshRealizedFromCyclePairs, syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
     saveLiveState, saveLiveStateGuarded, reloadStateFromDisk, loadLiveState, flushDeferredSave,
   } = createEngineStatePersistence({
@@ -780,25 +779,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getAllocatedCapital: () => getAllocatedCapital(),
     saveLiveStateGuarded, saveDryRunState,
   });
-
-  const autoCloseDrainedFund = () => {
-    // Do not auto-close a draining fund while uncancelled buy orders still
-    // sit live on the exchange (e.g. startup's drain cancel sweep failed on a
-    // rung); keep the engine running so polling/reconcile/retry can finish.
-    if (positionState.lifecycle === LIFECYCLE.DRAINING && hasPendingBuyOrders()) {
-      logger.warn(`⚠️ [${exchange}] Draining fund still has resting buy orders — deferring auto-close until cleared`);
-      return false;
-    }
-    // Auto-close: if fund is draining but position is fully empty after recovery,
-    // transition to closed immediately instead of running an empty engine.
-    if (closeDrainedEmptyPosition(positionState)) {
-      logger.info(`🛑 [${exchange}] Draining fund has empty position — auto-closing`);
-      if (!isDryRun) saveLiveState();
-      scheduleLifecycleClosed();
-      return true;
-    }
-    return false;
-  };
 
   const scheduleFillDriftSweep = () => {
     clearInterval(fillDriftInterval);
@@ -1396,7 +1376,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const runMetrics = () => {
       if (metricsInFlight) return;
       metricsInFlight = true;
-      fencedWrite(`engine-metrics:${fundLabel}`, () => updateMetrics())
+      fencedWrite(`engine-metrics:${fundLabel}`, async () => {
+        await updateMetrics();
+        // A live fund retries its drained close after each reconcile pass.
+        if (isDryRun && isRunning) autoCloseDrainedFund();
+      })
         .catch((err) =>
           logger.error(`❌ [${exchange}] Metrics update crashed: ${err.message}`, { error: err.message })
         )
@@ -1806,6 +1790,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     } catch (err) {
       logger.error(`❌ [${exchange}] Pending manual trade check failed: ${err.message}`, { error: err.message });
     }
+    if (!isRunning) return;
+    try {
+      autoCloseDrainedFund();
+    } catch (err) {
+      logger.error(`❌ [${exchange}] Could not close the drained fund (will retry): ${err.message}`, { error: err.message });
+    }
   };
 
   // Take-profit placement (regime-tp-placement): the dynamic TP percent, the
@@ -1832,11 +1822,12 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getEntryEvaluator: () => entryEvaluator,
     getStopGeneration: () => stopGeneration,
     fencedWrite, invalidateEntryAdmission, scheduleLifecycleClosed,
+    getManualTradeStore: () => callbacks.getManualTradeStore?.(),
     saveLiveState, saveLiveStateGuarded, saveDryRunState,
   });
   const {
     completeOwedCycleReset, resetCycle, resetCycleLocked,
-    hasPendingBuyOrders, sweepLadderOrdersForDrain, runCloseBuyCancelSweep,
+    hasPendingBuyOrders, autoCloseDrainedFund, sweepLadderOrdersForDrain, runCloseBuyCancelSweep,
     close, reactivate,
   } = cycleLifecycle;
 
@@ -2170,13 +2161,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Reset dry-run state (clears all simulated orders and history)
+   * Reset dry-run state: clears all simulated orders and history, and returns
+   * the paper-tuned config and both optimizers to the saved settings. A live
+   * fund is refused.
    * @returns {boolean}
    */
   const resetDryRun = () => {
     if (isDryRun) {
+      // First, so a config that cannot be read leaves the paper run intact.
+      restoreSavedDryRunConfig();
+      tpOptimizer.reset();
+      sizeOptimizer.reset();
       orderExecutor.resetDryRunState();
       replacePositionState(createInitialPositionState());
+      // Only start() did this, so APY stayed untracked until a restart.
+      initializeApyTracking();
       // Drop the in-memory risk manager's drawdown peak/pause too — otherwise
       // it survives the positionState wipe and the next metrics tick writes
       // the stale peak/pause right back into the fresh state (issue #742).

@@ -28,8 +28,11 @@ const celestialHierarchy = require('./celestial-hierarchy');
 const { tradeEvents } = require('../trade-events');
 const { clearCycleBuysBaseline } = require('../ledger/cycle-buys-baseline');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
-const { LIFECYCLE, returnPositionToActive } = require('./regime-state-store');
+const { LIFECYCLE, closeDrainedEmptyPosition, returnPositionToActive } = require('./regime-state-store');
 const { isBuyAlreadyCommitted } = require('./regime-pure-helpers');
+const { describePlacementIntents } = require('../storage/placement-intent-storage');
+const { getPendingWrites } = require('../storage/pending-writes');
+const { STATUS: MANUAL_TRADE_STATUS, INTENT_PHASE } = require('../ledger/manual-trade-store');
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 
@@ -85,6 +88,24 @@ const selectCarryForwardBuys = ({ windowBuys, soldOrderIds, openBuyOrderIds }) =
   windowBuys.filter(fill => !soldOrderIds.has(fill.sellOrderId) || openBuyOrderIds.has(fill.orderId));
 
 /**
+ * A placement whose outcome is not settled yet, so it may still buy for this
+ * fund: a placement intent on disk, or a Manual Trades buy not booked into a
+ * body. Only a running engine settles these, so a drained fund must not be
+ * marked closed while one is open (#3168). Live funds only.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Pick<ReturnType<typeof import('../ledger/manual-trade-store').createManualTradeStore>, 'getAll'>} [manualTradeStore]
+ * @returns {string|null} Operator-facing reason, or null when nothing is open
+ */
+const describeUnsettledPlacement = (exchange, pair, manualTradeStore) => {
+  if (describePlacementIntents(exchange, pair).length > 0) return 'an unresolved order placement';
+  const hasManualBuy = manualTradeStore?.getAll().some(trade => trade.status === MANUAL_TRADE_STATUS.BUY_PENDING
+    || (trade.status !== MANUAL_TRADE_STATUS.DISMISSED
+      && (trade.recoveryIntent || trade.bodyIntent?.phase === INTENT_PHASE.PENDING)));
+  return hasManualBuy ? 'a manual trade buy in progress' : null;
+};
+
+/**
  * @typedef {object} CycleLifecycleDeps
  * @property {FundContext} ctx
  * @property {Record<string, any>} fundEventData - Fund identity stamped on trade events
@@ -94,6 +115,7 @@ const selectCarryForwardBuys = ({ windowBuys, soldOrderIds, openBuyOrderIds }) =
  * @property {<T>(label: string, run: () => Promise<T>) => Promise<T>} fencedWrite
  * @property {() => void} invalidateEntryAdmission
  * @property {() => void} scheduleLifecycleClosed
+ * @property {() => Parameters<typeof describeUnsettledPlacement>[2]} getManualTradeStore
  * @property {() => void} saveLiveState
  * @property {(label: string) => void} saveLiveStateGuarded
  * @property {() => void} saveDryRunState
@@ -105,10 +127,10 @@ const selectCarryForwardBuys = ({ windowBuys, soldOrderIds, openBuyOrderIds }) =
 const createCycleLifecycle = ({
   ctx,
   fundEventData, riskManager, getEntryEvaluator, getStopGeneration,
-  fencedWrite, invalidateEntryAdmission, scheduleLifecycleClosed,
+  fencedWrite, invalidateEntryAdmission, scheduleLifecycleClosed, getManualTradeStore,
   saveLiveState, saveLiveStateGuarded, saveDryRunState,
 }) => {
-  const { exchange, fundLabel, isDryRun, logger, positionState, fillLedger, engineLocks } = ctx;
+  const { exchange, pair, fundLabel, isDryRun, logger, positionState, fillLedger, engineLocks } = ctx;
 
   // Number of cycle turnovers resetCycleLocked has performed. A reset with a
   // captured baseline compares it (not the cycle id, which an operator
@@ -116,6 +138,9 @@ const createCycleLifecycle = ({
   let cycleResetGeneration = 0;
   /** @type {Promise<void>|null} In-flight close() buy-cancel sweep (entries + ladder rungs). */
   let closeCancelSweep = null;
+  // An operator who tried to reactivate during the sweep was told to try again:
+  // leave an empty fund open for that retry instead of closing it at sweep end.
+  let reactivateRequested = false;
 
   /**
    * Finish a cycle reset a body TP close still owes (#766) — its fill booked
@@ -350,9 +375,10 @@ const createCycleLifecycle = ({
     // the engine stop to next tick so the current call stack (saveLiveState,
     // fillLedger.persist, etc.) finishes cleanly first.
     if (positionState.lifecycle === LIFECYCLE.DRAINING) {
-      if (hasPendingBuyOrders() || bodies.length > 0) {
+      const unsettled = describeUnsettledOrder();
+      if (hasPendingBuyOrders() || bodies.length > 0 || unsettled) {
         logger.warn(
-          `⚠️ [${exchange}] Fund cycle drained, but resting buy orders or open bodies still remain — keeping lifecycle DRAINING instead of closing`,
+          `⚠️ [${exchange}] Fund cycle drained, but still has ${unsettled || 'resting buy orders or open bodies'} — keeping lifecycle DRAINING instead of closing`,
           {
             openBodies: bodies.length,
             pendingLadderOrders: positionState.pendingLadderOrders?.length || 0,
@@ -363,16 +389,77 @@ const createCycleLifecycle = ({
         positionState.lifecycle = LIFECYCLE.CLOSED;
         positionState.lifecycleChangedAt = Date.now();
         positionState.lifecycleClosedCycle = positionState.cyclesCompleted;
-        logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
-        tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
-          ...fundEventData,
-          cyclesCompleted: positionState.cyclesCompleted,
-          reason: positionState.lifecycleReason,
-        });
-        scheduleLifecycleClosed();
+        announceClosed();
       }
     }
     return { turnedOver: true };
+  };
+
+  /** Publish a DRAINING → CLOSED transition and hand the engine to the host to stop. */
+  const announceClosed = () => {
+    logger.info(`🛑 [${exchange}] Fund drained — closing engine after cycle ${positionState.cyclesCompleted}`);
+    tradeEvents.emitTradeEvent('fund_closed', exchange, `Fund closed after cycle ${positionState.cyclesCompleted}`, {
+      ...fundEventData,
+      cyclesCompleted: positionState.cyclesCompleted,
+      reason: positionState.lifecycleReason,
+    });
+    scheduleLifecycleClosed();
+  };
+
+  /** An order outside normal tracking that may still be live, or null. */
+  const describeUnsettledOrder = () => {
+    if (isDryRun) return null;
+    if (ctx.orphanGate.entries().length > 0) return 'an unverified sell order';
+    return describeUnsettledPlacement(exchange, pair, getManualTradeStore());
+  };
+
+  const FILL_WRITE_LABELS = ['engine-order', 'engine-fill', 'engine-booking', 'engine-dry-run-fill']
+    .map(name => `${name}:${fundLabel}`);
+  /**
+   * True while a fill or position change is in flight. The tracked writes cover
+   * a fill before it reaches the fill gate, and dry-run fills, which skip it.
+   */
+  const isPositionInFlight = () => engineLocks.isMutatingPosition()
+    || engineLocks.isLadderBusy()
+    || engineLocks.isEntryInProgress()
+    || ctx.tpPlacementInFlight.size > 0
+    || ctx.incompleteFillRetries.size > 0
+    || getPendingWrites().some(({ label }) => FILL_WRITE_LABELS.includes(label));
+
+  let lastCloseBlocker = null;
+  /**
+   * Close a draining fund that holds nothing (#3168). A fund with a position
+   * closes through its take-profit's cycle reset; this covers the fund that has
+   * none. A closed fund is no longer managed, so anything that could still buy
+   * or book defers the close to the next check: the reconcile tick (live) or
+   * the metrics tick (dry-run).
+   * @returns {boolean} true when this call closed the fund
+   */
+  const autoCloseDrainedFund = () => {
+    if (positionState.lifecycle !== LIFECYCLE.DRAINING) return false;
+    if (positionState.totalAsset > 0 || positionState.celestialBodies?.length > 0) return false;
+    const blocker = (hasPendingBuyOrders() && 'resting buy orders')
+      || (ctx.getOrderExecutor().getPendingCounts().total > 0 && 'an open order')
+      || describeUnsettledOrder()
+      || (isPositionInFlight() && 'a fill or position change in flight');
+    if (blocker) {
+      if (blocker !== lastCloseBlocker) logger.warn(`⚠️ [${exchange}] Draining fund still has ${blocker} — deferring auto-close until cleared`);
+      lastCloseBlocker = blocker;
+      return false;
+    }
+    lastCloseBlocker = null;
+    const { lifecycle, lifecycleChangedAt, lifecycleClosedCycle } = positionState;
+    if (!closeDrainedEmptyPosition(positionState)) return false;
+    try {
+      if (isDryRun) saveDryRunState();
+      else saveLiveState();
+    } catch (err) {
+      // Stay draining so the next check retries the close.
+      Object.assign(positionState, { lifecycle, lifecycleChangedAt, lifecycleClosedCycle });
+      throw err;
+    }
+    announceClosed();
+    return true;
   };
 
   /**
@@ -558,7 +645,12 @@ const createCycleLifecycle = ({
    */
   const startCloseCancelSweep = () => {
     if (closeCancelSweep) return closeCancelSweep;
-    const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, runCloseBuyCancelSweep)
+    reactivateRequested = false;
+    const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, async () => {
+      await runCloseBuyCancelSweep();
+      // A stopped engine leaves the close to the next start or status read.
+      if (ctx.isRunning && !reactivateRequested) autoCloseDrainedFund();
+    })
       .catch((err) => {
         logger.warn(`⚠️ [${exchange}] Close order cancellation failed: ${err.message}`, { error: err.message });
       })
@@ -574,7 +666,8 @@ const createCycleLifecycle = ({
    * and ladder buy orders, and let the current take-profit cycle complete
    * naturally. When the cycle's TP fills, resetCycle() transitions the
    * lifecycle to closed and invokes callbacks.onLifecycleClosed so the host
-   * process can stop the engine.
+   * process can stop the engine. A fund that holds nothing has no TP to wait
+   * for and closes once the cancel sweep ends (autoCloseDrainedFund).
    * @param {string} [reason]
    * @returns {{success: boolean, lifecycle?: string, error?: string}}
    */
@@ -626,6 +719,7 @@ const createCycleLifecycle = ({
       return { success: false, error: 'Fund is already active' };
     }
     if (closeCancelSweep) {
+      reactivateRequested = true;
       return { success: false, error: 'Fund is still cancelling buy orders from the close. Try again in a moment.' };
     }
     const { lifecycle, lifecycleChangedAt, lifecycleReason } = positionState;
@@ -656,6 +750,7 @@ const createCycleLifecycle = ({
     resetCycle,
     resetCycleLocked,
     hasPendingBuyOrders,
+    autoCloseDrainedFund,
     sweepLadderOrdersForDrain,
     runCloseBuyCancelSweep,
     close,
@@ -665,4 +760,4 @@ const createCycleLifecycle = ({
   };
 };
 
-module.exports = { createCycleLifecycle, classifyResetSupersession, selectCarryForwardBuys };
+module.exports = { createCycleLifecycle, describeUnsettledPlacement, classifyResetSupersession, selectCarryForwardBuys };
