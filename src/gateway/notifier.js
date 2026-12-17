@@ -127,6 +127,8 @@ const computeDailySummaryDelay = (hour, now = new Date()) => {
   target.setHours(hour, 0, 0, 0);
   if (target <= now) {
     target.setDate(target.getDate() + 1);
+    // Today's hour may not exist (clocks going forward move it); tomorrow's does.
+    target.setHours(hour, 0, 0, 0);
   }
   return target.getTime() - now.getTime();
 };
@@ -567,8 +569,16 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     }
     if (!config.dailySummaryEnabled) return;
 
-    const delay = computeDailySummaryDelay(config.dailySummaryHour);
+    const now = new Date();
+    const delay = computeDailySummaryDelay(config.dailySummaryHour, now);
+    const dueAt = now.getTime() + delay;
     dailySummaryTimer = setTimeout(() => {
+      // A timer can fire early by the wall clock: wait out the rest, or today's
+      // summary would be sent now and again when it is due.
+      if (Date.now() < dueAt) {
+        scheduleDailySummary();
+        return;
+      }
       // A failure must not stop the daily cadence or surface as an unhandled
       // rejection. Tracked so stop() waits for a summary being built.
       trackSend(sendDailySummary()).catch((err) => {

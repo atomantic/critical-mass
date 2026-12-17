@@ -9,7 +9,7 @@
  * repo's real data/ files: config is served from mocked `fs`.
  */
 const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
-const { describe, it, afterEach, mock } = require('node:test');
+const { describe, it, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -367,6 +367,29 @@ describe('computeDailySummaryDelay (pure)', () => {
     const now = new Date(2024, 0, 1, 9, 0, 0, 0);
     const delay = computeDailySummaryDelay(5, now); // 05:00 already passed
     assert.equal(delay, 20 * 60 * 60 * 1000);
+  });
+
+  describe('across a clock change (issue #3177)', () => {
+    const HOUR = 60 * 60 * 1000;
+    const zone = process.env.TZ;
+    before(() => { process.env.TZ = 'America/New_York'; });
+    after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+    const delayFrom = (hour, iso) => computeDailySummaryDelay(hour, new Date(iso)) / HOUR;
+
+    it('keeps the wall-clock hour over a 23 h and a 25 h day', () => {
+      assert.equal(delayFrom(20, '2026-03-07T20:00:00-05:00'), 23);
+      assert.equal(delayFrom(20, '2026-10-31T20:00:00-04:00'), 25);
+    });
+
+    it('fires at 3:00 when 2:00 is skipped, then returns to 2:00 the next day', () => {
+      assert.equal(delayFrom(2, '2026-03-07T02:00:00-05:00'), 24);
+      assert.equal(delayFrom(2, '2026-03-08T03:00:00-04:00'), 23);
+    });
+
+    it('fires once when 1:00 happens twice', () => {
+      assert.equal(delayFrom(1, '2026-11-01T01:00:00-04:00'), 25);
+      assert.equal(delayFrom(1, '2026-11-01T01:00:00-05:00'), 24);
+    });
   });
 });
 
@@ -1064,6 +1087,41 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     await flushMicrotasks();
     assert.equal(calls.length, 1);
     assert.match(calls[0].body.text, /RELEASED/);
+  });
+
+  it('sends one daily summary when its timer fires early, and one when it fires late (issue #3177)', async (t) => {
+    const due = new Date(2024, 0, 1, 20).getTime();
+    t.mock.timers.enable({ apis: ['Date'], now: due - 60_000 });
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    // Capture the summary timer alone; sends keep their real timeouts.
+    let timer;
+    const realSetTimeout = global.setTimeout;
+    mock.method(global, 'setTimeout', (fn, delay, ...args) => {
+      const inSchedule = String(new Error().stack).includes('scheduleDailySummary');
+      if (!inSchedule) return realSetTimeout(fn, delay, ...args);
+      timer = { fn, delay };
+      return undefined;
+    });
+    const fireAt = async (at) => {
+      t.mock.timers.setTime(at);
+      timer.fn();
+      for (let i = 0; i < 5; i += 1) await flushMicrotasks();
+    };
+    notifier = createNotifier();
+    notifier.start();
+
+    await fireAt(due - 40);
+    assert.equal(calls.length, 0, 'an early timer sends nothing');
+    assert.equal(timer.delay, 40, 'and waits out the rest');
+    await fireAt(due);
+    assert.equal(calls.length, 1);
+    assert.equal(timer.delay, 24 * 60 * 60 * 1000);
+
+    // Asleep over the second day's hour: one summary on waking, then the normal hour.
+    await fireAt(due + 27 * 60 * 60 * 1000);
+    assert.equal(calls.length, 2);
+    assert.equal(timer.delay, 21 * 60 * 60 * 1000);
   });
 
   it('updateConfig reschedules the daily summary when a changed dailySummaryHour takes effect while running', (t) => {

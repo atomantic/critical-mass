@@ -175,6 +175,51 @@ describe('UpDown stale-price and lifecycle safety', () => {
     service.stop()
   })
 
+  it('restarts signal confirmation after a pause or a stop, and not between normal cycles (#3176)', async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 0, 1) })
+    const published = { publishedType: 'BUY', publishedAt: 1, hold: null }
+    let state = { ...published, pendingType: null, pendingSince: 0 }
+    let pendingBefore
+    const service = createUpDownService(io, {
+      readJSON: () => null,
+      writeJSON: () => {},
+      DATA_DIR: '/tmp/updown-service-pending',
+      ...coinbase(),
+      createSignalEngine: () => ({
+        getStabilityState: () => ({ ...state }),
+        setStabilityState: (next) => { state = { ...state, ...next, pendingType: null, pendingSince: 0 } },
+        computeSignals: () => {
+          pendingBefore = state.pendingType
+          state = { ...state, pendingType: 'SELL', pendingSince: Date.now() }
+          return signalResult('HOLD')
+        },
+      }),
+      createScorecard: () => scorecardStub(),
+    })
+    t.after(() => service.stop())
+    const cycle = () => {
+      service.handlePriceTick(100, Date.now(), 'coinbase')
+      t.mock.timers.tick(5_000)
+    }
+    await service.start()
+    cycle()
+    cycle()
+    assert.equal(pendingBefore, 'SELL', 'consecutive cycles keep confirming')
+
+    t.mock.timers.tick(3 * 60 * 60_000)
+    cycle()
+    assert.equal(pendingBefore, null, 'a stale-price pause restarts the confirmation')
+    assert.equal(state.publishedType, 'BUY')
+    cycle()
+    assert.equal(pendingBefore, 'SELL')
+
+    service.stop()
+    t.mock.timers.tick(60_000)
+    await service.start()
+    cycle()
+    assert.equal(pendingBefore, null, 'a stop and start restarts it too')
+  })
+
   it('runs no signal cycle or scorecard sample until the candle cache has seeded after a restart', async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 0, 1) })
     let seeded = false
