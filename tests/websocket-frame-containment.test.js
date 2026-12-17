@@ -60,7 +60,7 @@ const MALFORMED = {
     { channel: 'ticker', events: [null, { type: 'update', tickers: [null, 'x'] }] }, // null event
     { channel: 'ticker', events: { not: 'an array' } },
     { channel: 'market_trades', events: [null, { type: 'update', trades: [null, { product_id: 'BTC-USD', side: 5 }] }] },
-    { channel: 'user', events: [null, { type: 'update', orders: [null, { product_id: 'BTC-USD', side: 7 }] }] },
+    { channel: 'user', events: [null, { type: 'update', orders: [null, { product_id: 'BTC-USD', order_side: 7 }] }] },
   ],
 };
 
@@ -114,7 +114,7 @@ describe('market-data callback that throws', () => {
 describe('coinbase user frames are fail-safe', () => {
   const FILL = JSON.stringify({
     channel: 'user',
-    events: [{ type: 'update', orders: [{ order_id: 'o1', product_id: 'BTC-USD', side: 'SELL', status: 'FILLED' }] }],
+    events: [{ type: 'update', orders: [{ order_id: 'o1', product_id: 'BTC-USD', order_side: 'SELL', status: 'FILLED' }] }],
   });
 
   it('a throwing onOrderUpdate terminates the socket and reconnects instead of throwing', (t) => {

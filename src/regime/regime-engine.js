@@ -1265,17 +1265,43 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     marketState.tradeImbalance = tradeWindow.add(data, Date.now());
   };
 
+  /** The fund's saved entry or ladder row for an order, if it has one. */
+  const findSavedEntry = (orderId) => [
+    ...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || []),
+  ].find(o => o.orderId === orderId);
+
   /**
-   * Handle order update from WebSocket
+   * Handle order update from WebSocket. Only a terminal update for an order
+   * this fund already tracks is acted on. Open, queued and partial updates
+   * (including the snapshot sent on every connect) are left to polling.
    * @param {Object} data - Order data
    */
   const handleOrderUpdate = async (data) => {
     healthMonitor.recordOrderUpdate();
+    if (!isTerminalStatus(data)) return;
+    // The user channel reports every order on the product: the operator's own
+    // trades, other tools, and live orders seen by a dry-run fund. Booking those
+    // would turn a manual buy into a body with a take-profit. It can also report
+    // this fund's order before its placement has been recorded; booking a TP
+    // sale then would mark it untracked. Polling settles that one.
+    const savedEntry = findSavedEntry(data.orderId);
+    if (!savedEntry && !isBodyTpSellOrder(data.orderId)) {
+      logger.info(`ℹ️ [${exchange}] WS ${data.status} for ${data.side} ${data.orderId}: not an order this fund tracks — not booked from the WebSocket`,
+        { orderId: data.orderId, status: data.status, filledSize: data.filledSize });
+      return;
+    }
     // The client order id identifies a Manual Trades recovery buy the exchange
     // reports before its placement call returns an order id (issue #3128).
     const identity = data.clientOrderId ? { clientOrderId: data.clientOrderId } : {};
+    // Booking drops a take-profit from tracking before its final cleanup; mark
+    // the order settled so that cleanup does not report it as an orphan.
+    orderExecutor.markSettled(data.orderId);
 
     if (isCancelledStatus(data)) {
+      // Polling may already know of a larger fill than this update reports, or
+      // the update may carry no size. Keep the order tracked for polling then.
+      const tracked = orderExecutor.getPendingOrdersList().find(o => o.orderId === data.orderId);
+      if (!(data.filledSize >= Math.max(tracked?.filledSize || 0, savedEntry?.knownFilledSize || 0))) return;
       // A cancelled order with a fill still bought/sold that filled portion.
       // Route it through handleOrderFill BEFORE dropping tracking so the fill
       // isn't lost — otherwise the asset sits untracked (the polling path's
@@ -1289,12 +1315,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         // which checks completionPercentage >= 100 before CANCELLED (issue #107).
         const fullyFilled = isFilledStatus(data);
         logger.warn(`⚠️ [${exchange}] WS ${data.status} ${data.orderId} with ${data.filledSize} ${fullyFilled ? 'full' : 'partial'} fill — routing through handleOrderFill before dropping tracking`);
-        orderExecutor.markSettled(data.orderId);
         await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data, identity));
       }
       orderExecutor.handleOrderCancel(data.orderId);
-      retireTrackedEntry(data.orderId);
-    } else if (isFilledStatus(data)) {
+      if (data.filledSize > 0) {
+        retireTrackedEntry(data.orderId);
+      } else if (savedEntry) {
+        // Settle an empty cancel as polling does: losing the last ladder rung
+        // of a flat fund also ends the ladder.
+        handleEntryCancelled(data.orderId);
+        saveLiveState();
+      }
+    } else {
       await handleOrderFill(normalizeOrderStatusToFillData(data.orderId, data.side, data, identity));
     }
   };
