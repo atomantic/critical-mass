@@ -324,7 +324,7 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
 
     calls.length = 0;
     adapter.getProductIncrements = async () => ({ baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' });
-    await assert.rejects(adapter.placeLimitBuy('CRO-USDT', 10, 1), { status: 400 });
+    await assert.rejects(adapter.placeLimitBuy('CRO-USDT', 10, 1), { status: 'unknown' });
     await assert.rejects(adapter.cancelOrder('order-1'), { status: 400 });
     assert.deepEqual(calls, ['private/create-order', 'private/cancel-order']);
   });
