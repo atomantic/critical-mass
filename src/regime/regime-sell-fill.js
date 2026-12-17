@@ -6,7 +6,8 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
-const { makeFillDedupKey } = require('./regime-pure-helpers');
+const { makeFillDedupKey, snapshotBody } = require('./regime-pure-helpers');
+const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
   isMergedSnapshotClosed, planLiveMergedDeduction, planClosedSnapshotDetach,
@@ -407,6 +408,21 @@ const createSellFillBooking = ({
   };
 
   /**
+   * Keep ownership of a cancelled TP after booking its execution. Its next
+   * report can add trades even though a replacement now owns the remainder.
+   * @param {import('./regime-engine-context').MergeSnapshot & {retiredAt?: number}} snapshot
+   */
+  const retainBookedTp = (snapshot) => {
+    const orderId = snapshot.tpOrderId;
+    if (!orderId) return;
+    pendingMergeTpOrders.delete(orderId);
+    pruneCompletedMergeTps(completedMergeTpOrders);
+    completedMergeTpOrders.set(orderId, {
+      ...snapshot, retiredAt: snapshot.retiredAt ?? Date.now(), lateSaleBooked: true,
+    });
+  };
+
+  /**
    * Book a fill of a merged-away body's old TP against the bodies that hold
    * its buys now (#3167, planLateMergedSale). Synchronous up to the saved
    * commit, like every other sell booking; only then are the holders' own
@@ -438,7 +454,7 @@ const createSellFillBooking = ({
         }
       };
       consume(entries, openQty, ownQty);
-      consume(body.buyOrders.filter((/** @type {any} */ e) => !entries.includes(e)), roundAsset(body.assetQty - openQty), otherQty);
+      consume((body.buyOrders || []).filter((/** @type {any} */ e) => !entries.includes(e)), roundAsset(body.assetQty - openQty), otherQty);
       // Buys with no measurable tranche fall back to the cost fraction.
       if (!(openQty > 0)) stampConsumedCostFraction(body, ratio);
       if (drained) fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId });
@@ -467,10 +483,7 @@ const createSellFillBooking = ({
     }, { additive: booking.additive, soldSize: summary.totalSize, bookedTradeIds });
 
     // Keep the snapshot: more of this order's execution may still be reported.
-    pendingMergeTpOrders.delete(sellOrderId);
-    completedMergeTpOrders.set(sellOrderId, {
-      ...mergeSnapshot, retiredAt: mergeSnapshot.retiredAt ?? Date.now(), lateSaleBooked: true,
-    });
+    retainBookedTp(mergeSnapshot);
     celestialHierarchy.syncPositionState(positionState, /** @type {any[]} */ (positionState.celestialBodies));
     saveLiveState();
     fillLedger.persist();
@@ -655,14 +668,17 @@ const createSellFillBooking = ({
    * @param {Array<string>} args.bookedTradeIds - Trade IDs of booked fills
    */
   const handleMergedSnapshotTpFill = async ({ fillData, summary, booking, mergeSnapshot, bookedTradeIds }) => {
-    // Already booked as a late sale and nothing new to book: a replay.
-    if (mergeSnapshot.lateSaleBooked && booking.replay) {
+    const priorBooking = fillLedger.getSellBooking(fillData.orderId);
+    const alreadyBooked = mergeSnapshot.lateSaleBooked && priorBooking?.hasMarker;
+    // The snapshot keeps ownership; only a committed ledger marker proves
+    // its sell was booked.
+    if (alreadyBooked && booking.replay) {
       logger.info(`⏭️ [${exchange}] Sell ${fillData.orderId.slice(0, 8)} already booked against the merged body, skipping`);
       return;
     }
     // Process fill using snapshot data — body was already merged/removed
     const latePlan = planLateMergedSale({
-      mergeSnapshot, bodies: /** @type {any[]} */ (positionState.celestialBodies || []), soldQty: summary.totalSize,
+      mergeSnapshot, alreadyBooked, bodies: /** @type {any[]} */ (positionState.celestialBodies || []), soldQty: summary.totalSize,
       legacyFraction: entry => fillLedger.getBuyOrderConsumption(entry.orderId)?.consumedCostFraction ?? 0,
     });
     if (latePlan) {
@@ -673,8 +689,12 @@ const createSellFillBooking = ({
     const {
       tierCfg, pnl, holdbackAsset, reservesSoldAsset, liveOwnsRemainder, liveMerged, snapshotClosed, prevMaxUsdc,
     } = commitMergedSnapshotSell({ fillData, summary, booking, mergeSnapshot, bookedTradeIds });
-    pendingMergeTpOrders.delete(fillData.orderId);
-    completedMergeTpOrders.delete(fillData.orderId);
+    if (liveOwnsRemainder) {
+      retainBookedTp(mergeSnapshot);
+    } else {
+      pendingMergeTpOrders.delete(fillData.orderId);
+      completedMergeTpOrders.delete(fillData.orderId);
+    }
 
     await resizeMergedBodyTp({ fillData, booking, liveMerged, snapshotClosed });
 
@@ -856,6 +876,7 @@ const createSellFillBooking = ({
 
     let closesCycle = false;
     if (isPartial) {
+      retainBookedTp(snapshotBody(body));
       applyPartialBodyTpFill({ fillData, summary, body, fill, tierCfg, prevMaxUsdc });
       // Re-place TP for remaining body size
       await placeBodyTp(body);
@@ -1032,12 +1053,16 @@ const createSellFillBooking = ({
       && recentlyProcessedSellFills.has(terminalSellKey)
       ? `${fillData.orderId}:terminal-reconcile:${(fillData.filledSize || 0).toFixed(8)}`
       : makeFillDedupKey(fillData.orderId, fillData.isPartialFill, fillData.filledSize);
-    if (recentlyProcessedSellFills.has(dedupKey)) {
+    const advancesRetiredTp = completedMergeTpOrders.get(fillData.orderId)?.lateSaleBooked
+      && unbookedSellFills.length > 0;
+    if (!advancesRetiredTp && recentlyProcessedSellFills.has(dedupKey)) {
       logger.info(`⏭️ [${exchange}] Sell fill already processed, skipping: ${dedupKey}`);
       return;
     }
-    recentlyProcessedSellFills.add(dedupKey);
-    if (dedupRef) { dedupRef.set = recentlyProcessedSellFills; dedupRef.key = dedupKey; }
+    if (!advancesRetiredTp) {
+      recentlyProcessedSellFills.add(dedupKey);
+      if (dedupRef) { dedupRef.set = recentlyProcessedSellFills; dedupRef.key = dedupKey; }
+    }
 
     // An order that already committed a booking books only the rows no
     // booking covered yet (issue #777): whatever this pass ingested, plus

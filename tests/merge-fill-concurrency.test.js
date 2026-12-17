@@ -927,7 +927,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     assert.equal(liveTarget.assetQty, 0.02, 'target qty untouched');
 
     assert.equal(eng._test.getMergeTpSnapshots().pending.size, 0, 'no dangling pending snapshot after abort');
-    assert.equal(eng._test.getMergeTpSnapshots().completed.has('tp-src'), false, 'the booked snapshot is consumed, not left around');
+    assert.equal(eng._test.getMergeTpSnapshots().completed.has('tp-src'), true, 'retain the booked TP for later execution reports');
 
     const ledger = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'fill-ledger.json'), 'utf8'));
     const sell = ledger.find(fill => fill.orderId === 'tp-src');
@@ -991,7 +991,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
       const result = await eng.manualMergeBody(source.id, { targetId: target.id });
       assert.equal(result.success, false);
       assert.match(result.message, afterCommit ? /— booked,/ : /deferred to reconciliation/);
-      assert.equal(eng._test.getMergeTpSnapshots().completed.has(orderId), false);
+      assert.equal(eng._test.getMergeTpSnapshots().completed.has(orderId), afterCommit);
       const saved = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'regime-state.json'), 'utf8'));
       const persisted = saved.position.celestialBodies.find(body => body.id === source.id);
 

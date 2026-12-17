@@ -659,7 +659,6 @@ const createFillHandler = ({
       }
     } catch (err) {
       if (merge) {
-        completedMergeTpOrders.delete(orderId);
         // A placement or notification can fail after the synchronous body
         // deduction and ledger commit. Keep that remainder and its current TP.
         const booking = fillLedger.getSellBooking(orderId);
@@ -669,6 +668,7 @@ const createFillHandler = ({
           logger.warn(`⚠️ [${exchange}] ${context}: TP ${orderId} execution booked, follow-up failed: ${err.message}`);
           return 'booked';
         }
+        if (!booking?.hasMarker) completedMergeTpOrders.delete(orderId);
       }
       body.pendingTpCancelExecution = cancelExecutionMarker(orderId, execution);
       saveLiveState();
@@ -681,7 +681,7 @@ const createFillHandler = ({
     // A dedup-skipped merge delivery can finish while another delivery is
     // still booking. Only the committing sell handler releases its marker.
     if (merge && body.pendingTpCancelExecution?.orderId === orderId) {
-      completedMergeTpOrders.delete(orderId);
+      if (!fillLedger.getSellBooking(orderId)?.hasMarker) completedMergeTpOrders.delete(orderId);
       return 'booking_failed';
     }
     if (body.pendingTpCancelExecution?.orderId === orderId) delete body.pendingTpCancelExecution;

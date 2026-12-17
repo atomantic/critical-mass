@@ -289,14 +289,15 @@ const buildMergedSnapshotSellBooking = ({ mergeSnapshot, summary, fill, liveOwns
  * @param {{id: string, assetQty: number, costBasis: number, consumedCostFraction?: number, buyOrders?: Array<any>}} args.mergeSnapshot
  * @param {Array<any>} args.bodies - positionState.celestialBodies
  * @param {number} args.soldQty
+ * @param {boolean} [args.alreadyBooked] - The retired TP has a committed sell booking
  * @param {(entry: any) => number} [args.legacyFraction] - Consumed share of a buy with no `consumedQty`
  * @returns {null|{parts: Array<{body: any, entries: Array<any>, openQty: number, ownQty: number, otherQty: number, qty: number, cost: number, drained: boolean}>, cost: number, reservesSoldAsset: number}}
  */
-const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, legacyFraction = () => 0 }) => {
+const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, alreadyBooked = false, legacyFraction = () => 0 }) => {
   const tranches = new Set(mergeSnapshot.buyOrders || []);
-  if (tranches.size === 0) return null;
+  if (tranches.size === 0 && !alreadyBooked) return null;
   const live = bodies.find(b => b.id === mergeSnapshot.id);
-  if (live && (live.consumedCostFraction || 0) === (mergeSnapshot.consumedCostFraction || 0)
+  if (!alreadyBooked && live && (live.consumedCostFraction || 0) === (mergeSnapshot.consumedCostFraction || 0)
     && [...tranches].every(e => (live.buyOrders || []).includes(e))) return null;
 
   const snapshotAvg = mergeSnapshot.assetQty > 0 ? mergeSnapshot.costBasis / mergeSnapshot.assetQty : 0;
@@ -314,10 +315,14 @@ const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, legacyFraction = (
     return { qty, cost };
   };
   const holders = bodies.filter(b => (b.buyOrders || []).some((/** @type {any} */ e) => tranches.has(e)));
-  if (holders.length === 0 && (openOf(tranches).qty > 1e-9 || ![...tranches].some(e => e?.assetQty > 0))) return null;
+  if (holders.length === 0) {
+    if (live && alreadyBooked && tranches.size === 0) holders.push(live);
+    else if (!alreadyBooked
+      && (openOf(tranches).qty > 1e-9 || ![...tranches].some(e => e?.assetQty > 0))) return null;
+  }
 
   const parts = holders.map(body => {
-    const entries = body.buyOrders.filter((/** @type {any} */ e) => tranches.has(e));
+    const entries = (body.buyOrders || []).filter((/** @type {any} */ e) => tranches.has(e));
     const open = openOf(entries);
     return {
       body, entries, openQty: Math.min(roundAsset(open.qty), body.assetQty),

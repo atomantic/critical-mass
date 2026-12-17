@@ -340,6 +340,48 @@ describe('late fill of a merged-away body\'s old take-profit (#3167)', () => {
   });
 });
 
+describe('advancing execution after an aborted body operation (#3192)', () => {
+  for (const operation of ['roll-up', 'split']) {
+    it(`books only the newly reported sale after an aborted ${operation}`, { timeout: 5000 }, async () => {
+      const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+      if (operation === 'split') await rollUp(t.eng, 'src', 'tgt');
+      const orderId = operation === 'split' ? t.bodyOf('tgt').tpOrderId : 'tp-src';
+      const order = t.book.get(orderId);
+      order.filledOnCancel = 0.004;
+      t.fills[orderId] = [rawFill('sell', orderId, 'initial', 0.004, 53000)];
+      t.adapter.getOrder = async id => id === orderId && !order.open
+        ? { status: 'CANCELLED', filledSize: order.filledOnCancel, averageFilledPrice: 53000, totalFees: 0 }
+        : { status: 'OPEN', filledSize: 0 };
+
+      const result = operation === 'split'
+        ? await t.eng.splitBody('tgt', { movedOrderIds: ['buy-src'] })
+        : await t.eng.manualMergeBody('src', { targetId: 'tgt' });
+      assert.equal(result.success, false);
+      assert.match(result.message, /filled during cancel/);
+      near(t.assertIdentities().inBodies, 0.016, 'first reported execution');
+
+      t.fills[orderId].push(rawFill('sell', orderId, 'later', 0.002, 53000));
+      const acknowledged = deferred();
+      t.executor.handleOrderFill = id => {
+        if (id === orderId) acknowledged.resolve();
+      };
+      const laterReport = { orderId, side: 'sell', status: 'FILLED',
+        filledSize: 0.006, averageFilledPrice: 53000 };
+      t.eng._test.handleWsOrderUpdate(laterReport);
+      await acknowledged.promise;
+      near(t.assertIdentities().inBodies, 0.014, 'cumulative execution');
+      near(t.ledger.getSellBooking(orderId).bookedSize, 0.006, 'cumulative booking');
+      t.assertSellsOwned();
+
+      const before = JSON.stringify([t.bodies(), t.ledger.getSellBooking(orderId)]);
+      t.eng._test.expiringStores.sell.clear();
+      await t.eng._test.handleOrderFill(laterReport);
+      assert.equal(JSON.stringify([t.bodies(), t.ledger.getSellBooking(orderId)]), before);
+      t.assertSellsOwned();
+    });
+  }
+});
+
 describe('a late sale that changes a body another action is waiting on', () => {
   /**
    * `tgt` holds the bought `src` buys. Cancels of its sell park in call order;
