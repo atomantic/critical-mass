@@ -33,14 +33,14 @@
  */
 
 const { getQuoteCurrency } = require('../config/config-utils');
-const { boostLimitedMult, uptrendMacroMult, intervalStretch, stretchedInterval } = require('./cash-pacing');
+const { boostLimitedMult, uptrendMacroMult, stretchedInterval, pacedEntryRequest } = require('./cash-pacing');
 const { NO_CASH_PACING } = require('./aggressiveness-controller');
 const { isDefiniteRejectionError } = require('../engine/health-monitor');
 const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
-const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
+const { computeAdaptiveStaleMs } = require('./volatility-utils');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
@@ -571,11 +571,8 @@ const createEntryEvaluator = ({
    * stretches the waits. Synchronous, no I/O: the interval check runs it on
    * every ticker while pacing slows buys, and executeEntry sizes with it.
    *
-   * Desired size = sizer × macro × pace. Only a size pacing cut below the
-   * minimum order is raised to it (one that rounds to nothing without pacing
-   * stays nothing); the stretch is the minimum's stretch over
-   * the stretch the unpaced size already had, so a size below the minimum for
-   * other reasons keeps today's normal wait and only the pacing part waits longer.
+   * See pacedEntryRequest for how pacing raises a size below the minimum
+   * and stretches the waits.
    */
   const planReactiveEntry = () => {
     const regime = regimeDetector.getMode();
@@ -590,15 +587,9 @@ const createEntryEvaluator = ({
     const sizeMult = pacedMacroSizeMult(macroMult.sizeMult, sizing.factors?.liquidityFactor ?? 1);
     const paceMult = cashPacing.getPaceMultiplier();
     const minSize = minOrderSize();
-    const unpacedUsdc = sizing.sizeUsdc * sizeMult;
-    const pacedUsdc = unpacedUsdc * paceMult;
-    const raised = paceMult < 1 && roundUSDC(unpacedUsdc) > 0 && pacedUsdc < minSize;
-    return {
-      regime, sizing, macroMult, sizeMult, paceMult, minSize,
-      // Inputs for sizeEntry, which applies the budget limits.
-      request: raised ? { sizeUsdc: minSize, sizeMult: 1 } : { sizeUsdc: sizing.sizeUsdc, sizeMult: sizeMult * paceMult },
-      stretch: raised ? intervalStretch(pacedUsdc, minSize) / intervalStretch(unpacedUsdc, minSize) : 1,
-    };
+    // request: the inputs for sizeEntry, which applies the budget limits.
+    const { request, stretch } = pacedEntryRequest({ sizeUsdc: sizing.sizeUsdc, sizeMult, paceMult, minSize });
+    return { regime, sizing, macroMult, sizeMult, paceMult, minSize, request, stretch };
   };
 
   /**

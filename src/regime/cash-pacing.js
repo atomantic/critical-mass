@@ -5,6 +5,8 @@
  * (an uptrend bypasses them). An unknown or null level uses Moderate's values.
  */
 
+const { roundUSDC } = require('./volatility-utils');
+
 /** @typedef {import('./trend-level').Level} Level */
 /** @typedef {import('../types').MacroRegimeMode} MacroRegimeMode */
 
@@ -89,7 +91,27 @@ const intervalStretch = (desiredUsdc, minUsdc) => (desiredUsdc > 0 ? Math.max(1,
  */
 const stretchedInterval = (ms, stretch) => (ms <= 0 ? ms : Math.min(ms * stretch, Math.max(DAY_MS, ms)));
 
+/**
+ * A reactive entry's size request after Cash Pacing, and how much to stretch
+ * its waits. Desired size = sizer size x macro x pace. Only a size pacing cut
+ * below the minimum order is raised to it (one that rounds to nothing without
+ * pacing stays nothing). The stretch is the minimum's stretch over the stretch
+ * the unpaced size already had, so a size below the minimum for other reasons
+ * keeps its normal wait and only the pacing part waits longer.
+ * @param {{sizeUsdc: number, sizeMult: number, paceMult: number, minSize: number}} input
+ * @returns {{request: {sizeUsdc: number, sizeMult: number}, stretch: number}}
+ */
+const pacedEntryRequest = ({ sizeUsdc, sizeMult, paceMult, minSize }) => {
+  const unpacedUsdc = sizeUsdc * sizeMult;
+  const pacedUsdc = unpacedUsdc * paceMult;
+  const raised = paceMult < 1 && roundUSDC(unpacedUsdc) > 0 && pacedUsdc < minSize;
+  return {
+    request: raised ? { sizeUsdc: minSize, sizeMult: 1 } : { sizeUsdc, sizeMult: sizeMult * paceMult },
+    stretch: raised ? intervalStretch(pacedUsdc, minSize) / intervalStretch(unpacedUsdc, minSize) : 1,
+  };
+};
+
 module.exports = {
   computeUsedCash, pacedMultiplier, ladderShare, boostLimitedMult,
-  uptrendMacroMult, intervalStretch, stretchedInterval,
+  uptrendMacroMult, intervalStretch, stretchedInterval, pacedEntryRequest,
 };

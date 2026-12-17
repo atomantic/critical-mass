@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   computeUsedCash, pacedMultiplier, ladderShare, boostLimitedMult,
-  uptrendMacroMult, intervalStretch, stretchedInterval,
+  uptrendMacroMult, intervalStretch, stretchedInterval, pacedEntryRequest,
 } = require('../src/regime/cash-pacing');
 
 test('computeUsedCash takes the larger of cap use and spendable shortfall', () => {
@@ -96,4 +96,25 @@ test('pacedMultiplier treats a non-finite used as fully used', () => {
     assert.equal(pacedMultiplier('aggressive', u), 1);
     assert.equal(pacedMultiplier('maximum', u), 1);
   }
+});
+
+test('pacedEntryRequest applies the pace multiplier while the paced size stays above the minimum', () => {
+  assert.deepEqual(pacedEntryRequest({ sizeUsdc: 100, sizeMult: 1.2, paceMult: 0.5, minSize: 5 }),
+    { request: { sizeUsdc: 100, sizeMult: 0.6 }, stretch: 1 });
+  assert.deepEqual(pacedEntryRequest({ sizeUsdc: 100, sizeMult: 1, paceMult: 1, minSize: 5 }),
+    { request: { sizeUsdc: 100, sizeMult: 1 }, stretch: 1 });
+});
+
+test('pacedEntryRequest raises a paced size below the minimum and stretches only the pacing part', () => {
+  // 50 x 0.04 = 2 < 5: buy the minimum, wait 5 / 2 = 2.5x longer.
+  assert.deepEqual(pacedEntryRequest({ sizeUsdc: 50, sizeMult: 1, paceMult: 0.04, minSize: 5 }),
+    { request: { sizeUsdc: 5, sizeMult: 1 }, stretch: 2.5 });
+  // Already 4 < 5 without pacing: only the extra 4 / 2 = 2x counts.
+  assert.deepEqual(pacedEntryRequest({ sizeUsdc: 4, sizeMult: 1, paceMult: 0.5, minSize: 5 }),
+    { request: { sizeUsdc: 5, sizeMult: 1 }, stretch: 2 });
+});
+
+test('pacedEntryRequest keeps a size that rounds to nothing without pacing at nothing', () => {
+  assert.deepEqual(pacedEntryRequest({ sizeUsdc: 50, sizeMult: 0, paceMult: 0.5, minSize: 5 }),
+    { request: { sizeUsdc: 50, sizeMult: 0 }, stretch: 1 });
 });

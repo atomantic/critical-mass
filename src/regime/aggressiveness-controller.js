@@ -22,7 +22,7 @@
 const { AGGRESSIVENESS_LEVELS, presetValueMatches } = require('../../shared/regime-fields.mjs');
 const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/regime-preset-contract');
 const { validateRegimeConfig } = require('../config/config-validator');
-const { computeTrendLevel, createCashGate, MIN_CLOSES } = require('./trend-level');
+const { computeTrendLevel, createCashGate, trendIsUp, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, ladderShare } = require('./cash-pacing');
 const { floorToCent } = require('./regime-pure-helpers');
 
@@ -79,9 +79,6 @@ const levelLabel = (level) => (level ? level.charAt(0).toUpperCase() + level.sli
 
 /** @param {NonNullable<TrendResult['votes']>} votes */
 const voteCount = (votes) => Number(votes.priceAbove200) + Number(votes.sma50Above200) + Number(votes.sma200Rising);
-
-/** @param {TrendResult|null} trend */
-const trendIsUp = (trend) => trend?.ready === true && (trend.target === 'aggressive' || trend.target === 'maximum');
 
 /**
  * Why the trend points where it does, without the level name.
