@@ -113,6 +113,21 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   }, [exchange, pairQuery])
 
   const fetchConfig = useCallback(() => readSnapshot('config', configOwner, setConfig), [readSnapshot, configOwner])
+  // Auto-follow changes preset values the status config does not carry, so a
+  // change of the reported level, or of the time Auto-follow last applied one
+  // (same level, edited preset), refetches the config once. The first status
+  // for a fund only records the value.
+  const aggressivenessCurrentLevel = status?.aggressiveness?.currentLevel
+  const aggressivenessAppliedAt = status?.aggressiveness?.appliedAt
+  const hasAggressiveness = Boolean(status?.aggressiveness)
+  const lastAggressiveness = useRef(null)
+  useEffect(() => {
+    if (!hasAggressiveness) return
+    const signal = `${fundKey}|${aggressivenessCurrentLevel}|${aggressivenessAppliedAt}`
+    const previous = lastAggressiveness.current
+    lastAggressiveness.current = signal
+    if (previous && previous.split('|')[0] === fundKey && previous !== signal) fetchConfig()
+  }, [fundKey, hasAggressiveness, aggressivenessCurrentLevel, aggressivenessAppliedAt, fetchConfig])
   // Keep fillsOwner.read's ownership fence for concurrent marker/action reads.
   const fetchFills = useCallback(() => readSnapshot('fills', fillsOwner, data => {
     setFillAggregates(data)

@@ -154,6 +154,8 @@ const createAggressivenessController = ({
   let recommendation = null;
   /** @type {string|null} The current auto-follow validation or save failure; logged once */
   let lastError = null;
+  /** @type {number|null} When Auto-follow last changed this fund's level or preset values; the dashboard refetches the config on a change */
+  let appliedAt = null;
 
   const isFollowing = () => config.aggressivenessAutoFollow === true;
 
@@ -319,6 +321,7 @@ const createAggressivenessController = ({
       return;
     }
     lastError = null;
+    appliedAt = now();
     Object.assign(config, updates);
     currentLevel = levelOf(presets);
     logger.info(`🎚️ [${exchange}] Aggressiveness ${from} → ${to} (Auto-follow, ${pair}): ${reason}`,
@@ -463,6 +466,7 @@ const createAggressivenessController = ({
       ladderShare: getLadderShare(),
     },
     lastError,
+    appliedAt,
     advisory: isActive() && !isFollowing() ? suggestion : null,
   });
 

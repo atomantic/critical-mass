@@ -388,6 +388,7 @@ describe('auto-follow', () => {
     assert.equal(changed(events).length, 1);
     assert.equal(changed(events)[0].data.from, 'moderate');
     assert.equal(changed(events)[0].data.to, 'moderate');
+    assert.equal(controller.getStatus().appliedAt, NOW, 'a same-level reapply is signalled too');
   });
 
   it('reapplies an edited preset while the recommendation is unavailable', async () => {
@@ -610,7 +611,7 @@ describe('sizing getters', () => {
     await controller.refresh(true);
     const status = controller.getStatus();
     assert.deepEqual(Object.keys(status).sort(), [
-      'active', 'advisory', 'autoFollow', 'currentLevel', 'inactiveReason', 'lastError', 'pacing', 'recommendation', 'used',
+      'active', 'advisory', 'appliedAt', 'autoFollow', 'currentLevel', 'inactiveReason', 'lastError', 'pacing', 'recommendation', 'used',
     ]);
     assert.deepEqual(Object.keys(status.recommendation ?? {}).sort(), [
       'asOf', 'cashLowered', 'distancePct', 'level', 'reason', 'sma200', 'sma50', 'target', 'trendLevel', 'votes',

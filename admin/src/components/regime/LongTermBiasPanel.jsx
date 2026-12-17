@@ -37,19 +37,29 @@ function inactiveReasonOf(aggressiveness, config) {
 }
 
 // What Cash Pacing is doing to buys right now. Only claims a slowdown that exists.
+// Sizes under 1% read "less than 1%"; 99.5% and up counts as full size. A heavily
+// slowed fund still places the minimum order, just less often (status cannot say
+// whether it is at the minimum, so the wording covers both).
+const FULL_SIZE_FROM = 0.995
+const MINIMUM_ORDER_BELOW = 0.25
 function pacingText({ multiplier, ladderShare }) {
   const ladders = ladderShare < 1 ? `Ladders use ${Math.round(ladderShare * 100)}% of remaining cash.` : null
-  if (multiplier < 1) {
-    return [`Buys at ${Math.round(multiplier * 100)}% of normal size.`, ladders].filter(Boolean).join(' ')
+  if (multiplier < FULL_SIZE_FROM) {
+    const pct = multiplier < 0.01 ? 'less than 1%' : `${Math.round(multiplier * 100)}%`
+    const size = multiplier < MINIMUM_ORDER_BELOW
+      ? `Buys at ${pct} of normal size, or the minimum order less often.`
+      : `Buys at ${pct} of normal size.`
+    return [size, ladders].filter(Boolean).join(' ')
   }
   return ladders ? `Buys at full size while little cash is used. ${ladders}` : 'Using cash freely'
 }
 
-export default function LongTermBiasPanel({ aggressiveness, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
+export default function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
   const [applying, setApplying] = useState(false)
   const [saving, setSaving] = useState(null)
   const [switchError, setSwitchError] = useState(null)
   const seenAdvisories = useRef(new Set())
+  useEffect(() => { setSwitchError(null) }, [config?.aggressivenessAutoFollow, config?.autoAggressivenessEnabled, exchange, pairQuery])
   const recommendation = aggressiveness?.recommendation
   const recommended = recommendation?.level || null
   const advisory = aggressiveness?.advisory
@@ -78,6 +88,7 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
   const inactiveReason = inactiveReasonOf(aggressiveness, config)
   const customized = currentLevel === 'custom'
   const used = aggressiveness?.used
+  const fund = `${exchange}${pairQuery ? ` ${new URLSearchParams(pairQuery).get('pair') || ''}` : ''}`.trim()
 
   const handleApplySuggested = async () => {
     if (applying || !canApply) return
@@ -121,16 +132,16 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
       if (kind === 'applied') {
         onConfigUpdate?.()
       } else if (kind === 'notApplied') {
-        addToast?.({ type: 'warning', title: `${label} saved, not applied`, message })
+        addToast?.({ type: 'warning', title: `${label} saved, not applied`, message: `${fund}: ${message}` })
         onConfigUpdate?.()
       } else {
         setSwitchError(`${label} was not changed. ${message}`)
-        addToast?.({ type: 'error', title: `Could not change ${label}`, message })
+        addToast?.({ type: 'error', title: `Could not change ${label}`, message: `${fund}: ${message}` })
       }
     } catch (err) {
       const { message } = describeConfigSaveError(null, err)
       setSwitchError(`${label} was not changed. ${message}`)
-      addToast?.({ type: 'error', title: `Could not change ${label}`, message })
+      addToast?.({ type: 'error', title: `Could not change ${label}`, message: `${fund}: ${message}` })
     } finally {
       setSaving(null)
     }
@@ -140,6 +151,7 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
   const healthStyle = CACHE_HEALTH_STYLES[cacheHealth] || CACHE_HEALTH_STYLES.empty
   const switchesDisabled = !exchange || !!inactiveReason || !!saving
   const autoFollowDisabled = switchesDisabled || (customized && !following)
+  const inactiveHint = inactiveReason ? `${inactiveReason}. Turn it on to use these.` : null
   const pacing = aggressiveness?.active && aggressiveness.pacing?.enabled ? aggressiveness.pacing : null
 
   return (
@@ -155,8 +167,12 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
         )}
       </div>
 
-      {!aggressiveness && (
+      {!aggressiveness && isRunning === false && !inactiveReason && (
         <div className="text-2xs text-gray-400 mb-2">The recommendation shows while the fund is running.</div>
+      )}
+
+      {aggressiveness?.active && !recommendation && (
+        <div className="text-2xs text-gray-400 mb-2">Waiting for the first market data update.</div>
       )}
 
       {aggressiveness?.active && recommendation && (
@@ -224,7 +240,7 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
           checked={following}
           disabled={autoFollowDisabled}
           onChange={(next) => handleSwitch('aggressivenessAutoFollow', 'Auto-follow', next)}
-          hint={customized && !following ? 'Apply an aggressiveness level first.' : AUTO_FOLLOW_HINT}
+          hint={inactiveHint || (customized && !following ? 'Apply an aggressiveness level first.' : AUTO_FOLLOW_HINT)}
         />
         <ToggleSwitch
           name="autoAggressivenessEnabled"
@@ -232,10 +248,12 @@ export default function LongTermBiasPanel({ aggressiveness, bias, config, preset
           checked={config?.autoAggressivenessEnabled === true}
           disabled={switchesDisabled}
           onChange={(next) => handleSwitch('autoAggressivenessEnabled', 'Cash Pacing', next)}
-          hint={CASH_PACING_HINT}
+          hint={inactiveHint || CASH_PACING_HINT}
         />
         {pacing && <div className="text-2xs text-cyan-300">{pacingText(pacing)}</div>}
-        {inactiveReason && <div className="text-2xs text-yellow-400">{inactiveReason}. Turn it on to use these.</div>}
+        {!inactiveReason && following !== (config?.autoAggressivenessEnabled === true) && (
+          <div className="text-2xs text-gray-400">Auto-follow and Cash Pacing work best together.</div>
+        )}
         {switchError && <div role="alert" className="text-2xs text-red-400">{switchError}</div>}
       </div>
 

@@ -77,6 +77,6 @@ it('explains that the suggestion delay controls advisories beside the Cash Pacin
     handleRegimeChange={vi.fn()} disclosure={{ regimeConfig, baseline: {}, defaults }}
   />)
 
-  expect(screen.getByText('Stable long-term bias divergence before an advisory (0.01–720). Advisories never switch presets automatically.')).toBeTruthy()
-  expect(screen.getByText('In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely. Aggressive and Maximum are never slowed, even in a downtrend.')).toBeTruthy()
+  expect(screen.getByText('How long the recommended level must differ from the current level before an advisory (0.01–720). Advisories never switch presets automatically.')).toBeTruthy()
+  expect(screen.getByText('Unless the long-term trend is up, make buys smaller, then less frequent, as cash runs low. Aggressive and Maximum are never slowed, even in a downtrend.')).toBeTruthy()
 })

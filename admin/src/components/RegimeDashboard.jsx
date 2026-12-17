@@ -268,6 +268,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                 <LongTermBiasPanel
                   bias={status.macro?.longTermBias}
                   aggressiveness={status.aggressiveness}
+                  isRunning={isRunning}
                   config={config}
                   presets={presets}
                   exchange={exchange}

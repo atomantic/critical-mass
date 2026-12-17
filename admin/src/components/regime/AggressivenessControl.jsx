@@ -34,7 +34,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
         onConfigUpdate()
       } else if (kind === 'notApplied') {
         // Saved to disk but not applied live: show the saved level, not the old one.
-        addToast?.({ type: 'warning', title: 'Aggressiveness saved, not applied', message })
+        addToast?.({ type: 'warning', title: 'Aggressiveness saved, not applied', message: autoFollowOn ? `${message} Auto-follow is now off.` : message })
         onConfigUpdate()
       } else {
         addToast?.({ type: 'error', title: 'Could not update aggressiveness', message })

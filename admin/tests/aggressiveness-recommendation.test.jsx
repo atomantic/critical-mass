@@ -52,6 +52,11 @@ describe('recommendation panel', () => {
     expect(screen.queryByText('0%')).toBeNull()
   })
 
+  it('says it is waiting when active with no recommendation yet', () => {
+    render(<LongTermBiasPanel {...baseProps()} aggressiveness={aggressivenessStatus({ recommendation: null })} />)
+    expect(screen.getByText('Waiting for the first market data update.')).toBeTruthy()
+  })
+
   it('with no usable recommendation shows its reason, no Apply button and no Conservative', () => {
     const reason = 'No recommendation yet: fewer than 220 days of daily closes'
     render(<LongTermBiasPanel {...baseProps()} aggressiveness={aggressivenessStatus({
@@ -62,8 +67,8 @@ describe('recommendation panel', () => {
     expect(screen.queryByText('Conservative')).toBeNull()
   })
 
-  it('says a recommendation appears while running when the status has no aggressiveness', () => {
-    render(<LongTermBiasPanel {...baseProps()} aggressiveness={null} />)
+  it('says a recommendation appears while running when a stopped fund has no aggressiveness', () => {
+    render(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning={false} config={{ macroEnabled: true }} />)
     expect(screen.getByText('The recommendation shows while the fund is running.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Apply Suggested/ })).toBeNull()
   })
@@ -138,13 +143,55 @@ describe('the two switches', () => {
     })} />)
     expect(screen.getByRole('switch', { name: 'Auto-follow Recommendation' }).disabled).toBe(true)
     expect(screen.getByRole('switch', { name: 'Cash Pacing' }).disabled).toBe(true)
-    expect(screen.getByText('Macro Regime is off. Turn it on to use these.')).toBeTruthy()
+    const hints = ['Auto-follow Recommendation', 'Cash Pacing'].map(name =>
+      document.getElementById(screen.getByRole('switch', { name }).getAttribute('aria-describedby')).textContent)
+    expect(hints).toEqual(['Macro Regime is off. Turn it on to use these.', 'Macro Regime is off. Turn it on to use these.'])
   })
 
   it('reads Macro Regime off from the config when the status carries no aggressiveness', () => {
-    render(<LongTermBiasPanel {...baseProps()} aggressiveness={null} config={{ macroEnabled: false }} />)
+    render(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning config={{ macroEnabled: false }} />)
     expect(screen.getByRole('switch', { name: 'Cash Pacing' }).disabled).toBe(true)
-    expect(screen.getByText('Macro Regime is off. Turn it on to use these.')).toBeTruthy()
+    expect(screen.getAllByText('Macro Regime is off. Turn it on to use these.')).toHaveLength(2)
+    expect(screen.queryByText('The recommendation shows while the fund is running.')).toBeNull()
+  })
+
+  it('says a recommendation shows while running only for a stopped fund', () => {
+    const view = render(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning={false} config={{ macroEnabled: true }} />)
+    expect(screen.getByText('The recommendation shows while the fund is running.')).toBeTruthy()
+    view.rerender(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning={false} config={{ macroEnabled: false }} />)
+    expect(screen.queryByText('The recommendation shows while the fund is running.')).toBeNull()
+    view.rerender(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning config={{ macroEnabled: true }} />)
+    expect(screen.queryByText('The recommendation shows while the fund is running.')).toBeNull()
+  })
+
+  it('clears a switch error when the fund config changes', async () => {
+    const props = baseProps()
+    stubSave(400, { error: 'Nope.' })
+    const view = render(<LongTermBiasPanel {...props} />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Cash Pacing' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Nope.'))
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true }} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('names the fund in switch save toasts', async () => {
+    const props = baseProps()
+    stubSave(400, { error: 'Nope.' })
+    render(<LongTermBiasPanel {...props} />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Cash Pacing' }))
+    await waitFor(() => expect(props.addToast).toHaveBeenCalled())
+    expect(props.addToast.mock.calls[0][0].message).toContain('coinbase BTC-USDC')
+  })
+
+  it('recommends both switches together when only one is on', () => {
+    const line = 'Auto-follow and Cash Pacing work best together.'
+    const props = baseProps()
+    const view = render(<LongTermBiasPanel {...props} />)
+    expect(screen.queryByText(line)).toBeNull()
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true }} />)
+    expect(screen.getByText(line)).toBeTruthy()
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true, aggressivenessAutoFollow: true }} />)
+    expect(screen.queryByText(line)).toBeNull()
   })
 
   it('disables Auto-follow on a customized fund and says to apply a level first', () => {
@@ -190,6 +237,21 @@ describe('current pacing', () => {
     expect(screen.getByText('Buys at full size while little cash is used. Ladders use 40% of remaining cash.')).toBeTruthy()
   })
 
+  it.each([
+    [0.004, 'Buys at less than 1% of normal size, or the minimum order less often.'],
+    [0.2, 'Buys at 20% of normal size, or the minimum order less often.'],
+    [0.25, 'Buys at 25% of normal size.'],
+    [0.7, 'Buys at 70% of normal size.'],
+  ])('words a multiplier of %s', (multiplier, text) => {
+    show(pacing({ multiplier }))
+    expect(screen.getByText(text)).toBeTruthy()
+  })
+
+  it('counts 99.5% or more as full size', () => {
+    show(pacing({ multiplier: 0.996 }))
+    expect(screen.getByText('Using cash freely')).toBeTruthy()
+  })
+
   it('shows no pacing line when Cash Pacing is off or the panel is inactive', () => {
     const view = render(<LongTermBiasPanel {...baseProps()} aggressiveness={aggressivenessStatus()} />)
     expect(view.container.textContent).not.toMatch(/Using cash freely|of normal size/)
@@ -212,6 +274,17 @@ describe('manual level apply', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
     await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalled())
     expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'info', message: 'Auto-follow is now off.' }))
+  })
+
+  it('also says Auto-follow is off when the level is saved but not applied', async () => {
+    const props = { config: { aggressiveness: 'moderate', aggressivenessAutoFollow: true }, exchange: 'coinbase',
+      pairQuery: '?pair=BTC-USDC', presets, onConfigUpdate: vi.fn(), addToast: vi.fn() }
+    stubSave(503, { persisted: true, applied: false, error: 'Saved, but engine unavailable. Restart required.' })
+    render(<AggressivenessControl {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
+    await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalled())
+    expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'warning', message: expect.stringContaining('Auto-follow is now off.') }))
   })
 
   it('shows no warning when Auto-follow is off', () => {

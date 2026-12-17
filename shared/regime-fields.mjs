@@ -267,7 +267,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'aggressivenessSuggestionHours', default: 6, type: 'number', min: 0.01, max: 720,
     card: 'macro', input: 'number', editable: true, label: 'Suggestion Delay (hours)',
-    hint: 'Stable long-term bias divergence before an advisory ({min}–{max}). Advisories never switch presets automatically.',
+    hint: 'How long the recommended level must differ from the current level before an advisory ({min}–{max}). Advisories never switch presets automatically.',
   },
   {
     key: 'macroHysteresis', default: 5, type: 'number', min: 0, max: 20,
@@ -356,7 +356,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
     card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Cash Pacing',
-    hint: 'In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely. Aggressive and Maximum are never slowed, even in a downtrend.',
+    hint: 'Unless the long-term trend is up, make buys smaller, then less frequent, as cash runs low. Aggressive and Maximum are never slowed, even in a downtrend.',
   },
   {
     // 0 is read as unset (the store uses at least 60 days). History is fetched in
