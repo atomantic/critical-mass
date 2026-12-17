@@ -108,6 +108,13 @@ buy fill rows of order "abc123"
   this way,
   `Σ buy size − Σ sell size == heldOpenAssetQty + realizedAssetPnL` holds by
   construction: the coverage identity from the ledger alone.
+- **Late fill of a merged-away body (#3167):** when the old TP of a rolled-up
+  source fills after its cancel was reported clean, the sale closes nothing. It
+  consumes only the sold quantity, first from the source's own buys, then from
+  the surviving body's other buys, and books no holdback. The survivor loses that
+  quantity and cost, and its TP is re-sized. If those buys were already sold, the
+  quantity is `bodyReservesSoldAsset` at zero cost (`planLateMergedSale` in
+  `src/regime/regime-sell-booking.js`).
 - **How it is attributed:** each `body.buyOrders` entry is a tranche with its
   own `consumedQty`. A sale is spread over the tranches in proportion to their
   open quantity, the same proration the body applies to its `costBasis`

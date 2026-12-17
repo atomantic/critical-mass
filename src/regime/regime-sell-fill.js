@@ -10,7 +10,7 @@ const { makeFillDedupKey } = require('./regime-pure-helpers');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
   isMergedSnapshotClosed, planLiveMergedDeduction, planClosedSnapshotDetach,
-  buildMergedSnapshotSellBooking, isSellBookedAsBody,
+  buildMergedSnapshotSellBooking, planLateMergedSale, isSellBookedAsBody,
 } = require('./regime-sell-booking');
 
 /**
@@ -37,6 +37,7 @@ const createSellFillBooking = ({
     exchange, pair, productId, baseCurrency, config, logger, positionState, fillLedger,
     pendingMergeTpOrders, completedMergeTpOrders, recentlyProcessedSellFills,
     getOrderExecutor, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
+    orphanGate,
   },
   callbacks,
   isBodyTpSellOrder, bookTpCancelExecution,
@@ -406,25 +407,116 @@ const createSellFillBooking = ({
   };
 
   /**
-   * Process a TP fill against a merge snapshot (body was removed/merged while its TP was in flight).
-   * Deducts the sold tranche from the live merged body if present, commits the sell booking,
-   * handles stale TP cancellation/replacement on the surviving body, and records events.
+   * Book a fill of a merged-away body's old TP against the bodies that hold
+   * its buys now (#3167, planLateMergedSale). Synchronous up to the saved
+   * commit, like every other sell booking; only then are the holders' own
+   * take-profits re-sized.
    * @param {Object} args
-   * @param {Object} args.fillData - Fill data
-   * @param {Object} args.summary - Aggregated fill summary
+   * @param {Object} args.fillData
+   * @param {Object} args.summary
    * @param {Object} args.booking - Planned sell booking
-   * @param {Object} args.mergeSnapshot - Snapshot of the body before merge/cancel
-   * @param {Array<string>} args.bookedTradeIds - Trade IDs of booked fills
+   * @param {Object} args.mergeSnapshot
+   * @param {Array<string>} args.bookedTradeIds
+   * @param {NonNullable<ReturnType<typeof planLateMergedSale>>} args.plan
    */
-  const handleMergedSnapshotTpFill = async ({ fillData, summary, booking, mergeSnapshot, bookedTradeIds }) => {
-    // Process fill using snapshot data — body was already merged/removed
-    pendingMergeTpOrders.delete(fillData.orderId);
-    completedMergeTpOrders.delete(fillData.orderId);
+  const bookLateMergedSale = async ({ fillData, summary, booking, mergeSnapshot, bookedTradeIds, plan }) => {
+    const { parts, cost, reservesSoldAsset } = plan;
+    const sellOrderId = fillData.orderId;
+    const pnl = summary.totalValue - summary.totalFees - cost;
+    const prevMaxUsdc = creditCapitalGrowth(sellOrderId, pnl, booking);
+    getOrderExecutor().removeBodyTracking(sellOrderId);
 
-    const {
-      tierCfg, pnl, holdbackAsset, reservesSoldAsset, liveOwnsRemainder, liveMerged, snapshotClosed, prevMaxUsdc,
-    } = commitMergedSnapshotSell({ fillData, summary, booking, mergeSnapshot, bookedTradeIds });
+    for (const { body, entries, openQty, ownQty, otherQty, qty, cost: partCost, drained } of parts) {
+      const ratio = body.costBasis > 0 ? Math.min(partCost / body.costBasis, 1) : 1;
+      // Additive: a buy order can have tranches in both groups.
+      const consume = (/** @type {any[]} */ group, /** @type {number} */ groupQty, /** @type {number} */ groupSold) => {
+        if (groupSold > 0) {
+          recordBodyConsumption({
+            entries: group, bodyQty: groupQty, qty: groupSold, closesBody: groupSold >= groupQty - 1e-9,
+            sellOrderId, bodyId: body.id, additive: true,
+          });
+        }
+      };
+      consume(entries, openQty, ownQty);
+      consume(body.buyOrders.filter((/** @type {any} */ e) => !entries.includes(e)), roundAsset(body.assetQty - openQty), otherQty);
+      // Buys with no measurable tranche fall back to the cost fraction.
+      if (!(openQty > 0)) stampConsumedCostFraction(body, ratio);
+      if (drained) fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId });
 
+      body.assetQty = drained ? 0 : roundAsset(body.assetQty - qty);
+      if (drained) body.assetOnOrder = 0;
+      body.costBasis = drained ? 0 : roundUSDC(body.costBasis - partCost);
+      body.avgPrice = body.assetQty > 0 ? body.costBasis / body.assetQty : 0;
+      body.consumedCostFraction = 1 - (1 - (body.consumedCostFraction || 0)) * (1 - ratio);
+    }
+
+    fillLedger.commitSellBooking(sellOrderId, {
+      isBodyOwned: true,
+      bodyId: mergeSnapshot.id,
+      bodyTier: mergeSnapshot.tier,
+      bodyCostBasis: cost,
+      bodyAvgPrice: mergeSnapshot.avgPrice,
+      bodyBtcQty: roundAsset(summary.totalSize - reservesSoldAsset),
+      bodyHoldbackAsset: 0,
+      ...(reservesSoldAsset > 0 && { bodyReservesSoldAsset: reservesSoldAsset }),
+      bodyPnl: pnl,
+      // Nothing was held back, so this is the sale's whole cost: never re-price it from the links.
+      holdbackCostCharged: true,
+      mergeSnapshot: true,
+      partialFill: true,
+    }, { additive: booking.additive, soldSize: summary.totalSize, bookedTradeIds });
+
+    // Keep the snapshot: more of this order's execution may still be reported.
+    completedMergeTpOrders.add(sellOrderId, { ...mergeSnapshot, lateSaleBooked: true });
+    celestialHierarchy.syncPositionState(positionState, /** @type {any[]} */ (positionState.celestialBodies));
+    saveLiveState();
+    fillLedger.persist();
+
+    const tierCfg = celestialHierarchy.getTierConfig(mergeSnapshot.tier);
+    const remainingAsset = roundAsset(parts.reduce((sum, { body }) => sum + body.assetQty, 0));
+    const source = parts.length > 0 ? `taken from ${parts.map(({ body }) => body.id.slice(-8)).join(', ')}` : 'its buys were already sold';
+    logger.warn(`${tierCfg.emoji} [${exchange}] Late fill of merged body ${mergeSnapshot.id.slice(-8)} old TP: ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, ${source}${reservesSoldAsset > 0 ? `, ${reservesSoldAsset} ${baseCurrency} drawn from reserves` : ''}, PnL=$${pnl.toFixed(2)}, capital: $${prevMaxUsdc}→$${config.maxUsdcDeployed}`);
+    tradeEvents.emitTradeEvent('body_tp_filled', exchange, `${tierCfg.emoji} ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)} [merged body, late fill]`, {
+      assetAmount: summary.totalSize,
+      price: summary.avgPrice,
+      pnl,
+      holdbackAsset: 0,
+      ...(reservesSoldAsset > 0 && { reservesSoldAsset }),
+      bodyId: mergeSnapshot.id,
+      bodyTier: mergeSnapshot.tier,
+      mergeSnapshot: true,
+      isPartialFill: true,
+      remainingAsset,
+    });
+
+    let dropped = false;
+    for (const { body, drained } of parts) {
+      dropped = await resizeMergedBodyTp({ fillData, booking, liveMerged: body, snapshotClosed: drained }) || dropped;
+    }
+
+    // The last body sold out: the next reconcile runs the owed cycle reset.
+    if (dropped && (positionState.celestialBodies || []).length === 0) {
+      positionState.cyclesCompleted += 1;
+      positionState.pendingCycleResetFor = sellOrderId;
+    }
+    saveLiveState();
+    fillLedger.persist();
+    getOrderExecutor().handleOrderFill(sellOrderId);
+    if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
+  };
+
+  /**
+   * After a merge-snapshot sale reduced a live body: cancel its now oversized
+   * TP and re-place it for what is left, or drop a body the sale drained.
+   * @param {Object} args
+   * @param {Object} args.fillData
+   * @param {Object} args.booking - Planned sell booking
+   * @param {Object|undefined} args.liveMerged - The reduced body
+   * @param {boolean} args.snapshotClosed - Whether a drained body is removed
+   * @returns {Promise<boolean>} Whether the body was removed here
+   */
+  const resizeMergedBodyTp = async ({ fillData, booking, liveMerged, snapshotClosed }) => {
+    let dropped = false;
     if (liveMerged) {
       const execution = liveMerged.pendingTpCancelExecution;
       if (execution?.orderId === fillData.orderId && liveMerged.tpOrderId === fillData.orderId
@@ -451,6 +543,10 @@ const createSellFillBooking = ({
           liveMerged.assetOnOrder = 0;
           if (getOrderExecutor().removeBodyTracking) getOrderExecutor().removeBodyTracking(fillData.orderId);
         }
+      } else if (liveMerged.tpOrderId && (execution?.orderId === liveMerged.tpOrderId || orphanGate.blocks(liveMerged.id))) {
+        // A known sale of this TP still waits to be booked, or the orphan gate
+        // forbids a re-place: reconcile books or re-sizes it.
+        logger.warn(`⚠️ [${exchange}] Body ${liveMerged.id.slice(-8)} TP ${liveMerged.tpOrderId.slice(0, 8)} left for reconciliation to re-size after a merge-snapshot sale`);
       } else if (liveMerged.tpOrderId) {
         // The resting TP was sized for the pre-deduction (oversized) qty — cancel
         // and clear it so a correctly-sized TP is re-placed for the remaining body.
@@ -467,9 +563,12 @@ const createSellFillBooking = ({
 
         const staleOutcome = cancelResult ? classifyBodyTpCancellation(cancelResult) : null;
         if (staleOutcome === 'cancelled') {
-          liveMerged.tpOrderId = null;
-          liveMerged.tpPrice = 0;
-          liveMerged.assetOnOrder = 0;
+          // Another fill may have re-placed this body's TP during the cancel.
+          if (liveMerged.tpOrderId === staleTp) {
+            liveMerged.tpOrderId = null;
+            liveMerged.tpPrice = 0;
+            liveMerged.assetOnOrder = 0;
+          }
           if (getOrderExecutor().removeBodyTracking) getOrderExecutor().removeBodyTracking(staleTp);
         } else if (staleOutcome === 'cancelled_with_execution') {
           // The stale TP sold a tranche while we cancelled it, and
@@ -524,6 +623,7 @@ const createSellFillBooking = ({
       const drainedIdx = bodies.indexOf(liveMerged);
       if (drainedIdx !== -1) {
         bodies.splice(drainedIdx, 1);
+        dropped = true;
         clearDustWaitLog(liveMerged.id);
       }
     }
@@ -537,6 +637,44 @@ const createSellFillBooking = ({
       && (positionState.celestialBodies || []).includes(liveMerged)) {
       await placeBodyTp(liveMerged);
     }
+    return dropped;
+  };
+
+  /**
+   * Process a TP fill against a merge snapshot (body was removed/merged while its TP was in flight).
+   * Deducts the sold tranche from the live merged body if present, commits the sell booking,
+   * handles stale TP cancellation/replacement on the surviving body, and records events.
+   * @param {Object} args
+   * @param {Object} args.fillData - Fill data
+   * @param {Object} args.summary - Aggregated fill summary
+   * @param {Object} args.booking - Planned sell booking
+   * @param {Object} args.mergeSnapshot - Snapshot of the body before merge/cancel
+   * @param {Array<string>} args.bookedTradeIds - Trade IDs of booked fills
+   */
+  const handleMergedSnapshotTpFill = async ({ fillData, summary, booking, mergeSnapshot, bookedTradeIds }) => {
+    // Already booked as a late sale and nothing new to book: a replay.
+    if (mergeSnapshot.lateSaleBooked && booking.replay) {
+      logger.info(`⏭️ [${exchange}] Sell ${fillData.orderId.slice(0, 8)} already booked against the merged body, skipping`);
+      return;
+    }
+    // Process fill using snapshot data — body was already merged/removed
+    pendingMergeTpOrders.delete(fillData.orderId);
+    completedMergeTpOrders.delete(fillData.orderId);
+
+    const latePlan = planLateMergedSale({
+      mergeSnapshot, bodies: /** @type {any[]} */ (positionState.celestialBodies || []), soldQty: summary.totalSize,
+      legacyFraction: entry => fillLedger.getBuyOrderConsumption(entry.orderId)?.consumedCostFraction ?? 0,
+    });
+    if (latePlan) {
+      await bookLateMergedSale({ fillData, summary, booking, mergeSnapshot, bookedTradeIds, plan: latePlan });
+      return;
+    }
+
+    const {
+      tierCfg, pnl, holdbackAsset, reservesSoldAsset, liveOwnsRemainder, liveMerged, snapshotClosed, prevMaxUsdc,
+    } = commitMergedSnapshotSell({ fillData, summary, booking, mergeSnapshot, bookedTradeIds });
+
+    await resizeMergedBodyTp({ fillData, booking, liveMerged, snapshotClosed });
 
     logger.info(`${tierCfg.emoji} [${exchange}] Merge-snapshot TP filled (${mergeSnapshot.tier}): ${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}, PnL=$${pnl.toFixed(2)}, capital: $${prevMaxUsdc}→$${config.maxUsdcDeployed}`);
 
@@ -685,7 +823,8 @@ const createSellFillBooking = ({
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
     // Partial vs designed holdback (issues #107 M1, #770) and the cost
     // charged to the sale — see classifyTpFill.
-    const fill = classifyTpFill({ body, summary, isPartialFill: fillData.isPartialFill });
+    // A body a late merged sale drained (#3167) has no remainder to keep open.
+    const fill = classifyTpFill({ body, summary, isPartialFill: fillData.isPartialFill && body.assetQty > 0 });
     const { isPartial, pnl } = fill;
 
     // Update celestial state
