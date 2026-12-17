@@ -1,0 +1,94 @@
+// @ts-check
+/**
+ * Cash pacing rules: how buys shrink and space out as cash runs low in a
+ * downtrend. Pure: no I/O, no logging. The caller decides when they apply
+ * (an uptrend bypasses them). An unknown or null level uses Moderate's values.
+ */
+
+/** @typedef {import('./trend-level').Level} Level */
+/** @typedef {import('../types').MacroRegimeMode} MacroRegimeMode */
+
+const DAY_MS = 86_400_000;
+const LADDER_SHARE = { conservative: 0.25, moderate: 0.4, aggressive: 1, maximum: 1 };
+
+/** @param {number|null|undefined} n */
+const isFiniteNumber = (n) => typeof n === 'number' && Number.isFinite(n);
+/** @param {number} n */
+const clamp01 = (n) => Math.min(1, Math.max(0, n));
+
+/**
+ * Fraction of the fund's cash already used, 0..1. Takes the larger of the
+ * allocation against the cap and the shortfall of spendable cash (plus cash
+ * held by resting orders) against the cap. Missing spendable means the cap
+ * alone; an unusable cap means fully used.
+ * @param {{cap: number, allocated: number, spendable: number|null|undefined, restingHolds: number}} input
+ * @returns {number}
+ */
+const computeUsedCash = ({ cap, allocated, spendable, restingHolds }) => {
+  if (!isFiniteNumber(cap) || cap <= 0) return 1;
+  const capUsed = (Number(allocated) || 0) / cap;
+  if (!isFiniteNumber(spendable)) return clamp01(capUsed);
+  const available = spendable + (Number(restingHolds) || 0);
+  return clamp01(Math.max(capUsed, 1 - available / cap));
+};
+
+/**
+ * Reactive size multiplier for the level at the given used-cash fraction.
+ * @param {Level|null} level
+ * @param {number} used
+ * @returns {number}
+ */
+const pacedMultiplier = (level, used) => {
+  if (level === 'aggressive' || level === 'maximum') return 1;
+  const r = 1 - clamp01(used);
+  return level === 'conservative' ? Math.pow(r, 1.5) : r;
+};
+
+/**
+ * Share of remaining cash one ladder may use.
+ * @param {Level|null} level
+ * @returns {number}
+ */
+const ladderShare = (level) => (level && level in LADDER_SHARE ? LADDER_SHARE[level] : LADDER_SHARE.moderate);
+
+/**
+ * Macro multiplier to use so that result x liquidityFactor <= 1. Never raises
+ * it; a multiplier of 0 stays 0.
+ * @param {number} macroSizeMult
+ * @param {number} liquidityFactor
+ * @returns {number}
+ */
+const boostLimitedMult = (macroSizeMult, liquidityFactor) => {
+  if (macroSizeMult <= 0 || !(liquidityFactor > 0) || !Number.isFinite(liquidityFactor)) return macroSizeMult;
+  return Math.min(macroSizeMult, 1 / liquidityFactor);
+};
+
+/**
+ * While pacing is on, MARKUP's shrinking multiplier (strictly between 0 and 1)
+ * is lifted to 1. 0 still pauses entries; other modes are unchanged.
+ * @param {MacroRegimeMode} mode
+ * @param {number} sizeMult
+ * @returns {number}
+ */
+const uptrendMacroMult = (mode, sizeMult) => (mode === 'MARKUP' && sizeMult > 0 && sizeMult < 1 ? 1 : sizeMult);
+
+/**
+ * How much to stretch waits when the paced order is raised to the minimum.
+ * @param {number} desiredUsdc - Paced size before the minimum applies
+ * @param {number} minUsdc
+ * @returns {number} At least 1; Infinity when desiredUsdc <= 0
+ */
+const intervalStretch = (desiredUsdc, minUsdc) => (desiredUsdc > 0 ? Math.max(1, minUsdc / desiredUsdc) : Infinity);
+
+/**
+ * Stretched wait, capped at the larger of 24 hours and the configured wait.
+ * @param {number} ms
+ * @param {number} stretch
+ * @returns {number}
+ */
+const stretchedInterval = (ms, stretch) => (ms <= 0 ? ms : Math.min(ms * stretch, Math.max(DAY_MS, ms)));
+
+module.exports = {
+  computeUsedCash, pacedMultiplier, ladderShare, boostLimitedMult,
+  uptrendMacroMult, intervalStretch, stretchedInterval,
+};
