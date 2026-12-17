@@ -7,7 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { replayAggressiveness, oldSuggestedLevel } = require('../src/regime/aggressiveness-replay');
 const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-contract');
-const { fetchDailyCandles, describeHistory } = require('../scripts/replay-aggressiveness');
+const { fetchDailyCandles, describeHistory, formatReport } = require('../scripts/replay-aggressiveness');
 
 const DAY = 86_400_000;
 const T0 = Date.UTC(2024, 0, 1);
@@ -308,6 +308,34 @@ describe('replay CLI history', () => {
   });
 });
 
+describe('replay report baseline', () => {
+  const results = Object.fromEntries(['fixed-moderate', 'old-suggestion', 'new'].map((mode) => [mode, replay(falling.slice(0, 260), /** @type {any} */ (mode))]));
+  /** @param {string|null} currentLevel @param {{autoFollow: boolean, pacing: boolean}} on */
+  const report = (currentLevel, on) => formatReport({
+    exchange: 'coinbase', pair: 'BTC-USDC', history: 'Daily history: test.',
+    fund: { cap: BASE.cap, baseSize: BASE.baseSize, minSize: BASE.minSize, lookbackDays: 365 },
+    switches: { ...on, macro: true, longTermBias: true },
+    currentLevel, presets: BASE.presets, results, fastest: results,
+  });
+
+  it('calls Fixed Moderate the current setting only at Moderate with both switches off', () => {
+    assert.match(report('moderate', { autoFollow: false, pacing: false }), /Fixed Moderate is this fund's current setting\./);
+  });
+
+  it('says which switches are on otherwise', () => {
+    const follow = report('moderate', { autoFollow: true, pacing: false });
+    assert.doesNotMatch(follow, /Fixed Moderate is this fund's current setting/);
+    assert.match(follow, /Fixed Moderate is not this fund's current setting: Auto-follow is on\./);
+    assert.match(report('moderate', { autoFollow: true, pacing: true }),
+      /Fixed Moderate is not this fund's current setting: Auto-follow and Cash Pacing are on\./);
+    assert.match(report('moderate', { autoFollow: false, pacing: true }),
+      /Fixed Moderate is not this fund's current setting: Cash Pacing is on\./);
+    assert.match(report('aggressive', { autoFollow: false, pacing: true }),
+      /Fixed Moderate is not this fund's current setting: it is at Aggressive, and Cash Pacing is on\./);
+    assert.match(report('moderate', { autoFollow: false, pacing: true }), /Auto-follow off, Cash Pacing on/);
+  });
+});
+
 describe('replay CLI', () => {
   /** @type {string[]} */
   const scratch = [];
@@ -364,6 +392,17 @@ describe('replay CLI', () => {
     assert.match(out, /followed every day with no delay/);
     assert.match(out, /CAUTION and TREND/);
     assert.match(out, /Current level: Custom \(matches no preset\)/);
+    assert.match(out, /Fixed Moderate is not this fund's current setting: it matches no preset\./);
+    assert.match(out, /Auto-follow off, Cash Pacing off/);
+    assert.match(out, /Buys made smaller or later by Cash Pacing/);
+    assert.doesNotMatch(out, /Buys slowed by Cash Pacing/);
+    assert.match(out, /New needs Macro Regime and Long-Term Bias on/);
+    assert.match(out, /This fund: Macro Regime off, Long-Term Bias on\./);
+    assert.match(out, /macro DECLINE/);
+    // The fastest table carries the average and the share of days below 10% too.
+    const fastestBlock = out.slice(out.indexOf('Fastest the buy waits allow'), out.indexOf('Live falls between'));
+    assert.match(fastestBlock, /Average cash left/);
+    assert.match(fastestBlock, /Days below 10% cash/);
     // Main table, then the fastest rows, then notes, then level changes.
     const order = ['Lowest cash left', 'Fastest the buy waits allow', 'Estimates from daily prices', 'Level changes'].map((t) => out.indexOf(t));
     assert.deepEqual([...order].sort((a, b) => a - b), order);

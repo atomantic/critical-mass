@@ -171,19 +171,20 @@ const ROW = {
  *   exchange: string, pair: string, history: string,
  *   fund: {cap: number, baseSize: number, minSize: number, lookbackDays: number},
  *   currentLevel: string|null,
+ *   switches: {autoFollow: boolean, pacing: boolean, macro: boolean, longTermBias: boolean},
  *   presets: Record<string, Record<string, number>>,
  *   results: Record<string, ReplayResult>,
  *   fastest: Record<string, ReplayResult>,
  * }} input - `results` spaced by maxIntervalMs, `fastest` by minIntervalMs
  * @returns {string}
  */
-const formatReport = ({ exchange, pair, history, fund, currentLevel, presets, results, fastest }) => {
+const formatReport = ({ exchange, pair, history, fund, currentLevel, switches, presets, results, fastest }) => {
   const sample = results.new;
   /** @type {Row[]} */
   const rows = [
     ROW.lowest, ROW.end, ROW.average, ROW.below, ROW.first,
     ['Buys', (r) => String(r.buys)],
-    ['Buys slowed by Cash Pacing', (r) => String(r.daily.reduce((sum, day) => sum + day.pacedBuys, 0))],
+    ['Buys made smaller or later by Cash Pacing', (r) => String(r.daily.reduce((sum, day) => sum + day.pacedBuys, 0))],
     ['Sales', (r) => String(r.sells)],
     ['Spent on buys', (r) => money(r.spentUsd)],
     ROW.realized,
@@ -196,15 +197,22 @@ const formatReport = ({ exchange, pair, history, fund, currentLevel, presets, re
   ];
   const width = Math.max(...rows.map(([name]) => name.length)) + 2;
   const waits = (/** @type {string} */ key) => LEVELS.map((level) => `${label(level)} ${duration(presets[level][key])}`).join(', ');
-  const baseline = currentLevel === 'moderate'
+  const onOff = (/** @type {boolean} */ on) => (on ? 'on' : 'off');
+  const switchesOn = [switches.autoFollow && 'Auto-follow', switches.pacing && 'Cash Pacing'].filter(Boolean);
+  const differences = [
+    currentLevel === 'moderate' ? '' : currentLevel ? `it is at ${label(currentLevel)}` : 'it matches no preset',
+    switchesOn.length ? `${switchesOn.join(' and ')} ${switchesOn.length > 1 ? 'are' : 'is'} on` : '',
+  ].filter(Boolean);
+  const baseline = differences.length === 0
     ? 'Fixed Moderate is this fund\'s current setting.'
-    : 'Fixed Moderate is not this fund\'s current setting.';
+    : `Fixed Moderate is not this fund's current setting: ${differences.join(', and ')}.`;
   const lines = [
     `Aggressiveness replay: ${exchange} ${pair}`,
     history,
     `Replay: ${sample.from} to ${sample.to} (${sample.days} days), after the trend's warm-up. Every mode starts that day with ${money(sample.startCash)}.`,
     `Fund: cap ${money(fund.cap)}, base buy ${money(fund.baseSize)}, minimum order ${money(fund.minSize)}, long-term lookback ${fund.lookbackDays} days.`,
-    `Current level: ${currentLevel ? `${label(currentLevel)} (matches the ${label(currentLevel)} preset)` : 'Custom (matches no preset)'}. ${baseline}`,
+    `Current level: ${currentLevel ? `${label(currentLevel)} (matches the ${label(currentLevel)} preset)` : 'Custom (matches no preset)'}; Auto-follow ${onOff(switches.autoFollow)}, Cash Pacing ${onOff(switches.pacing)}.`,
+    baseline,
     `Longest buy waits (maxIntervalMs): ${waits('maxIntervalMs')}.`,
     `Shortest buy waits (minIntervalMs): ${waits('minIntervalMs')}.`,
     '',
@@ -212,16 +220,18 @@ const formatReport = ({ exchange, pair, history, fund, currentLevel, presets, re
     ...table(rows, results, width),
     '',
     'Fastest the buy waits allow: one buy per minIntervalMs, stretched the same way.',
-    ...table([ROW.lowest, ROW.end, ROW.first, ROW.realized, ROW.total], fastest, width),
+    ...table([ROW.lowest, ROW.end, ROW.average, ROW.below, ROW.first, ROW.realized, ROW.total], fastest, width),
     'Live falls between the two on timing: it also buys on volatility, no faster than minIntervalMs, and at least once per maxIntervalMs.',
     '',
     CAVEAT,
     'New = Auto-follow and Cash Pacing both on. Old suggestion = the removed depression-score level (thresholds 0.25, 0.50, 0.75), followed every day with no delay and no pacing.',
+    `New needs Macro Regime and Long-Term Bias on: with either off, Auto-follow and Cash Pacing do nothing. This fund: Macro Regime ${onOff(switches.macro)}, Long-Term Bias ${onOff(switches.longTermBias)}.`,
     'Cash left = the cap minus the cost of what is held. Sales return their proceeds, so profit is reused up to the cap.',
     'Each buy is priced at its day\'s close, every lot sells whole at +1.5% on the first later day whose high reaches it, and no holdback is kept.',
     'Buy size: base buy times the liquidity factor below the average cost of what is held (capped at 1 for New in a downtrend), then Cash Pacing for New.',
     'A level changes only the wait between buys here. Live, it also scales buy size in CAUTION and TREND (at the shipped presets Conservative buys nothing in TREND).',
     'Left out: macro multipliers, the cycle buy limit (maxCycleBuys), fees, ladders and exchange outages.',
+    'Live buys are smaller in the macro DECLINE mode (0.4x by default), so spending in falls can be overstated here, for New most of all.',
   ];
   for (const [mode, name] of MODES) {
     const r = results[mode];
@@ -304,6 +314,12 @@ const main = async () => {
   console.log(formatReport({
     exchange, pair, history, fund, presets,
     currentLevel: detectLevelByValues(regime, presets),
+    switches: {
+      autoFollow: regime.aggressivenessAutoFollow === true,
+      pacing: regime.autoAggressivenessEnabled === true,
+      macro: regime.macroEnabled === true,
+      longTermBias: regime.longTermBiasEnabled !== false,
+    },
     results: run('maxIntervalMs'),
     fastest: run('minIntervalMs'),
   }));
