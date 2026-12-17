@@ -354,7 +354,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Apply the recommended aggressiveness level automatically.',
   },
   {
-    key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
+    key: 'cashPacingEnabled', default: false, type: 'boolean',
     card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Cash Pacing',
     hint: 'Unless the long-term trend is up, make buys smaller, then less frequent, as cash runs low. Aggressive and Maximum are never slowed, even in a downtrend.',
   },

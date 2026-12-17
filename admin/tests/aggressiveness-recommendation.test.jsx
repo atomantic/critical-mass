@@ -108,11 +108,11 @@ describe('the two switches', () => {
     await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalledTimes(2))
     expect(puts(fetchMock).map(([, o]) => JSON.parse(o.body))).toEqual([
       { regime: { aggressivenessAutoFollow: true } },
-      { regime: { autoAggressivenessEnabled: true } },
+      { regime: { cashPacingEnabled: true } },
     ])
     // The switch follows the refetched config, not the click.
     expect(screen.getByRole('switch', { name: 'Cash Pacing' }).getAttribute('aria-checked')).toBe('false')
-    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true }} />)
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, cashPacingEnabled: true }} />)
     expect(screen.getByRole('switch', { name: 'Cash Pacing' }).getAttribute('aria-checked')).toBe('true')
   })
 
@@ -170,7 +170,7 @@ describe('the two switches', () => {
     const view = render(<LongTermBiasPanel {...props} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Cash Pacing' }))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Nope.'))
-    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true }} />)
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, cashPacingEnabled: true }} />)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -188,9 +188,9 @@ describe('the two switches', () => {
     const props = baseProps()
     const view = render(<LongTermBiasPanel {...props} />)
     expect(screen.queryByText(line)).toBeNull()
-    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true }} />)
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, cashPacingEnabled: true }} />)
     expect(screen.getByText(line)).toBeTruthy()
-    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, autoAggressivenessEnabled: true, aggressivenessAutoFollow: true }} />)
+    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, cashPacingEnabled: true, aggressivenessAutoFollow: true }} />)
     expect(screen.queryByText(line)).toBeNull()
   })
 
@@ -218,7 +218,7 @@ describe('the two switches', () => {
 describe('current pacing', () => {
   const pacing = (over) => aggressivenessStatus({ pacing: { enabled: true, multiplier: 1, ladderShare: 1, ...over } })
   const show = (status, config = {}) => render(<LongTermBiasPanel {...baseProps()}
-    config={{ aggressiveness: 'moderate', kFactor: 0.65, autoAggressivenessEnabled: true, ...config }} aggressiveness={status} />)
+    config={{ aggressiveness: 'moderate', kFactor: 0.65, cashPacingEnabled: true, ...config }} aggressiveness={status} />)
 
   it('shows the size multiplier and ladder share when buys are slowed', () => {
     show(pacing({ multiplier: 0.35, ladderShare: 0.25 }))

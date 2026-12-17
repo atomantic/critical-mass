@@ -53,7 +53,7 @@ it('describes the best-bid offset and configurable Harvest Scale', () => {
 
 it('advises a manual preset switch even while Cash Pacing is on', () => {
   const addToast = vi.fn()
-  const config = { aggressiveness: 'moderate', autoAggressivenessEnabled: true }
+  const config = { aggressiveness: 'moderate', cashPacingEnabled: true }
   const presets = { moderate: { kFactor: 2 }, aggressive: { kFactor: 3 }, conservative: { kFactor: 4 } }
   const aggressiveness = {
     active: true, used: 0.2, pacing: { enabled: true, multiplier: 1, ladderShare: 1 },
@@ -70,7 +70,7 @@ it('advises a manual preset switch even while Cash Pacing is on', () => {
 })
 
 it('explains that the suggestion delay controls advisories beside the Cash Pacing setting', () => {
-  const regimeConfig = { macroEnabled: true, autoAggressivenessEnabled: true }
+  const regimeConfig = { macroEnabled: true, cashPacingEnabled: true }
   const defaults = {}
   render(<MacroRegimeCard
     regimeConfig={regimeConfig} defaults={defaults}

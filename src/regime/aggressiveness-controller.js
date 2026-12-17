@@ -184,7 +184,7 @@ const createAggressivenessController = ({
     restingHolds: getRestingHolds(),
   });
 
-  const isPacing = () => config.autoAggressivenessEnabled === true && isActive();
+  const isPacing = () => config.cashPacingEnabled === true && isActive();
   const isUptrend = () => isActive() && trendIsUp(trend);
   const isDowntrend = () => isActive() && trendIsDown(trend);
   const getPaceMultiplier = () => (!isPacing() || isUptrend() ? 1 : pacedMultiplier(currentLevel, getUsed()));
@@ -470,7 +470,7 @@ const createAggressivenessController = ({
     used: getUsed(),
     autoFollow: isFollowing(),
     pacing: {
-      enabled: config.autoAggressivenessEnabled === true,
+      enabled: config.cashPacingEnabled === true,
       multiplier: getPaceMultiplier(),
       ladderShare: getLadderShare(),
     },

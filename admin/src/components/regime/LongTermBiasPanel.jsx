@@ -12,7 +12,7 @@ import { RECOMMENDED_AGGRESSIVENESS_TOOLTIP } from './regimeTooltips'
 
 const fieldHint = (key) => REGIME_FIELDS.find(field => field.key === key)?.hint
 const AUTO_FOLLOW_HINT = fieldHint('aggressivenessAutoFollow')
-const CASH_PACING_HINT = fieldHint('autoAggressivenessEnabled')
+const CASH_PACING_HINT = fieldHint('cashPacingEnabled')
 const NEUTRAL_STYLE = { border: 'border-gray-700', bg: 'bg-gray-900/40', text: 'text-gray-300' }
 
 const yesNo = (value) => (value ? 'Yes' : 'No')
@@ -59,7 +59,7 @@ export default function LongTermBiasPanel({ aggressiveness, isRunning, bias, con
   const [saving, setSaving] = useState(null)
   const [switchError, setSwitchError] = useState(null)
   const seenAdvisories = useRef(new Set())
-  useEffect(() => { setSwitchError(null) }, [config?.aggressivenessAutoFollow, config?.autoAggressivenessEnabled, exchange, pairQuery])
+  useEffect(() => { setSwitchError(null) }, [config?.aggressivenessAutoFollow, config?.cashPacingEnabled, exchange, pairQuery])
   const recommendation = aggressiveness?.recommendation
   const recommended = recommendation?.level || null
   const advisory = aggressiveness?.advisory
@@ -243,15 +243,15 @@ export default function LongTermBiasPanel({ aggressiveness, isRunning, bias, con
           hint={inactiveHint || (customized && !following ? 'Apply an aggressiveness level first.' : AUTO_FOLLOW_HINT)}
         />
         <ToggleSwitch
-          name="autoAggressivenessEnabled"
+          name="cashPacingEnabled"
           label="Cash Pacing"
-          checked={config?.autoAggressivenessEnabled === true}
+          checked={config?.cashPacingEnabled === true}
           disabled={switchesDisabled}
-          onChange={(next) => handleSwitch('autoAggressivenessEnabled', 'Cash Pacing', next)}
+          onChange={(next) => handleSwitch('cashPacingEnabled', 'Cash Pacing', next)}
           hint={inactiveHint || CASH_PACING_HINT}
         />
         {pacing && <div className="text-2xs text-cyan-300">{pacingText(pacing)}</div>}
-        {!inactiveReason && following !== (config?.autoAggressivenessEnabled === true) && (
+        {!inactiveReason && following !== (config?.cashPacingEnabled === true) && (
           <div className="text-2xs text-gray-400">Auto-follow and Cash Pacing work best together.</div>
         )}
         {switchError && <div role="alert" className="text-2xs text-red-400">{switchError}</div>}

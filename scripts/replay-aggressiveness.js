@@ -316,7 +316,7 @@ const main = async () => {
     currentLevel: detectLevelByValues(regime, presets),
     switches: {
       autoFollow: regime.aggressivenessAutoFollow === true,
-      pacing: regime.autoAggressivenessEnabled === true,
+      pacing: regime.cashPacingEnabled === true,
       macro: regime.macroEnabled === true,
       longTermBias: regime.longTermBiasEnabled !== false,
     },

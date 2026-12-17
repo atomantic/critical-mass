@@ -119,7 +119,7 @@ describe('disclosure cards', () => {
     stub()
     // Auto-switch exposes the ladder settings while reactive mode still shows tail events.
     const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true,
-      autoAggressivenessEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true,
+      cashPacingEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true,
       recoveryTargetsEnabled: true }
     await mount(regime)
     render(<AggressivenessControl config={regime} presets={{}} />)

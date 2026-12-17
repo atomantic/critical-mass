@@ -12,11 +12,17 @@ const { REGIME_DEFAULTS, MERGE_PROXIMITY_BOUNDS } = require('../../shared/regime
 const DEFAULT_MAX_USDC_DEPLOYED = REGIME_DEFAULTS.maxUsdcDeployed;
 // Legacy input remains readable for the engine's startup warning.
 const LEGACY_CELESTIAL_FLAG = 'celestialEnabled';
+// The old Auto Aggressiveness switch. Cash Pacing has its own key
+// (cashPacingEnabled), so an old config, a backup or a rolled-back build never
+// reads one as the other. The raw value stays readable for the engine's
+// startup notice until the next settings save drops it.
+const LEGACY_AUTO_AGGRESSIVENESS_FLAG = 'autoAggressivenessEnabled';
 // Retired no-op settings, dropped on load and save and accepted in old archives:
-// TP Update Threshold (#2578), and the Auto Aggressiveness multiplier range and
-// capital governor that Cash Pacing replaced.
+// TP Update Threshold (#2578), and the Auto Aggressiveness switch, multiplier
+// range and capital governor that Cash Pacing replaced.
 const RETIRED_REGIME_SETTINGS = Object.freeze([
   'tpUpdateThresholdPct',
+  LEGACY_AUTO_AGGRESSIVENESS_FLAG,
   'autoAggressivenessMinMult', 'autoAggressivenessMaxMult',
   'autoAggressivenessGovernorStart', 'autoAggressivenessGovernorEnd',
 ]);
@@ -339,6 +345,7 @@ const normalizeExchangeBlock = (exchangeBlock) => {
 
 module.exports = {
   LEGACY_CELESTIAL_FLAG,
+  LEGACY_AUTO_AGGRESSIVENESS_FLAG,
   RETIRED_REGIME_SETTINGS,
   DEFAULTS,
   REGIME_DEFAULTS,

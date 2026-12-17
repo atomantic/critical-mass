@@ -54,7 +54,7 @@ const setup = async ({
   Object.assign(eng._getConfig(), {
     ...DEFAULT_AGGRESSIVENESS_PRESETS[level], aggressiveness: level,
     entryMode: 'reactive', ladderAutoSwitch: false,
-    macroEnabled: true, longTermBiasEnabled: true, autoAggressivenessEnabled: pacing,
+    macroEnabled: true, longTermBiasEnabled: true, cashPacingEnabled: pacing,
     maxUsdcDeployed: 1000, depositedCapital: 1000, baseSizeUsdc: 200, minOrderSizeUsdc: 25,
     maxAssetExposure: 0, maxCycleBuys: 100, maxOpenOrders: 50, cycleResetHours: 0,
     ladderSizeMode: 'fibonacci', ladderMaxAthDropPct: 80,
@@ -855,9 +855,21 @@ describe('a fund that would ladder keeps ladder mode after a Cash Pacing single 
 
 describe('retired Auto Aggressiveness settings', () => {
   const RETIRED = {
+    autoAggressivenessEnabled: true,
     autoAggressivenessMinMult: 3, autoAggressivenessMaxMult: 0.2,
     autoAggressivenessGovernorStart: 0.9, autoAggressivenessGovernorEnd: 0.1,
   };
+
+  it('leaves Cash Pacing off for a fund that had the old Auto Aggressiveness switch on', async () => {
+    const { resolveRegimeConfig } = require('../src/config/config-schema');
+    const loaded = resolveRegimeConfig({ regime: { autoAggressivenessEnabled: true } });
+    assert.equal(loaded.cashPacingEnabled, false);
+    assert.equal('autoAggressivenessEnabled' in loaded, false);
+    // Conservative in a downtrend at 90% used would buy $25 while pacing: $100 unpaced.
+    const fund = await setup({ level: 'conservative', trend: 'down', wallet: 101, config: { autoAggressivenessEnabled: true } });
+    assert.equal(fund.eng.getStatus().aggressiveness.pacing.enabled, false);
+    assert.equal(await fund.enter(), 100);
+  });
 
   it('ignores retired multiplier and governor values stored in config', async () => {
     const { resolveRegimeConfig } = require('../src/config/config-schema');

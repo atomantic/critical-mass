@@ -19,7 +19,7 @@ const { getAdapter } = require('../adapters');
 const {
   getRegimeConfig, updateRegimeConfig, updateRegimeConfigIf, getBaseCurrency, getQuoteCurrency, getAggressivenessPresets,
 } = require('../config/config-utils');
-const { LEGACY_CELESTIAL_FLAG } = require('../config/config-schema');
+const { LEGACY_CELESTIAL_FLAG, LEGACY_AUTO_AGGRESSIVENESS_FLAG } = require('../config/config-schema');
 const { createFillLedger, FillValidationError } = require('../ledger/fill-ledger');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('../ledger/buy-fill-correction');
 const { applySellCorrectionCapital } = require('../ledger/sell-fill-correction');
@@ -899,6 +899,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const startImpl = async () => {
     if (exchangeConfig.regime?.[LEGACY_CELESTIAL_FLAG] === false) {
       logger.warn('The Enable Celestial Bodies setting was removed. Celestial bodies are now always shown.');
+    }
+    if (exchangeConfig.regime?.[LEGACY_AUTO_AGGRESSIVENESS_FLAG] === true) {
+      logger.warn('The Auto Aggressiveness setting was removed. Cash Pacing replaces it and is off for this fund: turn it on in the Recommended Aggressiveness panel to use it.');
     }
     logger.info(`🚀 [${exchange}] ${modeLabel}Starting regime engine for ${productId}`);
 

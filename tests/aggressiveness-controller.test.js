@@ -55,7 +55,7 @@ const presets = () => structuredClone(DEFAULT_AGGRESSIVENESS_PRESETS);
 const setup = (options = {}) => {
   /** @type {Record<string, any>} */
   const config = {
-    macroEnabled: true, longTermBiasEnabled: true, aggressivenessAutoFollow: true, autoAggressivenessEnabled: false,
+    macroEnabled: true, longTermBiasEnabled: true, aggressivenessAutoFollow: true, cashPacingEnabled: false,
     maxUsdcDeployed: 1000, baseSizeUsdc: 50, aggressivenessSuggestionHours: 6, macroUpdateIntervalMs: 300_000,
     ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, aggressiveness: 'moderate',
     ...options.config,
@@ -284,7 +284,7 @@ describe('recommended level', () => {
 
   it('keeps sizing from the daily trend when the macro update fails', async () => {
     const { controller } = setup({
-      config: { aggressivenessAutoFollow: false, autoAggressivenessEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
+      config: { aggressivenessAutoFollow: false, cashPacingEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
       candles: CANDLES.rising, allocated: 900,
     });
     await controller.refresh(true);
@@ -355,7 +355,7 @@ describe('recommended level', () => {
     const cases = [[{ macroEnabled: false }, 'Macro Regime is off'], [{ longTermBiasEnabled: false }, 'Long-Term Bias is off']];
     for (const [off, reason] of cases) {
       const { controller, config, saves, state } = setup({
-        config: { ...off, autoAggressivenessEnabled: true }, candles: CANDLES.rising,
+        config: { ...off, cashPacingEnabled: true }, candles: CANDLES.rising,
       });
       const before = { ...config };
       await controller.refresh(true);
@@ -643,7 +643,7 @@ describe('sizing getters', () => {
     assert.equal(off.controller.getLadderShare(), 1);
 
     const down = setup({
-      config: { aggressivenessAutoFollow: false, autoAggressivenessEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
+      config: { aggressivenessAutoFollow: false, cashPacingEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
       candles: CANDLES.falling, allocated: 500,
     });
     await down.controller.refresh(true);
@@ -656,7 +656,7 @@ describe('sizing getters', () => {
     assert.deepEqual(pacing, { enabled: true, multiplier: pacedMultiplier('conservative', 0.5), ladderShare: 0.25 });
 
     const up = setup({
-      config: { aggressivenessAutoFollow: false, autoAggressivenessEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
+      config: { aggressivenessAutoFollow: false, cashPacingEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
       candles: CANDLES.rising, allocated: 950,
     });
     await up.controller.refresh(true);
@@ -665,7 +665,7 @@ describe('sizing getters', () => {
     assert.equal(up.controller.getLadderShare(), 1);
 
     const unknown = setup({
-      config: { aggressivenessAutoFollow: false, autoAggressivenessEnabled: true },
+      config: { aggressivenessAutoFollow: false, cashPacingEnabled: true },
       candles: CANDLES.short, allocated: 500,
     });
     await unknown.controller.refresh(true);

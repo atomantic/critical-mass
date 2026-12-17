@@ -202,7 +202,7 @@ it('saves Long-Term Bias and Cash Pacing edits from the shared defaults', async 
   expect(screen.getByText('4 changed from default')).toBeTruthy()
   await save({ regime: {
     longTermBiasEnabled: true, longTermLookbackDays: 480, longTermUpdateIntervalMs: 5400000,
-    autoAggressivenessEnabled: true,
+    cashPacingEnabled: true,
   } })
 })
 
