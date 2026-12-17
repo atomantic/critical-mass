@@ -54,14 +54,28 @@ const targetFor = (votes, deepBelow, shortTermBullish) => {
 };
 
 /**
+ * Candles with a finite, positive close and a finite timestamp, oldest first,
+ * one per timestamp (the last wins).
+ * @template {Candle} T
+ * @param {T[]} candles
+ * @returns {T[]}
+ */
+const usableCandles = (candles) => {
+  /** @type {Map<number, T>} */
+  const byTs = new Map();
+  for (const c of candles) {
+    if (Number.isFinite(c?.timestamp) && Number.isFinite(c.close) && c.close > 0) byTs.set(c.timestamp, c);
+  }
+  return [...byTs.values()].sort((a, b) => a.timestamp - b.timestamp);
+};
+
+/**
  * @param {Candle[]} candles
  * @param {number} nowMs
  * @returns {TrendResult}
  */
 const computeTrendLevel = (candles, nowMs) => {
-  const closes = candles
-    .filter((c) => c.timestamp + DAY_MS <= nowMs)
-    .sort((a, b) => a.timestamp - b.timestamp);
+  const closes = usableCandles(candles).filter((c) => c.timestamp + DAY_MS <= nowMs);
   if (closes.length < MIN_CLOSES) return notReady('short_history');
   const asOf = closes[closes.length - 1].timestamp;
   if (asOf + DAY_MS < nowMs - MAX_STALE_MS) return notReady('stale', asOf);
@@ -153,4 +167,4 @@ const createCashGate = () => {
   return Object.assign(step, { peek: apply });
 };
 
-module.exports = { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };
+module.exports = { computeTrendLevel, usableCandles, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };

@@ -79,17 +79,21 @@ const uptrendMacroMult = (mode, sizeMult) => (mode === 'MARKUP' && sizeMult > 0 
  * How much to stretch waits when the paced order is raised to the minimum.
  * @param {number} desiredUsdc - Paced size before the minimum applies
  * @param {number} minUsdc
- * @returns {number} At least 1; Infinity when desiredUsdc <= 0
+ * @returns {number} At least 1; Infinity when desiredUsdc <= 0; 1 for a non-finite input
  */
-const intervalStretch = (desiredUsdc, minUsdc) => (desiredUsdc > 0 ? Math.max(1, minUsdc / desiredUsdc) : Infinity);
+const intervalStretch = (desiredUsdc, minUsdc) => {
+  if (!isFiniteNumber(desiredUsdc) || !isFiniteNumber(minUsdc)) return 1;
+  return desiredUsdc > 0 ? Math.max(1, minUsdc / desiredUsdc) : Infinity;
+};
 
 /**
  * Stretched wait, capped at the larger of 24 hours and the configured wait.
+ * A stretch that is not above 1 (NaN included) leaves the wait unchanged.
  * @param {number} ms
  * @param {number} stretch
  * @returns {number}
  */
-const stretchedInterval = (ms, stretch) => (ms <= 0 ? ms : Math.min(ms * stretch, Math.max(DAY_MS, ms)));
+const stretchedInterval = (ms, stretch) => (ms > 0 && stretch > 1 ? Math.min(ms * stretch, Math.max(DAY_MS, ms)) : ms);
 
 /**
  * A reactive entry's size request after Cash Pacing, and how much to stretch

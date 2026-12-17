@@ -282,6 +282,10 @@ describe('recommended level', () => {
     assert.equal(fund.config.kFactor, DEFAULT_AGGRESSIVENESS_PRESETS.conservative.kFactor);
     assert.deepEqual(fund.saves, [{ aggressiveness: 'conservative' }]);
     assert.match(String(fund.controller.getStatus().recommendation?.reason), /^Moderate: .* \(waiting for a wallet balance\)$/);
+    // The change names the level it set, not the one it is waiting to raise to.
+    assert.deepEqual(changed(fund.events).map(e => e.data.reason), [
+      'Kept Conservative, the level its values match, until a wallet balance is read (recommended Moderate: 2 of 3 long-term trend signals are up)',
+    ]);
   });
 
   it('is inactive with a reason when macro or long-term bias is off', async () => {

@@ -427,6 +427,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (positionState.pendingEntryOrders?.length > 0) {
       positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter(e => e.orderId !== orderId);
     }
+    // A Cash Pacing single order cancelled empty did not open the position:
+    // a flat fund with no entry left resting is not a ladder cycle.
+    if (positionState.ladderFallbackOpened && !(positionState.totalAsset > 0)
+      && !(positionState.pendingEntryOrders?.length > 0) && !(orderExecutor.getPendingCounts().entries > 0)) {
+      positionState.ladderFallbackOpened = false;
+      if (!isDryRun) saveLiveStateGuarded('entry-cancelled');
+    }
     if (positionState.pendingLadderOrders?.length > 0) {
       const before = positionState.pendingLadderOrders.length;
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);

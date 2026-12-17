@@ -1,6 +1,6 @@
 # Trend-Led Aggressiveness and Cash Pacing
 
-The Long-Term Bias panel recommends an aggressiveness level from the long-term price trend and from how much of the fund's cash is used. Two per-fund switches act on it, both off by default:
+The **Recommended Aggressiveness** panel on the fund page recommends an aggressiveness level from the long-term price trend and from how much of the fund's cash is used. Two per-fund switches act on it, both off by default:
 
 - **Auto-follow Recommendation** (`aggressivenessAutoFollow`): the running engine applies the recommended level.
 - **Cash Pacing** (`autoAggressivenessEnabled`): buys shrink, then space out, as cash runs low.
@@ -61,22 +61,22 @@ Let `r` = 1 − used cash. The level is the fund's current level; a customized f
 | Maximum | 1 | 100% |
 
 - **Uptrend** (target Aggressive or Maximum): pacing does nothing at any level. Size multiplier 1, normal waits, whole ladder budget. A MARKUP macro multiplier above 0 and below 1 is raised to 1. A multiplier of 0 still pauses entries.
-- **Downtrend** (target Conservative): the macro size multiplier is lowered so that macro times the liquidity factor is at most 1, so averaging-down boosts cannot enlarge a buy.
+- **Downtrend** (target Conservative): the macro size multiplier is lowered so that macro times the liquidity factor is at most 1, so averaging-down boosts cannot enlarge a buy. This cap applies at every level while Cash Pacing is on, including a hand-set Aggressive or Maximum.
 - **Minimum order:** a size that pacing pushed below the minimum order is placed at the minimum, and `minIntervalMs` and `maxIntervalMs` are multiplied by the minimum over the paced size. Neither wait goes past the larger of 24 hours and its configured value. A size that is below the minimum without pacing keeps its normal wait.
 - **Ladders:** the share applies to the budget before the ladder is built, for automatic placement, previews and rebuilds. After a ladder's rungs fill, the next may use the same share of what is left, even in the same cycle. Resting ladders are never resized.
 - **Single-order fallback:** when the share is below `baseSizeUsdc`, the budget still holds a minimum order, and the share is smaller than the budget, a ladder fund places one reactive order on the stretched wait instead (`evaluateReactiveEntry({ fallback: true })` in `src/regime/regime-entry.js`). The order re-checks on a fresh wallet reading and is skipped if the ladder should decide. If it opens the position, `ladderFallbackOpened` keeps the cycle in ladder mode until the cycle resets. Preview and manual rebuild report that the share is too small.
 - With no trend reading (short or stale history, failed update), pacing applies by the fund's level, without the downtrend boost cap.
 - Existing caps, risk checks, wallet limits and the one-third-of-remaining limit per order still apply.
 
-An entry that pacing touched logs `pace=×<multiplier>` and sets `paceMult` on `entry_placed`.
+While Cash Pacing is on, every entry logs `pace=×<multiplier>` (×1.00 when pacing did not slow it). `entry_placed` always carries `paceMult` (1 while Cash Pacing is off).
 
 ## Limits
 
-- Pacing slows buys and never stops them: the minimum order is always placed, on a longer wait.
+- Pacing alone never stops buys: a size it cuts below the minimum order is raised to the minimum, on a longer wait. Buys still stop when the cash is gone, when a regime or macro size of 0 pauses entries, or when another guard (caps, risk checks, wallet limits) blocks them.
 - It is not a spending cap. Repeated ladders can still spend most of the cash in a long fall.
 - A confirmed uptrend uses cash freely, so little may be left when a bear market starts.
-- Aggressive and Maximum set by hand are never slowed, even in a downtrend.
-- The 90% rule and the 7-close delay were fitted to a few months of prices. They produce false starts and late turns, and nothing here predicts a bottom or a top.
+- Aggressive and Maximum set by hand are not slowed in a downtrend: their size multiplier is 1 and their ladder share 100%. Only the downtrend boost cap applies to them.
+- The 90% rule was chosen after seeing one price fall, in under five months of history. The 7-close delay is a design choice. Both produce false starts and late turns, and nothing here predicts a bottom or a top.
 - It does not change accounting, resting orders or take-profits, though a level change applies `mergeProximityScale` like a manual change.
 
 ## Retired settings
@@ -104,4 +104,10 @@ node scripts/replay-aggressiveness.js --exchange <coinbase|gemini|cryptocom> --p
 
 It is read-only and needs no API keys. It reads the fund's saved config (cap, base buy, minimum order, presets) and public daily candles, or a JSON file with `--candles`. `--days` (default 1095, at most 3650) applies to the exchange fetch. It reports how many days of history it covered, and it starts after the trend's 220-day warm-up. For each mode it prints level over time, estimated cash used and lowest cash left (`src/regime/aggressiveness-replay.js`).
 
-Its figures are estimates. It leaves out intraday fills, fees, ladders and volatility scaling, and it uses no macro multiplier. Buys are priced at the day's close, and each lot sells whole at +1.5% on the first later day whose high reaches it. Review it before turning either switch on.
+Its figures are estimates. What it leaves out that matters most:
+
+- **Macro multipliers.** Live buys are smaller in the macro DECLINE mode (0.4× by default), so the replay can overstate spending in a fall, for the new rules most of all.
+- **CAUTION and TREND size scaling.** A level changes only the wait between buys in the replay. Live, it also scales buy size in CAUTION and TREND (at the shipped presets, Conservative buys nothing in TREND).
+- **`maxCycleBuys`.** The replay has no limit on buys per cycle.
+
+It also leaves out intraday fills, fees, ladders and volatility scaling. Buys are priced at the day's close, and each lot sells whole at +1.5% on the first later day whose high reaches it. Review it before turning either switch on.

@@ -148,6 +148,31 @@ describe('computeTrendLevel', () => {
     assert.deepEqual(computeTrendLevel(candles, now), first);
     assert.deepEqual(computeTrendLevel(candles.slice().reverse(), now), first);
   });
+
+  it('ignores candles without a usable close', () => {
+    const closes = rising(300);
+    const now = nowAfter(300);
+    const base = computeTrendLevel(candlesOf(closes), now);
+    // Older than every good close: kept, a NaN would poison every running sum.
+    const bad = [NaN, Infinity, 0, -5, undefined, null, '120'].map((close, i) => ({ timestamp: T0 - (i + 1) * DAY, close }));
+    assert.deepEqual(computeTrendLevel(/** @type {any} */ ([...bad, ...candlesOf(closes)]), now), base);
+    // Too few usable closes is short history, never a NaN reading.
+    const holed = candlesOf(closes.map((c, i) => (i % 2 ? NaN : c)));
+    assert.equal(computeTrendLevel(holed, now).reason, 'short_history');
+    assert.deepEqual(computeTrendLevel(candlesOf([...closes.slice(0, 250), ...range(50, () => 0)]), now).asOf, T0 + 249 * DAY);
+  });
+
+  it('counts a repeated timestamp once, keeping the last', () => {
+    const closes = rising(300);
+    const now = nowAfter(300);
+    const base = computeTrendLevel(candlesOf(closes), now);
+    const candles = candlesOf(closes);
+    const doubled = [...candles.slice(0, 250), { timestamp: candles[249].timestamp, close: 1 }, { ...candles[249] }, ...candles.slice(250)];
+    assert.deepEqual(computeTrendLevel(doubled, now), base);
+    // MIN_CLOSES - 1 days, one of them twice: still short.
+    const short = candlesOf(rising(MIN_CLOSES - 1));
+    assert.equal(computeTrendLevel([...short, short[100]], nowAfter(MIN_CLOSES)).reason, 'short_history');
+  });
 });
 
 describe('createCashGate', () => {

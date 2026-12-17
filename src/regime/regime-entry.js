@@ -686,6 +686,10 @@ const createEntryEvaluator = ({
     // the catch-the-dip intent. Floor orderStaleMs, cap maxIntervalMs.
     const entryStaleMs = computeAdaptiveStaleMs(effectiveOffsetBps, ctx.marketState.atr1m, ctx.marketState.lastPrice, config);
 
+    // Read before the placement await: a fill booked during it must not hide
+    // that this order opened the position.
+    const opensPosition = !(positionState.totalAsset > 0);
+
     // Place entry with dynamic offset
     let result;
     try {
@@ -725,7 +729,7 @@ const createEntryEvaluator = ({
       // The order that opens the position decides the cycle's mode: a single
       // order in place of a ladder keeps it a ladder cycle (saved with the
       // order below, so a fill booked after a restart still finds it).
-      if (!(positionState.totalAsset > 0)) positionState.ladderFallbackOpened = fallback;
+      if (opensPosition) positionState.ladderFallbackOpened = fallback;
 
       // Persist entry order to state for recovery across restarts
       if (!isDryRun) {

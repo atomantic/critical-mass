@@ -118,3 +118,22 @@ test('pacedEntryRequest keeps a size that rounds to nothing without pacing at no
   assert.deepEqual(pacedEntryRequest({ sizeUsdc: 50, sizeMult: 0, paceMult: 0.5, minSize: 5 }),
     { request: { sizeUsdc: 50, sizeMult: 0 }, stretch: 1 });
 });
+
+test('the stretch helpers never stretch on a non-finite input', () => {
+  for (const bad of [NaN, undefined, null]) {
+    const n = /** @type {any} */ (bad);
+    assert.equal(intervalStretch(n, 25), 1);
+    assert.equal(intervalStretch(5, n), 1);
+    assert.equal(stretchedInterval(180000, n), 180000);
+  }
+  assert.equal(intervalStretch(Infinity, 25), 1);
+  assert.equal(intervalStretch(5, Infinity), 1);
+  assert.equal(intervalStretch(-Infinity, 25), 1);
+});
+
+test('boostLimitedMult x the factor never exceeds 1 through rounding', () => {
+  for (let i = 1; i <= 20000; i++) {
+    const factor = 1 + i / 7919;
+    assert.ok(boostLimitedMult(1.3, factor) * factor <= 1, String(factor));
+  }
+});

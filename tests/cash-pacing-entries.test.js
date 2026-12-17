@@ -590,6 +590,89 @@ describe('a fund that would ladder keeps ladder mode after a Cash Pacing single 
     assert.deepEqual([after.ladders.length, after.bids.length], [1, 0]);
   });
 
+  it('keeps ladder mode after the real offline booking of a single order that filled while stopped', async () => {
+    const pair = `__pacing_${seq++}__`;
+    const before = await fallbackFund({ pair });
+    assert.equal(await before.enter(), 60);
+
+    const after = await fallbackFund({ pair, wallet: 100_000 });
+    after.eng._test.loadLiveState();
+    after.eng._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+    const qty = 0.6;
+    after.eng._test.setAdapter({
+      getAccountBalance: async () => ({ available: after.state.wallet }),
+      getOpenOrders: async () => [],
+      getOrder: async () => ({ status: 'FILLED', filledSize: qty, filledValue: 59.94, averageFilledPrice: 99.9 }),
+      getOrderFills: async (/** @type {string} */ orderId) => [{
+        tradeId: `${orderId}-t1`, orderId, side: 'buy', price: '99.9', size: String(qty),
+        totalCommission: '0', rebate: '0', tradeTime: new Date().toISOString(),
+      }],
+      cancelOrder: async () => ({ success: false }),
+    });
+    const base = after.eng._test.getOrderExecutor();
+    after.eng._test.setOrderExecutor({
+      ...base,
+      getPendingEntries: () => new Map([['bid-1', { type: 'entry', sizeUsdc: 60, placedAt: Date.now() - 5000 }]]),
+      getOrderPlacedAt: () => null,
+      markSettled: () => {},
+      removeBodyTracking: () => {},
+      handleOrderFill: () => {},
+      cancelBodyTpOrder: async () => ({ cancelled: true }),
+      placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
+      getPendingOrdersList: () => [],
+      isLadderOrder: () => false,
+    });
+
+    assert.equal((await after.eng._test.checkOfflineOrderFills()).entriesFilled, 1);
+    assert.ok(after.pos.totalAsset > 0, String(after.pos.totalAsset));
+    assert.equal(after.pos.ladderFallbackOpened, true);
+    assert.equal(modeOf(after), 'ladder');
+    after.eng._test.setOrderExecutor(base);
+    await after.enter();
+    assert.deepEqual([after.ladders.length, after.bids.length], [1, 0]);
+  });
+
+  it('sets the marker on a flat fund even when a fill is booked while the order is being placed', async () => {
+    const fund = await fallbackFund();
+    const executor = fund.eng._test.getOrderExecutor();
+    const place = executor.placeEntryBid;
+    executor.placeEntryBid = async (/** @type {number} */ sizeUsdc) => {
+      const result = await place(sizeUsdc);
+      fill(fund, sizeUsdc);
+      return result;
+    };
+    assert.equal(await fund.enter(), 60);
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    assert.equal(modeOf(fund), 'ladder');
+  });
+
+  it('clears the marker when the opening single order is cancelled with no fill, and keeps it on a partial', async () => {
+    const pair = `__pacing_${seq++}__`;
+    const fund = await fallbackFund({ pair });
+    assert.equal(await fund.enter(), 60);
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+
+    // Another single order still rests: kept.
+    fund.pos.pendingEntryOrders.push({ orderId: 'bid-other', price: 99.9 });
+    fund.eng._test.handleEntryCancelled('bid-other', { filledSize: 0 });
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    fund.pos.pendingEntryOrders.push({ orderId: 'bid-other', price: 99.9 });
+    fund.eng._test.handleEntryCancelled('bid-1', { filledSize: 0 });
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    fund.eng._test.handleEntryCancelled('bid-other', { filledSize: 0 });
+    assert.equal(fund.pos.ladderFallbackOpened, false);
+    // Saved with the cancel.
+    const reloaded = await fallbackFund({ pair });
+    reloaded.eng._test.loadLiveState();
+    assert.equal(reloaded.pos.ladderFallbackOpened, false);
+
+    // A cancel that carries a fill keeps it: the fill is booked next.
+    const partial = await fallbackFund();
+    assert.equal(await partial.enter(), 60);
+    partial.eng._test.handleEntryCancelled('bid-1', { filledSize: 0.1 });
+    assert.equal(partial.pos.ladderFallbackOpened, true);
+  });
+
   it('treats an auto-switched ladder the same after volatility calms', async () => {
     const fund = await fallbackFund({ config: { entryMode: 'reactive', ladderAutoSwitch: true, ladderAutoSwitchVolMult: 2 } });
     fund.eng._getMarketState().realizedVol = 0.03;

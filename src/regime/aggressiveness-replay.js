@@ -28,7 +28,7 @@
  */
 
 const { AGGRESSIVENESS_LEVELS, REGIME_DEFAULTS } = require('../../shared/regime-fields.mjs');
-const { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES } = require('./trend-level');
+const { computeTrendLevel, usableCandles, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, pacedEntryRequest, stretchedInterval, boostLimitedMult } = require('./cash-pacing');
 const { computeDepressionScore } = require('./depression-score');
 const { sizeEntry, floorToCent } = require('./regime-pure-helpers');
@@ -76,19 +76,6 @@ const oldSuggestedLevel = (score) => OLD_SUGGESTION_THRESHOLDS.find((t) => score
 const dateOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 /**
- * Candles with a usable close, oldest first, one per timestamp (the last wins).
- * @param {DailyCandle[]} candles
- * @returns {DailyCandle[]}
- */
-const cleanCandles = (candles) => {
-  const byTs = new Map();
-  for (const c of candles) {
-    if (Number.isFinite(c?.timestamp) && Number.isFinite(c.close) && c.close > 0) byTs.set(c.timestamp, c);
-  }
-  return [...byTs.values()].sort((a, b) => a.timestamp - b.timestamp);
-};
-
-/**
  * The candles a live engine would hold at the start of day `d`: completed
  * days inside the trailing window.
  * @param {DailyCandle[]} candles
@@ -127,7 +114,7 @@ const replayAggressiveness = ({
     baseSizeUsdc: baseSize,
     maxUsdcDeployed: cap,
   }));
-  const candles = cleanCandles(rawCandles);
+  const candles = usableCandles(rawCandles);
   if (candles.length < MIN_CLOSES) throw new Error(`Not enough daily history: ${candles.length} of ${MIN_CLOSES} days`);
 
   const storeDays = Math.max(MIN_STORE_DAYS, lookbackDays);

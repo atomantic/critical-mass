@@ -262,10 +262,13 @@ const createAggressivenessController = ({
     // The stored label when it names a level, otherwise the level the values match.
     const held = levelOf(presets);
     let to = recommendation?.level ?? held;
+    /** @type {string|null} The recommendation a missing wallet reading holds back */
+    let heldRaise = null;
     if (!walletKnown && held && to && !trendIsUp(trend)
       && AGGRESSIVENESS_LEVELS.indexOf(to) > AGGRESSIVENESS_LEVELS.indexOf(held)) {
       to = held;
       const raise = /** @type {Recommendation} */ (recommendation);
+      heldRaise = raise.reason;
       recommendation = { ...raise, reason: `${raise.reason} (waiting for a wallet balance)` };
     }
     const preset = to ? presets[to] : null;
@@ -302,9 +305,11 @@ const createAggressivenessController = ({
     }
 
     const from = config.aggressiveness;
-    const reason = from === to
-      ? `Reapplied the ${levelLabel(to)} preset values after the preset was edited`
-      : /** @type {Recommendation} */ (recommendation).reason;
+    // A held raise only gets here for a label that names no level: `to` is
+    // then the level the values match.
+    let reason = /** @type {Recommendation} */ (recommendation).reason;
+    if (from === to) reason = `Reapplied the ${levelLabel(to)} preset values after the preset was edited`;
+    else if (heldRaise) reason = `Kept ${levelLabel(to)}, the level its values match, until a wallet balance is read (recommended ${heldRaise})`;
 
     // No await from here to the memory update: an operator save that landed
     // before this read wins, and saveConfig re-checks under the write lock.

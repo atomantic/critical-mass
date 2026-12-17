@@ -39,4 +39,12 @@ describe('Auto-follow notice in the config editor', () => {
     await screen.findByText('Settings saved.')
     expect(screen.queryByText('Auto-follow is now off.')).toBeNull()
   })
+
+  it('shows nothing after an unrelated save when Auto-follow was turned off after the editor loaded', async () => {
+    await setup({ aggressivenessAutoFollow: false, maxUsdcDeployed: 900 }, { aggressivenessAutoFollow: true, maxUsdcDeployed: 800 })
+    edit('Max Deployed (USD)', '900')
+    save()
+    await screen.findByText('Settings saved.')
+    expect(screen.queryByText('Auto-follow is now off.')).toBeNull()
+  })
 })
