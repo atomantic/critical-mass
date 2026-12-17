@@ -207,7 +207,7 @@ describe('#201 buy-fill merge — partial-fill pre-check', () => {
     await eng._test.handleOrderFill({ orderId: 'buy-new', side: 'buy', filledSize: 0.01, averageFilledPrice: 50000 });
 
     assert.deepEqual(calls, ['fills:buy-new', 'status:tp-target', 'cancel:tp-target', 'status:tp-target', 'open-orders', 'fills:tp-target', 'place', 'place']);
-    assert.equal(eng._test.getMergeTpSnapshots().completed.has('tp-target'), false);
+    assert.equal(eng._test.getMergeTpSnapshots().completed.has('tp-target'), true);
     const bodies = eng._getPositionState().celestialBodies;
     assert.equal(getOrderCalls, 2, 'pre-check saw a clean target, then terminal status was verified');
     assert.equal(cancelCalls, 1, 'the merge proceeded to cancel the clean target TP');

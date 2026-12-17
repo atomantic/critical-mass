@@ -425,8 +425,12 @@ const createFillHandler = ({
     // CANCELLED-with-execution is terminal even when isPartialFill is true.
     const keepEntryTracked = fillData.isPartialFill
       && fillData.side?.toLowerCase() === 'buy' && !isTerminalStatus(fillData);
-    // Freeze a partially-filled sell before resizing — see cancelPartialFillOrder.
-    if (fillData.isPartialFill && fillData.side?.toLowerCase() === 'sell') {
+    // Freeze a partially-filled sell before resizing. A terminal update for
+    // an already retired TP needs no further cancel: it can report new trades,
+    // and cancelling it again can trigger another copy of the same update.
+    const retiredTp = completedMergeTpOrders.get(fillData.orderId)?.lateSaleBooked;
+    if (fillData.isPartialFill && fillData.side?.toLowerCase() === 'sell'
+      && !(retiredTp && isTerminalStatus(fillData))) {
       // A body a gated orphan may be selling keeps its working TP: freezing
       // cancels it, and the gate forbids the re-place. Book nothing yet; the
       // order stays tracked and books in full once it is terminal (filled, or
@@ -659,7 +663,6 @@ const createFillHandler = ({
       }
     } catch (err) {
       if (merge) {
-        completedMergeTpOrders.delete(orderId);
         // A placement or notification can fail after the synchronous body
         // deduction and ledger commit. Keep that remainder and its current TP.
         const booking = fillLedger.getSellBooking(orderId);
@@ -669,6 +672,7 @@ const createFillHandler = ({
           logger.warn(`⚠️ [${exchange}] ${context}: TP ${orderId} execution booked, follow-up failed: ${err.message}`);
           return 'booked';
         }
+        if (!booking?.hasMarker) completedMergeTpOrders.delete(orderId);
       }
       body.pendingTpCancelExecution = cancelExecutionMarker(orderId, execution);
       saveLiveState();
@@ -681,7 +685,7 @@ const createFillHandler = ({
     // A dedup-skipped merge delivery can finish while another delivery is
     // still booking. Only the committing sell handler releases its marker.
     if (merge && body.pendingTpCancelExecution?.orderId === orderId) {
-      completedMergeTpOrders.delete(orderId);
+      if (!fillLedger.getSellBooking(orderId)?.hasMarker) completedMergeTpOrders.delete(orderId);
       return 'booking_failed';
     }
     if (body.pendingTpCancelExecution?.orderId === orderId) delete body.pendingTpCancelExecution;
