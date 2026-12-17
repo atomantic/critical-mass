@@ -25,6 +25,7 @@ const { validateRegimeConfig } = require('../config/config-validator');
 const { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, ladderShare } = require('./cash-pacing');
 const { floorToCent } = require('./regime-pure-helpers');
+const { isFiniteNumber } = require('../value-guards');
 
 /** @typedef {import('./trend-level').Level} Level */
 /** @typedef {import('./trend-level').TrendResult} TrendResult */
@@ -66,8 +67,6 @@ const { floorToCent } = require('./regime-pure-helpers');
 const SUGGESTION_MIN_GAP_MS = 900_000;
 const DEFAULT_MACRO_INTERVAL_MS = 300_000;
 
-/** @param {unknown} n */
-const isFiniteNumber = (n) => typeof n === 'number' && Number.isFinite(n);
 /** @param {unknown} value @returns {value is Level} */
 const isLevel = (value) => AGGRESSIVENESS_LEVELS.includes(/** @type {any} */ (value));
 /**

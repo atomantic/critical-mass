@@ -167,4 +167,4 @@ const createCashGate = () => {
   return Object.assign(step, { peek: apply });
 };
 
-module.exports = { computeTrendLevel, usableCandles, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };
+module.exports = { computeTrendLevel, usableCandles, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES };
