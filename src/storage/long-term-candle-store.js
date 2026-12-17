@@ -181,15 +181,24 @@ const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent)
  * @param {Object} [options]
  * @param {number} [options.lookbackDays=365] - Target history depth
  * @param {number} [options.refreshIntervalMs=3600000] - Background refresh cadence
+ * @param {number} [options.windowDays] - A shorter window for `getWindowCandles` (default: the lookback)
  * @returns {Object}
  */
 const createLongTermCandleStore = (exchange, adapter, productId, options = {}) => {
   const logger = storeLogger(exchange, productId);
   const lookbackDays = Math.max(60, options.lookbackDays || 365);
   const refreshIntervalMs = Math.max(60_000, options.refreshIntervalMs || 3_600_000);
+  /** @param {number|undefined} days */
+  const clampWindow = (days) => Math.min(lookbackDays, Math.max(60, days || lookbackDays));
+  let windowDays = clampWindow(options.windowDays);
 
   /** @type {Candle[]} */
   let candles = [];
+  // The window view: the candles a store with a `windowDays` lookback would
+  // hold. Its cutoff moves only when that store would trim (load and refresh).
+  let windowCutoffMs = -Infinity;
+  /** @type {{source: Candle[], cutoff: number, candles: Candle[]}|null} */
+  let windowView = null;
   let lastRefresh = 0;
   /** @type {Promise<{added: number, total: number}>|null} */
   let refreshInFlight = null;
@@ -204,8 +213,10 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
    */
   const trim = () => {
     if (!candles.length) return;
-    const cutoffMs = Date.now() - lookbackDays * SECONDS_PER_DAY * 1000;
+    const now = Date.now();
+    const cutoffMs = now - lookbackDays * SECONDS_PER_DAY * 1000;
     candles = candles.filter(c => c.timestamp >= cutoffMs);
+    windowCutoffMs = now - windowDays * SECONDS_PER_DAY * 1000;
   };
 
   /**
@@ -349,6 +360,32 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
   const getCandles = () => candles;
 
   /**
+   * Candles inside the window (all of them when the window is the lookback),
+   * as a store whose lookback is the window would hold them. The same array
+   * until the candles or the cutoff change. Do not mutate.
+   * @returns {Candle[]}
+   */
+  const getWindowCandles = () => {
+    if (windowDays >= lookbackDays) return candles;
+    if (!windowView || windowView.source !== candles || windowView.cutoff !== windowCutoffMs) {
+      const cutoff = windowCutoffMs;
+      windowView = { source: candles, cutoff, candles: candles.filter(c => c.timestamp >= cutoff) };
+    }
+    return windowView.candles;
+  };
+
+  /**
+   * Change the window. It is cut from now, as a new store loading its cache would.
+   * @param {number} days
+   */
+  const setWindowDays = (days) => {
+    const next = clampWindow(days);
+    if (next === windowDays) return;
+    windowDays = next;
+    windowCutoffMs = Date.now() - windowDays * SECONDS_PER_DAY * 1000;
+  };
+
+  /**
    * Get cache stats for diagnostics.
    * `health` reflects whether the cache is at expected fullness:
    *   - 'full': ≥80% of lookback window populated
@@ -382,6 +419,8 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
     start,
     stop,
     getCandles,
+    getWindowCandles,
+    setWindowDays,
     getStats,
   };
 };

@@ -818,32 +818,85 @@ describe('long-term bias hot-reload', () => {
 });
 
 describe('depression score window', () => {
-  it('scores exactly the store candles when the configured window is not shorter than the store', async (t) => {
+  it('asks the store for at least a year and scores the window it is given', async (t) => {
     const stores = require('../src/storage/long-term-candle-store');
     const dayMs = 86_400_000;
     const midnight = Math.floor(Date.now() / dayMs) * dayMs;
-    // The store trims only when it refreshes, so it can briefly hold days older than its window.
     const candles = Array.from({ length: 380 }, (_, i) => ({ timestamp: midnight - (379 - i) * dayMs, close: 500 + i }));
-    t.mock.method(stores, 'createLongTermCandleStore', () => ({
-      start() {}, stop() {}, refresh: async () => ({ added: 0, total: candles.length }),
-      getStats: () => ({ health: 'full', newest: candles.at(-1)?.timestamp }), getCandles: () => candles,
-    }));
+    /** @type {any[]} */
+    const created = [];
+    t.mock.method(stores, 'createLongTermCandleStore', (_exchange, _adapter, _productId, options) => {
+      created.push(options);
+      return {
+        start() {}, stop() {}, refresh: async () => ({ added: 0, total: candles.length }),
+        getStats: () => ({ health: 'full', newest: candles.at(-1)?.timestamp }), getCandles: () => candles,
+        // A stand-in for the store's own window view (tested in the store suite).
+        getWindowCandles: () => candles.slice(-options.windowDays), setWindowDays() {},
+      };
+    });
     delete require.cache[require.resolve('../src/regime/macro-regime')];
     t.after(() => { delete require.cache[require.resolve('../src/regime/macro-regime')]; });
     const { createMacroRegime: create } = require('../src/regime/macro-regime');
     const adapter = {
       getCandles: async (_pair, _start, _end, granularity) => (granularity === 'ONE_HOUR' ? generateCandles(60, 100) : generateCandles(30, 100)),
     };
-    for (const [lookback, expected] of [[undefined, 380], [365, 380], [500, 380], [100, 100]]) {
+    for (const [lookback, store, window] of [[undefined, 365, 365], [365, 365, 365], [500, 500, 500], [100, 365, 100]]) {
       const regime = create('test', defaultConfig({ macroEnabled: true, longTermBiasEnabled: true, longTermLookbackDays: lookback }),
         exchangeAdapterFixture(adapter), 'WIN-USDC');
       regime.start();
       try {
         await regime.update(1);
-        assert.equal(regime.getState().longTermBias.sampleSize, expected, `lookback ${lookback}`);
+        assert.deepEqual([created.at(-1).lookbackDays, created.at(-1).windowDays], [store, window], `lookback ${lookback}`);
+        assert.equal(regime.getState().longTermBias.sampleSize, Math.min(window, candles.length), `lookback ${lookback}`);
+        assert.equal(regime.getDailyCandles().length, 380, 'the trend reads every stored candle');
       } finally {
         regime.stop();
       }
+    }
+  });
+});
+
+describe('a long-term lookback under a year', () => {
+  it('gives the depression score and the daily recovery averages exactly the candles a 60-day store holds', async () => {
+    const { createLongTermCandleStore } = require('../src/storage/long-term-candle-store');
+    const { computeDepressionScore } = require('../src/regime/depression-score');
+    const { computeDailyRecoveryEmas } = require('../src/regime/recovery-targets');
+    const dayMs = 86_400_000;
+    const midnight = Math.floor(Date.now() / dayMs) * dayMs;
+    // 400 varied daily candles ending today, so a longer history moves the averages.
+    const daily = Array.from({ length: 400 }, (_, i) => {
+      const close = 1000 + 300 * Math.sin(i / 9) + 2 * i;
+      return { timestamp: midnight - (399 - i) * dayMs, open: close, high: close * 1.01, low: close * 0.99, close, volume: 1 };
+    });
+    const adapter = exchangeAdapterFixture({
+      getCandles: async (_pair, start, end, granularity) => (granularity === 'ONE_HOUR'
+        ? generateCandles(60, 1500)
+        : daily.filter(c => c.timestamp >= start * 1000 && c.timestamp <= end * 1000)),
+    });
+    const price = 1234;
+
+    // The base behaviour: a store kept to the configured 60 days feeds both.
+    const reference = createLongTermCandleStore('test', adapter, 'LOOKBACK60-REF', { lookbackDays: 60 });
+    await reference.refresh();
+    const held = reference.getCandles();
+    assert.equal(held.length, 60);
+    const expectedBias = computeDepressionScore(price, held);
+    const expectedEmas = computeDailyRecoveryEmas(held);
+
+    const regime = createMacroRegime('test', defaultConfig({
+      macroEnabled: true, longTermBiasEnabled: true, longTermLookbackDays: 60,
+    }), adapter, 'LOOKBACK60-USDC', () => price);
+    regime.start();
+    try {
+      await regime.update(price);
+      const { cache: _cache, ...bias } = regime.getState().longTermBias;
+      assert.deepEqual(bias, expectedBias);
+      const levels = regime.getRecoveryLevels();
+      assert.deepEqual({ ema20d: levels.ema20d, ema50d: levels.ema50d }, expectedEmas);
+      // The trend signal still gets the year.
+      assert.ok(regime.getDailyCandles().length >= 365, String(regime.getDailyCandles().length));
+    } finally {
+      regime.stop();
     }
   });
 });

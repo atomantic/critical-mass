@@ -20,11 +20,8 @@ const { computeDepressionScore } = require('./depression-score');
 
 /** Newest daily candle older than this (ms) drops the daily recovery levels: 3 days tolerates weekends and one missed refresh. */
 const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** The trend signal needs a year of daily closes, whatever window the depression score uses. */
+/** The trend signal needs a year of daily closes, whatever window the other readers use. */
 const MIN_STORE_DAYS = 365;
-/** The store's own floor, kept for the depression score's window. */
-const MIN_BIAS_WINDOW_DAYS = 60;
 const { createContextLogger } = require('../logger');
 
 /**
@@ -219,14 +216,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   /**
    * Depression score over the configured window, which may be shorter than the store.
    * @param {number} price
-   * @param {import('../types').Candle[]} candles
+   * @param {NonNullable<typeof longTermStore>} store
    */
-  const computeBias = (price, candles) => {
-    const windowDays = Math.max(MIN_BIAS_WINDOW_DAYS, config.longTermLookbackDays || 365);
-    if (windowDays >= (longTermOptions?.lookbackDays ?? 0)) return computeDepressionScore(price, candles);
-    const cutoff = Date.now() - windowDays * DAY_MS;
-    return computeDepressionScore(price, candles.filter(c => c.timestamp >= cutoff));
-  };
+  const computeBias = (price, store) => computeDepressionScore(price, store.getWindowCandles());
 
   /**
    * Fetch 250 hours of candles to warm EMA(200) despite incomplete or missing bars.
@@ -349,7 +341,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
         // A config change replaced the store; its own first refresh scores the new window.
         if (store !== longTermStore) return true;
       }
-      longTermBias = computeBias(price, store.getCandles());
+      longTermBias = computeBias(price, store);
     }
 
     if (prevMode !== mode) {
@@ -483,7 +475,8 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     /** @type {ReturnType<typeof computeDailyRecoveryEmas>} */
     let daily = { ema20d: null, ema50d: null };
     if (longTermStore && isLongTermFresh()) {
-      const candles = longTermStore.getCandles();
+      // The configured window, as before the trend signal needed a year.
+      const candles = longTermStore.getWindowCandles();
       if (!dailyRecoveryCache || dailyRecoveryCache.candles !== candles) {
         dailyRecoveryCache = { candles, emas: computeDailyRecoveryEmas(candles) };
       }
@@ -546,18 +539,22 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
       return;
     }
 
-    const lookbackDays = Math.max(MIN_STORE_DAYS, config.longTermLookbackDays || 365);
+    // The store keeps at least a year for the trend signal; every other reader
+    // (depression score, daily recovery averages) sees only the configured window.
+    const windowDays = config.longTermLookbackDays || 365;
+    const lookbackDays = Math.max(MIN_STORE_DAYS, windowDays);
     const refreshIntervalMs = config.longTermUpdateIntervalMs || 3600000;
     if (longTermOptions?.lookbackDays === lookbackDays
-        && longTermOptions.refreshIntervalMs === refreshIntervalMs) {
-      // The same store; a changed score window applies now.
-      if (lastObservedPrice > 0 && longTermStore) longTermBias = computeBias(lastObservedPrice, longTermStore.getCandles());
+        && longTermOptions.refreshIntervalMs === refreshIntervalMs && longTermStore) {
+      // The same store; a changed window applies now.
+      longTermStore.setWindowDays(windowDays);
+      if (lastObservedPrice > 0) longTermBias = computeBias(lastObservedPrice, longTermStore);
       return;
     }
 
     stopLongTermStore();
     longTermOptions = { lookbackDays, refreshIntervalMs };
-    const store = createLongTermCandleStore(exchange, adapter, productId, longTermOptions);
+    const store = createLongTermCandleStore(exchange, adapter, productId, { ...longTermOptions, windowDays });
     longTermStore = store;
     store.start();
 
@@ -566,7 +563,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     if (lastObservedPrice > 0) {
       const updateBias = () => {
         if (store === longTermStore && lastObservedPrice > 0) {
-          longTermBias = computeBias(lastObservedPrice, store.getCandles());
+          longTermBias = computeBias(lastObservedPrice, store);
         }
       };
       if (store.getStats().health === 'full') updateBias();

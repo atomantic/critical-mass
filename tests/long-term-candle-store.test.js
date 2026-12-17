@@ -134,6 +134,26 @@ describe('createLongTermCandleStore', () => {
     assert.ok(count >= 90, `expected ≥90 candles after trim, got ${count}`);
   });
 
+  it('getWindowCandles() holds what a store with the window as its lookback holds, cut when it trims', async (t) => {
+    const dayMs = 86_400_000;
+    const midnight = Math.floor(Date.now() / dayMs) * dayMs;
+    const fakeCandles = Array.from({ length: 400 }, (_, i) => ({ ...dailyCandle(0, 50 + i), timestamp: midnight - (399 - i) * dayMs }));
+    const adapter = { getCandles: async () => fakeCandles };
+    const store = createLongTermCandleStore(TEST_EXCHANGE, adapter, TEST_PRODUCT, { lookbackDays: 365, windowDays: 60 });
+    await store.refresh();
+    const narrow = createLongTermCandleStore(TEST_EXCHANGE, adapter, 'NARROW-USDC', { lookbackDays: 60 });
+    t.after(() => fs.rmSync(cachePath(TEST_EXCHANGE, 'NARROW-USDC'), { force: true }));
+    await narrow.refresh();
+    assert.ok(store.getCandles().length >= 365);
+    assert.deepEqual(store.getWindowCandles(), narrow.getCandles());
+    assert.equal(store.getWindowCandles(), store.getWindowCandles(), 'the same array until the candles change');
+    // A changed window is cut from now; the full window is the candles themselves.
+    store.setWindowDays(100);
+    assert.equal(store.getWindowCandles().length, 100);
+    store.setWindowDays(365);
+    assert.equal(store.getWindowCandles(), store.getCandles());
+  });
+
   it('refresh() is reentrant-safe (concurrent calls do not double-fetch)', async () => {
     let calls = 0;
     const adapter = {
