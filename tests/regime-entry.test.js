@@ -500,6 +500,16 @@ describe('reactive entry budget clamp (issue #2520)', () => {
     assert.ok(!logs.some(([, message]) => message.includes('usdc_cap_exceeded')));
   });
 
+  it('the last order fits under the cap whatever fraction of a cent the cost basis carries (#3178)', async () => {
+    for (const [totalCostBasis, size] of [[491.9949, 8], [491.9951, 8], [492, 8], [491.99, 8.01]]) {
+      const { api, calls, logs } = makeReal({ totalCostBasis }, 20, 1);
+      await api.evaluateEntryTrigger();
+      const bid = calls.find((call) => Array.isArray(call) && call[0] === 'placeEntryBid');
+      assert.equal(bid?.[1], size, `cost basis ${totalCostBasis}`);
+      assert.ok(!logs.some(([, message]) => message.includes('usdc_cap_exceeded')));
+    }
+  });
+
   it('a budget below the minimum order is exhausted cleanly, without a cap_reached alert', async () => {
     const capEvents = [];
     const onTrade = (event) => { if (event.type === 'cap_reached') capEvents.push(event); };

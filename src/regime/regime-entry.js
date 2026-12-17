@@ -33,11 +33,11 @@ const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
-const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
+const { computeAdaptiveStaleMs } = require('./volatility-utils');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
-  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, spendableQuote,
+  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, floorToCent, spendableQuote,
   createQuoteBalanceReader,
 } = require('./regime-pure-helpers');
 
@@ -501,7 +501,8 @@ const createEntryEvaluator = ({
     const macroMult = macroRegime ? macroRegime.getMultipliers() : { sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.0 };
     if (macroMult.sizeMult === 0) return;
     const minSize = config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
-    const remainingBudget = roundUSDC(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
+    // Rounded down: a fraction of a cent too much is refused by the capital cap check below.
+    const remainingBudget = floorToCent(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
     // Auto-aggressiveness (Phase 3): depression-score multiplier damped by the capital governor
     const deployedRatio = getDeployedCapitalRatio(positionState.totalCostBasis, config.maxUsdcDeployed);
     const autoMult = macroRegime?.getAutoSizeMult ? macroRegime.getAutoSizeMult(deployedRatio) : { active: false, multiplier: 1 };
