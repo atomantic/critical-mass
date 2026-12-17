@@ -452,9 +452,10 @@
  */
 
 /**
+ * Ledger sums behind the cash-basis total. Manual trades count only for their matched quantity.
  * @typedef {Object} LedgerCash
  * @property {number} netCash - Net proceeds of tracked, priced sells − cost of booked buys
- * @property {number} trackedAsset - Booked buy size − tracked sell size + base-asset fees
+ * @property {number} trackedAsset - Booked buy size − priced sell size + base-asset fees
  * @property {number} boughtAsset - Booked buy size
  */
 

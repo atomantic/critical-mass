@@ -86,7 +86,20 @@ The cash figure needs a ledger that holds every buy. It is used only when the
 ledger's asset (booked buys − tracked sales) equals the open bodies plus
 reserves to within 0.1% of everything bought. Otherwise, as on a fund whose
 asset arrived without buy rows, the total falls back to the per-sale sum.
-Untracked sales and sales with no price stay out of both sides, as before.
+Untracked sales and sales with no price stay out of both the cash and the asset.
+
+A manual trade no body owns counts only for its matched quantity (#3171),
+because nothing else in the position accounts for the rest:
+
+- A pair whose buy was larger than its sale: the unsold share of the buy stays
+  out of the cost and the bought asset. No body holds it, so its cost would
+  never be added back. A remainder the operator booked as reserves is not
+  affected: that sale pays back the whole buy.
+- A sell-first trade whose recovery bought back only part: only the covered
+  share of the sale's size and proceeds counts, as in its per-sale P&L.
+
+So such a trade moves the fund total by its own per-sale P&L. A body-owned or
+engine-booked sale always counts in full, even when it lost some of its links.
 
 #### Rebuilding lost links
 

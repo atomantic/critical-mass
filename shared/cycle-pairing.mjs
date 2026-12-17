@@ -216,11 +216,13 @@ const sellFillProceeds = (fill, baseCurrency) => quoteOf(fill) - quoteFeeOf(fill
  * @property {number} size
  * @property {number} proceeds - total net sale proceeds
  * @property {number} pnlProceeds - net proceeds used to derive a priced sell's P&L and cost basis
+ * @property {number} pnlSize - sold quantity behind pnlProceeds; below size only when the sale is partly covered
  * @property {number} quote
  * @property {number} fee
  * @property {number|null} costBasis
  * @property {boolean} untrackedSell - foreign/manual sell that closed no cycle
  * @property {string|null} bodyId
+ * @property {boolean} isBodyOwned - true when any row belongs to a celestial body or satellite
  * @property {number} timestamp - latest fill timestamp
  * @property {boolean} hasPnlAnnotation
  * @property {boolean} hasHoldbackAnnotation
@@ -248,7 +250,7 @@ const sellFillProceeds = (fill, baseCurrency) => quoteOf(fill) - quoteFeeOf(fill
  * @param {Iterable<any>} fills
  * @param {string} [baseCurrency]
  * @returns {Map<string, {orderId: string, size: number, quote: number, fee: number,
- *   proceeds: number, bodyId: string|null, timestamp: number, pnl: number|null,
+ *   proceeds: number, bodyId: string|null, isBodyOwned: boolean, timestamp: number, pnl: number|null,
  *   holdback: number|null, reservesSold: number, costBasis: number|null, untrackedSell: boolean}>}
  */
 export function foldSellAnnotations(fills, baseCurrency) {
@@ -267,6 +269,7 @@ export function foldSellAnnotations(fills, baseCurrency) {
     previous.proceeds += next.proceeds;
     if (next.timestamp > previous.timestamp) previous.timestamp = next.timestamp;
     if (next.bodyId && !previous.bodyId) previous.bodyId = next.bodyId;
+    if (next.isBodyOwned) previous.isBodyOwned = true;
     mergeSellAnnotations(previous, next);
   }
   return sells;
@@ -280,6 +283,7 @@ function sellOrderOf(fill, baseCurrency) {
     fee: quoteFeeOf(fill, baseCurrency),
     proceeds: sellFillProceeds(fill, baseCurrency),
     bodyId: fill.bodyId || null,
+    isBodyOwned: isBodyOwnedFill(fill),
     timestamp: fill.timestamp || 0,
     pnl: fill.bodyPnl ?? fill.satellitePnl ?? null,
     // The *Btc names are on sells booked 8-14 Feb 2026; the rows are never rewritten.
@@ -351,12 +355,14 @@ function pairedSellOf(sell) {
     size: sell.size,
     proceeds: sell.proceeds,
     pnlProceeds: sell.proceeds,
+    pnlSize: sell.size,
     quote: sell.quote,
     fee: sell.fee,
     costBasis: sell.costBasis,
     holdbackCostCharged: sell.holdbackCostCharged,
     untrackedSell: sell.untrackedSell,
     bodyId: sell.bodyId,
+    isBodyOwned: sell.isBodyOwned,
     timestamp: sell.timestamp,
     annotatedPnl: sell.pnl ?? 0,
     hasPnlAnnotation: sell.pnl != null,
@@ -513,6 +519,7 @@ function priceSells(sells) {
       }
     } else if (coveredSize > 0 && sell.size > coveredSize + SIZE_EPSILON) {
       sell.pnlProceeds = sell.proceeds * (coveredSize / sell.size);
+      sell.pnlSize = coveredSize;
       sell.pnl = sell.pnlProceeds - sell.linkedCost;
       unpairedSellQty += sell.size - coveredSize;
       sell.holdback = 0;

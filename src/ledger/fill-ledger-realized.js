@@ -83,9 +83,13 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  *                          the buy-to-sell links say. A buy row still waiting
  *                          to be booked into a body is left out, so the
  *                          figure does not dip while a fill is in flight.
- *                          trackedAsset — Σ booked buy size − Σ tracked sell
+ *                          trackedAsset — Σ booked buy size − Σ priced sell
  *                          size + base-asset fees; boughtAsset — Σ booked buy
- *                          size.
+ *                          size. A manual trade no body owns counts only for
+ *                          its matched quantity (#3171): the unsold share of
+ *                          its buy and the unrecovered share of its sell are
+ *                          left out of all three. An unpriced sell is left
+ *                          out of both cash and asset.
  *
  * Every body sale records sold + booked holdback as consumed, so wherever
  * sells were booked with `consumedBy` records,
@@ -112,6 +116,26 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  */
 const isBookedBuy = (buy) => Boolean(buy.isBodyOwned || buy.bodyId || buy.sellOrderId
   || buy.pairedSellOrderIds.length > 0 || buy.consumedBy || buy.consumedCostFraction > 0);
+
+/** Whether the engine sold this from a body, so its full proceeds count even with lost buy links. */
+const isEngineSell = (sell) => sell.isBodyOwned || sell.hasPnlAnnotation;
+
+/**
+ * Share of a booked buy the cash and asset totals count. A manual pair whose
+ * buy was larger than its sale leaves a remainder no body holds (#3171), so
+ * its cost would never be added back: only the consumed share counts. Every
+ * other open buy counts whole, because a body holds its open part; that
+ * includes a buy not stamped with its body yet (Convert DCA, until the next
+ * start), whose sales, if any, are body-owned.
+ * @param {any} buy - PairedBuy from cycle pairing
+ * @param {Map<string, any>} sells - PairedSell by orderId
+ * @returns {number} 0..1
+ */
+const countedBuyShare = (buy, sells) => {
+  const manual = buy.consumedBy && !buy.isBodyOwned && buy.openQty > 0 && buy.pairedSellOrderIds.length > 0
+    && buy.pairedSellOrderIds.every((id) => !isEngineSell(sells.get(id)));
+  return manual ? 1 - buy.openQty / buy.size : 1;
+};
 
 /**
  * Copy the ledger-derived realized figures onto a position.
@@ -167,8 +191,9 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
   for (const buy of pairing.buys.values()) {
     heldOpenAssetQty += buy.openQty;
     if (!isBookedBuy(buy)) continue;
-    netCash -= buy.cost;
-    boughtAsset += buy.size;
+    const share = countedBuyShare(buy, pairing.sells);
+    netCash -= buy.cost * share;
+    boughtAsset += buy.size * share;
   }
 
   // Net the rows in ledger order: summing all buys before subtracting sells can
@@ -188,11 +213,14 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
       untrackedSellQty += sell.size;
       continue;
     }
-    trackedAsset -= sell.size;
+    if (sell.pnl == null) continue;
     // The cash figure already charges all booked buys, including any with
-    // missing links. Count the full proceeds of each priced sale so an
-    // incomplete link cannot reduce the cash actually received.
-    if (sell.pnl != null) netCash += sell.proceeds;
+    // missing links. Count a body sale in full so an incomplete link cannot
+    // reduce the cash actually received. A manual sell has no such missing
+    // buy: its uncovered quantity is simply not recovered yet (#3171).
+    const full = isEngineSell(sell);
+    trackedAsset -= full ? sell.size : sell.pnlSize;
+    netCash += full ? sell.proceeds : sell.pnlProceeds;
   }
 
   // A fee paid in the base asset left the account without a sell. The signed

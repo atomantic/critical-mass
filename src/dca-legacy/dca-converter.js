@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadState, saveState } = require('./dca-legacy-state');
-const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-state-store');
+const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('../regime/regime-state-store');
 const { createFillLedger } = require('../ledger/fill-ledger');
 const { isCompletedCycle } = require('../ledger/fill-ledger-recalc');
 const { createNewBody, classifyTier, syncPositionState } = require('../regime/celestial-hierarchy');
@@ -130,6 +130,25 @@ const categorizeOrders = (orders) => {
 const unsoldBuyQuantity = (order) => Math.max(0, (order.buyQuantity || 0) - (order.executedSellQuantity || 0));
 
 /**
+ * Whether the fund's saved position has been used by the regime engine, with
+ * or without open bodies. Converting rebuilds that position from the DCA
+ * orders alone, so a used one must be merged into instead (#3172).
+ * @param {Partial<import('../types').RegimePositionState>|null|undefined} position
+ * @returns {boolean}
+ */
+const hasRegimeUse = (position) => Boolean(position && (
+  position.celestialBodies?.length
+  || position.engineStartTime
+  || Number(position.cyclesCompleted) > 0
+  || Number(position.depositedCapital) > 0
+  || position.capitalHistory?.length
+  || position.activeCycleId
+  || position.realizedPnL
+  || position.realizedAssetPnL
+  || (position.lifecycle && position.lifecycle !== LIFECYCLE.ACTIVE)
+));
+
+/**
  * Preview DCA-to-Regime conversion without making changes
  * @param {string} exchange
  * @param {string} [pair] - Fund pair; defaults to the exchange's default pair
@@ -150,7 +169,7 @@ const previewConversion = (exchange, pair) => {
     return sum + (o.buyCostBasis || o.buyUSDC || 0) * heldFraction;
   }, 0);
 
-  // Check if existing regime state has celestial bodies (merge mode)
+  // A fund the regime engine has used is merged into, even between cycles.
   const existingRegime = loadFundRegimeState(exchange, pair);
   const existingBodies = existingRegime?.position?.celestialBodies?.length || 0;
   const existingAsset = existingRegime?.position?.totalAsset || 0;
@@ -168,7 +187,7 @@ const previewConversion = (exchange, pair) => {
     totalAllocated: state.totalAllocated || 0,
     assetReserves: state.assetReserves || 0,
     productId: exchangeConfig.productId,
-    merge: existingBodies > 0,
+    merge: hasRegimeUse(existingRegime?.position),
     existingBodies,
     existingAsset,
     existingCostBasis,
@@ -627,6 +646,12 @@ const executeConversion = (exchange, pair) => {
   if (eligible.pending.length + eligible.filled.length === 0) {
     log('INFO', `ℹ️ [${fundLabel(exchange, pair)}] DCA conversion: no importable DCA orders — nothing to do`);
     return noopImportResult();
+  }
+
+  // The caller's merge flag can be stale or absent; never rebuild a used fund.
+  if (hasRegimeUse(loadFundRegimeState(exchange, pair)?.position)) {
+    log('INFO', `🔗 [${fundLabel(exchange, pair)}] DCA conversion: the fund already has regime history — merging instead of rebuilding it`);
+    return mergeToRegime(exchange, pair);
   }
 
   // 1. Backup existing state files. Throws (before anything is mutated and

@@ -332,7 +332,8 @@ const createManualTradeImporter = ({
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (sellFills), sellOrderId, 'sell', quoteCurrency);
     fillLedger.persist();
 
-    // Idempotent by sellOrderId — a retry returns the existing record.
+    // Idempotent by sellOrderId — a retry returns the existing record, grown
+    // to the fills seen now if the sell was still filling before (#3173).
     let trade = store.addManualSell({
       sellOrderId,
       sellPrice: averagePrice(totalQuote, totalSize),
@@ -619,9 +620,11 @@ const createManualTradeImporter = ({
 
     // An order we placed was sized to the remainder, so its fill completes the
     // recovery (the adapter floors size to the product increment, which can
-    // leave sub-increment dust). A linked replacement is the operator's own
-    // order and completes it only when its executions actually cover the rest.
-    const coversByFill = filled && attempt.kind === 'placed';
+    // leave sub-increment dust), unless the sell has grown since (#3173). A
+    // linked replacement is the operator's own order and completes it only when
+    // its executions actually cover the rest.
+    const coversByFill = filled && attempt.kind === 'placed'
+      && (attempt.size == null || attempt.size >= remainingBefore - SIZE_EPSILON);
     const remainingSize = coversByFill ? 0 : Math.max(0, Math.round((remainingBefore - totalSize) * 1e10) / 1e10);
     const statusLabel = normalizedStatus || 'FILLED';
     let message = 'Recovery buy filled';

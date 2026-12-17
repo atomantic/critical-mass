@@ -133,8 +133,9 @@ const STATUS = Object.freeze({
   SELL_RECORDED: 'sell_recorded',
   BUY_PENDING: 'buy_pending',
   // The recovery buy left the book without covering the whole sell (issue
-  // #1034). Terminal for that order, but the trade itself stays recoverable:
-  // retryRecovery places/links a replacement for the uncovered remainder.
+  // #1034), or the sell grew after it completed (#3173). Terminal for that
+  // order, but the trade itself stays recoverable: retryRecovery places/links
+  // a replacement for the uncovered remainder.
   BUY_CANCELLED: 'buy_cancelled',
   BUY_RECORDED: 'buy_recorded',
   TP_PENDING: 'tp_pending',
@@ -312,7 +313,30 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
-   * Add a manual sell trade
+   * Grow a sell-first trade to the fuller fill set a repeated import found
+   * (#3173: the order was still filling when it was first imported). A live
+   * recovery buy is left alone; a completed recovery that no longer covers the
+   * sell becomes retryable for the rest. Nothing is placed here.
+   * @param {ManualTrade} trade
+   * @param {{sellPrice:number, sellSize:number, sellQuoteAmount:number, sellTimestamp:number, sellFillTradeIds:string[]}} totals
+   */
+  const refreshSellTotals = (trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds }) => {
+    if (trade.tradeType !== 'sell_first' || trade.status === STATUS.DISMISSED) return;
+    const recordedSize = trade.sellSize || 0;
+    if (!(sellSize > recordedSize + SIZE_EPSILON)) return;
+
+    const now = Date.now();
+    Object.assign(trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds, updatedAt: now });
+    if (trade.status === STATUS.COMPLETED) {
+      trade.status = STATUS.BUY_CANCELLED;
+      trade.buyFilledAt = null;
+      trade.lastCheck = { at: now, error: null, message: `Sell grew from ${recordedSize} to ${sellSize}; ${getUncoveredSize(trade)} still to recover` };
+    }
+    persist();
+  };
+
+  /**
+   * Add a manual sell trade, or refresh the one already recorded for the order
    * @param {Object} sellData
    * @param {string} sellData.sellOrderId
    * @param {number} sellData.sellPrice
@@ -327,6 +351,7 @@ const createManualTradeStore = (exchange, pair) => {
     // Check if we already have a trade for this sell order
     for (const t of trades.values()) {
       if (t.sellOrderId === sellData.sellOrderId) {
+        refreshSellTotals(t, sellData);
         return t; // Idempotent
       }
     }

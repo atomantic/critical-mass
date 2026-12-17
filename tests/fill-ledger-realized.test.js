@@ -75,11 +75,10 @@ const EXPECTED_PAIRS = {
   unpairedSellQty: 10,
   untrackedSellQty: 0.15,
   // Booked buys cost 327.3 against 95.9 of priced proceeds. The uncovered
-  // sell has no price, so only its size counts: 4.3 bought − 11.5 sold.
-  ledgerCash: { netCash: -231.4, trackedAsset: -7.2, boughtAsset: 4.3 },
+  // sell has no price, so it counts in neither cash nor asset: 4.3 bought − 1.5 sold.
+  ledgerCash: { netCash: -231.4, trackedAsset: 2.8, boughtAsset: 4.3 },
 };
-const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0,
-  ledgerCash: { ...EXPECTED_PAIRS.ledgerCash, trackedAsset: 2.8 } };
+const EXPECTED_PAIRS_COVERED = { ...EXPECTED_PAIRS, ledgerNetAsset: 3.35, unpairedSellQty: 0 };
 const toMap = (rows) => new Map(rows.map(r => [r.tradeId, r]));
 
 let ledgerSeq = 0;
@@ -284,6 +283,60 @@ describe('cash-basis realized P&L', () => {
     assert.equal(realized.cashRealizedPnL(derived, { qty: 0, cost: 0 }), 20);
     rows.push(row('unpriced', 'sell', 'unpriced', 1, 150));
     assert.equal(realized.computeRealizedFromCyclePairs(rows).ledgerCash.netCash, 20);
+  });
+
+  // Manual trades hold no body. A fund with enough turnover stays inside the
+  // asset tolerance, so the cash figure is used and must not price the quantity
+  // a manual trade leaves unmatched (#3171).
+  describe('manual trades with an unmatched quantity', () => {
+    const turnover = () => [
+      row('t-b', 'buy', 't-b', 1000, 100000, { bodyId: 'body', isBodyOwned: true, sellOrderId: 't-s', consumedBy: { 't-s': 1000 } }),
+      row('t-s', 'sell', 't-s', 1000, 110000, { bodyId: 'body', bodyPnl: 10000, bodyHoldbackAsset: 0 }),
+    ];
+    const totals = (rows) => {
+      const derived = realized.computeRealizedFromCyclePairs(rows);
+      return { perSale: derived.realizedPnL, cash: realized.cashRealizedPnL(derived, { qty: 0, cost: 0 }), ledgerCash: derived.ledgerCash };
+    };
+
+    it('charges a pair only the share of its buy the sale consumed', () => {
+      const { perSale, cash, ledgerCash } = totals([...turnover(),
+        row('m-b', 'buy', 'm-b', 0.6, 60, { sellOrderId: 'm-s', consumedBy: { 'm-s': 0.3 } }),
+        row('m-s', 'sell', 'm-s', 0.3, 33)]);
+      assert.equal(perSale, 10003);
+      assert.equal(cash, 10003);
+      assert.deepStrictEqual(ledgerCash, { netCash: 10003, trackedAsset: 0, boughtAsset: 1000.3 });
+    });
+
+    it('counts a sell-first trade only for the quantity its recovery covered', () => {
+      const { perSale, cash, ledgerCash } = totals([...turnover(),
+        row('m-s', 'sell', 'm-s', 0.6, 66),
+        row('m-b', 'buy', 'm-b', 0.1, 10, { sellOrderId: 'm-s' })]);
+      assert.equal(perSale, 10001);
+      assert.equal(cash, 10001);
+      assert.equal(ledgerCash.trackedAsset, 0);
+    });
+
+    it('leaves a recorded sell with no price out of the asset check, whatever its size', () => {
+      const { cash, ledgerCash } = totals([...turnover(), row('m-s', 'sell', 'm-s', 50, 5500)]);
+      assert.equal(cash, 10000);
+      assert.equal(ledgerCash.trackedAsset, 0);
+    });
+
+    it('still charges the whole cost of a buy whose remainder was booked as reserves', () => {
+      const { perSale, cash } = totals([...turnover(),
+        row('m-b', 'buy', 'm-b', 0.6, 60, { sellOrderId: 'm-s' }),
+        row('m-s', 'sell', 'm-s', 0.3, 33)]);
+      assert.equal(perSale, 9973);
+      assert.equal(cash, 9973);
+    });
+
+    it('keeps charging an open buy a body holds when only its sale rows name the body', () => {
+      // Convert DCA leaves a pending buy unstamped until the next engine start.
+      const { ledgerCash } = totals([...turnover(),
+        row('c-b', 'buy', 'c-b', 2, 200, { sellOrderId: 'c-s', consumedBy: { 'c-s': 1 } }),
+        row('c-s', 'sell', 'c-s', 1, 110, { isBodyOwned: true, bodyPnl: 10, partialFill: true })]);
+      assert.deepStrictEqual(ledgerCash, { netCash: 9910, trackedAsset: 1, boughtAsset: 1002 });
+    });
   });
 
   it('keeps the booked figure when the ledger does not hold every buy, or has no cash figure', () => {
