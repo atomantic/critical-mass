@@ -24,7 +24,7 @@ const make = (overrides = {}) => {
   // Real locks, recorded at the entry points the actions are expected to use.
   const engineLocks = {
     ...locks,
-    withMergeLock: (fn) => { calls.push('withMergeLock'); return locks.withMergeLock(fn); },
+    withMergeLock: (fn, opts) => { calls.push('withMergeLock'); return locks.withMergeLock(fn, opts); },
     withLadderLock: (fn, opts) => { calls.push(['withLadderLock', opts]); return locks.withLadderLock(fn, opts); },
     withBackupFence: (fn) => { calls.push('withBackupFence'); return locks.withBackupFence(fn); },
   };

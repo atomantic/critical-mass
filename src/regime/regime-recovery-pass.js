@@ -239,7 +239,7 @@ const createRecoveryPass = ({
       tradeEvents.emitTradeEvent('body_auto_collapse', exchange, message, {
         pair, count, source: pick.source, targetBodyId: pick.targetId, tpPrice,
       });
-    });
+    }, { refuseDuringFill: true });
     return collapsed;
   };
 

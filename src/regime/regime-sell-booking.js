@@ -271,6 +271,76 @@ const buildMergedSnapshotSellBooking = ({ mergeSnapshot, summary, fill, liveOwns
 };
 
 /**
+ * Plan a fill of a merged-away body's old TP (#3167). Its buys now sit in
+ * other bodies (the roll-up's survivor, whatever that merged into, both halves
+ * of a split), or were already sold with them, so nothing closes here: the
+ * sold quantity and its cost leave the bodies holding the buys and no holdback
+ * is booked.
+ *
+ * The snapshot's own buys go first, at the snapshot's average cost. When a
+ * later sale of the survivor already took part of them, the excess comes out
+ * of the survivor's other buys at their average, and only what no holder has
+ * left is drawn from reserves.
+ *
+ * Returns null when the snapshot's own accounting still applies: its body is
+ * live, holds every one of its buys and has sold nothing since, or no body
+ * holds the buys although they are unsold.
+ * @param {Object} args
+ * @param {{id: string, assetQty: number, costBasis: number, consumedCostFraction?: number, buyOrders?: Array<any>}} args.mergeSnapshot
+ * @param {Array<any>} args.bodies - positionState.celestialBodies
+ * @param {number} args.soldQty
+ * @param {(entry: any) => number} [args.legacyFraction] - Consumed share of a buy with no `consumedQty`
+ * @returns {null|{parts: Array<{body: any, entries: Array<any>, openQty: number, ownQty: number, otherQty: number, qty: number, cost: number, drained: boolean}>, cost: number, reservesSoldAsset: number}}
+ */
+const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, legacyFraction = () => 0 }) => {
+  const tranches = new Set(mergeSnapshot.buyOrders || []);
+  if (tranches.size === 0) return null;
+  const live = bodies.find(b => b.id === mergeSnapshot.id);
+  if (live && (live.consumedCostFraction || 0) === (mergeSnapshot.consumedCostFraction || 0)
+    && [...tranches].every(e => (live.buyOrders || []).includes(e))) return null;
+
+  const openOf = (/** @type {Iterable<any>} */ entries) => {
+    let open = 0;
+    for (const e of entries) {
+      if (!e?.orderId || e.orderId === 'core-migration') continue;
+      const size = Number(e.assetQty) || 0;
+      open += Math.max(0, size - (Number.isFinite(e.consumedQty) ? e.consumedQty : size * legacyFraction(e)));
+    }
+    return open;
+  };
+  const holders = bodies.filter(b => (b.buyOrders || []).some((/** @type {any} */ e) => tranches.has(e)));
+  if (holders.length === 0 && (openOf(tranches) > 1e-9 || ![...tranches].some(e => e?.assetQty > 0))) return null;
+
+  const parts = holders.map(body => {
+    const entries = body.buyOrders.filter((/** @type {any} */ e) => tranches.has(e));
+    return { body, entries, openQty: Math.min(roundAsset(openOf(entries)), body.assetQty), ownQty: 0, otherQty: 0 };
+  });
+  let left = soldQty;
+  for (const part of parts) {
+    part.ownQty = Math.min(left, part.openQty);
+    left = roundAsset(left - part.ownQty);
+  }
+  for (const part of parts) {
+    part.otherQty = Math.min(left, roundAsset(part.body.assetQty - part.openQty));
+    left = roundAsset(left - part.otherQty);
+  }
+
+  const ownAvg = mergeSnapshot.assetQty > 0 ? mergeSnapshot.costBasis / mergeSnapshot.assetQty : 0;
+  const taken = parts.map(part => {
+    const { body, openQty, ownQty, otherQty } = part;
+    const qty = roundAsset(ownQty + otherQty);
+    const drained = qty >= body.assetQty - 1e-9;
+    const ownCost = Math.min(ownAvg * openQty, body.costBasis);
+    const otherOpen = body.assetQty - openQty;
+    const cost = drained ? body.costBasis : roundUSDC(
+      (openQty > 0 ? ownCost * (ownQty / openQty) : 0)
+      + (otherOpen > 0 ? (body.costBasis - ownCost) * (otherQty / otherOpen) : 0));
+    return { ...part, qty, cost, drained };
+  }).filter(part => part.qty > 0);
+  return { parts: taken, cost: roundUSDC(taken.reduce((sum, part) => sum + part.cost, 0)), reservesSoldAsset: left };
+};
+
+/**
  * Whether an untracked sell's ledger rows already carry a body/satellite
  * booking — the duplicate body-TP fill from a cancel-and-replace race.
  * @param {Array<Object>} existingFills - Ledger rows for the order
@@ -371,6 +441,7 @@ module.exports = {
   planLiveMergedDeduction,
   planClosedSnapshotDetach,
   buildMergedSnapshotSellBooking,
+  planLateMergedSale,
   isSellBookedAsBody,
   planTerminalFillGap,
   buildSyntheticGapFill,

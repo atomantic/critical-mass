@@ -8,6 +8,8 @@
  *
  * Deadlock-freedom is structural: withMergeLock never consults the fill gate.
  * Fills wait (bounded) for an in-flight merge; a merge never waits on fills.
+ * A body merge or split passes `refuseDuringFill` to be refused, not queued,
+ * while a fill is being handled (#3166).
  *
  * Merge reentrancy uses AsyncLocalStorage so a nested call from the same
  * holder (collapse-all → per-body merge) runs through, while a concurrent
@@ -65,6 +67,7 @@ const LADDER_POLL_MS = 25;
 
 const BUSY_STRUCTURE = 'A merge or reconcile is already in progress';
 const BUSY_POSITION = 'A merge, reconcile, or fill is in progress — try again';
+const BUSY_FILL = 'An order fill is being processed — try again in a few seconds';
 const FILL_GATE_CLOSED_CODE = 'FILL_GATE_CLOSED';
 const BUSY_LADDER = 'A ladder rebuild, cancel, or cycle reset is in progress — try again';
 
@@ -91,6 +94,8 @@ const createEngineLocks = (opts = {}) => {
   const mergeOwner = new AsyncLocalStorage();
   let reconcileInProgress = false;
   let fillInProgress = 0;
+  /** Fills past the gate's wait, so no longer held back by a merge. */
+  let fillsRunning = 0;
   // orderIds of fills currently inside withFillGate, for the shutdown timeout
   // warning. A Map keyed by a per-call token so duplicate orderIds stay counted.
   const inFlightFills = new Map();
@@ -220,19 +225,25 @@ const createEngineLocks = (opts = {}) => {
   /**
    * Acquire the merge lock for `fn`. Reentrant: a nested call from the same
    * holder runs `fn` directly (collapse-all wrapping per-body merges).
-   * Does not consult fillInProgress — a merge must never wait on fills.
+   * Never waits on fills. With `refuseDuringFill` it is refused while one is
+   * being handled: that fill may be about to place a take-profit for a body
+   * the merge removes (#3166). A nested call ignores fills still waiting on
+   * this very hold, and is refused only once one outwaited it and is running.
    * @template T
    * @param {() => (T | Promise<T>)} fn
+   * @param {{refuseDuringFill?: boolean}} [opts]
    * @returns {Promise<T | {success: false, message: string}>}
    */
-  const withMergeLock = async (fn) => {
+  const withMergeLock = async (fn, { refuseDuringFill = false } = {}) => {
     if (mergeOwner.getStore()) {
+      if (refuseDuringFill && fillsRunning > 0) return { success: false, message: BUSY_FILL };
       return fn();
     }
     return withBackupFence(async () => {
       if (isMutatingStructure()) {
         return { success: false, message: describeBusy('structure') };
       }
+      if (refuseDuringFill && fillInProgress > 0) return { success: false, message: BUSY_FILL };
       mergeInProgress = true;
       try {
         return await mergeOwner.run(true, fn);
@@ -278,7 +289,12 @@ const createEngineLocks = (opts = {}) => {
           `⚠️ [${exchange}] Fill ${orderId} proceeding after ${fillWaitMs / 1000}s wait — merge lock still held (possible stuck merge)`
         );
       }
-      return await fillOwner.run(true, fn);
+      fillsRunning++;
+      try {
+        return await fillOwner.run(true, fn);
+      } finally {
+        fillsRunning--;
+      }
     } finally {
       fillInProgress--;
       inFlightFills.delete(token);
