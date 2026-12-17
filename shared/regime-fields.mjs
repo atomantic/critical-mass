@@ -370,26 +370,6 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     card: 'macro', group: 'bias', input: 'duration', editable: true, label: 'Long-Term Update Interval',
     hint: 'How often to refresh daily candle history.',
   },
-  {
-    key: 'autoAggressivenessMinMult', default: 0.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Min Multiplier',
-    hint: 'Entry size factor at a depression score of 0 ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessMaxMult', default: 1.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Max Multiplier',
-    hint: 'Entry size factor at a depression score of 100 before damping ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessGovernorStart', default: 0.4, type: 'number', min: 0, max: 1,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor Start',
-    hint: 'Fraction of the deployed capital limit where the boost starts fading ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessGovernorEnd', default: 0.9, type: 'number', min: 0, max: 1,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor End',
-    hint: 'Fraction where the boost is fully removed ({min}–{max}, above the start).',
-  },
 
   // TP auto-management
   {

@@ -11,7 +11,6 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 
 **Design decisions:**
 - **Why not 200d MA distance:** the MA descends with price in sustained downtrends (e.g., CRO spent months below its 200d MA).
-- **Why not preset switching:** presets are a human UX abstraction; internally auto mode outputs a smooth scalar (`src/regime/auto-aggressiveness.js`) to avoid threshold whiplash.
 - **Deferred:** market-backdrop co-signal (BTC/ETH percentile) is intentionally excluded.
 
 ## Observe & Advisory behavior
@@ -20,11 +19,12 @@ Extends sizing beyond the ~20-day macro window by coupling aggressiveness to mul
 - **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/regime/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
 - Optional Telegram notification (**Notifications → Aggressiveness Suggestions**, off by default; respects quiet hours).
 
-## Auto sizing (`autoAggressivenessEnabled`, default `false`)
+## Cash Pacing (`autoAggressivenessEnabled`, default `false`)
 
-- Multiplies each entry's size by a smooth linear curve over the depression score on top of the macro-regime multiplier: `autoAggressivenessMinMult` (score `0`, default **0.5**) to `autoAggressivenessMaxMult` (score `1`, default **1.5**).
-- **Capital governor (mandatory):** `deployed = totalCostBasis / maxUsdcDeployed`. Boost above `×1.0` fades linearly from `autoAggressivenessGovernorStart` (default **0.4**) to zero at `autoAggressivenessGovernorEnd` (default **0.9**). Only removes boost — never shrinks a below-neutral multiplier further.
-- **Freshness guard:** stays neutral (`×1.0`) when data is unavailable, unready, stale, or the newest long-term daily candle is older than 3 days.
-- **Scope & ladder allocation:** applies to reactive entries and ladder entries (including `ladderAutoSwitch`), previews, and rebuilds; never resizes existing resting orders. Ladder rungs are scaled nearest-to-farthest with the governor counting `(allocated capital + earlier planned rung commitments) / maxUsdcDeployed` (including unbooked cancel-time fills during rebuild). Sub-minimum scaled rungs are omitted without redistribution; total never exceeds remaining deployed cap or available exchange quote balance.
-- **Config keys (`shared/regime-fields.mjs`):** `autoAggressivenessEnabled` (`false`), `longTermLookbackDays` (`365`), `longTermUpdateIntervalMs` (`3600000`), `aggressivenessSuggestionHours` (`6`), `autoAggressivenessMinMult` (`0.5`), `autoAggressivenessMaxMult` (`1.5`), `autoAggressivenessGovernorStart` (`0.4`), `autoAggressivenessGovernorEnd` (`0.9`).
-- Each placed entry logs `auto=×<mult>(gov <g>)` and emits `autoSizeMult` on `entry_placed`.
+Replaces the old depression-score size multiplier and its capital governor, which bought more as price fell. Pacing applies only while Macro Regime and Long-Term Bias are on, and never in an uptrend (all three long-term trend signals up). The rules live in `src/regime/cash-pacing.js`; `src/regime/aggressiveness-controller.js` answers for the fund.
+
+- **Reactive size:** sizer size × macro multiplier × pace, where pace is `r^1.5` at Conservative and `r` at Moderate or a customized fund (`r` = 1 − cash used), and 1 at Aggressive and Maximum. A paced size below the minimum order is raised to it, and both waits stretch by how far pacing cut it (at most to the larger of 24 hours and the configured wait). A zero regime or macro size stays zero.
+- **Macro multiplier while pacing:** in a downtrend, macro × liquidity boosts are capped at 1; in an uptrend, a MARKUP cut is lifted to normal size.
+- **Ladders:** one ladder may use 25% (Conservative) or 40% (Moderate) of the remaining cash, for automatic placement, previews and rebuilds alike. When that share is below `baseSizeUsdc`, automatic entry takes the reactive path instead and the preview or rebuild explains why. Resting ladders are never resized.
+- Each placed entry logs `pace=×<mult>` while pacing and emits `paceMult` on `entry_placed`.
+- The old `autoAggressivenessMinMult`, `autoAggressivenessMaxMult`, `autoAggressivenessGovernorStart` and `autoAggressivenessGovernorEnd` settings are retired: dropped on load and save, and accepted in old backups.

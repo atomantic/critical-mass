@@ -17,9 +17,8 @@ const { calculateEMA, clamp } = require('./volatility-utils');
 const { createLongTermCandleStore } = require('../storage/long-term-candle-store');
 const { computeDailyRecoveryEmas } = require('./recovery-targets');
 const { computeDepressionScore } = require('./depression-score');
-const { computeAutoSizeMultiplier } = require('./auto-aggressiveness');
 
-/** Newest daily candle older than this (ms) disables auto sizing: 3 days tolerates weekends and one missed refresh. */
+/** Newest daily candle older than this (ms) drops the daily recovery levels: 3 days tolerates weekends and one missed refresh. */
 const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The trend signal needs a year of daily closes, whatever window the depression score uses. */
@@ -459,8 +458,8 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   };
 
   /**
-   * The cached long-term score only drives sizing while its newest daily candle is recent;
-   * a failing history refresh must not leave an old score sizing real orders indefinitely.
+   * The daily recovery levels use the cached history only while its newest daily candle is
+   * recent; a failing history refresh must not leave old levels in use indefinitely.
    * @returns {boolean}
    */
   const isLongTermFresh = () => {
@@ -491,28 +490,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
       daily = dailyRecoveryCache.emas;
     }
     return { ema200h, ...daily, asOf: lastUpdate || null };
-  };
-
-  /**
-   * Auto-aggressiveness size multiplier (Phase 3). Neutral unless enabled, the
-   * depression score is ready, and the macro data is fresh.
-   * @param {number} deployedRatio - deployed capital / total capital (0..1)
-   */
-  const getAutoSizeMult = (deployedRatio) => {
-    const enabled = config.autoAggressivenessEnabled === true;
-    return {
-      enabled,
-      ...computeAutoSizeMultiplier({
-        score: longTermBias?.score ?? 0,
-        ready: enabled && config.macroEnabled !== false && config.longTermBiasEnabled !== false
-          && longTermBias?.ready === true && !isStale() && isLongTermFresh(),
-        deployedRatio,
-        minMult: config.autoAggressivenessMinMult,
-        maxMult: config.autoAggressivenessMaxMult,
-        governorStart: config.autoAggressivenessGovernorStart,
-        governorEnd: config.autoAggressivenessGovernorEnd,
-      }),
-    };
   };
 
   /**
@@ -660,7 +637,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     update,
     getMode,
     getMultipliers,
-    getAutoSizeMult,
     getRecoveryLevels,
     getDailyCandles,
     getState,

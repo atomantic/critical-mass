@@ -67,7 +67,7 @@ const {
   CONFIG_FORMAT_KEY,
   CONFIG_FORMAT_VERSION,
   LEGACY_CELESTIAL_FLAG,
-  LEGACY_TP_UPDATE_THRESHOLD,
+  RETIRED_REGIME_SETTINGS,
   PAIR_RE,
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
@@ -181,15 +181,17 @@ const writeUserConfigFile = (value, file = getUserConfigFile()) => {
 const writeConfigLocked = (config) => {
   const stored = structuredClone(config);
   // The retired celestial flag stays readable for the engine's startup
-  // warning until the next settings save drops it. Saved configs can contain
+  // warning until the next settings save drops it, along with the retired
+  // no-op settings. Saved configs can contain
   // flat exchange funds, nested pairs, or a legacy flat single-exchange root.
+  const dropRetired = (regime) => {
+    if (!regime) return;
+    delete regime[LEGACY_CELESTIAL_FLAG];
+    for (const key of RETIRED_REGIME_SETTINGS) delete regime[key];
+  };
   for (const block of Object.values(stored.exchanges || { coinbase: stored })) {
-    delete block?.regime?.[LEGACY_CELESTIAL_FLAG];
-    delete block?.regime?.[LEGACY_TP_UPDATE_THRESHOLD];
-    for (const fund of Object.values(block?.pairs || {})) {
-      delete fund?.regime?.[LEGACY_CELESTIAL_FLAG];
-      delete fund?.regime?.[LEGACY_TP_UPDATE_THRESHOLD];
-    }
+    dropRetired(block?.regime);
+    for (const fund of Object.values(block?.pairs || {})) dropRetired(fund?.regime);
   }
   writeUserConfigFile(toStoredConfig(stored));
   // Bust the cache so the next read picks up our write immediately, even

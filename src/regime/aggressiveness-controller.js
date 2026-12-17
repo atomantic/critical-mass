@@ -24,6 +24,7 @@ const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/r
 const { validateRegimeConfig } = require('../config/config-validator');
 const { computeTrendLevel, createCashGate, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, ladderShare } = require('./cash-pacing');
+const { floorToCent } = require('./regime-pure-helpers');
 
 /** @typedef {import('./trend-level').Level} Level */
 /** @typedef {import('./trend-level').TrendResult} TrendResult */
@@ -184,6 +185,17 @@ const createAggressivenessController = ({
   const isDowntrend = () => isActive() && trend?.ready === true && trend.target === 'conservative';
   const getPaceMultiplier = () => (!isPacing() || isUptrend() ? 1 : pacedMultiplier(currentLevel, getUsed()));
   const getLadderShare = () => (!isPacing() || isUptrend() ? 1 : ladderShare(currentLevel));
+  /**
+   * The part of a ladder budget (remaining cash after the cap and wallet
+   * limits) one ladder may use, floored to the cent. The whole budget,
+   * unchanged, when pacing does not apply.
+   * @param {number} budget
+   * @returns {number}
+   */
+  const pacedLadderBudget = (budget) => {
+    const share = getLadderShare();
+    return share >= 1 ? budget : floorToCent(budget * share);
+  };
 
   /** @param {string} reason @param {number|null} [asOf] @returns {Recommendation} */
   const unavailable = (reason, asOf = null) => ({
@@ -244,14 +256,20 @@ const createAggressivenessController = ({
       lastError = null;
       return;
     }
-    const held = isLevel(config.aggressiveness) ? config.aggressiveness : null;
+    // The stored label when it names a level, otherwise the level the values match.
+    const held = levelOf(presets);
     let to = recommendation?.level ?? held;
     if (!walletKnown && held && to && !trendIsUp(trend)
       && AGGRESSIVENESS_LEVELS.indexOf(to) > AGGRESSIVENESS_LEVELS.indexOf(held)) {
       to = held;
+      const raise = /** @type {Recommendation} */ (recommendation);
+      recommendation = { ...raise, reason: `${raise.reason} (waiting for a wallet balance)` };
     }
     const preset = to ? presets[to] : null;
-    if (!to || !preset) return;
+    if (!to || !preset) {
+      lastError = null; // No level to apply.
+      return;
+    }
 
     /** @type {Record<string, any>} */
     const updates = {};
@@ -330,6 +348,7 @@ const createAggressivenessController = ({
   const clear = () => {
     trend = null;
     recommendation = null;
+    lastError = null;
     advisory.reset();
     suggestion = null;
   };
@@ -406,6 +425,9 @@ const createAggressivenessController = ({
     spendable = isFiniteNumber(amount) ? amount : null;
   };
 
+  /** The last wallet reading after fee headroom, or null when there is none. No I/O. */
+  const getSpendable = () => spendable;
+
   /** After the engine applies a config update or a dry-run reset. */
   const onConfigUpdated = () => {
     currentLevel = levelOf(getPresets());
@@ -434,6 +456,7 @@ const createAggressivenessController = ({
   return {
     refresh,
     noteSpendable,
+    getSpendable,
     onConfigUpdated,
     isPacing,
     getLevel: () => currentLevel,
@@ -442,8 +465,27 @@ const createAggressivenessController = ({
     isUptrend,
     getPaceMultiplier,
     getLadderShare,
+    pacedLadderBudget,
     getStatus,
   };
 };
 
-module.exports = { createAggressivenessController, createAggressivenessAdvisory };
+/**
+ * What the entry and ladder code asks the controller.
+ * @typedef {Pick<ReturnType<typeof createAggressivenessController>, 'isPacing'|'isUptrend'|'isDowntrend'|
+ *   'getPaceMultiplier'|'pacedLadderBudget'|'getLevel'|'getSpendable'|'noteSpendable'>} CashPacing
+ */
+
+/** @type {CashPacing} Cash Pacing off: full size, normal waits, the whole ladder budget. */
+const NO_CASH_PACING = Object.freeze({
+  isPacing: () => false,
+  isUptrend: () => false,
+  isDowntrend: () => false,
+  getPaceMultiplier: () => 1,
+  pacedLadderBudget: (/** @type {number} */ budget) => budget,
+  getLevel: () => null,
+  getSpendable: () => null,
+  noteSpendable: () => {},
+});
+
+module.exports = { createAggressivenessController, createAggressivenessAdvisory, NO_CASH_PACING };

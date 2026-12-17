@@ -720,17 +720,6 @@ describe('createMacroRegime: getState isolation', () => {
   });
 });
 
-describe('getAutoSizeMult (auto-aggressiveness Phase 3)', () => {
-  it('is neutral when autoAggressivenessEnabled is off or the score is not ready', () => {
-    const regime = createMacroRegime('test', defaultConfig(), createMockAdapter(), 'BTC-USDC');
-    const r = regime.getAutoSizeMult(0);
-    assert.equal(r.active, false);
-    assert.equal(r.multiplier, 1);
-    const on = createMacroRegime('test', { ...defaultConfig(), autoAggressivenessEnabled: true }, createMockAdapter(), 'BTC-USDC');
-    assert.equal(on.getAutoSizeMult(0).active, false);
-  });
-});
-
 describe('long-term bias hot-reload', () => {
   it('keeps at least a year of daily candles, scores the configured window, and reloads one refresh timer', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
@@ -750,7 +739,7 @@ describe('long-term bias hot-reload', () => {
       },
     };
     const config = defaultConfig({
-      macroEnabled: true, macroUpdateIntervalMs: 1_000_000, autoAggressivenessEnabled: true,
+      macroEnabled: true, macroUpdateIntervalMs: 1_000_000,
       longTermBiasEnabled: false, longTermLookbackDays: 60, longTermUpdateIntervalMs: 60_000,
     });
     const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'HOT-RELOAD-USDC');
@@ -777,11 +766,9 @@ describe('long-term bias hot-reload', () => {
     assert.equal(regime.getState().longTermBias.sampleSize, 60, 'the depression score keeps the configured window');
     assert.equal(Object.hasOwn(regime.getState().longTermBias, 'advisory'), false, 'the advisory moved to the controller');
     assert.equal(Object.hasOwn(regime.getState().longTermBias, 'suggestedLevel'), false);
-    assert.equal(regime.getAutoSizeMult(0).active, true);
 
     config.macroEnabled = false;
     assert.deepEqual(regime.getMultipliers(), { sizeMult: 1, tpMult: 1, offsetMult: 1 });
-    assert.equal(regime.getAutoSizeMult(0).multiplier, 1);
     config.macroEnabled = true;
 
     config.longTermLookbackDays = 100;

@@ -307,7 +307,7 @@ describe('createOperatorActions (issue #1978)', () => {
     live.priceIncrement = 0.5;
     const res = await api.previewLadder();
     assert.equal(res.success, true);
-    assert.deepEqual(seen, [[live.marketState, 247.52, 0.5, 100, undefined, undefined]]); // 250 less fee headroom
+    assert.deepEqual(seen, [[live.marketState, 247.52, 0.5, undefined, undefined]]); // 250 less fee headroom
     assert.equal(res.preview.currentPrice, 123);
     assert.equal(res.preview.ath, 400);
     assert.equal(res.preview.exchangeBalance, 250);
@@ -321,7 +321,7 @@ describe('createOperatorActions (issue #1978)', () => {
     live.marketState = { ...live.marketState, lastPrice: 100 };
     const res = await api.previewLadder(undefined, { floorPrice: 80 });
     assert.equal(res.success, true);
-    assert.equal(buildLadderFromMarket.mock.calls[0].arguments.at(5), 80);
+    assert.equal(buildLadderFromMarket.mock.calls[0].arguments.at(4), 80);
     assert.equal(res.preview.floorPrice, 80);
     assert.equal(res.preview.floorSource, 'target');
     for (const action of [api.previewLadder, api.rebuildLadder]) {
@@ -352,7 +352,7 @@ describe('createOperatorActions (issue #1978)', () => {
     live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
     const settings = { ladderSpacingMode: 'linear' };
     assert.equal((await api.previewLadder(settings)).success, true);
-    assert.deepEqual(buildLadderFromMarket.mock.calls[0].arguments.at(4), settings);
+    assert.deepEqual(buildLadderFromMarket.mock.calls[0].arguments.at(3), settings);
     const rebuild = await api.rebuildLadder(settings);
     assert.equal(rebuild.success, false);
     assert.match(rebuild.message, /Live ladder settings changed/);

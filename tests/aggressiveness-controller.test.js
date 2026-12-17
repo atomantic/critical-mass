@@ -258,9 +258,12 @@ describe('recommended level', () => {
     assert.equal(held.controller.getStatus().recommendation?.level, 'moderate');
     assert.deepEqual(held.saves, []);
     assert.equal(held.config.aggressiveness, 'conservative');
+    assert.equal(held.controller.getStatus().recommendation?.reason,
+      'Moderate: 2 of 3 long-term trend signals are up (waiting for a wallet balance)');
     held.state.spendable = 1000;
     await held.controller.refresh(true);
     assert.equal(held.config.aggressiveness, 'moderate', 'raised once the wallet is read');
+    assert.equal(held.controller.getStatus().recommendation?.reason, 'Moderate: 2 of 3 long-term trend signals are up');
 
     const up = setup({ config: conservative, spendable: null, candles: CANDLES.rising });
     await up.controller.refresh(true);
@@ -271,6 +274,14 @@ describe('recommended level', () => {
     });
     await down.controller.refresh(true);
     assert.equal(down.config.aggressiveness, 'conservative', 'lowering is always allowed');
+  });
+
+  it('without a wallet reading, holds a raise at the level the values match when the label is not a level', async () => {
+    const fund = setup({ config: { ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative, aggressiveness: 'custom' }, spendable: null });
+    await fund.controller.refresh(true);
+    assert.equal(fund.config.kFactor, DEFAULT_AGGRESSIVENESS_PRESETS.conservative.kFactor);
+    assert.deepEqual(fund.saves, [{ aggressiveness: 'conservative' }]);
+    assert.match(String(fund.controller.getStatus().recommendation?.reason), /^Moderate: .* \(waiting for a wallet balance\)$/);
   });
 
   it('is inactive with a reason when macro or long-term bias is off', async () => {
@@ -427,6 +438,26 @@ describe('auto-follow', () => {
     invalid.state.candles = CANDLES.moderate;
     await invalid.controller.refresh(true);
     assert.equal(invalid.controller.getStatus().lastError, null, 'cleared by a follow with nothing to do');
+  });
+
+  it('clears the auto-follow failure while inactive or with no level to apply', async () => {
+    const inactive = setup({ candles: CANDLES.rising });
+    inactive.state.saveError = new Error('disk full');
+    await inactive.controller.refresh(true);
+    assert.match(String(inactive.controller.getStatus().lastError), /disk full/);
+    inactive.config.macroEnabled = false;
+    await inactive.controller.refresh(true);
+    assert.equal(inactive.controller.getStatus().lastError, null);
+
+    const none = setup({ candles: CANDLES.rising });
+    none.state.saveError = new Error('disk full');
+    await none.controller.refresh(true);
+    assert.match(String(none.controller.getStatus().lastError), /disk full/);
+    // Customized values and no recommendation: nothing to apply.
+    Object.assign(none.config, { kFactor: 0.123, aggressiveness: 'custom' });
+    none.state.candles = CANDLES.short;
+    await none.controller.refresh(true);
+    assert.equal(none.controller.getStatus().lastError, null);
   });
 
   it('emits aggressiveness_changed once per change with from, to and reason', async () => {
@@ -682,7 +713,7 @@ describe('engine wiring (real config file)', () => {
     const wallet = deferred();
     engine._test.setAdapter({ getAccountBalance: () => wallet.promise });
     engine._test.setMacroRegime({
-      getDailyCandles: () => candles, getState: () => ({}), getAutoSizeMult: () => ({}), getRecoveryLevels: () => null,
+      getDailyCandles: () => candles, getState: () => ({}), getRecoveryLevels: () => null,
       stop() {}, updateConfig() {},
     });
     engine._test.setRunning(true);

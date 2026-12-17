@@ -40,7 +40,7 @@ const { createDryRunExecutor } = require('../engine/dry-run-executor');
 const { validateExecutor } = require('../engine/executor-contract');
 const { createTpOptimizer } = require('./tp-optimizer');
 const { createSizeOptimizer } = require('./size-optimizer');
-const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
+const { createLadderCalculator } = require('./ladder-calculator');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
@@ -492,22 +492,17 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const ladderCalculator = createLadderCalculator(exchange, config);
   // Single source of truth for ladder market inputs: placement, preview and re-ladder
   // must feed the calculator identically (#851 gates placement on the preview).
-  const buildLadderFromMarket = (marketState, budget, priceIncrement, allocatedCapital = getAllocatedCapital(), settings = undefined, floorPrice = undefined) => {
+  // `budget` is the remaining cash after the cap and wallet limits; Cash Pacing
+  // lets one ladder use only its share of it.
+  const buildLadderFromMarket = (marketState, budget, priceIncrement, settings = undefined, floorPrice = undefined) => {
     const calculator = settings ? createLadderCalculator(exchange, { ...config, ...settings }) : ladderCalculator;
-    const ladder = calculator.buildLadder(marketState.lastPrice, budget, {
+    return calculator.buildLadder(marketState.lastPrice, aggressivenessController.pacedLadderBudget(budget), {
       atr: marketState.atr1m,
       athDistance: marketState.athDistance || 0,
       ath: marketState.ath || 0,
       priceIncrement,
       // One-off operator target (manual preview/rebuild only); automatic entry never passes it.
       ...(floorPrice > 0 ? { floorPrice } : {}),
-    });
-    return applyAutoLadderSizing(ladder, {
-      budget,
-      allocatedCapital,
-      maxUsdcDeployed: config.maxUsdcDeployed,
-      minSize: config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 5,
-      getAutoSizeMult: macroRegime?.getAutoSizeMult ? (ratio) => macroRegime.getAutoSizeMult(ratio) : undefined,
     });
   };
 
@@ -2349,6 +2344,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
     cancelAutoSwitchedLadder: () => cancelLadder({ keepMode: true }),
+    cashPacing: aggressivenessController,
   });
   const { evaluateEntryTrigger, evaluateLadderEntry } = entryEvaluator;
 
@@ -2370,6 +2366,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     bookTpCancelExecution, bookMergeTpCancelExecution, completeMergeSnapshot,
     placeBodyTpWithRetry, planBodyTp,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
+    cashPacing: aggressivenessController,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
   });

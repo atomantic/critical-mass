@@ -147,7 +147,6 @@ export function CelestialHierarchyCard(props) {
 export function MacroRegimeCard(props) {
   const { regimeConfig, disclosure } = props
   const fields = fieldsFor('macro', props)
-  const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <DisclosureCard cardId="macro" title="Macro Regime (Multi-Timeframe)" disclosure={disclosure} className="lg:col-span-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3">
@@ -187,15 +186,10 @@ export function MacroRegimeCard(props) {
             RANGING mode uses 1.0x for all multipliers (passthrough). Score range: -100 to +100. Thresholds must be ordered: decline &lt; accumulation &lt; markup.
           </div>
           <div className="mt-4 border-t border-gray-700 pt-3">
-            <h4 className="mb-2 text-sm font-medium text-gray-300">Long-Term Bias &amp; Auto Aggressiveness</h4>
+            <h4 className="mb-2 text-sm font-medium text-gray-300">Long-Term Bias &amp; Cash Pacing</h4>
             <div className="mb-3 grid gap-3 sm:grid-cols-2">
               {fields('bias')}
             </div>
-            {fv('autoAggressivenessEnabled') === true && (
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {fields('governor')}
-              </div>
-            )}
           </div>
         </>
       )}

@@ -25,7 +25,6 @@ describe('config save response handling', () => {
     ['minIntervalMs', 'maxIntervalMs', 'Min Interval', 'Max Interval'],
     ['sizeAbsoluteMinBase', 'sizeAbsoluteMaxBase', 'Min Base Size', 'Max Base Size'],
     ['sizeMinCycleBuys', 'sizeMaxCycleBuys', 'Min Auto Cycle Buys', 'Max Auto Cycle Buys'],
-    ['autoAggressivenessMinMult', 'autoAggressivenessMaxMult', 'Auto Aggressiveness Min Multiplier', 'Auto Aggressiveness Max Multiplier'],
   ])('humanizes both keys in %s must not exceed %s errors', (lower, upper, lowerLabel, upperLabel) => {
     expect(humanizeConfigError(`${lower} must not exceed ${upper}`)).toBe(`${lowerLabel} must not exceed ${upperLabel}`)
   })

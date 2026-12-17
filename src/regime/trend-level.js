@@ -35,7 +35,7 @@ const RISING_LOOKBACK = 20;
 // Absorbs running-sum rounding so a close exactly 10% below SMA200 counts.
 const BOUNDARY_EPSILON = 1e-9;
 
-const notReady = (/** @type {'short_history'|'stale'} */ reason, asOf = null) => /** @type {TrendResult} */ ({
+const notReady = (/** @type {'short_history'|'stale'} */ reason, /** @type {number|null} */ asOf = null) => /** @type {TrendResult} */ ({
   ready: false, reason, level: null, target: null, votes: null,
   sma20: null, sma50: null, sma200: null, distancePct: null, close: null, asOf, higherCloses: 0,
 });
