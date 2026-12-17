@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -272,6 +273,60 @@ describe('Crypto.com resumable reconciliation scan (issue #966)', () => {
       createAdapter().getReconciliationFills('CRO-USDT', NOW - 70 * DAY_MS),
       { incompleteFills: true, message: /saturated at 1ns/ },
     );
+  });
+
+  // Crypto.com's own fault, reported with HTTP 400 (production: "Crypto.com API 400:  (Internal error)").
+  /** @param {{code?: number, message: string}} [body] */
+  const internalError = (body = { code: 50001, message: 'Internal error' }) => ({
+    ok: false, status: 400, statusText: '', text: async () => JSON.stringify(body),
+  });
+
+  for (const body of [{ message: 'Internal error' }, { code: 50001, message: 'ERR_INTERNAL' }]) {
+    it(`retries an exchange-side internal error in place: ${JSON.stringify(body)}`, async () => {
+      const startMs = NOW - 3 * DAY_MS;
+      const requests = installTrades((w, index) => index === 1
+        ? internalError(body)
+        : [trade(`t-${w.startNs}`, Number(w.startNs / 1_000_000n))]);
+      const fills = await createAdapter().getReconciliationFills('CRO-USDT', startMs);
+      assert.equal(requests.length, 4);
+      assert.deepEqual(requests[2], { ...requests[1], at: requests[2].at });
+      assertContiguous([requests[0], requests[2], requests[3]], msToNs(startMs), msToNs(NOW));
+      assert.equal(fills.length, 3);
+    });
+  }
+
+  it('gives up on a persistent internal error within the existing retry limit', async () => {
+    const requests = installTrades(() => internalError());
+    await assert.rejects(
+      createAdapter().getReconciliationFills('CRO-USDT', NOW - 3 * DAY_MS),
+      { status: 400, message: 'Crypto.com API 400:  (Internal error)' },
+    );
+    assert.equal(requests.length, 4, 'first attempt plus three retries');
+  });
+
+  it('keeps a genuine 400 validation error fatal', async () => {
+    const requests = installTrades(() => internalError({ code: 40004, message: 'Missing or invalid argument' }));
+    await assert.rejects(createAdapter().getReconciliationFills('CRO-USDT', NOW - 3 * DAY_MS), { status: 400 });
+    assert.equal(requests.length, 1);
+  });
+
+  it('retries an internal error on other private reads, never on placement or cancel', async () => {
+    const calls = [];
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method } = parseFixtureJson(options?.body);
+      calls.push(method);
+      if (method === 'private/user-balance' && calls.length === 2) return ok([]);
+      return internalError();
+    });
+    const adapter = createAdapter();
+    assert.equal((await adapter.getAccountBalance('USDT')).total, 0);
+    assert.equal(calls.length, 2);
+
+    calls.length = 0;
+    adapter.getProductIncrements = async () => ({ baseIncrement: '1', quoteIncrement: '0.01', baseMinSize: '1' });
+    await assert.rejects(adapter.placeLimitBuy('CRO-USDT', 10, 1), { status: 400 });
+    await assert.rejects(adapter.cancelOrder('order-1'), { status: 400 });
+    assert.deepEqual(calls, ['private/create-order', 'private/cancel-order']);
   });
 
   it('stops between requests when the caller aborts', async () => {
