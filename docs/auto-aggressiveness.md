@@ -1,30 +1,107 @@
-# Auto-Aggressiveness via Long-Term Bias
+# Trend-Led Aggressiveness and Cash Pacing
 
-Extends sizing beyond the ~20-day macro window by coupling aggressiveness to multi-year position-in-range so the engine leans heavier when an asset is depressed while avoiding a "max-buy all the way to zero" death spiral.
+The Long-Term Bias panel recommends an aggressiveness level from the long-term price trend and from how much of the fund's cash is used. Two per-fund switches act on it, both off by default:
 
-## Signal design
+- **Auto-follow Recommendation** (`aggressivenessAutoFollow`): the running engine applies the recommended level.
+- **Cash Pacing** (`autoAggressivenessEnabled`): buys shrink, then space out, as cash runs low.
 
-- **Percentile-of-range (60% weight)** over the trailing `longTermLookbackDays` daily closes (default 365, range 30–1825) — robust to trend, does not chase price down like an MA
-- **Drawdown from the highest daily high in the same lookback window (30% weight)** — 0 at the high, 1.0 at 80% or more below it
-- **Z-score vs the trailing lookback mean (10% weight)** — statistical sanity check
-- Output: a continuous "depression score" `0–1` plus component breakdown, computed by `computeDepressionScore()` in `src/regime/depression-score.js` and surfaced on `src/regime/macro-regime.js` `getState()` (cached daily on disk at `data/<exchange>/long-term-candles-*.json`)
+This replaced the depression-score suggestion, the Auto Aggressiveness size multiplier (which bought more as price fell) and its capital governor. The depression score is still computed (`src/regime/depression-score.js`) and shown in the panel's details, but it no longer affects the level or any order.
 
-**Design decisions:**
-- **Why not 200d MA distance:** the MA descends with price in sustained downtrends (e.g., CRO spent months below its 200d MA).
-- **Deferred:** market-backdrop co-signal (BTC/ETH percentile) is intentionally excluded.
+Both switches need **Macro Regime** and **Long-Term Bias** on. While either is off, the recommendation, both switches and the advisory are inactive and the panel says why. With both switches off, order sizes and timing are the same as before this feature.
 
-## Observe & Advisory behavior
+## Recommended level
 
-- Dashboard **Long-Term Bias** panel shows the depression score, component breakdown, `Suggested: <level>` badge, and, when the suggestion differs from the current preset, a one-click **Apply Suggested (<level>)** button.
-- **Sustained divergence advisory:** fires once per stable current/suggested preset pair when a suggestion differs by at least one level for `aggressivenessSuggestionHours` (default **6**, range **0.01–720** hours). Tracked server-side (`src/regime/macro-regime.js`); flapping, missing observations, custom sizing, config changes, and restarts reset the dwell timer.
-- Optional Telegram notification (**Notifications → Aggressiveness Suggestions**, off by default; respects quiet hours).
+`computeTrendLevel` in `src/regime/trend-level.js` reads completed daily closes only (the still-forming UTC day is excluded). It needs 220 closes, and the newest completed close must be at most 3 days old. With fewer closes, or older data, there is no recommendation, and Auto-follow holds the fund's level. The long-term store keeps at least 365 days, so a `longTermLookbackDays` below 365 does not shorten this signal.
 
-## Cash Pacing (`autoAggressivenessEnabled`, default `false`)
+Three trend votes, one each: close above SMA200; SMA50 above SMA200; SMA200 above its value 20 days earlier.
 
-Replaces the old depression-score size multiplier and its capital governor, which bought more as price fell. Pacing applies only while Macro Regime and Long-Term Bias are on, and never in an uptrend (all three long-term trend signals up). The rules live in `src/regime/cash-pacing.js`; `src/regime/aggressiveness-controller.js` answers for the fund.
+| Condition | Target |
+|---|---|
+| 0 votes, or close at or below 90% of SMA200 | Conservative |
+| 1 or 2 votes | Moderate |
+| 3 votes | Aggressive |
+| 3 votes, close above SMA20, and SMA20 above SMA50 | Maximum |
 
-- **Reactive size:** sizer size × macro multiplier × pace, where pace is `r^1.5` at Conservative and `r` at Moderate or a customized fund (`r` = 1 − cash used), and 1 at Aggressive and Maximum. A paced size below the minimum order is raised to it, and both waits stretch by how far pacing cut it (at most to the larger of 24 hours and the configured wait). A zero regime or macro size stays zero.
-- **Macro multiplier while pacing:** in a downtrend, macro × liquidity boosts are capped at 1; in an uptrend, a MARKUP cut is lifted to normal size.
-- **Ladders:** one ladder may use 25% (Conservative) or 40% (Moderate) of the remaining cash, for automatic placement, previews and rebuilds alike. When that share is below `baseSizeUsdc`, automatic entry takes the reactive path instead and the preview or rebuild explains why. Resting ladders are never resized.
-- Each placed entry logs `pace=×<mult>` while pacing and emits `paceMult` on `entry_placed`.
-- The old `autoAggressivenessMinMult`, `autoAggressivenessMaxMult`, `autoAggressivenessGovernorStart` and `autoAggressivenessGovernorEnd` settings are retired: dropped on load and save, and accepted in old backups.
+The recommended level is a fold over the candle history, starting at the first day with 220 closes:
+
+- **Down at once.** A lower target is taken on the first completed close.
+- **Up after 7 closes.** The level rises one step after 7 consecutive closes whose target is above it, and the count restarts after each step.
+- It is not stored, so a restart gives the same answer from the same candles.
+
+**Cash adjustment** (`createCashGate`): while the target has fewer than 3 votes, the recommendation drops one level once used cash reaches 75% and returns when used cash falls below 65%. A 3-vote trend never lowers the level for cash. The gate's state is in memory and starts released after a restart. If the wallet cannot be read, the last gate state applies and it does not step.
+
+Used cash (`computeUsedCash` in `src/regime/cash-pacing.js`) is the larger of the share of `maxUsdcDeployed` already allocated, and 1 minus (spendable wallet quote plus this fund's resting buy holds) over `maxUsdcDeployed`. Resting buys are added back because the wallet balance excludes them. Without a wallet reading it is the allocated share alone. An unusable cap counts as fully used.
+
+## Auto-follow
+
+`createAggressivenessController` (`src/regime/aggressiveness-controller.js`) refreshes after every macro update. With Auto-follow on and the fund running, it applies the recommended level's preset values and sets `aggressiveness`, in memory and through the config save (memory only in dry-run). A stopped fund does not follow and catches up on its next start.
+
+- It writes only the preset keys (`PRESET_KEYS`) and `aggressiveness`. `baseSizeUsdc` is retired from presets, so each fund keeps its own base size.
+- With no recommendation, a following fund keeps its level, and reapplies that level's values if the global presets were edited.
+- Without a wallet reading it may lower the level but raises it only in an uptrend.
+- Each automatic change is logged with its reason and sent as an `aggressiveness_changed` trade event (a notification on by default).
+- Every save re-checks under the config write lock that Auto-follow is still on, so a manual save wins.
+- `lastError` in the status holds a failed save or an invalid preset, logged once.
+- With Auto-follow off, the sustained-divergence advisory runs instead: the recommendation must differ from the current level for `aggressivenessSuggestionHours` (default 6) before one notice (Telegram, off by default), and the dashboard offers **Apply Suggested**. Auto-follow suppresses the advisory.
+
+**What turns Auto-follow off or refuses it** (`applyAutoFollowRules` in `src/routes/config-update.js`):
+
+- A saved change to `aggressiveness` or any preset value turns it off in the same save (the editor shows a notice), unless the same save sets Auto-follow itself.
+- It cannot be turned on for a fund whose values match no level: apply a level first. The fund's values decide, not the stored label.
+
+## Cash Pacing
+
+Let `r` = 1 − used cash. The level is the fund's current level; a customized fund uses Moderate's values.
+
+| Level | Reactive size multiplier | Share of remaining cash per ladder |
+|---|---|---|
+| Conservative | r^1.5 | 25% |
+| Moderate, or customized | r | 40% |
+| Aggressive | 1 | 100% |
+| Maximum | 1 | 100% |
+
+- **Uptrend** (target Aggressive or Maximum): pacing does nothing at any level. Size multiplier 1, normal waits, whole ladder budget. A MARKUP macro multiplier above 0 and below 1 is raised to 1. A multiplier of 0 still pauses entries.
+- **Downtrend** (target Conservative): the macro size multiplier is lowered so that macro times the liquidity factor is at most 1, so averaging-down boosts cannot enlarge a buy.
+- **Minimum order:** a size that pacing pushed below the minimum order is placed at the minimum, and `minIntervalMs` and `maxIntervalMs` are multiplied by the minimum over the paced size. Neither wait goes past the larger of 24 hours and its configured value. A size that is below the minimum without pacing keeps its normal wait.
+- **Ladders:** the share applies to the budget before the ladder is built, for automatic placement, previews and rebuilds. After a ladder's rungs fill, the next may use the same share of what is left, even in the same cycle. Resting ladders are never resized.
+- **Single-order fallback:** when the share is below `baseSizeUsdc`, the budget still holds a minimum order, and the share is smaller than the budget, a ladder fund places one reactive order on the stretched wait instead (`evaluateReactiveEntry({ fallback: true })` in `src/regime/regime-entry.js`). The order re-checks on a fresh wallet reading and is skipped if the ladder should decide. If it opens the position, `ladderFallbackOpened` keeps the cycle in ladder mode until the cycle resets. Preview and manual rebuild report that the share is too small.
+- With no trend reading (short or stale history, failed update), pacing applies by the fund's level, without the downtrend boost cap.
+- Existing caps, risk checks, wallet limits and the one-third-of-remaining limit per order still apply.
+
+An entry that pacing touched logs `pace=×<multiplier>` and sets `paceMult` on `entry_placed`.
+
+## Limits
+
+- Pacing slows buys and never stops them: the minimum order is always placed, on a longer wait.
+- It is not a spending cap. Repeated ladders can still spend most of the cash in a long fall.
+- A confirmed uptrend uses cash freely, so little may be left when a bear market starts.
+- Aggressive and Maximum set by hand are never slowed, even in a downtrend.
+- The 90% rule and the 7-close delay were fitted to a few months of prices. They produce false starts and late turns, and nothing here predicts a bottom or a top.
+- It does not change accounting, resting orders or take-profits, though a level change applies `mergeProximityScale` like a manual change.
+
+## Retired settings
+
+`autoAggressivenessMinMult`, `autoAggressivenessMaxMult`, `autoAggressivenessGovernorStart` and `autoAggressivenessGovernorEnd` are retired (`RETIRED_REGIME_SETTINGS` in `src/config/config-schema.js`). They are ignored on load, dropped on save, and accepted in old backups. `baseSizeUsdc` is retired from presets (`RETIRED_PRESET_FIELD_RULES` in `src/config/regime-preset-contract.js`); a stored value is ignored and dropped on the next save.
+
+## Where each decision lives
+
+| Decision | Code |
+|---|---|
+| Votes, targets, fold, stale and short history, cash gate | `src/regime/trend-level.js` |
+| Used cash, pace multiplier, ladder share, boost limit, MARKUP lift, wait stretch | `src/regime/cash-pacing.js` |
+| Refresh, recommendation text, Auto-follow apply, advisory, status | `src/regime/aggressiveness-controller.js` |
+| Paced entry size, stretched waits, ladder budget, single-order fallback | `src/regime/regime-entry.js` |
+| Auto-follow save rules | `src/routes/config-update.js` |
+| Field defaults, preset keys, level detection | `shared/regime-fields.mjs`, `src/config/regime-preset-contract.js` |
+
+## Replay
+
+`scripts/replay-aggressiveness.js` compares three ways of choosing the level on past daily prices for one fund: a fixed Moderate level, the old depression-score suggestion, and the new rules with Auto-follow and Cash Pacing on.
+
+```
+node scripts/replay-aggressiveness.js --exchange <coinbase|gemini|cryptocom> --pair <PAIR> [--days 1095] [--candles FILE]
+```
+
+It is read-only and needs no API keys. It reads the fund's saved config (cap, base buy, minimum order, presets) and public daily candles, or a JSON file with `--candles`. `--days` (default 1095, at most 3650) applies to the exchange fetch. It reports how many days of history it covered, and it starts after the trend's 220-day warm-up. For each mode it prints level over time, estimated cash used and lowest cash left (`src/regime/aggressiveness-replay.js`).
+
+Its figures are estimates. It leaves out intraday fills, fees, ladders and volatility scaling, and it uses no macro multiplier. Buys are priced at the day's close, and each lot sells whole at +1.5% on the first later day whose high reaches it. Review it before turning either switch on.

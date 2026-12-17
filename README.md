@@ -44,7 +44,7 @@ The original fixed-interval DCA mode, its Backtest and its Optimizer have been r
 ## Features
 
 - **Regime Strategy** - Adaptive, volatility-aware trading with aggressiveness presets
-- **Auto-Aggressiveness and Long-Term Bias** - Adjusts regime aggressiveness from market conditions and a longer-horizon bias signal, shown in the dashboard
+- **Long-Term Trend Recommendation** - Recommends an aggressiveness level from the long-term price trend and how much of the fund's cash is used, shown in the dashboard. Two optional per-fund switches, both off by default: Auto-follow applies the recommended level, and Cash Pacing makes buys smaller and less frequent as cash runs low unless the trend is up. Pacing slows buying but does not stop it or cap spending, and both switches need Macro Regime and Long-Term Bias on
 - **Multi-Exchange** - Coinbase, Gemini, and Crypto.com with per-exchange configuration
 - **Multi-Pair Funds** - Create separate funds for each exchange and trading pair from the dashboard
 - **Real-Time Dashboard** - React admin UI with WebSocket-driven live updates
