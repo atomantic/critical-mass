@@ -181,6 +181,68 @@ describe('recommended level', () => {
     assert.equal(controller.getStatus().recommendation?.level, 'moderate');
   });
 
+  describe('after a restart', () => {
+    // A fund held one level below the trend by the cash gate, at 70% used:
+    // between 65% and 75%, where the gate keeps the state it had before.
+    const held = { ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative, aggressiveness: 'conservative' };
+    const levelAfter = async (/** @type {Parameters<typeof setup>[0]} */ options) => {
+      const fund = setup(options);
+      await fund.controller.refresh(true);
+      return fund;
+    };
+
+    it('keeps a fund held one level down by low cash there, through Auto-follow', async () => {
+      const fund = await levelAfter({ config: held, allocated: 700 });
+      const { recommendation } = fund.controller.getStatus();
+      assert.equal(recommendation?.trendLevel, 'moderate');
+      assert.equal(recommendation?.level, 'conservative');
+      assert.equal(recommendation?.cashLowered, true);
+      assert.deepEqual(fund.saves, []);
+      assert.equal(fund.config.aggressiveness, 'conservative');
+      // It still releases below 65%.
+      fund.state.allocated = 640;
+      await fund.controller.refresh(true);
+      assert.equal(fund.config.aggressiveness, 'moderate');
+    });
+
+    it('starts released in an uptrend, outside 65% to 75%, or at any other level', async () => {
+      // Aggressive trend: Moderate is one level below it.
+      const moderate = { ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate, aggressiveness: 'moderate' };
+      const up = await levelAfter({ config: moderate, allocated: 700, candles: CANDLES.aggressive });
+      assert.equal(up.config.aggressiveness, 'aggressive');
+      const low = await levelAfter({ config: held, allocated: 640 });
+      assert.equal(low.config.aggressiveness, 'moderate');
+      const same = await levelAfter({ config: { aggressivenessAutoFollow: false }, allocated: 700 });
+      assert.equal(same.controller.getStatus().recommendation?.level, 'moderate');
+      // Two levels below the trend.
+      const far = await levelAfter({
+        config: { ...held, aggressivenessAutoFollow: false }, allocated: 700, candles: CANDLES.aggressive,
+      });
+      assert.equal(far.controller.getStatus().recommendation?.level, 'aggressive');
+    });
+
+    it('decides on the first wallet reading after the start only', async () => {
+      // A failed first read: the first reading that arrives decides.
+      const late = await levelAfter({ config: held, allocated: 700, spendable: null });
+      assert.equal(late.config.aggressiveness, 'conservative');
+      late.state.spendable = 1000;
+      await late.controller.refresh(true);
+      assert.equal(late.config.aggressiveness, 'conservative');
+      assert.equal(late.controller.getStatus().recommendation?.cashLowered, true);
+
+      // Released by the first reading; a later outage does not start it again.
+      const advisory = { ...held, aggressivenessAutoFollow: false };
+      const fund = await levelAfter({ config: advisory, allocated: 600 });
+      assert.equal(fund.controller.getStatus().recommendation?.level, 'moderate');
+      fund.state.spendable = null;
+      await fund.controller.refresh(true);
+      fund.state.spendable = 1000;
+      fund.state.allocated = 700;
+      await fund.controller.refresh(true);
+      assert.equal(fund.controller.getStatus().recommendation?.level, 'moderate');
+    });
+  });
+
   it('uses the cap alone when the wallet read fails', async () => {
     const { controller, state } = setup({ config: { aggressivenessAutoFollow: false }, allocated: 200, spendable: 100 });
     await controller.refresh(true);

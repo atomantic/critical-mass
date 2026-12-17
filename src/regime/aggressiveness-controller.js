@@ -139,6 +139,8 @@ const createAggressivenessController = ({
   readSpendable, readSavedConfig, saveConfig, emitTradeEvent, now, isRunning,
 }) => {
   const cashGate = createCashGate();
+  /** Whether the first wallet reading since this start has restored the cash gate */
+  let gateResumed = false;
   const advisory = createAggressivenessAdvisory();
   /** @type {ReturnType<typeof advisory.observe>} */
   let suggestion = null;
@@ -221,6 +223,12 @@ const createAggressivenessController = ({
         : unavailable(`No recommendation yet: fewer than ${MIN_CLOSES} days of daily closes`);
     }
     const trendLevel = /** @type {Level} */ (result.level);
+    // The gate starts released: on the first wallet reading since this start,
+    // restore a lowering the fund still shows.
+    if (walletKnown && !gateResumed) {
+      gateResumed = true;
+      cashGate.resume({ current: currentLevel, trendLevel, used, uptrend: trendIsUp(result) });
+    }
     const gated = walletKnown
       ? cashGate(trendLevel, used, trendIsUp(result))
       : cashGate.peek(trendLevel, trendIsUp(result));

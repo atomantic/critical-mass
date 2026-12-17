@@ -186,6 +186,22 @@ describe('createCashGate', () => {
     assert.deepEqual(gate('aggressive', 0.70, false), { level: 'aggressive', lowered: false });
   });
 
+  it('resume starts the gate on only for a fund one level below a trend that is not up, at 65% to 75% used', () => {
+    const resumed = (/** @type {any} */ input) => {
+      const gate = createCashGate();
+      gate.resume({ current: 'moderate', trendLevel: 'aggressive', used: 0.7, uptrend: false, ...input });
+      return gate.peek('aggressive', false).lowered;
+    };
+    assert.equal(resumed({}), true);
+    assert.equal(resumed({ used: 0.65 }), true);
+    assert.equal(resumed({ used: 0.6499 }), false);
+    assert.equal(resumed({ used: 0.75 }), false, 'the first step engages it anyway');
+    assert.equal(resumed({ uptrend: true }), false);
+    assert.equal(resumed({ current: 'conservative' }), false);
+    assert.equal(resumed({ current: 'aggressive' }), false);
+    assert.equal(resumed({ current: null }), false);
+  });
+
   it('never lowers the level in an uptrend, even at 1.0 used, and releases when one starts', () => {
     const gate = createCashGate();
     assert.deepEqual(gate('maximum', 1, true), { level: 'maximum', lowered: false });

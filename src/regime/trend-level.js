@@ -148,8 +148,14 @@ const trendIsDown = (trend) => trend?.ready === true && trend.target === 'conser
  * never lowers the level and clears the gate. `peek(level, uptrend)` applies
  * the last state without stepping it, for a reading with no trustworthy
  * used-cash figure.
+ *
+ * The state is in memory, so after a restart `resume` restores the one case
+ * it can infer: used cash where the gate holds (GATE_OFF up to GATE_ON), the
+ * trend not up, and the fund exactly one level below the trend level, which
+ * is where the gate left it. Call it once, before the first step.
  * @returns {((level: Level, used: number, uptrend: boolean) => {level: Level, lowered: boolean})
- *   & {peek: (level: Level, uptrend: boolean) => {level: Level, lowered: boolean}}}
+ *   & {peek: (level: Level, uptrend: boolean) => {level: Level, lowered: boolean},
+ *      resume: (input: {current: Level|null, trendLevel: Level, used: number, uptrend: boolean}) => void}}
  */
 const createCashGate = () => {
   let engaged = false;
@@ -164,7 +170,14 @@ const createCashGate = () => {
     else if (used < GATE_OFF) engaged = false;
     return apply(level, uptrend);
   };
-  return Object.assign(step, { peek: apply });
+  const resume = (/** @type {{current: Level|null, trendLevel: Level, used: number, uptrend: boolean}} */ {
+    current, trendLevel, used, uptrend,
+  }) => {
+    const oneBelow = current !== null
+      && AGGRESSIVENESS_LEVELS.indexOf(current) === AGGRESSIVENESS_LEVELS.indexOf(trendLevel) - 1;
+    if (!uptrend && used >= GATE_OFF && used < GATE_ON && oneBelow) engaged = true;
+  };
+  return Object.assign(step, { peek: apply, resume });
 };
 
 module.exports = { computeTrendLevel, usableCandles, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES };
