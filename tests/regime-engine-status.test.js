@@ -177,6 +177,23 @@ describe('engine status projection', () => {
     engine._test.setMacroRegime(null);
   });
 
+  it('reports the aggressiveness controller at top level, null while macro is off', () => {
+    const engine = makeEngine();
+    assert.equal(engine.getStatus().aggressiveness, null);
+    engine._getConfig().macroEnabled = true;
+    engine._test.setMacroRegime({
+      getState: () => ({}), getAutoSizeMult: () => ({}), getRecoveryLevels: () => null, getDailyCandles: () => [],
+    });
+    const status = engine.getStatus().aggressiveness;
+    assert.equal(status.active, true);
+    assert.equal(status.inactiveReason, null);
+    assert.equal(status.recommendation, null, 'nothing is recommended before the first macro update');
+    assert.deepEqual(status.pacing, { enabled: false, multiplier: 1, ladderShare: 1 });
+    assert.equal(status.advisory, null);
+    engine._test.setMacroRegime(null);
+    engine._getConfig().macroEnabled = false;
+  });
+
   it('reports the live Auto multiplier at current capital deployment', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const engine = makeEngine();

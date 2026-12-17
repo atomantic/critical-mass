@@ -4,7 +4,9 @@
  * config-utils re-exports the existing public constants for compatibility.
  */
 
-const { AGGRESSIVENESS_LEVELS, MERGE_PROXIMITY_BOUNDS, PRESET_FIELDS, REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
+const {
+  AGGRESSIVENESS_LEVELS, MERGE_PROXIMITY_BOUNDS, PRESET_FIELDS, REGIME_FIELD_RULES, detectPresetLevel,
+} = require('../../shared/regime-fields.mjs');
 
 /**
  * Default aggressiveness preset definitions
@@ -42,8 +44,32 @@ const RETIRED_PRESET_FIELD_RULES = {
   baseSizeUsdc: REGIME_FIELD_RULES.baseSizeUsdc,
 };
 
+/**
+ * A fund's value for a preset key, reading an absent optional Merge Proximity
+ * Scale as its runtime default.
+ * @param {Record<string, any>} config
+ * @param {string} key
+ * @returns {any}
+ */
+const presetValueOf = (config, key) => config[key] ?? (key === 'mergeProximityScale' ? MERGE_PROXIMITY_BOUNDS.default : undefined);
+
+/**
+ * The level whose preset values the fund's VALUES match, or null for a
+ * customized fund. The stored `aggressiveness` label can be wrong, so it is
+ * only used when the config lacks a preset key altogether (see detectPresetLevel).
+ * @param {Record<string, any>} config
+ * @param {Record<string, Record<string, number>>} presets - keyed by level
+ * @returns {typeof AGGRESSIVENESS_LEVELS[number] | null}
+ */
+const detectLevelByValues = (config, presets) => {
+  const values = { ...config, ...Object.fromEntries(PRESET_KEYS.map(key => [key, presetValueOf(config, key)])) };
+  return /** @type {typeof AGGRESSIVENESS_LEVELS[number] | null} */ (detectPresetLevel(values, presets));
+};
+
 module.exports = {
   DEFAULT_AGGRESSIVENESS_PRESETS,
+  presetValueOf,
+  detectLevelByValues,
   RETIRED_PRESET_FIELD_RULES,
   MERGE_PROXIMITY_BOUNDS,
   PRESET_KEYS,

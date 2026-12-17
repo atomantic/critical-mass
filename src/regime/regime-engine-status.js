@@ -143,7 +143,7 @@ const buildPendingOrderFinancials = (orders, position, config) => {
 const buildRegimeEngineStatus = ({
   exchange, pair, isRunning, isDryRun, config, marketState, positionState,
   regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
-  orderExecutor, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
+  orderExecutor, aggressivenessController, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
   tpOptimizer, sizeOptimizer, fillLedger,
 }) => {
   const executorOrders = orderExecutor.capabilities?.liveReconciliation
@@ -177,6 +177,8 @@ const buildRegimeEngineStatus = ({
       ),
       recoveryLevels: macroRegime.getRecoveryLevels?.() ?? null,
     } : null,
+    // Recommended level, Auto-follow and Cash Pacing; null while Macro Regime is off.
+    aggressiveness: macroRegime ? aggressivenessController.getStatus() : null,
     health: healthMonitor.getState(),
     pause: tailEvents.getPauseState(),
     risk: riskManager.getState(),

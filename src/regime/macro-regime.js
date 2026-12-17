@@ -21,40 +21,12 @@ const { computeAutoSizeMultiplier } = require('./auto-aggressiveness');
 
 /** Newest daily candle older than this (ms) disables auto sizing: 3 days tolerates weekends and one missed refresh. */
 const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The trend signal needs a year of daily closes, whatever window the depression score uses. */
+const MIN_STORE_DAYS = 365;
+/** The store's own floor, kept for the depression score's window. */
+const MIN_BIAS_WINDOW_DAYS = 60;
 const { createContextLogger } = require('../logger');
-const { getAggressivenessPresets } = require('../config/config-utils');
-const { tradeEvents } = require('../trade-events');
-const { AGGRESSIVENESS_LEVELS: LEVELS, detectPresetLevel } = require('../../shared/regime-fields.mjs');
-
-// A customized fund has no discrete current step and must never receive a
-// misleading preset suggestion. The match itself is shared with the dashboard.
-const detectCurrentLevel = detectPresetLevel;
-
-// State belongs to one exchange/pair. Require the SAME current/suggested pair
-// continuously: flapping, missing data and long observation gaps restart dwell.
-const createAggressivenessAdvisory = () => {
-  /** @type {{key: string, since: number, lastSeen: number, notified: boolean}|null} */
-  let candidate = null;
-  return {
-    reset() { candidate = null; },
-    observe({ current, suggested, ready, hours = 6, now = Date.now(), maxGapMs = 900000 }) {
-      if (!ready || !LEVELS.includes(current) || !LEVELS.includes(suggested) || current === suggested) {
-        candidate = null;
-        return null;
-      }
-      const key = `${current}:${suggested}:${hours}`;
-      if (!candidate || candidate.key !== key || now - candidate.lastSeen > maxGapMs || now < candidate.lastSeen) {
-        candidate = { key, since: now, lastSeen: now, notified: false };
-      }
-      candidate.lastSeen = now;
-      if (now - candidate.since < hours * 3600000) return null;
-      const first = !candidate.notified;
-      candidate.notified = true;
-      return { id: `${key}:${candidate.since}`, currentLevel: current, suggestedLevel: suggested,
-        since: candidate.since, hours, first };
-    },
-  };
-};
 
 /**
  * @typedef {import('../types').MacroRegimeMode} MacroRegimeMode
@@ -213,9 +185,11 @@ const MACRO_STALE_MIN_MS = 6 * 3600 * 1000;
  * @param {Pick<ExchangeAdapter, 'getCandles'>} adapter - Exchange candle reader
  * @param {string} productId - Trading pair ID (e.g., 'BTC-USDC')
  * @param {() => number} [getLivePrice] - Current market price, or 0 when none is fresh (falls back to the last hourly close)
+ * @param {{onUpdated?: (ok: boolean) => void}} [hooks] - `onUpdated` runs after each update that
+ *   still owns its lifecycle; `ok` is false when the update failed or lacked candles
  * @returns {Object} Macro regime instance
  */
-const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = () => 0) => {
+const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = () => 0, { onUpdated = () => {} } = {}) => {
   const logger = createContextLogger({ exchange, pair: productId });
 
   /** @type {MacroRegimeMode} */
@@ -231,19 +205,27 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   let lifecycle = 0;
   let staleLogged = false;
 
-  // Long-term bias / depression score (Phase 1 of auto-aggressiveness)
-  // This is a separate signal layered on top of the existing macro EMAs.
-  // The store fetches multi-year daily candles on a slow cadence and caches
-  // them to disk. The score is recomputed on each macro update cycle.
+  // Long-term daily candles and the depression score. This is a separate
+  // signal layered on top of the existing macro EMAs. The store fetches
+  // multi-year daily candles on a slow cadence and caches them to disk; the
+  // aggressiveness controller reads them for the trend signal. The score is
+  // recomputed on each macro update cycle over the configured window.
   /** @type {ReturnType<typeof createLongTermCandleStore>|null} */
   let longTermStore = null;
   /** @type {{lookbackDays: number, refreshIntervalMs: number}|null} */
   let longTermOptions = null;
   /** @type {ReturnType<typeof computeDepressionScore>|null} */
   let longTermBias = null;
-  const advisory = createAggressivenessAdvisory();
-  /** @type {ReturnType<ReturnType<typeof createAggressivenessAdvisory>["observe"]>|null} */
-  let suggestion = null;
+
+  /**
+   * Depression score over the configured window, which may be shorter than the store.
+   * @param {number} price
+   * @param {import('../types').Candle[]} candles
+   */
+  const computeBias = (price, candles) => {
+    const cutoff = Date.now() - Math.max(MIN_BIAS_WINDOW_DAYS, config.longTermLookbackDays || 365) * DAY_MS;
+    return computeDepressionScore(price, candles.filter(c => c.timestamp >= cutoff));
+  };
 
   /**
    * Fetch 250 hours of candles to warm EMA(200) despite incomplete or missing bars.
@@ -363,22 +345,10 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
           // Non-fatal — fall through with whatever we have
         }
         if (!isCurrent()) return;
-        if (store !== longTermStore) return true; // Config reset advisory for the replaced store.
+        // A config change replaced the store; its own first refresh scores the new window.
+        if (store !== longTermStore) return true;
       }
-      longTermBias = computeDepressionScore(price, store.getCandles());
-    }
-
-    suggestion = advisory.observe({
-      current: detectCurrentLevel(config, getAggressivenessPresets()),
-      suggested: longTermBias?.suggestedLevel,
-      ready: config.longTermBiasEnabled !== false && longTermBias?.ready && !isStale(),
-      hours: config.aggressivenessSuggestionHours ?? 6,
-      maxGapMs: Math.max(900000, (config.macroUpdateIntervalMs || 300000) * 3),
-    });
-    if (suggestion?.first) {
-      tradeEvents.emitTradeEvent('aggressiveness_suggestion', exchange,
-        `Advisory: long-term bias suggests ${suggestion.suggestedLevel}; current ${suggestion.currentLevel} (stable for ${suggestion.hours}h). Apply manually to switch presets.`,
-        { pair: productId, ...suggestion });
+      longTermBias = computeBias(price, store.getCandles());
     }
 
     if (prevMode !== mode) {
@@ -395,13 +365,12 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     // entries and watch the score evolve. Compact one-liner.
     if (longTermBias?.ready) {
       const c = longTermBias.components;
-      logger.info(`🗓️ [${exchange}] LT bias: ${(longTermBias.score * 100).toFixed(0)}/100 → ${longTermBias.suggestedLevel.toUpperCase()} ` +
+      logger.info(`🗓️ [${exchange}] LT bias: ${(longTermBias.score * 100).toFixed(0)}/100 ` +
         `(pct=${(c.percentile.score * 100).toFixed(0)} ` +
         `dd=${c.drawdown.drawdownPct.toFixed(1)}% ` +
         `z=${c.zscore.zscore.toFixed(2)}) ` +
         `n=${longTermBias.sampleSize}`, {
         biasScore: longTermBias.score,
-        suggestedLevel: longTermBias.suggestedLevel,
         percentileScore: c.percentile.score,
         drawdownPercent: c.drawdown.drawdownPct,
         zScore: c.zscore.zscore,
@@ -419,7 +388,13 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     try {
       valid = !!(await updateObserved(isCurrent, currentPrice));
     } finally {
-      if (!valid && isCurrent()) { advisory.reset(); suggestion = null; }
+      if (isCurrent()) {
+        try {
+          onUpdated(valid);
+        } catch (err) {
+          logger.warn(`⚠️ [${exchange}] Macro update listener failed: ${err.message}`, { error: err.message });
+        }
+      }
     }
   };
 
@@ -539,8 +514,16 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   };
 
   /**
+   * Completed and forming daily candles held by the long-term store, oldest
+   * first (at least a year when the exchange has it). Empty while Long-Term
+   * Bias is off. Returns the store's array: do not mutate.
+   * @returns {import('../types').Candle[]}
+   */
+  const getDailyCandles = () => longTermStore?.getCandles() ?? [];
+
+  /**
    * Get full state for dashboard/persistence
-   * @returns {MacroRegimeState & {longTermBias: (ReturnType<typeof computeDepressionScore> & {advisory: typeof suggestion, cache: ReturnType<NonNullable<typeof longTermStore>['getStats']>|null})|null}}
+   * @returns {MacroRegimeState & {longTermBias: (ReturnType<typeof computeDepressionScore> & {cache: ReturnType<NonNullable<typeof longTermStore>['getStats']>|null})|null}}
    */
   const getState = () => ({
     mode,
@@ -553,7 +536,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     // recomputed from cached candles on every update cycle.
     longTermBias: longTermBias ? {
       ...longTermBias,
-      advisory: !isStale() && config.longTermBiasEnabled !== false ? suggestion : null,
       cache: longTermStore ? longTermStore.getStats() : null,
     } : null,
   });
@@ -585,10 +567,14 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
       return;
     }
 
-    const lookbackDays = config.longTermLookbackDays || 365;
+    const lookbackDays = Math.max(MIN_STORE_DAYS, config.longTermLookbackDays || 365);
     const refreshIntervalMs = config.longTermUpdateIntervalMs || 3600000;
     if (longTermOptions?.lookbackDays === lookbackDays
-        && longTermOptions.refreshIntervalMs === refreshIntervalMs) return;
+        && longTermOptions.refreshIntervalMs === refreshIntervalMs) {
+      // The same store; a changed score window applies now.
+      if (lastObservedPrice > 0 && longTermStore) longTermBias = computeBias(lastObservedPrice, longTermStore.getCandles());
+      return;
+    }
 
     stopLongTermStore();
     longTermOptions = { lookbackDays, refreshIntervalMs };
@@ -601,7 +587,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     if (lastObservedPrice > 0) {
       const updateBias = () => {
         if (store === longTermStore && lastObservedPrice > 0) {
-          longTermBias = computeDepressionScore(lastObservedPrice, store.getCandles());
+          longTermBias = computeBias(lastObservedPrice, store.getCandles());
         }
       };
       if (store.getStats().health === 'full') updateBias();
@@ -629,9 +615,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
 
   /** Hot-reload from the mutable config after the engine applies the update. */
   const updateConfig = () => {
-    // A saved operator change starts a new observation period.
-    advisory.reset();
-    suggestion = null;
     if (!updateTimer) return;
     if (config.macroEnabled === false) {
       stop();
@@ -661,8 +644,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   const stop = () => {
     lifecycle += 1;
     lastObservedPrice = 0;
-    advisory.reset();
-    suggestion = null;
     if (updateTimer) {
       if (updateTimer) clearInterval(updateTimer);
       updateTimer = null;
@@ -679,6 +660,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     getMultipliers,
     getAutoSizeMult,
     getRecoveryLevels,
+    getDailyCandles,
     getState,
     restoreState,
     updateConfig,
@@ -687,8 +669,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
 
 module.exports = {
   createMacroRegime,
-  detectCurrentLevel,
-  createAggressivenessAdvisory,
   // Exported for testing
   scoreEMAAlignment,
   scorePriceVsLongEMA,

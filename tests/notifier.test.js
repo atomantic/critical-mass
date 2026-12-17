@@ -17,6 +17,7 @@ const path = require('path');
 const configUtils = require('../src/config/config-utils');
 const { NOTIFICATION_DEFAULTS } = require('../src/config/settings/notification');
 const { tradeEvents } = require('../src/trade-events');
+const { NOTIFICATION_EVENTS } = require('../shared/notification-events.mjs');
 const {
   createNotifier,
   escapeTelegramMarkdown,
@@ -344,6 +345,17 @@ describe('notification switches for the formerly unmutable events (issue #2619)'
   it('aggressiveness_suggestion still needs an explicit opt-in, even for a partial config', () => {
     assert.equal(shouldSendEvent(cfg({}), 'aggressiveness_suggestion'), false);
     assert.equal(shouldSendEvent(cfg({ aggressiveness_suggestion: true }), 'aggressiveness_suggestion'), true);
+  });
+
+  it('aggressiveness_changed (an Auto-follow level change) is on by default, informational, and can be muted', () => {
+    const entry = NOTIFICATION_EVENTS.find((event) => event.key === 'aggressiveness_changed');
+    assert.deepEqual(
+      { label: entry?.label, group: entry?.group, critical: entry?.critical === true, optIn: entry?.requiresOptIn === true },
+      { label: 'Aggressiveness Changed Automatically', group: 'Informational', critical: false, optIn: false },
+    );
+    assert.equal(NOTIFICATION_DEFAULTS.events.aggressiveness_changed, true);
+    assert.equal(shouldSendEvent(cfg({ ...NOTIFICATION_DEFAULTS.events }), 'aggressiveness_changed'), true);
+    assert.equal(shouldSendEvent(cfg({ ...NOTIFICATION_DEFAULTS.events, aggressiveness_changed: false }), 'aggressiveness_changed'), false);
   });
 });
 

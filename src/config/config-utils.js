@@ -729,6 +729,33 @@ const updateRegimeConfig = (exchange, pair, updates) => {
   }));
 };
 
+/**
+ * `updateRegimeConfig`, but only when `isStillWanted` accepts the fund's stored
+ * regime block as read under the config write lock. An automatic writer uses
+ * it so a save the operator made after its own read always wins.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Partial<RegimeStrategyConfig>} updates
+ * @param {(storedRegime: Record<string, any>) => boolean} isStillWanted
+ * @returns {boolean} false when nothing was written
+ * @throws {TypeError} When `pair` is not a non-empty string
+ */
+const updateRegimeConfigIf = (exchange, pair, updates, isStillWanted) => {
+  requirePairString('updateRegimeConfigIf', pair);
+  const notWanted = new Error('not wanted');
+  try {
+    mutateFundBlock(exchange, pair, (block) => {
+      // A throw from the mutator writes nothing.
+      if (!isStillWanted(block.regime || {})) throw notWanted;
+      return { ...block, regime: { ...(block.regime || {}), ...updates } };
+    });
+    return true;
+  } catch (err) {
+    if (err === notWanted) return false;
+    throw err;
+  }
+};
+
 // Settings share fund writes' lock and fresh read through mutateConfigAsync,
 // while reads use the cached read-only view without cloning the whole config.
 const { getNotificationConfig, updateNotificationConfigAsync } = createNotificationSettings({
@@ -828,6 +855,7 @@ module.exports = {
   // Regime strategy
   getRegimeConfig,
   updateRegimeConfig,
+  updateRegimeConfigIf,
   // Notifications
   getNotificationConfig,
   updateNotificationConfigAsync,

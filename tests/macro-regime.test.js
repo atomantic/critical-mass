@@ -732,7 +732,7 @@ describe('getAutoSizeMult (auto-aggressiveness Phase 3)', () => {
 });
 
 describe('long-term bias hot-reload', () => {
-  it('starts, reconfigures, and stops the store with a single refresh timer', async (t) => {
+  it('keeps at least a year of daily candles, scores the configured window, and reloads one refresh timer', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
     const dayMs = 86_400_000;
     const midnight = Math.floor(Date.now() / dayMs) * dayMs;
@@ -757,14 +757,26 @@ describe('long-term bias hot-reload', () => {
     t.after(() => regime.stop());
     regime.start();
     const settle = () => new Promise(resolve => setImmediate(resolve));
+    // Days of history requested from call `from` on (the store fetches in 300-day pages).
+    const requestedDays = (from) => {
+      const calls = history.mock.calls.slice(from);
+      return (Math.max(...calls.map(c => c.arguments[1])) - Math.min(...calls.map(c => c.arguments[0]))) / 86400;
+    };
     await settle();
     assert.equal(history.mock.callCount(), 0);
+    assert.deepEqual(regime.getDailyCandles(), []);
 
     config.longTermBiasEnabled = true;
     regime.updateConfig();
     assert.equal(history.mock.callCount(), 1, 'enable starts an immediate history refresh');
     await settle();
-    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 60);
+    assert.equal(requestedDays(0), 365, 'the trend signal needs at least 365 days even when the configured window is shorter');
+    const afterFirstLoad = history.mock.callCount();
+    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 365);
+    assert.equal(regime.getDailyCandles().length, 100);
+    assert.equal(regime.getState().longTermBias.sampleSize, 60, 'the depression score keeps the configured window');
+    assert.equal(Object.hasOwn(regime.getState().longTermBias, 'advisory'), false, 'the advisory moved to the controller');
+    assert.equal(Object.hasOwn(regime.getState().longTermBias, 'suggestedLevel'), false);
     assert.equal(regime.getAutoSizeMult(0).active, true);
 
     config.macroEnabled = false;
@@ -774,11 +786,16 @@ describe('long-term bias hot-reload', () => {
 
     config.longTermLookbackDays = 100;
     regime.updateConfig();
-    assert.equal(regime.getState().longTermBias, null, 'old bias is dropped while the larger window loads');
-    assert.equal(history.mock.callCount(), 2);
-    assert.equal(history.mock.calls[1].arguments[1] - history.mock.calls[1].arguments[0], 100 * 86400);
+    assert.equal(history.mock.callCount(), afterFirstLoad, 'a window inside the stored year reuses the store');
+    assert.equal(regime.getState().longTermBias.sampleSize, 100);
+
+    config.longTermLookbackDays = 400;
+    regime.updateConfig();
+    assert.equal(regime.getState().longTermBias, null, 'old bias is dropped while the larger store loads');
+    assert.equal(history.mock.callCount(), afterFirstLoad + 1);
     await settle();
-    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 100);
+    assert.equal(requestedDays(afterFirstLoad), 400);
+    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 400);
     assert.equal(regime.getState().longTermBias.cache.count, 100);
 
     config.longTermUpdateIntervalMs = 90_000;
@@ -789,25 +806,70 @@ describe('long-term bias hot-reload', () => {
     assert.equal(history.mock.callCount(), beforeTick);
     regime.updateConfig();
     t.mock.timers.tick(30_000);
-    assert.equal(history.mock.callCount(), beforeTick + 1, 'one timer survives at the new cadence');
     await settle();
+    // One refresh of this history takes `afterFirstLoad` pages; two timers would double it.
+    assert.equal(history.mock.callCount(), beforeTick + afterFirstLoad, 'one timer survives at the new cadence');
 
     config.longTermBiasEnabled = false;
     regime.updateConfig();
     assert.equal(regime.getState().longTermBias, null);
+    assert.deepEqual(regime.getDailyCandles(), []);
     t.mock.timers.tick(90_000);
-    assert.equal(history.mock.callCount(), beforeTick + 1);
+    assert.equal(history.mock.callCount(), beforeTick + afterFirstLoad);
 
     config.longTermLookbackDays = 60;
     config.longTermBiasEnabled = true;
     regime.updateConfig();
-    // A full disk cache is used immediately, even while its refresh is pending.
-    assert.equal(regime.getState().longTermBias.cache.count, 60);
+    // The disk cache is used immediately, even while its refresh is pending.
+    assert.equal(regime.getDailyCandles().length, 100);
     await settle();
     const beforeStop = history.mock.callCount();
     regime.stop();
     t.mock.timers.tick(90_000);
     assert.equal(history.mock.callCount(), beforeStop);
+  });
+});
+
+describe('onUpdated', () => {
+  const flatDaily = generateCandles(30, 100);
+
+  it('reports each finished update, false when it failed or lacked candles, and nothing once stopped', async () => {
+    const results = [];
+    let hourly = generateCandles(60, 100);
+    let fail = false;
+    const adapter = {
+      getCandles: async (_pair, _start, _end, granularity) => {
+        if (fail) throw new Error('exchange down');
+        return granularity === 'ONE_HOUR' ? hourly : flatDaily;
+      },
+    };
+    const config = defaultConfig({ macroEnabled: true, longTermBiasEnabled: false });
+    const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'UPD-USDC', () => 0, {
+      onUpdated: (ok) => results.push(ok),
+    });
+    await regime.update();
+    hourly = generateCandles(10, 100);
+    await regime.update();
+    fail = true;
+    await assert.rejects(regime.update());
+    assert.deepEqual(results, [true, false, false]);
+
+    fail = false;
+    hourly = generateCandles(60, 100);
+    regime.start();
+    regime.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(results, [true, false, false], 'an update that outlives stop() reports nothing');
+  });
+
+  it('keeps updating when the callback throws', async () => {
+    const adapter = {
+      getCandles: async (_pair, _start, _end, granularity) => (granularity === 'ONE_HOUR' ? generateCandles(60, 100) : flatDaily),
+    };
+    const regime = createMacroRegime('test', defaultConfig({ macroEnabled: true, longTermBiasEnabled: false }),
+      exchangeAdapterFixture(adapter), 'UPD-USDC', () => 0, { onUpdated: () => { throw new Error('boom'); } });
+    await regime.update();
+    assert.equal(regime.getState().candles.hourly, 60);
   });
 });
 

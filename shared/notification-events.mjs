@@ -74,6 +74,7 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'active_mode', label: 'Active Mode Restored', group: 'Informational', emoji: '✅', defaultEnabled: true },
   { key: 'spread_pause', label: 'Spread Pause', group: 'Informational', emoji: '⏸️', defaultEnabled: false },
   { key: 'regime_hourly', label: 'Hourly Summary', group: 'Informational', emoji: '📊', defaultEnabled: false },
+  { key: 'aggressiveness_changed', label: 'Aggressiveness Changed Automatically', group: 'Informational', emoji: '🎚️', defaultEnabled: true },
   {
     key: 'aggressiveness_suggestion', label: 'Aggressiveness Suggestions (advisory)', group: 'Informational',
     emoji: '💡', defaultEnabled: false, requiresOptIn: true,

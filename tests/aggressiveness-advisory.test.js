@@ -1,6 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAggressivenessAdvisory, detectCurrentLevel } = require('../src/regime/macro-regime');
+const { createAggressivenessAdvisory } = require('../src/regime/aggressiveness-controller');
+const { detectLevelByValues } = require('../src/config/regime-preset-contract');
 const { validateRegimeConfig } = require('../src/config/config-validator');
 const { validateConfigUpdate } = require('../src/schema-validate');
 const { NOTIFICATION_CONFIG_SCHEMA } = require('../src/config/settings/notification');
@@ -43,8 +44,14 @@ describe('sustained advisory', () => {
   });
   it('detects effective custom sizing rather than trusting the saved level', () => {
     const presets = { conservative: { size: 1 }, moderate: { size: 2 }, aggressive: { size: 3 }, maximum: { size: 4 } };
-    assert.equal(detectCurrentLevel({ aggressiveness: 'moderate', size: 3 }, presets), 'aggressive');
-    assert.equal(detectCurrentLevel({ aggressiveness: 'moderate', size: 2.5 }, presets), null);
+    assert.equal(detectLevelByValues({ aggressiveness: 'moderate', size: 3 }, presets), 'aggressive');
+    assert.equal(detectLevelByValues({ aggressiveness: 'moderate', size: 2.5 }, presets), null);
+  });
+  it('reads an absent Merge Proximity Scale as 1 when detecting by values', () => {
+    const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-contract');
+    const { mergeProximityScale, ...moderate } = DEFAULT_AGGRESSIVENESS_PRESETS.moderate;
+    assert.equal(mergeProximityScale, 1);
+    assert.equal(detectLevelByValues({ ...moderate, aggressiveness: 'maximum' }, DEFAULT_AGGRESSIVENESS_PRESETS), 'moderate');
   });
   it('validates waiting hours and the opt-in event', () => {
     for (const value of [-1, 0, 721, NaN, Infinity, '6']) {
@@ -63,47 +70,5 @@ describe('sustained advisory', () => {
   });
 });
 
-it('macro updates expose one sustained fund advisory and emit it through the notifier channel', async () => {
-  const { mock } = require('node:test');
-  const stores = require('../src/storage/long-term-candle-store');
-  const configUtils = require('../src/config/config-utils');
-  const { tradeEvents } = require('../src/trade-events');
-  let now = 100000000;
-  const candles = Array.from({ length: 365 }, (_, i) => ({ timestamp: i * 86400, close: 100 + i }));
-  mock.method(Date, 'now', () => now);
-  mock.method(stores, 'createLongTermCandleStore', () => ({
-    start() {}, stop() {}, getStats: () => ({ health: 'full' }), getCandles: () => candles,
-  }));
-  mock.method(configUtils, 'getAggressivenessPresets', () => ({}));
-  delete require.cache[require.resolve('../src/regime/macro-regime')];
-  const { createMacroRegime } = require('../src/regime/macro-regime');
-  const config = { aggressiveness: 'moderate', aggressivenessSuggestionHours: 0.01, longTermBiasEnabled: true };
-  const before = { ...config };
-  const engine = createMacroRegime('gemini', config, { getCandles: async () => candles }, 'BTC-USD');
-  const events = [];
-  const listener = event => { if (event.type === 'aggressiveness_suggestion') events.push(event); };
-  tradeEvents.on('trade', listener);
-  try {
-    engine.start();
-    await new Promise(resolve => setImmediate(resolve));
-    await engine.update(1);
-    assert.equal(engine.getState().longTermBias.advisory, null);
-    now += 36000;
-    await engine.update(1);
-    assert.equal(events.length, 1);
-    assert.equal(events[0].data.pair, 'BTC-USD');
-    assert.equal(events[0].data.suggestedLevel, 'maximum');
-    assert.match(events[0].message, /Apply manually to switch presets\.$/);
-    assert.equal(engine.getState().longTermBias.advisory.currentLevel, 'moderate');
-    await engine.update(1);
-    assert.equal(events.length, 1);
-    engine.updateConfig({});
-    assert.equal(engine.getState().longTermBias.advisory, null);
-    assert.deepEqual(config, before);
-  } finally {
-    engine.stop();
-    tradeEvents.off('trade', listener);
-    mock.restoreAll();
-    delete require.cache[require.resolve('../src/regime/macro-regime')];
-  }
-});
+// The controller's own advisory wiring (suppressed while following, one event
+// per sustained divergence) is covered in tests/aggressiveness-controller.test.js.

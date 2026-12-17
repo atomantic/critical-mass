@@ -9,9 +9,9 @@ const {
 } = require('../config/config-utils');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
-const { detectPresetLevel, presetValueMatches } = require('../../shared/regime-fields.mjs');
+const { presetValueMatches } = require('../../shared/regime-fields.mjs');
 const { shouldAutoResumeRegime } = require('../shared-utils');
-const { PRESET_KEYS, MERGE_PROXIMITY_BOUNDS } = require('../config/regime-preset-contract');
+const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/regime-preset-contract');
 
 // These fields belong to the fund block, but are also part of the engine view.
 const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
@@ -19,9 +19,6 @@ const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
 const DRY_RUN_WHILE_RUNNING_ERROR = 'Stop the fund before changing Dry Run. The mode is chosen when the engine starts.';
 
 const AUTO_FOLLOW_NEEDS_LEVEL_ERROR = 'Apply an aggressiveness level before turning on Auto-follow.';
-
-/** A fund value, reading an absent optional Merge Proximity Scale as its runtime default. */
-const presetValueOf = (config, key) => config[key] ?? (key === 'mergeProximityScale' ? MERGE_PROXIMITY_BOUNDS.default : undefined);
 
 /** Whether a save moves the level label or any preset value off the fund's current config. */
 const changesAggressiveness = (current, save) => {
@@ -43,8 +40,7 @@ const applyAutoFollowRules = (exchange, pair, regimeUpdates) => {
   const current = getRegimeConfig(exchange, pair);
   if (regimeUpdates.aggressivenessAutoFollow === true) {
     const merged = { ...current, ...regimeUpdates };
-    const values = { ...merged, ...Object.fromEntries(PRESET_KEYS.map(key => [key, presetValueOf(merged, key)])) };
-    const level = detectPresetLevel(values, getAggressivenessPresets());
+    const level = detectLevelByValues(merged, getAggressivenessPresets());
     if (!level) return [AUTO_FOLLOW_NEEDS_LEVEL_ERROR];
     if (level !== merged.aggressiveness) regimeUpdates.aggressiveness = level;
   } else if (!Object.hasOwn(regimeUpdates, 'aggressivenessAutoFollow')

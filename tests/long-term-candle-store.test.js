@@ -283,7 +283,6 @@ describe('daily candle revision recovery', () => {
     assert.deepEqual(reload(), store.getCandles());
     const score = computeDepressionScore(100, store.getCandles());
     assert.ok(score.score > 0.79 && score.score < 0.80);
-    assert.equal(score.suggestedLevel, 'maximum');
   });
 
   it('abandons a stopped refresh before paging or overwriting its replacement cache', async () => {
