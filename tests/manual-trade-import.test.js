@@ -2011,6 +2011,85 @@ describe('Manual Trade Import', () => {
       assert.equal(ex.adapter.calls.placeLimitBuy.at(-1).size, 0.002);
     });
 
+    describe('re-importing a sell that kept filling (#3173)', () => {
+      const laterFill = makeFill({ tradeId: 'rec-sell-2', side: 'sell', price: 100000, size: 0.003 });
+      const fillBuy = (ex, buyOrderId, tradeId, size) => {
+        ex.orders[buyOrderId] = { status: 'FILLED', completionPercentage: 100, filledSize: size };
+        ex.fills[buyOrderId] = [makeFill({ tradeId, price: 95000, size })];
+      };
+      const importSell = (ex) => createImporter({ adapter: ex.adapter }).importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '95000' });
+      const check = (ex, tradeId) => createImporter({ adapter: ex.adapter }).checkPendingBuy({ tradeId });
+
+      /** Recover the rest through Retry and expect one order for exactly that. */
+      const recoverRest = async (ex, tradeId) => {
+        assert.equal(store.getById(tradeId).status, STATUS.BUY_CANCELLED);
+        assert.equal(ex.adapter.calls.placeLimitBuy.length, 1, 'the remainder is never bought without Retry');
+        const retried = await createImporter({ adapter: ex.adapter }).retryRecovery({ tradeId, recoveryBuyPrice: 94000 });
+        assert.equal(retried.success, true);
+        assert.equal(ex.adapter.calls.placeLimitBuy.length, 2);
+        assert.equal(ex.adapter.calls.placeLimitBuy[1].size, 0.003);
+        fillBuy(ex, retried.trade.buyOrderId, 'grow-buy-2', 0.003);
+        const done = await check(ex, tradeId);
+        assert.equal(done.trade.status, STATUS.COMPLETED);
+        assert.equal(done.trade.buySize, 0.006);
+        assert.equal(fillLedger.getDerivedRealizedPnL().unpairedSellQty, 0);
+      };
+
+      it('refreshes the sell beside a live recovery and leaves the rest retryable once it fills', async () => {
+        const ex = createExchange();
+        const { trade } = await importSell(ex);
+        ex.fills['sell-1'] = [...sellFills, laterFill];
+        const again = await importSell(ex);
+        assert.equal(again.success, true);
+        assert.equal(again.trade.sellSize, 0.006);
+        assert.equal(again.trade.sellQuoteAmount, 600);
+        assert.deepEqual(again.trade.sellFillTradeIds, ['rec-sell-1', 'rec-sell-2']);
+        assert.equal(again.trade.status, STATUS.BUY_PENDING);
+        const early = await createImporter({ adapter: ex.adapter }).retryRecovery({ tradeId: trade.id, recoveryBuyPrice: 94000 });
+        assert.match(early.error, /still active/);
+
+        fillBuy(ex, trade.buyOrderId, 'grow-buy-1', 0.003);
+        const checked = await check(ex, trade.id);
+        assert.equal(checked.success, true);
+        assert.equal(checked.remainingSize, 0.003);
+        await recoverRest(ex, trade.id);
+      });
+
+      it('reopens a completed recovery when the sell turns out larger', async () => {
+        const ex = createExchange();
+        const { trade } = await importSell(ex);
+        fillBuy(ex, trade.buyOrderId, 'grow-buy-1', 0.003);
+        assert.equal((await check(ex, trade.id)).trade.status, STATUS.COMPLETED);
+
+        assert.equal((await importSell(ex)).trade.status, STATUS.COMPLETED, 'an unchanged sell stays completed');
+        ex.fills['sell-1'] = [...sellFills, laterFill];
+        const again = await importSell(ex);
+        assert.equal(again.trade.sellSize, 0.006);
+        assert.equal(again.trade.buyFilledAt, null);
+        assert.match(again.trade.lastCheck.message, /0\.003 still to recover/);
+        reloadStore();
+        await recoverRest(ex, trade.id);
+      });
+
+      it('never shrinks the recorded sell, and completes a placed buy left short only by increment dust', async () => {
+        const ex = createExchange();
+        ex.fills['sell-1'] = [...sellFills, laterFill];
+        const { trade } = await importSell(ex);
+        ex.fills['sell-1'] = sellFills;
+        assert.equal((await importSell(ex)).trade.sellSize, 0.006);
+        fillBuy(ex, trade.buyOrderId, 'grow-buy-1', 0.00599);
+        assert.equal((await check(ex, trade.id)).trade.status, STATUS.COMPLETED);
+      });
+
+      it('leaves a dismissed record as the operator left it', () => {
+        const trade = store.addManualSell({ sellOrderId: 'gone', sellPrice: 1, sellSize: 1, sellQuoteAmount: 1, sellTimestamp: 1, sellFillTradeIds: ['a'] });
+        trade.status = STATUS.DISMISSED;
+        store.addManualSell({ sellOrderId: 'gone', sellPrice: 1, sellSize: 2, sellQuoteAmount: 2, sellTimestamp: 1, sellFillTradeIds: ['a', 'b'] });
+        assert.equal(store.getById(trade.id).sellSize, 1);
+        assert.equal(store.getById(trade.id).status, STATUS.DISMISSED);
+      });
+    });
+
     it('keeps a filled order pending while its executions are not fully visible', async () => {
       const ex = createExchange();
       const imported = await createImporter({ adapter: ex.adapter }).importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '95000' });
