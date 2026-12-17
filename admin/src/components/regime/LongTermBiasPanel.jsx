@@ -1,55 +1,96 @@
-import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import ToggleSwitch from '../ui/ToggleSwitch'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
+import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
 import LongTermBiasDetails from './LongTermBiasDetails'
 import React, { useEffect, useRef, useState } from 'react'
 import { detectAggressivenessLevel, computeAggressivenessParams, AGGRESSIVENESS_LEVEL_META } from './aggressiveness'
 import { SUGGESTED_LEVEL_STYLES, CACHE_HEALTH_STYLES } from './regimeStyles'
 import { ConfigTooltip } from './RegimeHelp'
-import { LONG_TERM_BIAS_TOOLTIP } from './regimeTooltips'
+import { RECOMMENDED_AGGRESSIVENESS_TOOLTIP } from './regimeTooltips'
 
-export default function LongTermBiasPanel({ bias, autoAggressiveness, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
+const fieldHint = (key) => REGIME_FIELDS.find(field => field.key === key)?.hint
+const AUTO_FOLLOW_HINT = fieldHint('aggressivenessAutoFollow')
+const CASH_PACING_HINT = fieldHint('autoAggressivenessEnabled')
+const NEUTRAL_STYLE = { border: 'border-gray-700', bg: 'bg-gray-900/40', text: 'text-gray-300' }
+
+const yesNo = (value) => (value ? 'Yes' : 'No')
+
+function Row({ label, value }) {
+  return (
+    <div className="flex items-center justify-between text-2xs gap-2">
+      <span className="text-gray-400">{label}</span>
+      <span className="font-mono text-gray-300">{value}</span>
+    </div>
+  )
+}
+
+// Why the switches are inactive. The status carries the reason while the engine
+// runs with Macro Regime on; otherwise the saved config answers.
+function inactiveReasonOf(aggressiveness, config) {
+  if (aggressiveness) return aggressiveness.active ? null : aggressiveness.inactiveReason
+  if (!config) return null
+  if (config.macroEnabled !== true) return 'Macro Regime is off'
+  if (config.longTermBiasEnabled === false) return 'Long-Term Bias is off'
+  return null
+}
+
+// What Cash Pacing is doing to buys right now. Only claims a slowdown that exists.
+function pacingText({ multiplier, ladderShare }) {
+  const ladders = ladderShare < 1 ? `Ladders use ${Math.round(ladderShare * 100)}% of remaining cash.` : null
+  if (multiplier < 1) {
+    return [`Buys at ${Math.round(multiplier * 100)}% of normal size.`, ladders].filter(Boolean).join(' ')
+  }
+  return ladders ? `Buys at full size while little cash is used. ${ladders}` : 'Using cash freely'
+}
+
+export default function LongTermBiasPanel({ aggressiveness, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
   const [applying, setApplying] = useState(false)
+  const [saving, setSaving] = useState(null)
+  const [switchError, setSwitchError] = useState(null)
   const seenAdvisories = useRef(new Set())
-  const advisory = bias?.ready ? bias.advisory : null
+  const recommendation = aggressiveness?.recommendation
+  const recommended = recommendation?.level || null
+  const advisory = aggressiveness?.advisory
   useEffect(() => {
     if (!advisory || !addToast || !exchange) return
     const current = detectAggressivenessLevel(config, presets)
-    if (current !== advisory.currentLevel || bias.suggestedLevel !== advisory.suggestedLevel) return
+    if (current !== advisory.currentLevel || recommended !== advisory.suggestedLevel) return
     const key = `aggressiveness-advisory:${exchange}:${pairQuery || ''}:${advisory.id}`
     if (seenAdvisories.current.has(key)) return
     try { if (sessionStorage.getItem(key)) return } catch { /* storage may be disabled */ }
     seenAdvisories.current.add(key)
     try { sessionStorage.setItem(key, '1') } catch { /* in-memory dedup still applies */ }
     addToast({ type: 'info', title: 'Aggressiveness suggestion',
-      message: `${exchange}${pairQuery ? ` ${new URLSearchParams(pairQuery).get('pair') || ''}` : ''}: Long-term bias suggests ${AGGRESSIVENESS_LEVEL_META[advisory.suggestedLevel]?.label || advisory.suggestedLevel} (stable for ${advisory.hours}h). Apply the suggestion manually to switch presets.` })
-  }, [advisory, addToast, exchange, pairQuery, config, presets, bias?.suggestedLevel])
-  const autoEnabled = autoAggressiveness?.enabled ?? (config?.autoAggressivenessEnabled === true)
-  if (!bias && !autoEnabled) return null
+      message: `${exchange}${pairQuery ? ` ${new URLSearchParams(pairQuery).get('pair') || ''}` : ''}: The recommendation is ${AGGRESSIVENESS_LEVEL_META[advisory.suggestedLevel]?.label || advisory.suggestedLevel} (stable for ${advisory.hours}h). Apply the suggestion manually to switch presets.` })
+  }, [advisory, addToast, exchange, pairQuery, config, presets, recommended])
 
   const currentLevel = detectAggressivenessLevel(config, presets)
-  const suggested = bias?.suggestedLevel || 'conservative'
-  const suggestedStyle = SUGGESTED_LEVEL_STYLES[suggested] || SUGGESTED_LEVEL_STYLES.conservative
-  const divergent = currentLevel && currentLevel !== 'custom' && suggested !== currentLevel
-  const canApply = !!(exchange && presets?.[suggested] && onConfigUpdate)
-  const suggestedLabel = SUGGESTED_LEVEL_STYLES[suggested]?.label || suggested
+  const style = (recommended && SUGGESTED_LEVEL_STYLES[recommended]) || NEUTRAL_STYLE
+  const following = config?.aggressivenessAutoFollow === true
+  const divergent = recommended && currentLevel && currentLevel !== 'custom' && recommended !== currentLevel
+  const canApply = !!(exchange && recommended && presets?.[recommended] && onConfigUpdate)
+  const recommendedLabel = SUGGESTED_LEVEL_STYLES[recommended]?.label || recommended
   const currentLabel = currentLevel === 'custom'
     ? 'Custom'
     : (AGGRESSIVENESS_LEVEL_META[currentLevel]?.label || currentLevel)
+  const inactiveReason = inactiveReasonOf(aggressiveness, config)
+  const customized = currentLevel === 'custom'
+  const used = aggressiveness?.used
 
   const handleApplySuggested = async () => {
     if (applying || !canApply) return
     setApplying(true)
     try {
-      const params = computeAggressivenessParams(suggested, presets)
-      const updates = { aggressiveness: suggested, ...params }
+      const params = computeAggressivenessParams(recommended, presets)
+      const updates = { aggressiveness: recommended, ...params }
       const { kind, message } = await saveFundConfig(exchange, pairQuery || '', { regime: updates })
       if (kind === 'applied') {
         addToast?.({
           type: 'success',
           title: 'Aggressiveness applied',
-          message: `${currentLabel} → ${suggestedLabel} (suggested by long-term bias)`,
+          message: `${currentLabel} → ${recommendedLabel} (recommended)`,
         })
         onConfigUpdate()
       } else {
@@ -57,112 +98,148 @@ export default function LongTermBiasPanel({ bias, autoAggressiveness, config, pr
         const notApplied = kind === 'notApplied'
         addToast?.({
           type: notApplied ? 'warning' : 'error',
-          title: notApplied ? 'Suggested level saved, not applied' : 'Could not apply suggested level',
+          title: notApplied ? 'Recommended level saved, not applied' : 'Could not apply recommended level',
           message,
         })
         if (notApplied) onConfigUpdate()
       }
     } catch (err) {
-      addToast?.({ type: 'error', title: 'Could not apply suggested level', message: describeConfigSaveError(null, err).message })
+      addToast?.({ type: 'error', title: 'Could not apply recommended level', message: describeConfigSaveError(null, err).message })
     } finally {
       setApplying(false)
     }
   }
 
-  const cacheHealth = bias?.cache?.health || 'empty'
-  const healthStyle = CACHE_HEALTH_STYLES[cacheHealth] || CACHE_HEALTH_STYLES.empty
-  const modeBadge = (
-    <span className={`px-1.5 py-0.5 rounded-sm text-2xs border ${autoEnabled ? 'bg-cyan-900/30 text-cyan-300 border-cyan-800' : 'bg-gray-900 text-gray-400 border-gray-700'}`}>
-      {autoEnabled ? (autoAggressiveness ? `Auto ×${autoAggressiveness.multiplier.toFixed(2)}` : 'Auto') : 'Advisory'}
-    </span>
-  )
-
-  if (!bias?.ready) {
-    return (
-      <div className="bg-gray-800 rounded-lg p-3 border border-gray-700">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-xs font-medium text-gray-400">
-            Long-Term Bias<ConfigTooltip tip={LONG_TERM_BIAS_TOOLTIP} align="left" width="w-80" />
-          </h3>
-          <div className="flex items-center gap-1">
-            {bias && (
-              <span className={`px-1.5 py-0.5 rounded-sm text-2xs ${healthStyle.bg} ${healthStyle.text}`}>
-                {healthStyle.label}
-              </span>
-            )}
-            {modeBadge}
-          </div>
-        </div>
-        {bias && (
-          <div className="text-2xs text-gray-400">
-            Need ≥30 daily candles. Currently have {bias.sampleSize || 0}.
-            {bias.cache?.lastRefresh ? ` Last refresh ${formatDateTime(bias.cache.lastRefresh, 'localStamp')}.` : ' Refreshing...'}
-          </div>
-        )}
-        <LongTermBiasDetails bias={bias} autoEnabled={autoEnabled} autoAggressiveness={autoAggressiveness} />
-      </div>
-    )
+  // Each switch saves on its own. It shows the saved config, so a refused save
+  // leaves it where it was and says why.
+  const handleSwitch = async (key, label, next) => {
+    if (saving) return
+    setSaving(key)
+    setSwitchError(null)
+    try {
+      const { kind, message } = await saveFundConfig(exchange, pairQuery || '', { regime: { [key]: next } })
+      if (kind === 'applied') {
+        onConfigUpdate?.()
+      } else if (kind === 'notApplied') {
+        addToast?.({ type: 'warning', title: `${label} saved, not applied`, message })
+        onConfigUpdate?.()
+      } else {
+        setSwitchError(`${label} was not changed. ${message}`)
+        addToast?.({ type: 'error', title: `Could not change ${label}`, message })
+      }
+    } catch (err) {
+      const { message } = describeConfigSaveError(null, err)
+      setSwitchError(`${label} was not changed. ${message}`)
+      addToast?.({ type: 'error', title: `Could not change ${label}`, message })
+    } finally {
+      setSaving(null)
+    }
   }
 
-  const scorePct = (bias.score * 100).toFixed(0)
+  const cacheHealth = bias?.cache?.health || 'empty'
+  const healthStyle = CACHE_HEALTH_STYLES[cacheHealth] || CACHE_HEALTH_STYLES.empty
+  const switchesDisabled = !exchange || !!inactiveReason || !!saving
+  const autoFollowDisabled = switchesDisabled || (customized && !following)
+  const pacing = aggressiveness?.active && aggressiveness.pacing?.enabled ? aggressiveness.pacing : null
 
   return (
-    <div className={`bg-gray-800 rounded-lg p-3 border ${suggestedStyle.border}`}>
+    <div className={`bg-gray-800 rounded-lg p-3 border ${recommended ? style.border : 'border-gray-700'}`}>
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-medium text-gray-400">
-          Long-Term Bias<ConfigTooltip tip={LONG_TERM_BIAS_TOOLTIP} align="left" width="w-80" />
+          Recommended Aggressiveness<ConfigTooltip tip={RECOMMENDED_AGGRESSIVENESS_TOOLTIP} align="left" width="w-80" />
         </h3>
-        <div className="flex items-center gap-1">
+        {bias && (
           <span className={`px-1.5 py-0.5 rounded-sm text-2xs ${healthStyle.bg} ${healthStyle.text}`}>
             {healthStyle.label}
           </span>
-          {modeBadge}
-        </div>
-      </div>
-
-      {/* Score bar */}
-      <div className="mb-2">
-        <div className="flex items-center justify-between text-2xs text-gray-400 mb-0.5">
-          <span>Depression Score</span>
-          <span className={`font-mono ${suggestedStyle.text}`}>{scorePct}/100</span>
-        </div>
-        <div className="h-2 bg-gray-900 rounded-sm overflow-hidden">
-          <div
-            className={`h-full ${suggestedStyle.bar} transition-all`}
-            style={{ width: `${scorePct}%` }}
-          />
-        </div>
-      </div>
-
-      {/* Suggested vs current level */}
-      <div className={`p-2 rounded-sm mb-2 ${suggestedStyle.bg} border ${suggestedStyle.border}`}>
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-gray-400">Suggested</span>
-          <span className={`font-semibold ${suggestedStyle.text}`}>{suggestedStyle.label}</span>
-        </div>
-        {currentLevel && (
-          <div className="flex items-center justify-between text-2xs text-gray-400 mt-0.5">
-            <span>Current</span>
-            <span>
-              {currentLabel}
-              {divergent && <span className="ml-1 text-yellow-400">⚠ diverges</span>}
-            </span>
-          </div>
-        )}
-        {divergent && canApply && (
-          <Button
-            type="button"
-            onClick={handleApplySuggested}
-            disabled={applying}
-            title={`Apply ${suggestedLabel} preset to ${exchange}`}
-            variant="outline" size="micro" className={`mt-2 w-full font-medium border ${suggestedStyle.border} ${suggestedStyle.text}`}
-          >
-            {applying ? 'Applying…' : `Apply Suggested (${suggestedLabel})`}
-          </Button>
         )}
       </div>
 
-      <LongTermBiasDetails bias={bias} autoEnabled={autoEnabled} autoAggressiveness={autoAggressiveness} />
+      {!aggressiveness && (
+        <div className="text-2xs text-gray-400 mb-2">The recommendation shows while the fund is running.</div>
+      )}
+
+      {aggressiveness?.active && recommendation && (
+        <div className={`p-2 rounded-sm mb-2 ${style.bg} border ${style.border}`}>
+          {recommended ? (
+            <>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-gray-400">Recommended</span>
+                <span className={`font-semibold ${style.text}`}>{recommendedLabel}</span>
+              </div>
+              <div className="text-2xs text-gray-300 mt-0.5">{recommendation.reason}</div>
+              {currentLevel && (
+                <div className="flex items-center justify-between text-2xs text-gray-400 mt-0.5">
+                  <span>Current</span>
+                  <span>
+                    {currentLabel}
+                    {divergent && <span className="ml-1 text-yellow-400">⚠ diverges</span>}
+                  </span>
+                </div>
+              )}
+              {divergent && canApply && !following && (
+                <Button
+                  type="button"
+                  onClick={handleApplySuggested}
+                  disabled={applying}
+                  title={`Apply ${recommendedLabel} preset to ${exchange}`}
+                  variant="outline" size="micro" className={`mt-2 w-full font-medium border ${style.border} ${style.text}`}
+                >
+                  {applying ? 'Applying…' : `Apply Suggested (${recommendedLabel})`}
+                </Button>
+              )}
+            </>
+          ) : (
+            <div className="text-2xs text-gray-300">{recommendation.reason}</div>
+          )}
+        </div>
+      )}
+
+      {aggressiveness?.active && (
+        <div className="mb-2 space-y-0.5">
+          {recommendation?.votes && (
+            <>
+              <Row label="Price above 200-day average" value={yesNo(recommendation.votes.priceAbove200)} />
+              <Row label="50-day above 200-day" value={yesNo(recommendation.votes.sma50Above200)} />
+              <Row label="200-day average rising" value={yesNo(recommendation.votes.sma200Rising)} />
+            </>
+          )}
+          {Number.isFinite(recommendation?.distancePct) && (
+            <Row label="Distance from 200-day average" value={`${recommendation.distancePct.toFixed(1)}%`} />
+          )}
+          <Row label="Cash used" value={Number.isFinite(used) ? `${Math.round(used * 100)}%` : 'Unknown'} />
+        </div>
+      )}
+
+      {aggressiveness?.lastError && (
+        <div role="alert" className="mb-2 rounded-sm border border-red-800 bg-red-900/30 p-2 text-2xs text-red-300">
+          Auto-follow problem: {aggressiveness.lastError}
+        </div>
+      )}
+
+      <div className="space-y-1 mb-2">
+        <ToggleSwitch
+          name="aggressivenessAutoFollow"
+          label="Auto-follow Recommendation"
+          checked={following}
+          disabled={autoFollowDisabled}
+          onChange={(next) => handleSwitch('aggressivenessAutoFollow', 'Auto-follow', next)}
+          hint={customized && !following ? 'Apply an aggressiveness level first.' : AUTO_FOLLOW_HINT}
+        />
+        <ToggleSwitch
+          name="autoAggressivenessEnabled"
+          label="Cash Pacing"
+          checked={config?.autoAggressivenessEnabled === true}
+          disabled={switchesDisabled}
+          onChange={(next) => handleSwitch('autoAggressivenessEnabled', 'Cash Pacing', next)}
+          hint={CASH_PACING_HINT}
+        />
+        {pacing && <div className="text-2xs text-cyan-300">{pacingText(pacing)}</div>}
+        {inactiveReason && <div className="text-2xs text-yellow-400">{inactiveReason}. Turn it on to use these.</div>}
+        {switchError && <div role="alert" className="text-2xs text-red-400">{switchError}</div>}
+      </div>
+
+      <LongTermBiasDetails bias={bias} />
     </div>
   )
 }

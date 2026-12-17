@@ -16,6 +16,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
 
   const levels = useMemo(() => buildAggressivenessLevels(presets || {}), [presets])
   const currentLevel = detectAggressivenessLevel(config, presets)
+  const autoFollowOn = config?.aggressivenessAutoFollow === true
 
   const handleLevelChange = async (level) => {
     if (level === currentLevel || updating) return
@@ -28,6 +29,8 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
 
       const { kind, message } = await saveFundConfig(exchange, pairQuery, { regime: updates })
       if (kind === 'applied') {
+        // The server turns Auto-follow off in the same save.
+        if (autoFollowOn) addToast?.({ type: 'info', title: 'Aggressiveness applied', message: 'Auto-follow is now off.' })
         onConfigUpdate()
       } else if (kind === 'notApplied') {
         // Saved to disk but not applied live: show the saved level, not the old one.
@@ -182,6 +185,9 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               </span>
             </div>
           </div>
+          {canApply && autoFollowOn && (
+            <div className="mt-2 text-yellow-400">Applying a level turns Auto-follow off.</div>
+          )}
           {canApply && (
             <Button
               type="button"

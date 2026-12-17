@@ -1,33 +1,28 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 
-function AutoSizingDetails({ evaluation }) {
-  let detail = 'Live Auto sizing status is unavailable.'
-  if (evaluation) {
-    detail = evaluation.active
-      ? `Raw ×${evaluation.raw.toFixed(2)} · ${(evaluation.deployedRatio * 100).toFixed(1)}% of capital limit deployed`
-      : 'Sizing stays neutral while Long-Term Bias is disabled or fresh data is unavailable.'
+// The depression score and its components. Information only: the recommended
+// level comes from the long-term trend, not from this score.
+export default function LongTermBiasDetails({ bias }) {
+  if (!bias) return null
+  if (!bias.ready) {
+    return (
+      <div className="text-2xs text-gray-400">
+        Need ≥30 daily candles for the depression score. Currently have {bias.sampleSize || 0}.
+        {bias.cache?.lastRefresh ? ` Last refresh ${formatDateTime(bias.cache.lastRefresh, 'localStamp')}.` : ' Refreshing...'}
+      </div>
+    )
   }
-  return (
-    <div className="my-2 rounded-sm border border-gray-700 bg-gray-900/40 p-2 text-2xs text-gray-400">
-      <div>{detail}</div>
-      {evaluation?.active && evaluation.raw > 1 && (
-        <div>Capital governor retains {(evaluation.governor * 100).toFixed(0)}% of the boost.</div>
-      )}
-    </div>
-  )
-}
-
-export default function LongTermBiasDetails({ bias, autoEnabled, autoAggressiveness }) {
-  const sizing = autoEnabled && <AutoSizingDetails evaluation={autoAggressiveness} />
-  if (!bias?.ready) return sizing || null
   const c = bias.components || {}
   const coveragePct = bias.cache?.coveragePct || 0
+  const scorePct = (bias.score * 100).toFixed(0)
   return (
     <>
-      {sizing}
-      {/* Component breakdown */}
       <div className="space-y-1 text-2xs">
+        <div className="flex items-center justify-between">
+          <span className="text-gray-300">Depression score (information only)</span>
+          <span className="font-mono text-gray-300">{scorePct}/100</span>
+        </div>
         <div className="flex items-center justify-between">
           <span className="text-gray-400">Percentile of range ({(c.percentile?.weight * 100 || 0).toFixed(0)}%)</span>
           <span className="font-mono text-gray-300">{((c.percentile?.score || 0) * 100).toFixed(0)}</span>

@@ -51,14 +51,15 @@ export const REGIME_TOOLTIPS = {
   ),
 }
 
-export const LONG_TERM_BIAS_TOOLTIP = (
+export const RECOMMENDED_AGGRESSIVENESS_TOOLTIP = (
   <>
-    <div className="font-semibold text-gray-200 mb-1">Long-Term Bias (Depression Score)</div>
-    <div className="mb-1">Composite signal of how cheap an asset is relative to its trailing window.</div>
-    <div>• <strong>Percentile of range</strong> (60% weight): position in trailing high/low. 1.0 = at the period low.</div>
-    <div>• <strong>Drawdown</strong> (30%): % below trailing high. Maps 80% drawdown → 1.0.</div>
-    <div>• <strong>Z-score</strong> (10%): standard deviations below the trailing mean.</div>
-    <div className="mt-1">When a suggestion is available, click <em>Apply Suggested</em> to switch to the recommended aggressiveness preset.</div>
-    <div className="mt-1">When enabled, <strong>Auto Aggressiveness</strong> uses fresh Long-Term Bias data to scale reactive and ladder entry sizes automatically. Its capital governor reduces the sizing boost as deployed capital approaches the limit.</div>
+    <div className="font-semibold text-gray-200 mb-1">Recommended Aggressiveness</div>
+    <div className="mb-1">The level follows the long-term trend from daily closes. Three signals each count one vote: price above its 200-day average, the 50-day above the 200-day, and the 200-day rising.</div>
+    <div>• <strong>Down:</strong> moves to the lower level on the first daily close.</div>
+    <div>• <strong>Up:</strong> moves one level after 7 closes in a row point higher.</div>
+    <div>• While the trend is not fully up, high cash use can lower the level one step.</div>
+    <div className="mt-1"><strong>Auto-follow Recommendation</strong> applies the level for you. Changing the level by hand turns it off.</div>
+    <div className="mt-1"><strong>Cash Pacing</strong> makes buys smaller, then less frequent, as cash runs low. Aggressive and Maximum are never slowed, even in a downtrend, and no level is slowed in an uptrend.</div>
+    <div className="mt-1">The depression score is shown for information only. It no longer changes the level.</div>
   </>
 )

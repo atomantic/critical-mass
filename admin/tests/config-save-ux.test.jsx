@@ -321,7 +321,7 @@ describe('config save response handling', () => {
       expect(screen.getByText('Min Interval')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
     } else {
-      render(<LongTermBiasPanel {...props} bias={{ ready: true, suggestedLevel: 'conservative', score: 0.5 }} />)
+      render(<LongTermBiasPanel {...props} aggressiveness={{ active: true, used: 0.5, recommendation: { level: 'conservative', reason: 'Conservative: the long-term trend is down' } }} />)
       fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Conservative)' }))
     }
     await waitFor(() => expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type, message })))

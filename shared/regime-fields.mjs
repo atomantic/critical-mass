@@ -356,7 +356,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
     card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Cash Pacing',
-    hint: 'In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely.',
+    hint: 'In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely. Aggressive and Maximum are never slowed, even in a downtrend.',
   },
   {
     // 0 is read as unset (the store uses at least 60 days). History is fetched in

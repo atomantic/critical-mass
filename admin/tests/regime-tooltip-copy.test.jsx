@@ -3,17 +3,18 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MacroRegimeCard } from '../src/components/config/RegimeConfigCards'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
-import { CONFIG_TOOLTIPS, LONG_TERM_BIAS_TOOLTIP, REGIME_TOOLTIPS } from '../src/components/regime/regimeTooltips'
+import { CONFIG_TOOLTIPS, RECOMMENDED_AGGRESSIVENESS_TOOLTIP, REGIME_TOOLTIPS } from '../src/components/regime/regimeTooltips'
 
 afterEach(() => {
   sessionStorage.clear()
 })
 
-it('distinguishes the manual preset switch from automatic entry sizing', () => {
-  const { container } = render(LONG_TERM_BIAS_TOOLTIP)
-  expect(container.textContent).toContain('Apply Suggested to switch to the recommended aggressiveness preset')
-  expect(container.textContent).toMatch(/When enabled, Auto Aggressiveness .* scale reactive and ladder entry sizes automatically/)
-  expect(container.textContent).toContain('capital governor reduces the sizing boost')
+it('explains the recommendation, Auto-follow and Cash Pacing in plain words', () => {
+  const { container } = render(RECOMMENDED_AGGRESSIVENESS_TOOLTIP)
+  expect(container.textContent).toContain('Auto-follow Recommendation applies the level for you')
+  expect(container.textContent).toContain('Aggressive and Maximum are never slowed, even in a downtrend')
+  expect(container.textContent).toContain('depression score is shown for information only')
+  expect(container.textContent).not.toMatch(/governor|Auto Aggressiveness/i)
 })
 
 it('scopes the Macro Regime timeframes and describes the configurable defaults', () => {
@@ -50,24 +51,25 @@ it('describes the best-bid offset and configurable Harvest Scale', () => {
   expect(container.textContent).toMatch(/HARVEST.*uses Harvest Scale \(default 1\.0x\)/)
 })
 
-it('advises a manual preset switch even while Auto Aggressiveness is enabled', () => {
+it('advises a manual preset switch even while Cash Pacing is on', () => {
   const addToast = vi.fn()
   const config = { aggressiveness: 'moderate', autoAggressivenessEnabled: true }
   const presets = { moderate: { kFactor: 2 }, aggressive: { kFactor: 3 }, conservative: { kFactor: 4 } }
-  const bias = {
-    ready: true, score: 0.8, suggestedLevel: 'aggressive',
+  const aggressiveness = {
+    active: true, used: 0.2, pacing: { enabled: true, multiplier: 1, ladderShare: 1 },
+    recommendation: { level: 'aggressive', reason: 'Aggressive: the long-term trend is up' },
     advisory: { id: 'stable', currentLevel: 'moderate', suggestedLevel: 'aggressive', hours: 6 },
   }
 
-  render(<LongTermBiasPanel exchange="gemini" config={config} presets={presets} bias={bias} addToast={addToast} />)
+  render(<LongTermBiasPanel exchange="gemini" config={config} presets={presets} aggressiveness={aggressiveness} addToast={addToast} />)
 
-  expect(screen.getByText('Auto')).toBeTruthy()
+  expect(screen.getByText('Using cash freely')).toBeTruthy()
   expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
     message: expect.stringContaining('Apply the suggestion manually to switch presets.'),
   }))
 })
 
-it('explains that the suggestion delay controls advisories beside the Auto Aggressiveness setting', () => {
+it('explains that the suggestion delay controls advisories beside the Cash Pacing setting', () => {
   const regimeConfig = { macroEnabled: true, autoAggressivenessEnabled: true }
   const defaults = {}
   render(<MacroRegimeCard
@@ -76,5 +78,5 @@ it('explains that the suggestion delay controls advisories beside the Auto Aggre
   />)
 
   expect(screen.getByText('Stable long-term bias divergence before an advisory (0.01–720). Advisories never switch presets automatically.')).toBeTruthy()
-  expect(screen.getByText('In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely.')).toBeTruthy()
+  expect(screen.getByText('In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely. Aggressive and Maximum are never slowed, even in a downtrend.')).toBeTruthy()
 })

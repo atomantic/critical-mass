@@ -159,7 +159,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
-              macro={status?.macro} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
+              macro={status?.macro} aggressiveness={status?.aggressiveness} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
               entryBlock={deriveEntryBlock(status, config)} />
           </PanelErrorBoundary>
 
@@ -263,11 +263,11 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
               <MacroRegimePanel config={macroConfig} macro={status?.macro} quoteCurrency={quoteCurrency} />
             </PanelErrorBoundary>
 
-            {status?.macro && (
-              <PanelErrorBoundary title="Long-term bias">
+            {status && (
+              <PanelErrorBoundary title="Recommended aggressiveness">
                 <LongTermBiasPanel
-                  bias={status.macro.longTermBias}
-                  autoAggressiveness={status.macro.autoAggressiveness}
+                  bias={status.macro?.longTermBias}
+                  aggressiveness={status.aggressiveness}
                   config={config}
                   presets={presets}
                   exchange={exchange}
