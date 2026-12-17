@@ -523,6 +523,28 @@ const isAuthDeniedError = (err) => {
 };
 
 /**
+ * Crypto.com codes that are no verdict on the order itself, though they can
+ * arrive with HTTP 400: rate limits (42901, 10006) and its internal fault (50001).
+ */
+const NON_VERDICT_CODES = new Set([42901, 10006, 50001]);
+
+/**
+ * True when a thrown placement error is the exchange's definite answer that it
+ * refused the order: an HTTP 4xx, or an error code in an HTTP 200 envelope
+ * (Crypto.com). Only positive evidence counts. Auth denials, rate limits,
+ * timeouts, transport errors, unknown outcomes and local errors are false.
+ * @param {any} err
+ * @returns {boolean}
+ */
+const isDefiniteRejectionError = (err) => {
+  if (!err || err.unknownOutcome || isAuthDeniedError(err) || isRateLimitError(err)) return false;
+  const code = Number(err.responseData?.code);
+  if (NON_VERDICT_CODES.has(code)) return false;
+  if (err.status === undefined) return code > 0;
+  return err.status >= 400 && err.status < 500 && err.status !== 408;
+};
+
+/**
  * Wrap an adapter's REST methods so every call feeds the health monitor's
  * latency / error / rate-limit SAFE-mode triggers (issue #211-B). Non-REST
  * methods (WS, credentials) pass through untouched. Pure functional wrapper —
@@ -579,4 +601,5 @@ module.exports = {
   instrumentAdapterForHealth,
   isRateLimitError,
   isAuthDeniedError,
+  isDefiniteRejectionError,
 };

@@ -30,6 +30,7 @@
 
 const { getQuoteCurrency } = require('../config/config-utils');
 const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
+const { isDefiniteRejectionError } = require('../engine/health-monitor');
 const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
@@ -607,6 +608,12 @@ const createEntryEvaluator = ({
     } catch (err) {
       if (isInsufficientFundsMessage(err.message) || err.status === 406) {
         logInsufficientFundsPause();
+        return;
+      }
+      // Crypto.com throws its rejections, and Gemini and Coinbase throw on a 4xx.
+      // The adapter wrapper has already counted the error toward SAFE mode.
+      if (isDefiniteRejectionError(err)) {
+        pauseAfterRejection(err.message);
         return;
       }
       throw err; // Re-throw other errors
