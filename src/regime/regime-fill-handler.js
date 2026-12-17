@@ -425,8 +425,12 @@ const createFillHandler = ({
     // CANCELLED-with-execution is terminal even when isPartialFill is true.
     const keepEntryTracked = fillData.isPartialFill
       && fillData.side?.toLowerCase() === 'buy' && !isTerminalStatus(fillData);
-    // Freeze a partially-filled sell before resizing — see cancelPartialFillOrder.
-    if (fillData.isPartialFill && fillData.side?.toLowerCase() === 'sell') {
+    // Freeze a partially-filled sell before resizing. A terminal update for
+    // an already retired TP needs no further cancel: it can report new trades,
+    // and cancelling it again can trigger another copy of the same update.
+    const retiredTp = completedMergeTpOrders.get(fillData.orderId)?.lateSaleBooked;
+    if (fillData.isPartialFill && fillData.side?.toLowerCase() === 'sell'
+      && !(retiredTp && isTerminalStatus(fillData))) {
       // A body a gated orphan may be selling keeps its working TP: freezing
       // cancels it, and the gate forbids the re-place. Book nothing yet; the
       // order stays tracked and books in full once it is terminal (filled, or

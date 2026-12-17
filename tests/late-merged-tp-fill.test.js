@@ -62,7 +62,7 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
       return { success: true, orderId };
     },
     checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
-    markSettled() {}, removeBodyTracking() {}, handleOrderFill() {},
+    markSettled() {}, removeBodyTracking() {}, handleOrderFill() {}, handleOrderCancel() {},
     getPendingCounts: () => ({ total: 0 }), getPendingLadderOrders: () => [], getPendingOrdersList: () => [],
     getPendingEntries: () => [], getOrderPlacedAt: () => null, isLadderOrder: () => false,
   };
@@ -365,7 +365,7 @@ describe('advancing execution after an aborted body operation (#3192)', () => {
       t.executor.handleOrderFill = id => {
         if (id === orderId) acknowledged.resolve();
       };
-      const laterReport = { orderId, side: 'sell', status: 'FILLED',
+      const laterReport = { orderId, side: 'sell', status: 'CANCELLED', isPartialFill: true,
         filledSize: 0.006, averageFilledPrice: 53000 };
       t.eng._test.handleWsOrderUpdate(laterReport);
       await acknowledged.promise;
