@@ -129,6 +129,7 @@ describe('regime engine publishes advertised notification events (issue #1030)',
   it('publishes fund_reactivated with the fund pair when a drain is cancelled', async (t) => {
     const { eng, pair } = makeEngine();
     const events = captureEvents(t, pair);
+    eng._getPositionState().totalAsset = 1; // an empty fund would close at the end of the sweep (#3168)
     assert.equal(eng.close('changed mind').success, true);
     await eng._test.getCloseCancelSweep();
     assert.equal(eng.reactivate().success, true);

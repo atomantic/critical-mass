@@ -16,6 +16,7 @@ const fs = require('fs');
 const configUtils = require('../config/config-utils');
 const dryRunState = require('../engine/dry-run-state');
 const regimeStateStore = require('../regime/regime-state-store');
+const { describeUnsettledPlacement } = require('../regime/regime-cycle-lifecycle');
 const { roundUSDC } = require('../regime/volatility-utils');
 const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 const { IPC_CHANNELS } = require('./ipc-protocol');
@@ -94,6 +95,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   const autoCloseDrainedFundWhileStopped = (exchange, pair, savedState, dryRun = false) => {
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
     const position = dryRun && savedState?.position ? { ...savedState.position } : savedState?.position;
+    if (position?.lifecycle !== LIFECYCLE.DRAINING) return;
+    // Only a running engine settles these, and a closed fund cannot start (#3168).
+    if (!dryRun && describeUnsettledPlacement(exchange, pair, getManualTradeStore?.(exchange, pair))) return;
     if (!closeDrainedEmptyPosition(position)) return;
     if (dryRun) dryRunState.forceSave(exchange, { ...savedState, position }, pair);
     else saveFundRegimeState(exchange, pair, { ...savedState, position });

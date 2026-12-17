@@ -20,6 +20,7 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
       { pendingEntryOrders: [{ orderId: 'e-1' }] },
       { pendingLadderOrders: [{ orderId: 'l-1' }] },
       { ladderActive: true },
+      { orphanGate: { orders: { o1: {} } } },
     ]) {
       const position = { lifecycle: LIFECYCLE.DRAINING, ...extra };
       assert.equal(closeDrainedEmptyPosition(position), false);
@@ -55,7 +56,7 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
 });
 
 describe('regime:status runtime behavior', () => {
-  const makeStatusHandler = ({ engine, startup, state, stateError, dryRun = true } = {}) => {
+  const makeStatusHandler = ({ engine, startup, state, stateError, dryRun = true, getManualTradeStore } = {}) => {
     const handlers = new Map();
     const writes = [];
     const emitted = [];
@@ -71,6 +72,7 @@ describe('regime:status runtime behavior', () => {
       getStartStatus: () => startup,
       loadRegimeStateSafe: () => ({ state, error: stateError }),
       getMarketDataService: () => null,
+      getManualTradeStore,
       closeDrainedEmptyPosition,
       LIFECYCLE,
       saveFundRegimeState: (...args) => writes.push(['state', ...args]),
@@ -115,6 +117,17 @@ describe('regime:status runtime behavior', () => {
       assert.deepEqual(writes, []);
       assert.deepEqual(emitted, []);
     }
+  });
+
+  it('leaves a stopped live fund draining while a placement is unresolved (#3168)', async () => {
+    const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
+    const trades = [{ status: 'buy_pending' }];
+    const { read, writes } = makeStatusHandler({ state, dryRun: false, getManualTradeStore: () => ({ getAll: () => trades }) });
+    await read();
+    assert.deepEqual(writes, []);
+    trades.length = 0;
+    await read();
+    assert.deepEqual(writes.map(([kind]) => kind), ['state', 'running']);
   });
 
   it('returns corrupt-state details without writing', async () => {

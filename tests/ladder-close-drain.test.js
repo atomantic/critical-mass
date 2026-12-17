@@ -225,10 +225,11 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
   it('keeps a live fund draining when reactivation cannot save and allows retry', async (t) => {
     const pair = '__test2810_reactivate_save_failure__';
     const { eng } = makeLiveEngine(pair, {});
+    const position = eng._getPositionState();
+    position.totalAsset = 1; // an empty fund would close at the end of the sweep (#3168)
     assert.equal(eng.close('operator drain').success, true);
     await eng._test.getCloseCancelSweep();
 
-    const position = eng._getPositionState();
     const changedAt = position.lifecycleChangedAt;
     const stateFile = getRegimeStateFile('coinbase', pair);
     const rename = fs.renameSync;

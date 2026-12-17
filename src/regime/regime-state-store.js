@@ -59,7 +59,9 @@ const closeDrainedEmptyPosition = (position, now = Date.now()) => {
   const hasRestingBuys = (position.pendingEntryOrders?.length || 0) > 0
     || (position.pendingLadderOrders?.length || 0) > 0
     || position.ladderActive === true;
-  if (hasPosition || hasRestingBuys) return false;
+  // A gated orphan sell may still be live; only a running engine settles it.
+  const hasOrphanSell = Object.keys(position.orphanGate?.orders || {}).length > 0;
+  if (hasPosition || hasRestingBuys || hasOrphanSell) return false;
   position.lifecycle = LIFECYCLE.CLOSED;
   position.lifecycleChangedAt = now;
   position.lifecycleClosedCycle = position.cyclesCompleted || 0;
