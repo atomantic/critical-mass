@@ -41,18 +41,18 @@ after(() => {
   isolatedData.cleanup();
 });
 
-describe('expiring fill and merge records', () => {
-  it('stop clears dedup and completed merge stores with their timers', async () => {
+describe('expiring fill records', () => {
+  it('stop clears dedup stores with their timers', async () => {
     const eng = makeEngine();
     for (const [name, store] of Object.entries(eng._test.expiringStores)) {
-      store.add(`stop-${name}`, name === 'completedMerge' ? { tpOrderId: `stop-${name}` } : true);
+      store.add(`stop-${name}`);
     }
     eng._test.setRunning(true);
-    assert.equal(eng._test.getExpiringTimerCount(), 4);
+    assert.equal(eng._test.getExpiringTimerCount(), 3);
 
     await eng.stop();
 
-    assert.deepEqual(eng._test.getExpiringStoreSizes(), { polling: 0, buy: 0, sell: 0, completedMerge: 0 });
+    assert.deepEqual(eng._test.getExpiringStoreSizes(), { polling: 0, buy: 0, sell: 0 });
     assert.equal(eng._test.getExpiringTimerCount(), 0);
   });
 });

@@ -215,6 +215,32 @@ const createStartupRecovery = ({
       }
     }
 
+    // A retired TP can execute after its cancellation was acknowledged. Its
+    // surviving bodies may already have replacement sells, so run the normal
+    // merge-snapshot booking path before recovering entry fills or placing TPs.
+    const attachedTpIds = new Set(offlineBodies.map(body => body.tpOrderId));
+    const retiredTpIds = [...completedMergeTpOrders.keys()]
+      .filter(orderId => !openOrderIds.has(orderId) && !attachedTpIds.has(orderId));
+    const batchSize = 8;
+    for (let start = 0; start < retiredTpIds.length; start += batchSize) {
+      const batch = retiredTpIds.slice(start, start + batchSize);
+      const statuses = await Promise.all(batch.map(orderId =>
+        lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId))));
+      for (const [index, orderId] of batch.entries()) {
+        const status = statuses[index];
+        if (!status || !isTerminalStatus(status) || !hasOrderExecution(status)) continue;
+        const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
+        if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
+          && !fillLedger.getUnbookedSellFills(orderId).length) continue;
+        try {
+          await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
+        } catch (err) {
+          logger.error(`❌ [${exchange}] Retired TP ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message}`,
+            { orderId, orderType: 'retired_tp', error: err.message });
+        }
+      }
+    }
+
     // Check for entry orders that filled while offline
     const pendingEntries = getOrderExecutor().getPendingEntries();
     for (const [orderId] of pendingEntries) {

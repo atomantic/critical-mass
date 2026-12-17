@@ -72,6 +72,7 @@ const { createCycleLifecycle } = require('./regime-cycle-lifecycle');
 const { createDriftMonitor } = require('./regime-drift-monitor');
 const { createOptimizerBridge } = require('./regime-optimizer-bridge');
 const { createTtlStore } = require('../storage/ttl-store');
+const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const { normalizeOrderStatusToFillData, makeFillDedupKey, isStrandedDustBody } = require('./regime-pure-helpers');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
@@ -632,7 +633,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   let fillDriftInFlight = false;
   /** @type {AbortController|null} Cancels an in-flight drift sweep's history read on stop (issue #966). */
   let fillDriftAbort = null;
-  const MERGE_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
   const FILL_DEDUP_TTL_MS = 5 * 60 * 1000;
   const POLL_FILL_DEDUP_TTL_MS = 60 * 1000;
   const recentlyProcessedFills = createTtlStore(POLL_FILL_DEDUP_TTL_MS); // Dedup guard: prevents double-processing when stale check and fill check race
@@ -682,8 +682,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Race 3: Merge-snapshot maps for fills arriving after body removal during merges
   // tpOrderId → body snapshot (active during merge operation)
   const pendingMergeTpOrders = new Map();
-  // tpOrderId → body snapshot, retained for the five-minute late-fill race window.
-  const completedMergeTpOrders = createTtlStore(MERGE_SNAPSHOT_TTL_MS);
+  // Retired TP snapshots are saved with the live position for late fill recovery.
+  /** @type {Map<string, import('./regime-merge-tp-snapshots').CompletedMergeTp>} */
+  const completedMergeTpOrders = new Map();
   /** A sell order the body-TP booking path (live body or merge snapshot) owns. */
   const isBodyTpSellOrder = (orderId) => pendingMergeTpOrders.has(orderId)
     || completedMergeTpOrders.has(orderId)
@@ -692,7 +693,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const orderId = snapshot.tpOrderId;
     if (!orderId) return;
     pendingMergeTpOrders.delete(orderId);
-    completedMergeTpOrders.add(orderId, snapshot);
+    pruneCompletedMergeTps(completedMergeTpOrders);
+    if (!completedMergeTpOrders.has(orderId)) {
+      completedMergeTpOrders.set(orderId, { ...snapshot, retiredAt: Date.now() });
+    }
   };
 
   // Track TTL timers for cleanup on shutdown
@@ -2507,6 +2511,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       reconcileBodyTps,
       reconcilePendingPlacements,
       checkOfflineOrderFills: () => startupRecovery.checkOfflineOrderFills(),
+      loadLiveState,
       // Background persistence guards (issue #532)
       saveLiveStateGuarded,
       saveDryRunStateGuarded,
@@ -2534,18 +2539,15 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         polling: recentlyProcessedFills.size,
         buy: recentlyProcessedBuyFills.size,
         sell: recentlyProcessedSellFills.size,
-        completedMerge: completedMergeTpOrders.size,
       }),
       expiringStores: {
         polling: recentlyProcessedFills,
         buy: recentlyProcessedBuyFills,
         sell: recentlyProcessedSellFills,
-        completedMerge: completedMergeTpOrders,
       },
       getExpiringTimerCount: () => recentlyProcessedFills.pendingTimerCount
         + recentlyProcessedBuyFills.pendingTimerCount
-        + recentlyProcessedSellFills.pendingTimerCount
-        + completedMergeTpOrders.pendingTimerCount,
+        + recentlyProcessedSellFills.pendingTimerCount,
       updateMetrics,
       ensureTakeProfitPlaced,
       planBodyTp,

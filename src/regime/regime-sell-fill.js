@@ -467,7 +467,10 @@ const createSellFillBooking = ({
     }, { additive: booking.additive, soldSize: summary.totalSize, bookedTradeIds });
 
     // Keep the snapshot: more of this order's execution may still be reported.
-    completedMergeTpOrders.add(sellOrderId, { ...mergeSnapshot, lateSaleBooked: true });
+    pendingMergeTpOrders.delete(sellOrderId);
+    completedMergeTpOrders.set(sellOrderId, {
+      ...mergeSnapshot, retiredAt: mergeSnapshot.retiredAt ?? Date.now(), lateSaleBooked: true,
+    });
     celestialHierarchy.syncPositionState(positionState, /** @type {any[]} */ (positionState.celestialBodies));
     saveLiveState();
     fillLedger.persist();
@@ -658,9 +661,6 @@ const createSellFillBooking = ({
       return;
     }
     // Process fill using snapshot data — body was already merged/removed
-    pendingMergeTpOrders.delete(fillData.orderId);
-    completedMergeTpOrders.delete(fillData.orderId);
-
     const latePlan = planLateMergedSale({
       mergeSnapshot, bodies: /** @type {any[]} */ (positionState.celestialBodies || []), soldQty: summary.totalSize,
       legacyFraction: entry => fillLedger.getBuyOrderConsumption(entry.orderId)?.consumedCostFraction ?? 0,
@@ -673,6 +673,8 @@ const createSellFillBooking = ({
     const {
       tierCfg, pnl, holdbackAsset, reservesSoldAsset, liveOwnsRemainder, liveMerged, snapshotClosed, prevMaxUsdc,
     } = commitMergedSnapshotSell({ fillData, summary, booking, mergeSnapshot, bookedTradeIds });
+    pendingMergeTpOrders.delete(fillData.orderId);
+    completedMergeTpOrders.delete(fillData.orderId);
 
     await resizeMergedBodyTp({ fillData, booking, liveMerged, snapshotClosed });
 

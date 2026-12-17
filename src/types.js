@@ -338,6 +338,7 @@
  * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number, staleMs?: number, knownFilledSize?: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
  * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
  * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)
+ * @property {import('./regime/regime-merge-tp-snapshots').SavedMergeTp[]} [completedMergeTps] - Retired sell orders and tranche references for startup recovery
  * @property {import('./regime/celestial-hierarchy').CelestialState} [celestialState] - Aggregate celestial tracking
  * @property {boolean} [ladderActive] - Whether ladder mode is active
  * @property {number|null} [ladderPlacedAt] - Timestamp when ladder was placed

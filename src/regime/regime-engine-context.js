@@ -69,7 +69,7 @@
  * @property {ReturnType<typeof import('../storage/orphan-gate').createOrphanGate>} orphanGate
  * @property {Set<string>} tpPlacementInFlight
  * @property {Map<string, MergeSnapshot>} pendingMergeTpOrders
- * @property {ReturnType<typeof import('../storage/ttl-store').createTtlStore>} completedMergeTpOrders
+ * @property {Map<string, import('./regime-merge-tp-snapshots').CompletedMergeTp>} completedMergeTpOrders
  * @property {ReturnType<typeof import('../storage/ttl-store').createTtlStore>} recentlyProcessedFills
  * @property {ReturnType<typeof import('../storage/ttl-store').createTtlStore>} recentlyProcessedBuyFills
  * @property {ReturnType<typeof import('../storage/ttl-store').createTtlStore>} recentlyProcessedSellFills

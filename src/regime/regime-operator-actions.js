@@ -405,7 +405,7 @@ const createOperatorActions = ({
       positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
       clearDustWaitLog(source.id);
 
-      // Retain both snapshots for late-arriving fills (5-minute TTL).
+      // Retain both cancelled orders for late-arriving fills.
       completeMergeSnapshot(sourceSnapshot);
       completeMergeSnapshot(targetSnapshot);
     } catch (err) {
@@ -423,6 +423,8 @@ const createOperatorActions = ({
 
     // Re-annotate source body's fills with merged body's ID
     annotateMergedSourceBuys(source, merged);
+    // Persist the merged position and both old sells before placing a new TP.
+    saveLiveState();
 
     // Place new combined TP (handles holdback, annotation for ALL source buy fills).
     // Cap TP% from the pre-merge target so the merge does not push the sell price up.
@@ -752,6 +754,9 @@ const createOperatorActions = ({
     for (const orderId of movedBuyIds) {
       fillLedger.annotateFillsByOrderId(orderId, { bodyId: created.id, bodyTier: created.tier });
     }
+
+    // Save both holders of the original order's buys before placing either TP.
+    saveLiveState();
 
     // Each half sells at its automatic target, pinned so it stays put.
     for (const half of [created, body]) {

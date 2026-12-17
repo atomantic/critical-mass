@@ -23,6 +23,7 @@ const { MAX_CONSECUTIVE_PERSISTENCE_FAILURES } = require('../engine/health-monit
 const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('./regime-state-store');
 const { restorePersistedCycleId } = require('./regime-fill-annotations');
 const { pruneStaleTpCancelMarkers } = require('./regime-pure-helpers');
+const { pruneCompletedMergeTps, serializeCompletedMergeTps, restoreCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { deriveCycleBuys, remapCycleBuysBaseline } = require('../ledger/cycle-buys-baseline');
 const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
@@ -56,7 +57,7 @@ const createEngineStatePersistence = ({
 }) => {
   const {
     exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
-    engineLocks, tpPlacementInFlight, getOrderExecutor,
+    engineLocks, tpPlacementInFlight, getOrderExecutor, completedMergeTpOrders,
   } = ctx;
   // Config fields a dry-run fund tunes on paper (capital growth, TP/size
   // optimizers). They live in dry-run state only — never config.json (#2516).
@@ -334,7 +335,11 @@ const createEngineStatePersistence = ({
     const regimeState = regimeDetector.getState();
     const tpOptimizerState = tpOptimizer.exportState();
     const sizeOptimizerState = sizeOptimizer.exportState();
-    saveFundRegimeState(exchange, pair, { position: positionState, regime: regimeState, tpOptimizer: tpOptimizerState, sizeOptimizer: sizeOptimizerState });
+    pruneCompletedMergeTps(completedMergeTpOrders);
+    const completedMergeTps = serializeCompletedMergeTps(completedMergeTpOrders, positionState.celestialBodies || []);
+    const position = { ...positionState, completedMergeTps: completedMergeTps.length ? completedMergeTps : undefined };
+    saveFundRegimeState(exchange, pair, { position, regime: regimeState, tpOptimizer: tpOptimizerState, sizeOptimizer: sizeOptimizerState });
+    positionState._saveVersion = position._saveVersion;
   };
 
   /**
@@ -483,7 +488,8 @@ const createEngineStatePersistence = ({
     if (isDryRun) return false;
 
     const savedState = loadFundRegimeState(exchange, pair);
-    const pos = savedState.position;
+    const { completedMergeTps, ...pos } = savedState.position;
+    restoreCompletedMergeTps(completedMergeTpOrders, completedMergeTps, pos.celestialBodies || []);
     // Episode markers matter even for an otherwise empty fund.
     restoreEpisodeState(pos);
     // Check if state has any meaningful data (not just default initial state)
@@ -499,6 +505,7 @@ const createEngineStatePersistence = ({
       || (pos.pendingLadderOrders && pos.pendingLadderOrders.length > 0)
       || pos.ladderActive
       || (pos.orphanGate && pos.orphanGate.orders && Object.keys(pos.orphanGate.orders).length > 0)
+      || completedMergeTpOrders.size > 0
       || pos.pendingCycleResetFor
       || (pos.lifecycle && pos.lifecycle !== LIFECYCLE.ACTIVE)
       || (pos.depositedCapital ?? 0) > 0
@@ -521,7 +528,7 @@ const createEngineStatePersistence = ({
       return false;
     }
 
-    replacePositionState({ ...createInitialPositionState(), ...savedState.position });
+    replacePositionState({ ...createInitialPositionState(), ...pos });
     restoreMacroState();
     if (savedState.regime) {
       regimeDetector.restoreState(savedState.regime);
