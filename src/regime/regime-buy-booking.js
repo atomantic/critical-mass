@@ -69,7 +69,16 @@ const createBuyBooking = ({
    * TP) or null (no TP to act on). Keep those awaits in handleBuyOrderFill so a
    * clean cancel and its body/counter commitment remain one synchronous step.
    */
-  const recordBuyMergeCancellation = (mergeTarget, cancelResult) => {
+  const recordBuyMergeCancellation = (mergeTarget, cancelResult, pendingSnap) => {
+    // A fill handled during the cancel (a late sale of a merged body, #3167)
+    // re-sized or closed the target and owns its TP now. Leave that TP alone
+    // and keep the pre-cancel snapshot for the order this pass cancelled.
+    const cancelledTp = pendingSnap?.tpOrderId;
+    if (cancelledTp && mergeTarget.tpOrderId !== cancelledTp) {
+      if (pendingMergeTpOrders.get(cancelledTp) === pendingSnap) completeMergeSnapshot(pendingSnap);
+      logger.warn(`⚠️ [${exchange}] Merge target ${mergeTarget.id.slice(-8)} changed while its TP was cancelled — routing buy to its own body`);
+      return { mergeTarget: null };
+    }
     const cancellationOutcome = classifyBodyTpCancellation(cancelResult);
     if (cancellationOutcome === 'filled' || cancellationOutcome === 'unresolved') {
       if (mergeTarget.tpOrderId) pendingMergeTpOrders.delete(mergeTarget.tpOrderId);
@@ -384,8 +393,11 @@ const createBuyBooking = ({
     newBuy, orderId, mergeTarget, summary, fillTypeLabel, isLadderFill,
     linkBookedBuyRows, commitBuyAccounting, saveBooking, finishBooking,
   }) => {
-    const isMerge = Boolean(mergeTarget);
     const bodies = positionState.celestialBodies ??= [];
+    // Closed or sold out while the buy awaited the exchange: merging into it
+    // would leave the buy with no owner and no TP.
+    if (mergeTarget && (!bodies.includes(mergeTarget) || !(mergeTarget.assetQty > 0))) mergeTarget = null;
+    const isMerge = Boolean(mergeTarget);
     let body;
     if (mergeTarget) {
       body = celestialHierarchy.mergeIntoBody(mergeTarget, newBuy, config.maxUsdcDeployed, undefined, logger);
@@ -567,7 +579,7 @@ const createBuyBooking = ({
       let cancellation;
       try {
         cancelResult = await getOrderExecutor().cancelBodyTpOrder(mergeTarget.id, pendingSnapTp ?? undefined);
-        cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult);
+        cancellation = recordBuyMergeCancellation(mergeTarget, cancelResult, pendingSnap);
       } catch (err) {
         if (pendingSnapTp && pendingMergeTpOrders.get(pendingSnapTp) === pendingSnap) {
           pendingMergeTpOrders.delete(pendingSnapTp);

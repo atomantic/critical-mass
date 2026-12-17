@@ -563,6 +563,9 @@ const createFillHandler = ({
     if (!oldTp) return 'cancelled';
     const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, oldTp);
     const outcome = classifyBodyTpCancellation(cancelResult);
+    // A fill re-placed this body's TP during the cancel: clearing it here
+    // would leave that sell live with no owner.
+    if (outcome === 'cancelled' && body.tpOrderId && body.tpOrderId !== oldTp) return 'unresolved';
     if (outcome === 'cancelled') {
       getOrderExecutor().removeBodyTracking(oldTp);
       body.tpOrderId = null;

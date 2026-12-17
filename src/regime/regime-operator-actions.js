@@ -220,6 +220,13 @@ const createOperatorActions = ({
   const byTpThenPrice = (a, b) => (a.tpPrice || 0) - (b.tpPrice || 0) || a.avgPrice - b.avgPrice || a.id.localeCompare(b.id);
 
   /**
+   * Whether a body picked before an exchange call is still open: a fill
+   * handled meanwhile can close it or sell it out.
+   * @param {any} body
+   */
+  const isHeld = (body) => (positionState.celestialBodies || []).includes(body) && body.assetQty > 0;
+
+  /**
    * TP% cap for a merged body, from the target as it was before the merge:
    * never above the target's TP%, and, when dearer buys raised the average,
    * never above its sell price (the planner's fee floor still wins). Null
@@ -303,6 +310,9 @@ const createOperatorActions = ({
     if (canBegin && !canBegin()) {
       return { success: false, skipped: true, message: 'Merge is no longer eligible' };
     }
+    if (!isHeld(source) || !isHeld(target)) {
+      return { success: false, message: 'A body closed while the merge was being checked — try again' };
+    }
 
     logger.info(`🔗 [${exchange}] ${label}: merging body ${source.id.slice(-8)} (TP ${fmtPrice(source.tpPrice)}) → ${target.id.slice(-8)} (TP ${fmtPrice(target.tpPrice)})`);
 
@@ -370,6 +380,17 @@ const createOperatorActions = ({
         dropSnapshots: [sourceSnapshot, target], restoreSource: true,
       });
       if (targetCancel.abort) return targetCancel.abort;
+
+      // Only a fill that outwaited the merge lock can close a body here.
+      if (!isHeld(source) || !isHeld(target)) {
+        completeMergeSnapshot(sourceSnapshot);
+        completeMergeSnapshot(targetSnapshot);
+        for (const body of [source, target]) {
+          if (isHeld(body) && !body.tpOrderId) await placeBodyTpWithRetry(body, 'Roll-up aborted');
+        }
+        saveLiveState();
+        return { success: false, message: 'A body closed during the roll-up — roll-up aborted, try again' };
+      }
 
       // Merge bodies (pure data)
       // A stranded input keeps the result stranded, capped at the higher target.
@@ -702,6 +723,11 @@ const createOperatorActions = ({
 
       // Re-plan on the body as it is now: a fill past its bounded wait may
       // have changed it during the cancel.
+      if (!isHeld(body)) {
+        if (snapshot.tpOrderId) completeMergeSnapshot(snapshot);
+        saveLiveState();
+        return { success: false, message: 'The body sold out during the cancel — split aborted' };
+      }
       const plan = planSplit(body, listSplitUnits(body, legacyConsumedFraction), movedIds);
       if (plan.error || !plan.halves) {
         logger.warn(`⚠️ [${exchange}] Split: body ${body.id.slice(-8)} changed during the cancel (${plan.error}) — re-placing its TP`);
@@ -1726,6 +1752,10 @@ const createOperatorActions = ({
         // or double-booking against a body that just changed underneath us.
         saveLiveState();
         return { success: false, error: `Existing TP ${cancelOutcome} — retry the extend once reconciled` };
+      }
+      if (!isHeld(body)) {
+        saveLiveState();
+        return { success: false, error: 'The body sold out during the cancel — retry the extend' };
       }
     }
 

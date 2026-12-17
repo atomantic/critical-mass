@@ -85,10 +85,11 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
   });
   const bodies = () => pos.celestialBodies;
   const bodyOf = (/** @type {string} */ id) => bodies().find((/** @type {any} */ b) => b.id === id);
-  const bought = specs.reduce((sum, [, qty]) => sum + qty, 0);
-  const spent = specs.reduce((sum, [, qty, price]) => sum + qty * price, 0);
+  let bought = specs.reduce((sum, [, qty]) => sum + qty, 0);
+  let spent = specs.reduce((sum, [, qty, price]) => sum + qty * price, 0);
   return {
     eng, pos, ledger, book, fills, adapter, executor, bodies, bodyOf,
+    addBought: (/** @type {number} */ qty, /** @type {number} */ price) => { bought += qty; spent += qty * price; },
     /** Deliver a sell fill of `size` (a new trade) on `orderId`. */
     sell: (/** @type {string} */ orderId, /** @type {number} */ size, price = 52000) => {
       const rows = (fills[orderId] ||= []);
@@ -166,6 +167,19 @@ describe('late fill of a merged-away body\'s old take-profit (#3167)', () => {
     near(t.bodyOf('top').assetQty, 0.0202, 'both late sales are out');
     t.assertIdentities();
     t.assertSellsOwned();
+  });
+
+  it('charges a second late sale what its still-open buys cost, not the old average', async () => {
+    const t = setup([['a', 0.01, 50000], ['b', 0.01, 52000], ['top', 0.02, 53000]]);
+    await rollUp(t.eng, 'a', 'b');
+    const merged = t.bodyOf('b').tpOrderId; // covers both buys at an average of 51000
+    await rollUp(t.eng, 'b', 'top');
+    await t.sell('tp-a', 0.0099); // leaves almost only the 52000 buy of that pair
+    await t.sell(merged, 0.0101);
+    near(t.ledger.getSellBooking(merged).bodyCostBasis, 0.0001 * 50000 + 0.01 * 52000, 'cost of the open buys', 0.011);
+    const { pairCycleFills } = require('../shared/cycle-pairing.mjs');
+    near(t.ledger.getSellBooking(merged).bodyCostBasis, pairCycleFills(t.ledger.getAllFills()).sells.get(merged).linkedCost, 'cost of its linked buys', 0.011);
+    t.assertIdentities();
   });
 
   for (const late of ['src', 'tgt']) {
@@ -262,6 +276,99 @@ describe('late fill of a merged-away body\'s old take-profit (#3167)', () => {
     near(t.bodyOf('tgt').assetQty, 0.01, 'the half without those buys is untouched');
     await t.sell('tp-tgt', 0.004);
     near(t.bodyOf('tgt').assetQty, 0.006, 'the half holding the buy is reduced');
+    t.assertIdentities();
+  });
+});
+
+describe('a late sale that changes a body another action is waiting on', () => {
+  /**
+   * `tgt` holds the bought `src` buys. Cancels of its sell park in call order;
+   * `release(i)` lets the i-th one return.
+   */
+  const parkedCancels = async (/** @type {number} */ ownSale) => {
+    const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+    await rollUp(t.eng, 'src', 'tgt');
+    if (ownSale) {
+      const tp = t.bodyOf('tgt').tpOrderId;
+      t.book.get(tp).open = false;
+      await t.sell(tp, ownSale, 53000);
+    }
+    /** @type {Array<() => void>} */
+    const parked = [];
+    const cancel = t.executor.cancelBodyTpOrder;
+    t.executor.cancelBodyTpOrder = async (bodyId, id) => {
+      await new Promise((resolve) => { parked.push(() => resolve(undefined)); });
+      return cancel(bodyId, id);
+    };
+    const waitFor = async (/** @type {number} */ count) => {
+      while (parked.length < count) await new Promise((resolve) => { setImmediate(resolve); });
+    };
+    const buy = () => {
+      t.executor.getPendingCounts = () => ({ total: 1_000_000 }); // force a merge into the nearest body
+      t.fills['buy-new'] = [rawFill('buy', 'buy-new', 'buy-new-t', 0.01, 51000)];
+      t.addBought(0.01, 51000);
+      return t.eng._test.handleOrderFill({ orderId: 'buy-new', side: 'buy', status: 'FILLED', filledSize: 0.01, averageFilledPrice: 51000 });
+    };
+    /** Let every later cancel through, including those of a follow-up re-place. */
+    const releaseAll = () => {
+      t.executor.cancelBodyTpOrder = cancel;
+      for (const go of parked) go();
+    };
+    return { t, buy, waitFor, release: (/** @type {number} */ i) => parked[i](), releaseAll };
+  };
+
+  for (const [name, ownSale, first] of /** @type {Array<[string, number, number]>} */ ([
+    ['drained and removed', 0.012, 1],
+    ['drained but not yet removed', 0.012, 0],
+    ['reduced and re-placed', 0, 1],
+    ['reduced and not yet re-placed', 0, 0],
+  ])) {
+    it(`a buy keeps an owner and a sell when its merge target is ${name}`, async () => {
+      const { t, buy, waitFor, release, releaseAll } = await parkedCancels(ownSale);
+      const buying = buy();
+      await waitFor(1);
+      const selling = t.sell('tp-src', 0.0099);
+      await waitFor(2);
+      release(first);
+      await (first === 1 ? selling : new Promise((resolve) => { setTimeout(resolve, 20); }));
+      releaseAll();
+      await Promise.all([buying, selling]);
+
+      const owners = t.bodies().filter((/** @type {any} */ b) => b.buyOrders.some((/** @type {any} */ e) => e.orderId === 'buy-new'));
+      assert.equal(owners.length, 1, 'one body owns the buy');
+      assert.ok(t.bodies().every((/** @type {any} */ b) => b.assetQty > 0), 'no empty body is left');
+      t.assertIdentities();
+      t.assertSellsOwned();
+      assert.equal(t.eng._test.getMergeTpSnapshots().pending.size, 0, 'no snapshot is left pending');
+    });
+  }
+
+  it('an extend is refused, and stays retryable, when the body sells out during its cancel', async () => {
+    const { t, waitFor, releaseAll, release } = await parkedCancels(0.012);
+    const extending = t.eng.extendBody('tgt', { assetQty: 0.02, costBasis: 1030, avgPrice: 51500 }, 'buy-tgt');
+    await waitFor(1);
+    const selling = t.sell('tp-src', 0.0099);
+    await waitFor(2);
+    release(1);
+    await selling;
+    releaseAll();
+    const result = await extending;
+    assert.equal(result.success, false);
+    assert.match(result.error, /retry/);
+    assert.deepEqual(t.bodies(), []);
+  });
+
+  it('a target edit leaves a sell the late sale re-placed during its cancel', async () => {
+    const { t, waitFor, releaseAll, release } = await parkedCancels(0);
+    const editing = t.eng.setBodyTpPercent('tgt', 5);
+    await waitFor(1);
+    const selling = t.sell('tp-src', 0.0099);
+    await waitFor(2);
+    release(1);
+    await selling;
+    releaseAll();
+    assert.equal((await editing).success, false);
+    t.assertSellsOwned();
     t.assertIdentities();
   });
 });
