@@ -62,7 +62,7 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
       return { success: true, orderId };
     },
     checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
-    markSettled() {}, removeBodyTracking() {}, handleOrderFill() {}, handleOrderCancel() {},
+    markSettled() {}, removeBodyTracking() {}, handleOrderFill(/** @type {string} */ _id) {}, handleOrderCancel() {},
     getPendingCounts: () => ({ total: 0 }), getPendingLadderOrders: () => [], getPendingOrdersList: () => [],
     getPendingEntries: () => [], getOrderPlacedAt: () => null, isLadderOrder: () => false,
   };
