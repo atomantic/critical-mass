@@ -340,6 +340,62 @@ describe('dca-converter fund routing (issue #414)', () => {
     assert.equal(position.capitalHistory, undefined);
   });
 
+  describe('a regime fund between cycles (#3172)', () => {
+    const usedPosition = () => ({
+      celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+      engineStartTime: 1000, depositedCapital: 10000, cyclesCompleted: 8, activeCycleId: 'cycle-9', lifecycle: 'draining',
+      capitalHistory: [{ at: 1000, depositedCapital: 8000 }, { at: 2000, depositedCapital: 10000 }],
+    });
+    const seedUsed = (position) => {
+      const dir = seedFund(DEFAULT_PAIR, { orders: sampleOrders('used') });
+      const file = path.join(dir, 'regime-state.json');
+      fs.writeFileSync(file, JSON.stringify({ position, regime: { currentRegime: 'calm' }, tpOptimizer: { x: 1 }, sizeOptimizer: { y: 1 } }));
+      return file;
+    };
+
+    it('previews a merge, and executeConversion merges even when asked to convert', () => {
+      const file = seedUsed(usedPosition());
+
+      const preview = converter.previewConversion(EXCHANGE, DEFAULT_PAIR);
+      assert.equal(preview.merge, true);
+      assert.equal(preview.existingBodies, 0);
+      const result = converter.executeConversion(EXCHANGE, DEFAULT_PAIR);
+
+      assert.equal(result.success, true);
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const { position } = saved;
+      assert.equal(position.depositedCapital, 11000, 'the converted 1000 is added to the fund principal');
+      assert.deepEqual(position.capitalHistory.map((e) => e.depositedCapital), [8000, 10000, 11000]);
+      assert.deepEqual(regimeConfigWrites.map((w) => w.updates), [{ depositedCapital: 11000 }]);
+      assert.equal(position.engineStartTime, 1000);
+      assert.equal(position.cyclesCompleted, 8);
+      assert.equal(position.lifecycle, 'draining');
+      assert.equal(position.activeCycleId, 'cycle-9');
+      assert.equal(position.celestialBodies.length, 1);
+      assert.deepEqual([saved.tpOptimizer, saved.sizeOptimizer], [{ x: 1 }, { y: 1 }]);
+      assert.deepEqual(enabledCalls, [], 'a merge leaves the fund setting alone');
+    });
+
+    for (const [name, use] of /** @type {Array<[string, Object]>} */ ([
+      ['a completed cycle', { cyclesCompleted: 1 }],
+      ['an engine start', { engineStartTime: 1000 }],
+      ['recorded principal', { depositedCapital: 500 }],
+      ['a changed lifecycle', { lifecycle: 'closed' }],
+    ])) {
+      it(`treats ${name} as regime use`, () => {
+        seedUsed({ celestialBodies: [], ...use });
+        assert.equal(converter.previewConversion(EXCHANGE, DEFAULT_PAIR).merge, true);
+      });
+    }
+
+    it('still converts a fund whose saved position was never used', () => {
+      seedFund(DEFAULT_PAIR, { orders: sampleOrders('new') });
+      assert.equal(converter.previewConversion(EXCHANGE, DEFAULT_PAIR).merge, false);
+      fs.rmSync(path.join(fundDir(DEFAULT_PAIR), 'regime-state.json'));
+      assert.equal(converter.previewConversion(EXCHANGE, DEFAULT_PAIR).merge, false);
+    });
+  });
+
   // 1000 is the creation seed (equal to the DCA allocation); 7000 exceeds it.
   for (const seed of [1000, 7000]) {
     it(`mergeToRegime neither double counts nor lowers a config-only principal of ${seed} (#3053)`, () => {
