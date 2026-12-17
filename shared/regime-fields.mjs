@@ -349,9 +349,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Score the current price against daily candle history.',
   },
   {
+    key: 'aggressivenessAutoFollow', default: false, type: 'boolean',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Auto-follow Recommendation',
+    hint: 'Apply the recommended aggressiveness level automatically.',
+  },
+  {
     key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
-    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Auto Aggressiveness',
-    hint: 'Scale new reactive entries and ladder orders using fresh Long-Term Bias data.',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Cash Pacing',
+    hint: 'In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely.',
   },
   {
     // 0 is read as unset (the store uses at least 60 days). History is fetched in
@@ -702,6 +707,11 @@ export const REGIME_FIELD_RULES = schema.rules;
 export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
   .sort((a, b) => a.preset.order - b.preset.order);
 
+/** Whether a fund value equals a preset value, with the tolerance level detection uses. */
+export function presetValueMatches(key, value, presetValue) {
+  return Math.abs(value - presetValue) < 0.01 || (key.endsWith('Ms') && value === presetValue);
+}
+
 /**
  * The aggressiveness level whose preset values the config currently matches,
  * or null for a customized fund. Values match within 0.01, and a `*Ms` key
@@ -717,6 +727,6 @@ export function detectPresetLevel(config, presets) {
     return AGGRESSIVENESS_LEVELS.includes(config.aggressiveness) ? config.aggressiveness : null;
   }
   return AGGRESSIVENESS_LEVELS.find(level => Object.entries(presets[level] || {}).every(
-    ([key, value]) => Math.abs(config[key] - value) < 0.01 || (key.endsWith('Ms') && config[key] === value)
+    ([key, value]) => presetValueMatches(key, config[key], value)
   )) || null;
 }

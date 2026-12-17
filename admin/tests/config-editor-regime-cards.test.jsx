@@ -187,7 +187,7 @@ it('saves Long-Term Bias and Auto Aggressiveness edits from the shared defaults'
   const card = heading.closest('details')
   if (!card.open) fireEvent.click(heading)
   const bias = screen.getByRole('switch', { name: 'Long-Term Bias' })
-  const auto = screen.getByRole('switch', { name: 'Auto Aggressiveness' })
+  const auto = screen.getByRole('switch', { name: 'Cash Pacing' })
   expect(bias.getAttribute('aria-checked')).toBe('true')
   expect(screen.queryByLabelText('Auto Aggressiveness Min Multiplier')).toBeNull()
   fireEvent.click(bias)

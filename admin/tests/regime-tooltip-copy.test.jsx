@@ -76,5 +76,5 @@ it('explains that the suggestion delay controls advisories beside the Auto Aggre
   />)
 
   expect(screen.getByText('Stable long-term bias divergence before an advisory (0.01–720). Advisories never switch presets automatically.')).toBeTruthy()
-  expect(screen.getByText('Scale new reactive entries and ladder orders using fresh Long-Term Bias data.')).toBeTruthy()
+  expect(screen.getByText('In a downtrend, make buys smaller, then less frequent, as cash runs low. In an uptrend, use cash freely.')).toBeTruthy()
 })

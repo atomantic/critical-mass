@@ -39,6 +39,7 @@ const LEGACY_PRESET_FIELD_RULES = {
 // dropped on the next save, and still accepted from an editor that echoes it.
 const RETIRED_PRESET_FIELD_RULES = {
   maxCycleBuys: REGIME_FIELD_RULES.maxCycleBuys,
+  baseSizeUsdc: REGIME_FIELD_RULES.baseSizeUsdc,
 };
 
 module.exports = {
