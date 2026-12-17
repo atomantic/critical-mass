@@ -377,7 +377,13 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       productId,
       () => adapter.placeLimitBuy(productId, assetQty, bidPrice, { postOnly: true, clientOrderId }),
       intentFor('entry_bid', 'buy', { price: bidPrice, size: assetQty, sizeUsdc, clientOrderId, ...(staleMs > 0 ? { staleMs } : {}) }),
-    );
+    ).catch(/** @returns {import('../storage/place-with-reconcile').PlaceResult} */ err => {
+      // Crypto.com throws its post-only rejection instead of returning it. Only
+      // definitive outcomes are thrown here (an ambiguous one resolves pending)
+      // and the intent is already cleared, so the retry below is safe.
+      if (!isPostOnlyRejection(err)) throw err;
+      return { success: false, errorMessage: err.message };
+    });
 
     // An unresolved outcome is NOT a clean failure: a real bid may be resting
     // live on the exchange. Surface it as pending so the engine reports it and

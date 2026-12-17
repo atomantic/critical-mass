@@ -224,8 +224,14 @@ const createExchangeRequester = ({
         if (response.ok && placement && !classifyAck(body)) throw ambiguous('malformed order acknowledgement');
         const error = toApiError(response, body, req, placement);
         if (error) {
-          // Some exchanges carry a rate-limit code inside an HTTP 200 envelope.
-          if (response.ok && 'status' in error && typeof error.status === 'number' && retryHttp(error.status)) return retry;
+          // Some exchanges carry a rate-limit code inside an HTTP 200 envelope,
+          // or report their own fault with a 4xx (`serverFault`): handle it as a 503,
+          // so a placement is ambiguous and a read is retried.
+          const serverFault = 'serverFault' in error && error.serverFault;
+          if (placement && serverFault) throw ambiguous(error.message);
+          const retryStatus = serverFault ? 503
+            : response.ok && 'status' in error ? error.status : undefined;
+          if (typeof retryStatus === 'number' && retryHttp(retryStatus)) return retry;
           if (retryAfter) Object.assign(error, { retryAfter });
           throw error;
         }

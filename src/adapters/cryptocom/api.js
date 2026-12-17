@@ -69,13 +69,22 @@ const safeParseBigInt = (data) => {
 const isResponseObject = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
 
 /**
+ * Crypto.com's own internal fault (50001 ERR_INTERNAL), which it reports with
+ * HTTP 400. Recognised by the body: any other 400 is a genuine rejection.
+ * @param {any} data
+ * @returns {boolean}
+ */
+const isInternalFault = (data) =>
+  Number(data?.code) === 50001 || /^\s*internal error\s*$/i.test(data?.message || data?.description || '');
+
+/**
  * @param {{code: number | string, message?: string}} data
  * @param {string} endpoint
  */
 const createResponseError = (data, endpoint) => {
   const error = Object.assign(
     new Error(`Crypto.com API error: ${data.message || 'Unknown error'} (code: ${data.code})`),
-    { code: data.code, responseData: data, endpoint },
+    { code: data.code, responseData: data, endpoint, serverFault: isInternalFault(data) },
   );
   return CRYPTOCOM_RATE_LIMIT_CODES.has(Number(data.code))
     ? Object.assign(error, { status: 429 })
@@ -176,7 +185,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       if (!response.ok) {
         const detail = data?.message || data?.description || '';
         const error = Object.assign(new Error(`Crypto.com API ${response.status}: ${response.statusText}${detail ? ` (${detail})` : ''}`), {
-          status: response.status, endpoint, responseData: data, code: data?.code,
+          status: response.status, endpoint, responseData: data, code: data?.code, serverFault: isInternalFault(data),
         });
         return Object.assign(error, { orderNotFound: isOrderNotFound(error) });
       }
@@ -781,14 +790,15 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
 
   /**
    * A reconciliation page failure worth retrying in place: transport errors,
-   * rate limiting and server errors. Auth/validation rejections, saturation
-   * (`incompleteFills`) and aborts stay fatal so they remain visible.
+   * rate limiting and server errors, including an internal fault sent as HTTP
+   * 400. Auth/validation rejections, saturation (`incompleteFills`) and aborts
+   * stay fatal so they remain visible.
    * @param {any} err
    * @returns {boolean}
    */
   const isRetryableScanError = (err) => {
     if (!err || err.incompleteFills || err.name === 'AbortError') return false;
-    if (err.status === 'network' || err.status === 429) return true;
+    if (err.status === 'network' || err.status === 429 || err.serverFault) return true;
     return typeof err.status === 'number' && err.status >= 500;
   };
 

@@ -347,6 +347,95 @@ describe('cryptocom definitive rejection stays an ordinary failure (issue #427)'
   });
 });
 
+describe('Crypto.com internal fault on a placement is an unknown outcome (issue #3180)', () => {
+  const exchange = 'cryptocom';
+  const pair = 'BTC-USD';
+  const cryptocom = cases.find(c => c.name === exchange);
+  const opts = { retryDelaysMs: [], intent: { exchange, pair, action: 'entry_bid', side: 'buy', price: 100, size: 0.019 } };
+  let root;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'cryptocom-internal-fault-'));
+    mock.method(fundPaths, 'getExchangeDataDir', () => path.join(root, exchange));
+  });
+  afterEach(() => {
+    mock.restoreAll();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /** Answer the placement with `body`/`http`, and any lookup through `lookup`. */
+  const install = (body, http, lookup) => {
+    const sent = [];
+    const lookups = [];
+    global.fetch = fetchFixture(async (_url, options = {}) => {
+      const { method, params } = parseFixtureJson(options.body);
+      if (method === 'private/create-order') {
+        sent.push(params.client_oid);
+        return textResponse(JSON.stringify(body), http);
+      }
+      assert.equal(method, 'private/get-order-detail');
+      lookups.push(params.client_oid);
+      return lookup(params.client_oid);
+    });
+    const adapter = createCryptocomAdapter(keysPath);
+    stubProduct(adapter);
+    const place = () => placeWithUnknownReconcile(adapter, pair, () => adapter.placeLimitBuy(pair, 0.019, 100), opts);
+    return { sent, lookups, place };
+  };
+
+  for (const [label, body, http] of [
+    ['HTTP 400', { message: 'Internal error' }, { ok: false, status: 400 }],
+    ['HTTP 200 envelope', { code: 50001, message: 'ERR_INTERNAL' }, {}],
+  ]) {
+    it(`${label}: adopts the order the exchange holds`, async () => {
+      const { sent, lookups, place } = install(body, http, cryptocom.liveOrder);
+      const result = await place();
+      assert.equal(result.success, true);
+      assert.equal(result.orderId, '55501');
+      assert.equal(sent.length, 1, 'never submitted twice');
+      assert.deepEqual(lookups, sent, 'looked up by the id we sent');
+      assert.deepEqual(placementIntents.loadPlacementIntents(exchange, pair), []);
+    });
+
+    it(`${label}: fails cleanly when the exchange never got the order`, async () => {
+      const { sent, lookups, place } = install(body, http, cryptocom.notFound);
+      const result = await place();
+      assert.equal(result.success, false);
+      assert.equal(result.pending, undefined);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(lookups, sent);
+      assert.deepEqual(placementIntents.loadPlacementIntents(exchange, pair), []);
+    });
+
+    it(`${label}: stays pending and blocks the fund when the lookup fails`, async (t) => {
+      const clock = useVirtualClock(t); // the lookup retries on its backoff delays
+      const { sent, place } = install(body, http, cryptocom.inconclusive);
+      const result = await clock.run(place());
+      assert.equal(result.success, false);
+      assert.equal(result.pending, true);
+      assert.equal(placementIntents.loadPlacementIntents(exchange, pair).length, 1);
+      assert.equal((await clock.run(place())).pending, true);
+      assert.equal(sent.length, 1, 'the next placement is refused before dispatch');
+    });
+  }
+
+  for (const body of [
+    { code: 43005, message: 'POST_ONLY_REJ' },
+    { code: 306, message: 'INSUFFICIENT_AVAILABLE_BALANCE' },
+    { code: 40004, message: 'Missing or invalid argument' },
+  ]) {
+    for (const http of [{ ok: false, status: 400 }, {}]) {
+      it(`${body.message} over HTTP ${http.status ?? 200} stays a definite rejection`, async () => {
+        const { sent, place } = install(body, http, () => assert.fail('a definite rejection needs no lookup'));
+        await assert.rejects(place(), (err) => err instanceof Error
+          && !('unknownOutcome' in err) && err.message.includes(body.message));
+        assert.equal(sent.length, 1);
+        assert.deepEqual(placementIntents.loadPlacementIntents(exchange, pair), []);
+      });
+    }
+  }
+});
+
 describe('Crypto.com ambiguous terminal execution quantity keeps durable intent (issue #1732)', () => {
   const exchange = 'cryptocom';
   const pair = 'BTC-USD';

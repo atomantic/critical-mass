@@ -510,6 +510,43 @@ describe('Adapter instrumentation', () => {
     assert.ok(isAuthDeniedError({ message: 'invalid API key' }));
   });
 
+  const COINBASE_AUTH_TIMEOUT = 'Coinbase API 403: [service auth] invalid token, reason: unexpected error: rpc error: code = DeadlineExceeded desc = context deadline exceeded (PERMISSION_DENIED)';
+
+  it('isAuthDeniedError treats an exchange auth-service outage as transient', () => {
+    assert.equal(isAuthDeniedError({ status: 403, message: COINBASE_AUTH_TIMEOUT }), false);
+    assert.equal(isAuthDeniedError({ status: 401, message: 'Coinbase API 401: Unauthorized: context deadline exceeded' }), false);
+    assert.equal(isAuthDeniedError({ status: 403, message: 'Coinbase API 403: rpc error: code = Unavailable desc = connection refused' }), false);
+  });
+
+  it('isAuthDeniedError keeps genuine denials that only resemble an outage', () => {
+    assert.equal(isAuthDeniedError({ status: 403, message: 'Coinbase API 403: [service auth] invalid token (PERMISSION_DENIED)' }), true);
+    assert.equal(isAuthDeniedError({ status: 403, message: 'Coinbase API 403: trading is unavailable for this API key' }), true);
+    assert.equal(isAuthDeniedError({ status: 401, code: 40103, message: 'IP_ILLEGAL: context deadline exceeded' }), true);
+  });
+
+  it('an auth-service timeout feeds the SAFE-mode error counter, then a real denial still halts', async () => {
+    const monitor = createHealthMonitor('test', createTestConfig());
+    let err = Object.assign(new Error(COINBASE_AUTH_TIMEOUT), { status: 403 });
+    const wrapped = instrumentAdapterForHealth({ getOpenOrders: async () => { throw err; } }, monitor);
+
+    await assert.rejects(wrapped.getOpenOrders());
+    assert.equal(monitor.getState().mode, 'ACTIVE');
+    assert.equal(monitor.getState().healthChecks.restErrorCount, 1);
+
+    err = Object.assign(new Error('Coinbase API 403: Forbidden'), { status: 403 });
+    await assert.rejects(wrapped.getOpenOrders());
+    assert.equal(monitor.getState().mode, 'AUTH_DENIED');
+  });
+
+  it('a thrown post-only rejection is not counted as a REST failure', async () => {
+    const monitor = createHealthMonitor('test', createTestConfig());
+    const wrapped = instrumentAdapterForHealth({
+      placeLimitBuy: async () => { throw new Error('Crypto.com API error: POST_ONLY_REJ (code: 43005)'); },
+    }, monitor);
+    await assert.rejects(wrapped.placeLimitBuy());
+    assert.equal(monitor.getState().healthChecks.restErrorCount, 0);
+  });
+
   it('isAuthDeniedError returns false for non-auth errors', () => {
     assert.ok(!isAuthDeniedError({ status: 429 }));
     assert.ok(!isAuthDeniedError({ status: 500 }));

@@ -256,8 +256,9 @@ const isOrderNotFoundError = (err) =>
 /**
  * True when an exchange rejection text means a post-only order was refused
  * because it would have crossed the book (price moved). Case-insensitive and
- * adapter-agnostic: Coinbase `POST_ONLY_REJ`/`INVALID_LIMIT_PRICE_POST_ONLY`,
- * Gemini `MakerOrCancelWouldTake`, Crypto.com "price is too aggressive".
+ * adapter-agnostic: Coinbase `INVALID_LIMIT_PRICE_POST_ONLY`/"Invalid limit price
+ * for post-only order", Gemini `MakerOrCancelWouldTake`, Crypto.com
+ * `POST_ONLY_REJ`/"price is too aggressive".
  * Single matcher for the TP taker retry, the entry/buy retry and the DCA sell
  * retry so the call sites cannot drift apart.
  *
@@ -267,8 +268,7 @@ const isOrderNotFoundError = (err) =>
 const isPostOnlyRejection = (errorOrMessage) => {
   const raw = errorOrMessage && typeof errorOrMessage === 'object' ? errorOrMessage.message : errorOrMessage;
   const msg = String(raw || '').toLowerCase();
-  return msg.includes('post_only') ||
-         msg.includes('post only') ||
+  return /post[-_ ]only/.test(msg) ||
          msg.includes('maker-or-cancel') ||
          msg.includes('makerorcancel') ||
          msg.includes('would cross') ||
