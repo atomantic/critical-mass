@@ -59,7 +59,14 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     try {
       const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
       if (result.ok) {
-        close()
+        // The operator may have opened another order while this one was sent.
+        // Keep that form, minus a match this import has just used.
+        setImportDraft(draft => {
+          if (!draft || importedIds.includes(draft.order.orderId)) return null
+          return importedIds.includes(draft.selectedMatch?.orderId)
+            ? { ...draft, selectedMatch: null, remainderAsReserves: false }
+            : draft
+        })
         onImported(importedIds)
       } else {
         notify('error', mutationError(result, 'Import failed'))

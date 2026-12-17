@@ -62,6 +62,13 @@ describe('UpDown trades carry the price source', () => {
     assert.equal(repriced.body.trade.btcPriceAtEntry, 101);
     assert.equal(repriced.body.trade.priceSource, 'coinbase');
 
+    const invalid = await invoke(app, 'PUT /api/updown/trades/:id', { params: { id: String(id) }, body: { boughtAt: 'nonsense' } });
+    assert.equal(invalid.statusCode, 400);
+    const cleared = await invoke(app, 'PUT /api/updown/trades/:id', { params: { id: String(id) }, body: { boughtAt: null, direction: null } });
+    assert.equal(cleared.statusCode, 200);
+    assert.equal(cleared.body.trade.entryTimeSource, 'logged');
+    assert.equal(cleared.body.trade.direction, null);
+
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'updown-trades.json'), 'utf8'));
     assert.equal(saved.trades[0].priceSource, 'coinbase');
   });

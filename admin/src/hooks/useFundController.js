@@ -191,15 +191,16 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const pairQuery = () => buildPairQuery(currentPair)
 
   const updateRegimeControls = patch => updateFundStatus(currentExchange, currentPair, patch)
-  const patchSelectedFund = useEffectEvent(() => {
+  const patchSelectedFund = () => {
     if (!knownStatus && !unreachable) return
     patchFundState(currentExchange, currentPair, unreachable
       ? { engineDown: true, regimeRunning: false }
       : { engineDown: false, regimeRunning, dryRun: regimeDryRun, lifecycle: regimeLifecycle })
-  })
+  }
+  const syncSelectedFund = useEffectEvent(patchSelectedFund)
 
   useEffect(() => {
-    patchSelectedFund()
+    syncSelectedFund()
   }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle])
 
   // Claim the action fence before sending a lifecycle request. Only the
@@ -393,7 +394,12 @@ export default function useFundController({ location, navigate, addToast, isGlob
       updateRegimeControls(patch)
     },
     onReconcile: () => {
-      if (pollRegime) fetchRegimeStatus()
+      // State events missed while disconnected may belong to any fund.
+      fetchExchanges()
+      if (!pollRegime) return
+      // The selected fund's badge follows its own status read, not the list.
+      patchSelectedFund()
+      fetchRegimeStatus()
     },
   })
 

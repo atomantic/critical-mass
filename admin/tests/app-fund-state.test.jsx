@@ -858,6 +858,26 @@ it('reconciles status when the tab becomes visible and detaches its listeners on
   expect(listenerCount('connect')).toBe(0)
 })
 
+it('re-reads the fund list after a reconnect so an unselected fund recovers from a missed event (#3175)', async () => {
+  let geminiRunning = true
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url === '/api/exchanges'
+    ? Promise.resolve(response({ exchanges: ['coinbase', 'gemini'].map(name => ({
+      name, pair: 'BTC-USDC', productId: 'BTC-USDC', lifecycle: 'active', regimeRunning: name === 'gemini' && geminiRunning,
+    })) }))
+    : request(url, options))
+  mount()
+  await screen.findByRole('button', { name: 'Stop', exact: true })
+  fireEvent.click(selectorTrigger())
+  expect(screen.getByRole('button', { name: /gemini BTC-USDC Running/ })).toBeTruthy()
+  geminiRunning = false
+  await act(async () => socket.reconnect())
+  expect(screen.getByRole('button', { name: /gemini BTC-USDC Off/ })).toBeTruthy()
+  // The selected fund keeps the badge of its own status read.
+  expect(within(selectorTrigger()).getByText('Dry-Run')).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(2)
+})
+
 it('makes no legacy state read on mount for a running fund', async () => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC')
   mount()

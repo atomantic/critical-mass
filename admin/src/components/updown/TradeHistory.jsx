@@ -100,14 +100,16 @@ function TradeHistory() {
       setValidationErrors(errors)
       return
     }
+    // On an edit, an emptied field is sent as null so the server clears it.
+    const blank = editId != null ? null : undefined
     const payload = {
       date: form.date,
       ...(!editingImported && { cost: parsedCost, returnAmount: parsedReturnAmount }),
       note: form.note,
-      direction: form.direction || undefined,
+      direction: form.direction || blank,
       // Local date + time the option was bought; lets the server record the
       // chart price at the real entry instead of at log time.
-      boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : undefined,
+      boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : blank,
     }
 
     await runDashboardAction({

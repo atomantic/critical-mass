@@ -50,7 +50,9 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
     if (!field.checkbox) return <ToggleSwitch {...props} checked={Boolean(value)} />
     return <Checkbox {...props} />
   }
-  const changeNumber = next => {
+  const changeNumber = (next, restored) => {
+    // A value put back after an unreadable entry was not typed, so keep it exact.
+    if (restored) return onChange(next)
     if (!preset && field.editDecimals !== undefined) {
       const scale = 10 ** field.editDecimals
       next = Math.round(next * scale) / scale

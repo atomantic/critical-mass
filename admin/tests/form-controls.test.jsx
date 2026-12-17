@@ -1,6 +1,9 @@
+import { useState } from 'react'
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { DurationInput, FormInput, FormSelect, inputClassName } from '../src/components/ui/FormControls'
+import RegimeField from '../src/components/config/RegimeField'
+import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 
 const tokens = (className) => className.split(/\s+/)
 
@@ -43,5 +46,84 @@ describe('DurationInput', () => {
     for (const c of [...shared, 'min-w-0', 'flex-1']) expect(input).toContain(c)
     for (const c of shared) expect(unit).toContain(c)
     expect(screen.getByText('Wait').className).toContain(density === 'standard' ? 'text-sm' : 'text-xs')
+  })
+})
+
+describe('number entry (#3174)', () => {
+  let saved
+  function Field({ initial, name = 'maxUsdcDeployed' }) {
+    const [value, setValue] = useState(initial)
+    saved = value
+    return <RegimeField field={REGIME_FIELDS.find(f => f.key === name)} value={value} onChange={setValue} quoteCurrency="USDC" baseCurrency="BTC" />
+  }
+  function Duration({ initial }) {
+    const [value, setValue] = useState(initial)
+    saved = value
+    return <DurationInput label="Wait" value={value} onChange={setValue} />
+  }
+  const input = () => screen.getByRole('textbox')
+  const enter = text => fireEvent.change(input(), { target: { value: text } })
+  const typeKeys = text => { for (let i = 1; i <= text.length; i++) enter(text.slice(0, i)) }
+
+  it.each([
+    ['25,000', 25000], ['1,000', 1000], ['1,234,567.5', 1234567.5], [' 250 ', 250],
+    ['1.', 1], ['.5', 0.5], ['1e3', 1000], ['0', 0],
+  ])('commits %s as %s, typed or pasted', (text, number) => {
+    const { unmount } = render(<Field initial={500} />)
+    enter(text)
+    expect(saved).toBe(number)
+    expect(input().getAttribute('aria-invalid')).not.toBe('true')
+    unmount()
+    render(<Field initial={500} />)
+    typeKeys(text)
+    expect(saved).toBe(number)
+    expect(input().value).toBe(text)
+  })
+
+  it.each(['0,5', '0,500', '25,00', '1.5.2', '2,5000', '1,000,5', '$25000', '-', '1e', '12abc', '5 000'])(
+    'keeps the earlier value and marks the field invalid for %s, typed or pasted', text => {
+      const { unmount } = render(<Field initial={500} />)
+      enter(text)
+      expect(saved).toBe(500)
+      unmount()
+      render(<Field initial={500} />)
+      typeKeys(text)
+      expect(saved).toBe(500)
+      expect(input().value).toBe(text)
+      expect(input().getAttribute('aria-invalid')).toBe('true')
+      fireEvent.blur(input())
+      expect(input().value).toBe('500')
+      expect(input().getAttribute('aria-invalid')).not.toBe('true')
+    })
+
+  it('keeps the earlier value while the field is emptied, without marking it invalid', () => {
+    render(<Field initial={500} />)
+    for (const text of ['50', '5', '']) enter(text)
+    expect(saved).toBe(500)
+    expect(input().value).toBe('')
+    expect(input().getAttribute('aria-invalid')).not.toBe('true')
+    enter('7')
+    expect(saved).toBe(7)
+    fireEvent.blur(input())
+    enter('7,')
+    expect(saved).toBe(7)
+  })
+
+  it('puts back a stored value exactly, without the rounding applied to typed ones', () => {
+    render(<Field initial={0.755} name="mergeProximityScale" />)
+    typeKeys('0,9')
+    expect(saved).toBe(0.755)
+  })
+
+  it('applies the same rules to a duration', () => {
+    render(<Duration initial={90000} />)
+    typeKeys('1,200')
+    expect(saved).toBe(1200000)
+    fireEvent.blur(input())
+    typeKeys('0,5')
+    expect(saved).toBe(1200000)
+    expect(input().getAttribute('aria-invalid')).toBe('true')
+    fireEvent.blur(input())
+    expect(input().value).toBe('1200')
   })
 })

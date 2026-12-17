@@ -70,6 +70,7 @@ export function createFundStatusOwner({
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
   const requestOwner = createRequestOwner()
   let latestSnapshot = EMPTY_SNAPSHOT
+  let hasFullStatus = false
   let silentSeq = null
   let timer = null
   let pendingProbe = null
@@ -176,7 +177,7 @@ export function createFundStatusOwner({
     return pending.promise
   }
 
-  const acceptSnapshot = (newStatus, seq, { isSocket = false } = {}) => {
+  const acceptSnapshot = (newStatus, seq, { isSocket = false, isPatch = false } = {}) => {
     if (disposed || !newStatus) return
     const incomingSeq = seq ?? nextRegimeStatusSeq()
 
@@ -188,6 +189,7 @@ export function createFundStatusOwner({
       : newStatus
 
     latestSnapshot = { status: shareStructure(latestSnapshot.status, merged), seq: incomingSeq }
+    if (!isPatch) hasFullStatus = true
     silentSeq = null
     probeFailed = false
     probeError = null
@@ -211,7 +213,11 @@ export function createFundStatusOwner({
   const retry = (options) => probe(options)
 
   const updateStatus = (update, seq) => {
-    acceptSnapshot(update(latestSnapshot.status), seq)
+    acceptSnapshot(update(latestSnapshot.status), seq, { isPatch: true })
+    // A patch that superseded the first read leaves no position or market data,
+    // so read again. Each patch starts at most one read, and a failed read waits
+    // for Retry. An unreachable engine is read when a later event reports it back.
+    if (!hasFullStatus && !latestSnapshot.status?.engineDown) probe()
   }
 
   const dispose = () => {
