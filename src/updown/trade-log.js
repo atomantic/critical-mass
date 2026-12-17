@@ -124,23 +124,29 @@ const createTradeLog = ({ path: tradesPath, writeJSON }) => {
    * Apply a pre-validated patch. Returns the updated trade, or null if not found.
    * @param {number} id
    * @param {{date?: string, cost?: number, returnAmount?: number, note?: string,
-   *   direction?: string, exitTime?: string, btcPriceAtExit?: number, boughtAtMs?: number}} patch
+   *   direction?: string|null, exitTime?: string, btcPriceAtExit?: number, boughtAtMs?: number|null}} patch
+   *   null clears direction, or an operator-entered buy time; other fields ignore it.
    * @param {{ctx?: any, getPriceAt?: (ms: number) => number|null|undefined}} [opts]
    */
   const update = (id, patch, { ctx = {}, getPriceAt } = {}) => {
     const data = read();
     const trade = data.trades.find(t => t.id === id);
     if (!trade) return null;
-    if (patch.boughtAtMs !== undefined) {
-      trade.entryTime = new Date(patch.boughtAtMs).toISOString();
-      trade.entryTimeSource = 'operator';
-      trade.btcPriceAtEntry = getPriceAt?.(patch.boughtAtMs) ?? null;
+    // Clearing goes back to the log moment, as if no buy time had been given.
+    // A logged or app-imported entry time was never the operator's to clear.
+    const clearBoughtAt = patch.boughtAtMs === null && trade.entryTimeSource === 'operator';
+    if (patch.boughtAtMs != null || clearBoughtAt) {
+      const entryMs = patch.boughtAtMs ?? (trade.loggedAt ? Date.parse(trade.loggedAt) : null);
+      trade.entryTime = entryMs != null ? new Date(entryMs).toISOString() : null;
+      trade.entryTimeSource = clearBoughtAt ? 'logged' : 'operator';
+      trade.btcPriceAtEntry = entryMs != null ? (getPriceAt?.(entryMs) ?? null) : null;
       // Re-priced on the active venue; an edit that keeps the entry keeps its source.
       if (ctx.priceSource) trade.priceSource = ctx.priceSource;
     }
     for (const field of ['date', 'cost', 'returnAmount', 'note', 'direction', 'exitTime', 'btcPriceAtExit']) {
       if (patch[field] != null) trade[field] = patch[field];
     }
+    if (patch.direction === null) trade.direction = null;
     // Rounded like the app-history importer, so an edit that keeps cost and
     // return unchanged leaves pnl byte-identical and a re-import stays a no-op.
     trade.pnl = cents(trade.returnAmount - trade.cost);

@@ -266,3 +266,20 @@ it('reports a recovery that fails while the section is collapsed and keeps its f
   expect(screen.getByRole('alert').textContent).toMatch(/INSUFFICIENT_FUNDS/)
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
 })
+
+it('keeps the form opened for another order when an earlier import finishes, minus a match it used (#3175)', async () => {
+  const imported = deferred()
+  const otherSell = { ...sellOrder, orderId: 'sell-order-other', time: '2026-09-01T14:00:00Z' }
+  await openImport([buyOrder, otherSell], { [`POST ${base}/manual-trade-buy${pair}`]: () => imported.promise })
+  click('Import & Create Body')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Import' }).at(-1))
+  expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
+  change('Note (optional)', 'typed for the sell')
+  click(/Pair with Match/)
+  fireEvent.click(screen.getByRole('button', { name: /buy-orde/i }))
+
+  await act(async () => { imported.resolve(Response.json({ success: true })) })
+  expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
+  expect(screen.getByLabelText('Note (optional)').value).toBe('typed for the sell')
+  expect(screen.getByRole('button', { name: 'Select a match' }).disabled).toBe(true)
+})

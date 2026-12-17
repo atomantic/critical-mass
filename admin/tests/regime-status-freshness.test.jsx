@@ -510,6 +510,36 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
     ethOwner.dispose()
   })
 
+  it('reads once more when a state event supersedes the first read, and not again after a failure (#3175)', async () => {
+    const replies = []
+    statusResponse = () => new Promise(resolve => { replies.push(resolve) })
+    const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
+    const event = (extra) => owner.updateStatus(previous => ({ ...previous, isRunning: false, engineDown: false, ...extra }))
+    owner.probe()
+    event()
+    expect(statusReads()).toBe(2)
+    await act(async () => { replies[0](reply({ status: runningStatus() })) })
+    expect(owner.getSnapshot().status.position).toBeUndefined()
+    await act(async () => { replies[1](reply({}, 503)) })
+    expect(owner.getSnapshot().probeFailed).toBe(true)
+    expect(statusReads()).toBe(2)
+
+    // An unreachable engine is not read; the event that reports it back reads it.
+    event({ engineDown: true })
+    expect(statusReads()).toBe(2)
+    event()
+    expect(statusReads()).toBe(3)
+    await act(async () => { replies[2](reply({ status: stoppedStatus() })) })
+    expect(owner.getSnapshot().status.position.totalCostBasis).toBe(5000)
+
+    // With a full status held, a superseded read is simply dropped.
+    owner.probe()
+    event()
+    expect(statusReads()).toBe(4)
+    expect(owner.getSnapshot().status.position.totalCostBasis).toBe(5000)
+    owner.dispose()
+  })
+
   it('stopped snapshots do not repeatedly probe and disposal cancels pending probe', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let probeSignal

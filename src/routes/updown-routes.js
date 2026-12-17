@@ -525,13 +525,14 @@ const registerUpdownRoutes = (app, deps) => {
         }
       }
 
+      // An explicit null clears the buy time; parseBoughtAt returns null for an invalid one.
       const boughtAtMs = parseBoughtAt(body.boughtAt);
       if (boughtAtMs === null) {
         return res.status(400).json({ success: false, error: 'boughtAt must be a valid time that is not in the future' });
       }
 
       const trade = tradeLog.update(id, {
-        boughtAtMs,
+        boughtAtMs: body.boughtAt === null ? null : boughtAtMs,
         date: body.date,
         cost: body.cost != null ? parseFiniteNumber(body.cost) : undefined,
         returnAmount: body.returnAmount != null ? parseFiniteNumber(body.returnAmount) : undefined,

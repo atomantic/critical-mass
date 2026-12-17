@@ -95,7 +95,8 @@ unneeded status frames in the fixture; Dashboard and Overview each have one visi
 its corresponding subscription, including after reconnect. The shell no longer polls `/regime/status`:
 the gateway sends a compact `regime:state` frame (running, dry-run, lifecycle) to every socket only when
 a fund's state changes (or its engine connection is lost, which reports its running funds as stopped), and the
-shell re-reads status once per fund, on socket reconnect and when the tab becomes visible. Pages that read a fund's ledger, orders or summary (shell summary, Transactions) re-read on a
+shell re-reads status once per fund, on socket reconnect and when the tab becomes visible. On the last two it
+also re-reads the fund list, so the other funds' badges recover from missed events. Pages that read a fund's ledger, orders or summary (shell summary, Transactions) re-read on a
 compact `regime:changed` frame the gateway derives from the status stream when a fund's orders or cycles
 change; Sentinel and UpDown pages re-read on their own events. The Config idle window asserts no HTTP reads
 at all and at most one small state frame. Other events and protocol frames can still contribute to idle traffic. Synthetic engine reads/feed do not exercise exchange APIs, order

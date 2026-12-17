@@ -98,12 +98,21 @@ describe('Trade History mutation integration (#336)', () => {
         expectInput(method)
       } else {
         expect(screen.queryByText(editorName(method))).toBeNull()
-        expect(await calls[1].json()).toEqual({ ...input, cost: 500, returnAmount: 650 })
+        expect(await calls[1].json()).toEqual({ ...input, cost: 500, returnAmount: 650, ...(method === 'PUT' && { boughtAt: null }) })
         fireEvent.click(button('Add Trade'))
         expect(field('Cost (Open)').value).toBe('')
       }
     })
   }
+
+  it.each(['PUT', 'POST'])('%s sends an explicit null for Auto and an empty buy time only on an edit (#3175)', async (method) => {
+    const { calls, submit } = await setup(method, {})
+    fireEvent.click(within(screen.getByRole('group', { name: 'Direction' })).getByRole('button', { name: 'Auto' }))
+    await act(async () => { fireEvent.click(submit) })
+    const body = await calls[1].json()
+    if (method === 'PUT') expect(body).toMatchObject({ direction: null, boughtAt: null })
+    else for (const key of ['direction', 'boughtAt']) expect(body).not.toHaveProperty(key)
+  })
 
   it('keeps invalid amounts local without starting a mutation', async () => {
     const { calls, submit } = await setup('POST')
