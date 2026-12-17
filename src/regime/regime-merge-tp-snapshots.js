@@ -6,7 +6,7 @@ const MERGE_TP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** @typedef {import('./celestial-hierarchy').CelestialBody} CelestialBody */
 /** @typedef {NonNullable<CelestialBody['buyOrders']>[number]} BuyTranche */
-/** @typedef {import('./regime-engine-context').MergeSnapshot & {retiredAt: number, lateSaleBooked?: boolean}} CompletedMergeTp */
+/** @typedef {import('./regime-engine-context').MergeSnapshot & {retiredAt: number, lateSaleBooked?: boolean, bookedSize?: number}} CompletedMergeTp */
 /** @typedef {{bodyId: string, index: number}} TrancheReference */
 /** @typedef {{snapshot: CompletedMergeTp, buyReferences: (TrancheReference|null)[]}} SavedMergeTp */
 

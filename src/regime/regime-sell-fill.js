@@ -410,15 +410,18 @@ const createSellFillBooking = ({
   /**
    * Keep ownership of a cancelled TP after booking its execution. Its next
    * report can add trades even though a replacement now owns the remainder.
+   * `bookedSize` is saved with the bodies it was taken from, so a crash that
+   * loses the ledger's booking cannot take the same sale twice.
    * @param {import('./regime-engine-context').MergeSnapshot & {retiredAt?: number}} snapshot
+   * @param {number} [bookedSize] - Cumulative quantity booked against the order
    */
-  const retainBookedTp = (snapshot) => {
+  const retainBookedTp = (snapshot, bookedSize = fillLedger.getSellBooking(snapshot.tpOrderId || '')?.bookedSize) => {
     const orderId = snapshot.tpOrderId;
     if (!orderId) return;
     pendingMergeTpOrders.delete(orderId);
     pruneCompletedMergeTps(completedMergeTpOrders);
     completedMergeTpOrders.set(orderId, {
-      ...snapshot, retiredAt: snapshot.retiredAt ?? Date.now(), lateSaleBooked: true,
+      ...snapshot, retiredAt: snapshot.retiredAt ?? Date.now(), lateSaleBooked: true, bookedSize,
     });
   };
 
@@ -670,6 +673,12 @@ const createSellFillBooking = ({
   const handleMergedSnapshotTpFill = async ({ fillData, summary, booking, mergeSnapshot, bookedTradeIds }) => {
     const priorBooking = fillLedger.getSellBooking(fillData.orderId);
     const alreadyBooked = mergeSnapshot.lateSaleBooked && priorBooking?.hasMarker;
+    // The bodies already reflect a sale the ledger lost (crash between the two
+    // writes). Booking against either figure could take it twice: leave it.
+    if ((mergeSnapshot.bookedSize ?? 0) > (priorBooking?.bookedSize ?? 0) + 1e-9) {
+      logger.warn(`⚠️ [${exchange}] Sell ${fillData.orderId.slice(0, 8)} was taken from the bodies but its ledger booking is missing — not booked again, review the fill ledger`);
+      return;
+    }
     // The snapshot keeps ownership; only a committed ledger marker proves
     // its sell was booked.
     if (alreadyBooked && booking.replay) {
@@ -876,7 +885,7 @@ const createSellFillBooking = ({
 
     let closesCycle = false;
     if (isPartial) {
-      retainBookedTp(snapshotBody(body));
+      retainBookedTp(snapshotBody(body), summary.totalSize + (booking.additive ? fillLedger.getSellBooking(fillData.orderId)?.bookedSize ?? 0 : 0));
       applyPartialBodyTpFill({ fillData, summary, body, fill, tierCfg, prevMaxUsdc });
       // Re-place TP for remaining body size
       await placeBodyTp(body);

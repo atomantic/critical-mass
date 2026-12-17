@@ -221,25 +221,7 @@ const createStartupRecovery = ({
     const attachedTpIds = new Set(offlineBodies.map(body => body.tpOrderId));
     const retiredTpIds = [...completedMergeTpOrders.keys()]
       .filter(orderId => !openOrderIds.has(orderId) && !attachedTpIds.has(orderId));
-    const batchSize = 8;
-    for (let start = 0; start < retiredTpIds.length; start += batchSize) {
-      const batch = retiredTpIds.slice(start, start + batchSize);
-      const statuses = await Promise.all(batch.map(orderId =>
-        lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId))));
-      for (const [index, orderId] of batch.entries()) {
-        const status = statuses[index];
-        if (!status || !isTerminalStatus(status) || !hasOrderExecution(status)) continue;
-        const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
-        if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
-          && !fillLedger.getUnbookedSellFills(orderId).length) continue;
-        try {
-          await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
-        } catch (err) {
-          logger.error(`❌ [${exchange}] Retired TP ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message}`,
-            { orderId, orderType: 'retired_tp', error: err.message });
-        }
-      }
-    }
+    await recoverRetiredTps(retiredTpIds);
 
     // Check for entry orders that filled while offline
     const pendingEntries = getOrderExecutor().getPendingEntries();
@@ -1100,6 +1082,39 @@ const createStartupRecovery = ({
     if (JSON.stringify(orphanGate.entries()) !== gateBefore) saveLiveState();
   };
 
+  /** Startup lookups that failed, by order id → attempts; retried on reconcile. */
+  const owedRetiredTps = new Map();
+  const RETIRED_TP_LOOKUP_ATTEMPTS = 5;
+
+  /**
+   * Ask the exchange about retired take-profits and book what the ledger lacks.
+   * @param {string[]} orderIds
+   */
+  const recoverRetiredTps = async (orderIds) => {
+    const batchSize = 8;
+    for (let start = 0; start < orderIds.length; start += batchSize) {
+      const batch = orderIds.slice(start, start + batchSize);
+      const statuses = await Promise.all(batch.map(orderId =>
+        lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId))));
+      for (const [index, orderId] of batch.entries()) {
+        const status = statuses[index];
+        const attempts = (owedRetiredTps.get(orderId) ?? 0) + 1;
+        if (status || attempts >= RETIRED_TP_LOOKUP_ATTEMPTS) owedRetiredTps.delete(orderId);
+        else owedRetiredTps.set(orderId, attempts);
+        if (!status || !isTerminalStatus(status) || !hasOrderExecution(status)) continue;
+        const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
+        if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
+          && !fillLedger.getUnbookedSellFills(orderId).length) continue;
+        try {
+          await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
+        } catch (err) {
+          logger.error(`❌ [${exchange}] Retired TP ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message}`,
+            { orderId, orderType: 'retired_tp', error: err.message });
+        }
+      }
+    }
+  };
+
   /**
    * Reconcile-tick hook: re-run an owed rectification pass, at most once per
    * RECTIFY_RETRY_BASE_TICKS ticks, doubling after each failure. Waits a tick
@@ -1107,6 +1122,7 @@ const createStartupRecovery = ({
    * @returns {Promise<void>}
    */
   const retryOrphanRectification = async () => {
+    if (owedRetiredTps.size && !isRectificationUnsafe()) await recoverRetiredTps([...owedRetiredTps.keys()]);
     if (!rectifyRetry) {
       if (!orphanGate.entries().some(e => orphanGate.isUnknown(e.orderId))) return;
       scheduleRetry(0); // a sentinel with no re-run owed (cannot normally happen)
