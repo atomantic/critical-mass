@@ -13,13 +13,19 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
     assert.equal(position.lifecycleClosedCycle, 7);
   });
 
+  it('closes over a stale ladderActive flag when no rung is saved, and clears it', () => {
+    const position = { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, ladderActive: true, pendingLadderOrders: [] };
+    assert.equal(closeDrainedEmptyPosition(position), true);
+    assert.equal(position.lifecycle, LIFECYCLE.CLOSED);
+    assert.equal(position.ladderActive, false);
+  });
+
   it('leaves a draining position with bodies, asset, or resting buys untouched', () => {
     for (const extra of [
       { celestialBodies: [{}] },
       { totalAsset: 0.5 },
       { pendingEntryOrders: [{ orderId: 'e-1' }] },
       { pendingLadderOrders: [{ orderId: 'l-1' }] },
-      { ladderActive: true },
       { orphanGate: { orders: { o1: {} } } },
     ]) {
       const position = { lifecycle: LIFECYCLE.DRAINING, ...extra };
@@ -108,7 +114,6 @@ describe('regime:status runtime behavior', () => {
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [{ id: 'b-1', tier: 'moon' }] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingEntryOrders: [{ orderId: 'e-1' }] },
       { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], pendingLadderOrders: [{ orderId: 'l-1' }] },
-      { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [], ladderActive: true },
       { lifecycle: LIFECYCLE.ACTIVE, totalAsset: 0, celestialBodies: [] },
     ]) {
       const { read, writes, emitted } = makeStatusHandler({ state: { position } });

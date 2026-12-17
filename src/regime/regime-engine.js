@@ -1378,8 +1378,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       metricsInFlight = true;
       fencedWrite(`engine-metrics:${fundLabel}`, async () => {
         await updateMetrics();
-        // A live fund retries its drained close after each reconcile pass.
-        if (isDryRun && isRunning) autoCloseDrainedFund();
+        // A live fund continues its drain after each reconcile pass.
+        if (isDryRun && isRunning) await continueDrain();
       })
         .catch((err) =>
           logger.error(`❌ [${exchange}] Metrics update crashed: ${err.message}`, { error: err.message })
@@ -1792,7 +1792,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     }
     if (!isRunning) return;
     try {
-      autoCloseDrainedFund();
+      await continueDrain();
     } catch (err) {
       logger.error(`❌ [${exchange}] Could not close the drained fund (will retry): ${err.message}`, { error: err.message });
     }
@@ -1827,7 +1827,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   });
   const {
     completeOwedCycleReset, resetCycle, resetCycleLocked,
-    hasPendingBuyOrders, autoCloseDrainedFund, sweepLadderOrdersForDrain, runCloseBuyCancelSweep,
+    hasPendingBuyOrders, autoCloseDrainedFund, continueDrain, sweepLadderOrdersForDrain, runCloseBuyCancelSweep,
     close, reactivate,
   } = cycleLifecycle;
 

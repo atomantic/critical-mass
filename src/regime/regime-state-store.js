@@ -57,14 +57,15 @@ const closeDrainedEmptyPosition = (position, now = Date.now()) => {
   if (!position || position.lifecycle !== LIFECYCLE.DRAINING) return false;
   const hasPosition = (position.totalAsset || 0) > 0 || (position.celestialBodies || []).length > 0;
   const hasRestingBuys = (position.pendingEntryOrders?.length || 0) > 0
-    || (position.pendingLadderOrders?.length || 0) > 0
-    || position.ladderActive === true;
+    || (position.pendingLadderOrders?.length || 0) > 0;
   // A gated orphan sell may still be live; only a running engine settles it.
   const hasOrphanSell = Object.keys(position.orphanGate?.orders || {}).length > 0;
   if (hasPosition || hasRestingBuys || hasOrphanSell) return false;
   position.lifecycle = LIFECYCLE.CLOSED;
   position.lifecycleChangedAt = now;
   position.lifecycleClosedCycle = position.cyclesCompleted || 0;
+  // With no rungs left a set flag is stale; a reopened fund must not inherit it.
+  position.ladderActive = false;
   return true;
 };
 
