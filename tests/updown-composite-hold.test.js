@@ -154,6 +154,9 @@ describe('composite hold in the signal engine', () => {
     const hold = { entryPrice: 60_000, targetPrice: 60_300, since: T0 - 10 * MIN, lastBarTs: T0 - 10 * MIN }
     engine.setStabilityState({ publishedType: 'BUY', publishedAt: T0 - 10 * MIN, hold })
     assert.deepEqual(engine.getStabilityState().hold, hold)
+    engine.setStabilityState({ ...engine.getStabilityState(), pendingType: 'SELL', pendingSince: T0 })
+    assert.deepEqual(engine.getStabilityState(), { publishedType: 'BUY', publishedAt: T0 - 10 * MIN, pendingType: null, pendingSince: 0, hold },
+      'a restart keeps the published type and hold, not a half-confirmed change (#3176)')
     engine.setStabilityState({})
     assert.equal(engine.getStabilityState().hold, null)
   })

@@ -62,8 +62,10 @@ const EVAL_RETRY_MS = 5_000
 // Bounded so a stalled write cannot hold startup (or a refused switch's restart).
 const APPEND_SETTLE_WAIT_MS = 5_000
 const MAX_EVAL_LAG_MS = 60_000
-/** Newest daily journals hydrated on restart. */
+/** Newest daily journals behind the displayed totals after a restart. */
 const HISTORY_DAYS = 7
+/** Newest daily journals searched for unsettled predictions: a 7-day contract spans 8 UTC days. */
+const RECOVERY_DAYS = HISTORY_DAYS + 1
 
 /** A journal record or state file with no `priceSource` predates stamping and is Coinbase. */
 const DEFAULT_PRICE_SOURCE = 'coinbase'
@@ -1054,7 +1056,8 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
 
   /**
    * Load recent outcomes from JSONL files into the outcome buffers. Reads the
-   * newest HISTORY_DAYS daily journals to hydrate metrics on restart.
+   * newest HISTORY_DAYS daily journals to hydrate metrics on restart, and
+   * RECOVERY_DAYS of them to settle predictions left open.
    */
   const loadHistory = async (generation) => {
     /** @type {Array<Object>} */
@@ -1072,9 +1075,12 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
 
     const files = await readdir(scorecardDir)
     const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
-    // The prediction totals span these days; the outcome ring keeps only the
-    // newest BUFFER_SIZE (~8 hours) of their outcomes.
-    const recentFiles = jsonlFiles.slice(-HISTORY_DAYS)
+    // The prediction totals span the newest HISTORY_DAYS; the outcome ring keeps
+    // only the newest BUFFER_SIZE (~8 hours) of their outcomes.
+    const recentFiles = jsonlFiles.slice(-RECOVERY_DAYS)
+    const totalsFiles = new Set(jsonlFiles.slice(-HISTORY_DAYS))
+    /** Records older than the displayed totals, read only for recovery. */
+    const recoveryOnly = new Set()
 
     // Neutrals are skips, not predictions — tallyHistory excludes them from
     // totalPredictions so reload mirrors live counting (issue #158).
@@ -1082,7 +1088,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     let allRecords = []
     for (const file of recentFiles) {
       const content = await readFile(path.join(scorecardDir, file), 'utf8').catch(() => '')
-      for (const record of parseJsonlRecords(content)) allRecords.push(record)
+      for (const record of parseJsonlRecords(content)) {
+        allRecords.push(record)
+        if (!totalsFiles.has(file)) recoveryOnly.add(record)
+      }
     }
 
     if (!running || generation !== lifecycleGeneration) return recoveryRecords
@@ -1090,7 +1099,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     // unstamped record is Coinbase) are skipped for the tally and the recovery.
     const source = currentSource()
     allRecords = dedupeScorecardRecords(allRecords.filter(record => record != null && recordSource(record) === source))
-    const tally = tallyHistory(allRecords)
+    const tally = tallyHistory(allRecords.filter(record => !recoveryOnly.has(record)))
     const loaded = tally.outcomes.length
     const predictions = tally.totalPredictions
     const skipped = tally.skipCount

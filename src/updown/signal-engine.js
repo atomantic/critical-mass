@@ -995,10 +995,15 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
     // A real near-expiry contract still wins: no setup BUY inside the zone.
     const { state, events: flushEvents } = flushTracker.update(candleAggregator);
     let flushState = state;
+    const holdsLong = heldPosition?.direction === 'up' || heldPosition?.direction === 'both';
+    // An entry inside the zone was never published, so a long held now is not the
+    // setup's; a setup whose long is gone has nothing left to exit.
+    const hiddenByZone = noTradeZone && (!holdsLong || flushEvents.includes('entered'));
     // A long the composite already holds keeps its own exits: the setup neither
     // takes it over nor closes it with the setup's stop.
-    if (compositeHold && flushState.phase === 'active') {
-      // Keep the cooldown, but never publish a stale dip after the held long exits.
+    if (flushState.phase === 'active' && (compositeHold || hiddenByZone)) {
+      // Keep the cooldown, but never publish a stale dip after the held long exits
+      // or the contract expires.
       flushState = { ...flushState, ...STALE_ENTRY_RESET };
       flushTracker.setState(flushState);
     } else if (flushState.phase === 'active' && !noTradeZone) {
@@ -1010,7 +1015,7 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
       flushEvents.includes('exited') &&
       (isBuyType(type) || (
         type === 'NO_TRADE_ZONE' &&
-        (heldPosition?.direction === 'up' || heldPosition?.direction === 'both') &&
+        holdsLong &&
         Number.isFinite(contractExpiry) &&
         Number.isFinite(flushState.lastEntryAt) &&
         flushState.lastEntryAt < /** @type {number} */ (contractExpiry) - NO_TRADE_ZONE_MS
@@ -1076,10 +1081,11 @@ const createSignalEngine = (candleAggregator, { now: clock = () => Date.now(), m
 
   // The hold travels with the stability state: saved, restored and cleared together.
   const getStabilityState = () => ({ ...stabilityState, hold: compositeHold ? { ...compositeHold } : null });
+  // A pending confirmation is dropped: it counts only while cycles run without a gap.
   const setStabilityState = (next) => {
     if (!next || typeof next !== 'object') return;
     const { hold, ...stability } = next;
-    stabilityState = { ...createStabilityState(), ...stability };
+    stabilityState = { ...createStabilityState(), ...stability, pendingType: null, pendingSince: 0 };
     compositeHold = normalizeHold(hold);
   };
 

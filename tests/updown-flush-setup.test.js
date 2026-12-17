@@ -296,8 +296,53 @@ describe('signal engine publishes the flush setup', () => {
     const engine = createSignalEngine(view, { now: () => now })
     let atEntry
     for (; now <= enteredAt; now += MIN) atEntry = engine.computeSignals(enteredAt + 60 * MIN, null)
-    assert.equal(atEntry.flushSetup.phase, 'active')
     assert.equal(atEntry.type, 'NO_TRADE_ZONE')
+    assert.equal(atEntry.flushSetup.phase, 'idle', 'a hidden entry does not wait for the zone to end')
+    assert.equal(atEntry.flushSetup.lastEntryAt, enteredAt, 'its cooldown still applies')
+  })
+
+  // A rising tape that never reaches the setup's target or stop.
+  const drift = (heldAt) => {
+    const T0 = Date.UTC(2026, 11, 12)
+    const expiry = T0 + 5 * 60 * MIN
+    const bar = (timestamp, close) => ({ timestamp, open: close, high: close + 1, low: close - 1, close, volume: 1 })
+    const candles = Array.from({ length: 240 }, (_, i) => bar(T0 - (240 - i) * MIN, 60_000))
+    let now = T0
+    const engine = createSignalEngine({ getCandles: tf => (tf === '1m' ? candles.slice(-200) : []) }, { now: () => now })
+    return { T0, expiry, engine, run: () => {
+      const results = []
+      for (; now <= expiry + 2 * MIN; now += MIN) {
+        results.push(engine.computeSignals(expiry, heldAt(now, expiry) ? { direction: 'up' } : null))
+        candles.push(bar(now, 60_000 + (now - T0) / MIN))
+      }
+      return results
+    } }
+  }
+
+  for (const [name, heldAt] of /** @type {const} */ ([
+    ['nothing is held', () => false],
+    ['an unrelated long is held throughout', () => true],
+  ])) {
+    it(`never publishes a dip entered inside the no-trade zone once the contract expires, when ${name} (#3176)`, () => {
+      const { T0, engine, run } = drift(heldAt)
+      engine.setFlushSetupState({ phase: 'armed', lastBarTs: T0 - 2 * MIN, armedAt: T0 - 2 * MIN, flushLow: 59_700 })
+      const results = run()
+      assert.equal(results[0].flushSetup.lastEntryAt, T0)
+      assert.equal(results.at(-1)?.contractExpired, true)
+      assert.deepEqual(results.filter(r => r.type === 'BUY'), [])
+    })
+  }
+
+  it('keeps a setup active through the zone while its own long is held, and drops it once that long closes (#3176)', () => {
+    for (const closesInZone of [false, true]) {
+      const { T0, engine, run } = drift((now, expiry) => !closesInZone || now < expiry - 60 * MIN)
+      const enteredAt = T0 - 2 * 60 * MIN
+      engine.setFlushSetupState({ phase: 'active', lastBarTs: T0 - MIN, enteredAt, lastEntryAt: enteredAt,
+        entryPrice: 60_000, targetPrice: 60_600, stopPrice: 59_400 })
+      const results = run()
+      assert.equal(results[60].flushSetup.phase, 'active')
+      assert.equal(results.at(-1)?.type, closesInZone ? 'NEUTRAL' : 'BUY')
+    }
   })
 
   it('publishes NEUTRAL close when an open flush setup exits inside the no-trade zone', () => {
@@ -347,6 +392,6 @@ describe('signal engine publishes the flush setup', () => {
     assert.equal(atExit.noTradeZone, true)
     assert.equal(atExit.type, 'NO_TRADE_ZONE')
     assert.equal(atExit.source, 'composite')
-    assert.equal(atExit.flushSetup.lastExit.reason, 'target')
+    assert.equal(atExit.flushSetup.lastExit, null, 'a setup that never opened a long has no exit to report')
   })
 })

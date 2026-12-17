@@ -551,6 +551,12 @@ const createUpDownService = (io, deps) => {
       return;
     }
 
+    // After a skipped cycle (pause, stop, sleep) a pending signal must persist again:
+    // setStabilityState keeps the published type and hold but drops the pending one.
+    if (now - lastSignalAt >= 2 * SIGNAL_INTERVAL_MS) {
+      signalEngine.setStabilityState(signalEngine.getStabilityState());
+    }
+
     // Pass the held position (and any open perp book long) so NO_TRADE_ZONE
     // surfaces exit signals for both the paper book and manual tracker (issue #108 / #2816).
     const upExit = perpBook.isLong() || position?.direction === 'up';

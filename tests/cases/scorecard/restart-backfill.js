@@ -291,3 +291,43 @@ describe('batched restart recovery writes', () => {
     assert.equal(scorecard.getMetrics().journal.healthy, true);
   });
 });
+
+describe('restart on the expiry day of a 7-day contract (#3176)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { createScorecard } = require('../../../src/updown/scorecard');
+
+  it('settles the first day, the eighth journal back, without adding it to the 7-day totals', async (t) => {
+    const DAY = 86_400_000;
+    const now = Date.UTC(2026, 0, 8, 12);
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now });
+    const dir = tempDir(t, 'scorecard-expiry-day-');
+    const contract = { target: 61_000, stop: 59_000, range: 2000, direction: 'up', expiry: now + 60_000 };
+    for (let i = 8; i >= 0; i--) {
+      const ts = new Date(now - i * DAY).toISOString();
+      const rows = [
+        { type: 'prediction', id: `p${i}`, ts, price: 60_000, compositeScore: 20, compositeDirection: 'up', contract },
+        ...['1m', '5m', '15m', '1h'].map(window => ({
+          type: 'outcome', predictionId: `p${i}`, ts, window, compositeDirection: 'up', compositeCorrect: true, priceChangeBps: 1,
+        })),
+      ];
+      fs.writeFileSync(path.join(dir, `${ts.slice(0, 10)}.jsonl`), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    }
+    const written = [];
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit() {} }) },
+      lastPriceFn: () => 60_500,
+      scorecardDir: dir,
+      journalWriter: async (record) => { written.push(...[record].flat()); },
+    });
+    stopOnExit(t, scorecard);
+    await scorecard.start(() => null);
+    assert.equal(scorecard.getMetrics().totalPredictions, 7);
+    assert.equal(scorecard.getMetrics().totalEvaluated, 28);
+
+    scorecard.observePrice(60_500, contract.expiry + 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(written.filter(r => r.window === 'contract').map(r => r.predictionId).sort(),
+      ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']);
+  });
+});
