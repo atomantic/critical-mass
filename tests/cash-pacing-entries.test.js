@@ -41,11 +41,13 @@ let seq = 0;
 /**
  * @param {{level?: 'conservative'|'moderate'|'aggressive'|'maximum', pacing?: boolean, trend?: keyof typeof TRENDS,
  *   mode?: string, sizeMult?: number, wallet?: number, config?: Record<string, any>, position?: Record<string, any>,
- *   pair?: string}} [options] - `pair` reuses another engine's saved state, as a restart does
+ *   pair?: string, refresh?: 'ok'|'failed'|'none'}} [options] - `pair` reuses another engine's saved state, as a
+ *   restart does. `refresh`: the first controller refresh reads the wallet ('ok'), fails to ('failed'), or has
+ *   not run yet ('none', just after a start).
  */
 const setup = async ({
   level = 'moderate', pacing = false, trend = 'mixed', mode = 'RANGING', sizeMult = 1,
-  wallet = 100_000, config = {}, position = {}, pair = `__pacing_${seq++}__`,
+  wallet = 100_000, config = {}, position = {}, pair = `__pacing_${seq++}__`, refresh = 'ok',
 } = {}) => {
   const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
   engines.push(eng);
@@ -58,6 +60,8 @@ const setup = async ({
     ladderSizeMode: 'fibonacci', ladderMaxAthDropPct: 80,
     ...config,
   });
+  // An engine created from this config would start on its level.
+  eng._test.aggressivenessConfigUpdated();
   const pos = eng._getPositionState();
   Object.assign(pos, { totalCostBasis: 0, celestialBodies: [], ...position });
   Object.assign(eng._getMarketState(), {
@@ -66,7 +70,7 @@ const setup = async ({
   });
   Object.assign(eng._test.getHealth(), { mode: 'ACTIVE', reason: null });
   const state = {
-    wallet, reads: 0, mode, sizeMult, candles: TRENDS[trend],
+    wallet, reads: 0, failReads: false, mode, sizeMult, candles: TRENDS[trend],
     /** @type {{total?: number, hold?: number}} */ walletExtra: {},
     /** Report placed orders as resting holds (they are never counted as pending entries). */
     trackHolds: false,
@@ -83,6 +87,7 @@ const setup = async ({
   eng._test.setAdapter({
     getAccountBalance: async () => {
       state.reads++;
+      if (state.failReads) throw new Error('wallet read failed');
       return { available: state.wallet, ...state.walletExtra };
     },
   });
@@ -111,7 +116,9 @@ const setup = async ({
   });
   eng._test.setRunning(true);
   eng.getFillLedger().startNewCycle();
-  await eng._test.refreshAggressiveness(true);
+  state.failReads = refresh === 'failed';
+  if (refresh !== 'none') await eng._test.refreshAggressiveness(true);
+  state.failReads = false;
   state.reads = 0;
 
   /** One reactive evaluation, `sinceLastMs` after the last entry, with a fresh anchor. */
@@ -346,6 +353,74 @@ describe('reactive entries while pacing', () => {
   });
 });
 
+describe('a paced buy re-planned on the fresh wallet reading', () => {
+  // Conservative in a downtrend with $100 spendable of a $1,000 cap: 90% used,
+  // so the buy is $25 on waits 3.95 times as long (3 minutes and 2 hours normally).
+  const STRETCH = 25 / (200 * Math.pow(0.1, 1.5));
+  const MIN_WAIT = 180_000 * STRETCH;
+  const paced = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
+    level: 'conservative', pacing: true, trend: 'down', wallet: 101, ...options,
+  });
+
+  /**
+   * After the normal wait the fresh reading stretches it: nothing is placed,
+   * and the next ticks stop at the interval guard without another read. The
+   * buy goes out at the paced size once the stretched wait is over.
+   * @param {Awaited<ReturnType<typeof setup>>} fund
+   */
+  const waitsForTheStretchedInterval = async (fund) => {
+    assert.equal(await fund.enter(180_000 + 1000), null);
+    assert.equal(fund.state.reads, 1);
+    assert.equal(await fund.enter(180_000 + 1000), null);
+    assert.equal(await fund.enter(MIN_WAIT - 5000), null);
+    assert.equal(fund.state.reads, 1, 'the noted reading stops later ticks before any read');
+    assert.equal(await fund.enter(MIN_WAIT + 5000), 25);
+    assert.equal(fund.state.reads, 2);
+  };
+
+  it('with no wallet reading (failed refresh), waits the stretched interval and places the paced size', async () => {
+    await waitsForTheStretchedInterval(await paced({ refresh: 'failed' }));
+  });
+
+  it('just after a start, before the first refresh, waits the stretched interval and places the paced size', async () => {
+    await waitsForTheStretchedInterval(await paced({ refresh: 'none' }));
+  });
+
+  it('with a stale high reading, waits the stretched interval and places the paced size', async () => {
+    const fund = await paced({ wallet: 100_000 });
+    fund.state.wallet = 101;
+    await waitsForTheStretchedInterval(fund);
+  });
+
+  it('with a stale low reading, places the full size the fresh reading allows', async () => {
+    const fund = await paced();
+    fund.state.wallet = 100_000;
+    assert.equal(await fund.enter(MIN_WAIT + 5000), 200);
+    assert.equal(fund.state.reads, 1);
+  });
+
+  it('applies the risk checks to the re-planned size', async () => {
+    // The cached reading sizes $25 (0.25 BTC at $99.99), under the 1 BTC
+    // asset cap; the fresh one sizes $200, which would hold 2 BTC.
+    const fund = await paced({ config: { maxAssetExposure: 1 } });
+    fund.state.wallet = 100_000;
+    assert.equal(await fund.enter(MIN_WAIT + 5000), null);
+    assert.equal(fund.bids.length, 0);
+  });
+
+  it('with pacing off, places the whole spendable after the normal wait with one read, as before', async () => {
+    for (const refresh of /** @type {const} */ (['failed', 'none'])) {
+      const fund = await setup({ level: 'conservative', trend: 'down', wallet: 101, refresh });
+      assert.equal(await fund.enter(180_000 + 1000), 100, refresh);
+      assert.equal(fund.state.reads, 1, refresh);
+    }
+    const stale = await setup({ level: 'conservative', trend: 'down', wallet: 100_000 });
+    stale.state.wallet = 101;
+    assert.equal(await stale.enter(180_000 + 1000), 100);
+    assert.equal(stale.state.reads, 1);
+  });
+});
+
 describe('ladders while pacing', () => {
   const ladderFund = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
     level: 'conservative', pacing: true, trend: 'down', wallet: 100_000,
@@ -429,6 +504,71 @@ describe('ladders while pacing', () => {
     const flat = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 303, config: { entryMode: 'ladder' } });
     assert.deepEqual(await flat.eng.previewLadder(), { success: false, message: message('120.00', '300.00') });
     assert.deepEqual(await flat.eng.rebuildLadder(), { success: false, message: message('120.00', '300.00') });
+  });
+});
+
+describe('a paced ladder fund near the end of its cash', () => {
+  const ladderOf = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
+    level: 'moderate', trend: 'down', ...options, config: { entryMode: 'ladder', ...options.config },
+  });
+  const ticks = async (/** @type {Awaited<ReturnType<typeof setup>>} */ fund, n = 3) => {
+    for (let i = 0; i < n; i++) await fund.eng._test.evaluateEntryTrigger();
+  };
+
+  it('does not read the wallet on every ticker while less than a minimum order is left', async () => {
+    // The refresh reading ($19.80) already shows less than the $25 minimum.
+    const fund = await ladderOf({ pacing: true, wallet: 20 });
+    await ticks(fund);
+    assert.deepEqual([fund.state.reads, fund.bids.length, fund.ladders.length], [0, 0, 0]);
+    // With no reading yet, one read; its noted reading answers the next ticks.
+    const unread = await ladderOf({ pacing: true, wallet: 20, refresh: 'failed' });
+    await ticks(unread);
+    assert.deepEqual([unread.state.reads, unread.bids.length, unread.ladders.length], [1, 0, 0]);
+    // The next refresh reading shows the cash is back: the ladder is built.
+    unread.state.wallet = 100_000;
+    await unread.eng._test.refreshAggressiveness(true);
+    await ticks(unread, 1);
+    assert.equal(unread.ladders.length, 1);
+    // An uptrend is the same.
+    const up = await ladderOf({ pacing: true, trend: 'up', wallet: 20 });
+    await ticks(up);
+    assert.equal(up.state.reads, 0);
+  });
+
+  it('with pacing off, reads the wallet on every ticker as before', async () => {
+    const fund = await ladderOf({ wallet: 20 });
+    await ticks(fund);
+    assert.deepEqual([fund.state.reads, fund.bids.length, fund.ladders.length], [3, 0, 0]);
+  });
+
+  it('spends what is left below the base size in single orders in an uptrend, at the normal size and wait', async () => {
+    // $149.50 spendable: below the $200 base size, above the $25 minimum.
+    const fund = await ladderOf({ pacing: true, trend: 'up', wallet: 151 });
+    assert.equal(await fund.enter(), 149.5);
+    assert.equal(fund.ladders.length, 0);
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    // Moderate's 2-minute wait is not stretched.
+    assert.equal(await fund.firesAfter(120_000 - 1000), false);
+    assert.equal(await fund.firesAfter(120_000 + 1000), true);
+    // The same at a hand-set Aggressive level, whose ladder share is 100%.
+    const aggressive = await ladderOf({ level: 'aggressive', pacing: true, trend: 'mixed', wallet: 151 });
+    assert.equal(await aggressive.enter(), 149.5);
+    // Pacing off: nothing, as before.
+    for (const trend of /** @type {const} */ (['up', 'mixed'])) {
+      const off = await ladderOf({ trend, wallet: 151 });
+      assert.equal(await off.enter(), null, trend);
+      assert.equal(off.ladders.length, 0, trend);
+    }
+  });
+});
+
+describe('the stretched maximum wait in the status', () => {
+  it('reports the maximum wait now in force, and the configured one while pacing is off', async () => {
+    const paced = await setup({ level: 'conservative', pacing: true, trend: 'down', wallet: 101 });
+    const stretch = 25 / (200 * Math.pow(0.1, 1.5));
+    assert.ok(Math.abs(paced.eng.getStatus().entryGate.maxIntervalMs - 2 * HOUR * stretch) < 1);
+    const off = await setup({ level: 'conservative', trend: 'down', wallet: 101 });
+    assert.equal(off.eng.getStatus().entryGate.maxIntervalMs, 2 * HOUR);
   });
 });
 

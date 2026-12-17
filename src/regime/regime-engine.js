@@ -2510,6 +2510,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       handleTpAdjustment: (a) => handleTpAdjustment(a),
       handleSizeAdjustment: (a) => handleSizeAdjustment(a),
       refreshAggressiveness: (ok) => refreshAggressiveness(ok),
+      aggressivenessConfigUpdated: () => aggressivenessController.onConfigUpdated(),
       setRunning: (v) => { isRunning = v; },
       forceRegimeMode: (mode, reason) => regimeDetector.forceTransition(mode, reason),
       placeTakeProfitOrder: (options) => placeTakeProfitOrder(options),

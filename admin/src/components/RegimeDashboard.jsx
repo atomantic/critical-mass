@@ -160,7 +160,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
               macro={status?.macro} aggressiveness={status?.aggressiveness} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
-              entryBlock={deriveEntryBlock(status, config)} />
+              entryBlock={deriveEntryBlock(status, config)} maxIntervalMs={status?.entryGate?.maxIntervalMs} />
           </PanelErrorBoundary>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
