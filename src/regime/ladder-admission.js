@@ -22,6 +22,25 @@ const allowsMacroLadderEntries = (getMacroRegime) => {
 };
 
 /**
+ * True once the ATH has been read from the full daily history. `ath` alone is
+ * not enough: a failed page leaves the high of only part of it.
+ * @param {Pick<import('../types').MarketState, 'ath'|'athLastUpdate'>} marketState
+ * @returns {boolean}
+ */
+const isAthKnown = ({ ath = 0, athLastUpdate = 0 }) => ath > 0 && athLastUpdate > 0;
+
+/**
+ * True once the price history an automatic ladder is planned from has loaded:
+ * the ATH (floor) and the candle metrics (first rung). A flat or thinly traded
+ * market has a real ATR of 0, so VWAP, set from the same candles and never 0,
+ * also shows they loaded; such a ladder uses the calculator's fallback offset.
+ * @param {Pick<import('../types').MarketState, 'ath'|'athLastUpdate'|'atr1m'|'vwap'>} marketState
+ * @returns {boolean}
+ */
+const isLadderHistoryLoaded = (marketState) => isAthKnown(marketState)
+  && (marketState.atr1m > 0 || marketState.vwap > 0);
+
+/**
  * Check macro admission and the cycle-buys cap before placing (or cancelling
  * ahead of rebuilding) a ladder. Applies the time-based cycle-buys auto-reset
  * when eligible and `allowAutoReset` is true.
@@ -326,6 +345,8 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
 
 module.exports = {
   allowsMacroLadderEntries,
+  isAthKnown,
+  isLadderHistoryLoaded,
   checkLadderCycleAndMacro,
   planAdmittedLadder,
   syncLadderStateAfterCancel,

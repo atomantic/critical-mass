@@ -39,6 +39,7 @@ const { listSplitUnits, planSplitHalves, suggestSplitCuts, applyBodySplit } = re
 const {
   allowsMacroLadderEntries,
   checkLadderCycleAndMacro,
+  isAthKnown,
   planAdmittedLadder,
   syncLadderStateAfterCancel,
 } = require('./ladder-admission');
@@ -977,6 +978,17 @@ const createOperatorActions = ({
   };
 
   /**
+   * Without a target price the floor is measured from the ATH, so a ladder
+   * cannot be planned until the full price history has been read (#3161).
+   * @param {number|undefined} floorPrice
+   * @returns {{success: false, message: string}|null}
+   */
+  const refuseUnknownAth = (floorPrice) => {
+    if (floorPrice != null || isAthKnown(ctx.marketState)) return null;
+    return { success: false, message: 'The all-time high is not known yet because the full price history has not loaded. Try again in a minute, or set a target price.' };
+  };
+
+  /**
    * Preview what a ladder rebuild would place (dry calculation, no orders)
    * @param {Record<string, unknown>} [settings]
    * @param {{floorPrice?: number}} [options] - one-off floor for this ladder only (never saved)
@@ -986,7 +998,7 @@ const createOperatorActions = ({
     if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
-    const targetRefusal = refuseTargetFloor(floorPrice);
+    const targetRefusal = refuseTargetFloor(floorPrice) ?? refuseUnknownAth(floorPrice);
     if (targetRefusal) return targetRefusal;
 
     const allocatedCapital = getAllocatedCapital();
@@ -1080,7 +1092,7 @@ const createOperatorActions = ({
     if (!ctx.isRunning) {
       return { success: false, message: 'Engine not running' };
     }
-    const targetRefusal = refuseTargetFloor(floorPrice);
+    const targetRefusal = refuseTargetFloor(floorPrice) ?? refuseUnknownAth(floorPrice);
     if (targetRefusal) return targetRefusal;
     // A draining/closed fund places no new buys — rebuild included (#1009).
     if (positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE) {

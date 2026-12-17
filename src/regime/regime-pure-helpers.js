@@ -104,13 +104,20 @@ const makeFillDedupKey = (orderId, isPartialFill, filledSize = 0) =>
 const WALLET_FEE_HEADROOM = 0.01;
 
 /**
+ * Round a spending limit down to the cent, so an order sized to it never exceeds it.
+ * The epsilon keeps float error from dropping a cent off an exact fit (73.0432 / 1.01 → 72.32).
+ * @param {number} amount
+ * @returns {number}
+ */
+const floorToCent = (amount) => Math.floor(amount * 100 + 1e-6) / 100;
+
+/**
  * Largest buy notional a wallet balance can carry with its fee hold, floored to
  * the cent so it can never round back above what the wallet covers.
  * @param {number} availableQuote
  * @returns {number}
  */
-// The epsilon keeps float error from dropping a cent off an exact fit (73.0432 → 72.32).
-const spendableQuote = (availableQuote) => Math.floor(availableQuote / (1 + WALLET_FEE_HEADROOM) * 100 + 1e-6) / 100;
+const spendableQuote = (availableQuote) => floorToCent(availableQuote / (1 + WALLET_FEE_HEADROOM));
 
 /**
  * Decide how much USDC an entry can actually spend, given the requested size,
@@ -513,6 +520,7 @@ module.exports = {
   resolveEffectiveEntryMode,
   normalizeOrderStatusToFillData,
   makeFillDedupKey,
+  floorToCent,
   spendableQuote,
   createQuoteBalanceReader,
   resolveEntryBudget,

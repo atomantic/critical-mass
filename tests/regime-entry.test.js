@@ -8,7 +8,7 @@
 // flash-cancel, admission and cap-alert suites that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS } = require('../src/regime/regime-entry');
+const { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS } = require('../src/regime/regime-entry');
 const { createEngineLocks } = require('../src/engine/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
@@ -23,7 +23,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
@@ -95,8 +95,8 @@ const make = (overrides = {}) => {
         return { orders: levels.map((level, i) => ({ orderId: `rung-${i}`, ...level })), failedCount: 0 };
       },
     }),
-    marketState: { spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
-        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null },
+    marketState: { spread: 0, atr5m: 0, vwap: 100, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, ath: 100, athLastUpdate: 1, realizedVol: 0, volBaseline: 0, momentum: null },
     priceIncrement: 0.01,
     cycleResetGeneration: 0,
     flashCancelSweep: null,
@@ -126,6 +126,7 @@ const make = (overrides = {}) => {
       getState: () => ({ isDrawdownPaused: false }),
       checkCycleBuysLimit: () => ({ allowed: true, reason: null, shouldReset: false }),
       checkAssetCap: () => ({ allowed: true, reason: null }),
+      checkUSDCCap: () => ({ allowed: true, reason: null }),
     },
     ladderCalculator: { getSummary: () => 'summary' },
     getAdapter: () => live.adapter,
@@ -367,6 +368,63 @@ describe('createEntryEvaluator (issue #1980)', () => {
     assert.deepEqual(calls.slice(-2), ['captureReactiveEntryAdmission', 'captureEntryAdmission']);
   });
 
+  /** Counts placement attempts over repeated evaluations, with a controllable clock. */
+  const countAttempts = async (entryMode, outcome, run) => {
+    const events = [];
+    const onTrade = (event) => { if (event.type === 'ladder_placed') events.push(event); };
+    const realNow = Date.now;
+    let now = 1_000_000;
+    const harness = make({ config: { ...REGIME_DEFAULTS, entryMode, minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50 } });
+    const attempts = { count: 0 };
+    const place = async () => { attempts.count++; return outcome; };
+    Object.assign(harness.live.orderExecutor, { placeEntryBid: place, placeLadderOrders: place });
+    const evaluate = async (times) => { for (let i = 0; i < times; i++) await harness.api.evaluateEntryTrigger(); };
+    Date.now = () => now;
+    tradeEvents.on('trade', onTrade);
+    try {
+      await run({ ...harness, evaluate, attempts, events, advance: (ms) => { now += ms; } });
+    } finally {
+      Date.now = realNow;
+      tradeEvents.off('trade', onTrade);
+    }
+  };
+
+  for (const [mode, outcome] of /** @type {const} */ ([
+    ['reactive', { success: false, errorMessage: 'ORDER_ENTRY_DISABLED' }],
+    ['ladder', { orders: [], failedCount: 2 }],
+  ])) {
+    it(`a clean ${mode} rejection pauses entries instead of re-sending on every tick (#3163)`, () => countAttempts(mode, outcome, async ({ api, evaluate, attempts, events, advance, positionState, calls }) => {
+      await evaluate(10);
+      assert.equal(attempts.count, 1);
+      assert.equal(api.getEntryGate().rejectedUntil, 1_000_000 + ENTRY_REJECTION_COOLDOWN_MS);
+      assert.equal(api.getEntryGate().insufficientFundsUntil, null);
+      assert.equal(positionState.ladderActive, false);
+      assert.equal(events.length, 0);
+      assert.ok(!calls.includes('saveLiveState'));
+      advance(ENTRY_REJECTION_COOLDOWN_MS);
+      await evaluate(10);
+      assert.equal(attempts.count, 2);
+    }));
+  }
+
+  it('an unadmitted or unresolved placement does not start the rejection pause (#3163)', async () => {
+    for (const [mode, outcome] of /** @type {const} */ ([
+      ['reactive', { success: false, notAdmitted: true }],
+      ['reactive', { success: false, pending: true, errorMessage: 'timeout' }],
+      ['ladder', { orders: [], failedCount: 0, notAdmitted: true }],
+      ['ladder', { orders: [], failedCount: 2, pending: true }],
+    ])) {
+      await countAttempts(mode, outcome, async ({ api, evaluate, attempts, events, positionState }) => {
+        await evaluate(2);
+        assert.equal(attempts.count, 2);
+        assert.equal(api.getEntryGate().rejectedUntil, null);
+        assert.equal(positionState.ladderActive, false);
+        assert.equal(events.length, 0);
+      });
+    }
+  });
+
   it('a wallet below the minimum order pauses entries and logs once per low-balance episode', async () => {
     const { api, calls, logs, live } = make();
     live.adapter = { getAccountBalance: async () => ({ available: 0.5 }) };
@@ -400,6 +458,34 @@ describe('createEntryEvaluator (issue #1980)', () => {
     calls.length = 0;
     await api.evaluateLadderEntry();
     assert.deepEqual(calls, ['captureEntryAdmission']);
+  });
+
+  it('a new ladder waits until the full price history has loaded, and the entry gate says so (#3161)', async () => {
+    const { api, calls, positionState, live } = make();
+    const placed = () => calls.some((call) => Array.isArray(call) && call[0] === 'placeLadderOrders');
+    const loaded = { ...live.marketState };
+    for (const missing of [{ ath: 0, athLastUpdate: 0 }, { athLastUpdate: 0 }, { atr1m: 0, vwap: 0 }]) {
+      live.marketState = { ...loaded, ...missing };
+      await api.evaluateLadderEntry();
+      assert.equal(placed(), false, JSON.stringify(missing));
+      assert.equal(api.getEntryGate().ladderHistoryPending, true);
+    }
+    assert.equal(positionState.ladderActive, false);
+
+    // Rungs restored on a restart rest as they are while the history reloads.
+    const restored = [{ orderId: 'r1', price: 99, sizeUsdc: 50, ladderIndex: 0 }];
+    positionState.pendingLadderOrders = restored;
+    await api.evaluateLadderEntry();
+    assert.equal(positionState.pendingLadderOrders, restored);
+    assert.equal(placed(), false);
+    assert.equal(api.getEntryGate().ladderHistoryPending, false);
+    positionState.pendingLadderOrders = [];
+
+    // A flat market has a real ATR of 0; VWAP shows its candles did load.
+    live.marketState = { ...loaded, atr1m: 0, vwap: 100 };
+    assert.equal(api.getEntryGate().ladderHistoryPending, false);
+    await api.evaluateLadderEntry();
+    assert.equal(placed(), true);
   });
 
   it('halts automatic entries at zero macro size, including a halt during preflight', async () => {
@@ -498,6 +584,16 @@ describe('reactive entry budget clamp (issue #2520)', () => {
     assert.ok(bid, 'entry placed');
     assert.equal(bid[1], 6);
     assert.ok(!logs.some(([, message]) => message.includes('usdc_cap_exceeded')));
+  });
+
+  it('the last order fits under the cap whatever fraction of a cent the cost basis carries (#3178)', async () => {
+    for (const [totalCostBasis, size] of [[491.9949, 8], [491.9951, 8], [492, 8], [491.99, 8.01]]) {
+      const { api, calls, logs } = makeReal({ totalCostBasis }, 20, 1);
+      await api.evaluateEntryTrigger();
+      const bid = calls.find((call) => Array.isArray(call) && call[0] === 'placeEntryBid');
+      assert.equal(bid?.[1], size, `cost basis ${totalCostBasis}`);
+      assert.ok(!logs.some(([, message]) => message.includes('usdc_cap_exceeded')));
+    }
   });
 
   it('a budget below the minimum order is exhausted cleanly, without a cap_reached alert', async () => {

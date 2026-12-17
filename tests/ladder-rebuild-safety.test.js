@@ -72,6 +72,7 @@ const makeEngine = ({
     volBaseline: 0.01,
     realizedVol: 0.01,
     ath: 120,
+    athLastUpdate: Date.now(),
   });
   Object.assign(eng._test.getHealth(), { mode: 'ACTIVE', reason: null });
   if (macroMult) {

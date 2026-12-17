@@ -353,6 +353,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
       ...configOverrides,
     });
     eng._test.setRunning(true);
+    Object.assign(eng._getMarketState(), { atr1m: 20, ath: 60000, athLastUpdate: Date.now() });
     eng._test.setProductDetails({
       baseMinSize: '0.0001',
       baseIncrement: '0.00000001',

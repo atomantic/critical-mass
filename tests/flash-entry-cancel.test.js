@@ -86,7 +86,7 @@ const makeEngine = async ({ entryMode = 'reactive', cancelEntriesOnFlash = true 
     cancelEntriesOnFlash,
   });
   const m = eng._getMarketState();
-  Object.assign(m, { lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 1, volBaseline: 0.01, realizedVol: 0.01 });
+  Object.assign(m, { lastPrice: 100, ath: 100, athLastUpdate: Date.now(), bid: 99.99, ask: 100.01, atr1m: 1, volBaseline: 0.01, realizedVol: 0.01 });
   return { eng, adapter };
 };
 

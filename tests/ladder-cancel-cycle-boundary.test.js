@@ -428,7 +428,7 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
     config.maxUsdcDeployed = maxUsdc;
     config.baseSizeUsdc = 10;
     const m = eng._getMarketState();
-    m.lastPrice = 50000;
+    Object.assign(m, { lastPrice: 50000, ath: 50000, athLastUpdate: Date.now() });
     m.bid = 49999.99;
     m.ask = 50000.01;
     eng.getFillLedger().startNewCycle();
@@ -633,7 +633,7 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
     config.maxUsdcDeployed = 1000;
     config.baseSizeUsdc = 10;
     const m = eng._getMarketState();
-    m.lastPrice = 50000;
+    Object.assign(m, { lastPrice: 50000, ath: 50000, athLastUpdate: Date.now() });
     m.bid = 49999.99;
     m.ask = 50000.01;
     eng.getFillLedger().startNewCycle();
@@ -705,6 +705,7 @@ describe('rebuildLadder / cancelLadder refuse to sweep mid-mutation (#711)', () 
       config.entryMode = 'ladder';
       config.maxUsdcDeployed = 1000;
       eng._getPositionState().ladderActive = true;
+      Object.assign(eng._getMarketState(), { ath: 50000, athLastUpdate: Date.now() });
 
       setFlag(eng, true);
       try {
@@ -741,6 +742,7 @@ describe('rebuildLadder / cancelLadder refuse to sweep mid-mutation (#711)', () 
     config.maxUsdcDeployed = 1000;
     config.baseSizeUsdc = 10;
     eng._getPositionState().ladderActive = true;
+    Object.assign(eng._getMarketState(), { ath: 50000, athLastUpdate: Date.now() });
     try {
       const rebuild = await eng.rebuildLadder();
       assert.equal(rebuild.success, false);
@@ -791,7 +793,7 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
     config.maxUsdcDeployed = 1000;
     config.baseSizeUsdc = 10;
     const m = eng._getMarketState();
-    m.lastPrice = 50000;
+    Object.assign(m, { lastPrice: 50000, ath: 50000, athLastUpdate: Date.now() });
     m.bid = 49999.99;
     m.ask = 50000.01;
     return { eng, calls };
@@ -1233,7 +1235,7 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
     config.maxUsdcDeployed = 1000;
     config.baseSizeUsdc = 10;
     const m = eng._getMarketState();
-    m.lastPrice = 50000;
+    Object.assign(m, { lastPrice: 50000, ath: 50000, athLastUpdate: Date.now() });
     eng.getFillLedger().startNewCycle();
     const pos = eng._getPositionState();
 

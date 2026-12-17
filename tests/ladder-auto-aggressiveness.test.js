@@ -50,7 +50,7 @@ const setup = ({ score = 0, ready = true, fresh = true, enabled = true, sizeMult
   });
   Object.assign(eng._getPositionState(), { totalCostBasis: allocated, celestialBodies: [] });
   Object.assign(eng._getMarketState(), { lastPrice: 100, bid: 99.99, ask: 100.01,
-    atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.03, ath: 120 });
+    atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.03, ath: 120, athLastUpdate: Date.now() });
   Object.assign(eng._test.getHealth(), { mode: 'ACTIVE', reason: null });
   eng._test.setRunning(true);
   eng._test.setAdapter({ getAccountBalance: async () => ({ available: String(balance) }) });

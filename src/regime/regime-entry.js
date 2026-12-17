@@ -22,27 +22,32 @@
  * caches, locks, and live runtime views (`ctx.marketState`, `ctx.macroRegime`,
  * `ctx.cycleResetGeneration`, `ctx.flashCancelSweep`). The entry log / alert
  * latches (`loggedEntryBlockKinds`, `budgetExhaustedWarningLogged`,
- * `announcedCaps`, `lowBalancePauseLogged`) and insufficient-funds cooldown
- * live here in their owning module; the engine resets them on cycle turnover
- * and reads/restores `announcedCaps` with persisted episode state.
+ * `announcedCaps`, `lowBalancePauseLogged`) and the insufficient-funds and
+ * rejection cooldowns live here in their owning module; the engine resets the
+ * latches on cycle turnover and reads/restores `announcedCaps` with persisted
+ * episode state.
  */
 
 const { getQuoteCurrency } = require('../config/config-utils');
 const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
+const { isDefiniteRejectionError } = require('../engine/health-monitor');
 const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
-const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
-const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
+const { computeAdaptiveStaleMs } = require('./volatility-utils');
+const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
-  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, spendableQuote,
+  getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, floorToCent, spendableQuote,
   createQuoteBalanceReader,
 } = require('./regime-pure-helpers');
 
 /** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
 const AUTO_LADDER_CALM_MS = 5 * 60 * 1000;
+
+/** Pause after the exchange cleanly rejects an entry, so the next ticker does not send it again. */
+const ENTRY_REJECTION_COOLDOWN_MS = 30 * 1000;
 
 /**
  * Risk-manager block-reason prefixes that are cap conditions, mapped to the
@@ -116,6 +121,7 @@ const createEntryEvaluator = ({
   let announcedCaps = new Set();
   let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
+  let rejectionCooldownUntil = 0; // Cooldown after any other clean rejection
   let autoSwitchLogged = false; // One 'Auto-switch' line per switch; cleared when the trigger goes false
   let autoLadderCalmSince = 0; // When the trigger last went false over an unfilled auto-switched ladder
 
@@ -225,6 +231,8 @@ const createEntryEvaluator = ({
 
     // Skip if in insufficient funds cooldown (prevents rapid retry spam on 406 errors)
     if (now < insufficientFundsCooldownUntil) return;
+    // Same after any other clean rejection
+    if (now < rejectionCooldownUntil) return;
 
     const timeSinceLastEntry = now - positionState.lastEntryTime;
 
@@ -267,14 +275,18 @@ const createEntryEvaluator = ({
     const isAdmitted = () => isFundAdmitted() && allowsMacroEntries();
     if (!allowsMacroEntries()) return;
 
-    // Skip if in insufficient funds cooldown
-    if (Date.now() < insufficientFundsCooldownUntil) return;
+    // Skip if in insufficient funds or rejection cooldown
+    if (Date.now() < Math.max(insufficientFundsCooldownUntil, rejectionCooldownUntil)) return;
 
     // Skip if any ladder orders are still pending (live rungs or unbooked
     // cancel-time fills awaiting polling).
     if (/** @type {any[]} */ (positionState.pendingLadderOrders).length > 0) {
       return;
     }
+
+    // Without the full-history ATH and the candle metrics the floor and first
+    // rung would be guesses, and a placed ladder is not re-planned (#3161).
+    if (!isLadderHistoryLoaded(ctx.marketState)) return;
 
     // Check health
     const healthCheck = healthMonitor.canPlaceEntry();
@@ -389,6 +401,12 @@ const createEntryEvaluator = ({
           logger.info(`🚦 [${exchange}] Ladder not placed — ${ENTRY_NOT_ADMITTED}`);
           return;
         }
+        // Nothing rests, so there is no ladder to record or announce. An
+        // unresolved first rung is already held by its placement intent.
+        if (result.orders.length === 0) {
+          if (!result.pending) pauseAfterRejection(`all ${result.failedCount} ladder orders were rejected`);
+          return;
+        }
 
         // Update position state
         positionState.ladderActive = true;
@@ -476,6 +494,12 @@ const createEntryEvaluator = ({
     logger.info(`⏸️ [${exchange}] Insufficient funds — pausing entries for ${cooldownMs / 1000}s`);
   };
 
+  /** @param {string} what */
+  const pauseAfterRejection = (what) => {
+    rejectionCooldownUntil = Date.now() + ENTRY_REJECTION_COOLDOWN_MS;
+    logger.warn(`⏸️ [${exchange}] Entry rejected (${what}) — pausing entries for ${ENTRY_REJECTION_COOLDOWN_MS / 1000}s`);
+  };
+
   const allowsMacroEntries = () => allowsMacroLadderEntries(() => ctx.macroRegime);
 
   /**
@@ -501,7 +525,8 @@ const createEntryEvaluator = ({
     const macroMult = macroRegime ? macroRegime.getMultipliers() : { sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.0 };
     if (macroMult.sizeMult === 0) return;
     const minSize = config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
-    const remainingBudget = roundUSDC(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
+    // Rounded down: a fraction of a cent too much is refused by the capital cap check below.
+    const remainingBudget = floorToCent(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
     // Auto-aggressiveness (Phase 3): depression-score multiplier damped by the capital governor
     const deployedRatio = getDeployedCapitalRatio(positionState.totalCostBasis, config.maxUsdcDeployed);
     const autoMult = macroRegime?.getAutoSizeMult ? macroRegime.getAutoSizeMult(deployedRatio) : { active: false, multiplier: 1 };
@@ -585,6 +610,12 @@ const createEntryEvaluator = ({
         logInsufficientFundsPause();
         return;
       }
+      // Crypto.com throws its rejections, and Gemini and Coinbase throw on a 4xx.
+      // The adapter wrapper has already counted the error toward SAFE mode.
+      if (isDefiniteRejectionError(err)) {
+        pauseAfterRejection(err.message);
+        return;
+      }
       throw err; // Re-throw other errors
     }
 
@@ -638,6 +669,9 @@ const createEntryEvaluator = ({
         momentum: momentumDirection,
         offsetBps: effectiveOffsetBps,
       });
+    } else if (!result.pending) {
+      // No order exists. A pending outcome is held by its placement intent instead.
+      pauseAfterRejection(result.errorMessage || 'no reason given');
     }
   };
 
@@ -653,9 +687,12 @@ const createEntryEvaluator = ({
       assetCapReached: !riskManager.checkAssetCap(positionState.totalAsset, minQty).allowed,
       capitalCapReached: !riskManager.checkUSDCCap(positionState.totalCostBasis, minSize).allowed,
       insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
+      rejectedUntil: rejectionCooldownUntil > Date.now() ? rejectionCooldownUntil : null,
       macroPaused: !allowsMacroEntries(),
       // A flash move holds only the buys after a cycle's first.
       scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
+      // Holds only a new ladder; rungs already resting are not waiting for it.
+      ladderHistoryPending: !positionState.pendingLadderOrders?.length && !isLadderHistoryLoaded(ctx.marketState),
     };
   };
 
@@ -702,4 +739,4 @@ const createEntryEvaluator = ({
   };
 };
 
-module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS };
+module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS };

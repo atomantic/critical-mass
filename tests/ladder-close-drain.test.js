@@ -84,7 +84,7 @@ const makeLiveEngine = (pair, adapter) => {
     maxOpenOrders: 50,
   });
   Object.assign(eng._getMarketState(), {
-    lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
+    lastPrice: 100, ath: 100, athLastUpdate: Date.now(), bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
   });
   const exec = createOrderExecutor('coinbase', eng._getConfig(), adapter, 'BTC-USDC', {
     onFillDetected: (orderId, status) => eng._test.handlePolledFill(orderId, status),
@@ -379,7 +379,7 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
       maxOpenOrders: 50,
     });
     Object.assign(eng._getMarketState(), {
-      lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
+      lastPrice: 100, ath: 100, athLastUpdate: Date.now(), bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01,
     });
     const health = eng._test.getHealth();
     health.mode = 'ACTIVE';
