@@ -1,21 +1,16 @@
-import { useState } from 'react'
+import useNumericDraft from '../../hooks/useNumericDraft'
 
 export default function NumberInput({ value, onChange, type = 'number', ...props }) {
-  const [draft, setDraft] = useState(null)
+  const { text, invalid, edit, endEdit } = useNumericDraft(value, onChange)
 
   return (
     <input
       {...props}
       type={type}
-      value={draft ?? value ?? ''}
-      onChange={event => {
-        const raw = event.target.value
-        setDraft(raw)
-        // Clearing or partially editing the field keeps the last valid value.
-        const number = type === 'number' ? event.target.valueAsNumber : parseFloat(raw)
-        if (Number.isFinite(number)) onChange(number)
-      }}
-      onBlur={() => setDraft(null)}
+      value={text ?? value ?? ''}
+      aria-invalid={invalid || props['aria-invalid']}
+      onChange={event => edit(event.target)}
+      onBlur={endEdit}
     />
   )
 }

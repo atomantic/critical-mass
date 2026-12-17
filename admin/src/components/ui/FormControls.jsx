@@ -1,5 +1,6 @@
 import NumberInput from './NumberInput'
 import { useId, useRef, useState } from 'react'
+import useNumericDraft from '../../hooks/useNumericDraft'
 import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../../utils/duration.mjs'
 
 const fieldStyles = {
@@ -84,36 +85,30 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
 
 // Millisecond setting entered as seconds or minutes. The value in and out is
 // always milliseconds, so the saved payload is unchanged. Like FormInput's
-// number mode it keeps the raw text while editing and commits only parsed
-// finite values.
+// number mode it keeps the raw text while editing and commits only complete
+// numbers.
 export function DurationInput({ name, label, hint, value, onChange, className = '', density = 'compact' }) {
   const styles = fieldStyles[density]
   const inputId = useId()
   const hintId = `${inputId}-hint`
   const [unit, setUnit] = useState(() => pickDurationUnit(value))
-  const [draft, setDraft] = useState(null)
   const pickedRef = useRef(false)
   const emittedRef = useRef(value)
+  const { text, invalid, edit, endEdit } = useNumericDraft(value, (next, restored) => {
+    const ms = restored ? next : displayToMs(next, unit)
+    emittedRef.current = ms
+    onChange(ms)
+  })
   // A value that did not come from this input (Reset, reload) re-picks the unit
   // unless the operator chose one explicitly.
   if (value !== emittedRef.current) {
     emittedRef.current = value
-    if (!pickedRef.current && draft == null) {
+    if (!pickedRef.current && text == null) {
       const next = pickDurationUnit(value)
       if (next !== unit) setUnit(next)
     }
   }
-  const handleChange = (e) => {
-    const raw = e.target.value
-    setDraft(raw)
-    if (raw.trim() === '') return
-    const n = parseFloat(raw)
-    if (!Number.isFinite(n)) return
-    const ms = displayToMs(n, unit)
-    emittedRef.current = ms
-    onChange(ms)
-  }
-  const display = draft != null ? draft : msToDisplay(value, unit)
+  const display = text ?? msToDisplay(value, unit)
   return (
     <div className={className}>
       <label htmlFor={inputId} className={styles.label}>{label}</label>
@@ -124,15 +119,16 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
           type="text"
           inputMode="decimal"
           aria-describedby={hint ? hintId : undefined}
+          aria-invalid={invalid || undefined}
           value={display}
-          onChange={handleChange}
-          onBlur={() => setDraft(null)}
+          onChange={e => edit(e.target)}
+          onBlur={endEdit}
           className={joinClasses(inputClassName(density), 'min-w-0 flex-1')}
         />
         <select
           aria-label={`${label} unit`}
           value={unit}
-          onChange={(e) => { pickedRef.current = true; setDraft(null); setUnit(e.target.value) }}
+          onChange={(e) => { pickedRef.current = true; endEdit(); setUnit(e.target.value) }}
           className={inputClassName(density)}
         >
           {DURATION_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
