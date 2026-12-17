@@ -121,6 +121,14 @@ const computeTrendLevel = (candles, nowMs) => {
 const trendIsUp = (trend) => trend?.ready === true && (trend.target === 'aggressive' || trend.target === 'maximum');
 
 /**
+ * Whether a trend reading is a downtrend (target Conservative): Cash Pacing
+ * caps the averaging-down boosts at 1.
+ * @param {TrendResult|null} trend
+ * @returns {boolean}
+ */
+const trendIsDown = (trend) => trend?.ready === true && trend.target === 'conservative';
+
+/**
  * Cash adjustment with hysteresis: lowers the level one step once used cash
  * reaches GATE_ON, holds until it falls below GATE_OFF. An uptrend (3 votes)
  * never lowers the level and clears the gate. `peek(level, uptrend)` applies
@@ -145,4 +153,4 @@ const createCashGate = () => {
   return Object.assign(step, { peek: apply });
 };
 
-module.exports = { computeTrendLevel, createCashGate, trendIsUp, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };
+module.exports = { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };

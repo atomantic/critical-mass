@@ -22,7 +22,7 @@
 const { AGGRESSIVENESS_LEVELS, presetValueMatches } = require('../../shared/regime-fields.mjs');
 const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/regime-preset-contract');
 const { validateRegimeConfig } = require('../config/config-validator');
-const { computeTrendLevel, createCashGate, trendIsUp, MIN_CLOSES } = require('./trend-level');
+const { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, ladderShare } = require('./cash-pacing');
 const { floorToCent } = require('./regime-pure-helpers');
 
@@ -185,7 +185,7 @@ const createAggressivenessController = ({
 
   const isPacing = () => config.autoAggressivenessEnabled === true && isActive();
   const isUptrend = () => isActive() && trendIsUp(trend);
-  const isDowntrend = () => isActive() && trend?.ready === true && trend.target === 'conservative';
+  const isDowntrend = () => isActive() && trendIsDown(trend);
   const getPaceMultiplier = () => (!isPacing() || isUptrend() ? 1 : pacedMultiplier(currentLevel, getUsed()));
   const getLadderShare = () => (!isPacing() || isUptrend() ? 1 : ladderShare(currentLevel));
   /**

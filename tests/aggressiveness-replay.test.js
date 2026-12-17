@@ -5,7 +5,7 @@ const { spawnSync } = require('node:child_process');
 const { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { replayAggressiveness } = require('../src/regime/aggressiveness-replay');
+const { replayAggressiveness, oldSuggestedLevel } = require('../src/regime/aggressiveness-replay');
 const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-contract');
 const { fetchDailyCandles, describeHistory } = require('../scripts/replay-aggressiveness');
 
@@ -166,6 +166,103 @@ describe('replayAggressiveness', () => {
   });
 });
 
+const LEVELS = ['conservative', 'moderate', 'aggressive', 'maximum'];
+const isUp = (/** @type {string|null} */ target) => target === 'aggressive' || target === 'maximum';
+
+describe('replayAggressiveness rules', () => {
+  it('maps the old depression score with the removed thresholds, inclusive at each boundary', () => {
+    assert.equal(oldSuggestedLevel(0), 'conservative');
+    assert.equal(oldSuggestedLevel(0.2499), 'conservative');
+    assert.equal(oldSuggestedLevel(0.25), 'moderate');
+    assert.equal(oldSuggestedLevel(0.4999), 'moderate');
+    assert.equal(oldSuggestedLevel(0.5), 'aggressive');
+    assert.equal(oldSuggestedLevel(0.7499), 'aggressive');
+    assert.equal(oldSuggestedLevel(0.75), 'maximum');
+    assert.equal(oldSuggestedLevel(1), 'maximum');
+  });
+
+  it('lowers a 1-2 vote recommendation one level at 75% cash used and releases it below 65%', () => {
+    // A slow rise, an 7% drop that leaves 1-2 trend votes for about two months,
+    // and one day whose high sells every lot and frees the cash.
+    const closes = range(400, (i) => 100 * 1.0005 ** i);
+    const top = closes[399];
+    closes.push(...range(150, () => top * 0.93));
+    const candles = candlesOf(closes, (c, i) => (i === 420 ? c * 1.2 : c));
+    const r = replay(candles, 'new', { cap: 20_000 });
+    let engaged = false;
+    let prevCashLeft = 100;
+    let lowered = 0;
+    let releasedAfterLowered = 0;
+    for (const day of r.daily) {
+      const used = 1 - prevCashLeft / 100;
+      if (isUp(day.trendTarget)) engaged = false;
+      else if (used >= 0.75) engaged = true;
+      else if (used < 0.65) engaged = false;
+      const trendIndex = LEVELS.indexOf(/** @type {string} */ (day.trendLevel));
+      const expected = engaged && !isUp(day.trendTarget) && trendIndex > 0 ? LEVELS[trendIndex - 1] : day.trendLevel;
+      assert.equal(day.level, expected, `${day.date}: used ${used.toFixed(3)}`);
+      if (day.trendLevel === 'moderate' && day.level === 'conservative') lowered++;
+      if (lowered > 0 && day.trendLevel === 'moderate' && day.level === 'moderate') releasedAfterLowered++;
+      prevCashLeft = day.cashLeftPct;
+    }
+    assert.ok(lowered > 0, 'the gate lowered Moderate at least once');
+    assert.ok(releasedAfterLowered > 0, 'the gate released after the cash came back');
+  });
+
+  it('skips Cash Pacing in an uptrend even at a low level with little cash left', () => {
+    // A fall, then a fast rise: the level climbs one step a week while all
+    // three trend votes are already up.
+    const closes = range(260, (i) => 1000 * 0.997 ** i);
+    const bottom = closes[259];
+    closes.push(...range(100, (i) => bottom * 1.01 ** (i + 1)));
+    const r = replay(candlesOf(closes), 'new', { cap: 3_000 });
+    let checked = 0;
+    let prevCashLeft = 100;
+    for (const day of r.daily) {
+      if (isUp(day.trendTarget) && (day.level === 'conservative' || day.level === 'moderate') && prevCashLeft < 60 && day.buys > 0) {
+        assert.equal(day.pacedBuys, 0, day.date);
+        checked++;
+      }
+      prevCashLeft = day.cashLeftPct;
+    }
+    assert.ok(checked > 0, 'some uptrend days at a low level with under 60% cash left');
+    assert.ok(r.daily.some((day) => day.pacedBuys > 0), 'pacing slows buys outside the uptrend');
+  });
+
+  it('boosts buys below the average cost at a fixed level, and caps the boost for the new rules in a downtrend', () => {
+    const extra = { cap: 1_000_000 };
+    const fixed = replay(falling, 'fixed-moderate', extra);
+    assert.ok(fixed.spentUsd / fixed.buys > BASE.baseSize * 1.2, `average buy ${fixed.spentUsd / fixed.buys}`);
+    const next = replay(falling, 'new', extra);
+    assert.ok(next.daily.every((day) => day.trendTarget === 'conservative'));
+    assert.ok(next.spentUsd <= next.buys * BASE.baseSize + 1e-6, `average buy ${next.spentUsd / next.buys}`);
+  });
+
+  it('can space buys by minIntervalMs, the fastest the waits allow', () => {
+    const flat = candlesOf(range(230, () => 100));
+    const slow = replay(flat, 'fixed-moderate', { cap: 1e9 });
+    const fast = replay(flat, 'fixed-moderate', { cap: 1e9, waitKey: 'minIntervalMs' });
+    assert.equal(slow.buys, slow.days * 24);
+    assert.equal(fast.buys, fast.days * 720);
+  });
+
+  it('flags the longest hold as still held when an open lot ties it', () => {
+    // Lots from day 220 sell on day 230 (10 days); lots bought on day 230 are
+    // still held 10 days later.
+    const r = replay(candlesOf(range(241, () => 100), (c, i) => (i === 230 ? c * 1.1 : c)), 'fixed-moderate', { cap: 1e9 });
+    assert.equal(r.longestHold.days, 10);
+    assert.equal(r.longestHold.open, true);
+  });
+
+  it('reports the average cash left and the share of days below 10%', () => {
+    const r = replay(falling.slice(0, 300), 'new');
+    const daily = r.daily.map((day) => day.cashLeftPct);
+    assert.ok(Math.abs(r.avgCashLeftPct - daily.reduce((a, b) => a + b, 0) / daily.length) < 1e-9);
+    assert.equal(r.daysBelow10PctShare, daily.filter((v) => v < 10).length / daily.length);
+    assert.ok(r.daysBelow10PctShare > 0 && r.daysBelow10PctShare < 1);
+  });
+});
+
 describe('replay CLI history', () => {
   it('says when the exchange returned less history than asked for', () => {
     const candles = candlesOf(range(500, () => 100));
@@ -258,6 +355,19 @@ describe('replay CLI', () => {
     assert.match(out, /\$2,000/, 'the fund cap from saved config');
     assert.match(out, /Moderate 1h 30m/, 'the saved Moderate preset wait');
     assert.match(out, /Estimates from daily prices\. They leave out intraday fills, fees, ladders and volatility scaling\./);
+    assert.match(out, /slowest/i);
+    assert.match(out, /Fastest the buy waits allow/);
+    assert.match(out, /live falls between the two/i);
+    assert.match(out, /Average cash left/);
+    assert.match(out, /Days below 10% cash/);
+    assert.match(out, /maxCycleBuys/);
+    assert.match(out, /followed every day with no delay/);
+    assert.match(out, /CAUTION and TREND/);
+    assert.match(out, /Current level: Custom \(matches no preset\)/);
+    // Main table, then the fastest rows, then notes, then level changes.
+    const order = ['Lowest cash left', 'Fastest the buy waits allow', 'Estimates from daily prices', 'Level changes'].map((t) => out.indexOf(t));
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.ok(order.every((i) => i >= 0));
   });
 
   it('refuses an unknown fund', () => {

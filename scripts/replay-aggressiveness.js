@@ -143,60 +143,93 @@ const duration = (ms) => {
   return [h ? `${h}h` : '', m ? `${m}m` : ''].filter(Boolean).join(' ') || '0m';
 };
 
+/** @typedef {ReturnType<typeof import('../src/regime/aggressiveness-replay').replayAggressiveness>} ReplayResult */
+/** @typedef {[string, (r: ReplayResult) => string]} Row */
+
+/** @param {Row[]} rows @param {Record<string, ReplayResult>} results @param {number} width */
+const table = (rows, results, width) => {
+  const col = 22;
+  return [
+    `${''.padEnd(width)}${MODES.map(([, name]) => name.padStart(col)).join('')}`,
+    ...rows.map(([name, value]) => `${name.padEnd(width)}${MODES.map(([mode]) => value(results[mode]).padStart(col)).join('')}`),
+  ];
+};
+
+/** @type {Record<string, Row>} */
+const ROW = {
+  lowest: ['Lowest cash left', (r) => pct(r.minCashLeftPct)],
+  end: ['Cash left at the end', (r) => pct(r.finalCashLeftPct)],
+  average: ['Average cash left', (r) => pct(r.avgCashLeftPct)],
+  below: ['Days below 10% cash', (r) => pct(r.daysBelow10PctShare * 100)],
+  first: ['First day below 10% cash', (r) => r.firstDayBelow10Pct ?? 'never'],
+  realized: ['Realized profit', (r) => money(r.realizedProfit)],
+  total: ['Total vs start cash', (r) => `${r.totalReturnPct >= 0 ? '+' : ''}${pct(r.totalReturnPct)}`],
+};
+
 /**
  * @param {{
  *   exchange: string, pair: string, history: string,
  *   fund: {cap: number, baseSize: number, minSize: number, lookbackDays: number},
+ *   currentLevel: string|null,
  *   presets: Record<string, Record<string, number>>,
- *   results: Record<string, ReturnType<typeof import('../src/regime/aggressiveness-replay').replayAggressiveness>>,
- * }} input
+ *   results: Record<string, ReplayResult>,
+ *   fastest: Record<string, ReplayResult>,
+ * }} input - `results` spaced by maxIntervalMs, `fastest` by minIntervalMs
  * @returns {string}
  */
-const formatReport = ({ exchange, pair, history, fund, presets, results }) => {
+const formatReport = ({ exchange, pair, history, fund, currentLevel, presets, results, fastest }) => {
   const sample = results.new;
-  const rows = /** @type {[string, (r: typeof sample) => string][]} */ ([
-    ['Lowest cash left', (r) => pct(r.minCashLeftPct)],
-    ['Cash left at the end', (r) => pct(r.finalCashLeftPct)],
-    ['First day below 10% cash', (r) => r.firstDayBelow10Pct ?? 'never'],
+  /** @type {Row[]} */
+  const rows = [
+    ROW.lowest, ROW.end, ROW.average, ROW.below, ROW.first,
     ['Buys', (r) => String(r.buys)],
+    ['Buys slowed by Cash Pacing', (r) => String(r.daily.reduce((sum, day) => sum + day.pacedBuys, 0))],
     ['Sales', (r) => String(r.sells)],
     ['Spent on buys', (r) => money(r.spentUsd)],
-    ['Realized profit', (r) => money(r.realizedProfit)],
+    ROW.realized,
     ['Still held, cost', (r) => money(r.heldCost)],
     ['Still held, value at last close', (r) => money(r.heldValue)],
     ['Total value (cash + held)', (r) => money(r.totalValue)],
-    ['Total vs start cash', (r) => `${r.totalReturnPct >= 0 ? '+' : ''}${pct(r.totalReturnPct)}`],
+    ROW.total,
     ['Longest hold', (r) => `${r.longestHold.days} days${r.longestHold.open ? ' (still held)' : ''}`],
-    ...LEVELS.map((level) => /** @type {[string, (r: typeof sample) => string]} */ ([`Days at ${label(level)}`, (r) => String(r.daysAtLevel[level])])),
-  ]);
+    ...LEVELS.map((level) => /** @type {Row} */ ([`Days at ${label(level)}`, (r) => String(r.daysAtLevel[level])])),
+  ];
   const width = Math.max(...rows.map(([name]) => name.length)) + 2;
-  const col = 22;
+  const waits = (/** @type {string} */ key) => LEVELS.map((level) => `${label(level)} ${duration(presets[level][key])}`).join(', ');
+  const baseline = currentLevel === 'moderate'
+    ? 'Fixed Moderate is this fund\'s current setting.'
+    : 'Fixed Moderate is not this fund\'s current setting.';
   const lines = [
     `Aggressiveness replay: ${exchange} ${pair}`,
     history,
     `Replay: ${sample.from} to ${sample.to} (${sample.days} days), after the trend's warm-up. Every mode starts that day with ${money(sample.startCash)}.`,
     `Fund: cap ${money(fund.cap)}, base buy ${money(fund.baseSize)}, minimum order ${money(fund.minSize)}, long-term lookback ${fund.lookbackDays} days.`,
-    `Buy waits (maxIntervalMs): ${LEVELS.map((level) => `${label(level)} ${duration(presets[level].maxIntervalMs)}`).join(', ')}.`,
+    `Current level: ${currentLevel ? `${label(currentLevel)} (matches the ${label(currentLevel)} preset)` : 'Custom (matches no preset)'}. ${baseline}`,
+    `Longest buy waits (maxIntervalMs): ${waits('maxIntervalMs')}.`,
+    `Shortest buy waits (minIntervalMs): ${waits('minIntervalMs')}.`,
     '',
-    `${''.padEnd(width)}${MODES.map(([, name]) => name.padStart(col)).join('')}`,
-    ...rows.map(([name, value]) => `${name.padEnd(width)}${MODES.map(([mode]) => value(results[mode]).padStart(col)).join('')}`),
+    'Slowest buying: one buy per maxIntervalMs, stretched by Cash Pacing.',
+    ...table(rows, results, width),
     '',
-    'New = Auto-follow and Cash Pacing both on. Old suggestion = the removed depression-score level (thresholds 0.25, 0.50, 0.75), no pacing.',
+    'Fastest the buy waits allow: one buy per minIntervalMs, stretched the same way.',
+    ...table([ROW.lowest, ROW.end, ROW.first, ROW.realized, ROW.total], fastest, width),
+    'Live falls between the two on timing: it also buys on volatility, no faster than minIntervalMs, and at least once per maxIntervalMs.',
+    '',
+    CAVEAT,
+    'New = Auto-follow and Cash Pacing both on. Old suggestion = the removed depression-score level (thresholds 0.25, 0.50, 0.75), followed every day with no delay and no pacing.',
     'Cash left = the cap minus the cost of what is held. Sales return their proceeds, so profit is reused up to the cap.',
+    'Each buy is priced at its day\'s close, every lot sells whole at +1.5% on the first later day whose high reaches it, and no holdback is kept.',
+    'Buy size: base buy times the liquidity factor below the average cost of what is held (capped at 1 for New in a downtrend), then Cash Pacing for New.',
+    'A level changes only the wait between buys here. Live, it also scales buy size in CAUTION and TREND (at the shipped presets Conservative buys nothing in TREND).',
+    'Left out: macro multipliers, the cycle buy limit (maxCycleBuys), fees, ladders and exchange outages.',
   ];
   for (const [mode, name] of MODES) {
     const r = results[mode];
     if (mode === 'fixed-moderate') continue;
-    lines.push('', `Level changes, ${name.toLowerCase()} (start ${label(r.startLevel)}; dated by the close that caused it, in effect from the next day):`);
+    lines.push('', `Level changes, ${name.toLowerCase()}, slowest buying (start ${label(r.startLevel)}; dated by the close that caused it, in effect from the next day):`);
     if (r.changes.length === 0) lines.push('  none');
     for (const c of r.changes) lines.push(`  ${c.date}  ${price(c.close).padStart(12)}  ${label(c.from ?? '')} -> ${label(c.to)}`);
   }
-  lines.push(
-    '',
-    CAVEAT,
-    'Each buy is priced at its day\'s close, every lot sells whole at +1.5% on the first later day whose high reaches it, and no holdback is kept.',
-    'Buys are spaced by the level\'s wait only; volatility triggers, regime sizing and macro multipliers are left out.',
-  );
   return lines.join('\n');
 };
 
@@ -241,6 +274,7 @@ const main = async () => {
   require('../src/runtime-env').loadRuntimeEnv();
   const { resolveConfiguredPair, getFundConfig, getRegimeConfig, getAggressivenessPresets } = require('../src/config/config-utils');
   const { replayAggressiveness } = require('../src/regime/aggressiveness-replay');
+  const { detectLevelByValues } = require('../src/config/regime-preset-contract');
 
   const { pair, error } = resolveConfiguredPair(exchange, requestedPair);
   if (!pair) throw new Error(/** @type {string} */ (error));
@@ -254,13 +288,25 @@ const main = async () => {
     minSize: regime.minOrderSizeUsdc || fundConfig.minOrderSize || 1,
     lookbackDays: regime.longTermLookbackDays || 365,
   };
+  const sizer = {
+    harvestScale: regime.harvestScale,
+    liquidityFactorCap: regime.liquidityFactorCap,
+    divergenceScalePct: regime.divergenceScalePct,
+  };
 
   const candles = candleFile
     ? readCandleFile(candleFile)
     : await fetchDailyCandles({ exchange, productId: fundConfig.productId || pair, days });
   const history = `${describeHistory({ requestedDays: candleFile ? null : days, candles })}${candleFile ? ` Read from ${candleFile}.` : ''}`;
-  const results = Object.fromEntries(MODES.map(([mode]) => [mode, replayAggressiveness({ candles, presets, mode, ...fund })]));
-  console.log(formatReport({ exchange, pair, history, fund, presets, results }));
+  const run = (/** @type {'maxIntervalMs'|'minIntervalMs'} */ waitKey) => Object.fromEntries(
+    MODES.map(([mode]) => [mode, replayAggressiveness({ candles, presets, mode, sizer, waitKey, ...fund })]),
+  );
+  console.log(formatReport({
+    exchange, pair, history, fund, presets,
+    currentLevel: detectLevelByValues(regime, presets),
+    results: run('maxIntervalMs'),
+    fastest: run('minIntervalMs'),
+  }));
 };
 
 if (require.main === module) {
