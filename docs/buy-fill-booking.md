@@ -14,15 +14,23 @@ merge candidate and once-only accounting closure before merge cancellation.
 `commitBuyIntoBody` owns body creation/merging and the shared TP/notification
 sequence. No await separates body ownership, annotation and accounting commit.
 The live cycle is read at accounting commit, after any merge-cancel await.
-The shared step invokes synchronous finalization after log/emit, so pending-entry
-updates, persistence and acknowledgement complete before its promise resolves.
+Right after the accounting commit, still with no await, the shared step shrinks or
+removes the tracked entry and saves the fund state, then the ledger, so the body is
+on disk before its TP is dispatched. The TP's placement intent names the body id; a
+kill during the placement then restarts with the body that intent belongs to. State
+goes first: annotated ledger rows whose body was never saved would read as settled.
+A kill between the two leaves unannotated rows a live body owns, and
+`boundRecoveredBuyRows` withholds those on replay, whether or not the replay
+ingested anything new.
+The shared step invokes synchronous finalization after log/emit, so the final
+save and acknowledgement complete before its promise resolves.
 
 The existing synchronous prefixes deliberately differ:
 
 - Merge: replace body, annotate rows, check promotions, sync aggregate state,
-  commit accounting, place TP with retry, repair stale TP size, log and emit.
+  commit accounting, save, place TP with retry, repair stale TP size, log and emit.
 - New body: push body, sync aggregate state, annotate rows, commit accounting,
-  place TP, warn if placement returns false, log and emit.
+  save, place TP, warn if placement returns false, log and emit.
 
 A rejected TP leaves the body, row annotations and accounting committed.
 Replaying that buy cannot create a second body or increment the order count;

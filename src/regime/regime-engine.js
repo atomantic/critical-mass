@@ -1311,6 +1311,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     placeBodyTpWithRetry: (body, context) => placeBodyTpWithRetry(body, context),
     sizeBodyTpAt: (body, price) => sizeBodyTpAt(body, price),
     calculateDynamicTpPercent: () => calculateDynamicTpPercent(),
+    saveLiveStateGuarded,
   });
   const { handleOrderFill, cancelBodyTpForReplace, knownTpCancelExecution, bookTpCancelExecution, bookMergeTpCancelExecution } =
     createFillHandler({

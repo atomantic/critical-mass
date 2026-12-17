@@ -115,6 +115,19 @@ describe('regime operator placement adoption', () => {
     assert.equal(placementIntents.getBlockingPlacementIntents('coinbase', PAIR).length, 1);
     assert.equal(executor.getPendingCounts().total, 0);
   });
+  it('releases a body take-profit intent once its sale is booked, and only then (#3165)', async () => {
+    const id = await makeIntent('body_tp', { bodyId: 'body-1' });
+    adapter.findOrderByClientOrderId = async () => ({ orderId: 'sold', status: 'FILLED', filledSize: 0.9 });
+    const ledger = engine.getFillLedger();
+    ledger.ingestFill({ tradeId: 'sell-fill', orderId: 'sold', side: 'sell', price: 120, size: 0.9, tradeTime: new Date().toISOString() });
+    assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, false, 'an unbooked sale with no body stays blocked');
+    ledger.annotateFillsByOrderId('sold', { bodyPnl: 8, bodyBookedSize: 0.5 });
+    assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, false, 'a partly booked sale stays blocked');
+    ledger.annotateFillsByOrderId('sold', { bodyBookedSize: 0.9 });
+    assert.equal((await engine.reconcilePlacementIntent(id, 'adopt')).success, true);
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(executor.getPendingCounts().total, 0);
+  });
   it('retains the intent after persistence failure and permits an idempotent retry', async () => {
     seedBody();
     const id = await makeIntent('body_tp', { bodyId: 'body-1' });

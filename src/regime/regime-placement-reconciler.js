@@ -158,6 +158,14 @@ const createPlacementReconciler = ({
    * @returns {PlacementAdoption}
    */
   const adoptBodyTpPlacement = (intent, found) => {
+    // A kill after the body saved this order but before the intent was released:
+    // startup books a sale made while down from the body, so the order has
+    // nothing left to own. Only a closed order booked in full qualifies.
+    const booking = fillLedger.getSellBooking(found.orderId);
+    if (booking?.hasMarker && found.filledSize > 0 && booking.bookedSize + 1e-8 >= found.filledSize
+      && (isFilledStatus(found) || isCancelledStatus(found))) {
+      return { success: true, tracked: false, message: 'The take-profit already sold and its sale is booked; placements resume' };
+    }
     const body = (positionState.celestialBodies || []).find(b => b.id === intent.bodyId);
     if (!body) return { success: false, error: 'No position owner exists for this placement; the intent remains unresolved' };
     if (body.tpOrderId && body.tpOrderId !== found.orderId) return { success: false, error: 'The position already owns another TP; reconcile the exchange orders before adopting this placement' };

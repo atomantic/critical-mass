@@ -739,6 +739,18 @@ describe('advancing buy retries book every unbooked tranche (#1021)', () => {
     assert.equal(boundRecoveredBuyRows(batch, [batch[1]], [], 'o', consumption(0.03)).batch.length, 2);
   });
 
+  it('applies the same bound to a replay that ingested nothing (#3165)', () => {
+    const body = { buyOrders: [{ orderId: 'o', assetQty: 0.01 }] };
+    const rows = [row('b', 0.01)];
+    const consumption = (size) => ({ size, consumedQty: undefined });
+    // The body already holds the whole order: a saved body whose rows were never annotated.
+    const replay = boundRecoveredBuyRows(rows, [], [body], 'o', consumption(0.01));
+    assert.deepEqual([replay.batch, replay.withheldQty], [[], 0.01]);
+    // Ingested but never booked: the tranches fall short by exactly this row.
+    assert.equal(boundRecoveredBuyRows(rows, [], [body], 'o', consumption(0.02)).batch.length, 1);
+    assert.equal(boundRecoveredBuyRows(rows, [], [], 'o', consumption(0.01)).batch.length, 1);
+  });
+
   it('shrinks a partially filled ladder rung by the recovered tranche too', async () => {
     const orderId = 'ladder-advancing-retry';
     let failCancel = false;
