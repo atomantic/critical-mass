@@ -25,7 +25,10 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
     setUpdating(true)
     try {
       const params = computeAggressivenessParams(level, presets)
-      const updates = { aggressiveness: level, ...params }
+      // Turn Auto-follow off explicitly: in dry-run it moves the level in memory
+      // only, so the clicked level can equal the saved one, which the server
+      // would not count as a manual change.
+      const updates = { aggressiveness: level, ...params, ...(autoFollowOn ? { aggressivenessAutoFollow: false } : {}) }
 
       const { kind, message } = await saveFundConfig(exchange, pairQuery, { regime: updates })
       if (kind === 'applied') {

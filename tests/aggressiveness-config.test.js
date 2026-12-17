@@ -92,6 +92,14 @@ describe('turning auto-follow off on a manual change', () => {
     assert.equal(level.valid, true);
     assert.equal(level.regimeUpdates.aggressivenessAutoFollow, true);
   });
+
+  it('turns auto-follow off with a manual apply of the saved level (a paper fund followed in memory only)', async () => {
+    await seed(onLevel('conservative', { aggressivenessAutoFollow: true }));
+    const result = save({ ...presets().conservative, aggressiveness: 'conservative', aggressivenessAutoFollow: false });
+    assert.equal(result.valid, true);
+    assert.equal(result.regimeUpdates.aggressivenessAutoFollow, false);
+    assert.equal(result.engineUpdates.aggressivenessAutoFollow, false);
+  });
 });
 
 describe('turning auto-follow on', () => {

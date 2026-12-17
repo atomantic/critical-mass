@@ -266,7 +266,7 @@ describe('manual level apply', () => {
   it('warns inline, before applying, that Auto-follow will turn off, and says so afterwards', async () => {
     const props = { config: { aggressiveness: 'moderate', aggressivenessAutoFollow: true }, exchange: 'coinbase',
       pairQuery: '?pair=BTC-USDC', presets, onConfigUpdate: vi.fn(), addToast: vi.fn() }
-    stubSave()
+    const fetchMock = stubSave().fetch
     render(<AggressivenessControl {...props} />)
     expect(screen.queryByText(/turns Auto-follow off/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
@@ -274,6 +274,23 @@ describe('manual level apply', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
     await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalled())
     expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'info', message: 'Auto-follow is now off.' }))
+    // Said explicitly: in dry-run Auto-follow moves the level in memory only, so
+    // the clicked level can equal the saved one and look like no change.
+    expect(JSON.parse(puts(fetchMock)[0][1].body)).toEqual({
+      regime: { aggressiveness: 'conservative', kFactor: 0.8, aggressivenessAutoFollow: false },
+    })
+  })
+
+  it('leaves Auto-follow out of a level save while it is off', async () => {
+    const props = { config: { aggressiveness: 'moderate' }, exchange: 'coinbase',
+      pairQuery: '?pair=BTC-USDC', presets, onConfigUpdate: vi.fn(), addToast: vi.fn() }
+    const fetchMock = stubSave().fetch
+    render(<AggressivenessControl {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
+    await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalled())
+    expect(JSON.parse(puts(fetchMock)[0][1].body)).toEqual({ regime: { aggressiveness: 'conservative', kFactor: 0.8 } })
+    expect(props.addToast).not.toHaveBeenCalled()
   })
 
   it('also says Auto-follow is off when the level is saved but not applied', async () => {
