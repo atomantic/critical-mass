@@ -16,6 +16,8 @@
  * orphaned imports (imported trades whose importKey is no longer in the history,
  * e.g. after a JSONL line was corrected) unless --allow-orphaned-imports is passed.
  */
+// First: a data directory set only in .env must apply before any module resolves paths.
+require('../src/runtime-env').loadRuntimeEnv()
 const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('../src/config/paths')

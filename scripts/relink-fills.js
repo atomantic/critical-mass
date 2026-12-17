@@ -13,6 +13,8 @@
  * --apply copies the ledger beside itself first and refuses a plan that does
  * not close.
  */
+// First: a data directory set only in .env must apply before any module resolves paths.
+require('../src/runtime-env').loadRuntimeEnv();
 const fs = require('node:fs');
 const { getFillLedgerPath } = require('../src/ledger/fill-ledger');
 const { atomicWriteSync } = require('../src/storage/durable-write');
