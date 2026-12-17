@@ -34,7 +34,7 @@ const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
 const { computeAdaptiveStaleMs } = require('./volatility-utils');
-const { allowsMacroLadderEntries, checkLadderCycleAndMacro, planAdmittedLadder } = require('./ladder-admission');
+const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
   getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, floorToCent, spendableQuote,
@@ -275,6 +275,10 @@ const createEntryEvaluator = ({
     if (/** @type {any[]} */ (positionState.pendingLadderOrders).length > 0) {
       return;
     }
+
+    // Without the full-history ATH and the candle metrics the floor and first
+    // rung would be guesses, and a placed ladder is not re-planned (#3161).
+    if (!isLadderHistoryLoaded(ctx.marketState)) return;
 
     // Check health
     const healthCheck = healthMonitor.canPlaceEntry();
@@ -657,6 +661,8 @@ const createEntryEvaluator = ({
       macroPaused: !allowsMacroEntries(),
       // A flash move holds only the buys after a cycle's first.
       scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
+      // Holds only a new ladder; rungs already resting are not waiting for it.
+      ladderHistoryPending: !positionState.pendingLadderOrders?.length && !isLadderHistoryLoaded(ctx.marketState),
     };
   };
 

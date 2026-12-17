@@ -23,7 +23,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
@@ -95,8 +95,8 @@ const make = (overrides = {}) => {
         return { orders: levels.map((level, i) => ({ orderId: `rung-${i}`, ...level })), failedCount: 0 };
       },
     }),
-    marketState: { spread: 0, atr5m: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
-        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, realizedVol: 0, volBaseline: 0, momentum: null },
+    marketState: { spread: 0, atr5m: 0, vwap: 100, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
+        volume24h: 0, trades: [], lastUpdate: 0, lastPrice: 100, bid: 99.95, ask: 100.05, atr1m: 0, ath: 100, athLastUpdate: 1, realizedVol: 0, volBaseline: 0, momentum: null },
     priceIncrement: 0.01,
     cycleResetGeneration: 0,
     flashCancelSweep: null,
@@ -126,6 +126,7 @@ const make = (overrides = {}) => {
       getState: () => ({ isDrawdownPaused: false }),
       checkCycleBuysLimit: () => ({ allowed: true, reason: null, shouldReset: false }),
       checkAssetCap: () => ({ allowed: true, reason: null }),
+      checkUSDCCap: () => ({ allowed: true, reason: null }),
     },
     ladderCalculator: { getSummary: () => 'summary' },
     getAdapter: () => live.adapter,
@@ -400,6 +401,34 @@ describe('createEntryEvaluator (issue #1980)', () => {
     calls.length = 0;
     await api.evaluateLadderEntry();
     assert.deepEqual(calls, ['captureEntryAdmission']);
+  });
+
+  it('a new ladder waits until the full price history has loaded, and the entry gate says so (#3161)', async () => {
+    const { api, calls, positionState, live } = make();
+    const placed = () => calls.some((call) => Array.isArray(call) && call[0] === 'placeLadderOrders');
+    const loaded = { ...live.marketState };
+    for (const missing of [{ ath: 0, athLastUpdate: 0 }, { athLastUpdate: 0 }, { atr1m: 0, vwap: 0 }]) {
+      live.marketState = { ...loaded, ...missing };
+      await api.evaluateLadderEntry();
+      assert.equal(placed(), false, JSON.stringify(missing));
+      assert.equal(api.getEntryGate().ladderHistoryPending, true);
+    }
+    assert.equal(positionState.ladderActive, false);
+
+    // Rungs restored on a restart rest as they are while the history reloads.
+    const restored = [{ orderId: 'r1', price: 99, sizeUsdc: 50, ladderIndex: 0 }];
+    positionState.pendingLadderOrders = restored;
+    await api.evaluateLadderEntry();
+    assert.equal(positionState.pendingLadderOrders, restored);
+    assert.equal(placed(), false);
+    assert.equal(api.getEntryGate().ladderHistoryPending, false);
+    positionState.pendingLadderOrders = [];
+
+    // A flat market has a real ATR of 0; VWAP shows its candles did load.
+    live.marketState = { ...loaded, atr1m: 0, vwap: 100 };
+    assert.equal(api.getEntryGate().ladderHistoryPending, false);
+    await api.evaluateLadderEntry();
+    assert.equal(placed(), true);
   });
 
   it('halts automatic entries at zero macro size, including a halt during preflight', async () => {

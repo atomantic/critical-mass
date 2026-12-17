@@ -107,6 +107,8 @@ const evaluateEntry = async (eng) => {
 const setPrice = (eng, price) => {
   const m = eng._getMarketState();
   m.lastPrice = price;
+  m.ath = price;
+  m.athLastUpdate = Date.now();
   m.bid = price - 0.01;
   m.ask = price + 0.01;
 };

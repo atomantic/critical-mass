@@ -41,5 +41,6 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   }
   if (entryGate?.macroPaused) return 'macro pause'
   if (reactive && entryGate?.scalingDisabled) return 'flash move pause'
+  if (!reactive && entryGate?.ladderHistoryPending) return 'waiting for price history'
   return null
 }

@@ -39,7 +39,7 @@ const make = (overrides = {}) => {
     adapter: { getOrder: async () => ({ filledSize: 0 }), getAccountBalance: async () => ({ available: '1000' }) },
     orderExecutor: {},
     marketState: {
-      lastPrice: 100, bid: 99, ask: 101, spread: 2, atr1m: 0, atr5m: 0, realizedVol: 0,
+      lastPrice: 100, ath: 100, athLastUpdate: Date.now(), bid: 99, ask: 101, spread: 2, atr1m: 0, atr5m: 0, realizedVol: 0,
       volBaseline: 0, vwap: 0, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,
       volume24h: 0, momentum: { magnitude: 0, direction: 'neutral' }, trades: [], lastUpdate: 0,
     },
@@ -330,6 +330,20 @@ describe('createOperatorActions (issue #1978)', () => {
       assert.match(refused.message, /Target price \$100\.00 must be below the current price \$100\.00/);
     }
     assert.equal(buildLadderFromMarket.mock.calls.length, 1);
+  });
+
+  it('refuses to preview or rebuild an ATH-based ladder while the ATH is unknown, unless a target price is given (#3161)', async () => {
+    const buildLadderFromMarket = mock.fn(() => ({ levels: [] }));
+    const { api, live } = make({ buildLadderFromMarket });
+    live.adapter = { getAccountBalance: async () => ({ available: '250' }) };
+    live.marketState = { ...live.marketState, ath: 60, athLastUpdate: 0 }; // a failed page left a partial high
+    for (const action of [api.previewLadder, api.rebuildLadder]) {
+      const refused = await action();
+      assert.equal(refused.success, false);
+      assert.match(refused.message, /all-time high is not known yet/);
+    }
+    assert.equal(buildLadderFromMarket.mock.calls.length, 0);
+    assert.equal((await api.previewLadder(undefined, { floorPrice: 80 })).success, true);
   });
 
   it('passes draft ladder settings to preview and refuses rebuild when live settings differ', async () => {

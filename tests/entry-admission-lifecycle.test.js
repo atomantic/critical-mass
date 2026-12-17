@@ -72,7 +72,7 @@ const makeEngine = async (pair, entryMode) => {
     maxOpenOrders: 50,
   });
   const m = eng._getMarketState();
-  Object.assign(m, { lastPrice: 100, bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01 });
+  Object.assign(m, { lastPrice: 100, ath: 100, athLastUpdate: Date.now(), bid: 99.99, ask: 100.01, atr1m: 0.5, volBaseline: 0.01, realizedVol: 0.01 });
   return { eng, adapter };
 };
 

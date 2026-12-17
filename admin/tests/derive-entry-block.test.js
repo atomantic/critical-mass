@@ -37,6 +37,7 @@ describe('deriveEntryBlock', () => {
     [{ entryGate: { insufficientFundsUntil: NOW + 30000 } }, 'insufficient funds (30s)'],
     [{ entryGate: { macroPaused: true } }, 'macro pause'],
     [{ entryGate: { scalingDisabled: true } }, 'flash move pause'],
+    [{ entryMode: 'ladder', entryGate: { ladderHistoryPending: true } }, 'waiting for price history'],
   ])('reports %o as %s', (patch, reason) => {
     expect(derive(patch)).toBe(reason)
   })
@@ -49,6 +50,10 @@ describe('deriveEntryBlock', () => {
     const stopped = { isRunning: false, risk: { isDrawdownPaused: true } }
     expect(derive(stopped)).toBeNull()
     expect(derive({ ...stopped, placementIntents: [{ needsAttention: true }] })).toBe('unresolved order placement')
+  })
+
+  it('ignores missing ladder price history for single orders', () => {
+    expect(derive({ entryGate: { ladderHistoryPending: true } })).toBeNull()
   })
 
   it('ignores single-order pauses for a ladder, an expired spread pause and scaled TREND', () => {
