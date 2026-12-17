@@ -45,7 +45,8 @@ const normalizeIntervalConfig = (config) => ({
  */
 const getRetainedFundStateConflict = (exchange, pair) => {
   const fundDir = fundPaths.resolveFundDataDir(exchange, pair);
-  if (!fundPaths.FUND_STATE_FILENAMES.some((name) => fs.existsSync(path.join(fundDir, name)))) return null;
+  // A paper fund keeps its whole history in dry-run-state.json (#3170).
+  if (![...fundPaths.FUND_STATE_FILENAMES, 'dry-run-state.json'].some((name) => fs.existsSync(path.join(fundDir, name)))) return null;
   const message = `Fund data for ${exchange}/${pair} already exists at data/${exchange}/${pair}/. Move or archive that directory (or choose another pair) before re-adding.`;
   return Object.assign(new Error(message), { code: 'FUND_STATE_EXISTS' });
 };
