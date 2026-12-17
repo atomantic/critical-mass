@@ -212,11 +212,65 @@ describe('recommended level', () => {
       const { recommendation } = controller.getStatus();
       assert.equal(recommendation?.level, null);
       assert.equal(typeof recommendation?.reason, 'string');
-      assert.equal(controller.isUptrend(), false);
+      // A failed macro (hourly) update does not discard the daily trend the sizing getters use.
+      assert.equal(controller.isUptrend(), ok === false);
       assert.deepEqual(saves, []);
       assert.deepEqual(events, []);
       assert.deepEqual(config, before);
     }
+  });
+
+  it('keeps sizing from the daily trend when the macro update fails', async () => {
+    const { controller } = setup({
+      config: { aggressivenessAutoFollow: false, autoAggressivenessEnabled: true, ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative },
+      candles: CANDLES.rising, allocated: 900,
+    });
+    await controller.refresh(true);
+    await controller.refresh(false);
+    assert.equal(controller.getStatus().recommendation?.level, null);
+    assert.equal(controller.isUptrend(), true);
+    assert.equal(controller.getPaceMultiplier(), 1);
+    assert.equal(controller.getLadderShare(), 1);
+  });
+
+  it('does not step the cash gate on a refresh without a wallet reading', async () => {
+    const { controller, state } = setup({ config: { aggressivenessAutoFollow: false }, spendable: 100 });
+    await controller.refresh(true);
+    assert.equal(controller.getStatus().recommendation?.level, 'conservative');
+    state.spendable = null;
+    await controller.refresh(true);
+    const { recommendation, used } = controller.getStatus();
+    assert.equal(used, 0, 'shown and sized with the cap alone');
+    assert.equal(recommendation?.level, 'conservative', 'the gate keeps its last state');
+    assert.equal(recommendation?.cashLowered, true);
+    assert.equal(recommendation?.reason,
+      'Conservative: 2 of 3 long-term trend signals are up, lowered one level because most cash was used at the last wallet check');
+    state.spendable = 1000;
+    await controller.refresh(true);
+    assert.equal(controller.getStatus().recommendation?.level, 'moderate', 'a real reading releases it');
+  });
+
+  it('does not raise a following fund without a wallet reading unless the trend is up', async () => {
+    const conservative = { ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative, aggressiveness: 'conservative' };
+    // First refresh after a restart: no gate state, no wallet.
+    const held = setup({ config: conservative, spendable: null });
+    await held.controller.refresh(true);
+    assert.equal(held.controller.getStatus().recommendation?.level, 'moderate');
+    assert.deepEqual(held.saves, []);
+    assert.equal(held.config.aggressiveness, 'conservative');
+    held.state.spendable = 1000;
+    await held.controller.refresh(true);
+    assert.equal(held.config.aggressiveness, 'moderate', 'raised once the wallet is read');
+
+    const up = setup({ config: conservative, spendable: null, candles: CANDLES.rising });
+    await up.controller.refresh(true);
+    assert.equal(up.config.aggressiveness, 'maximum', 'an uptrend may raise without a reading');
+
+    const down = setup({
+      config: { ...DEFAULT_AGGRESSIVENESS_PRESETS.maximum, aggressiveness: 'maximum' }, spendable: null, candles: CANDLES.falling,
+    });
+    await down.controller.refresh(true);
+    assert.equal(down.config.aggressiveness, 'conservative', 'lowering is always allowed');
   });
 
   it('is inactive with a reason when macro or long-term bias is off', async () => {
@@ -353,6 +407,26 @@ describe('auto-follow', () => {
     assert.deepEqual(changed(events), []);
     assert.equal(logs.warn.length, 1);
     assert.match(logs.warn[0], /disk full/);
+  });
+
+  it('reports the current auto-follow failure until a follow succeeds or has nothing to do', async () => {
+    const { controller, state } = setup({ candles: CANDLES.rising });
+    assert.equal(controller.getStatus().lastError, null);
+    state.saveError = new Error('disk full');
+    await controller.refresh(true);
+    assert.match(String(controller.getStatus().lastError), /disk full/);
+    state.saveError = null;
+    await controller.refresh(true);
+    assert.equal(controller.getStatus().lastError, null, 'cleared by a successful follow');
+
+    const broken = presets();
+    broken.maximum.minIntervalMs = broken.maximum.maxIntervalMs + 1;
+    const invalid = setup({ candles: CANDLES.rising, presets: broken });
+    await invalid.controller.refresh(true);
+    assert.match(String(invalid.controller.getStatus().lastError), /minIntervalMs/);
+    invalid.state.candles = CANDLES.moderate;
+    await invalid.controller.refresh(true);
+    assert.equal(invalid.controller.getStatus().lastError, null, 'cleared by a follow with nothing to do');
   });
 
   it('emits aggressiveness_changed once per change with from, to and reason', async () => {
@@ -505,7 +579,7 @@ describe('sizing getters', () => {
     await controller.refresh(true);
     const status = controller.getStatus();
     assert.deepEqual(Object.keys(status).sort(), [
-      'active', 'advisory', 'autoFollow', 'currentLevel', 'inactiveReason', 'pacing', 'recommendation', 'used',
+      'active', 'advisory', 'autoFollow', 'currentLevel', 'inactiveReason', 'lastError', 'pacing', 'recommendation', 'used',
     ]);
     assert.deepEqual(Object.keys(status.recommendation ?? {}).sort(), [
       'asOf', 'cashLowered', 'distancePct', 'level', 'reason', 'sma200', 'sma50', 'target', 'trendLevel', 'votes',
@@ -554,6 +628,20 @@ describe('engine wiring (real config file)', () => {
   const paths = require('../src/config/paths');
   const configUtils = require('../src/config/config-utils');
   const { createIsolatedDataDir } = require('./test-data-dir');
+  // Lets a test change the file just after the engine reads its saved config,
+  // as a gateway save landing between that read and the write would. Installed
+  // before the engine module captures getRegimeConfig.
+  /** @type {null | ((pair: string) => void)} */
+  let afterSavedRead = null;
+  const realGetRegimeConfig = configUtils.getRegimeConfig;
+  configUtils.getRegimeConfig = (exchange, fundPair) => {
+    const result = realGetRegimeConfig(exchange, fundPair);
+    const hook = afterSavedRead;
+    afterSavedRead = null;
+    hook?.(/** @type {string} */ (fundPair));
+    return result;
+  };
+  after(() => { configUtils.getRegimeConfig = realGetRegimeConfig; });
   const { createRegimeEngine } = require('../src/regime/regime-engine');
   const { prepareConfigUpdate, persistConfigUpdate } = require('../src/routes/config-update');
   const { tradeEvents } = require('../src/trade-events');
@@ -574,12 +662,12 @@ describe('engine wiring (real config file)', () => {
     isolated.cleanup();
   });
 
-  const PAIRS = ['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC', 'ADA-USDC'];
+  const PAIRS = ['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'XRP-USDC', 'ADA-USDC', 'DOT-USDC', 'LTC-USDC', 'AVAX-USDC'];
   /**
    * A live fund on Moderate with auto-follow on, a running engine whose macro
    * supplies `candles`, and a wallet read the test releases by hand.
    */
-  const makeFund = async (/** @type {{timestamp: number, close: number}[]} */ candles) => {
+  const makeFund = async (/** @type {{timestamp: number, close: number}[]} */ candles, dryRun = false) => {
     const fundPair = /** @type {string} */ (PAIRS.shift());
     await configUtils.updateFundConfigAsync(EX, fundPair, {
       productId: fundPair,
@@ -589,7 +677,7 @@ describe('engine wiring (real config file)', () => {
         maxUsdcDeployed: 1000, baseSizeUsdc: 40,
       },
     });
-    const engine = createRegimeEngine(EX, fundPair, { productId: fundPair, dryRun: false });
+    const engine = createRegimeEngine(EX, fundPair, { productId: fundPair, dryRun });
     engines.push(engine);
     const wallet = deferred();
     engine._test.setAdapter({ getAccountBalance: () => wallet.promise });
@@ -657,6 +745,44 @@ describe('engine wiring (real config file)', () => {
     assert.equal(engine._getConfig().aggressiveness, 'aggressive');
     assert.equal(engine._getConfig().kFactor, aggressive.kFactor);
     assert.deepEqual(events, []);
+  });
+
+  it('writes nothing when the saved config turns Auto-follow off between the read and the save', async (t) => {
+    withNow(t);
+    const { engine, wallet, events, pair } = await makeFund(CANDLES.rising);
+    const refreshing = engine._test.refreshAggressiveness(true);
+    await tick();
+    // The next saved-config read returns Auto-follow on; the file then flips off
+    // before the save takes the lock.
+    afterSavedRead = (readPair) => configUtils.updateRegimeConfig(EX, readPair, { aggressivenessAutoFollow: false });
+    wallet.resolve({ available: '1010' });
+    await refreshing;
+    assert.equal(afterSavedRead, null, 'the controller read the saved config');
+    const saved = configUtils.getRegimeConfig(EX, pair);
+    assert.equal(saved.aggressiveness, 'moderate');
+    assert.equal(saved.aggressivenessAutoFollow, false);
+    assert.equal(engine._getConfig().aggressiveness, 'moderate');
+    assert.deepEqual(events, []);
+  });
+
+  it('recomputes the cached level when the engine applies a config update', async () => {
+    const { engine } = await makeFund(CANDLES.rising);
+    assert.equal(engine.getStatus().aggressiveness.currentLevel, 'moderate');
+    engine.updateConfig({ ...configUtils.getAggressivenessPresets().conservative, aggressiveness: 'conservative', aggressivenessAutoFollow: false });
+    assert.equal(engine.getStatus().aggressiveness.currentLevel, 'conservative');
+  });
+
+  it('a dry-run reset undoes a paper level change and recomputes the cached level', async (t) => {
+    withNow(t);
+    const { engine, pair } = await makeFund(CANDLES.rising, true);
+    await engine._test.refreshAggressiveness(true);
+    assert.equal(engine._getConfig().aggressiveness, 'maximum', 'dry-run follows in memory');
+    assert.equal(configUtils.getRegimeConfig(EX, pair).aggressiveness, 'moderate', 'and never on disk');
+    assert.equal(engine.resetDryRun(), true);
+    const saved = configUtils.getRegimeConfig(EX, pair);
+    assert.equal(engine._getConfig().aggressiveness, 'moderate');
+    for (const key of PRESET_KEYS) assert.equal(engine._getConfig()[key], saved[key], key);
+    assert.equal(engine.getStatus().aggressiveness.currentLevel, 'moderate');
   });
 
   it('writes nothing when the engine stops during a refresh', async (t) => {

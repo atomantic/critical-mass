@@ -147,8 +147,8 @@ const createAggressivenessController = ({
   let trend = null;
   /** @type {Recommendation|null} */
   let recommendation = null;
-  /** @type {string|null} Last apply warning, so a lasting fault logs once */
-  let lastWarning = null;
+  /** @type {string|null} The current auto-follow validation or save failure; logged once */
+  let lastError = null;
 
   const isFollowing = () => config.aggressivenessAutoFollow === true;
 
@@ -192,47 +192,64 @@ const createAggressivenessController = ({
   });
 
   /**
-   * @param {TrendResult|null} result - null when the macro update failed
+   * @param {TrendResult} result
+   * @param {boolean} ok - false when the macro update failed
+   * @param {boolean} walletKnown - false when the wallet read failed: the cap-alone
+   *   used figure must not step the cash gate, so its last state applies
    * @param {number} used
    * @returns {Recommendation}
    */
-  const recommend = (result, used) => {
-    if (!result) return unavailable('No recommendation: the latest market data update failed');
+  const recommend = (result, ok, walletKnown, used) => {
+    if (!ok) return unavailable('No recommendation: the latest market data update failed', result.asOf);
     if (!result.ready) {
       return result.reason === 'stale'
         ? unavailable('No recommendation: the newest daily close is more than 3 days old', result.asOf)
         : unavailable(`No recommendation yet: fewer than ${MIN_CLOSES} days of daily closes`);
     }
     const trendLevel = /** @type {Level} */ (result.level);
-    const gated = cashGate(trendLevel, used, trendIsUp(result));
+    const gated = walletKnown
+      ? cashGate(trendLevel, used, trendIsUp(result))
+      : cashGate.peek(trendLevel, trendIsUp(result));
     let reason = `${label(gated.level)}: ${explainTarget(result)}`;
     if (AGGRESSIVENESS_LEVELS.indexOf(trendLevel) < AGGRESSIVENESS_LEVELS.indexOf(/** @type {Level} */ (result.target))) {
       reason += ' (waiting for the trend to hold)';
     }
-    if (gated.lowered) reason += `, lowered one level because ${Math.round(used * 100)}% of cash is used`;
+    if (gated.lowered) {
+      reason += walletKnown
+        ? `, lowered one level because ${Math.round(used * 100)}% of cash is used`
+        : ', lowered one level because most cash was used at the last wallet check';
+    }
     return {
       level: gated.level, trendLevel, target: result.target, cashLowered: gated.lowered, reason,
       votes: result.votes, distancePct: result.distancePct, sma50: result.sma50, sma200: result.sma200, asOf: result.asOf,
     };
   };
 
-  /** @param {string} message @param {Record<string, any>} data */
-  const warnOnce = (message, data) => {
-    if (message === lastWarning) return;
-    lastWarning = message;
-    logger.warn(message, data);
+  /** @param {string} error @param {Record<string, any>} data */
+  const reportError = (error, data) => {
+    if (error !== lastError) logger.warn(`⚠️ [${exchange}] Auto-follow on ${pair}: ${error}`, data);
+    lastError = error;
   };
 
   /**
    * Auto-follow: put the fund on the recommended level, or keep it on its held
-   * level's current preset values while there is no recommendation. Synchronous
-   * from the memory check to the memory update.
+   * level's current preset values while there is no recommendation. Without a
+   * wallet reading it may lower the level but raises it only in an uptrend.
+   * Synchronous from the memory check to the memory update.
    * @param {Record<string, Record<string, number>>} presets
+   * @param {boolean} walletKnown
    */
-  const follow = (presets) => {
-    if (!isFollowing()) return;
+  const follow = (presets, walletKnown) => {
+    if (!isFollowing()) {
+      lastError = null;
+      return;
+    }
     const held = isLevel(config.aggressiveness) ? config.aggressiveness : null;
-    const to = recommendation?.level ?? held;
+    let to = recommendation?.level ?? held;
+    if (!walletKnown && held && to && !trendIsUp(trend)
+      && AGGRESSIVENESS_LEVELS.indexOf(to) > AGGRESSIVENESS_LEVELS.indexOf(held)) {
+      to = held;
+    }
     const preset = to ? presets[to] : null;
     if (!to || !preset) return;
 
@@ -247,7 +264,7 @@ const createAggressivenessController = ({
     }
     if (config.aggressiveness !== to) updates.aggressiveness = to;
     if (Object.keys(updates).length === 0) {
-      lastWarning = null;
+      lastError = null;
       return;
     }
 
@@ -259,8 +276,7 @@ const createAggressivenessController = ({
     }
     const validation = validateRegimeConfig(resulting);
     if (!validation.valid) {
-      warnOnce(`⚠️ [${exchange}] Auto-follow did not apply ${label(to)} to ${pair}: ${validation.errors.join('; ')}`,
-        { pair, to, errors: validation.errors });
+      reportError(`the ${label(to)} preset is invalid: ${validation.errors.join('; ')}`, { pair, to, errors: validation.errors });
       return;
     }
 
@@ -272,14 +288,15 @@ const createAggressivenessController = ({
     // No await from here to the memory update: an operator save that landed
     // before this read wins, and saveConfig re-checks under the write lock.
     try {
-      if (readSavedConfig()?.aggressivenessAutoFollow !== true) return;
-      if (!isDryRun && saveConfig(updates) === false) return;
+      if (readSavedConfig()?.aggressivenessAutoFollow !== true || (!isDryRun && saveConfig(updates) === false)) {
+        lastError = null; // The operator turned Auto-follow off: nothing to do.
+        return;
+      }
     } catch (err) {
-      warnOnce(`⚠️ [${exchange}] Auto-follow could not save ${label(to)} for ${pair}; level unchanged: ${err.message}`,
-        { pair, to, error: err.message });
+      reportError(`could not save ${label(to)}, level unchanged: ${err.message}`, { pair, to, error: err.message });
       return;
     }
-    lastWarning = null;
+    lastError = null;
     Object.assign(config, updates);
     currentLevel = levelOf(presets);
     logger.info(`🎚️ [${exchange}] Aggressiveness ${from} → ${to} (Auto-follow, ${pair}): ${reason}`,
@@ -332,8 +349,10 @@ const createAggressivenessController = ({
       reading = null;
     }
     if (!isRunning()) return;
-    // A failed or missing reading clears the cached one: the cap alone is used.
-    spendable = isFiniteNumber(reading) ? reading : null;
+    // A failed or missing reading clears the cached one: the cap alone is used
+    // for display and sizing, but does not step the cash gate.
+    const walletKnown = isFiniteNumber(reading);
+    spendable = walletKnown ? reading : null;
     const macro = getMacroRegime();
     if (!isActive() || !macro) {
       clear();
@@ -341,9 +360,11 @@ const createAggressivenessController = ({
     }
     const presets = getPresets();
     currentLevel = levelOf(presets);
-    trend = ok ? computeTrendLevel(macro.getDailyCandles(), now()) : null;
-    recommendation = recommend(trend, getUsed());
-    follow(presets);
+    // The daily trend has its own stale check and feeds the sizing getters even
+    // when the (hourly) macro update failed; only the recommendation needs it.
+    trend = computeTrendLevel(macro.getDailyCandles(), now());
+    recommendation = recommend(trend, ok, walletKnown, getUsed());
+    follow(presets, walletKnown);
     observeAdvisory();
   };
 
@@ -406,6 +427,7 @@ const createAggressivenessController = ({
       multiplier: getPaceMultiplier(),
       ladderShare: getLadderShare(),
     },
+    lastError,
     advisory: isActive() && !isFollowing() ? suggestion : null,
   });
 

@@ -174,6 +174,19 @@ describe('createCashGate', () => {
     const gate = createCashGate();
     assert.deepEqual(gate('conservative', 0.9, false), { level: 'conservative', lowered: false });
   });
+
+  it('peek applies the last state without stepping it', () => {
+    const gate = createCashGate();
+    assert.deepEqual(gate.peek('moderate', false), { level: 'moderate', lowered: false }, 'a fresh gate is released');
+    gate('moderate', 0.8, false);
+    assert.deepEqual(gate.peek('moderate', false), { level: 'conservative', lowered: true });
+    assert.deepEqual(gate.peek('aggressive', true), { level: 'aggressive', lowered: false }, 'an uptrend never lowers');
+    // Peeking with an uptrend did not clear it, so 0.70 still holds it on.
+    assert.deepEqual(gate('moderate', 0.70, false), { level: 'conservative', lowered: true });
+    gate('moderate', 0.5, false);
+    assert.deepEqual(gate.peek('moderate', false), { level: 'moderate', lowered: false });
+    assert.deepEqual(gate.peek('conservative', false), { level: 'conservative', lowered: false });
+  });
 });
 
 /** Number of trend votes in a ready result. */

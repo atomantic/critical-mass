@@ -223,7 +223,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    * @param {import('../types').Candle[]} candles
    */
   const computeBias = (price, candles) => {
-    const cutoff = Date.now() - Math.max(MIN_BIAS_WINDOW_DAYS, config.longTermLookbackDays || 365) * DAY_MS;
+    const windowDays = Math.max(MIN_BIAS_WINDOW_DAYS, config.longTermLookbackDays || 365);
+    if (windowDays >= (longTermOptions?.lookbackDays ?? 0)) return computeDepressionScore(price, candles);
+    const cutoff = Date.now() - windowDays * DAY_MS;
     return computeDepressionScore(price, candles.filter(c => c.timestamp >= cutoff));
   };
 

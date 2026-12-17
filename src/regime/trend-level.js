@@ -115,22 +115,26 @@ const computeTrendLevel = (candles, nowMs) => {
 /**
  * Cash adjustment with hysteresis: lowers the level one step once used cash
  * reaches GATE_ON, holds until it falls below GATE_OFF. An uptrend (3 votes)
- * never lowers the level and clears the gate.
- * @returns {(level: Level, used: number, uptrend: boolean) => {level: Level, lowered: boolean}}
+ * never lowers the level and clears the gate. `peek(level, uptrend)` applies
+ * the last state without stepping it, for a reading with no trustworthy
+ * used-cash figure.
+ * @returns {((level: Level, used: number, uptrend: boolean) => {level: Level, lowered: boolean})
+ *   & {peek: (level: Level, uptrend: boolean) => {level: Level, lowered: boolean}}}
  */
 const createCashGate = () => {
   let engaged = false;
-  return (level, used, uptrend) => {
-    if (uptrend) {
-      engaged = false;
-      return { level, lowered: false };
-    }
-    if (used >= GATE_ON) engaged = true;
-    else if (used < GATE_OFF) engaged = false;
+  const apply = (/** @type {Level} */ level, /** @type {boolean} */ uptrend) => {
     const index = AGGRESSIVENESS_LEVELS.indexOf(level);
-    if (!engaged || index <= 0) return { level, lowered: false };
+    if (uptrend || !engaged || index <= 0) return { level, lowered: false };
     return { level: AGGRESSIVENESS_LEVELS[index - 1], lowered: true };
   };
+  const step = (/** @type {Level} */ level, /** @type {number} */ used, /** @type {boolean} */ uptrend) => {
+    if (uptrend) engaged = false;
+    else if (used >= GATE_ON) engaged = true;
+    else if (used < GATE_OFF) engaged = false;
+    return apply(level, uptrend);
+  };
+  return Object.assign(step, { peek: apply });
 };
 
 module.exports = { computeTrendLevel, createCashGate, MIN_CLOSES, CONFIRM_UP_CLOSES, DEEP_BELOW, GATE_ON, GATE_OFF };

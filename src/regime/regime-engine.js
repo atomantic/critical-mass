@@ -78,6 +78,7 @@ const { createTtlStore } = require('../storage/ttl-store');
 const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const {
   normalizeOrderStatusToFillData, makeFillDedupKey, isStrandedDustBody, spendableQuote, createQuoteBalanceReader,
+  sumRestingBuyHolds,
 } = require('./regime-pure-helpers');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
@@ -794,8 +795,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   // Aggressiveness controller: the recommended level, Auto-follow and the
   // Cash Pacing getters. The wallet reading matches the entry code's (the paper
-  // balance in dry-run). Resting holds count only this fund's own buys: other
-  // funds may share the wallet.
+  // balance in dry-run).
   const readQuoteBalance = createQuoteBalanceReader({
     isDryRun, config, getAllocatedCapital: () => getAllocatedCapital(),
     getOrderExecutor: () => orderExecutor, getAdapter: () => adapter, lookupOrNull,
@@ -805,8 +805,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getPresets: getAggressivenessPresets,
     getMacroRegime: () => macroRegime,
     getAllocatedCapital: () => getAllocatedCapital(),
-    getRestingHolds: () => [...orderExecutor.getPendingEntries().values(), ...orderExecutor.getPendingLadderOrders()]
-      .reduce((sum, order) => sum + (order.sizeUsdc || 0), 0),
+    getRestingHolds: () => sumRestingBuyHolds(orderExecutor),
     readSpendable: async () => {
       const balance = await readQuoteBalance(getQuoteCurrency(productId));
       const available = balance ? parseFloat(String(balance.available)) : NaN;
