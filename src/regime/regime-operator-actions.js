@@ -449,11 +449,12 @@ const createOperatorActions = ({
    * reconcile is already running) so a metrics-timer dust merge can't interleave
    * with an operator roll-up or the reconcile loop (#189). Nested callers that
    * already hold the lock (rollupAllBodies) reenter rather than self-deadlocking.
+   * Refused while a fill is being handled, as are Collapse All and a split (#3166).
    * @param {string} bodyId
    * @param {{targetId?: string, label?: string, canBegin?: () => boolean, deferPlacement?: boolean}} [opts]
    */
   const manualMergeBody = async (bodyId, opts = {}) =>
-    engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts));
+    engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts), { refuseDuringFill: true });
 
   /**
    * Collapse every celestial body into a single body with one TP order.
@@ -517,7 +518,7 @@ const createOperatorActions = ({
         mergedCount,
         ...(!refusal && { finalBody: lastResult?.mergedBody || null }),
       };
-    });
+    }, { refuseDuringFill: true });
   };
 
   // ── Body split (the reverse of a roll-up) ──────────────────────────────
@@ -753,7 +754,7 @@ const createOperatorActions = ({
     });
     if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
     return { success: true, tpPending, message, bodies: [summary(created), summary(body)] };
-  });
+  }, { refuseDuringFill: true });
 
   /**
    * Operator action: reset the accumulation cycle to re-enable buying after the

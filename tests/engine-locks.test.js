@@ -493,6 +493,38 @@ describe('createEngineLocks — ladder lock deadlock-freedom (#766)', () => {
   });
 });
 
+describe('createEngineLocks — refuseDuringFill (#3166)', () => {
+  const refuse = { refuseDuringFill: true };
+
+  it('refuses a merge while a fill is being handled, with an operator message', async () => {
+    const locks = createEngineLocks({ fillPollMs: 1 });
+    const gate = deferred();
+    const fill = locks.withFillGate(() => gate.promise);
+    const refused = await locks.withMergeLock(async () => assert.fail('must not run'), refuse);
+    assert.deepEqual(refused, { success: false, message: 'An order fill is being processed — try again in a few seconds' });
+    gate.resolve();
+    await fill;
+    assert.equal(await locks.withMergeLock(async () => 'ran', refuse), 'ran');
+  });
+
+  it('a nested merge ignores a fill waiting on this hold, but stops once one outwaited it', async () => {
+    const locks = createEngineLocks({ fillWaitMs: 30, fillPollMs: 1, logWarn() {} });
+    const gate = deferred();
+    const entered = deferred();
+    /** @type {Promise<any>|undefined} */
+    let fill;
+    await locks.withMergeLock(async () => {
+      fill = locks.withFillGate(() => { entered.resolve(); return gate.promise; });
+      assert.equal(await locks.withMergeLock(async () => 'nested', refuse), 'nested');
+      await entered.promise;
+      const refused = await locks.withMergeLock(async () => assert.fail('must not run'), refuse);
+      assert.equal(refused.success, false);
+    }, refuse);
+    gate.resolve();
+    await fill;
+  });
+});
+
 describe('createEngineLocks — backup fence (#1945)', () => {
 
   it('parks new top-level writers until release, while a nested writer runs through', async () => {
