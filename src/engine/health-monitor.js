@@ -498,6 +498,13 @@ const AUTHENTICATED_REST_METHODS = new Set([
 ]);
 
 /**
+ * The exchange's own auth check timed out or was unreachable, which Coinbase
+ * reports as a 403 carrying the gRPC error. Matches the gRPC wording only: a
+ * bare "unavailable" also appears in genuine denials.
+ */
+const AUTH_SERVICE_OUTAGE = /DeadlineExceeded|context deadline exceeded|code\s*=\s*Unavailable\b/i;
+
+/**
  * Detect an authentication / authorization denial from a thrown adapter error:
  * a rejected API key or (the common case here) a server IP that is not on the
  * exchange's allowlist. Distinct from a transient error — it won't self-heal,
@@ -508,17 +515,19 @@ const AUTHENTICATED_REST_METHODS = new Set([
  * whether surfaced on err.status, err.responseData.code, or embedded in the
  * message. Deliberately does NOT match 40401 NOT_FOUND (a routine
  * order-not-found), which would otherwise pause the engine on every stale
- * cancel.
+ * cancel. Nor does it match a 401/403 that reports an outage of the exchange's
+ * auth service: that clears by itself, so it counts as an ordinary REST error.
  * @param {any} err
  * @returns {boolean}
  */
 const isAuthDeniedError = (err) => {
-  const httpStatus = err?.status ?? err?.statusCode ?? err?.response?.status;
-  if (httpStatus === 401 || httpStatus === 403) return true;
   const code = Number(err?.responseData?.code ?? err?.code);
   if (code === 40101 || code === 40103 || code === 40104) return true;
   const msg = err?.message || '';
   if (/\bcode:\s*4010[134]\b/.test(msg)) return true;
+  if (AUTH_SERVICE_OUTAGE.test(msg)) return false;
+  const httpStatus = err?.status ?? err?.statusCode ?? err?.response?.status;
+  if (httpStatus === 401 || httpStatus === 403) return true;
   return /unauthorized|not\s*authenticated|ip[_\s-]*illegal|ip\s*address\s*not\s*(?:whitelist|allow)|not\s*(?:whitelist|allow)(?:ed|listed)|invalid\s*api[_\s-]*key/i.test(msg);
 };
 
