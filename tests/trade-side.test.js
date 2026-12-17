@@ -61,7 +61,7 @@ describe('Coinbase trade side', () => {
     const { socket } = open(t, 'coinbase', 'BTC-USD', { onOrderUpdate: (order) => orders.push(order) });
     socket.receive(JSON.stringify({
       channel: 'user',
-      events: [{ type: 'update', orders: [{ order_id: 'o1', product_id: 'BTC-USD', order_side: 'BUY', side: 'BUY', status: 'OPEN' }] }],
+      events: [{ type: 'update', orders: [{ order_id: 'o1', product_id: 'BTC-USD', order_side: 'BUY', status: 'OPEN' }] }],
     }));
     assert.equal(orders.length, 1);
     assert.equal(String(orders[0].side).toLowerCase(), 'buy');

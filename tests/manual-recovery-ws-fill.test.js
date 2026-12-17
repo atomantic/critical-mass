@@ -160,10 +160,10 @@ describe('WS fill of a manual recovery buy (#3128)', () => {
     assert.equal(eng.getFillLedger().getFillsForOrder(orderId).length, 0, 'settlement is left to checkPendingBuy');
   });
 
-  it('still books an untracked buy that is not a manual recovery', async (t) => {
+  it('still books the fund\'s own entry while a manual recovery is pending', async (t) => {
     const clock = useVirtualClock(t);
     const productId = 'SOL-USDC';
-    const orderId = 'untracked-buy';
+    const orderId = 'engine-entry';
     const fills = { [orderId]: [buyFill(orderId, productId, 'ub-t1', 2, 150)] };
     const { eng, store } = makeFund(productId, { fills });
     // A pending recovery on another order must not capture this one.
@@ -171,10 +171,12 @@ describe('WS fill of a manual recovery buy (#3128)', () => {
     store.recordRecoveryIntent(trade.id, { productId, size: 2, price: 150 });
     store.recordRecoveryBuy(trade.id, 'some-other-recovery', 150, 2);
 
+    eng._getPositionState().pendingEntryOrders = [{ orderId, price: 150, assetQty: 2, sizeUsdc: 300 }];
+
     await deliverWsEvent(clock, eng, filledEvent(orderId, 'another-client-id', 2, 150));
 
     const bodies = eng._getPositionState().celestialBodies;
-    assert.equal(bodies.length, 1, 'untracked non-recovery buy books a body as before');
+    assert.equal(bodies.length, 1, 'the fund\'s own entry books a body');
     assert.ok(bodies[0].sourceOrderIds.includes(orderId));
     assert.equal(eng.getFillLedger().getFillsForOrder(orderId).length, 1);
   });

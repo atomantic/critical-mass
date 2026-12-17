@@ -69,6 +69,7 @@ const makeExecutor = (over = {}) => ({
   markSettled: () => {},
   removeBodyTracking: () => {},
   handleOrderFill: () => {},
+  getPendingOrdersList: () => [],
   getPendingCounts: () => ({ total: 0 }),
   getPendingEntries: () => new Map(),
   getOrderPlacedAt: () => null,

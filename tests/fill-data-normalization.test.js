@@ -400,6 +400,7 @@ describe('Coinbase terminal fallback fee preservation (#2808)', () => {
       adapter: { getOrderFills: async () => [] },
     });
 
+    eng._getPositionState().pendingEntryOrders = [{ orderId: 'ws-buy-fee', price: 50000, assetQty: 0.01, sizeUsdc: 500 }];
     eng._test.handleWsOrderUpdate({
       orderId: 'ws-buy-fee', side: 'buy', status: 'FILLED',
       filledSize: 0.01, filledValue: 500, averageFilledPrice: 50000, totalFees: 0.35,

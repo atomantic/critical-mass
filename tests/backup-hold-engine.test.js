@@ -121,7 +121,10 @@ const fingerprint = (dir) => {
 
 describe('in-place backup hold with a real regime engine (#1945)', () => {
   for (const [route, deliver] of /** @type {const} */ ([
-    ['WebSocket', (eng, orderId) => eng._test.handleWsOrderUpdate(fillEvent(orderId))],
+    ['WebSocket', (eng, orderId) => {
+      eng._getPositionState().pendingEntryOrders.push({ orderId, price: 2000, assetQty: 0.01, sizeUsdc: 20 });
+      eng._test.handleWsOrderUpdate(fillEvent(orderId));
+    }],
     ['poll', (eng, orderId) => eng._test.handlePolledFill(orderId, fillEvent(orderId))],
   ])) {
     it(`a ${route} fill that arrives mid-pause parks, the pause confirms without waiting out the drain, and books once after resume`, async () => {

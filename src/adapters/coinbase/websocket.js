@@ -302,7 +302,8 @@ const createCoinbaseWebSocketFeed = (exchange, config) => {
   };
 
   /**
-   * Handle user channel events (orders, fills)
+   * Handle user channel events (orders, fills). The channel names its fields
+   * differently from the REST order payload; the REST names are a fallback.
    * @param {Object[]} events - User events
    */
   const handleUserEvent = (events) => {
@@ -312,20 +313,22 @@ const createCoinbaseWebSocketFeed = (exchange, config) => {
       for (const order of Array.isArray(event.orders) ? event.orders : []) {
         if (!order || typeof order !== 'object') continue;
         if (order.product_id !== config.productId) continue;
-        if (typeof order.side !== 'string' || !order.side) continue; // Skip orders without side info
+        const side = order.order_side ?? order.side;
+        if (typeof side !== 'string' || !side) continue; // Skip orders without side info
 
         const orderData = {
           orderId: order.order_id,
           clientOrderId: order.client_order_id,
           productId: order.product_id,
-          side: order.side.toLowerCase(),
+          side: side.toLowerCase(),
           status: order.status,
           orderType: order.order_type,
-          filledSize: parseFloat(order.filled_size || 0),
+          // NaN when absent: a cancel must not read as "nothing filled" by default.
+          filledSize: parseFloat(order.cumulative_quantity ?? order.filled_size),
           filledValue: parseFloat(order.filled_value || 0),
-          averageFilledPrice: parseFloat(order.average_filled_price || 0),
+          averageFilledPrice: parseFloat((order.avg_price ?? order.average_filled_price) || 0),
           totalFees: parseFloat(order.total_fees || 0),
-          createdTime: order.created_time,
+          createdTime: order.creation_time ?? order.created_time,
           completionPercentage: parseFloat(order.completion_percentage || 0),
         };
 
