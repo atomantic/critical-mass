@@ -39,6 +39,9 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (entryGate?.insufficientFundsUntil > now) {
     return `insufficient funds (${Math.ceil((entryGate.insufficientFundsUntil - now) / 1000)}s)`
   }
+  if (entryGate?.rejectedUntil > now) {
+    return `order rejected (${Math.ceil((entryGate.rejectedUntil - now) / 1000)}s)`
+  }
   if (entryGate?.macroPaused) return 'macro pause'
   if (reactive && entryGate?.scalingDisabled) return 'flash move pause'
   if (!reactive && entryGate?.ladderHistoryPending) return 'waiting for price history'

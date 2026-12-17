@@ -35,6 +35,7 @@ describe('deriveEntryBlock', () => {
     [{ health: { mode: 'SAFE' } }, 'health SAFE'],
     [{ regime: { mode: 'TREND' } }, 'TREND regime'],
     [{ entryGate: { insufficientFundsUntil: NOW + 30000 } }, 'insufficient funds (30s)'],
+    [{ entryGate: { rejectedUntil: NOW + 30000 } }, 'order rejected (30s)'],
     [{ entryGate: { macroPaused: true } }, 'macro pause'],
     [{ entryGate: { scalingDisabled: true } }, 'flash move pause'],
     [{ entryMode: 'ladder', entryGate: { ladderHistoryPending: true } }, 'waiting for price history'],

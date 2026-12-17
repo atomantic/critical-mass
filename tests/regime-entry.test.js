@@ -8,7 +8,7 @@
 // flash-cancel, admission and cap-alert suites that drive a real engine.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS } = require('../src/regime/regime-entry');
+const { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS } = require('../src/regime/regime-entry');
 const { createEngineLocks } = require('../src/engine/engine-locks');
 const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
@@ -23,7 +23,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
@@ -366,6 +366,63 @@ describe('createEntryEvaluator (issue #1980)', () => {
     assert.equal(calls.filter((call) => call === 'placeEntryBid').length, 1);
     // The second reactive pass captured admission, then stopped at the cooldown; the ladder likewise.
     assert.deepEqual(calls.slice(-2), ['captureReactiveEntryAdmission', 'captureEntryAdmission']);
+  });
+
+  /** Counts placement attempts over repeated evaluations, with a controllable clock. */
+  const countAttempts = async (entryMode, outcome, run) => {
+    const events = [];
+    const onTrade = (event) => { if (event.type === 'ladder_placed') events.push(event); };
+    const realNow = Date.now;
+    let now = 1_000_000;
+    const harness = make({ config: { ...REGIME_DEFAULTS, entryMode, minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50 } });
+    const attempts = { count: 0 };
+    const place = async () => { attempts.count++; return outcome; };
+    Object.assign(harness.live.orderExecutor, { placeEntryBid: place, placeLadderOrders: place });
+    const evaluate = async (times) => { for (let i = 0; i < times; i++) await harness.api.evaluateEntryTrigger(); };
+    Date.now = () => now;
+    tradeEvents.on('trade', onTrade);
+    try {
+      await run({ ...harness, evaluate, attempts, events, advance: (ms) => { now += ms; } });
+    } finally {
+      Date.now = realNow;
+      tradeEvents.off('trade', onTrade);
+    }
+  };
+
+  for (const [mode, outcome] of /** @type {const} */ ([
+    ['reactive', { success: false, errorMessage: 'ORDER_ENTRY_DISABLED' }],
+    ['ladder', { orders: [], failedCount: 2 }],
+  ])) {
+    it(`a clean ${mode} rejection pauses entries instead of re-sending on every tick (#3163)`, () => countAttempts(mode, outcome, async ({ api, evaluate, attempts, events, advance, positionState, calls }) => {
+      await evaluate(10);
+      assert.equal(attempts.count, 1);
+      assert.equal(api.getEntryGate().rejectedUntil, 1_000_000 + ENTRY_REJECTION_COOLDOWN_MS);
+      assert.equal(api.getEntryGate().insufficientFundsUntil, null);
+      assert.equal(positionState.ladderActive, false);
+      assert.equal(events.length, 0);
+      assert.ok(!calls.includes('saveLiveState'));
+      advance(ENTRY_REJECTION_COOLDOWN_MS);
+      await evaluate(10);
+      assert.equal(attempts.count, 2);
+    }));
+  }
+
+  it('an unadmitted or unresolved placement does not start the rejection pause (#3163)', async () => {
+    for (const [mode, outcome] of /** @type {const} */ ([
+      ['reactive', { success: false, notAdmitted: true }],
+      ['reactive', { success: false, pending: true, errorMessage: 'timeout' }],
+      ['ladder', { orders: [], failedCount: 0, notAdmitted: true }],
+      ['ladder', { orders: [], failedCount: 2, pending: true }],
+    ])) {
+      await countAttempts(mode, outcome, async ({ api, evaluate, attempts, events, positionState }) => {
+        await evaluate(2);
+        assert.equal(attempts.count, 2);
+        assert.equal(api.getEntryGate().rejectedUntil, null);
+        assert.equal(positionState.ladderActive, false);
+        assert.equal(events.length, 0);
+      });
+    }
   });
 
   it('a wallet below the minimum order pauses entries and logs once per low-balance episode', async () => {

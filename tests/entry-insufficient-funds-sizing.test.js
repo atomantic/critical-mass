@@ -168,7 +168,10 @@ describe('executeEntry risk-block logging', () => {
   const blockedLines = () => logLines.filter((l) => l.includes('Entry blocked'));
 
   it('logs a persistent block once per episode, and again after it clears', async () => {
-    const { eng, calls } = await makeEngine({ config: { maxAssetExposure: 1 } });
+    const { eng, calls } = await makeEngine({
+      config: { maxAssetExposure: 1 },
+      place: () => ({ success: true, orderId: 'episode-1', price: 100, assetQty: 0.5 }),
+    });
     eng._getPositionState().totalAsset = 5;
     logLines.length = 0;
     for (let i = 0; i < 3; i++) await eng._test.evaluateEntryTrigger();
