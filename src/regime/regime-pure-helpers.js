@@ -319,7 +319,7 @@ const measureUnbookedOrderQty = (bodies, orderId, ledger) => {
 };
 
 /**
- * Bound the earlier, still-unbooked rows an advancing buy pass recovers
+ * Bound the earlier, still-unbooked rows a buy pass recovers
  * alongside its new executions (issue #1021) by the bodies' own accounting.
  * For an order a live body already owns, an unannotated row is only proof
  * of a missing tranche when the order's ledger size minus what live
@@ -327,6 +327,9 @@ const measureUnbookedOrderQty = (bodies, orderId, ledger) => {
  * covers the whole batch. Otherwise — or when the owner's share cannot be
  * measured — the pass books only this pass's own rows, as before, and the
  * withheld rows are left for an operator or the startup recovery (#756).
+ * A pass that ingested nothing is bounded the same way: after a kill between
+ * the body save and the row annotation, the rows look unbooked although a
+ * saved body holds them, and the replay must book nothing (#3165).
  * An order no live body owns has no tranche to double-count against.
  * @param {Array<Object>} batch - collectBuyBookingBatch result
  * @param {Array<Object>} ingestedRows - This pass's bookable rows
@@ -338,7 +341,7 @@ const measureUnbookedOrderQty = (bodies, orderId, ledger) => {
 const boundRecoveredBuyRows = (batch, ingestedRows, bodies, orderId, consumption) => {
   const ingestedIds = new Set((ingestedRows || []).map(f => f.tradeId));
   const recovered = batch.filter(f => !ingestedIds.has(f.tradeId));
-  if (recovered.length === 0 || ingestedIds.size === 0) return { batch, withheldQty: 0 };
+  if (recovered.length === 0) return { batch, withheldQty: 0 };
   const measure = measureUnbookedOrderQty(bodies, orderId, consumption);
   if (!measure.owned) return { batch, withheldQty: 0 };
   const qty = rows => rows.reduce((sum, f) => sum + (Number(f.size) || 0), 0);

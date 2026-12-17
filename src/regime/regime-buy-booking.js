@@ -19,6 +19,7 @@ const {
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry']} placeBodyTpWithRetry
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['sizeBodyTpAt']} sizeBodyTpAt
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['calculateDynamicTpPercent']} calculateDynamicTpPercent
+ * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['saveLiveStateGuarded']} saveLiveStateGuarded
  */
 
 /**
@@ -35,6 +36,7 @@ const createBuyBooking = ({
   },
   completeMergeSnapshot,
   bookMergeTpCancelExecution, placeBodyTpWithRetry, sizeBodyTpAt, calculateDynamicTpPercent,
+  saveLiveStateGuarded,
 }) => {
   /**
    * Drop a terminal order from the persisted pending-entry / ladder lists.
@@ -376,10 +378,11 @@ const createBuyBooking = ({
 
   // The two arms have distinct synchronous prefixes: merges annotate before
   // promotion/sync; new bodies sync before annotation. Both commit accounting
-  // before the first TP await, and merge size repair precedes notification.
+  // and save the booking before the first TP await, and merge size repair
+  // precedes notification.
   const commitBuyIntoBody = async ({
     newBuy, orderId, mergeTarget, summary, fillTypeLabel, isLadderFill,
-    linkBookedBuyRows, commitBuyAccounting, finishBooking,
+    linkBookedBuyRows, commitBuyAccounting, saveBooking, finishBooking,
   }) => {
     const isMerge = Boolean(mergeTarget);
     const bodies = positionState.celestialBodies ??= [];
@@ -403,6 +406,7 @@ const createBuyBooking = ({
       annotate();
     }
     commitBuyAccounting();
+    saveBooking();
 
     if (isMerge) {
       await placeBodyTpWithRetry(body, 'Merge');
@@ -587,11 +591,10 @@ const createBuyBooking = ({
 
     return commitBuyIntoBody({ newBuy, orderId: fillData.orderId, mergeTarget,
       summary, fillTypeLabel, isLadderFill, linkBookedBuyRows, commitBuyAccounting,
-      finishBooking: () => {
-        // Both body paths commit before TP placement; repeating the once-only
-        // accounting commit here preserves the post-branch safety net.
-        commitBuyAccounting();
-
+      // The body and its entry's shrink are saved together before the TP is
+      // dispatched: the TP's placement intent names the body, so a kill
+      // during the placement must restart with that body on disk (#3165).
+      saveBooking: () => {
         updatePendingBuyTracking(fillData, summary, keepEntryTracked, isLadderFill);
         if (isLadderFill && endOneOffLadderIfDone(positionState)) {
           logger.info(`🔄 [${exchange}] One-off ladder filled — back to single orders`);
@@ -600,6 +603,11 @@ const createBuyBooking = ({
         // Ladder orders stay in place on individual fills (no reprice).
         // Rebuild happens only after cycle reset.
 
+        // State before ledger: rows annotated on disk for a body that was
+        // never saved would read as settled and the buy would be lost.
+        if (saveLiveStateGuarded('buy-booked')) fillLedger.persist();
+      },
+      finishBooking: () => {
         // Persist state immediately after buy fill to prevent loss on crash
         saveLiveState();
         fillLedger.persist();
