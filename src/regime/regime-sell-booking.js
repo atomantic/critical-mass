@@ -277,7 +277,7 @@ const buildMergedSnapshotSellBooking = ({ mergeSnapshot, summary, fill, liveOwns
  * sold quantity and its cost leave the bodies holding the buys and no holdback
  * is booked.
  *
- * The snapshot's own buys go first, at the snapshot's average cost. When a
+ * The snapshot's own buys go first, at what their open part cost. When a
  * later sale of the survivor already took part of them, the excess comes out
  * of the survivor's other buys at their average, and only what no holder has
  * left is drawn from reserves.
@@ -299,21 +299,30 @@ const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, legacyFraction = (
   if (live && (live.consumedCostFraction || 0) === (mergeSnapshot.consumedCostFraction || 0)
     && [...tranches].every(e => (live.buyOrders || []).includes(e))) return null;
 
+  const snapshotAvg = mergeSnapshot.assetQty > 0 ? mergeSnapshot.costBasis / mergeSnapshot.assetQty : 0;
+  /** Open quantity of these buys, and what that quantity cost. */
   const openOf = (/** @type {Iterable<any>} */ entries) => {
-    let open = 0;
+    let qty = 0;
+    let cost = 0;
     for (const e of entries) {
-      if (!e?.orderId || e.orderId === 'core-migration') continue;
-      const size = Number(e.assetQty) || 0;
-      open += Math.max(0, size - (Number.isFinite(e.consumedQty) ? e.consumedQty : size * legacyFraction(e)));
+      const size = Number(e?.assetQty) || 0;
+      if (!(size > 0) || !e.orderId || e.orderId === 'core-migration') continue;
+      const open = Math.max(0, size - (Number.isFinite(e.consumedQty) ? e.consumedQty : size * legacyFraction(e)));
+      qty += open;
+      cost += open * (e.sizeUsdc > 0 ? e.sizeUsdc / size : e.price > 0 ? e.price : snapshotAvg);
     }
-    return open;
+    return { qty, cost };
   };
   const holders = bodies.filter(b => (b.buyOrders || []).some((/** @type {any} */ e) => tranches.has(e)));
-  if (holders.length === 0 && (openOf(tranches) > 1e-9 || ![...tranches].some(e => e?.assetQty > 0))) return null;
+  if (holders.length === 0 && (openOf(tranches).qty > 1e-9 || ![...tranches].some(e => e?.assetQty > 0))) return null;
 
   const parts = holders.map(body => {
     const entries = body.buyOrders.filter((/** @type {any} */ e) => tranches.has(e));
-    return { body, entries, openQty: Math.min(roundAsset(openOf(entries)), body.assetQty), ownQty: 0, otherQty: 0 };
+    const open = openOf(entries);
+    return {
+      body, entries, openQty: Math.min(roundAsset(open.qty), body.assetQty),
+      openCost: Math.min(open.cost, body.costBasis), ownQty: 0, otherQty: 0,
+    };
   });
   let left = soldQty;
   for (const part of parts) {
@@ -325,16 +334,14 @@ const planLateMergedSale = ({ mergeSnapshot, bodies, soldQty, legacyFraction = (
     left = roundAsset(left - part.otherQty);
   }
 
-  const ownAvg = mergeSnapshot.assetQty > 0 ? mergeSnapshot.costBasis / mergeSnapshot.assetQty : 0;
   const taken = parts.map(part => {
-    const { body, openQty, ownQty, otherQty } = part;
+    const { body, openQty, openCost, ownQty, otherQty } = part;
     const qty = roundAsset(ownQty + otherQty);
     const drained = qty >= body.assetQty - 1e-9;
-    const ownCost = Math.min(ownAvg * openQty, body.costBasis);
     const otherOpen = body.assetQty - openQty;
     const cost = drained ? body.costBasis : roundUSDC(
-      (openQty > 0 ? ownCost * (ownQty / openQty) : 0)
-      + (otherOpen > 0 ? (body.costBasis - ownCost) * (otherQty / otherOpen) : 0));
+      (openQty > 0 ? openCost * (ownQty / openQty) : 0)
+      + (otherOpen > 0 ? (body.costBasis - openCost) * (otherQty / otherOpen) : 0));
     return { ...part, qty, cost, drained };
   }).filter(part => part.qty > 0);
   return { parts: taken, cost: roundUSDC(taken.reduce((sum, part) => sum + part.cost, 0)), reservesSoldAsset: left };
