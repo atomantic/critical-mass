@@ -289,6 +289,7 @@ const createCycleLifecycle = ({
     // A one-off mode lasts one cycle; a one-off ladder with rungs retained
     // above keeps its mark so booking them still ends it.
     positionState.entryModeOverride = ladderSync.hasRemaining && positionState.entryModeOverride === 'ladder' ? 'ladder' : null;
+    positionState.ladderFallbackOpened = false;
 
     // Reset cycle counters and entry tracking
     positionState.cycleBuys = 0;

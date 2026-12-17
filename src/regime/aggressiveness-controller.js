@@ -70,8 +70,12 @@ const DEFAULT_MACRO_INTERVAL_MS = 300_000;
 const isFiniteNumber = (n) => typeof n === 'number' && Number.isFinite(n);
 /** @param {unknown} value @returns {value is Level} */
 const isLevel = (value) => AGGRESSIVENESS_LEVELS.includes(/** @type {any} */ (value));
-/** @param {string} level */
-const label = (level) => level.charAt(0).toUpperCase() + level.slice(1);
+/**
+ * A level's display name; 'Custom' for a fund on no preset.
+ * @param {string|null} level
+ * @returns {string}
+ */
+const levelLabel = (level) => (level ? level.charAt(0).toUpperCase() + level.slice(1) : 'Custom');
 
 /** @param {NonNullable<TrendResult['votes']>} votes */
 const voteCount = (votes) => Number(votes.priceAbove200) + Number(votes.sma50Above200) + Number(votes.sma200Rising);
@@ -222,7 +226,7 @@ const createAggressivenessController = ({
     const gated = walletKnown
       ? cashGate(trendLevel, used, trendIsUp(result))
       : cashGate.peek(trendLevel, trendIsUp(result));
-    let reason = `${label(gated.level)}: ${explainTarget(result)}`;
+    let reason = `${levelLabel(gated.level)}: ${explainTarget(result)}`;
     if (AGGRESSIVENESS_LEVELS.indexOf(trendLevel) < AGGRESSIVENESS_LEVELS.indexOf(/** @type {Level} */ (result.target))) {
       reason += ' (waiting for the trend to hold)';
     }
@@ -294,13 +298,13 @@ const createAggressivenessController = ({
     }
     const validation = validateRegimeConfig(resulting);
     if (!validation.valid) {
-      reportError(`the ${label(to)} preset is invalid: ${validation.errors.join('; ')}`, { pair, to, errors: validation.errors });
+      reportError(`the ${levelLabel(to)} preset is invalid: ${validation.errors.join('; ')}`, { pair, to, errors: validation.errors });
       return;
     }
 
     const from = config.aggressiveness;
     const reason = from === to
-      ? `Reapplied the ${label(to)} preset values after the preset was edited`
+      ? `Reapplied the ${levelLabel(to)} preset values after the preset was edited`
       : /** @type {Recommendation} */ (recommendation).reason;
 
     // No await from here to the memory update: an operator save that landed
@@ -311,7 +315,7 @@ const createAggressivenessController = ({
         return;
       }
     } catch (err) {
-      reportError(`could not save ${label(to)}, level unchanged: ${err.message}`, { pair, to, error: err.message });
+      reportError(`could not save ${levelLabel(to)}, level unchanged: ${err.message}`, { pair, to, error: err.message });
       return;
     }
     lastError = null;
@@ -320,7 +324,7 @@ const createAggressivenessController = ({
     logger.info(`🎚️ [${exchange}] Aggressiveness ${from} → ${to} (Auto-follow, ${pair}): ${reason}`,
       { pair, from, to, reason, keys: Object.keys(updates) });
     emitTradeEvent('aggressiveness_changed', exchange,
-      `Aggressiveness changed automatically: ${isLevel(from) ? label(from) : String(from)} → ${label(to)}. ${reason}`,
+      `Aggressiveness changed automatically: ${isLevel(from) ? levelLabel(from) : String(from)} → ${levelLabel(to)}. ${reason}`,
       { ...fundEventData, from, to, reason });
   };
 
@@ -425,6 +429,15 @@ const createAggressivenessController = ({
     spendable = isFiniteNumber(amount) ? amount : null;
   };
 
+  /**
+   * An order just placed now rests as a hold, which used cash counts on its
+   * own, so the reading taken before it drops by the quote it holds.
+   * @param {number} amount - Quote the placed order or rungs hold
+   */
+  const noteCommitted = (amount) => {
+    if (spendable !== null && isFiniteNumber(amount) && amount > 0) spendable = Math.max(0, spendable - amount);
+  };
+
   /** The last wallet reading after fee headroom, or null when there is none. No I/O. */
   const getSpendable = () => spendable;
 
@@ -456,6 +469,7 @@ const createAggressivenessController = ({
   return {
     refresh,
     noteSpendable,
+    noteCommitted,
     getSpendable,
     onConfigUpdated,
     isPacing,
@@ -473,7 +487,7 @@ const createAggressivenessController = ({
 /**
  * What the entry and ladder code asks the controller.
  * @typedef {Pick<ReturnType<typeof createAggressivenessController>, 'isPacing'|'isUptrend'|'isDowntrend'|
- *   'getPaceMultiplier'|'pacedLadderBudget'|'getLevel'|'getSpendable'|'noteSpendable'>} CashPacing
+ *   'getPaceMultiplier'|'pacedLadderBudget'|'getLevel'|'getSpendable'|'noteSpendable'|'noteCommitted'>} CashPacing
  */
 
 /** @type {CashPacing} Cash Pacing off: full size, normal waits, the whole ladder budget. */
@@ -486,6 +500,7 @@ const NO_CASH_PACING = Object.freeze({
   getLevel: () => null,
   getSpendable: () => null,
   noteSpendable: () => {},
+  noteCommitted: () => {},
 });
 
-module.exports = { createAggressivenessController, createAggressivenessAdvisory, NO_CASH_PACING };
+module.exports = { createAggressivenessController, createAggressivenessAdvisory, NO_CASH_PACING, levelLabel };

@@ -27,16 +27,17 @@ const getLadderAutoSwitch = (config, marketState) => {
 
 /**
  * A one-off mode from the fund page wins; otherwise a held position keeps its
- * cycle's mode, regardless of configuration or volatility.
+ * cycle's mode, regardless of configuration or volatility. A position a Cash
+ * Pacing single order opened in place of a ladder is a ladder cycle.
  * @param {EntryModeConfig} config
  * @param {EntryVolatility} marketState
- * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'|'entryModeOverride'>} positionState
+ * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'|'entryModeOverride'|'ladderFallbackOpened'>} positionState
  * @returns {'ladder'|'reactive'}
  */
 const resolveEffectiveEntryMode = (config, marketState, positionState) => {
   if (positionState.entryModeOverride) return positionState.entryModeOverride;
   if (positionState.totalAsset > 0) {
-    return positionState.ladderActive ? 'ladder' : 'reactive';
+    return positionState.ladderActive || positionState.ladderFallbackOpened === true ? 'ladder' : 'reactive';
   }
   return config.entryMode === 'ladder' || getLadderAutoSwitch(config, marketState)?.wouldTrigger
     ? 'ladder'

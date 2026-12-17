@@ -32,7 +32,7 @@ const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { snapshotBody, spendableQuote, createQuoteBalanceReader } = require('./regime-pure-helpers');
-const { NO_CASH_PACING } = require('./aggressiveness-controller');
+const { NO_CASH_PACING, levelLabel } = require('./aggressiveness-controller');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 const { trimLadderToLimits } = require('./ladder-calculator');
@@ -1033,11 +1033,9 @@ const createOperatorActions = ({
     const base = config.baseSizeUsdc || 50;
     const share = cashPacing.pacedLadderBudget(remaining);
     if (share >= base) return null;
-    const level = cashPacing.getLevel();
-    const levelName = level ? level.charAt(0).toUpperCase() + level.slice(1) : 'Custom';
     return {
       success: false,
-      message: `Cash Pacing allows $${share.toFixed(2)} of the $${remaining.toFixed(2)} left at ${levelName}, below the $${base} base size. Raise the level or turn off Cash Pacing to build a ladder.`,
+      message: `Cash Pacing allows $${share.toFixed(2)} of the $${remaining.toFixed(2)} left at ${levelLabel(cashPacing.getLevel())}, below the $${base} base size. Raise the level or turn off Cash Pacing to build a ladder.`,
     };
   };
 
@@ -1062,6 +1060,7 @@ const createOperatorActions = ({
     const quoteBalance = await readQuoteBalance(quoteCurrency);
     const exchangeBalance = quoteBalance ? (parseFloat(String(quoteBalance.available)) || 0) : null;
     if (exchangeBalance !== null) {
+      cashPacing.noteSpendable(spendableQuote(exchangeBalance));
       remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance));
     }
 
@@ -1233,6 +1232,7 @@ const createOperatorActions = ({
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
     const preCancelAvailableQuote = parseFloat(String(preCancelBalance.available)) || 0;
+    cashPacing.noteSpendable(spendableQuote(preCancelAvailableQuote));
     let maxPreCancelQuote = null;
     if (!hasExistingLadder) {
       const preCancelBudget = Math.min(capRemaining, spendableQuote(preCancelAvailableQuote));
@@ -1291,13 +1291,8 @@ const createOperatorActions = ({
       if (targetPreview?.levels.length === 0) {
         return { success: false, message: 'Target price leaves no valid ladder levels at the current market price and budget' };
       }
-      if (previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
-        const previewRaw = targetPreview ?? ladderCalculator.buildLadder(m.lastPrice, cashPacing.pacedLadderBudget(previewBudget), {
-          atr: m.atr1m,
-          athDistance: m.athDistance || 0,
-          ath: m.ath || 0,
-          priceIncrement: getPriceIncrement(),
-        });
+      if (previewBudget !== null && m?.lastPrice > 0) {
+        const previewRaw = targetPreview ?? buildLadderFromMarket(m, previewBudget, getPriceIncrement());
         const previewTrimmed = trimLadderToLimits(previewRaw, {
           maxRungs: preCancelGate.remainingRungs,
           fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset || 0, cumulativeAsset).allowed,
@@ -1388,6 +1383,7 @@ const createOperatorActions = ({
       const freshBalance = await readQuoteBalance(quoteCurrency);
       if (freshBalance) {
         postCancelQuote = parseFloat(String(freshBalance.available)) || 0;
+        cashPacing.noteSpendable(spendableQuote(postCancelQuote));
       } else if (cancelTimeSpend > 0) {
         postCancelQuote = Math.max(0, preCancelAvailableQuote - cancelTimeSpend);
       } else if (preCancelAvailableQuote >= minOrderSize) {
@@ -1517,6 +1513,7 @@ const createOperatorActions = ({
     positionState.ladderPlacedAt = Date.now();
     positionState.ladderLowerBound = ladder.lowerBound;
     positionState.pendingLadderOrders = [...retained, ...result.orders];
+    cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
     // Placed while the saved mode is single orders, this ladder is one-off: the
     // fund returns to single orders when it is done. Otherwise it is the
     // configured ladder, and any single-orders override ends here.
@@ -1615,6 +1612,8 @@ const createOperatorActions = ({
     // One-off: the saved Entry Mode is never written. When the saved settings
     // would ladder again, single orders hold until the cycle resets.
     positionState.entryModeOverride = !keepMode && (config.entryMode === 'ladder' || config.ladderAutoSwitch) ? 'reactive' : null;
+    // Single orders from here: a cycle a Cash Pacing single order opened is no longer a ladder cycle.
+    positionState.ladderFallbackOpened = false;
 
     saveLiveState();
 

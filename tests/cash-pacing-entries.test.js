@@ -40,13 +40,14 @@ const TRENDS = {
 let seq = 0;
 /**
  * @param {{level?: 'conservative'|'moderate'|'aggressive'|'maximum', pacing?: boolean, trend?: keyof typeof TRENDS,
- *   mode?: string, sizeMult?: number, wallet?: number, config?: Record<string, any>, position?: Record<string, any>}} [options]
+ *   mode?: string, sizeMult?: number, wallet?: number, config?: Record<string, any>, position?: Record<string, any>,
+ *   pair?: string}} [options] - `pair` reuses another engine's saved state, as a restart does
  */
 const setup = async ({
   level = 'moderate', pacing = false, trend = 'mixed', mode = 'RANGING', sizeMult = 1,
-  wallet = 100_000, config = {}, position = {},
+  wallet = 100_000, config = {}, position = {}, pair = `__pacing_${seq++}__`,
 } = {}) => {
-  const eng = createRegimeEngine('coinbase', `__pacing_${seq++}__`, { dryRun: false, productId: 'BTC-USDC' }, {});
+  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
   engines.push(eng);
   Object.assign(eng._getConfig(), {
     ...DEFAULT_AGGRESSIVENESS_PRESETS[level], aggressiveness: level,
@@ -67,9 +68,14 @@ const setup = async ({
   const state = {
     wallet, reads: 0, mode, sizeMult, candles: TRENDS[trend],
     /** @type {{total?: number, hold?: number}} */ walletExtra: {},
+    /** Report placed orders as resting holds (they are never counted as pending entries). */
+    trackHolds: false,
+    /** @type {() => void} Runs when the ladder is cancelled, before the cancel returns */
+    onCancel: () => {},
   };
   eng._test.setMacroRegime({
     getState: () => ({}),
+    restoreState: () => {},
     getMode: () => state.mode,
     getMultipliers: () => ({ sizeMult: state.sizeMult, tpMult: 1, offsetMult: 1 }),
     getDailyCandles: () => state.candles,
@@ -87,8 +93,8 @@ const setup = async ({
   let cancels = 0;
   eng._test.setOrderExecutor({
     getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
-    getPendingEntries: () => new Map(),
-    getPendingLadderOrders: () => [],
+    getPendingEntries: () => new Map(state.trackHolds ? bids.map((sizeUsdc, i) => [`bid-${i + 1}`, { sizeUsdc }]) : []),
+    getPendingLadderOrders: () => (state.trackHolds ? ladders.flat() : []),
     placeEntryBid: async (/** @type {number} */ sizeUsdc) => {
       bids.push(sizeUsdc);
       return { success: true, orderId: `bid-${bids.length}`, price: 99.9, assetQty: sizeUsdc / 99.9 };
@@ -99,6 +105,7 @@ const setup = async ({
     },
     cancelAllLadderOrders: async () => {
       cancels++;
+      state.onCancel();
       return { cancelled: pos.pendingLadderOrders.length, remainingTracked: 0 };
     },
   });
@@ -116,6 +123,9 @@ const setup = async ({
   };
   /** True when a bid goes out `sinceLastMs` after the last entry: volatility trigger, or the timer alone with atr 0. */
   const firesAfter = async (/** @type {number} */ sinceLastMs, { timerOnly = false } = {}) => {
+    // The fake wallet never pays for a placed bid: re-read it, as the macro
+    // refresh would, so the used fraction stays where the test set it.
+    await eng._test.refreshAggressiveness(true);
     eng._getMarketState().atr1m = timerOnly ? 0 : 0.5;
     return (await enter(sinceLastMs)) !== null;
   };
@@ -128,11 +138,22 @@ const EXPECTED_LADDER = [[99.60000000000001, 50], [65.79, 50], [51.79, 100], [41
 
 const sum = (/** @type {{sizeUsdc: number}[]} */ levels) => Math.round(levels.reduce((s, l) => s + l.sizeUsdc, 0) * 100) / 100;
 const view = (/** @type {any[]} */ levels) => levels.map(({ price, sizeUsdc }) => [price, sizeUsdc]);
+/** The refusal when Cash Pacing leaves a Moderate ladder less than the $200 base size. */
+const tooSmall = (/** @type {string} */ share, /** @type {string} */ left) => `Cash Pacing allows $${share} of the $${left} left at Moderate, below the $200 base size. Raise the level or turn off Cash Pacing to build a ladder.`;
+/** A resting one-rung ladder holding $300. */
+const restingLadder = (/** @type {{pos: any}} */ fund) => Object.assign(fund.pos, {
+  ladderActive: true, ladderPlacedAt: Date.now(), ladderLowerBound: 90,
+  pendingLadderOrders: [{ orderId: 'resting', price: 90, sizeUsdc: 300, assetQty: 300 / 90, ladderIndex: 0 }],
+});
+/** The used-cash fraction the controller reports. */
+const usedOf = (/** @type {{eng: any}} */ fund) => fund.eng.getStatus().aggressiveness.used;
 
 describe('with Cash Pacing off nothing changes', () => {
-  // Values recorded from the code before Cash Pacing. The controller sees a
+  // Values recorded from the code before Cash Pacing. `off()` is a
   // Conservative fund in a downtrend with 90% of its cash used, which would
-  // pace every one of these if the switch were on.
+  // pace its single order, both waits and the small ladder if the switch were
+  // on. The size and ladder checks use a full wallet so the cap and the
+  // one-third limit do not cut them first.
   const off = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
     level: 'conservative', trend: 'down', wallet: 101, ...options, pacing: false,
   });
@@ -151,7 +172,7 @@ describe('with Cash Pacing off nothing changes', () => {
     assert.equal(await sizes.enter(), null);
 
     // Conservative waits: 3 minutes between buys, 2 hours on the timer alone.
-    const waits = await off({ wallet: 100_000 });
+    const waits = await off();
     assert.equal(await waits.firesAfter(180_000 - 1000), false);
     assert.equal(await waits.firesAfter(180_000 + 1000), true);
     assert.equal(await waits.firesAfter(2 * HOUR - 1000, { timerOnly: true }), false);
@@ -234,6 +255,36 @@ describe('reactive entries while pacing', () => {
     assert.equal(await paced.firesAfter(24 * HOUR + 60_000), true);
     assert.equal(await paced.firesAfter(24 * HOUR - 60_000, { timerOnly: true }), false);
     assert.equal(await paced.firesAfter(24 * HOUR + 60_000, { timerOnly: true }), true);
+  });
+
+  it('places nothing when the size rounds to zero before pacing', async () => {
+    // 200 × 0.00001 = $0.002 places nothing today; pacing must not raise it to the minimum.
+    const paced = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 505, sizeMult: 0.00001 });
+    assert.equal(await paced.enter(), null);
+    // $0.20 places the minimum order today, and still does while pacing.
+    paced.state.sizeMult = 0.001;
+    assert.equal(await paced.enter(), 25);
+  });
+
+  it('keeps a configured wait above 24 hours as the stretch limit', async () => {
+    const paced = await setup({
+      level: 'conservative', pacing: true, trend: 'down', wallet: 101,
+      config: { maxUsdcDeployed: 1_000_000, maxIntervalMs: 30 * HOUR },
+    });
+    assert.equal(await paced.enter(), 25);
+    assert.equal(await paced.firesAfter(30 * HOUR - 60_000, { timerOnly: true }), false);
+    assert.equal(await paced.firesAfter(30 * HOUR + 60_000, { timerOnly: true }), true);
+    // The 3-minute wait still stops at 24 hours.
+    assert.equal(await paced.firesAfter(24 * HOUR + 60_000), true);
+  });
+
+  it('counts a placed order once: the noted reading drops by the quote it holds', async () => {
+    // $500 spendable of $1,000: 50% used before and after the $100 order rests.
+    const fund = await setup({ level: 'moderate', pacing: true, wallet: 505 });
+    fund.state.trackHolds = true;
+    assert.equal(usedOf(fund), 0.5);
+    assert.equal(await fund.enter(), 100);
+    assert.equal(usedOf(fund), 0.5);
   });
 
   it('keeps a zero-size regime at zero', async () => {
@@ -362,7 +413,7 @@ describe('ladders while pacing', () => {
   });
 
   it('refuses a too-small rebuild before cancelling the resting ladder when the balance is known', async () => {
-    const message = (/** @type {string} */ share, /** @type {string} */ left) => `Cash Pacing allows $${share} of the $${left} left at Moderate, below the $200 base size. Raise the level or turn off Cash Pacing to build a ladder.`;
+    const message = tooSmall;
     const fund = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 0, config: { entryMode: 'ladder' } });
     // Resting rungs hold the whole $300 balance.
     fund.state.walletExtra = { hold: 300, total: 300 };
@@ -378,6 +429,204 @@ describe('ladders while pacing', () => {
     const flat = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 303, config: { entryMode: 'ladder' } });
     assert.deepEqual(await flat.eng.previewLadder(), { success: false, message: message('120.00', '300.00') });
     assert.deepEqual(await flat.eng.rebuildLadder(), { success: false, message: message('120.00', '300.00') });
+  });
+});
+
+describe('operator ladder actions while pacing', () => {
+  const ladderFund = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
+    level: 'conservative', pacing: true, trend: 'down', wallet: 100_000,
+    ...options,
+    config: { entryMode: 'ladder', baseSizeUsdc: 50, maxUsdcDeployed: 10_000, depositedCapital: 10_000, ...options.config },
+  });
+
+  it('refuses after the cancel when only the fresh balance shows the share is too small', async () => {
+    // No total is reported, so the balance before the cancel is unknown.
+    const fund = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 0, config: { entryMode: 'ladder' } });
+    restingLadder(fund);
+    fund.state.onCancel = () => { fund.state.wallet = 303; };
+    assert.deepEqual(await fund.eng.rebuildLadder(), {
+      success: false, message: `The old ladder was cancelled. ${tooSmall('120.00', '300.00')}`,
+    });
+    assert.deepEqual([fund.cancels(), fund.ladders.length], [1, 0]);
+    // The post-cancel reading is noted: $300 of $1,000 left.
+    assert.equal(usedOf(fund), 0.7);
+  });
+
+  it('refuses on the cap headroom before reading the wallet or cancelling', async () => {
+    const fund = await setup({ level: 'moderate', pacing: true, trend: 'down', config: { entryMode: 'ladder', maxUsdcDeployed: 300 } });
+    restingLadder(fund);
+    assert.deepEqual(await fund.eng.rebuildLadder(), { success: false, message: tooSmall('120.00', '300.00') });
+    assert.deepEqual([fund.cancels(), fund.state.reads], [0, 0]);
+  });
+
+  it('notes the wallet readings of a preview and of a rebuild before its cancel', async () => {
+    const preview = await setup({ level: 'moderate', pacing: true, trend: 'down', config: { entryMode: 'ladder' } });
+    assert.equal(usedOf(preview), 0);
+    preview.state.wallet = 303;
+    await preview.eng.previewLadder();
+    assert.equal(usedOf(preview), 0.7);
+
+    const rebuild = await setup({ level: 'moderate', pacing: true, trend: 'down', config: { entryMode: 'ladder' } });
+    restingLadder(rebuild);
+    rebuild.state.wallet = 0;
+    rebuild.state.walletExtra = { hold: 300, total: 300 };
+    assert.equal((await rebuild.eng.rebuildLadder()).success, false);
+    assert.equal(rebuild.cancels(), 0);
+    assert.equal(usedOf(rebuild), 1);
+  });
+
+  it('checks asset and order-slot limits on the paced ladder before cancelling', async () => {
+    const pacedLevels = (await (await ladderFund()).eng.previewLadder()).preview.levelCount;
+    const fullLevels = (await (await ladderFund({ pacing: false })).eng.previewLadder()).preview.levelCount;
+    assert.ok(fullLevels > pacedLevels, `${fullLevels} vs ${pacedLevels}`);
+    const resting = async (/** @type {Record<string, any>} */ config) => {
+      const fund = await ladderFund({ config });
+      fund.state.walletExtra = { total: 100_000 };
+      restingLadder(fund);
+      return fund;
+    };
+
+    // Room for the paced ladder and one more order: rebuilt.
+    const fits = await resting({ maxOpenOrders: pacedLevels + 1 });
+    assert.equal((await fits.eng.rebuildLadder()).success, true);
+    assert.equal(fits.ladders[0].length, pacedLevels);
+
+    // One slot short of the paced ladder: refused before the cancel.
+    const short = await resting({ maxOpenOrders: pacedLevels });
+    assert.deepEqual(await short.eng.rebuildLadder(), {
+      success: false, message: `Insufficient order slots for ladder: need ${pacedLevels + 1}, max=${pacedLevels}, current=0`,
+    });
+    assert.equal(short.cancels(), 0);
+
+    // Not even the paced ladder's first rung fits the asset cap.
+    const capped = await resting({ maxAssetExposure: 0.1 });
+    const refused = await capped.eng.rebuildLadder();
+    assert.equal(refused.success, false);
+    assert.match(refused.message, /^Asset exposure cap reached/);
+    assert.equal(capped.cancels(), 0);
+  });
+
+  it('counts a placed ladder once: the noted reading drops by the rungs it holds', async () => {
+    // Conservative may use 25% of the $5,000 spendable; 50% of the cap is used throughout.
+    const fund = await ladderFund({ wallet: 5050 });
+    fund.state.trackHolds = true;
+    assert.equal(usedOf(fund), 0.5);
+    await fund.eng._test.evaluateLadderEntry();
+    assert.ok(sum(fund.ladders[0]) > 1200, String(sum(fund.ladders[0])));
+    assert.ok(Math.abs(usedOf(fund) - 0.5) < 1e-9, String(usedOf(fund)));
+  });
+});
+
+describe('a fund that would ladder keeps ladder mode after a Cash Pacing single order', () => {
+  const { resolveEffectiveEntryMode } = require('../src/regime/regime-pure-helpers');
+  /** Moderate, downtrend, $300 left of $1,000: 40% is $120, under the $200 base size. */
+  const fallbackFund = (/** @type {Parameters<typeof setup>[0]} */ options = {}) => setup({
+    level: 'moderate', pacing: true, trend: 'down', wallet: 303, ...options,
+    config: { entryMode: 'ladder', ...options.config },
+  });
+  /** The single order filled: its cost is held and the wallet paid it. */
+  const fill = (/** @type {Awaited<ReturnType<typeof setup>>} */ fund, /** @type {number} */ usdc) => {
+    Object.assign(fund.pos, {
+      totalAsset: fund.pos.totalAsset + usdc / 99.9, totalCostBasis: fund.pos.totalCostBasis + usdc, pendingEntryOrders: [],
+    });
+    fund.state.wallet -= usdc;
+  };
+  const modeOf = (/** @type {Awaited<ReturnType<typeof setup>>} */ fund) => resolveEffectiveEntryMode(fund.eng._getConfig(), fund.eng._getMarketState(), fund.pos);
+
+  it('keeps using single orders until the share reaches the base size, then builds the ladder', async () => {
+    const fund = await fallbackFund();
+    assert.equal(await fund.enter(), 60);
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    fill(fund, 60);
+    assert.equal(modeOf(fund), 'ladder');
+    // Still too small a share: another single order.
+    const second = await fund.enter();
+    assert.ok(second !== null && second < 60, String(second));
+    fill(fund, /** @type {number} */ (second));
+    assert.equal(fund.ladders.length, 0);
+
+    // A deposit. The noted reading is stale, so this tick reaches the single
+    // order path, whose fresh reading shows the share is enough: no order.
+    fund.state.wallet = 100_000;
+    assert.equal(await fund.enter(), null);
+    assert.equal(fund.ladders.length, 0);
+    // The next tick builds the ladder from 40% of what is left under the cap.
+    await fund.enter();
+    assert.equal(fund.ladders.length, 1);
+    const share = 0.4 * (1000 - fund.pos.totalCostBasis);
+    assert.ok(sum(fund.ladders[0]) <= share && sum(fund.ladders[0]) > share - 100, `${sum(fund.ladders[0])} vs ${share}`);
+    assert.equal(fund.bids.length, 2);
+  });
+
+  it('places no single order on a stale low reading after the cycle closes', async () => {
+    const fund = await fallbackFund();
+    assert.equal(await fund.enter(), 60);
+    fill(fund, 60);
+    // The take-profit sold it all and the cash came back.
+    Object.assign(fund.pos, { totalAsset: 0, totalCostBasis: 0 });
+    await fund.eng._test.resetCycle();
+    assert.equal(fund.pos.ladderFallbackOpened, false);
+    fund.state.wallet = 100_000;
+    assert.equal(await fund.enter(), null);
+    assert.equal(fund.ladders.length, 0);
+    await fund.enter();
+    assert.equal(fund.ladders.length, 1);
+  });
+
+  it('keeps ladder mode across a restart, for a single order that filled while stopped', async () => {
+    const pair = `__pacing_${seq++}__`;
+    const before = await fallbackFund({ pair });
+    assert.equal(await before.enter(), 60);
+
+    const after = await fallbackFund({ pair, wallet: 100_000 });
+    after.eng._test.loadLiveState();
+    assert.equal(after.pos.ladderFallbackOpened, true);
+    assert.deepEqual(after.pos.pendingEntryOrders.map((/** @type {{orderId: string}} */ o) => o.orderId), ['bid-1']);
+    // Startup recovery books the fill the stopped engine missed.
+    fill(after, 60);
+    after.state.wallet = 100_000;
+    assert.equal(modeOf(after), 'ladder');
+    await after.enter();
+    assert.deepEqual([after.ladders.length, after.bids.length], [1, 0]);
+  });
+
+  it('treats an auto-switched ladder the same after volatility calms', async () => {
+    const fund = await fallbackFund({ config: { entryMode: 'reactive', ladderAutoSwitch: true, ladderAutoSwitchVolMult: 2 } });
+    fund.eng._getMarketState().realizedVol = 0.03;
+    assert.equal(await fund.enter(), 60);
+    assert.equal(fund.pos.ladderFallbackOpened, true);
+    fill(fund, 60);
+    fund.eng._getMarketState().realizedVol = 0.01;
+    fund.state.wallet = 100_000;
+    assert.equal(await fund.enter(), null);
+    await fund.enter();
+    assert.deepEqual([fund.ladders.length, fund.bids.length], [1, 1]);
+  });
+
+  it('keeps single orders for a position an ordinary single order opened', async () => {
+    // A marker left by an earlier single order that never filled.
+    const fund = await fallbackFund({ config: { entryMode: 'reactive' }, position: { ladderFallbackOpened: true } });
+    assert.equal(await fund.enter(), 60);
+    assert.equal(fund.pos.ladderFallbackOpened, false);
+    fill(fund, 60);
+    fund.eng._getConfig().entryMode = 'ladder';
+    fund.state.wallet = 100_000;
+    assert.equal(modeOf(fund), 'reactive');
+    assert.notEqual(await fund.enter(), null);
+    assert.equal(fund.ladders.length, 0);
+  });
+
+  it('lets the operator switch the cycle to single orders', async () => {
+    const fund = await fallbackFund();
+    assert.equal(await fund.enter(), 60);
+    fill(fund, 60);
+    assert.equal((await fund.eng.cancelLadder()).success, true);
+    assert.equal(fund.pos.entryModeOverride, 'reactive');
+    assert.equal(fund.pos.ladderFallbackOpened, false);
+    fund.state.wallet = 100_000;
+    assert.equal(modeOf(fund), 'reactive');
+    assert.notEqual(await fund.enter(), null);
+    assert.equal(fund.ladders.length, 0);
   });
 });
 

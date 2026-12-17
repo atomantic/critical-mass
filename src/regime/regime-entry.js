@@ -14,7 +14,9 @@
  * the entry lock for a reactive entry, the entry lock then the ladder lock
  * (without waiting) for a ladder. A ladder whose Cash Pacing share is below
  * the base size takes the reactive path instead, holding neither lock when it
- * starts. Admission is captured through the engine's
+ * starts; that single order re-checks the share on its own fresh wallet
+ * reading, and one that opens the position keeps the cycle in ladder mode
+ * (`positionState.ladderFallbackOpened`). Admission is captured through the engine's
  * own `captureEntryAdmission` / `captureReactiveEntryAdmission`, and an
  * unresolved placement intent still holds every new entry
  * (`blockingPlacementIntents`). Sizing, the risk-cap check, the balance
@@ -38,7 +40,7 @@ const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
-const { computeAdaptiveStaleMs } = require('./volatility-utils');
+const { computeAdaptiveStaleMs, roundUSDC } = require('./volatility-utils');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
@@ -213,8 +215,9 @@ const createEntryEvaluator = ({
 
   /**
    * Evaluate reactive entry trigger (original volatility-based logic)
+   * @param {{fallback?: boolean}} [options] - `fallback`: placed instead of a ladder whose Cash Pacing share is too small
    */
-  const evaluateReactiveEntry = async () => {
+  const evaluateReactiveEntry = async ({ fallback = false } = {}) => {
     // A manual ladder can now start in single-order mode. Its balance read
     // and first placement both precede the switch to ladder mode.
     if (engineLocks.isLadderBusy()) return;
@@ -271,7 +274,7 @@ const createEntryEvaluator = ({
 
     if (volTrigger || timeTrigger) {
       await engineLocks.withEntryLock(() =>
-        executeEntry(volTrigger ? 'volatility' : 'timer', isAdmitted)
+        executeEntry(volTrigger ? 'volatility' : 'timer', isAdmitted, { fallback })
       );
     }
   };
@@ -313,16 +316,6 @@ const createEntryEvaluator = ({
     // Check regime allows entries
     if (!regimeDetector.allowsEntries()) return;
 
-    // Cash Pacing: when the cap headroom or the last wallet reading already
-    // leaves a share below the base size, take the reactive path without a
-    // lock or a wallet read here; its interval guard runs before any network call.
-    const cachedSpendable = cashPacing.getSpendable();
-    const knownBudget = Math.min(config.maxUsdcDeployed - getAllocatedCapital(), cachedSpendable ?? Infinity);
-    if (pacedShareTooSmall(knownBudget)) {
-      await evaluateReactiveEntry();
-      return;
-    }
-
     // Claim the entry lock BEFORE the first await. Ticker events fire many
     // times per second; the balance fetch below is an async gap, and the
     // evaluateEntryTrigger guard (`if (engineLocks.isEntryInProgress()) return`)
@@ -332,6 +325,17 @@ const createEntryEvaluator = ({
     // only the last ladder's orders tracked (issue #98). All early-returns from
     // here must clear it, so the rest of the function runs under withEntryLock.
     if (engineLocks.isEntryInProgress()) return;
+
+    // Cash Pacing: when the cap headroom or the last wallet reading already
+    // leaves a share below the base size, take the reactive path without a
+    // lock or a wallet read here; its interval guard runs before any network call.
+    const cachedSpendable = cashPacing.getSpendable();
+    const knownBudget = Math.min(config.maxUsdcDeployed - getAllocatedCapital(), cachedSpendable ?? Infinity);
+    if (pacedShareTooSmall(knownBudget)) {
+      await evaluateReactiveEntry({ fallback: true });
+      return;
+    }
+
     let takeReactivePath = false;
     // A rebuild/cancel/cycle-reset sweep in flight owns the ladder (#766): it
     // may have cleared ladderActive mid-sweep, and placing here would stack a
@@ -442,6 +446,7 @@ const createEntryEvaluator = ({
         positionState.ladderPlacedAt = Date.now();
         positionState.ladderLowerBound = ladder.lowerBound;
         positionState.pendingLadderOrders = result.orders;
+        cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
 
         logger.info(`📊 [${exchange}] Ladder placed: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`);
 
@@ -461,7 +466,7 @@ const createEntryEvaluator = ({
       await placeLadder();
     }, { wait: false }));
     // The fund's entry mode is unchanged: the next tick tries the ladder again.
-    if (takeReactivePath) await evaluateReactiveEntry();
+    if (takeReactivePath) await evaluateReactiveEntry({ fallback: true });
   };
 
   /**
@@ -567,7 +572,8 @@ const createEntryEvaluator = ({
    * every ticker while pacing slows buys, and executeEntry sizes with it.
    *
    * Desired size = sizer × macro × pace. Only a size pacing cut below the
-   * minimum order is raised to it; the stretch is the minimum's stretch over
+   * minimum order is raised to it (one that rounds to nothing without pacing
+   * stays nothing); the stretch is the minimum's stretch over
    * the stretch the unpaced size already had, so a size below the minimum for
    * other reasons keeps today's normal wait and only the pacing part waits longer.
    */
@@ -586,7 +592,7 @@ const createEntryEvaluator = ({
     const minSize = minOrderSize();
     const unpacedUsdc = sizing.sizeUsdc * sizeMult;
     const pacedUsdc = unpacedUsdc * paceMult;
-    const raised = paceMult < 1 && unpacedUsdc > 0 && pacedUsdc < minSize;
+    const raised = paceMult < 1 && roundUSDC(unpacedUsdc) > 0 && pacedUsdc < minSize;
     return {
       regime, sizing, macroMult, sizeMult, paceMult, minSize,
       // Inputs for sizeEntry, which applies the budget limits.
@@ -599,8 +605,9 @@ const createEntryEvaluator = ({
    * Execute entry
    * @param {string} triggerType - What triggered the entry
    * @param {() => boolean} isFundAdmitted - Entry admission captured when the evaluation began (#1009)
+   * @param {{fallback?: boolean}} [options] - `fallback`: placed instead of a ladder whose Cash Pacing share is too small
    */
-  const executeEntry = async (triggerType, isFundAdmitted) => {
+  const executeEntry = async (triggerType, isFundAdmitted, { fallback = false } = {}) => {
     const isAdmitted = () => isFundAdmitted() && allowsMacroEntries();
     const plan = planReactiveEntry();
     const { regime, sizing, macroMult, minSize } = plan;
@@ -645,6 +652,14 @@ const createEntryEvaluator = ({
     const quoteBalance = await readQuoteBalance(quoteCurrency);
     const availableQuote = quoteBalance ? (quoteBalance.available || 0) : null;
     if (availableQuote !== null) cashPacing.noteSpendable(spendableQuote(Number(availableQuote)));
+    // A single order in place of a ladder: the reading that chose it may be
+    // stale (cash came back). When this fresh one no longer calls for a single
+    // order, place nothing; the next tick's ladder path decides from it.
+    if (fallback && availableQuote !== null
+      && !pacedShareTooSmall(Math.min(config.maxUsdcDeployed - getAllocatedCapital(), spendableQuote(Number(availableQuote))))) {
+      logger.info(`📊 [${exchange}] Cash Pacing single order skipped: the fresh wallet reading leaves the ladder to decide`);
+      return;
+    }
     const budget = resolveEntryBudget(sizing.sizeUsdc, availableQuote, minSize);
     if (budget.action === 'skip') {
       // Balance unverifiable — skip this entry rather than risk an unfundable order.
@@ -715,6 +730,11 @@ const createEntryEvaluator = ({
     if (result.success) {
       positionState.lastEntryTime = Date.now();
       positionState.anchorPrice = ctx.marketState.lastPrice;
+      cashPacing.noteCommitted(sizing.sizeUsdc);
+      // The order that opens the position decides the cycle's mode: a single
+      // order in place of a ladder keeps it a ladder cycle (saved with the
+      // order below, so a fill booked after a restart still finds it).
+      if (!(positionState.totalAsset > 0)) positionState.ladderFallbackOpened = fallback;
 
       // Persist entry order to state for recovery across restarts
       if (!isDryRun) {
