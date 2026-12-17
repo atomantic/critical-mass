@@ -23,7 +23,7 @@ const make = (overrides = {}) => {
     tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, macroRegime: null,
     healthMonitor: {},
     engineLocks: { isMutatingPosition: () => flags.mutating, isLadderBusy: () => flags.ladderBusy, isBackupFenced: () => false, getFlags: () => ({}) },
-    tpPlacementInFlight: new Set(), isExtendInFlight: () => false,
+    tpPlacementInFlight: new Set(), completedMergeTpOrders: new Map(), isExtendInFlight: () => false,
     getOrderExecutor: () => ({}),
     persistEpisodeState: () => {}, restoreEpisodeState: () => {},
     ...overrides,

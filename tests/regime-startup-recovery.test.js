@@ -559,7 +559,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
         return true;
       },
       saveLiveState: () => saves.push(structuredClone(positionState.orphanGate)),
-      completedMergeTpOrders: { [Symbol.iterator]: () => { throw new Error('later startup error'); } },
+      completedMergeTpOrders: { keys: () => [], [Symbol.iterator]: () => { throw new Error('later startup error'); } },
     }, {
       adapter: { getOpenOrders: async () => [orphan] },
       executor: { safeCancelOrder: async () => ({ cancelled: false, filled: true, filledSize: 0 }) },
@@ -587,7 +587,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       },
       linkBodyBuysToTp: () => { second.assetQty = 0.03; },
       saveLiveState: () => saves.push(first.tpOrderId),
-      completedMergeTpOrders: { [Symbol.iterator]: () => { throw new Error('later startup error'); } },
+      completedMergeTpOrders: { keys: () => [], [Symbol.iterator]: () => { throw new Error('later startup error'); } },
     }, { adapter: { getOpenOrders: async () => orders } });
     await assert.rejects(api.restoreAll(), /later startup error/);
     assert.equal(second.tpOrderId, null);

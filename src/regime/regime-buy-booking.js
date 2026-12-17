@@ -138,7 +138,7 @@ const createBuyBooking = ({
       return { mergeTarget: null, execution: { followUp, snapshot: null } };
     }
 
-    // Cancel succeeded — move to completed with TTL
+    // The cancelled order can still report execution after the merge.
     if (mergeTarget.tpOrderId) {
       completeMergeSnapshot(snapshotBody(mergeTarget));
     }

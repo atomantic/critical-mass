@@ -184,7 +184,7 @@ describe('Crypto.com non-quote fees (#2793)', () => {
       ctx: {
         productId: 'BTC_USDT', baseCurrency: 'BTC', fundLabel: 'Cryptocom BTC_USDT',
         positionState: require('../src/regime/regime-state-store').createInitialRegimePositionState(),
-        completedMergeTpOrders: require('../src/storage/ttl-store').createTtlStore(1000),
+        completedMergeTpOrders: new Map(),
         getOrderExecutor: () => assert.fail('unexpected executor access'),
         saveLiveState: () => assert.fail('unexpected state save'),
         exchange: 'cryptocom', logger, fillLedger: ledger, getAdapter: () => adapter,

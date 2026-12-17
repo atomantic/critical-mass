@@ -38,16 +38,12 @@ const rawFill = (/** @type {string} */ side, /** @type {string} */ orderId, /** 
 /** An engine over an in-memory exchange book that can report a cancel before its fill. */
 const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
   const pair = `__test3167${String.fromCharCode(97 + engines.length)}__`;
-  /** @type {any} */
-  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
-  engines.push(eng);
+
   /** @type {Map<string, {size: number, open: boolean, filledOnCancel?: number}>} */
   const book = new Map();
   /** @type {Record<string, any[]>} */
   const fills = {};
   let seq = 0;
-  eng._test.setRunning(true);
-  eng._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
   const adapter = {
     getOrder: async (/** @type {string} */ _id) => (/** @type {any} */ ({ filledSize: 0, status: 'OPEN' })),
     getOpenOrders: async () => [],
@@ -68,10 +64,19 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
     checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
     markSettled() {}, removeBodyTracking() {}, handleOrderFill() {},
     getPendingCounts: () => ({ total: 0 }), getPendingLadderOrders: () => [], getPendingOrdersList: () => [],
-    getOrderPlacedAt: () => null, isLadderOrder: () => false,
+    getPendingEntries: () => [], getOrderPlacedAt: () => null, isLadderOrder: () => false,
   };
-  eng._test.setAdapter(adapter);
-  eng._test.setOrderExecutor(executor);
+  const newEngine = () => {
+    /** @type {any} */
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    eng._test.setRunning(true);
+    eng._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+    eng._test.setAdapter(adapter);
+    eng._test.setOrderExecutor(executor);
+    return eng;
+  };
+  const eng = newEngine();
   const ledger = eng.getFillLedger();
   ledger.startNewCycle();
   const pos = eng._getPositionState();
@@ -88,7 +93,7 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
   let bought = specs.reduce((sum, [, qty]) => sum + qty, 0);
   let spent = specs.reduce((sum, [, qty, price]) => sum + qty * price, 0);
   return {
-    eng, pos, ledger, book, fills, adapter, executor, bodies, bodyOf,
+    eng, pos, ledger, book, fills, adapter, executor, bodies, bodyOf, newEngine,
     addBought: (/** @type {number} */ qty, /** @type {number} */ price) => { bought += qty; spent += qty * price; },
     /** Deliver a sell fill of `size` (a new trade) on `orderId`. */
     sell: (/** @type {string} */ orderId, /** @type {number} */ size, price = 52000) => {
@@ -155,6 +160,61 @@ describe('late fill of a merged-away body\'s old take-profit (#3167)', () => {
     near(t.ledger.getBuyOrderConsumption('buy-src').consumedBy['tp-src'], 0.009, 'consumption adds up');
     t.assertIdentities();
     t.assertSellsOwned();
+  });
+
+  it('books a fill delivered days after a merge without a restart', async context => {
+    const now = Date.now();
+    context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+    const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+    await rollUp(t.eng, 'src', 'tgt');
+    context.mock.timers.tick(3 * 24 * 60 * 60 * 1000);
+    await t.sell('tp-src', 0.009);
+
+    near(t.bodyOf('tgt').assetQty, 0.011, 'survivor quantity');
+    t.assertIdentities();
+    t.assertSellsOwned();
+  });
+
+  it('recovers cumulative fills from exchange status across two restarts', async context => {
+    const now = Date.now();
+    context.mock.timers.enable({ apis: ['Date'], now });
+    const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+    await rollUp(t.eng, 'src', 'tgt');
+    t.adapter.getOpenOrders = async () => [...t.book]
+      .filter(([, order]) => order.open)
+      .map(([orderId]) => ({ orderId }));
+    const checked = new Set();
+    t.adapter.getOrder = async (orderId) => {
+      checked.add(orderId);
+      const filledSize = (t.fills[orderId] || []).reduce((sum, row) => sum + Number(row.size), 0);
+      return { orderId, status: 'CANCELLED', filledSize, averageFilledPrice: 52000, totalFees: 0 };
+    };
+    t.eng._test.clearTimers();
+
+    for (const [index, size] of [0.004, 0.005].entries()) {
+      context.mock.timers.setTime(now + (index + 1) * 3 * 24 * 60 * 60 * 1000);
+      (t.fills['tp-src'] ||= []).push(rawFill('sell', 'tp-src', `offline-${index}`, size, 52000));
+      const restored = t.newEngine();
+      assert.equal(restored._test.loadLiveState(), true);
+      checked.clear();
+      await restored._test.checkOfflineOrderFills();
+
+      assert.deepEqual([...checked].filter(orderId => orderId === 'tp-src' || orderId === 'tp-tgt').sort(), ['tp-src', 'tp-tgt']);
+      const ledger = restored.getFillLedger();
+      const [survivor] = restored._getPositionState().celestialBodies;
+      const totalSold = index === 0 ? 0.004 : 0.009;
+      near(survivor.assetQty, 0.02 - totalSold, 'survivor quantity');
+      near(survivor.costBasis, 1015 - totalSold * 50000, 'survivor cost', 0.011);
+      assert.deepEqual(ledger.getBuyOrderConsumption('buy-src').consumedBy, { 'tp-src': totalSold });
+      assert.ok(t.book.get(survivor.tpOrderId).size <= survivor.assetQty);
+      const booking = ledger.getSellBooking('tp-src');
+      near(booking.bodyPnl, totalSold * 2000, 'P&L for the cumulative sale', 0.011);
+
+      await restored._test.checkOfflineOrderFills();
+      assert.deepEqual(ledger.getSellBooking('tp-src'), booking, 'recovery is idempotent');
+      near(survivor.assetQty, 0.02 - totalSold, 'replay leaves the position alone');
+      restored._test.clearTimers();
+    }
   });
 
   it('follows the buys when the survivor has merged again', async () => {
