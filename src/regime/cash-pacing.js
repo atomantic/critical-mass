@@ -26,9 +26,10 @@ const clamp01 = (n) => Math.min(1, Math.max(0, n));
  */
 const computeUsedCash = ({ cap, allocated, spendable, restingHolds }) => {
   if (!isFiniteNumber(cap) || cap <= 0) return 1;
-  const capUsed = (Number(allocated) || 0) / cap;
+  if (!isFiniteNumber(allocated)) return 1;
+  const capUsed = allocated / cap;
   if (!isFiniteNumber(spendable)) return clamp01(capUsed);
-  const available = spendable + (Number(restingHolds) || 0);
+  const available = spendable + (isFiniteNumber(restingHolds) ? restingHolds : 0);
   return clamp01(Math.max(capUsed, 1 - available / cap));
 };
 
@@ -40,7 +41,7 @@ const computeUsedCash = ({ cap, allocated, spendable, restingHolds }) => {
  */
 const pacedMultiplier = (level, used) => {
   if (level === 'aggressive' || level === 'maximum') return 1;
-  const r = 1 - clamp01(used);
+  const r = 1 - (isFiniteNumber(used) ? clamp01(used) : 1);
   return level === 'conservative' ? Math.pow(r, 1.5) : r;
 };
 

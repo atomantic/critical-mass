@@ -73,3 +73,27 @@ test('stretchedInterval caps at the larger of 24h and the configured wait', () =
   assert.equal(stretchedInterval(180000, Infinity), 86400000);
   assert.equal(stretchedInterval(0, Infinity), 0);
 });
+
+test('computeUsedCash treats a non-finite allocated as fully used', () => {
+  for (const allocated of [undefined, null, NaN, Infinity]) {
+    assert.equal(computeUsedCash({ cap: 1000, allocated: /** @type {any} */ (allocated), spendable: null, restingHolds: 0 }), 1);
+    assert.equal(computeUsedCash({ cap: 1000, allocated: /** @type {any} */ (allocated), spendable: 900, restingHolds: 0 }), 1);
+  }
+});
+
+test('computeUsedCash counts a non-finite restingHolds as 0', () => {
+  for (const restingHolds of [NaN, Infinity, undefined]) {
+    assert.equal(computeUsedCash({ cap: 1000, allocated: 400, spendable: 200, restingHolds: /** @type {any} */ (restingHolds) }), 0.8);
+  }
+});
+
+test('pacedMultiplier treats a non-finite used as fully used', () => {
+  for (const used of [NaN, Infinity, undefined]) {
+    const u = /** @type {any} */ (used);
+    assert.equal(pacedMultiplier('conservative', u), 0);
+    assert.equal(pacedMultiplier('moderate', u), 0);
+    assert.equal(pacedMultiplier(null, u), 0);
+    assert.equal(pacedMultiplier('aggressive', u), 1);
+    assert.equal(pacedMultiplier('maximum', u), 1);
+  }
+});
