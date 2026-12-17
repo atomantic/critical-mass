@@ -272,6 +272,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     },
   });
 
+  // The aggressiveness controller's wallet reading is informational: its
+  // failures must not count toward SAFE mode, so it reads through the adapter
+  // as it was before instrumentation.
+  let uninstrumentedAdapter = adapter;
   // Instrument REST calls so adapter errors/latency/rate-limits actually drive
   // SAFE-mode triggers (issue #211-B — previously dead code with no call sites).
   adapter = instrumentAdapterForHealth(adapter, healthMonitor);
@@ -797,10 +801,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
 
   // Aggressiveness controller: the recommended level, Auto-follow and the
   // Cash Pacing getters. The wallet reading matches the entry code's (the paper
-  // balance in dry-run).
+  // balance in dry-run), but a failed one never counts toward SAFE mode.
   const readQuoteBalance = createQuoteBalanceReader({
     isDryRun, config, getAllocatedCapital: () => getAllocatedCapital(),
-    getOrderExecutor: () => orderExecutor, getAdapter: () => adapter, lookupOrNull,
+    getOrderExecutor: () => orderExecutor, getAdapter: () => uninstrumentedAdapter, lookupOrNull,
   });
   const aggressivenessController = createAggressivenessController({
     exchange, pair, isDryRun, config, logger, fundEventData,
@@ -2518,7 +2522,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       forceRegimeMode: (mode, reason) => regimeDetector.forceTransition(mode, reason),
       placeTakeProfitOrder: (options) => placeTakeProfitOrder(options),
       setProductDetails: (v) => { productDetails = v; },
-      setAdapter: (v) => { adapter = v; },
+      setAdapter: (v) => { adapter = v; uninstrumentedAdapter = v; },
       setOrderExecutor: (v) => { orderExecutor = v; },
       handleTicker: (data) => handleTicker(data),
       evaluateEntryTrigger: () => evaluateEntryTrigger(),
