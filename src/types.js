@@ -297,7 +297,7 @@
  * @property {number} lastUpdate - Timestamp of last market data update
  * @property {number} [ath] - All-time high price (for ladder mode)
  * @property {number} [athDistance] - Current distance from ATH (negative when below)
- * @property {number} [athLastUpdate] - Timestamp of last ATH fetch
+ * @property {number} [athLastUpdate] - Timestamp of the last ATH fetch that read the full history; 0 until one has
  */
 
 /**

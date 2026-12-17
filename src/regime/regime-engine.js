@@ -1380,14 +1380,15 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Fetch and update ATH (All-Time High) for ladder mode
-   * Only fetches if in ladder mode and data is stale (>24 hours old)
+   * Fetch and update the ATH (All-Time High) from the full daily history, once
+   * a day. Every mode keeps it fresh: a one-off ladder from the fund page needs
+   * it even while the saved mode is single orders.
+   *
+   * `athLastUpdate` is set only once every page was read. Until then the ladder
+   * treats the ATH as unknown (isAthKnown in ladder-admission.js): a high from
+   * part of the history would put the ladder floor too low.
    */
   const updateATH = async () => {
-    // Only fetch ATH for ladder mode
-    // Every mode keeps ATH fresh: a one-off ladder from the fund page needs it
-    // even while the saved mode is single orders.
-
     // Prevent concurrent ATH backfills
     if (athUpdateInProgress) return;
 
@@ -1401,42 +1402,44 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     athUpdateInProgress = true;
 
     const fetchAndComputeATH = async () => {
-      // Fetch full daily history in paginated batches (Coinbase API limits <350 candles per request)
-      const nowSec = Math.floor(now / 1000);
-      const maxCandlesPerRequest = 349;
-      const daySec = 24 * 60 * 60;
+      // 300 days is the most every exchange returns per request (Crypto.com's cap).
+      const pageSec = 300 * 24 * 60 * 60;
+      const maxPages = 20;
 
       const allCandles = [];
-      let endSec = nowSec;
-      const maxPages = 20;
-      let pages = 0;
+      let endSec = Math.floor(now / 1000);
+      let oldestMs = Infinity;
+      let failed = false;
 
-      while (pages < maxPages) {
-        pages++;
-        const startSec = endSec - (maxCandlesPerRequest * daySec);
+      for (let page = 0; page < maxPages; page++) {
+        const startSec = endSec - pageSec;
         const batch = await adapter.getCandles(productId, startSec, endSec, 'ONE_DAY').catch(err => {
-          logger.warn(`⚠️ [${exchange}] Failed to fetch ATH data: ${err.message}`, { error: err.message });
+          logger.warn(`⚠️ [${exchange}] Failed to fetch ATH data, retrying on the next metrics update: ${err.message}`, { error: err.message });
+          failed = true;
           return null;
         });
 
-        if (!batch || batch.length === 0) break;
+        // A short page is not the end of the history; only a page with nothing
+        // older is. Gemini returns the same candles for every range.
+        const batchOldestMs = Math.min(...(batch || []).map(c => c.timestamp));
+        if (!batch?.length || !(batchOldestMs < oldestMs)) break;
         allCandles.push(...batch);
-
-        // If we received fewer than max candles, we've reached the earliest available data
-        if (batch.length < maxCandlesPerRequest) break;
+        oldestMs = batchOldestMs;
 
         // Move window back in time for next batch
         endSec = startSec;
       }
 
-      if (allCandles.length === 0) return;
+      // One malformed candle must not turn the whole maximum into NaN.
+      const fetchedAth = ladderCalculator.calculateATHFromCandles(allCandles.filter(c => c.high > 0));
+      if (!(fetchedAth > 0)) return;
 
-      // Calculate ATH over full fetched history
-      const ath = ladderCalculator.calculateATHFromCandles(allCandles);
+      const ath = failed ? Math.max(marketState.ath, fetchedAth) : fetchedAth;
       const athDistance = ladderCalculator.calculateATHDistance(marketState.lastPrice, ath);
 
       marketState.ath = ath;
       marketState.athDistance = athDistance;
+      if (failed) return;
       marketState.athLastUpdate = now;
 
       const distancePct = (Math.abs(athDistance) * 100).toFixed(1);
@@ -2432,6 +2435,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       evaluateEntryTrigger: () => evaluateEntryTrigger(),
       evaluateLadderEntry: () => evaluateLadderEntry(),
       startMetricsUpdater: () => startMetricsUpdater(),
+      updateATH: () => updateATH(),
       scheduleReconciliation: () => scheduleReconciliation(),
       setMergeInProgress: engineLocks._test.setMergeInProgress,
       setReconcileInProgress: engineLocks._test.setReconcileInProgress,
