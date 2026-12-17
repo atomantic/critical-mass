@@ -138,6 +138,8 @@ const createCycleLifecycle = ({
   let cycleResetGeneration = 0;
   /** @type {Promise<void>|null} In-flight close() buy-cancel sweep (entries + ladder rungs). */
   let closeCancelSweep = null;
+  // True while the in-flight sweep is a tick's retry, which must not hold up reactivate().
+  let isRetrySweep = false;
   // An operator who tried to reactivate during the sweep was told to try again:
   // leave an empty fund open for that retry instead of closing it at sweep end.
   let reactivateRequested = false;
@@ -464,7 +466,8 @@ const createCycleLifecycle = ({
 
   /**
    * True when the fund still has any resting reactive entry or ladder buy
-   * order tracked by either the executor or positionState.
+   * order tracked by either the executor or positionState. `ladderActive` is not
+   * consulted: booking or purging the last rung can leave it set.
    * @returns {boolean}
    */
   const hasPendingBuyOrders = () => {
@@ -472,8 +475,7 @@ const createCycleLifecycle = ({
     return counts.entries > 0
       || counts.ladderEntries > 0
       || (positionState.pendingEntryOrders?.length || 0) > 0
-      || (positionState.pendingLadderOrders?.length || 0) > 0
-      || positionState.ladderActive === true;
+      || (positionState.pendingLadderOrders?.length || 0) > 0;
   };
 
   /**
@@ -600,7 +602,8 @@ const createCycleLifecycle = ({
       let ran = false;
       await engineLocks.withLadderLock(async () => {
         ran = true;
-        await sweepLadderOrdersForDrain();
+        // The fund may have been reactivated while this waited for the lock.
+        if (positionState.lifecycle === LIFECYCLE.DRAINING) await sweepLadderOrdersForDrain();
       }, {
         onTimeout: 'refuse',
         label: 'Fund close',
@@ -641,9 +644,11 @@ const createCycleLifecycle = ({
 
   /**
    * Launch (or coalesce onto) the fenced background close() buy-cancel sweep.
+   * @param {{retry?: boolean}} [opts]
    * @returns {Promise<void>}
    */
-  const startCloseCancelSweep = () => {
+  const startCloseCancelSweep = ({ retry = false } = {}) => {
+    isRetrySweep = retry;
     if (closeCancelSweep) return closeCancelSweep;
     reactivateRequested = false;
     const sweep = fencedWrite(`engine-close-cancel:${fundLabel}`, async () => {
@@ -659,6 +664,20 @@ const createCycleLifecycle = ({
       });
     closeCancelSweep = sweep;
     return sweep;
+  };
+
+  /**
+   * Periodic drain step (reconcile tick, or metrics tick for dry-run): cancel
+   * again any buy order an earlier sweep could not, otherwise close the fund if
+   * it is empty. Skipped while a sweep is in flight, which ends with the same
+   * close check; a retry also waits out an in-flight fill, whose saved order
+   * the sweep would otherwise track again. Awaited, so a backup joins the sweep.
+   * @returns {Promise<void>}
+   */
+  const continueDrain = async () => {
+    if (positionState.lifecycle !== LIFECYCLE.DRAINING || closeCancelSweep) return;
+    if (!hasPendingBuyOrders()) autoCloseDrainedFund();
+    else if (!isPositionInFlight()) await startCloseCancelSweep({ retry: true });
   };
 
   /**
@@ -718,7 +737,7 @@ const createCycleLifecycle = ({
     if (positionState.lifecycle !== LIFECYCLE.DRAINING) {
       return { success: false, error: 'Fund is already active' };
     }
-    if (closeCancelSweep) {
+    if (closeCancelSweep && !isRetrySweep) {
       reactivateRequested = true;
       return { success: false, error: 'Fund is still cancelling buy orders from the close. Try again in a moment.' };
     }
@@ -751,6 +770,7 @@ const createCycleLifecycle = ({
     resetCycleLocked,
     hasPendingBuyOrders,
     autoCloseDrainedFund,
+    continueDrain,
     sweepLadderOrdersForDrain,
     runCloseBuyCancelSweep,
     close,

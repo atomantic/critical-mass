@@ -125,6 +125,79 @@ describe('closing a running fund that holds nothing (issue #3168)', () => {
     fund.assertClosedOnce();
   });
 
+  it('closes over a ladderActive flag left set after the last rung was removed', async () => {
+    const fund = makeFund();
+    fund.eng._test.setFillInProgress(1);
+    await fund.close();
+    fund.eng._test.setFillInProgress(0);
+    fund.pos.ladderActive = true;
+    await fund.tick();
+    fund.assertClosedOnce();
+    assert.equal(fund.pos.ladderActive, false);
+  });
+
+  /** A draining fund whose one ladder rung refused its first cancel. */
+  const makeStuckRung = async (cancelOrder) => {
+    const exchange = { refuse: true, status: 'OPEN', cancels: 0 };
+    const fund = makeFund({
+      adapter: {
+        cancelOrder: async () => {
+          exchange.cancels++;
+          if (exchange.refuse) throw new Error('HTTP 503');
+          return cancelOrder(exchange);
+        },
+        getOrder: async (orderId) => ({ orderId, side: 'BUY', status: exchange.status, filledSize: 0 }),
+      },
+    });
+    const placedAt = Date.now();
+    fund.pos.ladderActive = true;
+    fund.pos.pendingLadderOrders = [{ orderId: 'rung-1', price: 90, assetQty: 1, sizeUsdc: 90, ladderIndex: 0, placedAt }];
+    fund.eng._test.getOrderExecutor().restorePendingOrder('rung-1', { type: 'ladder_entry', price: 90, size: 1, sizeUsdc: 90, placedAt });
+    await fund.close();
+    fund.assertDraining('cancel failed');
+    return { fund, exchange };
+  };
+
+  it('cancels a ladder rung again on the next tick after its cancel failed', async () => {
+    const { fund, exchange } = await makeStuckRung((ex) => { ex.status = 'CANCELLED'; return { success: true }; });
+    const before = exchange.cancels;
+    await fund.tick();
+    assert.ok(exchange.cancels > before, 'the tick retries the cancel');
+    fund.assertDraining('still refused');
+
+    exchange.refuse = false;
+    fund.eng._test.setFillInProgress(1);
+    const held = exchange.cancels;
+    await fund.tick();
+    assert.equal(exchange.cancels, held, 'no retry while a fill is in flight');
+    fund.eng._test.setFillInProgress(0);
+    await fund.tick();
+    assert.equal(exchange.status, 'CANCELLED');
+    fund.assertClosedOnce();
+  });
+
+  it('a retry sweep never overlaps itself and does not block reactivate', async () => {
+    const gate = deferred();
+    const { fund, exchange } = await makeStuckRung(async (ex) => { await gate.promise; ex.status = 'CANCELLED'; return { success: true }; });
+    exchange.refuse = false;
+    const before = exchange.cancels;
+    const first = fund.eng._test.reconcileThenEnsureTp();
+    await settle();
+    const sweep = fund.eng._test.getCloseCancelSweep();
+    assert.ok(sweep, 'the retry is in flight');
+    await fund.tick();
+    assert.equal(fund.eng._test.getCloseCancelSweep(), sweep);
+    assert.equal(exchange.cancels, before + 1, 'a second tick starts no second sweep');
+
+    assert.equal(fund.eng.reactivate().success, true);
+    gate.resolve();
+    await first;
+    await settle();
+    assert.equal(fund.pos.lifecycle, LIFECYCLE.ACTIVE);
+    assert.equal(fund.pos.ladderActive, false, 'the cancelled rung leaves no stale ladder');
+    assert.deepEqual(fund.pos.pendingLadderOrders, []);
+  });
+
   it('keeps a bid it cannot verify, and never closes over one that filled during the cancel', async () => {
     const unverified = makeFund({ bid: true, adapter: { getOrder: async () => { throw new Error('timeout'); } } });
     await unverified.close();
