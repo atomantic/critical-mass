@@ -746,7 +746,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // declared later in this closure, so they are passed as thunks that resolve at
   // call time.
   const {
-    snapshotDryRunState, saveDryRunState, saveDryRunStateGuarded, loadDryRunState,
+    restoreSavedDryRunConfig, snapshotDryRunState, saveDryRunState, saveDryRunStateGuarded, loadDryRunState,
     refreshRealizedFromCyclePairs, syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
     saveLiveState, saveLiveStateGuarded, reloadStateFromDisk, loadLiveState, flushDeferredSave,
   } = createEngineStatePersistence({
@@ -2125,13 +2125,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Reset dry-run state (clears all simulated orders and history)
+   * Reset dry-run state: clears all simulated orders and history, and returns
+   * the paper-tuned config and both optimizers to the saved settings. A live
+   * fund is refused.
    * @returns {boolean}
    */
   const resetDryRun = () => {
     if (isDryRun) {
+      // First, so a config that cannot be read leaves the paper run intact.
+      restoreSavedDryRunConfig();
+      tpOptimizer.reset();
+      sizeOptimizer.reset();
       orderExecutor.resetDryRunState();
       replacePositionState(createInitialPositionState());
+      // Only start() did this, so APY stayed untracked until a restart.
+      initializeApyTracking();
       // Drop the in-memory risk manager's drawdown peak/pause too — otherwise
       // it survives the positionState wipe and the next metrics tick writes
       // the stale peak/pause right back into the fresh state (issue #742).

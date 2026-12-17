@@ -17,6 +17,7 @@
  */
 
 const dryRunState = require('../engine/dry-run-state');
+const { getRegimeConfig } = require('../config/config-utils');
 const { tradeEvents } = require('../trade-events');
 const { MAX_CONSECUTIVE_PERSISTENCE_FAILURES } = require('../engine/health-monitor');
 const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('./regime-state-store');
@@ -60,6 +61,17 @@ const createEngineStatePersistence = ({
   // Config fields a dry-run fund tunes on paper (capital growth, TP/size
   // optimizers). They live in dry-run state only — never config.json (#2516).
   const DRY_RUN_CONFIG_KEYS = ['maxUsdcDeployed', 'tpMinPercent', 'tpMaxPercent', 'holdbackRatio', 'baseSizeUsdc', 'maxCycleBuys'];
+
+  /**
+   * Put the paper-tuned fields back to the saved config for a dry-run reset
+   * (#3169). depositedCapital is included because a paper capital change
+   * mirrors it in memory only (#2517).
+   */
+  const restoreSavedDryRunConfig = () => {
+    if (!isDryRun) return;
+    const saved = getRegimeConfig(exchange, pair);
+    for (const key of [...DRY_RUN_CONFIG_KEYS, 'depositedCapital']) config[key] = saved[key];
+  };
 
   /**
    * Build the dry-run state bundle. Single source for the periodic save, the
@@ -534,6 +546,7 @@ const createEngineStatePersistence = ({
   };
 
   return {
+    restoreSavedDryRunConfig,
     snapshotDryRunState, saveDryRunState, saveDryRunStateGuarded, loadDryRunState,
     refreshRealizedFromCyclePairs, syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
     saveLiveState, saveLiveStateGuarded, describeReloadBlocker, reloadStateFromDisk, loadLiveState,
