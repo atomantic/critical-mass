@@ -30,7 +30,7 @@ const make = (overrides = {}) => {
   const config = { ...REGIME_DEFAULTS, holdbackRatio: 0.5, feeRate: 0.001, tpMult: 1, tpMinPercent: 1, tpMaxPercent: 5 };
   const positionState = createInitialRegimePositionState();
   const positionSizer = createPositionSizer('coinbase', config);
-  /** @type {{orderExecutor: TpPlacementExecutor, marketState: {recentSwing: number, lastPrice: number},
+  /** @type {{orderExecutor: TpPlacementExecutor, marketState: {recentSwing: number, lastPrice: number, bid?: number, ask?: number, lastUpdate?: number},
    *   priceIncrement: number, productDetails: Pick<import('../src/types').ProductIncrements, 'baseIncrement'|'baseMinSize'>|null,
    *   macroRegime: {getMultipliers: () => {tpMult: number}, getRecoveryLevels: () => import('../src/regime/recovery-targets').RecoveryLevels}|null}} */
   const live = {
@@ -273,6 +273,7 @@ describe('createTpPlacement (issue #1980)', () => {
       },
     };
     // Merged body average $95; a 3% automatic target would place at ~$97.85.
+    live.marketState = { recentSwing: 0, lastPrice: 90 }; // below the target, so it rests as planned
     const b = body('merged-1', 1, 95);
     b._maxTpPct = 2;
     positionState.celestialBodies = [b];
@@ -287,7 +288,8 @@ describe('createTpPlacement (issue #1980)', () => {
   });
 
   it('the merge TP cap survives an early return (in-flight guard) and applies on the next placement', async () => {
-    const { api, calls, positionState, deps } = make();
+    const { api, calls, positionState, deps, live } = make();
+    live.marketState = { recentSwing: 0, lastPrice: 90 }; // below the target, so it rests as planned
     const b = body('merged-2', 1, 95);
     b._maxTpPct = 2;
     positionState.celestialBodies = [b];
@@ -371,6 +373,108 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
       assert.deepEqual(calls[0].slice(0, 3), ['placeBodyTpOrder', plan.sellQty, plan.tpPrice]);
     });
   }
+
+  it('prices a target the market has already passed at the best ask, and one tick over the last trade when no ask is known', () => {
+    const { api, live } = make();
+    const b = body('buy-1', 1, 100); // 1% target = $101
+    live.marketState = { recentSwing: 0, lastPrice: 100.5 };
+    assert.equal(api.planBodyTp(b).tpPrice, 101, 'a target above the market is untouched');
+    live.marketState = { recentSwing: 0, lastPrice: 103.2, bid: 103.19, ask: 103.25 };
+    const atAsk = api.planBodyTp(b);
+    assert.ok('sellQty' in atAsk);
+    assert.equal(atAsk.tpPrice, 103.25);
+    assert.ok(Math.abs(atAsk.finalTpPct - 3.25) < 1e-9);
+    live.marketState = { recentSwing: 0, lastPrice: 103.2 };
+    assert.equal(api.planBodyTp(b).tpPrice, 103.21);
+    // A stale quote (from before a drop) never lifts the target.
+    live.marketState = { recentSwing: 0, lastPrice: 103.2, ask: 103.25, lastUpdate: Date.now() - 10 * 60_000 };
+    assert.equal(api.planBodyTp(b).tpPrice, 101);
+    live.marketState = { recentSwing: 0, lastPrice: 103.2 };
+    // The pure target (recovery floor, operator "sell now") ignores the market.
+    assert.equal(api.planBodyTp(b, { mayCross: true }).tpPrice, 101);
+  });
+
+  it('places post-only, and re-prices above a fresh quote when the exchange rejects the sell as crossing', async () => {
+    const quotes = [{ bid: 104, ask: 104.05 }, { bid: 105, ask: 105.1 }];
+    const { api, calls, positionState, live } = make({
+      productId: 'BTC-USD', getAdapter: () => ({ getBidAsk: async () => quotes.shift() }),
+    });
+    const seen = [];
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
+        seen.push([tpPrice, opts.postOnly]);
+        if (seen.length < 3) return { success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY', postOnlyRejected: true };
+        if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-rest' });
+        return { success: true, orderId: 'tp-rest' };
+      },
+    };
+    live.marketState = { recentSwing: 0, lastPrice: 103, bid: 103, ask: 103.05 };
+    const b = body('buy-1', 1, 100);
+    positionState.celestialBodies = [b];
+    assert.equal(await api.placeBodyTp(b), true);
+    // First at the known ask, then 1 bp and 2 bp over each fresh ask, rounded up to the tick.
+    assert.deepEqual(seen, [[103.05, true], [104.07, true], [105.13, true]]);
+    assert.equal(b.tpPrice, 105.13);
+    assert.equal(calls.filter((c) => c[0] === 'saveLiveStateGuarded').length, 1);
+  });
+
+  it('gives up after three post-only rejections and leaves the body without a TP for the reconcile tick', async () => {
+    const { api, positionState, live } = make();
+    let attempts = 0;
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async () => { attempts += 1; return { success: false, errorMessage: 'post only', postOnlyRejected: true }; },
+    };
+    const b = body('buy-1', 1, 100);
+    positionState.celestialBodies = [b];
+    assert.equal(await api.placeBodyTp(b), false);
+    assert.equal(attempts, 4);
+    assert.equal(b.tpOrderId ?? null, null);
+  });
+
+  it('an operator sell-now placement keeps its price below the market and is not post-only', async () => {
+    const { api, positionState, live } = make();
+    const seen = [];
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
+        seen.push([tpPrice, opts.postOnly]);
+        if (opts.onAccepted) opts.onAccepted({ orderId: 'tp-now' });
+        return { success: true, orderId: 'tp-now' };
+      },
+    };
+    live.marketState = { recentSwing: 0, lastPrice: 103, bid: 103, ask: 103.05 };
+    const b = body('buy-1', 1, 100);
+    b._overrideTpPct = 2;
+    b._tpMayCross = true;
+    positionState.celestialBodies = [b];
+    assert.equal(await api.placeBodyTp(b), true);
+    assert.deepEqual(seen, [[102, false]]);
+    assert.equal('_tpMayCross' in b, false, 'the one-shot hint is consumed');
+  });
+
+  it('prices the fee floor with the account fee tier when no feeRate is configured', () => {
+    // Merged-style body (fees baked into avgPrice), so only the sell fee moves the floor.
+    const planAt = (accountRate) => {
+      const { api, config } = make({ getFeeRate: () => accountRate });
+      delete config.feeRate;
+      config.tpMinPercent = 0.1;
+      config.tpMaxPercent = 15;
+      const b = body('buy-1', 0.02, 50_000);
+      const plan = api.planBodyTp(b);
+      assert.ok('sellQty' in plan);
+      assert.ok(plan.sellQty * plan.tpPrice * (1 - accountRate) - b.costBasis >= 0.01, `no profit at ${accountRate}`);
+      return plan.tpPrice;
+    };
+    const intro = planAt(0.005);
+    const advanced = planAt(0.001);
+    const vip = planAt(0.0006);
+    // 0.5% sell fee grossed up for 50% holdback is about 1.0% over the average.
+    assert.ok(intro > 50_500 && intro < 50_520, `expected a floor near 50503, got ${intro}`);
+    assert.ok(advanced > 50_100 && advanced < 50_115, `expected a floor near 50101, got ${advanced}`);
+    assert.ok(vip < advanced, 'a lower tier lowers the floor');
+  });
 
   it('uses the fee floor when dynamic markup is lower for a mid-size satellite', () => {
     const { api, config } = make();

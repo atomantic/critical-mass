@@ -46,6 +46,7 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
  * @property {number} [manualTpPct]
  * @property {number} [_overrideTpPct]
  * @property {number} [_maxTpPct]
+ * @property {boolean} [_tpMayCross] - One-shot: the operator asked this TP to sell now if the market is already above it
  * @property {boolean} [needsTpReprice]
  * @property {number} [consumedCostFraction]
  * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]

@@ -763,7 +763,7 @@ const createOperatorActions = ({
 
     // Each half sells at its automatic target, pinned so it stays put.
     for (const half of [created, body]) {
-      const plan = planBodyTp(half);
+      const plan = planBodyTp(half, { mayCross: true });
       if (!('skip' in plan)) half.manualTpPct = plan.finalTpPct;
       await placeBodyTpWithRetry(half, 'Split');
     }
@@ -868,11 +868,14 @@ const createOperatorActions = ({
    * Manually set the TP% for a specific celestial body.
    * Cancels the existing TP, then re-places it at the specified percentage above avgPrice.
    * The override is subject to the fee floor (cannot be set so low it loses money).
+   * A target the market has already passed rests just above the market as a
+   * maker order, unless `sellNow` lets it sell immediately as a taker.
    * @param {string} bodyId
    * @param {number} tpPct - Desired TP% (e.g. 2.5 means 2.5% above avgPrice)
-   * @returns {Promise<{success: boolean, message: string, status?: Object}>}
+   * @param {{sellNow?: boolean}} [options]
+   * @returns {Promise<{success: boolean, message: string, rested?: boolean, status?: Object}>}
    */
-  const setBodyTpPercent = (bodyId, tpPct) => withTpEditLock(async () => {
+  const setBodyTpPercent = (bodyId, tpPct, { sellNow = false } = {}) => withTpEditLock(async () => {
     if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
     if (!Number.isFinite(tpPct) || tpPct <= 0) return { success: false, message: 'tpPct must be a positive number' };
@@ -883,7 +886,7 @@ const createOperatorActions = ({
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
 
     // Refused before the cancel: an unplaceable target must not cost the body its sell.
-    const planned = planBodyTp(body, { overrideTpPct: tpPct });
+    const planned = planBodyTp(body, { overrideTpPct: tpPct, mayCross: true });
     if ('skip' in planned) {
       return { success: false, message: `Could not place TP at ${tpPct.toFixed(2)}% — ${TP_SKIP_REASONS[planned.skip] || planned.skip}` };
     }
@@ -900,7 +903,9 @@ const createOperatorActions = ({
     delete body.recovery;
     body.manualTpPct = tpPct;
     body._overrideTpPct = tpPct;
+    if (sellNow) body._tpMayCross = true;
     const placed = await placeBodyTp(body);
+    delete body._tpMayCross;
 
     if (!placed) {
       if (hadManualTpPct) body.manualTpPct = prevManualTpPct;
@@ -919,9 +924,13 @@ const createOperatorActions = ({
     const state = getState();
     if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(state);
 
+    // The market had already passed the requested price, so the sell rests above it.
+    const rested = body.tpPrice > planned.tpPrice + (getPriceIncrement() || 0.01) / 2;
     return {
       success: true,
-      message: `TP set to ${body.tpPrice ? fmtPrice(body.tpPrice) : `${tpPct.toFixed(2)}%`} for body ${bodyId.slice(-8)}`,
+      message: `TP set to ${body.tpPrice ? fmtPrice(body.tpPrice) : `${tpPct.toFixed(2)}%`} for body ${bodyId.slice(-8)}`
+        + (rested ? ` — the market is already above ${fmtPrice(planned.tpPrice)}, so the sell rests just above it as a maker order` : ''),
+      ...(rested ? { rested: true } : {}),
       status: state,
     };
   });
@@ -931,9 +940,10 @@ const createOperatorActions = ({
    * Converts to TP% internally and delegates to the same placement flow.
    * @param {string} bodyId
    * @param {number} limitPrice - Desired limit price (must be above avgPrice + fee floor)
-   * @returns {Promise<{success: boolean, message: string, status?: Object}>}
+   * @param {{sellNow?: boolean}} [options]
+   * @returns {Promise<{success: boolean, message: string, rested?: boolean, status?: Object}>}
    */
-  const setBodyTpPrice = async (bodyId, limitPrice) => {
+  const setBodyTpPrice = async (bodyId, limitPrice, options) => {
     if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
     if (typeof bodyId !== 'string' || !bodyId.trim()) return { success: false, message: 'bodyId is required' };
     if (!Number.isFinite(limitPrice) || limitPrice <= 0) return { success: false, message: 'limitPrice must be a positive number' };
@@ -945,7 +955,7 @@ const createOperatorActions = ({
     if (limitPrice <= body.avgPrice) return { success: false, message: `Price must be above avg cost ${fmtPrice(body.avgPrice)}` };
 
     const tpPct = ((limitPrice - body.avgPrice) / body.avgPrice) * 100;
-    return setBodyTpPercent(bodyId, tpPct);
+    return setBodyTpPercent(bodyId, tpPct, options);
   };
 
   /**

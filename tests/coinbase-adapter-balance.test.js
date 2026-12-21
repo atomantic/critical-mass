@@ -231,3 +231,22 @@ describe('coinbase getAccountBalance account selection & numeric safety (#2841)'
     assert.ok(Number.isFinite(bal.total));
   });
 });
+
+describe('coinbase getFeeRates', () => {
+  it('reads the spot fee tier from the transaction summary', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const { calls } = installFetchMock(() => ({
+      total_volume: 804913.37,
+      fee_tier: { pricing_tier: 'Advanced 3', taker_fee_rate: '0.0015', maker_fee_rate: '0.001' },
+    }));
+    assert.deepEqual(await adapter.getFeeRates(), { makerRate: 0.001, takerRate: 0.0015, tier: 'Advanced 3' });
+    assert.equal(calls[0].pathname, '/api/v3/brokerage/transaction_summary');
+    assert.equal(calls[0].searchParams.get('product_type'), 'SPOT');
+  });
+
+  it('rejects a summary with no fee tier', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    installFetchMock(() => ({ total_volume: 0 }));
+    await assert.rejects(() => adapter.getFeeRates(), /Invalid account fee rate/);
+  });
+});

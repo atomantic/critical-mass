@@ -267,8 +267,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 
   onRunningEngine(IPC_CHANNELS.REGIME_SET_BODY_TP, (engine, payload) => (payload.limitPrice !== undefined
-    ? engine.setBodyTpPrice(payload.bodyId, payload.limitPrice)
-    : engine.setBodyTpPercent(payload.bodyId, payload.tpPct)));
+    ? engine.setBodyTpPrice(payload.bodyId, payload.limitPrice, ...(payload.sellNow === true ? [{ sellNow: true }] : []))
+    : engine.setBodyTpPercent(payload.bodyId, payload.tpPct, ...(payload.sellNow === true ? [{ sellNow: true }] : []))));
 
   onRunningEngine(IPC_CHANNELS.REGIME_CLEAR_BODY_TP, (engine, payload) => engine.clearBodyManualTp(payload.bodyId));
 

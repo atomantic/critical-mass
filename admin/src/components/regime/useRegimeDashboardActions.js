@@ -168,6 +168,8 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
         fetchStatus()
         fetchFills()
         setTpEditModal(null)
+        // The market had already passed the target, so the sell rests above it: say where.
+        if (data.rested) addToast({ type: 'info', title: 'Take-profit placed above the market', message: data.message })
       } else {
         // Keep the modal open on failure so the operator can retry — the old TP
         // is still resting on the exchange, so silently closing misled them.
@@ -191,7 +193,8 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setTpError('Limit price must be above average cost')
       return
     }
-    const payload = mode === 'pct' ? { bodyId: tpEditModal.bodyId, tpPct: value } : { bodyId: tpEditModal.bodyId, limitPrice: value }
+    const target = mode === 'pct' ? { tpPct: value } : { limitPrice: value }
+    const payload = { bodyId: tpEditModal.bodyId, ...target, ...(tpEditModal.sellNow ? { sellNow: true } : {}) }
     await postBodyTpChange('set-body-tp', payload)
   }
 

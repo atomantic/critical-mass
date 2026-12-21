@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
 const { createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
@@ -59,7 +59,7 @@ const HEARTBEAT_ALERT_FAILURES = 3;
 // error that a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_ENDPOINT = '/v1/order/new';
 const ORDER_STATUS_ENDPOINT = '/v1/order/status';
-const PRIVATE_READS = new Set(['/v1/balances', '/v1/orders', '/v1/mytrades', ORDER_STATUS_ENDPOINT]);
+const PRIVATE_READS = new Set(['/v1/balances', '/v1/notionalvolume', '/v1/orders', '/v1/mytrades', ORDER_STATUS_ENDPOINT]);
 
 /** @param {unknown} value @param {number} multiplier */
 const parseTimestampMs = (value, multiplier) => {
@@ -233,6 +233,17 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @returns {Promise<any>} API response
    */
   const readPublic = (endpoint, signal) => publicRequest({ method: 'GET', path: endpoint, endpoint, signal });
+
+  /**
+   * The account's current API fee rates (Gemini reports them in basis points).
+   * @returns {Promise<import('../../types').AccountFeeRates>}
+   */
+  adapter.getFeeRates = async () => {
+    const data = await makeRestRequest('/v1/notionalvolume');
+    return toAccountFeeRates({
+      maker: data?.api_maker_fee_bps, taker: data?.api_taker_fee_bps, tier: data?.fee_tier?.tier, divisor: 10000,
+    });
+  };
 
   /**
    * Get account balance for a specific currency

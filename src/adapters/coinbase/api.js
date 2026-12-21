@@ -7,7 +7,7 @@ const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder,
-  toOrderFill, toReconciliationFill,
+  toOrderFill, toReconciliationFill, toAccountFeeRates,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
 const { finiteFloat, parseFiniteNumber, sleep: defaultSleep } = require('../../shared-utils');
@@ -276,6 +276,16 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   const malformedAsNull = error => {
     if (error.code === 'MALFORMED_RESPONSE' || (error.status >= 200 && error.status < 300)) return null;
     throw error;
+  };
+
+  /**
+   * The account's current spot fee tier.
+   * @returns {Promise<import('../../types').AccountFeeRates>}
+   */
+  adapter.getFeeRates = async () => {
+    const data = await makeRequest('GET', '/api/v3/brokerage/transaction_summary?product_type=SPOT');
+    const tier = data?.fee_tier;
+    return toAccountFeeRates({ maker: tier?.maker_fee_rate, taker: tier?.taker_fee_rate, tier: tier?.pricing_tier });
   };
 
   /**

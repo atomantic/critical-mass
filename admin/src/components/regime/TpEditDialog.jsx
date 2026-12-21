@@ -107,6 +107,18 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
           )}
         </div>
       )}
+      <label className="mt-3 flex items-start gap-2 text-xs text-gray-300">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={tp.sellNow === true}
+          onChange={(e) => setTp(prev => ({ ...prev, sellNow: e.target.checked }))}
+        />
+        <span>
+          Sell now if the market is already above this price
+          <span className="block text-gray-400">Off: the sell rests just above the market and pays the maker fee. On: it sells immediately and pays the taker fee.</span>
+        </span>
+      </label>
       {tp.targetMode === 'manual' && (
         <div className="mt-3">
           <Button variant="secondary" size="compact-xs" onClick={onClearManual} disabled={busy}>

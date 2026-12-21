@@ -1052,6 +1052,31 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     assert.deepEqual(handedOff, ['real-body-1'], 'the adopted order is handed to its body before the intent is released');
   });
 
+  it('placeBodyTpOrder is post-only and reports a crossing rejection, returned or thrown, for the caller to re-price', async () => {
+    for (const reject of [
+      async () => ({ success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY' }),
+      async () => { throw new Error('Crypto.com API error: POST_ONLY_REJ'); },
+    ]) {
+      const seen = [];
+      const adapter = { placeLimitSell: async (...args) => { seen.push(args[3].postOnly); return reject(); } };
+      const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
+      const result = await exec.placeBodyTpOrder(0.01, 55000, 'body-x');
+      assert.deepEqual(seen, [true]);
+      assert.equal(result.success, false);
+      assert.equal(result.postOnlyRejected, true);
+    }
+  });
+
+  it('placeBodyTpOrder with postOnly false may cross, and an ordinary failure is not a post-only rejection', async () => {
+    const seen = [];
+    const adapter = { placeLimitSell: async (...args) => { seen.push(args[3].postOnly); return { success: false, errorMessage: 'INSUFFICIENT_FUND' }; } };
+    const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
+    const result = await exec.placeBodyTpOrder(0.01, 55000, 'body-x', undefined, { postOnly: false });
+    assert.deepEqual(seen, [false]);
+    assert.equal(result.success, false);
+    assert.equal('postOnlyRejected' in result, false);
+  });
+
   it('placeLadderOrders adopts a reconciled order for a ladder level', async () => {
     let placeCalls = 0;
     const adapter = {

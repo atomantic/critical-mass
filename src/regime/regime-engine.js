@@ -63,11 +63,11 @@ const { createReconcileLoop } = require('./regime-reconcile');
 const { createOrphanGate } = require('../storage/orphan-gate');
 const { createEntryEvaluator } = require('./regime-entry');
 const { createTpPlacement } = require('./regime-tp-placement');
+const { createAccountFeeRate } = require('./account-fee-rate');
 const { createRecoveryPass } = require('./regime-recovery-pass');
 const { handBackRecoveryBodies } = require('./recovery-targets');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
-const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
 const { createEngineLocks, FILL_DRAIN_MS } = require('../engine/engine-locks');
@@ -736,6 +736,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Cohesive per-fund context passed to every satellite. Live mutable runtime
   // fields are exposed as read-only getters so satellites read current state
   // without per-field closure thunks.
+  // The account's fee tier, read from the exchange (live funds only: a dry
+  // run keeps its modeled rate). Refreshed at start and from the metrics tick.
+  const accountFeeRate = createAccountFeeRate({ exchange, config, logger, getAdapter: () => adapter });
+
   /** @satisfies {import('./regime-engine-context').FundContext} */
   const fundContext = {
     exchange, pair, productId, baseCurrency, fundLabel, isDryRun, config, logger,
@@ -753,6 +757,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getAdapter: () => adapter,
     getOrderExecutor: () => orderExecutor,
     getPriceIncrement: () => priceIncrement,
+    getFeeRate: () => accountFeeRate.get(),
     lookupOrNull,
     saveLiveState: () => saveLiveState(),
     placeBodyTp: (body) => placeBodyTp(body),
@@ -919,6 +924,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       return null;
     });
     applyProductIncrements();
+    // Before any take-profit is placed, so its fee floor uses the account's rate.
+    if (!isDryRun) await accountFeeRate.refresh();
 
     stateRestored = false;
     // Recover state from exchange (skip in dry-run mode). The live sequence
@@ -1445,6 +1452,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     };
     metricsInterval = setInterval(() => {
       retryMissingProductIncrements();
+      if (!isDryRun) accountFeeRate.refresh();
       runMetrics();
     }, METRICS_INTERVAL_MS);
     // Initial update
@@ -1688,7 +1696,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const baseMinSize = parseFloat(productDetails.baseMinSize);
     const baseIncrement = parseFloat(productDetails.baseIncrement) || 0.00000001;
 
-    const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE;
+    const feeRate = accountFeeRate.get();
     // A body a gated orphan may be selling is never merged, as dust or as
     // the target (the merge would need a new TP for it); skipped, not failed.
     const mergeable = bodies.filter(b => !orphanGate.blocks(b.id));
@@ -2039,6 +2047,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       entryGate: entryEvaluator.getEntryGate(),
       calculateApyMetrics,
       tpOptimizer, sizeOptimizer, fillLedger,
+      feeRate: accountFeeRate.get(),
     });
   };
 

@@ -65,6 +65,19 @@ describe('Crypto.com getAccountBalance mapping', () => {
     assert.ok(calls[0].body.sig, 'private requests are signed');
   });
 
+  it('getFeeRates reads the spot rates in basis points and floors a maker rebate at zero', async () => {
+    const calls = mockReply({ code: 0, result: {
+      spot_tier: '2', effective_spot_maker_rate_bps: '-0.0200000000', effective_spot_taker_rate_bps: '32.0000000000',
+    } });
+    const rates = await adapter.getFeeRates();
+    assert.equal(rates.makerRate, 0);
+    assert.ok(Math.abs(rates.takerRate - 0.0032) < 1e-12);
+    assert.equal(rates.tier, '2');
+    assert.equal(calls[0].body.method, 'private/get-fee-rate');
+    mockReply({ code: 0, result: {} });
+    await assert.rejects(() => adapter.getFeeRates(), /Invalid account fee rate/);
+  });
+
   it('treats a missing max_withdrawal_balance as fully available', async () => {
     for (const max_withdrawal_balance of [undefined, null, '']) {
       mockReply(balances([{ instrument_name: 'USDT', quantity: '250.5', max_withdrawal_balance }]));

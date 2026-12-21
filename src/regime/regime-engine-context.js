@@ -83,6 +83,7 @@
  * @property {() => import('../types').ExchangeAdapter} getAdapter
  * @property {() => import('../types').OrderExecutor} getOrderExecutor
  * @property {() => number} getPriceIncrement
+ * @property {() => number} getFeeRate - Per-side fee rate the fund prices with: configured, else the account's fee tier, else 10 bps
  * @property {<T>(label: string, subject: string, lookup: Promise<T>) => Promise<T|null>} lookupOrNull
  * @property {() => void} saveLiveState
  * @property {(body: CelestialBody) => Promise<boolean>} placeBodyTp

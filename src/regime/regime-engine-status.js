@@ -144,6 +144,7 @@ const buildRegimeEngineStatus = ({
   regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
   orderExecutor, aggressivenessController, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
   tpOptimizer, sizeOptimizer, fillLedger,
+  feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE,
 }) => {
   const executorOrders = orderExecutor.capabilities?.liveReconciliation
     ? orderExecutor.getPendingOrdersList()
@@ -155,7 +156,7 @@ const buildRegimeEngineStatus = ({
   const orders = dryRunState?.pendingOrders ?? (orderExecutor.capabilities?.liveReconciliation
     ? buildPendingOrders(executorOrders, positionState)
     : []);
-  const { pendingOrders, expectedGainAtTarget } = buildPendingOrderFinancials(orders, positionState, config);
+  const { pendingOrders, expectedGainAtTarget } = buildPendingOrderFinancials(orders, positionState, { ...config, feeRate });
   const autoSwitch = getLadderAutoSwitch(config, marketState);
   const effectiveStaleMs = orderExecutor.capabilities?.liveReconciliation
     ? orderExecutor.getEffectiveStaleMs()
@@ -199,7 +200,7 @@ const buildRegimeEngineStatus = ({
       tpMinPercent: config.tpMinPercent,
       tpMaxPercent: config.tpMaxPercent,
       holdbackRatio: config.holdbackRatio,
-      feeRatePerSide: config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE,
+      feeRatePerSide: feeRate,
       entryMode: config.entryMode || 'reactive',
       ladderAutoSwitch: config.ladderAutoSwitch || false,
       ladderMaxAthDropPct: config.ladderMaxAthDropPct || 80,
