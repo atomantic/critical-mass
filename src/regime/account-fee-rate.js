@@ -2,9 +2,10 @@
 /**
  * The per-side fee rate a fund prices its take-profits with.
  *
- * Read from the exchange account's fee tier, so the take-profit fee floor
- * follows what the account actually pays: an account on a 0.5% tier is never
- * priced as if it paid 0.1%, and a tier that improves lowers the floor.
+ * Read from the exchange account's fees on the fund's own pair, so the
+ * take-profit fee floor follows what the fund actually pays: an account on a
+ * 0.5% tier is never priced as if it paid 0.1%, and a tier that improves
+ * lowers the floor.
  * Precedence: an explicit `config.feeRate`, then the account's rate, then the
  * 10 bps default when the exchange has not answered yet. The account rate is
  * the maker rate unless `config.tpFeeBasis` is `taker`: a take-profit is a
@@ -23,12 +24,13 @@ const pct = (rate) => `${(rate * 100).toFixed(4)}%`;
 /**
  * @param {object} deps
  * @param {string} deps.exchange
+ * @param {string} deps.productId - The fund's pair; an exchange may charge each pair differently
  * @param {{feeRate?: number, tpFeeBasis?: string}} deps.config
  * @param {{info: (message: string) => void, warn: (message: string, context?: object) => void}} deps.logger
  * @param {() => Pick<import('../types').ExchangeAdapter, 'getFeeRates'>} deps.getAdapter
  * @param {() => number} [deps.now]
  */
-const createAccountFeeRate = ({ exchange, config, logger, getAdapter, now = Date.now }) => {
+const createAccountFeeRate = ({ exchange, productId, config, logger, getAdapter, now = Date.now }) => {
   /** @type {import('../types').AccountFeeRates|null} */
   let account = null;
   let nextRefreshAt = 0;
@@ -50,7 +52,7 @@ const createAccountFeeRate = ({ exchange, config, logger, getAdapter, now = Date
     if (inFlight || typeof getFeeRates !== 'function' || now() < nextRefreshAt) return;
     inFlight = true;
     try {
-      const rates = await getFeeRates();
+      const rates = await getFeeRates(productId);
       const changed = !account || account.makerRate !== rates.makerRate || account.takerRate !== rates.takerRate;
       account = rates;
       nextRefreshAt = now() + REFRESH_INTERVAL_MS;

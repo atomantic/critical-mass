@@ -1202,7 +1202,7 @@ describe('gemini getFeeRates', () => {
   it('reads the API fee rates in basis points from notional volume', async () => {
     const adapter = createGeminiAdapter(keysPath);
     const { calls } = installFetchMock(() => ({ web_maker_fee_bps: 25, api_maker_fee_bps: 20, api_taker_fee_bps: 40 }));
-    assert.deepEqual(await adapter.getFeeRates(), { makerRate: 0.002, takerRate: 0.004, tier: null });
+    assert.deepEqual(await adapter.getFeeRates('BTCUSD'), { makerRate: 0.002, takerRate: 0.004, tier: null });
     assert.equal(calls[0].endpoint, '/v1/notionalvolume');
   });
 });

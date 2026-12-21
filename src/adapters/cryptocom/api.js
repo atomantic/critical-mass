@@ -41,7 +41,7 @@ const CRYPTOCOM_RATE_LIMIT_CODES = new Set([42901, 10006]);
 // surfaces as an unknown outcome carrying the client_oid instead of a plain
 // network error a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_METHOD = 'private/create-order';
-const PRIVATE_READS = new Set(['private/user-balance', 'private/get-fee-rate', 'private/get-order-detail', 'private/get-open-orders', 'private/get-trades']);
+const PRIVATE_READS = new Set(['private/user-balance', 'private/get-instrument-fee-rate', 'private/get-order-detail', 'private/get-open-orders', 'private/get-trades']);
 const TRADE_SCAN_INTERVAL_MS = 200;
 const TRADE_SCAN_MAX_PAGES = 64;
 const FILL_SCAN_RETRY_DELAY_MS = 750; // paces reconciliation-scan page retries (fill-scan retries use base-adapter's default)
@@ -238,15 +238,17 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params, signal })).result;
 
   /**
-   * The account's current spot fee rates (Crypto.com reports them in basis
-   * points, as strings; a maker rebate comes back negative).
+   * The account's current fee rates on one pair (in basis points, as strings;
+   * a maker rebate comes back negative). Never read `private/get-fee-rate`
+   * here: its account-wide rate is not what every pair charges. An account it
+   * reports at 0 maker is charged 0 on CRO pairs but quoted 20 bps on BTC_USD.
+   * @param {string} productId
    * @returns {Promise<import('../../types').AccountFeeRates>}
    */
-  adapter.getFeeRates = async () => {
-    const result = await makePrivateRequest('private/get-fee-rate');
+  adapter.getFeeRates = async (productId) => {
+    const result = await makePrivateRequest('private/get-instrument-fee-rate', { instrument_name: toCryptocomSymbol(productId) });
     return toAccountFeeRates({
-      maker: result?.effective_spot_maker_rate_bps, taker: result?.effective_spot_taker_rate_bps,
-      tier: result?.spot_tier, divisor: 10000,
+      maker: result?.effective_maker_rate_bps, taker: result?.effective_taker_rate_bps, divisor: 10000,
     });
   };
 
