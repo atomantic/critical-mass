@@ -845,19 +845,21 @@ describe('one-off entry mode from the fund page', () => {
   const holdFirstBalance = () => {
     const balance = Promise.withResolvers();
     let reads = 0;
+    const cancelledIds = new Set();
     const { eng, pair, adapter } = makeEngine({
       tag: 'bid_ladder_race',
       configPatch: { entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 0 },
       adapter: {
         getAccountBalance: async () => ++reads === 1 ? balance.promise : { available: 2000 },
-        getOrder: async (orderId) => ({ orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }),
+        cancelOrder: async (orderId) => { cancelledIds.add(orderId); return { success: true }; },
+        getOrder: async (orderId) => ({ orderId, status: cancelledIds.has(orderId) ? 'CANCELLED' : 'OPEN', filledSize: 0, side: 'BUY' }),
       },
     });
     const exec = attachRealExecutor(eng, pair, adapter);
     return { eng, exec, release: () => balance.resolve({ available: 2000 }), reads: () => reads };
   };
 
-  it('refuses a one-off ladder while a single bid is being sized or resting', async () => {
+  it('refuses a one-off ladder while a bid is being sized, then cancels the resting bid to switch', async () => {
     const { eng, exec, release, reads } = holdFirstBalance();
     const entry = eng._test.evaluateEntryTrigger();
     try {
@@ -870,11 +872,13 @@ describe('one-off entry mode from the fund page', () => {
       await entry;
     }
     assert.equal(exec.getPendingCounts().entries, 1);
-    const pending = await eng.rebuildLadder();
-    assert.equal(pending.success, false);
-    assert.match(pending.message, /pending single order/i);
-    assert.equal(exec.getPendingCounts().ladderEntries, 0);
-    assert.equal(eng._getPositionState().entryModeOverride, null);
+    // Switching to a ladder cancels the resting single bid instead of refusing.
+    const switched = await eng.rebuildLadder();
+    assert.equal(switched.success, true, switched.message);
+    assert.equal(exec.getPendingCounts().entries, 0);
+    assert.ok(exec.getPendingCounts().ladderEntries > 0);
+    assert.equal(eng._getPositionState().pendingEntryOrders?.length ?? 0, 0);
+    assert.equal(eng._getPositionState().entryModeOverride, 'ladder');
   });
 
   it('skips a reactive tick while the manual ladder awaits its balance', async () => {
