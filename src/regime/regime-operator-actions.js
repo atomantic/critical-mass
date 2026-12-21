@@ -886,7 +886,7 @@ const createOperatorActions = ({
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
 
     // Refused before the cancel: an unplaceable target must not cost the body its sell.
-    const planned = planBodyTp(body, { overrideTpPct: tpPct, mayCross: true });
+    const planned = planBodyTp(body, { overrideTpPct: tpPct, mayCross: true, sellNow });
     if ('skip' in planned) {
       return { success: false, message: `Could not place TP at ${tpPct.toFixed(2)}% — ${TP_SKIP_REASONS[planned.skip] || planned.skip}` };
     }

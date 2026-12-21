@@ -7,10 +7,10 @@
  * priced as if it paid 0.1%, and a tier that improves lowers the floor.
  * Precedence: an explicit `config.feeRate`, then the account's rate, then the
  * 10 bps default when the exchange has not answered yet. The account rate is
- * the maker rate unless `config.tpFeeBasis` is `taker`: a take-profit rests on
- * the book and fills as maker, but it is not post-only, so one placed at or
- * below the market fills as taker. A failed refresh keeps the last rate the
- * exchange gave.
+ * the maker rate unless `config.tpFeeBasis` is `taker`: a take-profit is a
+ * post-only sell that rests on the book and fills as maker; only an operator's
+ * "sell now" edit can cross and pay taker, and that one is priced with
+ * `getTaker()`. A failed refresh keeps the last rate the exchange gave.
  */
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 
@@ -73,7 +73,10 @@ const createAccountFeeRate = ({ exchange, config, logger, getAdapter, now = Date
     }
   };
 
-  return { get, refresh, getAccountRates: () => account };
+  /** The per-side rate a sell that crosses the book pays (the operator's "sell now" edit). */
+  const getTaker = () => config.feeRate ?? account?.takerRate ?? DEFAULT_FEE_RATE_PER_SIDE;
+
+  return { get, getTaker, refresh, getAccountRates: () => account };
 };
 
 module.exports = { createAccountFeeRate, REFRESH_INTERVAL_MS, RETRY_INTERVAL_MS };

@@ -454,6 +454,21 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     assert.equal('_tpMayCross' in b, false, 'the one-shot hint is consumed');
   });
 
+  it('prices a sell-now edit with the taker rate, since it may cross the book', () => {
+    const { api, config } = make({ getFeeRate: () => 0, getTakerFeeRate: () => 0.0032 });
+    delete config.feeRate;
+    const b = body('buy-1', 0.02, 50_000);
+    // A 0.1% target clears a 0% maker fee but not a 0.32% taker fee.
+    const resting = api.planBodyTp(b, { overrideTpPct: 0.1, mayCross: true });
+    const now = api.planBodyTp(b, { overrideTpPct: 0.1, sellNow: true });
+    assert.ok('sellQty' in resting && 'sellQty' in now);
+    assert.ok(Math.abs(resting.tpPrice - 50_050) < 0.5, `resting target ${resting.tpPrice}`);
+    assert.ok(now.tpPrice > 50_300, `sell-now floor ${now.tpPrice} must clear the taker fee`);
+    assert.ok(now.sellQty * now.tpPrice * (1 - 0.0032) - b.costBasis >= 0.01);
+    assert.equal(api.sellFeeRateFor(b), 0);
+    assert.equal(api.sellFeeRateFor(b, true), 0.0032);
+  });
+
   it('prices the fee floor with the account fee tier when no feeRate is configured', () => {
     // Merged-style body (fees baked into avgPrice), so only the sell fee moves the floor.
     const planAt = (accountRate) => {

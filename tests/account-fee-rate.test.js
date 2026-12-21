@@ -54,6 +54,7 @@ describe('createAccountFeeRate', () => {
     assert.equal(holder.get(), 0.001);
     await holder.refresh();
     assert.equal(holder.get(), 0.005);
+    assert.equal(holder.getTaker(), 0.009);
     assert.match(logs.info[0], /Intro: maker 0\.5000%, taker 0\.9000%/);
   });
 

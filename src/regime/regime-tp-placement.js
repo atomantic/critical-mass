@@ -55,7 +55,7 @@ const { PLACEMENT_RETRY_DELAY_MS } = require('../timing-constants');
 /** @typedef {Pick<import('../types').RegimeStrategyConfig, 'tpMinPercent'|'tpMaxPercent'|'tpMult'|'cautionTpMult'|'staleDataMs'|
  *   'feeRate'|'holdbackRatio'|'recoveryTargetsEnabled'|'recoveryStrandedPct'|'longTermBiasEnabled'>} TpPlacementConfig */
 /** @typedef {Pick<FundContext, 'exchange'|'baseCurrency'|'isDryRun'|'logger'|
- *   'positionState'|'fillLedger'|'tpPlacementInFlight'|'getPriceIncrement'> & Partial<Pick<FundContext, 'getFeeRate'|'getAdapter'|'productId'>> & {
+ *   'positionState'|'fillLedger'|'tpPlacementInFlight'|'getPriceIncrement'> & Partial<Pick<FundContext, 'getFeeRate'|'getTakerFeeRate'|'getAdapter'|'productId'>> & {
  *   config: TpPlacementConfig,
  *   positionSizer: Pick<FundContext['positionSizer'], 'calculateTakeProfitSize'>,
  *   getOrderExecutor: () => TpPlacementExecutor,
@@ -250,11 +250,15 @@ const createTpPlacement = ({
    * body bakes its fees into avgPrice, and costBasis is rounded to cents,
    * which would overstate a small body's rate. A rebate (negative net fee)
    * or a fee charged in the base asset never lowers the configured rate.
+   * An operator's "sell now" TP may cross the book, so it is never priced
+   * below the account's taker rate.
    * @param {import('./celestial-hierarchy').CelestialBody} body
+   * @param {boolean} [sellNow]
    * @returns {number}
    */
-  const sellFeeRateFor = (body) => {
-    const assumed = ctx.getFeeRate?.() ?? config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
+  const sellFeeRateFor = (body, sellNow = false) => {
+    const resting = ctx.getFeeRate?.() ?? config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee) is honored, matching dry-run-executor
+    const assumed = sellNow ? Math.max(resting, ctx.getTakerFeeRate?.() ?? resting) : resting;
     if (typeof fillLedger?.getFillsForOrder !== 'function') return assumed;
     const orderIds = new Set(body.sourceOrderIds || []);
     for (const buyOrder of (body.buyOrders || [])) {
@@ -334,13 +338,14 @@ const createTpPlacement = ({
    * The price is never below the resting floor (the best ask), whatever
    * target the precedence picked: a TP is a post-only sell, so one priced
    * into the bids would be rejected, and one that crossed would pay the taker
-   * fee. `mayCross` skips that floor: the pure target, for the recovery floor
-   * and for an operator's "sell now" edit.
+   * fee. `mayCross` skips that floor: the pure target, for the recovery floor.
+   * `sellNow` is an operator's "sell now" edit: it skips the floor too, and
+   * because it may fill as taker its fee floor uses the taker rate.
    * @param {import('./celestial-hierarchy').CelestialBody} body
-   * @param {{mergeMaxTpPct?: number|null, overrideTpPct?: number|null, mayCross?: boolean, restingFloor?: number|null}} [hints] - One-shot TP% hints (placeBodyTp consumes them from the body); `restingFloor` replaces the market-state floor with a fresh quote
+   * @param {{mergeMaxTpPct?: number|null, overrideTpPct?: number|null, mayCross?: boolean, sellNow?: boolean, restingFloor?: number|null}} [hints] - One-shot TP% hints (placeBodyTp consumes them from the body); `restingFloor` replaces the market-state floor with a fresh quote
    * @returns {BodyTpPlan}
    */
-  const planBodyTp = (body, { mergeMaxTpPct = null, overrideTpPct = null, mayCross = false, restingFloor = null } = {}) => {
+  const planBodyTp = (body, { mergeMaxTpPct = null, overrideTpPct = null, mayCross = false, sellNow = false, restingFloor = null } = {}) => {
     // Get tier-specific TP percentage
     const baseTpPct = calculateDynamicTpPercent();
     const { tpPercent: tierTpPct } = celestialHierarchy.calculateBodyTpPercent(baseTpPct, body.tier, config.tpMaxPercent);
@@ -359,7 +364,7 @@ const createTpPlacement = ({
     //   assetQty * avgPrice * (1 + tp * (1 - h)) * (1 - f) >= costBasis + 0.01
     //   => tp >= (buyFeeGap + f + 0.01 / (assetQty * avgPrice)) / ((1 - f) * (1 - h))
     // f is the configured rate, or the body's observed buy fee rate when higher.
-    const feeRatePerSide = sellFeeRateFor(body);
+    const feeRatePerSide = sellFeeRateFor(body, sellNow);
     const notional = body.assetQty * body.avgPrice;
     const hasNotional = Number.isFinite(notional) && notional > 0;
     const buyFeeGap = hasNotional && Number.isFinite(body.costBasis)
@@ -408,7 +413,7 @@ const createTpPlacement = ({
     let tpPrice = roundPrice(body.avgPrice * (1 + finalTpPct / 100), getPriceIncrement());
 
     // Rest on the book: a target the market has already passed sells at the ask instead.
-    const floorPrice = mayCross ? 0 : (restingFloor ?? restingSellFloor());
+    const floorPrice = mayCross || sellNow ? 0 : (restingFloor ?? restingSellFloor());
     if (tpPrice < floorPrice && body.avgPrice > 0) {
       tpPrice = floorPrice;
       finalTpPct = (tpPrice / body.avgPrice - 1) * 100;
@@ -546,7 +551,7 @@ const createTpPlacement = ({
     // tick. They are cleared once a TP is actually adopted or the body is gone.
     const mergeMaxTpPct = body._maxTpPct ?? null;
     const overrideTpPct = body._overrideTpPct ?? null;
-    const mayCross = body._tpMayCross === true;
+    const sellNow = body._tpMayCross === true;
 
     if (body.tpOrderId) {
       clearPlacementHints(body);
@@ -573,7 +578,7 @@ const createTpPlacement = ({
     tpPlacementInFlight.add(body.id);
     try {
 
-    const plan = planBodyTp(body, { mergeMaxTpPct, overrideTpPct, mayCross, restingFloor });
+    const plan = planBodyTp(body, { mergeMaxTpPct, overrideTpPct, sellNow, restingFloor });
     if (!('sellQty' in plan)) {
       if (plan.skip === 'at_or_below_avg') {
         logger.info(`🚫 [${exchange}] Body ${body.id.slice(-8)} TP price ${fmtPrice(plan.tpPrice)} <= avgPrice ${fmtPrice(body.avgPrice)}, skipping placement to prevent negative P&L`);
@@ -626,7 +631,7 @@ const createTpPlacement = ({
     // so startup placed a second sell beside the untracked original.
     // A body merged away or closed while the POST was in flight must never
     // take the order: it would be a TP for asset another body (or nobody) owns.
-    const feeRatePerSide = sellFeeRateFor(body);
+    const feeRatePerSide = sellFeeRateFor(body, sellNow);
     const resolvePlacedSize = (baseSize) => (
       Number.isFinite(baseSize) && baseSize > 0 ? roundAsset(baseSize) : sellQty
     );
@@ -681,7 +686,7 @@ const createTpPlacement = ({
         // Dry-run executor derives cost basis (fees once) and holdback from these.
         bodyAssetQty: body.assetQty,
         bodyCostBasis: body.costBasis,
-        postOnly: !mayCross,
+        postOnly: !sellNow,
         // Guarded: the order is already resting, so a failed save must not
         // turn it into a pending placement the executor stops tracking; the
         // failure counts toward the health monitor's persistence limit instead.

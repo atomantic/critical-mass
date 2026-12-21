@@ -758,6 +758,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     getOrderExecutor: () => orderExecutor,
     getPriceIncrement: () => priceIncrement,
     getFeeRate: () => accountFeeRate.get(),
+    getTakerFeeRate: () => accountFeeRate.getTaker(),
     lookupOrNull,
     saveLiveState: () => saveLiveState(),
     placeBodyTp: (body) => placeBodyTp(body),
