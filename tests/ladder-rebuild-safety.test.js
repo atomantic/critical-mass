@@ -842,22 +842,28 @@ describe('one-off entry mode from the fund page', () => {
     placeLadderOrders: async (levels) => ({ orders: levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l })), failedCount: 0 }),
   });
 
-  const holdFirstBalance = () => {
+  const holdFirstBalance = ({ refuseCancel = false } = {}) => {
     const balance = Promise.withResolvers();
     let reads = 0;
+    const cancelledIds = new Set();
     const { eng, pair, adapter } = makeEngine({
       tag: 'bid_ladder_race',
       configPatch: { entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 0 },
       adapter: {
         getAccountBalance: async () => ++reads === 1 ? balance.promise : { available: 2000 },
-        getOrder: async (orderId) => ({ orderId, status: 'OPEN', filledSize: 0, side: 'BUY' }),
+        cancelOrder: async (orderId) => {
+          if (refuseCancel) return { success: false };
+          cancelledIds.add(orderId);
+          return { success: true };
+        },
+        getOrder: async (orderId) => ({ orderId, status: cancelledIds.has(orderId) ? 'CANCELLED' : 'OPEN', filledSize: 0, side: 'BUY' }),
       },
     });
     const exec = attachRealExecutor(eng, pair, adapter);
     return { eng, exec, release: () => balance.resolve({ available: 2000 }), reads: () => reads };
   };
 
-  it('refuses a one-off ladder while a single bid is being sized or resting', async () => {
+  it('refuses a one-off ladder while a bid is being sized, then cancels the resting bid to switch', async () => {
     const { eng, exec, release, reads } = holdFirstBalance();
     const entry = eng._test.evaluateEntryTrigger();
     try {
@@ -870,11 +876,26 @@ describe('one-off entry mode from the fund page', () => {
       await entry;
     }
     assert.equal(exec.getPendingCounts().entries, 1);
-    const pending = await eng.rebuildLadder();
-    assert.equal(pending.success, false);
-    assert.match(pending.message, /pending single order/i);
+    // Switching to a ladder cancels the resting single bid instead of refusing.
+    const switched = await eng.rebuildLadder();
+    assert.equal(switched.success, true, switched.message);
+    assert.equal(exec.getPendingCounts().entries, 0);
+    assert.ok(exec.getPendingCounts().ladderEntries > 0);
+    assert.equal(eng._getPositionState().pendingEntryOrders?.length ?? 0, 0);
+    assert.equal(eng._getPositionState().entryModeOverride, 'ladder');
+  });
+
+  it('keeps the single bid and places no ladder when the exchange refuses the cancel', async () => {
+    const { eng, exec, release } = holdFirstBalance({ refuseCancel: true });
+    const entry = eng._test.evaluateEntryTrigger();
+    release();
+    await entry;
+    assert.equal(exec.getPendingCounts().entries, 1);
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /could not cancel/i);
+    assert.equal(exec.getPendingCounts().entries, 1);
     assert.equal(exec.getPendingCounts().ladderEntries, 0);
-    assert.equal(eng._getPositionState().entryModeOverride, null);
   });
 
   it('skips a reactive tick while the manual ladder awaits its balance', async () => {

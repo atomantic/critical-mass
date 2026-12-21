@@ -47,7 +47,7 @@ const {
 
 /**
  * @typedef {import('./regime-engine-context').FundContext} FundContext
- * @typedef {Pick<import('../types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingEntries'|'getPendingLadderOrders'>} OperatorExecutor
+ * @typedef {Pick<import('../types').OrderExecutor, 'cancelBodyTpOrder'|'cancelAllEntries'|'cancelAllLadderOrders'|'placeLadderOrders'|'getPendingCounts'|'getPendingEntries'|'getPendingLadderOrders'>} OperatorExecutor
  * @typedef {{
  *   getOrder: (id: string) => Promise<{filledSize?: number}|null>,
  *   getAccountBalance: (currency: string) => Promise<{available: number|string, total?: number|string, hold?: number|string}>
@@ -1178,8 +1178,28 @@ const createOperatorActions = ({
     if (engineLocks.isEntryInProgress()) {
       return { success: false, message: 'Entry in progress — try again once it settles' };
     }
+    // Switching to a ladder is an explicit operator choice: cancel the resting
+    // single bid rather than make the operator wait on it, since the engine
+    // would just place a fresh one when it timed out. A bid that fills during
+    // the cancel books through onFillDetected like any other fill.
     if (positionState.pendingEntryOrders?.length || getOrderExecutor().getPendingCounts().entries > 0) {
-      return { success: false, message: 'Wait for the pending single order to fill or cancel before building a ladder' };
+      const cancelled = await getOrderExecutor().cancelAllEntries();
+      if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} single entry order(s) to build a ladder`);
+      if (getOrderExecutor().getPendingCounts().entries > 0) {
+        saveLiveState();
+        return { success: false, message: 'Could not cancel the pending single order — try again once the exchange clears it' };
+      }
+      // The dry-run executor keeps no exchange order to confirm against, so its persisted bids go once it reports none.
+      if (ctx.isDryRun) positionState.pendingEntryOrders = [];
+      if (!isAdmitted()) {
+        saveLiveState();
+        return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) while cancelling the single order' };
+      }
+      if (engineLocks.isMutatingPosition()) {
+        saveLiveState();
+        return { success: false, message: engineLocks.describeBusy('position') };
+      }
+      saveLiveState();
     }
 
     const minOrderSize = config.baseSizeUsdc || 50;
