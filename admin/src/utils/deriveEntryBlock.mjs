@@ -1,3 +1,5 @@
+import { formatDuration, formatPrice } from './format.mjs'
+
 /**
  * Why the engine is not buying right now, from a regime status payload.
  * Mirrors the gates in src/regime/regime-entry.js and returns the first that
@@ -44,6 +46,11 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   }
   if (entryGate?.macroPaused) return 'macro pause'
   if (reactive && entryGate?.scalingDisabled) return 'flash move pause'
+  const hold = reactive ? entryGate?.spacingHold : null
+  if (hold?.reason === 'gap') return `too close to a position at ${formatPrice(hold.nearPrice)}`
+  if (hold?.reason === 'unsold_wait' && hold.until > now) {
+    return `last buy not sold (${formatDuration(hold.until - now, 'roundedMinutes')})`
+  }
   if (!reactive && entryGate?.ladderHistoryPending) return 'waiting for price history'
   return null
 }

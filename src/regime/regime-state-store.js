@@ -97,6 +97,9 @@ const createInitialRegimePositionState = () => ({
   pendingCycleResetFor: null,
   lastEntryPrice: 0,
   lastEntryTime: 0,
+  // The newest buy order that filled, for the entryUnsoldWaitMs setting. Unlike
+  // lastEntryTime, a bid cancelled unfilled never moves it.
+  lastFilledBuy: null,
   anchorPrice: 0,
   cyclesCompleted: 0,
   unrealizedPnL: 0,

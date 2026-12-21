@@ -175,7 +175,10 @@ const createBuyBooking = ({
       // Only a genuinely new buy order advances the cycle-buy count; an
       // advancing partial of an already-owned order refreshes entry tracking
       // without re-counting the order.
-      if (!orderWasOwned) positionState.cycleBuys += 1;
+      if (!orderWasOwned) {
+        positionState.cycleBuys += 1;
+        positionState.lastFilledBuy = { orderId: fillData.orderId, at: Date.now() };
+      }
       positionState.lastEntryPrice = entrySummary.avgPrice;
       positionState.lastEntryTime = Date.now();
       // Read the cycle at COMMIT, after any merge-cancel await: a concurrent

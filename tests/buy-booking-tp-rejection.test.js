@@ -67,6 +67,7 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
     assert.equal(row.bodyTier, body.tier);
     assert.equal(position.cycleBuys, 1, 'cycle accounting is committed before TP');
     assert.equal(position.lastEntryPrice, 2000);
+    assert.equal(position.lastFilledBuy?.orderId, position.celestialBodies?.[0].sourceOrderIds[0], 'the newest filled buy is remembered');
     assert.ok(position.lastEntryTime > 0);
     throw failure;
   };

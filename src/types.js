@@ -323,6 +323,7 @@
  * @property {string|null} [pendingCycleResetFor] - Body TP sell whose cycle-closing reset has not completed yet (#766)
  * @property {number} lastEntryPrice - Price of last entry
  * @property {number} lastEntryTime - Timestamp of last entry
+ * @property {{orderId: string, at: number}|null} [lastFilledBuy] - Newest buy order that filled and when it was first booked (entryUnsoldWaitMs)
  * @property {number} anchorPrice - Price anchor for volatility clock
  * @property {number} cyclesCompleted - Number of completed inventory cycles
  * @property {number} unrealizedPnL - Current unrealized P&L

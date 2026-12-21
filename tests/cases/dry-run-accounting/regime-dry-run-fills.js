@@ -49,6 +49,7 @@ describe('regime dry-run fill handlers', () => {
     assert.equal(s.celestialBodies.length, 1);
     assert.equal(s.cycleBuys, 1);
     assert.equal(s.lastEntryPrice, 100);
+    assert.equal(s.lastFilledBuy?.orderId, 'b1');
     assert.equal(s.ladderActive, false);
     assert.ok(h.calls.some(c => c[0] === 'placeTp'));
     assert.equal(h.calls.at(-1)[0], 'save');

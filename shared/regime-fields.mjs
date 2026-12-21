@@ -68,6 +68,16 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Slowest entry interval (low-vol cap)',
     preset: { order: 3, conservative: 7200000, moderate: 3600000, aggressive: 2400000, maximum: 1200000 },
   },
+  {
+    key: 'entryMinGapPct', default: 0, type: 'number', min: 0, max: 50,
+    card: 'volatilityClock', input: 'number', editable: true, label: 'Min Gap From Open Positions %',
+    hint: 'Skip a single buy priced within this % of the average cost of a position that has not sold yet, so buys spread out and a price level frees up when it sells. Ladder rungs are not affected (0 = off).',
+  },
+  {
+    key: 'entryUnsoldWaitMs', default: 0, type: 'number', min: 0, max: MAX_TIMER_DELAY_MS,
+    card: 'volatilityClock', input: 'duration', editable: true, label: 'Wait Unless Last Buy Sold',
+    hint: 'After a buy fills, wait this long before the next single buy, unless the position holding it sells first. Ladder rungs are not affected (0 = off).',
+  },
 
   // Regime scaling
   {
