@@ -232,6 +232,34 @@ const entryOffsetBps = (momentumDirection, config, macroMult) =>
   Math.round(config[ENTRY_OFFSET_KEY_BY_MOMENTUM[momentumDirection] || 'entryOffsetBps'] * macroMult.offsetMult);
 
 /**
+ * Why the fund's spacing settings hold the next single buy, or null.
+ * `entryMinGapPct`: the bid would sit within that % of an open body's average
+ * cost, the price its take-profit is set from. `entryUnsoldWaitMs`: the newest
+ * filled buy is still held by an open body and the wait since it filled is not
+ * over. Both are off at 0.
+ * @param {{
+ *   config: {entryMinGapPct?: number, entryUnsoldWaitMs?: number},
+ *   bodies: Array<{avgPrice: number, sourceOrderIds?: string[]}>|undefined,
+ *   lastFilledBuy: {orderId: string, at: number}|null|undefined,
+ *   bidPrice: number, now: number,
+ * }} input
+ * @returns {{reason: 'gap', nearPrice: number}|{reason: 'unsold_wait', until: number}|null}
+ */
+const entrySpacingHold = ({ config, bodies, lastFilledBuy, bidPrice, now }) => {
+  const waitMs = config.entryUnsoldWaitMs || 0;
+  if (waitMs > 0 && lastFilledBuy && now < lastFilledBuy.at + waitMs
+    && isBuyAlreadyCommitted(bodies || [], lastFilledBuy.orderId)) {
+    return { reason: 'unsold_wait', until: lastFilledBuy.at + waitMs };
+  }
+  const gap = (config.entryMinGapPct || 0) / 100;
+  if (gap > 0 && bidPrice > 0) {
+    const near = (bodies || []).find(b => b.avgPrice > 0 && Math.abs(b.avgPrice / bidPrice - 1) < gap);
+    if (near) return { reason: 'gap', nearPrice: near.avgPrice };
+  }
+  return null;
+};
+
+/**
  * True when some celestial body already lists `orderId` among its constituent
  * buy orders — i.e. a prior handleOrderFill attempt already committed this buy
  * (issue #131). Used to make the buy-fill branch idempotent against a retry
@@ -536,6 +564,7 @@ module.exports = {
   isInsufficientFundsMessage,
   sizeEntry,
   entryOffsetBps,
+  entrySpacingHold,
   isBuyAlreadyCommitted,
   isUnsettledBuyRow,
   collectBuyBookingBatch,

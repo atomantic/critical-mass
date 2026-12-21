@@ -68,6 +68,7 @@ const createDryRunFillHandlers = ({
     positionState.cycleBuys += 1;
     positionState.lastEntryPrice = price;
     positionState.lastEntryTime = Date.now();
+    positionState.lastFilledBuy = { orderId, at: positionState.lastEntryTime };
 
     if (positionState.pendingLadderOrders?.length > 0) {
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);

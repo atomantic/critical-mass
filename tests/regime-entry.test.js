@@ -23,12 +23,67 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false, maxIntervalMs: 1 };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1 };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
     live.macroRegime = { getMultipliers: () => ({ sizeMult: 0 }) };
     assert.deepEqual(api.getEntryGate(), { ...open, assetCapReached: true, capitalCapReached: true, macroPaused: true, scalingDisabled: true });
+  });
+});
+
+describe('entry spacing settings', () => {
+  const HOUR = 3_600_000;
+  /** @param {number} avgPrice @param {string} orderId */
+  const openBody = (avgPrice, orderId) => /** @type {any} */ ({ id: `body-${orderId}`, avgPrice, sourceOrderIds: [orderId] });
+  /** @param {{entryMinGapPct?: number, entryUnsoldWaitMs?: number}} settings */
+  const spaced = (settings) => {
+    const harness = make({ config: { ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50, ...settings } });
+    const placed = async () => {
+      harness.calls.length = 0;
+      await harness.api.evaluateEntryTrigger();
+      return harness.calls.some((/** @type {any} */ c) => c[0] === 'placeEntryBid');
+    };
+    return { ...harness, placed };
+  };
+
+  it('are off by default', async () => {
+    const { positionState, placed } = spaced({});
+    positionState.celestialBodies = [openBody(100, 'b1')];
+    positionState.lastFilledBuy = { orderId: 'b1', at: Date.now() };
+    assert.equal(await placed(), true);
+  });
+
+  it('the gap skips a buy near an open position, above or below it, until that position sells', async () => {
+    const { api, positionState, placed } = spaced({ entryMinGapPct: 1 });
+    // The bid rests near 99.9: 5 bps below the best bid of 99.95.
+    for (const avgPrice of [99.2, 100.6]) {
+      positionState.celestialBodies = [openBody(120, 'far'), openBody(avgPrice, 'near')];
+      assert.equal(await placed(), false, `held by a position at ${avgPrice}`);
+      assert.deepEqual(api.getEntryGate().spacingHold, { reason: 'gap', nearPrice: avgPrice });
+    }
+    positionState.celestialBodies = [openBody(120, 'far'), openBody(101.5, 'ok')];
+    assert.equal(api.getEntryGate().spacingHold, null);
+    assert.equal(await placed(), true);
+  });
+
+  it('the wait holds the next buy while the last filled buy is unsold', async () => {
+    const { api, positionState, placed } = spaced({ entryUnsoldWaitMs: 4 * HOUR });
+    const at = Date.now() - HOUR;
+    positionState.celestialBodies = [openBody(100, 'old'), openBody(100, 'last')];
+    positionState.lastFilledBuy = { orderId: 'last', at };
+    assert.equal(await placed(), false);
+    assert.deepEqual(api.getEntryGate().spacingHold, { reason: 'unsold_wait', until: at + 4 * HOUR });
+    positionState.lastFilledBuy = { orderId: 'last', at: Date.now() - 5 * HOUR };
+    assert.equal(await placed(), true, 'the wait is over');
+  });
+
+  it('the wait ends when the last filled buy sells, even with older buys still held', async () => {
+    const { positionState, placed } = spaced({ entryUnsoldWaitMs: 4 * HOUR });
+    positionState.celestialBodies = [openBody(100, 'old')];
+    positionState.lastFilledBuy = { orderId: 'last', at: Date.now() - 60_000 };
+    assert.equal(await placed(), true);
   });
 });
 

@@ -45,7 +45,7 @@ const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoade
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
   getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, floorToCent, spendableQuote,
-  createQuoteBalanceReader,
+  createQuoteBalanceReader, entrySpacingHold,
 } = require('./regime-pure-helpers');
 
 /** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
@@ -249,6 +249,9 @@ const createEntryEvaluator = ({
     // Minimum interval guard
     if (now - positionState.lastEntryTime < waits.minIntervalMs) return;
 
+    // Operator spacing settings: too close to an open position, or waiting for the last buy to sell
+    if (spacingHold(now)) return;
+
     // Check health
     const healthCheck = healthMonitor.canPlaceEntry();
     if (!healthCheck.allowed) return;
@@ -264,6 +267,23 @@ const createEntryEvaluator = ({
     if (trigger) {
       await engineLocks.withEntryLock(() => executeEntry(trigger, isAdmitted, { fallback }));
     }
+  };
+
+  /**
+   * The spacing setting that holds the next single buy, or null. Synchronous, no I/O.
+   * @param {number} now
+   */
+  const spacingHold = (now) => {
+    let bidPrice = 0;
+    if (config.entryMinGapPct > 0) {
+      // Where the bid would rest: the same offset executeEntry places it with.
+      const macroMult = ctx.macroRegime ? ctx.macroRegime.getMultipliers() : NEUTRAL_MACRO;
+      const offsetBps = entryOffsetBps(ctx.marketState.momentum?.direction || 'neutral', config, macroMult);
+      bidPrice = ctx.marketState.bid * (1 - offsetBps / 10_000);
+    }
+    return entrySpacingHold({
+      config, bodies: positionState.celestialBodies, lastFilledBuy: positionState.lastFilledBuy, bidPrice, now,
+    });
   };
 
   /**
@@ -835,6 +855,8 @@ const createEntryEvaluator = ({
       // The reactive maximum wait in force (Cash Pacing may stretch it).
       maxIntervalMs: reactiveWaits().maxIntervalMs,
       macroPaused: !allowsMacroEntries(),
+      // Holds only single buys.
+      spacingHold: spacingHold(Date.now()),
       // A flash move holds only the buys after a cycle's first.
       scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
       // Holds only a new ladder; rungs already resting are not waiting for it.

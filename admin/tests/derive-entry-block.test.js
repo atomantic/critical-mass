@@ -39,6 +39,9 @@ describe('deriveEntryBlock', () => {
     [{ entryGate: { macroPaused: true } }, 'macro pause'],
     [{ entryGate: { scalingDisabled: true } }, 'flash move pause'],
     [{ entryMode: 'ladder', entryGate: { ladderHistoryPending: true } }, 'waiting for price history'],
+    [{ entryGate: { spacingHold: { reason: 'gap', nearPrice: 0.03312 } } }, 'too close to a position at $0.03312'],
+    [{ entryGate: { spacingHold: { reason: 'unsold_wait', until: NOW + 5_400_000 } } }, 'last buy not sold (1h 30m)'],
+    [{ entryMode: 'ladder', entryGate: { spacingHold: { reason: 'gap', nearPrice: 1 } } }, null],
   ])('reports %o as %s', (patch, reason) => {
     expect(derive(patch)).toBe(reason)
   })
