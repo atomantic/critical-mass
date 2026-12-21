@@ -736,9 +736,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Cohesive per-fund context passed to every satellite. Live mutable runtime
   // fields are exposed as read-only getters so satellites read current state
   // without per-field closure thunks.
-  // The account's fee tier, read from the exchange (live funds only: a dry
+  // The account's fees on this fund's pair, read from the exchange (live funds only: a dry
   // run keeps its modeled rate). Refreshed at start and from the metrics tick.
-  const accountFeeRate = createAccountFeeRate({ exchange, config, logger, getAdapter: () => adapter });
+  const accountFeeRate = createAccountFeeRate({ exchange, productId, config, logger, getAdapter: () => adapter });
 
   /** @satisfies {import('./regime-engine-context').FundContext} */
   const fundContext = {

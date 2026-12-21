@@ -8,13 +8,13 @@ const assert = require('node:assert/strict');
 const { toAccountFeeRates } = require('../src/adapters/normalize');
 const { createAccountFeeRate, REFRESH_INTERVAL_MS, RETRY_INTERVAL_MS } = require('../src/regime/account-fee-rate');
 
-/** @param {{config?: {feeRate?: number, tpFeeBasis?: string}, getFeeRates?: () => Promise<import('../src/types').AccountFeeRates>}} [options] */
+/** @param {{config?: {feeRate?: number, tpFeeBasis?: string}, getFeeRates?: (productId: string) => Promise<import('../src/types').AccountFeeRates>}} [options] */
 const make = ({ config = {}, getFeeRates } = {}) => {
   const clock = { now: 1_000_000 };
   /** @type {{info: string[], warn: string[]}} */
   const logs = { info: [], warn: [] };
   const holder = createAccountFeeRate({
-    exchange: 'coinbase', config,
+    exchange: 'coinbase', productId: 'BTC-USDC', config,
     logger: { info: (m) => logs.info.push(m), warn: (m) => logs.warn.push(m) },
     getAdapter: () => ({ getFeeRates }),
     now: () => clock.now,
@@ -110,6 +110,14 @@ describe('createAccountFeeRate', () => {
     await holder.refresh();
     assert.equal(calls, 3);
     assert.equal(logs.warn.length, 1, 'one warning per outage');
+  });
+
+  it("asks for the fees of the fund's own pair", async () => {
+    /** @type {string[]} */
+    const asked = [];
+    const { holder } = make({ getFeeRates: async (productId) => { asked.push(productId); return { makerRate: 0.002, takerRate: 0.004, tier: null }; } });
+    await holder.refresh();
+    assert.deepEqual(asked, ['BTC-USDC']);
   });
 
   it('is a no-op for an adapter without getFeeRates', async () => {

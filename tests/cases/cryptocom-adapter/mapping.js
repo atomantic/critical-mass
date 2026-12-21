@@ -65,17 +65,17 @@ describe('Crypto.com getAccountBalance mapping', () => {
     assert.ok(calls[0].body.sig, 'private requests are signed');
   });
 
-  it('getFeeRates reads the spot rates in basis points and floors a maker rebate at zero', async () => {
+  it('getFeeRates reads the rates of the requested pair, not the account-wide rate', async () => {
     const calls = mockReply({ code: 0, result: {
-      spot_tier: '2', effective_spot_maker_rate_bps: '-0.0200000000', effective_spot_taker_rate_bps: '32.0000000000',
+      instrument_name: 'BTC_USD', effective_maker_rate_bps: '20.000', effective_taker_rate_bps: '40.000',
     } });
-    const rates = await adapter.getFeeRates();
-    assert.equal(rates.makerRate, 0);
-    assert.ok(Math.abs(rates.takerRate - 0.0032) < 1e-12);
-    assert.equal(rates.tier, '2');
-    assert.equal(calls[0].body.method, 'private/get-fee-rate');
+    assert.deepEqual(await adapter.getFeeRates('BTC-USD'), { makerRate: 0.002, takerRate: 0.004, tier: null });
+    assert.equal(calls[0].body.method, 'private/get-instrument-fee-rate');
+    assert.deepEqual(calls[0].body.params, { instrument_name: 'BTC_USD' });
+    mockReply({ code: 0, result: { instrument_name: 'CRO_USD', effective_maker_rate_bps: '-0.0200000000', effective_taker_rate_bps: '4.0000' } });
+    assert.deepEqual(await adapter.getFeeRates('CRO_USD'), { makerRate: 0, takerRate: 0.0004, tier: null }, 'a maker rebate counts as zero');
     mockReply({ code: 0, result: {} });
-    await assert.rejects(() => adapter.getFeeRates(), /Invalid account fee rate/);
+    await assert.rejects(() => adapter.getFeeRates('CRO_USD'), /Invalid account fee rate/);
   });
 
   it('treats a missing max_withdrawal_balance as fully available', async () => {

@@ -602,7 +602,7 @@
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[] & {incomplete?: boolean, coveredThrough?: number}>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
- * @property {() => Promise<AccountFeeRates>} [getFeeRates] - The account's current spot maker and taker fee rates; rejects when the exchange gives no usable rate
+ * @property {(productId: string) => Promise<AccountFeeRates>} [getFeeRates] - The account's current maker and taker fee rates on a pair (Coinbase and Gemini report one spot rate for every pair); rejects when the exchange gives no usable rate
  * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
  */
