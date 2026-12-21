@@ -112,8 +112,11 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrenc
   )
 }
 
-export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, entryMode, ladder, autoSwitch, entryBlock, quoteCurrency = 'USD' }) {
+// `maxIntervalMs`: the maximum wait in force from the status (Cash Pacing may
+// stretch it); the configured value when the status does not carry one.
+export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, aggressiveness, entryMode, ladder, autoSwitch, entryBlock, maxIntervalMs, quoteCurrency = 'USD' }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
+  const maxWaitMs = Number.isFinite(maxIntervalMs) ? maxIntervalMs : fieldValue(config, 'maxIntervalMs')
   return (
     <div className="bg-gray-800 rounded-lg p-2 sm:p-3">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-3">
@@ -143,8 +146,8 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
         <div className="col-span-1">
           <LiveTimer
             label="Max Interval Timer"
-            targetTime={position.lastEntryTime ? position.lastEntryTime + fieldValue(config, 'maxIntervalMs') : null}
-            total={fieldValue(config, 'maxIntervalMs')}
+            targetTime={position.lastEntryTime ? position.lastEntryTime + maxWaitMs : null}
+            total={maxWaitMs}
             variant="countdown"
           />
         </div>
@@ -164,7 +167,7 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
         <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} />
 
         {/* Compact Current Regime */}
-        <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} />
+        <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} aggressiveness={aggressiveness} />
 
         {/* Entry Mode */}
         <EntryModeCard quoteCurrency={quoteCurrency} entryMode={entryMode} ladder={ladder} autoSwitch={autoSwitch} ladderAutoSwitch={config?.ladderAutoSwitch} />

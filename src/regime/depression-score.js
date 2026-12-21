@@ -2,8 +2,9 @@
 /**
  * Depression Score
  *
- * Long-term "how cheap is this asset" signal for Phase 1 of the
- * auto-aggressiveness feature. Composite of three components:
+ * Long-term "how cheap is this asset" signal, shown on the dashboard as
+ * information. It does not choose the aggressiveness level: the long-term
+ * trend does (trend-level.js). Composite of three components:
  *
  *   1. Percentile of close in trailing range (60% weight)
  *      - Robust to trend; doesn't chase price down like an MA
@@ -43,34 +44,6 @@ const MAX_DRAWDOWN_PCT = 80;
  * Standard deviations below mean that maps to a 1.0 component score.
  */
 const MAX_Z_SIGMA = 2;
-
-/**
- * Discrete aggressiveness levels with their depression-score thresholds.
- * Used to derive a "suggested level" badge for the dashboard.
- *
- * Tuned so that:
- *  - depressed assets (CRO at -90% from ATH) → maximum
- *  - mid-range assets → moderate/aggressive
- *  - frothy assets (near ATH) → conservative
- */
-const SUGGESTED_LEVEL_THRESHOLDS = [
-  { level: 'maximum',     min: 0.75 },
-  { level: 'aggressive',  min: 0.50 },
-  { level: 'moderate',    min: 0.25 },
-  { level: 'conservative', min: 0.0 },
-];
-
-/**
- * Suggest an aggressiveness level for a given depression score.
- * @param {number} score - Depression score in [0, 1]
- * @returns {string} One of: conservative, moderate, aggressive, maximum
- */
-const suggestLevel = (score) => {
-  for (const t of SUGGESTED_LEVEL_THRESHOLDS) {
-    if (score >= t.min) return t.level;
-  }
-  return 'conservative';
-};
 
 /**
  * Compute the percentile-of-range component.
@@ -154,7 +127,6 @@ const scoreZScore = (price, closes) => {
  * @param {Candle[]} candles - Daily candles, oldest-first
  * @returns {{
  *   score: number,
- *   suggestedLevel: string,
  *   components: {
  *     percentile: {score: number, percentile: number, low: number, high: number, weight: number},
  *     drawdown: {score: number, drawdownPct: number, periodHigh: number, weight: number},
@@ -171,7 +143,6 @@ const computeDepressionScore = (currentPrice, candles) => {
   if (!ready) {
     return {
       score: 0,
-      suggestedLevel: 'conservative',
       components: {
         percentile: { score: 0, percentile: 0, low: 0, high: 0, weight: WEIGHTS.percentile },
         drawdown:   { score: 0, drawdownPct: 0, periodHigh: 0, weight: WEIGHTS.drawdown },
@@ -199,7 +170,6 @@ const computeDepressionScore = (currentPrice, candles) => {
 
   return {
     score: composite,
-    suggestedLevel: suggestLevel(composite),
     components: {
       percentile: { ...percentile, weight: WEIGHTS.percentile },
       drawdown:   { ...drawdown,   weight: WEIGHTS.drawdown },
@@ -216,7 +186,5 @@ module.exports = {
   scorePercentile,
   scoreDrawdown,
   scoreZScore,
-  suggestLevel,
   WEIGHTS,
-  SUGGESTED_LEVEL_THRESHOLDS,
 };

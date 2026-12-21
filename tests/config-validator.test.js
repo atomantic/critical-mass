@@ -256,8 +256,6 @@ describe('regime unknown-to-validated boundary (#495)', () => {
     ['sizeMinCycleBuys', 'sizeMaxCycleBuys', 40, 20, true],
     ['macroDeclineThreshold', 'macroAccumulationThreshold', -20, -40, false],
     ['macroAccumulationThreshold', 'macroMarkupThreshold', 45, 40, false],
-    ['autoAggressivenessMinMult', 'autoAggressivenessMaxMult', 2, 1, true],
-    ['autoAggressivenessGovernorStart', 'autoAggressivenessGovernorEnd', 0.8, 0.5, false],
   ]);
   for (const [lower, upper, high, low, allowsEqual] of crossFieldCases) {
     it(`checks ${lower} against ${upper} in full and one-sided updates`, () => {

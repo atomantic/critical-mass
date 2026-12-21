@@ -23,7 +23,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, ladderHistoryPending: false, maxIntervalMs: 1 };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
@@ -57,6 +57,18 @@ describe('resolveEffectiveEntryMode', () => {
     assert.equal(resolveEffectiveEntryMode(
       { entryMode: 'reactive' }, expanded, { ...held, ladderActive: true },
     ), 'ladder');
+  });
+
+  it('keeps ladder mode for a position a Cash Pacing fallback order opened', () => {
+    const opened = { ...held, ladderFallbackOpened: true };
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, opened), 'ladder');
+    assert.equal(resolveEffectiveEntryMode(automatic, { ...expanded, volBaseline: 0 }, opened), 'ladder');
+    // An ordinary single order, and a state file without the marker, keep today's rule.
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, { ...held, ladderFallbackOpened: false }), 'reactive');
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, held), 'reactive');
+    // Flat, the configured mode decides; an override still wins.
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'reactive' }, expanded, { ...flat, ladderFallbackOpened: true }), 'reactive');
+    assert.equal(resolveEffectiveEntryMode({ entryMode: 'ladder' }, expanded, { ...opened, entryModeOverride: 'reactive' }), 'reactive');
   });
 
   it('follows a one-off override over the saved mode and the held cycle', () => {

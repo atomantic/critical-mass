@@ -18,6 +18,7 @@
 
 const dryRunState = require('../engine/dry-run-state');
 const { getRegimeConfig } = require('../config/config-utils');
+const { PRESET_KEYS } = require('../config/regime-preset-contract');
 const { tradeEvents } = require('../trade-events');
 const { MAX_CONSECUTIVE_PERSISTENCE_FAILURES } = require('../engine/health-monitor');
 const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('./regime-state-store');
@@ -66,12 +67,17 @@ const createEngineStatePersistence = ({
   /**
    * Put the paper-tuned fields back to the saved config for a dry-run reset
    * (#3169). depositedCapital is included because a paper capital change
-   * mirrors it in memory only (#2517).
+   * mirrors it in memory only (#2517); the aggressiveness level and its preset
+   * values because Auto-follow changes them in memory only. A key the saved
+   * config lacks is removed.
    */
   const restoreSavedDryRunConfig = () => {
     if (!isDryRun) return;
     const saved = getRegimeConfig(exchange, pair);
-    for (const key of [...DRY_RUN_CONFIG_KEYS, 'depositedCapital']) config[key] = saved[key];
+    for (const key of [...DRY_RUN_CONFIG_KEYS, 'depositedCapital', 'aggressiveness', ...PRESET_KEYS]) {
+      if (saved[key] === undefined) delete config[key];
+      else config[key] = saved[key];
+    }
   };
 
   /**

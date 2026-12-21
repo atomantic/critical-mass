@@ -360,6 +360,7 @@
  * @property {boolean} [ledgerDriftAlerted] - A `ledger_drift` alert was sent and the drift has not cleared
  * @property {number} [ladderLowerBound] - Current ladder lower bound price
  * @property {'ladder'|'reactive'|null} [entryModeOverride] - One-off mode set from the fund page, never saved to config: 'ladder' ends when that ladder's last rung fills or it is cancelled, 'reactive' lasts until the cycle resets
+ * @property {boolean} [ladderFallbackOpened] - The cycle's position was opened by a Cash Pacing single order placed instead of a ladder, so the cycle stays in ladder mode; cleared on cycle reset
  * @property {Array<{orderId: string, price: number, sizeUsdc: number, ladderIndex: number, assetQty?: number, placedAt?: number, knownFilledSize?: number}>} [pendingLadderOrders] - Pending ladder orders
  */
 

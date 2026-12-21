@@ -312,6 +312,22 @@ describe('startup recovered position reconciliation', () => {
     await eng.stop();
   });
 
+  it('says once at start that Auto Aggressiveness was removed and Cash Pacing replaces it', async (t) => {
+    const warnings = t.mock.method(console, 'warn', () => {});
+    const removed = () => warnings.mock.calls.filter(({ arguments: [message] }) =>
+      message.includes('Auto Aggressiveness setting was removed')).length;
+    const eng = makeEngine('__startup_retired_auto_aggr__', {}, {}, {}, { autoAggressivenessEnabled: true });
+    assert.equal((await eng.start()).success, true);
+    assert.equal(removed(), 1);
+    assert.equal(eng._getConfig().cashPacingEnabled, false);
+    await eng.stop();
+
+    const off = makeEngine('__startup_retired_auto_aggr_off__', {}, {}, {}, { autoAggressivenessEnabled: false });
+    assert.equal((await off.start()).success, true);
+    assert.equal(removed(), 1, 'nothing to say when the old switch was off');
+    await off.stop();
+  });
+
   for (const scenario of [
     { name: 'completed cycle keeps reserves outside the active position', buys: false, owned: false },
     { name: 'unowned current-cycle buys count toward the cycle limit but add no position (#2576)', buys: true, owned: false },

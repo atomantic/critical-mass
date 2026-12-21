@@ -11,13 +11,26 @@ const feedModule = require('../src/websocket-feed');
 const oldFeed = feedModule.createWebSocketFeed;
 feedModule.createWebSocketFeed = /** @type {any} */ (() => ({ connect: () => {}, disconnect: () => {} }));
 
+// Lets a test drop a key from the saved config the reset reads. Installed
+// before the engine modules capture getRegimeConfig.
+const configUtils = require('../src/config/config-utils');
+const realGetRegimeConfig = configUtils.getRegimeConfig;
+/** @type {string[]} */
+let dropFromSaved = [];
+configUtils.getRegimeConfig = (exchange, pair) => {
+  const config = /** @type {Record<string, any>} */ ({ ...realGetRegimeConfig(exchange, pair) });
+  for (const key of dropFromSaved) delete config[key];
+  return /** @type {any} */ (config);
+};
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { getRegimeConfig } = require('../src/config/config-utils');
+const { PRESET_KEYS, DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-contract');
 const dryRunState = require('../src/engine/dry-run-state');
 
 const PAIR = 'RESET-USD';
 const engines = [];
 after(() => {
+  configUtils.getRegimeConfig = realGetRegimeConfig;
   for (const eng of engines) eng._test.clearTimers();
   feedModule.createWebSocketFeed = oldFeed;
   isolated.cleanup();
@@ -91,6 +104,22 @@ describe('resetDryRun (issue #3169)', () => {
     await restarted.start();
     assert.deepEqual(pick(restarted._getConfig()), saved);
     await restarted.stop();
+  });
+
+  it('returns the aggressiveness level and every preset value to the saved config', () => {
+    const eng = makeEngine(true);
+    const config = eng._getConfig();
+    Object.assign(config, DEFAULT_AGGRESSIVENESS_PRESETS.maximum, { aggressiveness: 'maximum' });
+    dropFromSaved = ['mergeProximityScale'];
+    try {
+      assert.equal(eng.resetDryRun(), true);
+    } finally {
+      dropFromSaved = [];
+    }
+    const saved = getRegimeConfig('coinbase', PAIR);
+    assert.equal(config.aggressiveness, saved.aggressiveness);
+    for (const key of PRESET_KEYS.filter(k => k !== 'mergeProximityScale')) assert.equal(config[key], saved[key], key);
+    assert.equal(Object.hasOwn(config, 'mergeProximityScale'), false, 'a value absent from the saved config becomes absent');
   });
 
   it('refuses a live fund and changes nothing', () => {

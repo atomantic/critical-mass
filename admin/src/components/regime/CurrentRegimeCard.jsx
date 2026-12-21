@@ -4,7 +4,7 @@ import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { REGIME_COLORS, HEALTH_COLORS, MACRO_COLORS, SUGGESTED_LEVEL_STYLES } from './regimeStyles'
 
-export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, macro }) {
+export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, macro, aggressiveness }) {
   const regimeStyle = REGIME_COLORS[regime.mode] || REGIME_COLORS.HARVEST
   const healthStyle = HEALTH_COLORS[healthMode] || HEALTH_COLORS.ACTIVE
   return (
@@ -23,8 +23,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
         </div>
         {macroEnabled && macro ? (() => {
           const macroStyle = MACRO_COLORS[macro.mode] || MACRO_COLORS.RANGING
-          const lt = macro.longTermBias
-          const ltStyle = lt?.ready ? SUGGESTED_LEVEL_STYLES[lt.suggestedLevel] : null
+          const ltStyle = SUGGESTED_LEVEL_STYLES[aggressiveness?.recommendation?.level] ?? null
           return (
             <div className="flex items-center gap-1 mt-0.5 flex-wrap">
               <span className={`px-1 py-0.5 rounded-sm text-2xs ${macroStyle.bg} border ${macroStyle.border} ${macroStyle.text}`}>
@@ -34,7 +33,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
               {ltStyle && (
                 <span
                   className={`px-1 py-0.5 rounded-sm text-2xs ${ltStyle.bg} border ${ltStyle.border} ${ltStyle.text}`}
-                  title={`Long-term bias: ${(lt.score * 100).toFixed(0)}/100 — suggests ${ltStyle.label}`}
+                  title={`Recommended aggressiveness: ${ltStyle.label}`}
                 >
                   🤖 {ltStyle.label}
                 </span>

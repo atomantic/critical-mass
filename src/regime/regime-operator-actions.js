@@ -32,6 +32,7 @@ const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { snapshotBody, spendableQuote, createQuoteBalanceReader } = require('./regime-pure-helpers');
+const { NO_CASH_PACING, levelLabel } = require('./aggressiveness-controller');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
 const { trimLadderToLimits } = require('./ladder-calculator');
@@ -81,9 +82,10 @@ const {
  * @property {ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp']} planBodyTp
  * @property {(options?: {preserveOpenBodyBuys?: boolean, resetKind?: string}) => Promise<object>} resetCycle
  * @property {() => number} getAllocatedCapital
- * @property {(market: import('../types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number, settings?: object, floorPrice?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
+ * @property {(market: import('../types').MarketState, budget: number, priceIncrement: number, settings?: object, floorPrice?: number) => import('./ladder-calculator').LadderResult} buildLadderFromMarket
  * @property {(generation: number, label: string) => Promise<boolean>} abandonLadderPlacedAcrossReset
  * @property {(placedOrders: Array<any>, label: string) => Promise<boolean>} [abandonLadderPlacedDuringDrain]
+ * @property {import('./aggressiveness-controller').CashPacing} [cashPacing] The fund's Cash Pacing answers (off when absent)
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['refreshRealizedFromCyclePairs']} refreshRealizedFromCyclePairs
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['syncActiveCycleIdAfterRecalc']} syncActiveCycleIdAfterRecalc
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['resyncLiveCycleCountersAfterRecalc']} resyncLiveCycleCountersAfterRecalc
@@ -104,6 +106,7 @@ const createOperatorActions = ({
   // Cycle reset and the ladder helpers shared with ladder entry
   resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset,
   abandonLadderPlacedDuringDrain = async () => false,
+  cashPacing = NO_CASH_PACING,
   // State persistence (regime-state-persistence)
   refreshRealizedFromCyclePairs,
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
@@ -1021,6 +1024,22 @@ const createOperatorActions = ({
   };
 
   /**
+   * Refusal when Cash Pacing leaves one ladder less than the base size of the
+   * remaining cash; null when the share is enough or pacing does not apply.
+   * @param {number} remaining - Remaining cash after the cap and wallet limits
+   * @returns {{success: false, message: string}|null}
+   */
+  const refuseSmallPacedLadder = (remaining) => {
+    const base = config.baseSizeUsdc || 50;
+    const share = cashPacing.pacedLadderBudget(remaining);
+    if (share >= base) return null;
+    return {
+      success: false,
+      message: `Cash Pacing allows $${share.toFixed(2)} of the $${remaining.toFixed(2)} left at ${levelLabel(cashPacing.getLevel())}, below the $${base} base size. Raise the level or turn off Cash Pacing to build a ladder.`,
+    };
+  };
+
+  /**
    * Preview what a ladder rebuild would place (dry calculation, no orders)
    * @param {Record<string, unknown>} [settings]
    * @param {{floorPrice?: number}} [options] - one-off floor for this ladder only (never saved)
@@ -1041,6 +1060,7 @@ const createOperatorActions = ({
     const quoteBalance = await readQuoteBalance(quoteCurrency);
     const exchangeBalance = quoteBalance ? (parseFloat(String(quoteBalance.available)) || 0) : null;
     if (exchangeBalance !== null) {
+      cashPacing.noteSpendable(spendableQuote(exchangeBalance));
       remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance));
     }
 
@@ -1050,7 +1070,10 @@ const createOperatorActions = ({
       return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}) after fee headroom. Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
     }
 
-    const built = buildLadderFromMarket(ctx.marketState, remainingBudget, getPriceIncrement(), allocatedCapital, settings, floorPrice);
+    const pacingRefusal = refuseSmallPacedLadder(remainingBudget);
+    if (pacingRefusal) return pacingRefusal;
+
+    const built = buildLadderFromMarket(ctx.marketState, remainingBudget, getPriceIncrement(), settings, floorPrice);
     // The same caps placement trims by (planAdmittedLadder), so the preview never
     // offers rungs that would be dropped: Max Cycle Buys (a draft value counts)
     // and Max Asset Exposure.
@@ -1168,6 +1191,9 @@ const createOperatorActions = ({
         message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} maxUsdcDeployed.`,
       };
     }
+    // The paced share of the cap headroom bounds any ladder the wallet allows.
+    const capPacingRefusal = refuseSmallPacedLadder(capRemaining);
+    if (capPacingRefusal) return capPacingRefusal;
     if (config.maxAssetExposure > 0 && (positionState.totalAsset || 0) >= config.maxAssetExposure) {
       return {
         success: false,
@@ -1206,6 +1232,7 @@ const createOperatorActions = ({
       return { success: false, message: 'Could not fetch account balance — skipping ladder' };
     }
     const preCancelAvailableQuote = parseFloat(String(preCancelBalance.available)) || 0;
+    cashPacing.noteSpendable(spendableQuote(preCancelAvailableQuote));
     let maxPreCancelQuote = null;
     if (!hasExistingLadder) {
       const preCancelBudget = Math.min(capRemaining, spendableQuote(preCancelAvailableQuote));
@@ -1213,6 +1240,8 @@ const createOperatorActions = ({
         const budgetRemaining = capRemaining.toFixed(2);
         return { success: false, message: `Exchange ${quoteCurrency} balance ($${preCancelAvailableQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom. Budget says $${budgetRemaining} available but only $${preCancelAvailableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
       }
+      const pacingRefusal = refuseSmallPacedLadder(preCancelBudget);
+      if (pacingRefusal) return pacingRefusal;
     } else {
       // Resting ladder limit buys hold quote on Coinbase, Gemini, and Crypto.com,
       // so `available` can legitimately be $0 before cancel (#2812). Only refuse
@@ -1226,6 +1255,10 @@ const createOperatorActions = ({
       if (maxPreCancelQuote !== null && spendableQuote(maxPreCancelQuote) < minOrderSize) {
         return { success: false, message: `Exchange ${quoteCurrency} balance ($${maxPreCancelQuote.toFixed(2)} total, $${preCancelAvailableQuote.toFixed(2)} available) below min order size ($${minOrderSize}) after fee headroom. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
       }
+      // Known before cancelling: never cancel a resting ladder for a share too small to rebuild.
+      const pacingRefusal = maxPreCancelQuote === null ? null
+        : refuseSmallPacedLadder(Math.min(capRemaining, spendableQuote(maxPreCancelQuote)));
+      if (pacingRefusal) return pacingRefusal;
     }
 
     // Re-check admission and position mutation after the balance await above:
@@ -1247,24 +1280,19 @@ const createOperatorActions = ({
     if (liveTargetRefusal) return liveTargetRefusal;
 
     // Preview asset-cap and open-order-slot admission BEFORE cancelling a live
-    // resting ladder when the post-cancel budget upper bound is known and not
-    // auto-scaled, so we don't cancel a resting ladder only to reject the
-    // replacement for maxAssetExposure or maxOpenOrders (#2812).
+    // resting ladder when the post-cancel budget upper bound is known (its
+    // Cash Pacing share included), so we don't cancel a resting ladder only to
+    // reject the replacement for maxAssetExposure or maxOpenOrders (#2812).
     if (hasExistingLadder) {
       const m = ctx.marketState;
       const previewBudget = maxPreCancelQuote !== null ? Math.min(capRemaining, spendableQuote(maxPreCancelQuote)) : null;
       const targetPreview = floorPrice == null ? null
-        : buildLadderFromMarket(m, previewBudget ?? capRemaining, getPriceIncrement(), allocatedCapital, undefined, floorPrice);
+        : buildLadderFromMarket(m, previewBudget ?? capRemaining, getPriceIncrement(), undefined, floorPrice);
       if (targetPreview?.levels.length === 0) {
         return { success: false, message: 'Target price leaves no valid ladder levels at the current market price and budget' };
       }
-      if (!config.autoAggressivenessEnabled && previewBudget !== null && m?.lastPrice > 0 && typeof ladderCalculator?.buildLadder === 'function') {
-        const previewRaw = targetPreview ?? ladderCalculator.buildLadder(m.lastPrice, previewBudget, {
-          atr: m.atr1m,
-          athDistance: m.athDistance || 0,
-          ath: m.ath || 0,
-          priceIncrement: getPriceIncrement(),
-        });
+      if (previewBudget !== null && m?.lastPrice > 0) {
+        const previewRaw = targetPreview ?? buildLadderFromMarket(m, previewBudget, getPriceIncrement());
         const previewTrimmed = trimLadderToLimits(previewRaw, {
           maxRungs: preCancelGate.remainingRungs,
           fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(positionState.totalAsset || 0, cumulativeAsset).allowed,
@@ -1288,10 +1316,7 @@ const createOperatorActions = ({
           }
         }
       } else if (config.maxAssetExposure > 0 && m?.lastPrice > 0) {
-        const minRungUsdc = config.autoAggressivenessEnabled && config.minOrderSizeUsdc > 0
-          ? Math.min(minOrderSize, config.minOrderSizeUsdc)
-          : minOrderSize;
-        const preAssetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, minRungUsdc / m.lastPrice);
+        const preAssetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, minOrderSize / m.lastPrice);
         if (!preAssetCheck.allowed) {
           return {
             success: false,
@@ -1358,6 +1383,7 @@ const createOperatorActions = ({
       const freshBalance = await readQuoteBalance(quoteCurrency);
       if (freshBalance) {
         postCancelQuote = parseFloat(String(freshBalance.available)) || 0;
+        cashPacing.noteSpendable(spendableQuote(postCancelQuote));
       } else if (cancelTimeSpend > 0) {
         postCancelQuote = Math.max(0, preCancelAvailableQuote - cancelTimeSpend);
       } else if (preCancelAvailableQuote >= minOrderSize) {
@@ -1414,6 +1440,13 @@ const createOperatorActions = ({
       }
       return { success: false, message: `Exchange ${quoteCurrency} balance ($${postCancelQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom, after cancelling the old ladder ($${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap). Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
     }
+    // Checked before the cancel when the balance was known; an unknown balance
+    // or a fill during the cancel can still leave too small a share here.
+    const postCancelPacing = refuseSmallPacedLadder(remainingBudget);
+    if (postCancelPacing) {
+      if (hasExistingLadder) saveLiveState();
+      return hasExistingLadder ? { success: false, message: `The old ladder was cancelled. ${postCancelPacing.message}` } : postCancelPacing;
+    }
     if (postCancelAllocated !== allocatedCapital || postCancelQuote !== preCancelAvailableQuote) {
       logger.info(`🔄 [${exchange}] Re-derived ladder budget after cancel: $${remainingBudget.toFixed(2)} (allocated=$${postCancelAllocated.toFixed(2)}, was $${allocatedCapital.toFixed(2)}; available ${quoteCurrency}=$${postCancelQuote.toFixed(2)}, was $${preCancelAvailableQuote.toFixed(2)})`);
     }
@@ -1431,7 +1464,6 @@ const createOperatorActions = ({
       marketState: ctx.marketState,
       priceIncrement: getPriceIncrement(),
       remainingBudget,
-      allocatedCapital: postCancelAllocated,
       unbookedBuyCount,
       unbookedAsset,
       riskManager,
@@ -1439,7 +1471,7 @@ const createOperatorActions = ({
       orderExecutor: getOrderExecutor(),
       logger,
       buildLadderFromMarket: floorPrice == null ? buildLadderFromMarket
-        : (market, budget, increment, allocated) => buildLadderFromMarket(market, budget, increment, allocated, undefined, floorPrice),
+        : (market, budget, increment) => buildLadderFromMarket(market, budget, increment, undefined, floorPrice),
       allowsMacroEntries,
     });
     if (!plan.admitted) {
@@ -1481,6 +1513,7 @@ const createOperatorActions = ({
     positionState.ladderPlacedAt = Date.now();
     positionState.ladderLowerBound = ladder.lowerBound;
     positionState.pendingLadderOrders = [...retained, ...result.orders];
+    cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
     // Placed while the saved mode is single orders, this ladder is one-off: the
     // fund returns to single orders when it is done. Otherwise it is the
     // configured ladder, and any single-orders override ends here.
@@ -1579,6 +1612,8 @@ const createOperatorActions = ({
     // One-off: the saved Entry Mode is never written. When the saved settings
     // would ladder again, single orders hold until the cycle resets.
     positionState.entryModeOverride = !keepMode && (config.entryMode === 'ladder' || config.ladderAutoSwitch) ? 'reactive' : null;
+    // Single orders from here: a cycle a Cash Pacing single order opened is no longer a ladder cycle.
+    positionState.ladderFallbackOpened = false;
 
     saveLiveState();
 

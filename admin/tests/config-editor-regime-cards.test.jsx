@@ -181,31 +181,28 @@ it('saves size auto-management changes as validated regime diffs', async () => {
   await writeConfig({ sizeAutoManaged: false })
 })
 
-it('saves Long-Term Bias and Auto Aggressiveness edits from the shared defaults', async () => {
+it('saves Long-Term Bias and Cash Pacing edits from the shared defaults', async () => {
   await setup({ macroEnabled: true })
   const heading = screen.getByText('Macro Regime (Multi-Timeframe)')
   const card = heading.closest('details')
   if (!card.open) fireEvent.click(heading)
   const bias = screen.getByRole('switch', { name: 'Long-Term Bias' })
-  const auto = screen.getByRole('switch', { name: 'Auto Aggressiveness' })
+  const auto = screen.getByRole('switch', { name: 'Cash Pacing' })
   expect(bias.getAttribute('aria-checked')).toBe('true')
-  expect(screen.queryByLabelText('Auto Aggressiveness Min Multiplier')).toBeNull()
   fireEvent.click(bias)
   fireEvent.click(auto)
   fireEvent.click(bias)
+  // The retired multiplier and governor fields are gone with Cash Pacing on.
+  expect(screen.queryByLabelText('Auto Aggressiveness Min Multiplier')).toBeNull()
+  expect(screen.queryByLabelText('Auto Aggressiveness Governor Start')).toBeNull()
   const edit = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
   edit('Long-Term Lookback Days', '480')
   expect(screen.getByLabelText('Long-Term Update Interval unit').value).toBe('min')
   edit('Long-Term Update Interval', '90')
-  edit('Auto Aggressiveness Min Multiplier', '0.6')
-  edit('Auto Aggressiveness Max Multiplier', '1.8')
-  edit('Auto Aggressiveness Governor Start', '0')
-  edit('Auto Aggressiveness Governor End', '0.8')
-  expect(screen.getByText('8 changed from default')).toBeTruthy()
+  expect(screen.getByText('4 changed from default')).toBeTruthy()
   await save({ regime: {
     longTermBiasEnabled: true, longTermLookbackDays: 480, longTermUpdateIntervalMs: 5400000,
-    autoAggressivenessEnabled: true, autoAggressivenessMinMult: 0.6, autoAggressivenessMaxMult: 1.8,
-    autoAggressivenessGovernorStart: 0, autoAggressivenessGovernorEnd: 0.8,
+    cashPacingEnabled: true,
   } })
 })
 

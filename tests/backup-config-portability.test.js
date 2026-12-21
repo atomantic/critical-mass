@@ -951,7 +951,9 @@ describe('backup config portability — newer-build archives (#567)', () => {
   it('emits both markers and keeps the field revision in step with the allowlists', async () => {
     assert.equal(
       CONFIG_SNAPSHOT_FIELD_REVISION,
-      SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length + 4,
+      // Two per retired regime field: celestialEnabled, tpUpdateThresholdPct and
+      // the Auto Aggressiveness switch, multiplier and governor settings.
+      SNAPSHOT_FUND_KEYS.length + SNAPSHOT_REGIME_KEYS.length + SNAPSHOT_GLOBAL_KEYS.length + 14,
     );
     const snapshot = buildConfigSnapshot({});
     assert.equal(snapshot.version, CONFIG_SNAPSHOT_VERSION);
@@ -1022,6 +1024,28 @@ describe('backup config portability — newer-build archives (#567)', () => {
     assert.equal(result.success, true, result.error);
     assert.equal(result.configRestored, true);
     assert.doesNotMatch(overrideText(dest), /tpUpdateThresholdPct/);
+  });
+
+  it('restores an older archive containing the retired Auto Aggressiveness settings', async () => {
+    const source = makeInstall('source', SOURCE_BASE);
+    const created = await createBackup({ paths: source.paths });
+    remanifest(source, created.filename, (config) => {
+      config.fieldRevision = CONFIG_SNAPSHOT_FIELD_REVISION - 6;
+      Object.assign(config.exchanges.coinbase.pairs['ETH-USDC'].regime, {
+        autoAggressivenessEnabled: true,
+        autoAggressivenessMinMult: 0.5, autoAggressivenessMaxMult: 1.5,
+        autoAggressivenessGovernorStart: 0.4, autoAggressivenessGovernorEnd: 0.9,
+      });
+    });
+
+    const dest = makeInstall('dest', DEST_BASE);
+    transferArchive(source, dest, created.filename);
+    const result = await restoreBackup(created.filename, { paths: dest.paths, acceptFundRemoval: true });
+
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.configRestored, true);
+    assert.doesNotMatch(overrideText(dest), /autoAggressiveness/);
+    assert.doesNotMatch(overrideText(dest), /"cashPacingEnabled":true/);
   });
 
   it('restores a higher-revision archive, dropping and reporting the fields it does not know', async () => {

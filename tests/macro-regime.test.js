@@ -720,19 +720,8 @@ describe('createMacroRegime: getState isolation', () => {
   });
 });
 
-describe('getAutoSizeMult (auto-aggressiveness Phase 3)', () => {
-  it('is neutral when autoAggressivenessEnabled is off or the score is not ready', () => {
-    const regime = createMacroRegime('test', defaultConfig(), createMockAdapter(), 'BTC-USDC');
-    const r = regime.getAutoSizeMult(0);
-    assert.equal(r.active, false);
-    assert.equal(r.multiplier, 1);
-    const on = createMacroRegime('test', { ...defaultConfig(), autoAggressivenessEnabled: true }, createMockAdapter(), 'BTC-USDC');
-    assert.equal(on.getAutoSizeMult(0).active, false);
-  });
-});
-
 describe('long-term bias hot-reload', () => {
-  it('starts, reconfigures, and stops the store with a single refresh timer', async (t) => {
+  it('keeps at least a year of daily candles, scores the configured window, and reloads one refresh timer', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
     const dayMs = 86_400_000;
     const midnight = Math.floor(Date.now() / dayMs) * dayMs;
@@ -750,35 +739,50 @@ describe('long-term bias hot-reload', () => {
       },
     };
     const config = defaultConfig({
-      macroEnabled: true, macroUpdateIntervalMs: 1_000_000, autoAggressivenessEnabled: true,
+      macroEnabled: true, macroUpdateIntervalMs: 1_000_000,
       longTermBiasEnabled: false, longTermLookbackDays: 60, longTermUpdateIntervalMs: 60_000,
     });
     const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'HOT-RELOAD-USDC');
     t.after(() => regime.stop());
     regime.start();
     const settle = () => new Promise(resolve => setImmediate(resolve));
+    // Days of history requested from call `from` on (the store fetches in 300-day pages).
+    const requestedDays = (from) => {
+      const calls = history.mock.calls.slice(from);
+      return (Math.max(...calls.map(c => c.arguments[1])) - Math.min(...calls.map(c => c.arguments[0]))) / 86400;
+    };
     await settle();
     assert.equal(history.mock.callCount(), 0);
+    assert.deepEqual(regime.getDailyCandles(), []);
 
     config.longTermBiasEnabled = true;
     regime.updateConfig();
     assert.equal(history.mock.callCount(), 1, 'enable starts an immediate history refresh');
     await settle();
-    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 60);
-    assert.equal(regime.getAutoSizeMult(0).active, true);
+    assert.equal(requestedDays(0), 365, 'the trend signal needs at least 365 days even when the configured window is shorter');
+    const afterFirstLoad = history.mock.callCount();
+    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 365);
+    assert.equal(regime.getDailyCandles().length, 100);
+    assert.equal(regime.getState().longTermBias.sampleSize, 60, 'the depression score keeps the configured window');
+    assert.equal(Object.hasOwn(regime.getState().longTermBias, 'advisory'), false, 'the advisory moved to the controller');
+    assert.equal(Object.hasOwn(regime.getState().longTermBias, 'suggestedLevel'), false);
 
     config.macroEnabled = false;
     assert.deepEqual(regime.getMultipliers(), { sizeMult: 1, tpMult: 1, offsetMult: 1 });
-    assert.equal(regime.getAutoSizeMult(0).multiplier, 1);
     config.macroEnabled = true;
 
     config.longTermLookbackDays = 100;
     regime.updateConfig();
-    assert.equal(regime.getState().longTermBias, null, 'old bias is dropped while the larger window loads');
-    assert.equal(history.mock.callCount(), 2);
-    assert.equal(history.mock.calls[1].arguments[1] - history.mock.calls[1].arguments[0], 100 * 86400);
+    assert.equal(history.mock.callCount(), afterFirstLoad, 'a window inside the stored year reuses the store');
+    assert.equal(regime.getState().longTermBias.sampleSize, 100);
+
+    config.longTermLookbackDays = 400;
+    regime.updateConfig();
+    assert.equal(regime.getState().longTermBias, null, 'old bias is dropped while the larger store loads');
+    assert.equal(history.mock.callCount(), afterFirstLoad + 1);
     await settle();
-    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 100);
+    assert.equal(requestedDays(afterFirstLoad), 400);
+    assert.equal(regime.getState().longTermBias.cache.lookbackDays, 400);
     assert.equal(regime.getState().longTermBias.cache.count, 100);
 
     config.longTermUpdateIntervalMs = 90_000;
@@ -789,25 +793,154 @@ describe('long-term bias hot-reload', () => {
     assert.equal(history.mock.callCount(), beforeTick);
     regime.updateConfig();
     t.mock.timers.tick(30_000);
-    assert.equal(history.mock.callCount(), beforeTick + 1, 'one timer survives at the new cadence');
     await settle();
+    // One refresh of this history takes `afterFirstLoad` pages; two timers would double it.
+    assert.equal(history.mock.callCount(), beforeTick + afterFirstLoad, 'one timer survives at the new cadence');
 
     config.longTermBiasEnabled = false;
     regime.updateConfig();
     assert.equal(regime.getState().longTermBias, null);
+    assert.deepEqual(regime.getDailyCandles(), []);
     t.mock.timers.tick(90_000);
-    assert.equal(history.mock.callCount(), beforeTick + 1);
+    assert.equal(history.mock.callCount(), beforeTick + afterFirstLoad);
 
     config.longTermLookbackDays = 60;
     config.longTermBiasEnabled = true;
     regime.updateConfig();
-    // A full disk cache is used immediately, even while its refresh is pending.
-    assert.equal(regime.getState().longTermBias.cache.count, 60);
+    // The disk cache is used immediately, even while its refresh is pending.
+    assert.equal(regime.getDailyCandles().length, 100);
     await settle();
     const beforeStop = history.mock.callCount();
     regime.stop();
     t.mock.timers.tick(90_000);
     assert.equal(history.mock.callCount(), beforeStop);
+  });
+});
+
+describe('depression score window', () => {
+  it('asks the store for at least a year and scores the window it is given', async (t) => {
+    const stores = require('../src/storage/long-term-candle-store');
+    const dayMs = 86_400_000;
+    const midnight = Math.floor(Date.now() / dayMs) * dayMs;
+    const candles = Array.from({ length: 380 }, (_, i) => ({ timestamp: midnight - (379 - i) * dayMs, close: 500 + i }));
+    /** @type {any[]} */
+    const created = [];
+    t.mock.method(stores, 'createLongTermCandleStore', (_exchange, _adapter, _productId, options) => {
+      created.push(options);
+      return {
+        start() {}, stop() {}, refresh: async () => ({ added: 0, total: candles.length }),
+        getStats: () => ({ health: 'full', newest: candles.at(-1)?.timestamp }), getCandles: () => candles,
+        // A stand-in for the store's own window view (tested in the store suite).
+        getWindowCandles: () => candles.slice(-options.windowDays), setWindowDays() {},
+      };
+    });
+    delete require.cache[require.resolve('../src/regime/macro-regime')];
+    t.after(() => { delete require.cache[require.resolve('../src/regime/macro-regime')]; });
+    const { createMacroRegime: create } = require('../src/regime/macro-regime');
+    const adapter = {
+      getCandles: async (_pair, _start, _end, granularity) => (granularity === 'ONE_HOUR' ? generateCandles(60, 100) : generateCandles(30, 100)),
+    };
+    for (const [lookback, store, window] of [[undefined, 365, 365], [365, 365, 365], [500, 500, 500], [100, 365, 100]]) {
+      const regime = create('test', defaultConfig({ macroEnabled: true, longTermBiasEnabled: true, longTermLookbackDays: lookback }),
+        exchangeAdapterFixture(adapter), 'WIN-USDC');
+      regime.start();
+      try {
+        await regime.update(1);
+        assert.deepEqual([created.at(-1).lookbackDays, created.at(-1).windowDays], [store, window], `lookback ${lookback}`);
+        assert.equal(regime.getState().longTermBias.sampleSize, Math.min(window, candles.length), `lookback ${lookback}`);
+        assert.equal(regime.getDailyCandles().length, 380, 'the trend reads every stored candle');
+      } finally {
+        regime.stop();
+      }
+    }
+  });
+});
+
+describe('a long-term lookback under a year', () => {
+  it('gives the depression score and the daily recovery averages exactly the candles a 60-day store holds', async () => {
+    const { createLongTermCandleStore } = require('../src/storage/long-term-candle-store');
+    const { computeDepressionScore } = require('../src/regime/depression-score');
+    const { computeDailyRecoveryEmas } = require('../src/regime/recovery-targets');
+    const dayMs = 86_400_000;
+    const midnight = Math.floor(Date.now() / dayMs) * dayMs;
+    // 400 varied daily candles ending today, so a longer history moves the averages.
+    const daily = Array.from({ length: 400 }, (_, i) => {
+      const close = 1000 + 300 * Math.sin(i / 9) + 2 * i;
+      return { timestamp: midnight - (399 - i) * dayMs, open: close, high: close * 1.01, low: close * 0.99, close, volume: 1 };
+    });
+    const adapter = exchangeAdapterFixture({
+      getCandles: async (_pair, start, end, granularity) => (granularity === 'ONE_HOUR'
+        ? generateCandles(60, 1500)
+        : daily.filter(c => c.timestamp >= start * 1000 && c.timestamp <= end * 1000)),
+    });
+    const price = 1234;
+
+    // The base behaviour: a store kept to the configured 60 days feeds both.
+    const reference = createLongTermCandleStore('test', adapter, 'LOOKBACK60-REF', { lookbackDays: 60 });
+    await reference.refresh();
+    const held = reference.getCandles();
+    assert.equal(held.length, 60);
+    const expectedBias = computeDepressionScore(price, held);
+    const expectedEmas = computeDailyRecoveryEmas(held);
+
+    const regime = createMacroRegime('test', defaultConfig({
+      macroEnabled: true, longTermBiasEnabled: true, longTermLookbackDays: 60,
+    }), adapter, 'LOOKBACK60-USDC', () => price);
+    regime.start();
+    try {
+      await regime.update(price);
+      const { cache: _cache, ...bias } = regime.getState().longTermBias;
+      assert.deepEqual(bias, expectedBias);
+      const levels = regime.getRecoveryLevels();
+      assert.deepEqual({ ema20d: levels.ema20d, ema50d: levels.ema50d }, expectedEmas);
+      // The trend signal still gets the year.
+      assert.ok(regime.getDailyCandles().length >= 365, String(regime.getDailyCandles().length));
+    } finally {
+      regime.stop();
+    }
+  });
+});
+
+describe('onUpdated', () => {
+  const flatDaily = generateCandles(30, 100);
+
+  it('reports each finished update, false when it failed or lacked candles, and nothing once stopped', async () => {
+    const results = [];
+    let hourly = generateCandles(60, 100);
+    let fail = false;
+    const adapter = {
+      getCandles: async (_pair, _start, _end, granularity) => {
+        if (fail) throw new Error('exchange down');
+        return granularity === 'ONE_HOUR' ? hourly : flatDaily;
+      },
+    };
+    const config = defaultConfig({ macroEnabled: true, longTermBiasEnabled: false });
+    const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'UPD-USDC', () => 0, {
+      onUpdated: (ok) => results.push(ok),
+    });
+    await regime.update();
+    hourly = generateCandles(10, 100);
+    await regime.update();
+    fail = true;
+    await assert.rejects(regime.update());
+    assert.deepEqual(results, [true, false, false]);
+
+    fail = false;
+    hourly = generateCandles(60, 100);
+    regime.start();
+    regime.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(results, [true, false, false], 'an update that outlives stop() reports nothing');
+  });
+
+  it('keeps updating when the callback throws', async () => {
+    const adapter = {
+      getCandles: async (_pair, _start, _end, granularity) => (granularity === 'ONE_HOUR' ? generateCandles(60, 100) : flatDaily),
+    };
+    const regime = createMacroRegime('test', defaultConfig({ macroEnabled: true, longTermBiasEnabled: false }),
+      exchangeAdapterFixture(adapter), 'UPD-USDC', () => 0, { onUpdated: () => { throw new Error('boom'); } });
+    await regime.update();
+    assert.equal(regime.getState().candles.hourly, 60);
   });
 });
 

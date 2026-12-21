@@ -9,7 +9,6 @@ const { describePlacementIntents } = require('../storage/placement-intent-storag
 const celestialHierarchy = require('./celestial-hierarchy');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { TIER_HOLDBACK_SCALE } = require('../../shared/celestial-tiers.mjs');
-const { getDeployedCapitalRatio } = require('./auto-aggressiveness');
 const { getLadderAutoSwitch, resolveEffectiveEntryMode } = require('./regime-pure-helpers');
 const { classifyTpFill } = require('./regime-sell-booking');
 
@@ -143,7 +142,7 @@ const buildPendingOrderFinancials = (orders, position, config) => {
 const buildRegimeEngineStatus = ({
   exchange, pair, isRunning, isDryRun, config, marketState, positionState,
   regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
-  orderExecutor, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
+  orderExecutor, aggressivenessController, fillDrift, positionCoverage, entryGate, calculateApyMetrics,
   tpOptimizer, sizeOptimizer, fillLedger,
 }) => {
   const executorOrders = orderExecutor.capabilities?.liveReconciliation
@@ -172,11 +171,10 @@ const buildRegimeEngineStatus = ({
     regime: regimeDetector.getState(),
     macro: macroRegime ? {
       ...macroRegime.getState(),
-      autoAggressiveness: macroRegime.getAutoSizeMult(
-        getDeployedCapitalRatio(positionState.totalCostBasis, config.maxUsdcDeployed)
-      ),
       recoveryLevels: macroRegime.getRecoveryLevels?.() ?? null,
     } : null,
+    // Recommended level, Auto-follow and Cash Pacing; null while Macro Regime is off.
+    aggressiveness: macroRegime ? aggressivenessController.getStatus() : null,
     health: healthMonitor.getState(),
     pause: tailEvents.getPauseState(),
     risk: riskManager.getState(),

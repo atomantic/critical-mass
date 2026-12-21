@@ -22,8 +22,6 @@ const REGIME_CROSS_FIELD_PARTNERS = /** @type {const} */ ([
   ['sizeMinCycleBuys', '<=', 'sizeMaxCycleBuys'],
   ['macroDeclineThreshold', '<', 'macroAccumulationThreshold'],
   ['macroAccumulationThreshold', '<', 'macroMarkupThreshold'],
-  ['autoAggressivenessMinMult', '<=', 'autoAggressivenessMaxMult'],
-  ['autoAggressivenessGovernorStart', '<', 'autoAggressivenessGovernorEnd'],
 ]);
 
 // [feature, prerequisite, message]: the feature may only be true while the

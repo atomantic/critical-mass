@@ -7,9 +7,7 @@ const {
   scorePercentile,
   scoreDrawdown,
   scoreZScore,
-  suggestLevel,
   WEIGHTS,
-  SUGGESTED_LEVEL_THRESHOLDS,
 } = require('../src/regime/depression-score');
 
 // ============================================================================
@@ -167,7 +165,8 @@ describe('computeDepressionScore', () => {
     // Plug in a price well below all observed closes
     const r = computeDepressionScore(20, candles);
     assert.ok(r.score > 0.7, `expected score > 0.7, got ${r.score}`);
-    assert.equal(r.suggestedLevel, 'maximum');
+    // Cheapness no longer suggests a level: the trend does (trend-level.js).
+    assert.equal(Object.hasOwn(r, 'suggestedLevel'), false);
   });
 
   it('returns a low score when price is at the period high', () => {
@@ -190,34 +189,4 @@ describe('computeDepressionScore', () => {
   });
 });
 
-// ============================================================================
-// Suggested level
-// ============================================================================
 
-describe('suggestLevel', () => {
-  it('returns conservative for low scores', () => {
-    assert.equal(suggestLevel(0), 'conservative');
-    assert.equal(suggestLevel(0.1), 'conservative');
-  });
-
-  it('returns moderate for mid-low scores', () => {
-    assert.equal(suggestLevel(0.25), 'moderate');
-    assert.equal(suggestLevel(0.4), 'moderate');
-  });
-
-  it('returns aggressive for mid-high scores', () => {
-    assert.equal(suggestLevel(0.5), 'aggressive');
-    assert.equal(suggestLevel(0.7), 'aggressive');
-  });
-
-  it('returns maximum for high scores', () => {
-    assert.equal(suggestLevel(0.75), 'maximum');
-    assert.equal(suggestLevel(1.0), 'maximum');
-  });
-
-  it('threshold table is monotonically descending', () => {
-    for (let i = 1; i < SUGGESTED_LEVEL_THRESHOLDS.length; i++) {
-      assert.ok(SUGGESTED_LEVEL_THRESHOLDS[i].min < SUGGESTED_LEVEL_THRESHOLDS[i - 1].min);
-    }
-  });
-});

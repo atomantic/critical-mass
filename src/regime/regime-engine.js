@@ -16,8 +16,10 @@ const { trackPendingWrite } = require('../storage/pending-writes');
  */
 
 const { getAdapter } = require('../adapters');
-const { getRegimeConfig, updateRegimeConfig, getBaseCurrency } = require('../config/config-utils');
-const { LEGACY_CELESTIAL_FLAG } = require('../config/config-schema');
+const {
+  getRegimeConfig, updateRegimeConfig, updateRegimeConfigIf, getBaseCurrency, getQuoteCurrency, getAggressivenessPresets,
+} = require('../config/config-utils');
+const { LEGACY_CELESTIAL_FLAG, LEGACY_AUTO_AGGRESSIVENESS_FLAG } = require('../config/config-schema');
 const { createFillLedger, FillValidationError } = require('../ledger/fill-ledger');
 const { projectBuyCorrection, applyBuyCorrectionCapital } = require('../ledger/buy-fill-correction');
 const { applySellCorrectionCapital } = require('../ledger/sell-fill-correction');
@@ -38,10 +40,11 @@ const { createDryRunExecutor } = require('../engine/dry-run-executor');
 const { validateExecutor } = require('../engine/executor-contract');
 const { createTpOptimizer } = require('./tp-optimizer');
 const { createSizeOptimizer } = require('./size-optimizer');
-const { createLadderCalculator, applyAutoLadderSizing } = require('./ladder-calculator');
+const { createLadderCalculator } = require('./ladder-calculator');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createMacroRegime } = require('./macro-regime');
+const { createAggressivenessController } = require('./aggressiveness-controller');
 const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
 const { calculateApyMetrics: _calculateApyMetrics, initializeApyTracking: _initializeApyTracking, valueHeldPosition } = require('../ledger/apy-calculator');
 const { tradeEvents } = require('../trade-events');
@@ -73,7 +76,10 @@ const { createDriftMonitor } = require('./regime-drift-monitor');
 const { createOptimizerBridge } = require('./regime-optimizer-bridge');
 const { createTtlStore } = require('../storage/ttl-store');
 const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
-const { normalizeOrderStatusToFillData, makeFillDedupKey, isStrandedDustBody } = require('./regime-pure-helpers');
+const {
+  normalizeOrderStatusToFillData, makeFillDedupKey, isStrandedDustBody, spendableQuote, createQuoteBalanceReader,
+  sumRestingBuyHolds,
+} = require('./regime-pure-helpers');
 const { createSellFillBooking } = require('./regime-sell-fill');
 const { createBuyBooking } = require('./regime-buy-booking');
 const { createFillHandler } = require('./regime-fill-handler');
@@ -266,6 +272,10 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     },
   });
 
+  // The aggressiveness controller's wallet reading is informational: its
+  // failures must not count toward SAFE mode, so it reads through the adapter
+  // as it was before instrumentation.
+  let uninstrumentedAdapter = adapter;
   // Instrument REST calls so adapter errors/latency/rate-limits actually drive
   // SAFE-mode triggers (issue #211-B — previously dead code with no call sites).
   adapter = instrumentAdapterForHealth(adapter, healthMonitor);
@@ -421,6 +431,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (positionState.pendingEntryOrders?.length > 0) {
       positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter(e => e.orderId !== orderId);
     }
+    // A Cash Pacing single order cancelled empty did not open the position:
+    // a flat fund with no entry left resting is not a ladder cycle.
+    if (positionState.ladderFallbackOpened && !(positionState.totalAsset > 0)
+      && !(positionState.pendingEntryOrders?.length > 0) && !(orderExecutor.getPendingCounts().entries > 0)) {
+      positionState.ladderFallbackOpened = false;
+      if (!isDryRun) saveLiveStateGuarded('entry-cancelled');
+    }
     if (positionState.pendingLadderOrders?.length > 0) {
       const before = positionState.pendingLadderOrders.length;
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);
@@ -486,9 +503,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const ladderCalculator = createLadderCalculator(exchange, config);
   // Single source of truth for ladder market inputs: placement, preview and re-ladder
   // must feed the calculator identically (#851 gates placement on the preview).
-  const buildLadderFromMarket = (marketState, budget, priceIncrement, allocatedCapital = getAllocatedCapital(), settings = undefined, floorPrice = undefined) => {
+  // `budget` is the remaining cash after the cap and wallet limits; Cash Pacing
+  // lets one ladder use only its share of it.
+  const buildLadderFromMarket = (marketState, budget, priceIncrement, settings = undefined, floorPrice = undefined) => {
     const calculator = settings ? createLadderCalculator(exchange, { ...config, ...settings }) : ladderCalculator;
-    const ladder = calculator.buildLadder(marketState.lastPrice, budget, {
+    return calculator.buildLadder(marketState.lastPrice, aggressivenessController.pacedLadderBudget(budget), {
       atr: marketState.atr1m,
       athDistance: marketState.athDistance || 0,
       ath: marketState.ath || 0,
@@ -496,20 +515,16 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // One-off operator target (manual preview/rebuild only); automatic entry never passes it.
       ...(floorPrice > 0 ? { floorPrice } : {}),
     });
-    return applyAutoLadderSizing(ladder, {
-      budget,
-      allocatedCapital,
-      maxUsdcDeployed: config.maxUsdcDeployed,
-      minSize: config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 5,
-      getAutoSizeMult: macroRegime?.getAutoSizeMult ? (ratio) => macroRegime.getAutoSizeMult(ratio) : undefined,
-    });
   };
 
   // A quiet or dropped feed must not outrank the hourly candle close.
   const getLiveMacroPrice = () => (
     Date.now() - marketState.lastUpdate <= MACRO_LIVE_PRICE_MAX_AGE_MS ? marketState.lastPrice : 0
   );
-  const buildMacroRegime = () => createMacroRegime(exchange, config, adapter, productId, getLiveMacroPrice);
+  // Each finished macro update refreshes the aggressiveness controller (declared below).
+  const buildMacroRegime = () => createMacroRegime(exchange, config, adapter, productId, getLiveMacroPrice, {
+    onUpdated: (ok) => { refreshAggressiveness(ok); },
+  });
 
   // Create Macro Regime detector (multi-timeframe EMA overlay)
   let macroRegime = config.macroEnabled ? buildMacroRegime() : null;
@@ -784,6 +799,39 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     saveLiveStateGuarded, saveDryRunState,
   });
 
+  // Aggressiveness controller: the recommended level, Auto-follow and the
+  // Cash Pacing getters. The wallet reading matches the entry code's (the paper
+  // balance in dry-run), but a failed one never counts toward SAFE mode.
+  const readQuoteBalance = createQuoteBalanceReader({
+    isDryRun, config, getAllocatedCapital: () => getAllocatedCapital(),
+    getOrderExecutor: () => orderExecutor, getAdapter: () => uninstrumentedAdapter, lookupOrNull,
+  });
+  const aggressivenessController = createAggressivenessController({
+    exchange, pair, isDryRun, config, logger, fundEventData,
+    getPresets: getAggressivenessPresets,
+    getMacroRegime: () => macroRegime,
+    getAllocatedCapital: () => getAllocatedCapital(),
+    getRestingHolds: () => sumRestingBuyHolds(orderExecutor),
+    readSpendable: async () => {
+      const balance = await readQuoteBalance(getQuoteCurrency(productId));
+      const available = balance ? parseFloat(String(balance.available)) : NaN;
+      return Number.isFinite(available) ? spendableQuote(available) : null;
+    },
+    readSavedConfig: () => getRegimeConfig(exchange, pair),
+    // Re-checked under the config write lock: a manual save that turned
+    // Auto-follow off after the controller's read still wins.
+    saveConfig: (updates) => updateRegimeConfigIf(exchange, pair, updates,
+      (saved) => saved.aggressivenessAutoFollow === true),
+    emitTradeEvent: (type, ex, message, data) => tradeEvents.emitTradeEvent(type, ex, message, data),
+    now: () => Date.now(),
+    isRunning: () => isRunning,
+  });
+  // A top-level writer: it passes the backup fence and joins the fund drain.
+  // Called from the macro timer, never inside the entry or ladder lock.
+  const refreshAggressiveness = (/** @type {boolean} */ ok) => fencedWrite(
+    `engine-aggressiveness:${fundLabel}`, () => aggressivenessController.refresh(ok),
+  ).catch(err => logger.warn(`⚠️ [${exchange}] Aggressiveness refresh failed: ${err.message}`, { error: err.message }));
+
   const scheduleFillDriftSweep = () => {
     clearInterval(fillDriftInterval);
     fillDriftInterval = null;
@@ -855,6 +903,9 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const startImpl = async () => {
     if (exchangeConfig.regime?.[LEGACY_CELESTIAL_FLAG] === false) {
       logger.warn('The Enable Celestial Bodies setting was removed. Celestial bodies are now always shown.');
+    }
+    if (exchangeConfig.regime?.[LEGACY_AUTO_AGGRESSIVENESS_FLAG] === true) {
+      logger.warn('The Auto Aggressiveness setting was removed. Cash Pacing replaces it and is off for this fund: turn it on in the Recommended Aggressiveness panel to use it.');
     }
     logger.info(`🚀 [${exchange}] ${modeLabel}Starting regime engine for ${productId}`);
 
@@ -1982,7 +2033,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     return buildRegimeEngineStatus({
       exchange, pair, isRunning, isDryRun, config, marketState, positionState,
       regimeDetector, macroRegime, healthMonitor, tailEvents, riskManager,
-      orderExecutor,
+      orderExecutor, aggressivenessController,
       fillDrift: driftMonitor.getFillDrift(),
       positionCoverage: driftMonitor.getPositionCoverage(),
       entryGate: entryEvaluator.getEntryGate(),
@@ -2160,6 +2211,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         if (fillDriftChanged) scheduleFillDriftSweep();
       }
     }
+    aggressivenessController.onConfigUpdated();
 
     logger.info(`🔧 [${exchange}] Regime engine config updated`);
   };
@@ -2174,6 +2226,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     if (isDryRun) {
       // First, so a config that cannot be read leaves the paper run intact.
       restoreSavedDryRunConfig();
+      aggressivenessController.onConfigUpdated();
       tpOptimizer.reset();
       sizeOptimizer.reset();
       orderExecutor.resetDryRunState();
@@ -2305,6 +2358,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     blockingPlacementIntents, captureEntryAdmission, captureReactiveEntryAdmission,
     getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
     cancelAutoSwitchedLadder: () => cancelLadder({ keepMode: true }),
+    cashPacing: aggressivenessController,
   });
   const { evaluateEntryTrigger, evaluateLadderEntry } = entryEvaluator;
 
@@ -2326,6 +2380,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     bookTpCancelExecution, bookMergeTpCancelExecution, completeMergeSnapshot,
     placeBodyTpWithRetry, planBodyTp,
     resetCycle, getAllocatedCapital, buildLadderFromMarket, abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain,
+    cashPacing: aggressivenessController,
     refreshRealizedFromCyclePairs,
     syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
   });
@@ -2461,11 +2516,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       sealLegacyClosure: () => sealLegacyClosure(),
       handleTpAdjustment: (a) => handleTpAdjustment(a),
       handleSizeAdjustment: (a) => handleSizeAdjustment(a),
+      refreshAggressiveness: (ok) => refreshAggressiveness(ok),
+      aggressivenessConfigUpdated: () => aggressivenessController.onConfigUpdated(),
       setRunning: (v) => { isRunning = v; },
       forceRegimeMode: (mode, reason) => regimeDetector.forceTransition(mode, reason),
       placeTakeProfitOrder: (options) => placeTakeProfitOrder(options),
       setProductDetails: (v) => { productDetails = v; },
-      setAdapter: (v) => { adapter = v; },
+      setAdapter: (v) => { adapter = v; uninstrumentedAdapter = v; },
       setOrderExecutor: (v) => { orderExecutor = v; },
       handleTicker: (data) => handleTicker(data),
       evaluateEntryTrigger: () => evaluateEntryTrigger(),

@@ -27,16 +27,17 @@ const getLadderAutoSwitch = (config, marketState) => {
 
 /**
  * A one-off mode from the fund page wins; otherwise a held position keeps its
- * cycle's mode, regardless of configuration or volatility.
+ * cycle's mode, regardless of configuration or volatility. A position a Cash
+ * Pacing single order opened in place of a ladder is a ladder cycle.
  * @param {EntryModeConfig} config
  * @param {EntryVolatility} marketState
- * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'|'entryModeOverride'>} positionState
+ * @param {Pick<import('../types').RegimePositionState, 'totalAsset'|'ladderActive'|'entryModeOverride'|'ladderFallbackOpened'>} positionState
  * @returns {'ladder'|'reactive'}
  */
 const resolveEffectiveEntryMode = (config, marketState, positionState) => {
   if (positionState.entryModeOverride) return positionState.entryModeOverride;
   if (positionState.totalAsset > 0) {
-    return positionState.ladderActive ? 'ladder' : 'reactive';
+    return positionState.ladderActive || positionState.ladderFallbackOpened === true ? 'ladder' : 'reactive';
   }
   return config.entryMode === 'ladder' || getLadderAutoSwitch(config, marketState)?.wouldTrigger
     ? 'ladder'
@@ -162,11 +163,18 @@ const resolveEntryBudget = (requestedUsdc, availableQuote, minSize) => {
  */
 const createQuoteBalanceReader = ({ isDryRun, config, getAllocatedCapital, getOrderExecutor, getAdapter, lookupOrNull }) => async (currency) => {
   if (!isDryRun) return lookupOrNull('getAccountBalance', currency, getAdapter().getAccountBalance(currency));
-  const executor = getOrderExecutor();
-  const resting = [...executor.getPendingEntries().values(), ...executor.getPendingLadderOrders()]
-    .reduce((sum, order) => sum + (order.sizeUsdc || 0), 0);
+  const resting = sumRestingBuyHolds(getOrderExecutor());
   return { available: Math.max(0, roundUSDC((config.maxUsdcDeployed || 0) - getAllocatedCapital() - resting)) };
 };
+
+/**
+ * Quote held by one fund's own resting buys (reactive entries and ladder
+ * rungs). Never another fund's: several funds may share one wallet.
+ * @param {{getPendingEntries: () => Map<string, {sizeUsdc?: number}>, getPendingLadderOrders: () => {sizeUsdc?: number}[]}} executor
+ * @returns {number}
+ */
+const sumRestingBuyHolds = (executor) => [...executor.getPendingEntries().values(), ...executor.getPendingLadderOrders()]
+  .reduce((sum, order) => sum + (order.sizeUsdc || 0), 0);
 
 /**
  * True when an exchange error/result message reports insufficient funds.
@@ -523,6 +531,7 @@ module.exports = {
   floorToCent,
   spendableQuote,
   createQuoteBalanceReader,
+  sumRestingBuyHolds,
   resolveEntryBudget,
   isInsufficientFundsMessage,
   sizeEntry,

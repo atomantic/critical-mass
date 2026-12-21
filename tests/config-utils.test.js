@@ -735,15 +735,17 @@ describe('complete-config persistence', () => {
     } });
   });
 
-  it('drops the retired TP Update Threshold setting on load and the next save, fund-level and per-pair', () => {
+  it('drops the retired TP Update Threshold and Auto Aggressiveness settings on load and the next save, fund-level and per-pair', () => {
     const user = { exchanges: {
-      coinbase: { productId: 'BTC-USDC', regime: { tpUpdateThresholdPct: 0.5, maxCelestialBodies: 6 } },
-      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { tpUpdateThresholdPct: 2, maxCelestialBodies: 8 } } } },
+      coinbase: { productId: 'BTC-USDC', regime: { tpUpdateThresholdPct: 0.5, autoAggressivenessMinMult: 2, maxCelestialBodies: 6 } },
+      gemini: { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { tpUpdateThresholdPct: 2, autoAggressivenessGovernorEnd: 0.1, maxCelestialBodies: 8 } } } },
     } };
     const mocks = setupFsMocks({ user });
 
     assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'tpUpdateThresholdPct'), undefined);
     assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'tpUpdateThresholdPct'), undefined);
+    assert.equal(Reflect.get(getRegimeConfig('coinbase', 'BTC-USDC'), 'autoAggressivenessMinMult'), undefined);
+    assert.equal(Reflect.get(getRegimeConfig('gemini', 'BTCUSD'), 'autoAggressivenessGovernorEnd'), undefined);
     replaceConfig(loadConfig());
 
     assert.deepEqual(mocks.written(), { ...STORED, exchanges: {

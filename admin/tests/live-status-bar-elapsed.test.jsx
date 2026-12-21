@@ -53,3 +53,23 @@ it('does not flash ▲ on initial render when prevPrice is null or undefined, an
   />)
   expect(screen.getByText('▼').className).toContain('text-red-400')
 })
+
+it('counts the Max Interval Timer down to the wait in force, falling back to the configured one', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-01-01T12:00:00Z'))
+  const position = { lastEntryTime: Date.now() - 60 * 60 * 1000 }
+  const timer = () => screen.getByText('Max Interval Timer').parentElement
+  const { rerender } = render(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 100 }} position={position} config={{ maxIntervalMs: 2 * 60 * 60 * 1000 }}
+    prevPrice={100} health={{}} regime={{}} maxIntervalMs={8 * 60 * 60 * 1000}
+  />)
+  // Cash Pacing stretched the 2-hour wait to 8 hours: 7 hours remain, not 1.
+  expect(timer().textContent).toContain('420:00')
+  expect(timer().textContent).not.toContain('Ready')
+
+  rerender(<LiveStatusBar
+    asset="BTC" market={{ lastPrice: 100 }} position={position} config={{ maxIntervalMs: 2 * 60 * 60 * 1000 }}
+    prevPrice={100} health={{}} regime={{}}
+  />)
+  expect(timer().textContent).toContain('Timer60:00')
+})

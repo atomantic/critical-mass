@@ -396,14 +396,19 @@ describe('RegimeDashboard behavior pin', () => {
     expect(screen.queryByRole('button', { name: 'Reset cycle & resume buying' })).toBeNull()
   })
 
-  it('renders the long-term bias breakdown and its advisory apply action', async () => {
+  it('renders the recommendation panel with the depression breakdown and its apply action', async () => {
+    fixture.status.aggressiveness = {
+      active: true, inactiveReason: null, currentLevel: 'conservative', used: 0.3, autoFollow: false, lastError: null,
+      pacing: { enabled: false, multiplier: 1, ladderShare: 1 }, advisory: null,
+      recommendation: { level: 'moderate', reason: 'Moderate: 2 of 3 long-term trend signals are up', votes: { priceAbove200: true, sma50Above200: true, sma200Rising: false }, distancePct: 4.2 },
+    }
     fixture.status.macro.longTermBias = {
-      ready: true, suggestedLevel: 'moderate', score: 0.7, sampleSize: 90,
+      ready: true, score: 0.7, sampleSize: 90,
       cache: { health: 'full', coveragePct: 100, lookbackDays: 90 },
       components: { percentile: { weight: 0.6, score: 0.8 }, drawdown: { weight: 0.3, score: 0.5, drawdownPct: 10 }, zscore: { weight: 0.1, score: 0.4, zscore: -1 } },
     }
     await renderDashboard()
-    expect(screen.getByRole('heading', { name: 'Long-Term Bias' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /Recommended Aggressiveness/ })).toBeTruthy()
     expect(screen.getByText('Percentile of range (60%)')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Moderate)' }))
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true))

@@ -25,7 +25,6 @@ describe('config save response handling', () => {
     ['minIntervalMs', 'maxIntervalMs', 'Min Interval', 'Max Interval'],
     ['sizeAbsoluteMinBase', 'sizeAbsoluteMaxBase', 'Min Base Size', 'Max Base Size'],
     ['sizeMinCycleBuys', 'sizeMaxCycleBuys', 'Min Auto Cycle Buys', 'Max Auto Cycle Buys'],
-    ['autoAggressivenessMinMult', 'autoAggressivenessMaxMult', 'Auto Aggressiveness Min Multiplier', 'Auto Aggressiveness Max Multiplier'],
   ])('humanizes both keys in %s must not exceed %s errors', (lower, upper, lowerLabel, upperLabel) => {
     expect(humanizeConfigError(`${lower} must not exceed ${upper}`)).toBe(`${lowerLabel} must not exceed ${upperLabel}`)
   })
@@ -322,7 +321,7 @@ describe('config save response handling', () => {
       expect(screen.getByText('Min Interval')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
     } else {
-      render(<LongTermBiasPanel {...props} bias={{ ready: true, suggestedLevel: 'conservative', score: 0.5 }} />)
+      render(<LongTermBiasPanel {...props} aggressiveness={{ active: true, used: 0.5, recommendation: { level: 'conservative', reason: 'Conservative: the long-term trend is down' } }} />)
       fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Conservative)' }))
     }
     await waitFor(() => expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type, message })))

@@ -120,6 +120,9 @@ const createInitialRegimePositionState = () => ({
   ladderLowerBound: 0,
   pendingLadderOrders: [],  // [{orderId, price, sizeUsdc, ladderIndex}]
   entryModeOverride: null,  // one-off 'ladder' | 'reactive' from the fund page; never written to config
+  // Set when a Cash Pacing single order, placed instead of a ladder, opens the
+  // cycle's position: that cycle stays in ladder mode. Cleared on cycle reset.
+  ladderFallbackOpened: false,
   // Legacy satellite fields removed — migrated into celestialState on load
   // Celestial Hierarchy state
   celestialBodies: [],          // CelestialBody[]

@@ -267,7 +267,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'aggressivenessSuggestionHours', default: 6, type: 'number', min: 0.01, max: 720,
     card: 'macro', input: 'number', editable: true, label: 'Suggestion Delay (hours)',
-    hint: 'Stable long-term bias divergence before an advisory ({min}–{max}). Advisories never switch presets automatically.',
+    hint: 'How long the recommended level must differ from the current level before an advisory ({min}–{max}). Advisories never switch presets automatically.',
   },
   {
     key: 'macroHysteresis', default: 5, type: 'number', min: 0, max: 20,
@@ -349,9 +349,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Score the current price against daily candle history.',
   },
   {
-    key: 'autoAggressivenessEnabled', default: false, type: 'boolean',
-    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Auto Aggressiveness',
-    hint: 'Scale new reactive entries and ladder orders using fresh Long-Term Bias data.',
+    key: 'aggressivenessAutoFollow', default: false, type: 'boolean',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Auto-follow Recommendation',
+    hint: 'Apply the recommended aggressiveness level automatically.',
+  },
+  {
+    key: 'cashPacingEnabled', default: false, type: 'boolean',
+    card: 'macro', group: 'bias', input: 'toggle', editable: true, label: 'Cash Pacing',
+    hint: 'Unless the long-term trend is up, make buys smaller, then less frequent, as cash runs low. Aggressive and Maximum are never slowed, even in a downtrend.',
   },
   {
     // 0 is read as unset (the store uses at least 60 days). History is fetched in
@@ -364,26 +369,6 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     key: 'longTermUpdateIntervalMs', default: 3600000, type: 'number', min: 60000, max: MAX_TIMER_DELAY_MS, integer: true,
     card: 'macro', group: 'bias', input: 'duration', editable: true, label: 'Long-Term Update Interval',
     hint: 'How often to refresh daily candle history.',
-  },
-  {
-    key: 'autoAggressivenessMinMult', default: 0.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Min Multiplier',
-    hint: 'Entry size factor at a depression score of 0 ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessMaxMult', default: 1.5, type: 'number', min: 0.1, max: 3,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Max Multiplier',
-    hint: 'Entry size factor at a depression score of 100 before damping ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessGovernorStart', default: 0.4, type: 'number', min: 0, max: 1,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor Start',
-    hint: 'Fraction of the deployed capital limit where the boost starts fading ({min}–{max}).',
-  },
-  {
-    key: 'autoAggressivenessGovernorEnd', default: 0.9, type: 'number', min: 0, max: 1,
-    card: 'macro', group: 'governor', input: 'number', editable: true, label: 'Auto Aggressiveness Governor End',
-    hint: 'Fraction where the boost is fully removed ({min}–{max}, above the start).',
   },
 
   // TP auto-management
@@ -702,6 +687,11 @@ export const REGIME_FIELD_RULES = schema.rules;
 export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
   .sort((a, b) => a.preset.order - b.preset.order);
 
+/** Whether a fund value equals a preset value, with the tolerance level detection uses. */
+export function presetValueMatches(key, value, presetValue) {
+  return Math.abs(value - presetValue) < 0.01 || (key.endsWith('Ms') && value === presetValue);
+}
+
 /**
  * The aggressiveness level whose preset values the config currently matches,
  * or null for a customized fund. Values match within 0.01, and a `*Ms` key
@@ -717,6 +707,6 @@ export function detectPresetLevel(config, presets) {
     return AGGRESSIVENESS_LEVELS.includes(config.aggressiveness) ? config.aggressiveness : null;
   }
   return AGGRESSIVENESS_LEVELS.find(level => Object.entries(presets[level] || {}).every(
-    ([key, value]) => Math.abs(config[key] - value) < 0.01 || (key.endsWith('Ms') && config[key] === value)
+    ([key, value]) => presetValueMatches(key, config[key], value)
   )) || null;
 }

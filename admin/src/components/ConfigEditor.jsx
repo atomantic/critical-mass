@@ -14,7 +14,10 @@ import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify } from './useToast'
 import Button from './ui/Button'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
+import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 
+// The fields whose manual change turns Auto-follow off.
+const LEVEL_KEYS = new Set(['aggressiveness', ...PRESET_FIELDS.map(field => field.key)])
 const NOT_APPLIED_WARNING = 'Configuration saved, but the live engine is still using the previous settings. Save again to retry.'
 
 function editableFund(config) {
@@ -121,6 +124,13 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         throw new Error(message)
       }
       unapplied.current.delete(configUrl)
+      // The server turns Auto-follow off when a save changes the level or a preset
+      // value. Say so after such a save, unless the save itself switched it off.
+      if (savedConfig?.regime?.aggressivenessAutoFollow === true && confirmed.regime?.aggressivenessAutoFollow !== true
+        && savePayload.regime?.aggressivenessAutoFollow !== false
+        && Object.keys(savePayload.regime ?? {}).some(key => LEVEL_KEYS.has(key))) {
+        notify('info', 'Auto-follow is now off.')
+      }
       setSavedConfig(confirmed)
       onSave?.()
       return editableFund(confirmed)
@@ -232,6 +242,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         </div>
 
         {/* Regime Engine Settings - 2-column card grid */}
+        {savedConfig.regime?.aggressivenessAutoFollow === true && (
+          <p className="mb-3 text-xs text-yellow-400">Changing a preset setting turns Auto-follow off.</p>
+        )}
         <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(savedConfig?.productId)} />
           <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />

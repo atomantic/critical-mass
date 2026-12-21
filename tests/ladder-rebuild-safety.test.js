@@ -51,7 +51,7 @@ const makeEngine = ({
   Object.assign(eng._getConfig(), {
     entryMode: 'ladder',
     ladderAutoSwitch: false,
-    autoAggressivenessEnabled: false,
+    cashPacingEnabled: false,
     maxUsdcDeployed: 1000,
     depositedCapital: 1000,
     baseSizeUsdc: 50,

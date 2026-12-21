@@ -106,14 +106,13 @@ const checkLadderCycleAndMacro = ({
  * @param {import('../types').MarketState} options.marketState
  * @param {number} options.priceIncrement
  * @param {number} options.remainingBudget
- * @param {number} [options.allocatedCapital]
  * @param {number} [options.unbookedBuyCount=0]
  * @param {number} [options.unbookedAsset=0]
  * @param {ReturnType<typeof import('./risk-manager').createRiskManager>} options.riskManager
  * @param {any} options.fillLedger
  * @param {{getPendingCounts: () => {total?: number, entries?: number, ladderEntries?: number, bodies?: number}}} options.orderExecutor
  * @param {{info: Function, warn: Function}} options.logger
- * @param {(market: import('../types').MarketState, budget: number, priceIncrement: number, allocatedCapital?: number) => import('./ladder-calculator').LadderResult} options.buildLadderFromMarket
+ * @param {(market: import('../types').MarketState, budget: number, priceIncrement: number) => import('./ladder-calculator').LadderResult} options.buildLadderFromMarket
  * @param {() => boolean} options.allowsMacroEntries
  * @param {boolean} [options.preCheckedCycle=false]
  * @returns {{admitted: boolean, ladder?: import('./ladder-calculator').LadderResult, reason?: 'macro_paused'|'cycle_buys_limit'|'asset_cap'|'empty_ladder'|'open_orders_limit', riskCheck?: {allowed: boolean, reason: string|null}, message?: string}}
@@ -125,7 +124,6 @@ const planAdmittedLadder = ({
   marketState,
   priceIncrement,
   remainingBudget,
-  allocatedCapital,
   unbookedBuyCount = 0,
   unbookedAsset = 0,
   riskManager,
@@ -185,9 +183,7 @@ const planAdmittedLadder = ({
     };
   }
 
-  const builtLadder = allocatedCapital !== undefined
-    ? buildLadderFromMarket(marketState, remainingBudget, priceIncrement, allocatedCapital)
-    : buildLadderFromMarket(marketState, remainingBudget, priceIncrement);
+  const builtLadder = buildLadderFromMarket(marketState, remainingBudget, priceIncrement);
 
   const effectiveTotalAsset = (positionState.totalAsset || 0) + unbookedAsset;
   const ladder = trimLadderToLimits(builtLadder, {

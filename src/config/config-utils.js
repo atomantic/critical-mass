@@ -67,7 +67,7 @@ const {
   CONFIG_FORMAT_KEY,
   CONFIG_FORMAT_VERSION,
   LEGACY_CELESTIAL_FLAG,
-  LEGACY_TP_UPDATE_THRESHOLD,
+  RETIRED_REGIME_SETTINGS,
   PAIR_RE,
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
@@ -181,15 +181,17 @@ const writeUserConfigFile = (value, file = getUserConfigFile()) => {
 const writeConfigLocked = (config) => {
   const stored = structuredClone(config);
   // The retired celestial flag stays readable for the engine's startup
-  // warning until the next settings save drops it. Saved configs can contain
+  // warning until the next settings save drops it, along with the retired
+  // no-op settings. Saved configs can contain
   // flat exchange funds, nested pairs, or a legacy flat single-exchange root.
+  const dropRetired = (regime) => {
+    if (!regime) return;
+    delete regime[LEGACY_CELESTIAL_FLAG];
+    for (const key of RETIRED_REGIME_SETTINGS) delete regime[key];
+  };
   for (const block of Object.values(stored.exchanges || { coinbase: stored })) {
-    delete block?.regime?.[LEGACY_CELESTIAL_FLAG];
-    delete block?.regime?.[LEGACY_TP_UPDATE_THRESHOLD];
-    for (const fund of Object.values(block?.pairs || {})) {
-      delete fund?.regime?.[LEGACY_CELESTIAL_FLAG];
-      delete fund?.regime?.[LEGACY_TP_UPDATE_THRESHOLD];
-    }
+    dropRetired(block?.regime);
+    for (const fund of Object.values(block?.pairs || {})) dropRetired(fund?.regime);
   }
   writeUserConfigFile(toStoredConfig(stored));
   // Bust the cache so the next read picks up our write immediately, even
@@ -729,6 +731,33 @@ const updateRegimeConfig = (exchange, pair, updates) => {
   }));
 };
 
+/**
+ * `updateRegimeConfig`, but only when `isStillWanted` accepts the fund's stored
+ * regime block as read under the config write lock. An automatic writer uses
+ * it so a save the operator made after its own read always wins.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {Partial<RegimeStrategyConfig>} updates
+ * @param {(storedRegime: Record<string, any>) => boolean} isStillWanted
+ * @returns {boolean} false when nothing was written
+ * @throws {TypeError} When `pair` is not a non-empty string
+ */
+const updateRegimeConfigIf = (exchange, pair, updates, isStillWanted) => {
+  requirePairString('updateRegimeConfigIf', pair);
+  const notWanted = new Error('not wanted');
+  try {
+    mutateFundBlock(exchange, pair, (block) => {
+      // A throw from the mutator writes nothing.
+      if (!isStillWanted(block.regime || {})) throw notWanted;
+      return { ...block, regime: { ...(block.regime || {}), ...updates } };
+    });
+    return true;
+  } catch (err) {
+    if (err === notWanted) return false;
+    throw err;
+  }
+};
+
 // Settings share fund writes' lock and fresh read through mutateConfigAsync,
 // while reads use the cached read-only view without cloning the whole config.
 const { getNotificationConfig, updateNotificationConfigAsync } = createNotificationSettings({
@@ -828,6 +857,7 @@ module.exports = {
   // Regime strategy
   getRegimeConfig,
   updateRegimeConfig,
+  updateRegimeConfigIf,
   // Notifications
   getNotificationConfig,
   updateNotificationConfigAsync,
