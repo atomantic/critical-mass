@@ -1184,12 +1184,13 @@ const createOperatorActions = ({
     // the cancel books through onFillDetected like any other fill.
     if (positionState.pendingEntryOrders?.length || getOrderExecutor().getPendingCounts().entries > 0) {
       const cancelled = await getOrderExecutor().cancelAllEntries();
-      if (ctx.isDryRun) positionState.pendingEntryOrders = [];
       if (cancelled > 0) logger.info(`🧹 [${exchange}] Cancelled ${cancelled} single entry order(s) to build a ladder`);
       if (getOrderExecutor().getPendingCounts().entries > 0) {
         saveLiveState();
         return { success: false, message: 'Could not cancel the pending single order — try again once the exchange clears it' };
       }
+      // The dry-run executor keeps no exchange order to confirm against, so its persisted bids go once it reports none.
+      if (ctx.isDryRun) positionState.pendingEntryOrders = [];
       if (!isAdmitted()) {
         saveLiveState();
         return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) while cancelling the single order' };

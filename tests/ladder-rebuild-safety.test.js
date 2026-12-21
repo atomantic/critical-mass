@@ -842,7 +842,7 @@ describe('one-off entry mode from the fund page', () => {
     placeLadderOrders: async (levels) => ({ orders: levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l })), failedCount: 0 }),
   });
 
-  const holdFirstBalance = () => {
+  const holdFirstBalance = ({ refuseCancel = false } = {}) => {
     const balance = Promise.withResolvers();
     let reads = 0;
     const cancelledIds = new Set();
@@ -851,7 +851,11 @@ describe('one-off entry mode from the fund page', () => {
       configPatch: { entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 0 },
       adapter: {
         getAccountBalance: async () => ++reads === 1 ? balance.promise : { available: 2000 },
-        cancelOrder: async (orderId) => { cancelledIds.add(orderId); return { success: true }; },
+        cancelOrder: async (orderId) => {
+          if (refuseCancel) return { success: false };
+          cancelledIds.add(orderId);
+          return { success: true };
+        },
         getOrder: async (orderId) => ({ orderId, status: cancelledIds.has(orderId) ? 'CANCELLED' : 'OPEN', filledSize: 0, side: 'BUY' }),
       },
     });
@@ -879,6 +883,19 @@ describe('one-off entry mode from the fund page', () => {
     assert.ok(exec.getPendingCounts().ladderEntries > 0);
     assert.equal(eng._getPositionState().pendingEntryOrders?.length ?? 0, 0);
     assert.equal(eng._getPositionState().entryModeOverride, 'ladder');
+  });
+
+  it('keeps the single bid and places no ladder when the exchange refuses the cancel', async () => {
+    const { eng, exec, release } = holdFirstBalance({ refuseCancel: true });
+    const entry = eng._test.evaluateEntryTrigger();
+    release();
+    await entry;
+    assert.equal(exec.getPendingCounts().entries, 1);
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, false);
+    assert.match(res.message, /could not cancel/i);
+    assert.equal(exec.getPendingCounts().entries, 1);
+    assert.equal(exec.getPendingCounts().ladderEntries, 0);
   });
 
   it('skips a reactive tick while the manual ladder awaits its balance', async () => {
