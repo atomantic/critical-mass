@@ -299,7 +299,9 @@ module.exports = (app, deps) => {
     res.json(result);
   }));
 
-  // One route for both units: exactly one of tpPct or limitPrice.
+  // One route for both units: exactly one of tpPct or limitPrice. `sellNow`
+  // lets a target the market has already passed sell immediately as a taker
+  // instead of resting just above the market.
   app.post('/api/:exchange/regime/set-body-tp', proxyRegime(IPC_CHANNELS.REGIME_SET_BODY_TP, {
     timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
     payload: (req) => {
@@ -307,15 +309,16 @@ module.exports = (app, deps) => {
       if (!bodyId) return rejectRequest('bodyId is required');
       const hasPct = req.body.tpPct != null;
       const hasPrice = req.body.limitPrice != null;
+      const sellNow = req.body.sellNow === true ? { sellNow: true } : {};
       if (hasPct === hasPrice) return rejectRequest('Provide exactly one of tpPct or limitPrice');
       if (hasPrice) {
         const price = parseFiniteNumber(req.body.limitPrice);
         if (!Number.isFinite(price) || price <= 0) return rejectRequest('limitPrice must be a positive number');
-        return { bodyId, limitPrice: price };
+        return { bodyId, limitPrice: price, ...sellNow };
       }
       const pct = parseFiniteNumber(req.body.tpPct);
       if (!Number.isFinite(pct) || pct <= 0) return rejectRequest('tpPct must be a positive number');
-      return { bodyId, tpPct: pct };
+      return { bodyId, tpPct: pct, ...sellNow };
     },
   }));
 

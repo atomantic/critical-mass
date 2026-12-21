@@ -12,8 +12,8 @@ at the same average. Off by default; requires Macro Regime. Sources: `src/regime
 - **Auto body**: a body without `manualTpPct`. Only auto bodies are ever stranded, re-targeted or auto-merged.
 - **Floor** (minimum profitable price): `planBodyTp(body, { overrideTpPct: 0 }).tpPrice`. It is always computed with
   that call, never with a second formula. It includes the fee floor
-  `(buyFeeGap + f + $0.01/notional)/((1 − f)(1 − holdbackRatio))`, where `f` is `feeRate` (10 bps when unset)
-  or the body's observed buy fee rate when higher (#2915), the 1-satoshi holdback floor, price rounding and the
+  `(buyFeeGap + f + $0.01/notional)/((1 − f)(1 − holdbackRatio))`, where `f` is `feeRate`, else the account's maker fee rate
+  read from the exchange (`src/regime/account-fee-rate.js`), else 10 bps, or the body's observed buy fee rate when higher (#2915), the 1-satoshi holdback floor, price rounding and the
   P&L bump loop (estimated USD P&L at least $0.01, holdback at least 1 sat). The floor inherits whatever
   `planBodyTp` computes, so a change to those inputs (such as the #2780 holdback-floor fix) moves it with no
   recovery-side change. No sell is ever placed below the floor.

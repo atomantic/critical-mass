@@ -147,7 +147,32 @@ const priceTradeFees = async (trades, { exchange, label, split, fetchRate, signa
   signal?.throwIfAborted();
 };
 
+/**
+ * The account's spot fee rates as fractions per side (0.001 = 10 bps), from
+ * whatever the exchange's fee endpoint returned. A rebate (negative rate)
+ * reads as 0: the take-profit fee floor must never count on being paid to
+ * trade. Throws when either rate is missing, not a number, or above 5%, so
+ * the engine keeps its previous rate instead of pricing with a bad one.
+ * @param {{maker: unknown, taker: unknown, tier?: unknown, divisor?: number}} raw - `divisor` 10000 for basis points
+ * @returns {import('../types').AccountFeeRates}
+ */
+const toAccountFeeRates = ({ maker, taker, tier, divisor = 1 }) => {
+  const rate = (/** @type {unknown} */ value) => {
+    const parsed = typeof value === 'number' ? value
+      : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    const fraction = parsed / divisor;
+    if (!Number.isFinite(fraction) || fraction > 0.05) throw new Error(`Invalid account fee rate: ${String(value)}`);
+    return Math.max(0, fraction);
+  };
+  return {
+    makerRate: rate(maker),
+    takerRate: rate(taker),
+    tier: typeof tier === 'string' && tier.trim() ? tier.trim() : null,
+  };
+};
+
 module.exports = {
+  toAccountFeeRates,
   parseStrictNonNegativeDecimal,
   prepareOrderSize,
   prepareLimitOrder,

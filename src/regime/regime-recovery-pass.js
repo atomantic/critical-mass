@@ -136,7 +136,7 @@ const createRecoveryPass = ({
         // setting is off or the engine stopped, no later body is touched.
         if (!isActive()) break;
         if (!bodies().includes(body) || !isEligible(body)) continue;
-        const floorPlan = planBodyTp(body, { overrideTpPct: 0 });
+        const floorPlan = planBodyTp(body, { overrideTpPct: 0, mayCross: true });
         if (floorPlan.skip) continue;
         const action = decideRecoveryAction({
           recovery: body.recovery, avgPrice: body.avgPrice, restingTpPrice: body.tpPrice, lastPrice, levels,

@@ -182,6 +182,7 @@ const applyBodySplit = (body, { moved, kept }, now = Date.now()) => {
     delete target.recovery;
     delete target._maxTpPct;
     delete target._overrideTpPct;
+    delete target._tpMayCross;
   }
   return created;
 };

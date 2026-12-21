@@ -190,6 +190,16 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     hint: 'Base share of gross TP profit allocated to retained asset ({min}-{max})',
   },
   {
+    key: 'tpFeeBasis', default: 'maker', type: 'string', enum: ['maker', 'taker'],
+    card: 'takeProfit', input: 'select', editable: true, label: 'Fee Floor Rate',
+    optionLabels: {
+      maker: 'Maker (resting sells)',
+      taker: 'Taker (safer, higher floor)',
+    },
+    hint: "Which of the account's fee rates a take-profit must clear. A sell placed at or below the market fills as taker.",
+    optional: true,
+  },
+  {
     key: 'recoveryTargetsEnabled', default: false, type: 'boolean',
     card: 'takeProfit', group: 'recovery', input: 'toggle', editable: true, label: 'Recovery Targets',
     hint: "When the price falls well below a body's cost, move its sell to the 200-hour, 20-day or 50-day EMA (never below a profit) and merge bodies aiming at the same average. Needs Macro Regime. Live trading only.",

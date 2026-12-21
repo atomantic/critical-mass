@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
 const { createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
 const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
@@ -41,7 +41,7 @@ const CRYPTOCOM_RATE_LIMIT_CODES = new Set([42901, 10006]);
 // surfaces as an unknown outcome carrying the client_oid instead of a plain
 // network error a caller would read as "it never happened". (#427)
 const ORDER_PLACEMENT_METHOD = 'private/create-order';
-const PRIVATE_READS = new Set(['private/user-balance', 'private/get-order-detail', 'private/get-open-orders', 'private/get-trades']);
+const PRIVATE_READS = new Set(['private/user-balance', 'private/get-fee-rate', 'private/get-order-detail', 'private/get-open-orders', 'private/get-trades']);
 const TRADE_SCAN_INTERVAL_MS = 200;
 const TRADE_SCAN_MAX_PAGES = 64;
 const FILL_SCAN_RETRY_DELAY_MS = 750; // paces reconciliation-scan page retries (fill-scan retries use base-adapter's default)
@@ -236,6 +236,19 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    */
   const readPublic = async (method, params = {}, signal) =>
     (await publicRequest({ method: 'GET', path: method, endpoint: method, payload: params, signal })).result;
+
+  /**
+   * The account's current spot fee rates (Crypto.com reports them in basis
+   * points, as strings; a maker rebate comes back negative).
+   * @returns {Promise<import('../../types').AccountFeeRates>}
+   */
+  adapter.getFeeRates = async () => {
+    const result = await makePrivateRequest('private/get-fee-rate');
+    return toAccountFeeRates({
+      maker: result?.effective_spot_maker_rate_bps, taker: result?.effective_spot_taker_rate_bps,
+      tier: result?.spot_tier, divisor: 10000,
+    });
+  };
 
   /**
    * Get account balance for a specific currency

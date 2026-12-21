@@ -947,10 +947,10 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {number} tpPrice - Take-profit price
    * @param {string} bodyId - Celestial body ID
    * @param {number} [_avgBuyPrice] - Dry-run executor only; positional parity
-   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
+   * @param {{onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null, postOnly?: boolean}} [options] - `onAccepted` durably records the body's ownership of the accepted order before its dispatch intent is released
    * @returns {Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string}>}
    */
-  const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, _avgBuyPrice, { onAccepted = null } = {}) => {
+  const placeBodyTpOrder = async (assetQty, tpPrice, bodyId, _avgBuyPrice, { onAccepted = null, postOnly = true } = {}) => {
     const release = await acquireBodyTpMutex(bodyId);
     try {
       const roundedPrice = roundPrice(tpPrice, priceIncrement);
@@ -964,16 +964,24 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         price: roundedPrice,
       });
 
-      // Body TPs should not use post_only — when market reaches TP price, the order must fill.
+      // Body TPs are post-only: the planner prices them at or above the best
+      // ask, so they rest on the book and pay the maker fee. A rejection means
+      // the market moved up through the price; the caller re-prices and
+      // retries. `postOnly: false` is the operator's "sell now" manual edit.
       // Reconcile an ambiguous 'unknown' outcome by client_order_id (issue #226
       // follow-up) instead of treating a network error as a clean failure.
       const clientOrderId = newClientOrderId();
       const result = await placeWithUnknownReconcile(
         adapter,
         productId,
-        () => adapter.placeLimitSell(productId, roundedQty, roundedPrice, { postOnly: false, clientOrderId }),
+        () => adapter.placeLimitSell(productId, roundedQty, roundedPrice, { postOnly, clientOrderId }),
         { ...intentFor('body_tp', 'sell', { price: roundedPrice, size: roundedQty, bodyId, clientOrderId }), onAccepted },
-      );
+      ).catch(/** @returns {import('../storage/place-with-reconcile').PlaceResult} */ err => {
+        // Crypto.com throws its post-only rejection instead of returning it
+        // (a definitive outcome: the intent is already cleared).
+        if (!postOnly || !isPostOnlyRejection(err)) throw err;
+        return { success: false, errorMessage: err.message };
+      });
 
       if (result.success) {
         const adapterBaseSize = 'baseSize' in result ? result.baseSize : undefined;
@@ -1020,7 +1028,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         };
       }
 
-      return { success: false, errorMessage: result.errorMessage || 'Body TP order failed' };
+      return {
+        success: false,
+        errorMessage: result.errorMessage || 'Body TP order failed',
+        ...(postOnly && isPostOnlyRejection(result.errorMessage) ? { postOnlyRejected: true } : {}),
+      };
     } finally {
       release();
     }
