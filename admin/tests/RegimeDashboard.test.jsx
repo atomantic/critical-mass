@@ -481,6 +481,45 @@ describe('RegimeDashboard failed reads', () => {
     expect(screen.queryByText(/Regime Engine is not running/)).toBeNull()
   })
 
+  it('retries failed configuration and fills reads until they succeed, then clears the error', async () => {
+    const goodFetch = fetch
+    let failing = true
+    const reads = { config: 0, fills: 0 }
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (...args) => {
+      const name = /regime\/(config|fills)/.exec(args[0])?.[1]
+      if (name) reads[name] += 1
+      if (name && failing) throw new Error('offline')
+      return goodFetch(...args)
+    })
+    vi.useFakeTimers()
+    try {
+      const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+      expect(result.current.error).toBe('Configuration request failed. Fills request failed')
+      expect(reads).toEqual({ config: 1, fills: 1 })
+
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(reads).toEqual({ config: 2, fills: 2 })
+      expect(result.current.error).toBe('Configuration request failed. Fills request failed')
+
+      failing = false
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(result.current.error).toBe('')
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(reads).toEqual({ config: 3, fills: 3 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('retains last good snapshots, marks stale and reports fills failure to callers', async () => {
     fixture.status = null
     const snapshot = runningStatus()
