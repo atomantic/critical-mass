@@ -8,6 +8,8 @@ import { shareStructure } from '../../utils/structuralShare.mjs'
 import { deriveFillMarker } from '../../utils/regimeFillMarker.mjs'
 
 const EMPTY_CANDLES = []
+// How long a failed config or fills read waits before it is tried again.
+const READ_RETRY_MS = 15_000
 
 export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, reload } = useFundStatus(exchange, pair)
@@ -139,6 +141,20 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     ...(reads.config.state === 'error' ? [fetchConfig()] : []),
     ...(reads.fills.state === 'error' ? [fetchFills()] : []),
   ]), [reads, presetsError, statusError, reload, fetchPresets, fetchConfig, fetchFills])
+  // One dropped request must not leave its error up until the page is reloaded.
+  // Keyed on the read record, which every attempt replaces: a retry that fails
+  // at once can go from error to error without rendering the loading state.
+  const { config: configRead, fills: fillsRead } = reads
+  useEffect(() => {
+    if (configRead.state !== 'error') return
+    const t = setTimeout(fetchConfig, READ_RETRY_MS)
+    return () => clearTimeout(t)
+  }, [configRead, fetchConfig])
+  useEffect(() => {
+    if (fillsRead.state !== 'error') return
+    const t = setTimeout(fetchFills, READ_RETRY_MS)
+    return () => clearTimeout(t)
+  }, [fillsRead, fetchFills])
   const failedReads = Object.values(reads).filter(read => read.error)
   const error = [statusError, ...failedReads.map(read => read.error)].filter(Boolean).join('. ')
   const stale = (statusStale && Boolean(status)) || failedReads.some(read => read.hasData)
