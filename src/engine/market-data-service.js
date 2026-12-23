@@ -26,7 +26,7 @@ const { applyMarketMetrics } = require('../regime/volatility-utils');
 const { getAdapter, isSupported } = require('../adapters');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('./health-monitor');
 const { getRegimeConfig, getFundConfig, getDefaultPair } = require('../config/config-utils');
-const { loadFundRegimeState, evictFundRegimeStateReadOnly } = require('../regime/regime-state-store');
+const { loadFundRegimeStateReadOnly, evictFundRegimeStateReadOnly } = require('../regime/regime-state-store');
 const { isFilledStatus, isTerminalStatus } = require('./order-status');
 const { fundKey } = require('../shared-utils');
 const { buildStoppedRegimeStatus } = require('../regime/regime-status');
@@ -65,10 +65,10 @@ const createMarketDataService = (exchange, pair) => {
   let lastStatusEmit = 0;
   const STATUS_EMIT_INTERVAL = 1000; // Throttle to ~1/sec to match chart buffer rate
 
-  // Cache for regime state to avoid disk reads every second
-  let cachedRegimeState = null;
-  let cachedRegimeStateTime = 0;
-  const REGIME_STATE_CACHE_MS = 10_000; // Reload from disk at most every 10s
+  // Track when persisted orders were last re-seeded from regime state
+  let hasTrackedPersistedOrders = false;
+  let trackedPersistedOrdersTime = 0;
+  const REGIME_STATE_CACHE_MS = 10_000; // Re-seed tracked orders at most every 10s
   // Last status-synthesis failure, so an unreadable state file logs once
   // rather than on every tick.
   let statusEmitError = null;
@@ -145,7 +145,7 @@ const createMarketDataService = (exchange, pair) => {
     regimeDetector = createRegimeDetector(exchange, config, {}, resolvedPair || productId);
 
     // Seed the open orders shown on the stopped-fund status.
-    trackPersistedOrders(loadFundRegimeState(exchange, resolvedPair).position);
+    trackPersistedOrders(loadFundRegimeStateReadOnly(exchange, resolvedPair).position);
 
     // Create WebSocket feed
     wsFeed = createWebSocketFeed(exchange, {
@@ -240,19 +240,21 @@ const createMarketDataService = (exchange, pair) => {
     // design, issue #108) must only pause this fund's stopped-status stream.
     let status;
     try {
-      if (!cachedRegimeState || now - cachedRegimeStateTime > REGIME_STATE_CACHE_MS) {
-        cachedRegimeState = loadFundRegimeState(exchange, resolvedPair);
-        cachedRegimeStateTime = now;
-        trackPersistedOrders(cachedRegimeState?.position);
+      const loadedState = loadFundRegimeStateReadOnly(exchange, resolvedPair);
+      if (!hasTrackedPersistedOrders || now - trackedPersistedOrdersTime > REGIME_STATE_CACHE_MS) {
+        hasTrackedPersistedOrders = true;
+        trackedPersistedOrdersTime = now;
+        trackPersistedOrders(loadedState?.position);
       }
       status = buildStoppedRegimeStatus(exchange, resolvedPair, {
         market: getMarketState(),
         regime: getRegimeState(),
         getOrderStatus,
         mode: 'STOPPED',
+        regimeState: loadedState,
       });
     } catch (err) {
-      cachedRegimeState = null;
+      hasTrackedPersistedOrders = false;
       if (statusEmitError === err.message) return;
       statusEmitError = err.message;
       logger.error(`❌ [${exchange}] Stopped-fund status unavailable, live status updates paused until it loads: ${err.message}`, {
