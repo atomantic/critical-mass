@@ -11,6 +11,7 @@ import { CartesianChart } from '../charts/primitives/CartesianChart'
 import { AXIS_TICK, GRID } from '../charts/chartUtils'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import StatCard from '../ui/StatCard'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
 
 const RANGES = [
@@ -50,6 +51,7 @@ function formatHour(hour) {
 
 export default function ScorecardAnalysis() {
   const heatmapHeadingId = useId()
+  const failurePatternsHeadingId = useId()
   const rangeId = useId()
   const [range, setRange] = useState(7)
   const { data, loading, error, reload: fetchData } = useOwnedResource(options => {
@@ -205,7 +207,7 @@ export default function ScorecardAnalysis() {
           {data.heatmap && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 id={heatmapHeadingId} className="text-sm font-semibold mb-3">Indicator × Timeframe Accuracy</h2>
-              <div className="relative overflow-x-auto">
+              <ScrollableTableRegion aria-labelledby={heatmapHeadingId} className="relative">
                 <table aria-labelledby={heatmapHeadingId} className="w-full min-w-[600px] table-fixed border-separate border-spacing-1 text-xs">
                   <thead>
                     <tr>
@@ -237,7 +239,7 @@ export default function ScorecardAnalysis() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             </div>
           )}
 
@@ -269,9 +271,9 @@ export default function ScorecardAnalysis() {
           {/* Failure Patterns */}
           {data.failurePatterns?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-sm font-semibold mb-3">Failure Patterns</h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
+              <h2 id={failurePatternsHeadingId} className="text-sm font-semibold mb-3">Failure Patterns</h2>
+              <ScrollableTableRegion aria-labelledby={failurePatternsHeadingId}>
+                <table aria-labelledby={failurePatternsHeadingId} className="w-full text-xs">
                   <thead>
                     <tr className="text-gray-400 border-b border-gray-700">
                       <th scope="col" className="text-left py-2 pr-4">Indicators</th>
@@ -303,7 +305,7 @@ export default function ScorecardAnalysis() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             </div>
           )}
         </>
