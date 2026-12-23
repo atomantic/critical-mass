@@ -38,8 +38,10 @@ const isLoopbackEndpoint = (endpoint) => {
 };
 const parseHttpUrl = (endpoint) => {
   if (typeof endpoint !== 'string') return null;
-  const parsed = URL.parse(endpoint);
-  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed : null;
+  try {
+    const parsed = new URL(endpoint);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
+  } catch { return null; }
 };
 
 /**
@@ -289,7 +291,8 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       if (error) throw httpError(400, error);
       const existingUrl = parseHttpUrl(existing.endpoint);
       const nextUrl = parseHttpUrl(provider.endpoint);
-      if (existing.apiKey && existingUrl && nextUrl && existingUrl.origin !== nextUrl.origin) {
+      // An endpoint that cannot be parsed has no known origin, so its key may not move either.
+      if (existing.apiKey && (!existingUrl || !nextUrl || existingUrl.origin !== nextUrl.origin)) {
         const hasExplicitApiKey = body.apiKey !== undefined && body.apiKey !== REDACTED;
         if (!hasExplicitApiKey) {
           throw httpError(400, 'Changing the provider endpoint origin requires providing a new API key or clearing it');

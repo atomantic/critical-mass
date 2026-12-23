@@ -422,6 +422,7 @@ function ProviderForm({ provider, onClose, onSave }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const pendingLock = useRef(false)
+  // Null when the stored endpoint is missing or unparseable; any valid endpoint then counts as a change.
   const originalOrigin = endpointOrigin(provider?.endpoint)
   const hadSavedKey = provider?.apiKey === REDACTED_SECRET
   const [keyClearedForOriginChange, setKeyClearedForOriginChange] = useState(false)
@@ -436,11 +437,11 @@ function ProviderForm({ provider, onClose, onSave }) {
     enabled: provider?.enabled !== false
   })
   const currentOrigin = endpointOrigin(formData.endpoint)
-  const originChanged = Boolean(hadSavedKey && originalOrigin && currentOrigin && currentOrigin !== originalOrigin)
+  const originChanged = Boolean(hadSavedKey && currentOrigin && currentOrigin !== originalOrigin)
 
   const handleEndpointChange = (endpoint) => {
     const nextOrigin = endpointOrigin(endpoint)
-    const changedOrigin = Boolean(hadSavedKey && originalOrigin && nextOrigin && nextOrigin !== originalOrigin)
+    const changedOrigin = Boolean(hadSavedKey && nextOrigin && nextOrigin !== originalOrigin)
     if (changedOrigin && formData.apiKey === REDACTED_SECRET) {
       setKeyClearedForOriginChange(true)
       setFormData(prev => ({ ...prev, endpoint, apiKey: '' }))

@@ -308,6 +308,24 @@ describe('owned AI provider routes', () => {
     assert.equal(readProvidersFile().providers['canary-provider'].apiKey, '');
   });
 
+  it('requires an explicit apiKey when the stored endpoint of a keyed provider cannot be parsed', async () => {
+    const endpoint = `${provider.origin}/v1`;
+    for (const storedEndpoint of ['not a URL', 'file:///fixture', null]) {
+      writeProvidersFile({ activeProvider: 'fixture', providers: { fixture: apiProvider({ endpoint: storedEndpoint }) } });
+      const before = readProvidersFile();
+      for (const body of [{ endpoint }, { endpoint, apiKey: REDACTED }]) {
+        const res = await api('/api/providers/fixture', { method: 'PUT', body });
+        assert.equal(res.status, 400, `${storedEndpoint} ${JSON.stringify(body)}`);
+        assert.match(res.json.error, /requires providing a new API key or clearing it/);
+        assert.deepEqual(readProvidersFile(), before);
+      }
+      const replaced = await api('/api/providers/fixture', { method: 'PUT', body: { endpoint, apiKey: 'sk-new-host-key' } });
+      assert.equal(replaced.status, 200);
+      assert.equal(readProvidersFile().providers.fixture.apiKey, 'sk-new-host-key');
+    }
+    assert.deepEqual(providerRequests, []);
+  });
+
   it('rejects CLI providers and malformed, non-HTTP or credentialed endpoints', async () => {
     /** @type {Array<[object, RegExp]>} */
     const cases = [

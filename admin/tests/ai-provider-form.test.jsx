@@ -170,3 +170,31 @@ it('clears the redacted API key and prompts for a new one when editing a keyed p
   })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+it('prompts for a new API key when the stored endpoint of a keyed provider cannot be parsed', async () => {
+  const api = stubProviders({
+    'PUT /api/providers/keyed': {},
+  }, {
+    providers: [
+      { id: 'keyed', name: 'Keyed API', type: 'api', endpoint: 'not a URL', apiKey: '[REDACTED]', enabled: true },
+    ],
+    activeProvider: 'keyed',
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
+  const apiKeyInput = dialog.getByLabelText('API Key')
+  expect(apiKeyInput.value).toBe('[REDACTED]')
+
+  change(dialog, 'Endpoint *', 'https://api.example.test/v1')
+  expect(apiKeyInput.value).toBe('')
+  expect(dialog.getByText(/Endpoint origin changed/)).toBeTruthy()
+
+  change(dialog, 'API Key', 'sk-new-host-key')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await expectApiWrite(api, 'PUT', '/api/providers/keyed', {
+    endpoint: 'https://api.example.test/v1',
+    apiKey: 'sk-new-host-key',
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
