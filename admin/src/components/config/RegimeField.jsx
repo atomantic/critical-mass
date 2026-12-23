@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import ToggleSwitch from '../ui/ToggleSwitch'
 
 // Existing hints can explain a bound in context. Other numeric fields get a
@@ -20,12 +21,12 @@ function Checkbox({ name, label, hint, value, onChange }) {
   const id = useId()
   return (
     <div>
-      <div className="flex items-center gap-2">
+      <label htmlFor={id} className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer text-sm text-gray-300">
         <input type="checkbox" id={id} name={name} checked={Boolean(value)}
           aria-describedby={hint ? `${id}-hint` : undefined} onChange={event => onChange(event.target.checked)}
-          className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600" />
-        <label htmlFor={id} className="text-sm text-gray-300">{label}</label>
-      </div>
+          className={`${CHECKBOX_TARGET} rounded-sm bg-gray-700 border-gray-600`} />
+        {label}
+      </label>
       {hint && <div id={`${id}-hint`} className="text-2xs text-gray-400 mt-0.5 leading-tight">{hint}</div>}
     </div>
   )

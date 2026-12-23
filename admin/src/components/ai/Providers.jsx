@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
@@ -565,13 +566,13 @@ function ProviderForm({ provider, onClose, onSave }) {
             onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
           />
 
-          <label htmlFor={enabledCheckboxId} className="flex items-center gap-2">
+          <label htmlFor={enabledCheckboxId} className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
             <input
               id={enabledCheckboxId}
               type="checkbox"
               checked={formData.enabled}
               onChange={(e) => setFormData(prev => ({ ...prev, enabled: e.target.checked }))}
-              className="w-4 h-4 rounded-sm border-gray-700 bg-gray-900"
+              className={`${CHECKBOX_TARGET} rounded-sm border-gray-700 bg-gray-900`}
             />
             <span className="text-sm text-gray-400">Enabled</span>
           </label>

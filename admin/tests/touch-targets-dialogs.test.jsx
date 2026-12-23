@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import { TOUCH_TARGET } from '../src/components/ui/touchTarget'
 
-const TOUCH_CLASSES = ['min-h-11', 'min-w-11', 'md:pointer-fine:min-h-0', 'md:pointer-fine:min-w-0']
+const TOUCH_CLASSES = ['min-h-11', 'min-w-11', 'md:pointer-fine:min-h-6', 'md:pointer-fine:min-w-6']
 const expectTouchSized = (el) => TOUCH_CLASSES.forEach(c => expect(el.className).toContain(c))
 
 it('shared TOUCH_TARGET constant carries the Button.jsx touch idiom', () => {

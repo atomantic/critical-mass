@@ -1,4 +1,5 @@
 import { FormInput, FormSelect } from './ui/FormControls'
+import { CHECKBOX_TARGET } from './ui/touchTarget'
 import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
@@ -203,19 +204,17 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           disabled={submitting}
         />
 
-        <div className="flex items-center gap-2">
+        <label htmlFor="addFundDryRun" className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer text-sm text-gray-300">
           <input
             id="addFundDryRun"
             type="checkbox"
             checked={dryRun}
             onChange={(e) => setDryRun(e.target.checked)}
-            className="w-4 h-4 bg-gray-900 border-gray-700 rounded-sm"
+            className={`${CHECKBOX_TARGET} bg-gray-900 border-gray-700 rounded-sm`}
             disabled={submitting}
           />
-          <label htmlFor="addFundDryRun" className="text-sm text-gray-300">
-            Start in dry-run mode (recommended)
-          </label>
-        </div>
+          Start in dry-run mode (recommended)
+        </label>
 
         {error && (
           <div className="bg-red-900/50 border border-red-700 text-red-200 text-sm rounded-sm p-3">

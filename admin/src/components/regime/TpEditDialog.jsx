@@ -1,5 +1,6 @@
 import { inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import ModalDialog from '../ui/ModalDialog'
 import { formatQuotePrice, isUsdQuote } from '../../utils/format.mjs'
 
@@ -107,10 +108,10 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
           )}
         </div>
       )}
-      <label className="mt-3 flex items-start gap-2 text-xs text-gray-300">
+      <label className="mt-3 flex items-start gap-2 text-xs text-gray-300 cursor-pointer">
         <input
           type="checkbox"
-          className="mt-0.5"
+          className={`${CHECKBOX_TARGET} mt-0.5`}
           checked={tp.sellNow === true}
           onChange={(e) => setTp(prev => ({ ...prev, sellNow: e.target.checked }))}
         />

@@ -5,6 +5,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import { DurationInput, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
@@ -422,8 +423,8 @@ export default function ArbitrageDashboard() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {Object.entries(draft.venues || {}).map(([id, v]) => (
                 <div key={id} className="bg-gray-900/50 rounded-sm p-2 text-sm text-gray-300 space-y-1">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
+                  <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
+                    <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
                     <span className="text-white">{status?.venues?.find(s => s.id === id)?.label || id}</span>
                   </label>
                   <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}

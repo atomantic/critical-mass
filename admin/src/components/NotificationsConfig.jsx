@@ -7,6 +7,7 @@ import { DurationInput, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
+import { CHECKBOX_TARGET } from './ui/touchTarget'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
@@ -300,12 +301,12 @@ function NotificationsConfig() {
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (
-                    <label key={evt.key} className="flex items-center gap-2 text-sm cursor-pointer hover:text-white text-gray-300">
+                    <label key={evt.key} className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-sm cursor-pointer hover:text-white text-gray-300">
                       <input
                         type="checkbox"
                         checked={config.events[evt.key] !== false}
                         onChange={e => updateEvent(evt.key, e.target.checked)}
-                        className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0"
+                        className={`${CHECKBOX_TARGET} rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0`}
                       />
                       {evt.label}
                     </label>

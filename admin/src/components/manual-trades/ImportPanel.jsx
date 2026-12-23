@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
@@ -114,12 +115,12 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
           ) : (
             /* Buy orphan flow */
             <div className="mb-3">
-              <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+              <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-xs text-gray-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={createBody}
                   onChange={(e) => updateDraft({ createBody: e.target.checked })}
-                  className="rounded-sm border-gray-600 bg-gray-700"
+                  className={`${CHECKBOX_TARGET} rounded-sm border-gray-600 bg-gray-700`}
                 />
                 Create celestial body for TP management
               </label>
