@@ -10,9 +10,14 @@ const path = require('path');
 
 const {
   createFundStateBackup,
+  snapshotFundStateBackupAsync,
+  finalizeFundStateBackupAsync,
   listFundStateBackups,
+  listFundStateBackupsAsync,
   pruneFundStateBackups,
+  pruneFundStateBackupsAsync,
   getNewestFundStateBackupTime,
+  getNewestFundStateBackupTimeAsync,
   checkFundStateRestorePreconditions,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
@@ -528,5 +533,99 @@ describe('recovery-buy sidecar validation (#1893)', () => {
     assert.equal(created.success, true, created.error);
     assert.equal((await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths })).success, true);
     assert.equal((await restoreFundStateBackupAsync(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths })).success, true);
+  });
+});
+
+describe('async fund-state snapshot capture, finalization, listing, newest lookup, and pruning', () => {
+  it('captures, finalizes, seeds listing cache, and prunes without deleting damaged directories', async (t) => {
+    const fixture = makeRecoveryFixture(t);
+    const snapped = await snapshotFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03') });
+    assert.equal(snapped.success, true);
+    assert.ok(snapped.snapshot);
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    assert.equal(finalized.success, true, finalized.error);
+    assert.ok(finalized.snapshotId);
+    assert.ok(finalized.sizeBytes > 0);
+
+    // Finalization seeded snapshotListingCache: cached listing should not re-open the newly published snapshot's files.
+    const opened = [];
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      opened.push(String(file));
+      return origOpen.call(fs.promises, file, ...args);
+    });
+    const listed = await listFundStateBackupsAsync({ paths: fixture.paths, cached: true });
+    assert.equal(listed[0].snapshotId, finalized.snapshotId);
+    assert.equal(opened.some((f) => f.includes(finalized.snapshotId)), false, 'seeded snapshot must not be re-read on cached listing');
+
+    // Damage the middle snapshot and prune to keep 1: only the older valid snapshot is pruned, damaged survives.
+    fs.unlinkSync(fixture.ledger);
+    const pruned = await pruneFundStateBackupsAsync(1, { paths: fixture.paths });
+    assert.deepEqual(pruned, { pruned: 1, remaining: 1 });
+    assert.equal(fs.existsSync(fixture.snapshotDir), true, 'damaged snapshot directory is never deleted by pruning');
+    assert.equal(fs.existsSync(path.join(path.dirname(fixture.snapshotDir), fixture.older.snapshotId)), false);
+    assert.equal(fs.existsSync(path.join(path.dirname(fixture.snapshotDir), finalized.snapshotId)), true);
+  });
+
+  it('deduplicates concurrent cold-cache validations and validates candidates sequentially in listFundStateBackupsAsync', async (t) => {
+    const fixture = makeRecoveryFixture(t);
+    // Ensure a third snapshot exists so sequential ordering is exercised across multiple candidates.
+    const third = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    assert.equal(third.success, true, third.error);
+
+    const manifestReads = new Map();
+    let activeManifestReads = 0;
+    let maxConcurrentManifestReads = 0;
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const target = String(file);
+      const isManifest = path.basename(target) === 'fund-state-manifest.json';
+      if (isManifest) {
+        manifestReads.set(target, (manifestReads.get(target) ?? 0) + 1);
+        activeManifestReads++;
+        maxConcurrentManifestReads = Math.max(maxConcurrentManifestReads, activeManifestReads);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      try {
+        return await origOpen.call(fs.promises, file, ...args);
+      } finally {
+        if (isManifest) activeManifestReads--;
+      }
+    });
+
+    const [a, b, c] = await Promise.all([
+      listFundStateBackupsAsync({ paths: fixture.paths, cached: true }),
+      listFundStateBackupsAsync({ paths: fixture.paths, cached: true }),
+      listFundStateBackupsAsync({ paths: fixture.paths, cached: true }),
+    ]);
+
+    assert.deepEqual(b, a);
+    assert.deepEqual(c, a);
+    assert.equal(a.length, 3);
+    assert.equal(manifestReads.size, 3);
+    for (const [file, count] of manifestReads.entries()) {
+      assert.equal(count, 1, `concurrent cold-cache listing should validate ${file} only once`);
+    }
+    assert.equal(maxConcurrentManifestReads, 1, 'candidates must be validated sequentially to avoid I/O fan-out');
+  });
+
+  it('getNewestFundStateBackupTimeAsync skips damaged newer snapshots and avoids sizing', async (t) => {
+    const fixture = makeRecoveryFixture(t);
+    const stat = t.mock.method(fs.promises, 'stat');
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixture.paths }), Date.parse(fixture.newer.createdAt));
+    const under = stat.mock.calls.filter((call) => String(call.arguments[0]).startsWith(path.dirname(fixture.snapshotDir) + path.sep));
+    assert.equal(under.length, 0, 'newest lookup must not walk sizes');
+
+    fs.unlinkSync(fixture.ledger);
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixture.paths }), Date.parse(fixture.older.createdAt));
+  });
+
+  it('refuses snapshotFundStateBackupAsync when a pending DCA import journal exists', async (t) => {
+    const fixture = makeRecoveryFixture(t);
+    fs.writeFileSync(path.join(fixture.liveDir, '.dca-import-journal.json'), JSON.stringify({ version: 1, status: 'publishing', entries: [] }));
+    const refused = await snapshotFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-04') });
+    assert.equal(refused.success, false);
+    assert.equal(refused.code, 'dca-import-pending');
+    assert.deepEqual(fs.readdirSync(path.join(fixture.paths.dataDir, 'backups')), ['fund-state']);
   });
 });

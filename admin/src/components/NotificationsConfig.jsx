@@ -2,8 +2,10 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
+import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
-import { DurationInput, FormInput } from './ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
+import StatusAlert from './ui/StatusAlert'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
@@ -114,12 +116,9 @@ function NotificationsConfig() {
         title="Telegram Notifications"
         actions={<>
           {stats && (
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-              stats.isRunning ? 'bg-green-900/50 text-green-300 border border-green-700/50' : 'bg-gray-700 text-gray-400 border border-gray-600/50'
-            }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${stats.isRunning ? 'bg-green-400' : 'bg-gray-500'}`} />
+            <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
               {stats.isRunning ? 'Running' : 'Stopped'}
-            </span>
+            </StatusBadge>
           )}
           <Button
             onClick={handleTest}
@@ -134,16 +133,20 @@ function NotificationsConfig() {
       />
 
       {error && (
-        <div className="p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-          <span>Settings may be out of date: {error}</span>
-          <Button
-            onClick={reload}
-            disabled={saving}
-            variant="warning" size="sm" className="font-medium"
-          >
-            Refresh
-          </Button>
-        </div>
+        <StatusAlert
+          tone="warning"
+          action={
+            <Button
+              onClick={reload}
+              disabled={saving}
+              variant="warning" size="sm" className="font-medium"
+            >
+              Refresh
+            </Button>
+          }
+        >
+          Settings may be out of date: {error}
+        </StatusAlert>
       )}
 
       {/* Stats bar */}
@@ -187,9 +190,9 @@ function NotificationsConfig() {
             </div>
             <p className="text-gray-400 text-sm mb-5">
               Create a bot with{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@BotFather</a>
+              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@BotFather</a>
               {' '}and get your chat ID from{' '}
-              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@userinfobot</a>.
+              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@userinfobot</a>.
             </p>
 
             <div className="space-y-4">
@@ -293,25 +296,25 @@ function NotificationsConfig() {
           <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
-              <div key={group}>
-                <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h4>
+              <FormFieldset
+                key={group}
+                legend={group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}
+                legendClassName="uppercase tracking-wider mb-2"
+              >
                 {group === 'Critical' && (
                   <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (
-                    <label key={evt.key} className="flex items-center gap-2 text-sm cursor-pointer hover:text-white text-gray-300">
-                      <input
-                        type="checkbox"
-                        checked={config.events[evt.key] !== false}
-                        onChange={e => updateEvent(evt.key, e.target.checked)}
-                        className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0"
-                      />
-                      {evt.label}
-                    </label>
+                    <FormCheckbox
+                      key={evt.key}
+                      label={evt.label}
+                      checked={config.events[evt.key] !== false}
+                      onChange={checked => updateEvent(evt.key, checked)}
+                    />
                   ))}
                 </div>
-              </div>
+              </FormFieldset>
             ))}
           </div>
         </Card>

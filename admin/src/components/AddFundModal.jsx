@@ -1,4 +1,5 @@
-import { FormInput, FormSelect } from './ui/FormControls'
+import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
+import StatusAlert from './ui/StatusAlert'
 import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
@@ -203,24 +204,18 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           disabled={submitting}
         />
 
-        <div className="flex items-center gap-2">
-          <input
-            id="addFundDryRun"
-            type="checkbox"
-            checked={dryRun}
-            onChange={(e) => setDryRun(e.target.checked)}
-            className="w-4 h-4 bg-gray-900 border-gray-700 rounded-sm"
-            disabled={submitting}
-          />
-          <label htmlFor="addFundDryRun" className="text-sm text-gray-300">
-            Start in dry-run mode (recommended)
-          </label>
-        </div>
+        <FormCheckbox
+          id="addFundDryRun"
+          label="Start in dry-run mode (recommended)"
+          checked={dryRun}
+          onChange={setDryRun}
+          disabled={submitting}
+        />
 
         {error && (
-          <div className="bg-red-900/50 border border-red-700 text-red-200 text-sm rounded-sm p-3">
+          <StatusAlert tone="error" className="text-sm rounded-sm">
             {error}
-          </div>
+          </StatusAlert>
         )}
 
         <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">

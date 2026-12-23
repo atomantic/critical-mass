@@ -3,7 +3,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { convertThroughBook, normalizeLevels, isUsableBook } = require('../src/arbitrage/book-math');
-const { planVenue, analyzeVenue } = require('../src/arbitrage/cross-pair-analyzer');
+const { planVenue, analyzeVenue, evaluateRoute } = require('../src/arbitrage/cross-pair-analyzer');
 const { splitConcatenatedSymbol, normalizeCurrency } = require('../src/arbitrage/venue-sources');
 
 const QUOTES = ['USD', 'USDT', 'USDC', 'CAD', 'EUR'];
@@ -225,5 +225,52 @@ describe('venue symbol helpers', () => {
     assert.equal(normalizeCurrency('XBT'), 'BTC');
     assert.equal(normalizeCurrency('ZCAD'), 'CAD');
     assert.equal(normalizeCurrency('usdt'), 'USDT');
+  });
+});
+
+describe('evaluateRoute', () => {
+  const plan = planVenue({ markets: KRAKEN_MARKETS, quoteCurrencies: QUOTES });
+
+  it('matches analyzeVenue route output exactly for healthy, profitable, and stale routes', () => {
+    const books = healthyBooks();
+    books.XXBTZCAD = { bids: [[67_100, 0.5], [67_000, 1]], asks: [[67_200, 0.5], [134_500, 5]] };
+    const bookFetchedAt = {
+      ZUSDZCAD: 1000,
+      USDTZUSD: 2000,
+      XXBTZCAD: 3000,
+      XBTUSDT: 4000,
+      XXBTZUSD: 9000, // 6000ms after XXBTZCAD -> stale
+    };
+    const opts = {
+      plan,
+      books,
+      bookFetchedAt,
+      feeBps: 40,
+      notionalUsd: 1000,
+      minEdgeBps: 50,
+      minAlertNotionalUsd: 750,
+    };
+    const analysis = analyzeVenue({ venue: 'kraken', ...opts });
+    assert.ok(analysis.routes.length > 0);
+    for (const expected of analysis.routes) {
+      const actual = evaluateRoute({ ...opts, buy: expected.buy, sell: expected.sell });
+      assert.deepEqual(actual, expected);
+    }
+    const fresh = evaluateRoute({
+      ...opts,
+      buy: 'XXBTZCAD',
+      sell: 'XXBTZUSD',
+      bookFetchedAt: { ...bookFetchedAt, XXBTZCAD: 8000, XXBTZUSD: 9000, ZUSDZCAD: 7000 },
+    });
+    assert.equal(fresh.stale, false);
+    assert.ok(fresh.alertBest.profitUsd > 0);
+  });
+
+  it('returns null for invalid, same-symbol, unconvertible, or unusable-book routes', () => {
+    const books = healthyBooks();
+    assert.equal(evaluateRoute({ plan, buy: 'XXBTZUSD', sell: 'XXBTZUSD', books }), null);
+    assert.equal(evaluateRoute({ plan, buy: 'MISSING', sell: 'XXBTZUSD', books }), null);
+    assert.equal(evaluateRoute({ plan, buy: 'XXBTZCAD', sell: 'XXBTZUSD', books: { ...books, XXBTZCAD: { bids: [], asks: [] } } }), null);
+    assert.equal(evaluateRoute({ plan, buy: 'XXBTZCAD', sell: 'XXBTZUSD', books: { ...books, ZUSDZCAD: { bids: [], asks: [] } } }), null);
   });
 });

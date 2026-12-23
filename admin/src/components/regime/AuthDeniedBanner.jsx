@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import React from 'react'
 
-export default function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
+function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
   return (
     <>
       {health.mode === 'AUTH_DENIED' && (
@@ -32,3 +32,5 @@ export default function AuthDeniedBanner({ health, handleResumeFromAuthDenied, r
     </>
   )
 }
+
+export default React.memo(AuthDeniedBanner)

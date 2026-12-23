@@ -33,5 +33,8 @@ it('compiles the admin stylesheet with responsive layout and accessible control 
   const invalidBorder = findRule('.aria-invalid\\:border-red-500[aria-invalid="true"]')
   assert.ok(invalidBorder, 'the error border is scoped to aria-invalid="true"')
   assert.equal(declaration(invalidBorder, 'border-color'), 'var(--color-red-500)')
+  const placeholderRule = rules.find(rule => rule.selector.replace(/\s+/g, ' ').trim() === 'input::placeholder, textarea::placeholder')
+  assert.equal(declaration(placeholderRule, 'color'), 'var(--color-gray-300)')
+  assert.equal(declaration(placeholderRule, 'opacity'), '1')
   assert.match(result.css, /prefers-reduced-motion: reduce/)
 })

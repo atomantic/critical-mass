@@ -2,7 +2,7 @@ import Card from '../ui/Card'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 
-export default function FillTimeStats({ fillTimeStats, effectiveStaleMs, pendingEntryStaleMs, orderStaleMs }) {
+function FillTimeStats({ fillTimeStats, effectiveStaleMs, pendingEntryStaleMs, orderStaleMs }) {
   const hasPendingEntryTimeout = pendingEntryStaleMs != null
   const timeoutMs = hasPendingEntryTimeout ? pendingEntryStaleMs : effectiveStaleMs
   return (
@@ -57,3 +57,5 @@ export default function FillTimeStats({ fillTimeStats, effectiveStaleMs, pending
     </>
   )
 }
+
+export default React.memo(FillTimeStats)

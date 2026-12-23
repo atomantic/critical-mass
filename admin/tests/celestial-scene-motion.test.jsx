@@ -47,6 +47,48 @@ it('redraws a demand-rendered scene once per live price change, and stops after 
   expect(fiber.invalidate).toHaveBeenCalledTimes(1)
 })
 
+it('skips live price invalidations while inactive and syncs once on resume when price changed', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const live = createLivePrice(100)
+  const { rerender } = render(<CelestialScene bodies={[]} reducedMotion livePrice={live} active={false} />)
+  fiber.invalidate.mockClear()
+
+  live.set(101)
+  live.set(102)
+  expect(fiber.invalidate).not.toHaveBeenCalled()
+
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active />)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
+
+  live.set(103)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(2)
+
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active={false} />)
+  live.set(104)
+  live.set(105)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(2)
+
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active />)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(3)
+})
+
+it('does not invalidate on resume when live price did not change while inactive', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const live = createLivePrice(100)
+  const { rerender } = render(<CelestialScene bodies={[]} reducedMotion livePrice={live} active={false} />)
+  fiber.invalidate.mockClear()
+
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active />)
+  expect(fiber.invalidate).not.toHaveBeenCalled()
+
+  live.set(101)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
+
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active={false} />)
+  rerender(<CelestialScene bodies={[]} reducedMotion livePrice={live} active />)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
+})
+
 it('renders the starfield without subscribing to the frame loop', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   render(<CelestialScene bodies={[]} reducedMotion />)

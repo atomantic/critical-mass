@@ -2,12 +2,17 @@ import { useEffect, useRef } from 'react'
 import { Canvas } from '@react-three/fiber'
 import CelestialScene from './CelestialScene'
 
-export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect }) {
+export default function CelestialCanvas({ label, describedBy, frameloop, canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   useEffect(() => {
     canvasRef.current?.setAttribute('aria-label', label)
   }, [label])
+  useEffect(() => {
+    if (!canvasRef.current) return
+    if (describedBy) canvasRef.current.setAttribute('aria-describedby', describedBy)
+    else canvasRef.current.removeAttribute('aria-describedby')
+  }, [describedBy])
 
   return (
     <Canvas
@@ -20,6 +25,7 @@ export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, m
         canvasRef.current = gl.domElement
         gl.domElement.setAttribute('role', 'img')
         gl.domElement.setAttribute('aria-label', label)
+        if (describedBy) gl.domElement.setAttribute('aria-describedby', describedBy)
       }}
     >
       <CelestialScene
@@ -28,10 +34,14 @@ export default function CelestialCanvas({ label, frameloop, bodies, buyOrders, m
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}
         quoteCurrency={quoteCurrency}
+        controlsRef={controlsRef}
         reducedMotion={motionPaused}
+        active={canvasActive}
         fitCamera
         livePrice={livePrice}
         onBodySelect={onBodySelect}
+        activeBodyId={activeBodyId}
+        onActiveBodyChange={onActiveBodyChange}
       />
     </Canvas>
   )

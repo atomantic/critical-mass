@@ -1,4 +1,20 @@
-export default function PageHeader({ title, description, actions, className = '' }) {
+import { useEffect } from 'react'
+
+const DEFAULT_DOCUMENT_TITLE = 'Critical Mass Admin'
+
+export default function PageHeader({ title, documentTitle, description, actions, className = '' }) {
+  useEffect(() => {
+    const pageTitle = typeof documentTitle === 'string' && documentTitle.trim()
+      ? documentTitle.trim()
+      : typeof title === 'string' && title.trim()
+        ? title.trim()
+        : null
+    document.title = pageTitle ? `${pageTitle} - ${DEFAULT_DOCUMENT_TITLE}` : DEFAULT_DOCUMENT_TITLE
+    return () => {
+      document.title = DEFAULT_DOCUMENT_TITLE
+    }
+  }, [documentTitle, title])
+
   return (
     <header className={`flex flex-wrap items-center justify-between gap-3 ${className}`}>
       <div className="min-w-0">

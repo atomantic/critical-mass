@@ -4,13 +4,15 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
-import { useState, useId } from 'react'
+import { useState, useId, useMemo } from 'react'
 import { Link } from '../../lib/router'
 import { ArrowLeft, RefreshCw } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import { AXIS_TICK, GRID } from '../charts/chartUtils'
+import { describeSeries, isNum, summarizeSeries } from '../charts/chartDataText'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import StatCard from '../ui/StatCard'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
 
 const RANGES = [
@@ -50,6 +52,7 @@ function formatHour(hour) {
 
 export default function ScorecardAnalysis() {
   const heatmapHeadingId = useId()
+  const failurePatternsHeadingId = useId()
   const rangeId = useId()
   const [range, setRange] = useState(7)
   const { data, loading, error, reload: fetchData } = useOwnedResource(options => {
@@ -69,12 +72,87 @@ export default function ScorecardAnalysis() {
   })
   const s = data?.summary
   const indicatorCatalog = data?.catalog?.indicators
-  const indicators = indicatorCatalog?.map(item => item.key) || INDICATORS
-  const indicatorLabels = indicatorCatalog
-    ? Object.fromEntries(indicatorCatalog.map(item => [item.key, item.label]))
-    : INDICATOR_LABELS
+  const indicators = useMemo(
+    () => indicatorCatalog?.map(item => item.key) || INDICATORS,
+    [indicatorCatalog],
+  )
+  const indicatorLabels = useMemo(
+    () => (indicatorCatalog
+      ? Object.fromEntries(indicatorCatalog.map(item => [item.key, item.label]))
+      : INDICATOR_LABELS),
+    [indicatorCatalog],
+  )
   const timeframes = data?.catalog?.timeframes || DEFAULT_TF_ORDER
-  const indicatorSeries = indicators.map(ind => ({ dataKey: ind, stroke: INDICATOR_COLORS[ind], strokeWidth: 1.5, connectNulls: true }))
+  const indicatorSeries = useMemo(
+    () => indicators.map(ind => ({ dataKey: ind, stroke: INDICATOR_COLORS[ind], strokeWidth: 1.5, connectNulls: true })),
+    [indicators],
+  )
+  const perpAccuracyRows = data?.perpAccuracyOverTime
+  const perpDataAlternative = useMemo(() => {
+    if (!perpAccuracyRows?.length) return null
+    const start = formatHour(perpAccuracyRows[0].hour)
+    const end = formatHour(perpAccuracyRows[perpAccuracyRows.length - 1].hour)
+    const accSummary = summarizeSeries(perpAccuracyRows, 'accuracy', 'hour')
+    const hasCounts = perpAccuracyRows.some(row => row.total != null)
+    const columns = [
+      { key: 'hour', label: 'Hour (UTC)' },
+      { key: 'accuracy', label: 'Accuracy' },
+      ...(hasCounts ? [{ key: 'outcomes', label: 'Correct / Total' }] : []),
+    ]
+    return {
+      summary: [
+        `${perpAccuracyRows.length} hourly windows from ${start} to ${end}; 50% coin-flip baseline.`,
+        describeSeries('Perp directional accuracy', accSummary, v => `${v}%`, formatHour),
+      ],
+      getTables: () => [{
+        caption: `Perp directional accuracy by hour (${perpAccuracyRows.length} windows)`,
+        columns,
+        rows: perpAccuracyRows,
+        formatRow: d => ({
+          hour: formatHour(d.hour),
+          accuracy: isNum(d.accuracy) ? `${d.accuracy}%` : 'missing',
+          ...(hasCounts ? { outcomes: d.total != null ? `${d.correct ?? 0}/${d.total}` : 'missing' } : {}),
+        }),
+      }],
+    }
+  }, [perpAccuracyRows])
+
+  const indicatorTrendRows = data?.indicatorAccuracyOverTime
+  const indicatorTrendsDataAlternative = useMemo(() => {
+    if (!indicatorTrendRows?.length) return null
+    const start = formatHour(indicatorTrendRows[0].hour)
+    const end = formatHour(indicatorTrendRows[indicatorTrendRows.length - 1].hour)
+    const summary = [
+      `${indicatorTrendRows.length} hourly windows from ${start} to ${end} across ${indicators.length} indicators; 50% coin-flip baseline.`,
+    ]
+    const ranges = indicators
+      .map(ind => {
+        const sum = summarizeSeries(indicatorTrendRows, ind, 'hour')
+        if (sum.present === 0) return null
+        const label = indicatorLabels[ind] || ind
+        const span = sum.trend === 'was unchanged'
+          ? `${sum.first.value}%`
+          : `${sum.first.value}% to ${sum.latest.value}%`
+        return `${label} ${span} (low ${sum.min.value}%, high ${sum.max.value}%)`
+      })
+      .filter(Boolean)
+    if (ranges.length > 0) summary.push(`${ranges.join('; ')}.`)
+    return {
+      summary,
+      getTables: () => [{
+        caption: `Indicator accuracy trends by hour (${indicatorTrendRows.length} windows)`,
+        columns: [
+          { key: 'hour', label: 'Hour (UTC)' },
+          ...indicators.map(ind => ({ key: ind, label: indicatorLabels[ind] || ind })),
+        ],
+        rows: indicatorTrendRows,
+        formatRow: d => ({
+          hour: formatHour(d.hour),
+          ...Object.fromEntries(indicators.map(ind => [ind, isNum(d[ind]) ? `${d[ind]}%` : 'missing'])),
+        }),
+      }],
+    }
+  }, [indicatorTrendRows, indicators, indicatorLabels])
 
   return (
     <div className="space-y-4">
@@ -178,26 +256,25 @@ export default function ScorecardAnalysis() {
           {data.perpAccuracyOverTime?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 className="text-sm font-semibold mb-3">Perp Directional Accuracy Over Time</h2>
-              <div className="h-48">
-                <CartesianChart
-                  ariaLabel="Perp Directional Accuracy Over Time chart"
-                  data={data.perpAccuracyOverTime}
-                  height="100%"
-                  grid={GRID}
-                  xAxis={HOUR_X_AXIS}
-                  yAxes={PERCENT_AXES}
-                  tooltip={{
-                    contentStyle: TOOLTIP_STYLE,
-                    labelFormatter: formatHour,
-                    formatter: (v, _name, entry) => {
-                      const point = entry?.datum
-                      return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
-                    },
-                  }}
-                  referenceLines={COIN_FLIP_LINE}
-                  series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
-                />
-              </div>
+              <CartesianChart
+                ariaLabel="Perp Directional Accuracy Over Time chart"
+                data={data.perpAccuracyOverTime}
+                height={192}
+                grid={GRID}
+                xAxis={HOUR_X_AXIS}
+                yAxes={PERCENT_AXES}
+                tooltip={{
+                  contentStyle: TOOLTIP_STYLE,
+                  labelFormatter: formatHour,
+                  formatter: (v, _name, entry) => {
+                    const point = entry?.datum
+                    return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
+                  },
+                }}
+                referenceLines={COIN_FLIP_LINE}
+                series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
+                dataAlternative={perpDataAlternative}
+              />
             </div>
           )}
 
@@ -205,7 +282,7 @@ export default function ScorecardAnalysis() {
           {data.heatmap && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 id={heatmapHeadingId} className="text-sm font-semibold mb-3">Indicator × Timeframe Accuracy</h2>
-              <div className="relative overflow-x-auto">
+              <ScrollableTableRegion aria-labelledby={heatmapHeadingId} className="relative">
                 <table aria-labelledby={heatmapHeadingId} className="w-full min-w-[600px] table-fixed border-separate border-spacing-1 text-xs">
                   <thead>
                     <tr>
@@ -237,7 +314,7 @@ export default function ScorecardAnalysis() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             </div>
           )}
 
@@ -245,33 +322,32 @@ export default function ScorecardAnalysis() {
           {data.indicatorAccuracyOverTime?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
               <h2 className="text-sm font-semibold mb-3">Indicator Accuracy Trends</h2>
-              <div className="h-56">
-                <CartesianChart
-                  ariaLabel="Indicator Accuracy Trends chart"
-                  data={data.indicatorAccuracyOverTime}
-                  height="100%"
-                  grid={GRID}
-                  xAxis={HOUR_X_AXIS}
-                  yAxes={PERCENT_AXES}
-                  tooltip={{
-                    contentStyle: TOOLTIP_STYLE,
-                    labelFormatter: formatHour,
-                    formatter: (v, name) => [v != null ? `${v}%` : '---', indicatorLabels[name] || name],
-                  }}
-                  legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
-                  referenceLines={COIN_FLIP_LINE}
-                  series={indicatorSeries}
-                />
-              </div>
+              <CartesianChart
+                ariaLabel="Indicator Accuracy Trends chart"
+                data={data.indicatorAccuracyOverTime}
+                height={224}
+                grid={GRID}
+                xAxis={HOUR_X_AXIS}
+                yAxes={PERCENT_AXES}
+                tooltip={{
+                  contentStyle: TOOLTIP_STYLE,
+                  labelFormatter: formatHour,
+                  formatter: (v, name) => [v != null ? `${v}%` : '---', indicatorLabels[name] || name],
+                }}
+                legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
+                referenceLines={COIN_FLIP_LINE}
+                series={indicatorSeries}
+                dataAlternative={indicatorTrendsDataAlternative}
+              />
             </div>
           )}
 
           {/* Failure Patterns */}
           {data.failurePatterns?.length > 0 && (
             <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-              <h2 className="text-sm font-semibold mb-3">Failure Patterns</h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
+              <h2 id={failurePatternsHeadingId} className="text-sm font-semibold mb-3">Failure Patterns</h2>
+              <ScrollableTableRegion aria-labelledby={failurePatternsHeadingId}>
+                <table aria-labelledby={failurePatternsHeadingId} className="w-full text-xs">
                   <thead>
                     <tr className="text-gray-400 border-b border-gray-700">
                       <th scope="col" className="text-left py-2 pr-4">Indicators</th>
@@ -303,7 +379,7 @@ export default function ScorecardAnalysis() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             </div>
           )}
         </>
