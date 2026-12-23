@@ -82,13 +82,20 @@ const pickOnGrid = (price, seenFloor, expiry, params) => {
 
 /**
  * @param {{statePath: string, readJSON: (p: string, d: any) => any, writeJSON: (p: string, d: any) => void,
+ *   asyncJsonWriter?: ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>,
  *   getLatest: () => {coinbase: Latest, index: Latest, btcUsd?: Latest}, clock?: () => number, logger: {warn: Function, error: Function}}} deps
  */
-const createAppQuotes = ({ statePath, readJSON, writeJSON, getLatest, clock = Date.now, logger }) => {
+const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getLatest, clock = Date.now, logger }) => {
   /** @type {{signature: string, quotes: AppQuote[]} | null} */
   let cache = null;
+  /** @type {AppQuote[] | null} */
+  let pendingQuotes = null;
   /** @returns {AppQuote[]} */
   const read = () => {
+    if (asyncJsonWriter && pendingQuotes !== null) {
+      if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
+      pendingQuotes = null;
+    }
     const stat = fs.statSync(statePath, { throwIfNoEntry: false });
     if (!stat) {
       cache = null;
@@ -108,8 +115,14 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, getLatest, clock = Da
 
   const save = (quotes) => {
     cache = null;
-    writeJSON(statePath, { quotes });
+    if (asyncJsonWriter) {
+      pendingQuotes = quotes;
+      asyncJsonWriter.enqueue(statePath, { quotes });
+    } else {
+      writeJSON(statePath, { quotes });
+    }
   };
+  const flush = () => (asyncJsonWriter ? asyncJsonWriter.flush(statePath) : Promise.resolve());
 
   const fresh = (latest, now) => (latest && now - latest.at <= SOURCE_FRESH_MS ? latest.value : null);
 
@@ -229,7 +242,7 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, getLatest, clock = Da
     };
   };
 
-  return { check, record, remove, halfSpread, pick, getStatus };
+  return { check, record, remove, halfSpread, pick, getStatus, flush };
 };
 
 module.exports = { createAppQuotes, pickOnGrid, DEFAULT_HALF_SPREAD };

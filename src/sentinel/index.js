@@ -18,8 +18,8 @@ const summarizeSentinel = (s) => ({
 });
 
 /** @returns {import('../gateway/gateway-features').GatewayFeature} */
-const createFeature = ({ io, readJSON, writeJSON, DATA_DIR, providers }) => {
-  const service = createSentinelService(io, { readJSON, writeJSON, DATA_DIR, providers, getSentinelConfig });
+const createFeature = ({ io, readJSON, writeJSON, asyncJsonWriter, DATA_DIR, providers }) => {
+  const service = createSentinelService(io, { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, providers, getSentinelConfig });
   return {
     name: 'sentinel',
     room: 'sentinel',

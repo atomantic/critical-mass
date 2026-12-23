@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { atomicWriteSync, fsyncFile, fsyncFileAsync } = require('../src/storage/durable-write');
+const { atomicWriteSync, atomicWrite, fsyncFile, fsyncFileAsync } = require('../src/storage/durable-write');
 const { fsyncDirAsync } = require('../src/storage/fsync-dir');
 
 const fixture = (t) => {
@@ -142,6 +142,90 @@ test('restore preserves staged permissions for a new destination under a stricte
   assert.equal(fs.readFileSync(path.join(dataDir, 'new.json'), 'utf8'), '{"restored":true}');
 });
 
+test('atomicWrite flushes file bytes before rename and directory afterward with owner-only mode', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, '{}', { mode: 0o640 });
+  const operations = [];
+  const origOpen = fs.promises.open;
+  const origRename = fs.promises.rename;
+  t.mock.method(fs.promises, 'open', async (target, ...rest) => {
+    const handle = await origOpen.call(fs.promises, target, ...rest);
+    const origSync = handle.sync;
+    handle.sync = async function () {
+      const stat = await this.stat();
+      operations.push(stat.isDirectory() ? 'directory-fsync' : 'file-fsync');
+      return origSync.call(this);
+    };
+    return handle;
+  });
+  t.mock.method(fs.promises, 'rename', async (...args) => {
+    operations.push('rename');
+    return origRename.apply(fs.promises, args);
+  });
+  await atomicWrite(file, JSON.stringify({ saved: true }));
+  assert.deepEqual(operations, ['file-fsync', 'rename', 'directory-fsync']);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { saved: true });
+});
+
+test('atomicWrite preserveMode retains zero permissions and permissions masked by umask', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'restricted');
+  fs.writeFileSync(file, 'old');
+  const umask = process.umask(0o077);
+  try {
+    await atomicWrite(path.join(dir, 'new'), 'new', { preserveMode: true, mode: 0o640 });
+  } finally {
+    process.umask(umask);
+  }
+  assert.equal(fs.statSync(path.join(dir, 'new')).mode & 0o777, 0o640);
+  for (const mode of [0, 0o640]) {
+    fs.chmodSync(file, mode);
+    const mask = process.umask(0o077);
+    try {
+      await atomicWrite(file, 'new', { preserveMode: true });
+    } finally {
+      process.umask(mask);
+    }
+    assert.equal(fs.statSync(file).mode & 0o777, mode);
+  }
+});
+
+test('atomicWrite exclusive refuses an existing file and removes its temporary file', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'journal');
+  await atomicWrite(file, 'first', { exclusive: true });
+  await assert.rejects(() => atomicWrite(file, 'second', { exclusive: true }), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'first');
+  assert.deepEqual(fs.readdirSync(dir), ['journal']);
+});
+
+for (const operation of ['writeFile', 'sync', 'rename', 'link']) {
+  test(`atomicWrite ${operation} failure preserves previous bytes and removes temporary file`, async (t) => {
+    const dir = fixture(t);
+    const file = path.join(dir, 'target');
+    fs.writeFileSync(file, 'old');
+    const failure = Object.assign(new Error(`injected ${operation}`), { code: 'EIO' });
+    if (operation === 'sync' || operation === 'writeFile') {
+      const origOpen = fs.promises.open;
+      t.mock.method(fs.promises, 'open', async (...args) => {
+        const handle = await origOpen.apply(fs.promises, args);
+        handle[operation] = async () => { throw failure; };
+        return handle;
+      });
+    } else {
+      t.mock.method(fs.promises, operation, async () => { throw failure; });
+    }
+    await assert.rejects(
+      () => atomicWrite(file, 'new', { exclusive: operation === 'link' }),
+      (err) => err === failure
+    );
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+    assert.deepEqual(fs.readdirSync(dir), ['target']);
+  });
+}
+
 test('fsyncFileAsync flushes an existing file and rejects on missing files', async (t) => {
   const dir = fixture(t);
   const file = path.join(dir, 'async-file');
@@ -174,4 +258,13 @@ test('fsyncDirAsync propagates real directory flush errors unless ignoreAllError
   });
   await assert.rejects(() => fsyncDirAsync(dir), { code: 'EIO' });
   await assert.doesNotReject(() => fsyncDirAsync(dir, { ignoreAllErrors: true }));
+});
+
+test('async FileHandle.sync still validates open handles under skip-fsync', async (t) => {
+  const file = path.join(fixture(t), 'closed.txt');
+  fs.writeFileSync(file, 'hello');
+  const handle = await fs.promises.open(file, 'r');
+  await handle.sync();
+  await handle.close();
+  await assert.rejects(() => handle.sync(), { code: 'EBADF' });
 });

@@ -374,10 +374,10 @@ const registerUpdownRoutes = (app, deps) => {
   });
 
   // Archive a paper book (main, shadow, swing or perp) and start it empty without a restart.
-  app.post('/api/updown/paper/reset', (req, res) => {
+  app.post('/api/updown/paper/reset', async (req, res) => {
     const book = req.body?.book;
     try {
-      const { archivePath, summary } = updownService.resetPaperBook(book);
+      const { archivePath, summary } = await updownService.resetPaperBook(book);
       res.json({ success: true, archivePath, summary });
     } catch (err) {
       const status = SWITCH_REFUSAL_STATUS[err?.code];
@@ -401,8 +401,8 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  app.post('/api/updown/stop', (req, res) => {
-    updownService.stop();
+  app.post('/api/updown/stop', async (req, res) => {
+    await updownService.stop();
     updownRouteLogger('/api/updown/stop').info('ℹ️ 📊 UpDown service stopped via API', { action: 'stop' });
     res.json({ success: true });
   });
@@ -467,7 +467,7 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  app.post('/api/updown/trades', (req, res, next) => {
+  app.post('/api/updown/trades', async (req, res, next) => {
     const { date, cost, returnAmount, note, direction: bodyDirection } = req.body || {};
     if (cost == null || returnAmount == null) {
       return res.status(400).json({ success: false, error: 'cost and returnAmount are required' });
@@ -485,7 +485,7 @@ const registerUpdownRoutes = (app, deps) => {
       return res.status(400).json({ success: false, error: 'boughtAt must be a valid time that is not in the future' });
     }
     try {
-      const trade = tradeLog.add(
+      const trade = await tradeLog.add(
         { date, cost: costNum, returnAmount: returnNum, note, direction: bodyDirection, exitTime, boughtAtMs },
         { ctx: updownService.getTradeContext?.() ?? {}, getPriceAt: (ms) => updownService.getPriceAt?.(ms) }
       );
@@ -503,7 +503,7 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  app.put('/api/updown/trades/:id', (req, res, next) => {
+  app.put('/api/updown/trades/:id', async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const body = req.body || {};
     try {
@@ -531,7 +531,7 @@ const registerUpdownRoutes = (app, deps) => {
         return res.status(400).json({ success: false, error: 'boughtAt must be a valid time that is not in the future' });
       }
 
-      const trade = tradeLog.update(id, {
+      const trade = await tradeLog.update(id, {
         boughtAtMs: body.boughtAt === null ? null : boughtAtMs,
         date: body.date,
         cost: body.cost != null ? parseFiniteNumber(body.cost) : undefined,
@@ -547,10 +547,10 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  app.delete('/api/updown/trades/:id', (req, res, next) => {
+  app.delete('/api/updown/trades/:id', async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     try {
-      if (!tradeLog.remove(id)) return res.status(404).json({ success: false, error: 'Trade not found' });
+      if (!(await tradeLog.remove(id))) return res.status(404).json({ success: false, error: 'Trade not found' });
       updownRouteLogger('/api/updown/trades/:id').info(`ℹ️ 📊 UpDown trade deleted: id=${id}`, {
         action: 'delete-trade',
         tradeId: id,
