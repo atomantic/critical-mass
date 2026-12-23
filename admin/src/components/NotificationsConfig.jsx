@@ -3,7 +3,7 @@ import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
-import { DurationInput, FormFieldset, FormInput } from './ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
@@ -192,9 +192,9 @@ function NotificationsConfig() {
             </div>
             <p className="text-gray-400 text-sm mb-5">
               Create a bot with{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@BotFather</a>
+              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@BotFather</a>
               {' '}and get your chat ID from{' '}
-              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@userinfobot</a>.
+              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@userinfobot</a>.
             </p>
 
             <div className="space-y-4">
@@ -308,15 +308,12 @@ function NotificationsConfig() {
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (
-                    <label key={evt.key} className="flex items-center gap-2 text-sm cursor-pointer hover:text-white text-gray-300">
-                      <input
-                        type="checkbox"
-                        checked={config.events[evt.key] !== false}
-                        onChange={e => updateEvent(evt.key, e.target.checked)}
-                        className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0"
-                      />
-                      {evt.label}
-                    </label>
+                    <FormCheckbox
+                      key={evt.key}
+                      label={evt.label}
+                      checked={config.events[evt.key] !== false}
+                      onChange={checked => updateEvent(evt.key, checked)}
+                    />
                   ))}
                 </div>
               </FormFieldset>

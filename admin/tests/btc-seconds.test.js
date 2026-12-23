@@ -21,6 +21,33 @@ describe('mergeByT', () => {
     expect(mergeByT([{ t: 1 }, { t: 2, v: 'old' }, { t: 4 }], [{ t: 3 }, { t: 2, v: 'new' }], 2))
       .toEqual([{ t: 2, v: 'new' }, { t: 3 }, { t: 4 }])
   })
+
+  it('handles ordered live pushes, tail replacement, and cutoff pruning', () => {
+    const existing = [bar(0, { close: 100 }), bar(1, { close: 101 }), bar(2, { close: 102 })]
+    const incoming = [bar(2, { close: 105 }), bar(3, { close: 106 })]
+    expect(mergeByT(existing, incoming, at(1))).toEqual([
+      bar(1, { close: 101 }),
+      bar(2, { close: 105 }),
+      bar(3, { close: 106 }),
+    ])
+    expect(mergeByT(existing, [], at(2))).toEqual([bar(2, { close: 102 })])
+    expect(mergeByT(existing, [bar(0, { close: 99 }), bar(3, { close: 107 })], at(1))).toEqual([
+      bar(1, { close: 101 }),
+      bar(2, { close: 102 }),
+      bar(3, { close: 107 }),
+    ])
+  })
+
+  it('falls back to a sorted merge for out-of-order reconnect snapshots and gaps', () => {
+    const existing = [bar(1, { close: 101 }), bar(5, { close: 105 })]
+    const snapshot = [bar(4, { close: 104 }), bar(2, { close: 102 }), bar(5, { close: 150 }), bar(0, { close: 90 })]
+    expect(mergeByT(existing, snapshot, at(1))).toEqual([
+      bar(1, { close: 101 }),
+      bar(2, { close: 102 }),
+      bar(4, { close: 104 }),
+      bar(5, { close: 150 }),
+    ])
+  })
 })
 
 describe('buildSlots', () => {
@@ -70,6 +97,13 @@ describe('priceMoves', () => {
   it('is blank when stale or empty', () => {
     expect(priceMoves(bars, { stale: true })).toEqual({ 10: null, 30: null, 60: null })
     expect(priceMoves([], { stale: false })).toEqual({ 10: null, 30: null, 60: null })
+  })
+  it('matches exact offsets on long histories and handles gaps and short feeds', () => {
+    const full = Array.from({ length: 120 }, (_, i) => bar(i, { close: 1000 + i * 2 }))
+    expect(priceMoves(full, { stale: false })).toEqual({ 10: 20, 30: 60, 60: 120 })
+    const gapped = full.filter((_, i) => i !== 109 && i !== 59)
+    expect(priceMoves(gapped, { stale: false })).toEqual({ 10: null, 30: 60, 60: null })
+    expect(priceMoves([bar(0, { close: 100 })], { stale: false })).toEqual({ 10: null, 30: null, 60: null })
   })
 })
 

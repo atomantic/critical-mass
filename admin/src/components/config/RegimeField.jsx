@@ -1,5 +1,4 @@
-import { useId } from 'react'
-import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import ToggleSwitch from '../ui/ToggleSwitch'
 
 // Existing hints can explain a bound in context. Other numeric fields get a
@@ -14,26 +13,6 @@ function boundsHint(field) {
   }
   const range = field.max === Number.MAX_VALUE ? `${field.min} or more` : `${field.min} to ${field.max}`
   return `Use ${field.allowZero ? '0 or ' : ''}${range}${unit}.`
-}
-
-function Checkbox({ name, label, hint, error, value, onChange }) {
-  const id = useId()
-  const hintId = `${id}-hint`
-  const errorId = `${id}-error`
-  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
-  return (
-    <div>
-      <div className="flex items-center gap-2">
-        <input type="checkbox" id={id} name={name} checked={Boolean(value)}
-          aria-describedby={describedBy} aria-invalid={error ? true : undefined}
-          onChange={event => onChange(event.target.checked)}
-          className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600" />
-        <label htmlFor={id} className="text-sm text-gray-300">{label}</label>
-      </div>
-      {error && <div id={errorId} className="text-2xs text-red-400 mt-0.5 leading-tight">{error}</div>}
-      {hint && <div id={hintId} className="text-2xs text-gray-400 mt-0.5 leading-tight">{hint}</div>}
-    </div>
-  )
 }
 
 export default function RegimeField({ field, value, onChange, quoteCurrency, baseCurrency, preset = false, error }) {
@@ -53,7 +32,7 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
   }
   if (field.input === 'toggle') {
     if (!field.checkbox) return <ToggleSwitch {...props} checked={Boolean(value)} />
-    return <Checkbox {...props} />
+    return <FormCheckbox name={field.key} label={label} hint={hint} error={error} checked={Boolean(value)} onChange={onChange} />
   }
   const changeNumber = (next, restored) => {
     // A value put back after an unreadable entry was not typed, so keep it exact.

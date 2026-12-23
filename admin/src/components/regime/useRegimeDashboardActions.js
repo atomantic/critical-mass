@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
+const failureMessage = (result, data) => result.error || describeActionFailure(result.status, data)
+
 export default function useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills }) {
   const [rollUpConfirm, setRollUpConfirm] = useState(null)
   const [rollingUp, setRollingUp] = useState(false)
@@ -39,14 +41,13 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const [cancelLadderConfirm, setCancelLadderConfirm] = useState(false)
   // Shared client: network failures throw so the existing catch copy stays, and
   // HTTP / success:false failures keep the parsed body for status side effects.
-  const post = async (path, body) => {
+  const post = useCallback(async (path, body) => {
     const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
     if (result.status === 0) throw new Error(result.error || 'Network error')
     return result
-  }
-  const failureMessage = (result, data) => result.error || describeActionFailure(result.status, data)
+  }, [exchange, pairQuery])
   // Resume from drawdown pause (confirmed via modal — project forbids window.confirm)
-  const handleResumeDrawdown = async () => {
+  const handleResumeDrawdown = useCallback(async () => {
     if (resumingDrawdownRef.current) return
     resumingDrawdownRef.current = true
     setResumingDrawdown(true)
@@ -68,12 +69,12 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       resumingDrawdownRef.current = false
       setResumingDrawdown(false)
     }
-  }
+  }, [post, fetchStatus, setDrawdownResumeConfirm])
 
   // Resume after an API-key/IP-allowlist denial. The engine also auto-resumes
   // once an authenticated call succeeds, but this lets the operator retry
   // immediately after fixing the allowlist.
-  const handleResumeFromAuthDenied = async () => {
+  const handleResumeFromAuthDenied = useCallback(async () => {
     setResumingAuth(true)
     try {
       const result = await post('resume')
@@ -88,10 +89,10 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     } finally {
       setResumingAuth(false)
     }
-  }
+  }, [post, fetchStatus, addToast])
 
   // Manual body roll-up merge
-  const handleRollUp = async (bodyId) => {
+  const handleRollUp = useCallback(async (bodyId) => {
     setRollingUp(true)
     try {
       const result = await post('rollup-body', { bodyId })
@@ -112,10 +113,10 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setRollingUp(false)
       setRollUpConfirm(null)
     }
-  }
+  }, [post, fetchStatus, fetchFills, addToast])
 
   // Collapse every celestial body into one (cancels all TPs, places one combined TP)
-  const handleCollapseAll = async () => {
+  const handleCollapseAll = useCallback(async () => {
     setCollapsingAll(true)
     try {
       const result = await post('rollup-all')
@@ -134,11 +135,11 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setCollapsingAll(false)
       setCollapseAllConfirm(false)
     }
-  }
+  }, [post, addToast, fetchStatus, fetchFills])
 
   // Operator: reset the accumulation cycle to resume buying after the cycle
   // buy-limit paused new entries. Open positions and their TPs are preserved.
-  const handleResetCycle = async () => {
+  const handleResetCycle = useCallback(async () => {
     setResettingCycle(true)
     try {
       const result = await post('reset-cycle')
@@ -156,9 +157,9 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     } finally {
       setResettingCycle(false)
     }
-  }
+  }, [post, addToast, fetchStatus, fetchFills])
   // Shared post / busy flag / inline error / refresh handling for the TP edit modal's actions.
-  const postBodyTpChange = async (endpoint, payload) => {
+  const postBodyTpChange = useCallback(async (endpoint, payload) => {
     setSettingTp(true)
     setTpError('')
     try {
@@ -182,9 +183,9 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     } finally {
       setSettingTp(false)
     }
-  }
+  }, [post, fetchStatus, fetchFills, setTpEditModal, addToast])
   // Manually set TP target (by % or limit price) for a celestial body
-  const handleSetTp = async (mode) => {
+  const handleSetTp = useCallback(async (mode) => {
     if (settingTp) return // re-entry guard: Enter key bypasses the disabled button state
     const value = parseFloat(mode === 'pct' ? tpEditModal.inputValue : tpEditModal.priceValue)
     if (isNaN(value) || value <= 0) return
@@ -196,16 +197,16 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     const target = mode === 'pct' ? { tpPct: value } : { limitPrice: value }
     const payload = { bodyId: tpEditModal.bodyId, ...target, ...(tpEditModal.sellNow ? { sellNow: true } : {}) }
     await postBodyTpChange('set-body-tp', payload)
-  }
+  }, [settingTp, tpEditModal, postBodyTpChange])
 
   // Hand a manually targeted body's sell back to the engine's automatic target.
-  const handleClearManualTp = async () => {
+  const handleClearManualTp = useCallback(async () => {
     if (settingTp) return
     await postBodyTpChange('clear-body-tp', { bodyId: tpEditModal.bodyId })
-  }
+  }, [settingTp, tpEditModal, postBodyTpChange])
 
   // Split one TP into two at the chosen line: the cheaper buys get their own TP.
-  const handleSplitTp = async (movedOrderIds) => {
+  const handleSplitTp = useCallback(async (movedOrderIds) => {
     if (splittingTp || !splitTp) return
     setSplittingTp(true)
     setSplitTpError('')
@@ -229,13 +230,13 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     } finally {
       setSplittingTp(false)
     }
-  }
+  }, [splittingTp, splitTp, post, addToast, fetchStatus, fetchFills, setSplitTp])
 
-  const handleCancelLadder = () => {
+  const handleCancelLadder = useCallback(() => {
     setCancelLadderConfirm(true)
-  }
+  }, [])
 
-  const handleExecuteCancelLadder = async () => {
+  const handleExecuteCancelLadder = useCallback(async () => {
     setCancellingLadder(true)
     try {
       const result = await post('cancel-ladder')
@@ -254,7 +255,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       setCancellingLadder(false)
       setCancelLadderConfirm(false)
     }
-  }
+  }, [post, addToast, fetchStatus, fetchConfig])
 
   return {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,

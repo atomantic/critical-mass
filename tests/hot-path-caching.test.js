@@ -29,7 +29,9 @@ const jwt = require('../src/jwt');
 const { createCandleCache } = require('../src/storage/candle-cache');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = require('../src/regime/regime-state-store');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const fundStateStorage = require('../src/storage/fund-state-storage');
+const { LIFECYCLE, closeDrainedEmptyPosition, createInitialRegimePositionState } = regimeStateStore;
 
 const completeConfig = (overrides = {}) => ({
   configFormat: 2,
@@ -282,6 +284,193 @@ describe('stopped-fund regime:status avoids double regime-state read (#2825)', (
     assert.equal(result.running, false);
     const regimeStateReads = readSpy.mock.calls.filter((c) => String(c.arguments[0]).endsWith('regime-state.json'));
     assert.equal(regimeStateReads.length, 0, 'buildStoppedRegimeStatus must reuse savedState instead of re-reading regime-state.json');
+  });
+});
+
+describe('stopped-fund regime:status routes through read-only cache', () => {
+  const originalDataDir = pathsModule.DATA_DIR;
+  const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
+  /** @type {string} */
+  let tmpDir;
+  /** @type {string} */
+  let stateFile;
+
+  const EX = 'coinbase';
+  const PAIR = 'ETH-USDC';
+
+  /**
+   * @param {Record<string, any>} [overrides]
+   * @param {Record<string, any>} [regime]
+   */
+  const writeState = (overrides = {}, regime = { mode: 'HARVEST', since: 1000 }) => {
+    const position = {
+      ...createInitialRegimePositionState(),
+      celestialBodies: [{ id: 'b1', tier: 'MOON', tpOrderId: 'tp-1', assetQty: 0.01, costBasis: 100, avgPrice: 10000, tpPrice: 10500 }],
+      totalAsset: 0.01,
+      totalCostBasis: 100,
+      ...overrides,
+    };
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify({ position, regime }, null, 2));
+  };
+
+  /**
+   * @param {Record<string, any>} [extraDeps]
+   */
+  const createStatusHandler = (extraDeps = {}) => {
+    const handlers = new Map();
+    const deps = {
+      regimeEngines: new Map(),
+      resolvePair: (_exchange, pair) => pair,
+      fundKey: (exchange, pair) => `${exchange}:${pair}`,
+      fundLabel: (exchange, pair) => `${exchange}/${pair}`,
+      logger: () => ({ info() {}, warn() {}, error() {} }),
+      ioProxy: { emit() {} },
+      getFundConfig: (exchange, pair) => configUtils.getFundConfig(exchange, pair),
+      isDryRunFund: () => false,
+      getStartStatus: () => null,
+      loadRegimeStateSafe: regimeStateStore.loadRegimeStateSafe,
+      loadFundRegimeStateReadOnlySafe: regimeStateStore.loadFundRegimeStateReadOnlySafe,
+      loadFundRegimeState: regimeStateStore.loadFundRegimeState,
+      saveFundRegimeState: regimeStateStore.saveFundRegimeState,
+      getMarketDataService: () => null,
+      closeDrainedEmptyPosition,
+      LIFECYCLE,
+      saveRegimeRunningFlag: () => {},
+      ...extraDeps,
+    };
+    registerRegimeIpcHandlers({ onRequest: (ch, h) => handlers.set(ch, h) }, deps);
+    return handlers.get(IPC_CHANNELS.REGIME_STATUS);
+  };
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-ro-cache-'));
+    pathsModule.DATA_DIR = tmpDir;
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify(completeConfig(), null, 2));
+    configUtils.invalidateConfigCache();
+    fundPaths.getExchangeDataDir = (exchange) => {
+      const dir = path.join(tmpDir, exchange);
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    };
+    stateFile = regimeStateStore.getRegimeStateFile(EX, PAIR);
+    regimeStateStore.evictFundRegimeStateReadOnly(EX, PAIR);
+    placementIntents.invalidatePlacementIntentsCache();
+  });
+
+  afterEach(() => {
+    mock.restoreAll();
+    regimeStateStore.evictFundRegimeStateReadOnly(EX, PAIR);
+    placementIntents.invalidatePlacementIntentsCache();
+    configUtils.invalidateConfigCache();
+    pathsModule.DATA_DIR = originalDataDir;
+    fundPaths.getExchangeDataDir = originalGetExchangeDataDir;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('performs one initial disk read and zero subsequent readFileSync/JSON.parse calls for an unchanged stopped live fund', async () => {
+    writeState();
+    const handler = createStatusHandler();
+
+    const readSpy = mock.method(fs, 'readFileSync');
+    const parseSpy = mock.method(JSON, 'parse');
+
+    const first = await handler({}, EX, PAIR);
+    assert.equal(first.success, true);
+    const initialStateReads = readSpy.mock.calls.filter((c) => String(c.arguments[0]) === stateFile).length;
+    assert.equal(initialStateReads, 1, 'initial status poll reads regime-state.json once');
+
+    readSpy.mock.resetCalls();
+    parseSpy.mock.resetCalls();
+
+    for (let i = 0; i < 10; i++) {
+      const res = await handler({}, EX, PAIR);
+      assert.equal(res.success, true);
+      assert.equal(res.running, false);
+    }
+
+    const subsequentStateReads = readSpy.mock.calls.filter((c) => String(c.arguments[0]) === stateFile).length;
+    assert.equal(subsequentStateReads, 0, 'subsequent polls must not readFileSync regime-state.json');
+    assert.equal(parseSpy.mock.callCount(), 0, 'subsequent polls must not JSON.parse while files are unchanged');
+  });
+
+  it('returns a payload deep-equal to the uncached load path, reflects external edits, and invalidates on save or draining auto-close', async () => {
+    writeState({ lifecycle: LIFECYCLE.ACTIVE, lifecycleReason: 'initial' });
+    const cachedHandler = createStatusHandler();
+    const uncachedHandler = createStatusHandler({
+      loadFundRegimeStateReadOnlySafe: regimeStateStore.loadRegimeStateSafe,
+    });
+
+    const cachedFirst = await cachedHandler({}, EX, PAIR);
+    const uncachedFirst = await uncachedHandler({}, EX, PAIR);
+    assert.deepEqual(cachedFirst, uncachedFirst);
+    const cachedSecond = await cachedHandler({}, EX, PAIR);
+    assert.deepEqual(cachedSecond, uncachedFirst);
+
+    // External edit on disk is reflected on the very next poll.
+    writeState({ lifecycle: LIFECYCLE.ACTIVE, lifecycleReason: 'external-edit' });
+    const afterExternalEdit = await cachedHandler({}, EX, PAIR);
+    assert.equal(afterExternalEdit.status.lifecycle.lifecycleReason, 'external-edit');
+
+    // saveFundRegimeState immediately invalidates the read-only cache.
+    const loaded = regimeStateStore.loadFundRegimeState(EX, PAIR);
+    loaded.position.lifecycleReason = 'saved-via-store';
+    regimeStateStore.saveFundRegimeState(EX, PAIR, loaded);
+    const afterSave = await cachedHandler({}, EX, PAIR);
+    assert.equal(afterSave.status.lifecycle.lifecycleReason, 'saved-via-store');
+
+    // LIFECYCLE.DRAINING empty fund re-reads uncached state, auto-closes, and invalidates the cache.
+    writeState({ lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, totalCostBasis: 0, celestialBodies: [] });
+    let uncachedReReads = 0;
+    const drainingHandler = createStatusHandler({
+      loadRegimeStateSafe: (/** @type {string} */ ex, /** @type {string} */ p) => {
+        uncachedReReads += 1;
+        return regimeStateStore.loadRegimeStateSafe(ex, p);
+      },
+    });
+    const closedRes = await drainingHandler({}, EX, PAIR);
+    assert.equal(closedRes.success, true);
+    assert.equal(uncachedReReads, 1, 'draining fund must re-read fresh uncached state before auto-closing');
+    assert.equal(closedRes.status.lifecycle.lifecycle, LIFECYCLE.CLOSED);
+    // Next poll reads the newly persisted CLOSED state from disk (cache was invalidated by saveFundRegimeState).
+    const nextPoll = await drainingHandler({}, EX, PAIR);
+    assert.equal(nextPoll.status.lifecycle.lifecycle, LIFECYCLE.CLOSED);
+    assert.equal(uncachedReReads, 1, 'once closed, subsequent polls do not trigger uncached re-reads');
+  });
+
+  it('returns corrupt-file error without caching and recovers immediately once repaired', async () => {
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, '{ corrupt json');
+    const handler = createStatusHandler();
+
+    const errRes = await handler({}, EX, PAIR);
+    assert.equal(errRes.success, false);
+    assert.equal(errRes.running, false);
+    assert.equal(errRes.status, null);
+    assert.match(errRes.error, /corrupted or unreadable/);
+    assert.equal(fundStateStorage.readOnlyRegimeCacheSize(), 0, 'corrupt state must not be cached');
+
+    writeState({ lifecycle: LIFECYCLE.ACTIVE });
+    const recovered = await handler({}, EX, PAIR);
+    assert.equal(recovered.success, true);
+    assert.equal(recovered.status.lifecycle.lifecycle, LIFECYCLE.ACTIVE);
+  });
+
+  it('returns the same stateError response when the uncached draining re-read fails', async () => {
+    writeState({ lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, totalCostBasis: 0, celestialBodies: [] });
+    const handler = createStatusHandler({
+      loadRegimeStateSafe: () => ({ state: null, error: 're-read disk failure' }),
+    });
+    const res = await handler({}, EX, PAIR);
+    assert.deepEqual(res, {
+      success: false,
+      exchange: EX,
+      pair: PAIR,
+      running: false,
+      status: null,
+      error: 're-read disk failure',
+      startup: null,
+    });
   });
 });
 

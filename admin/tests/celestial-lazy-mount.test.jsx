@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // The fund-system card creates its WebGL canvas only once it has been seen, so a
 // page of fund cards doesn't open a GPU context per card up front.
-const state = vi.hoisted(() => ({ canvas: { active: false, nearView: false }, loadScene: vi.fn() }))
+const state = vi.hoisted(() => ({ canvas: { active: false, nearView: false }, loadScene: vi.fn(), sceneActive: undefined }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
@@ -13,7 +13,7 @@ vi.mock('@react-three/fiber', () => ({
 }))
 vi.mock('../src/components/celestial/CelestialScene', () => {
   state.loadScene()
-  return { default: () => null }
+  return { default: ({ active }) => { state.sceneActive = active; return null } }
 })
 vi.mock('../src/hooks/useCanvasActive', () => ({
   default: () => state.canvas,
@@ -61,4 +61,22 @@ it('loads the scene only after a card with content has been in view', async () =
   state.canvas = { active: true, nearView: true }
   rerender(<CelestialVisualization celestial={{ ...celestial }} />)
   expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
+})
+
+it('forwards canvasActive state changes through CelestialCanvas to CelestialScene', async () => {
+  state.sceneActive = undefined
+  state.canvas = { active: true, nearView: true }
+  const { rerender } = render(<CelestialVisualization celestial={{ ...celestial }} />)
+  await screen.findByTestId('canvas-host')
+  expect(state.sceneActive).toBe(true)
+
+  state.canvas = { active: false, nearView: true }
+  rerender(<CelestialVisualization celestial={{ ...celestial }} />)
+  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(state.sceneActive).toBe(false)
+
+  state.canvas = { active: true, nearView: true }
+  rerender(<CelestialVisualization celestial={{ ...celestial }} />)
+  expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(state.sceneActive).toBe(true)
 })

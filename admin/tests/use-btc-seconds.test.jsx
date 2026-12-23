@@ -217,3 +217,37 @@ it('pauses clock-only updates while hidden and reconciles the age on return', as
     visibility.mockRestore()
   }
 })
+
+it('skips caller re-renders on 500ms clock ticks between slot boundaries when slotMs is set', async () => {
+  let renders = 0
+  const { result } = renderHook(() => {
+    renders += 1
+    return useBtcSeconds(300, { slotMs: 5000 })
+  })
+  await reply(0)
+  const rendersAfterReply = renders
+  const listener = vi.fn()
+  const unsubscribe = result.current.clock.subscribe(listener)
+
+  // +500ms does not cross the 5000ms slot boundary or the 3000ms amber threshold.
+  await act(async () => { vi.advanceTimersByTime(500) })
+  expect(renders).toBe(rendersAfterReply)
+  expect(listener).toHaveBeenCalled()
+  expect(result.current.clock.getCoinbaseAge()).toBe(900)
+
+  // Advancing to 3000ms crosses the amber freshness threshold (400 + 2600 = 3000ms).
+  await act(async () => { vi.advanceTimersByTime(2500) })
+  expect(renders).toBeGreaterThan(rendersAfterReply)
+  expect(result.current.ages.coinbase).toBeGreaterThanOrEqual(3000)
+
+  const rendersAfterAmber = renders
+  // +500ms stays in the same 5s slot and amber state.
+  await act(async () => { vi.advanceTimersByTime(500) })
+  expect(renders).toBe(rendersAfterAmber)
+
+  // Crossing the 5000ms slot boundary commits a new render.
+  await act(async () => { vi.advanceTimersByTime(1500) })
+  expect(renders).toBeGreaterThan(rendersAfterAmber)
+  expect(result.current.nowMs).toBeGreaterThanOrEqual(T0 + 5000)
+  unsubscribe()
+})

@@ -6,13 +6,13 @@ import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../.
 const fieldStyles = {
   compact: {
     label: 'block text-xs text-gray-400 mb-1',
-    input: 'px-2 py-1.5 bg-gray-700 border border-gray-600 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
+    input: 'px-2 py-1.5 bg-gray-700 border border-gray-400 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'text-2xs text-gray-400 mt-0.5 leading-tight',
     error: 'text-2xs text-red-400 mt-0.5 leading-tight',
   },
   standard: {
     label: 'block text-sm font-medium text-gray-300 mb-1',
-    input: 'px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
+    input: 'px-3 py-2 bg-gray-700 border border-gray-400 rounded-lg text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'mt-1 text-xs text-gray-400',
     error: 'mt-1 text-xs text-red-400',
   },
@@ -24,6 +24,19 @@ const fieldStyles = {
 // eslint-disable-next-line react-refresh/only-export-components -- a pure class helper shared with raw inputs
 export function inputClassName(density = 'compact') {
   return fieldStyles[density].input
+}
+
+// Shared checkbox styling with >= 3.0:1 unchecked border, checked fill, checkmark,
+// and focus-visible ring, while falling back to native rendering in forced-colors mode.
+// eslint-disable-next-line react-refresh/only-export-components -- a pure class helper shared with raw checkboxes
+export function checkboxClassName() {
+  return [
+    'form-checkbox w-4 h-4 shrink-0 appearance-none forced-colors:appearance-auto rounded-sm',
+    'bg-gray-900 border border-gray-500',
+    'checked:bg-cyan-600 checked:border-cyan-600',
+    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400',
+    'disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors',
+  ].join(' ')
 }
 
 const joinClasses = (...parts) => parts.filter(Boolean).join(' ')
@@ -49,6 +62,47 @@ export function FormFieldset({
       <legend className={joinClasses(baseLegendClass, legendClassName)}>{legend}</legend>
       {children}
     </fieldset>
+  )
+}
+
+export function FormCheckbox({
+  id, name, label, hint, error, checked, onChange, disabled = false,
+  className = '', controlClassName = '', labelClassName = '', density = 'compact', ...inputProps
+}) {
+  const generatedId = useId()
+  const checkboxId = id ?? generatedId
+  const hintId = `${checkboxId}-hint`
+  const errorId = `${checkboxId}-error`
+  const styles = fieldStyles[density]
+  return (
+    <div className={className}>
+      <div className="flex items-center gap-2">
+        <input
+          id={checkboxId}
+          name={name}
+          type="checkbox"
+          checked={Boolean(checked)}
+          disabled={disabled}
+          aria-describedby={joinIds(hint && hintId, error && errorId)}
+          aria-invalid={error ? true : undefined}
+          onChange={event => onChange(event.target.checked)}
+          className={joinClasses(checkboxClassName(), controlClassName)}
+          {...inputProps}
+        />
+        <label
+          htmlFor={checkboxId}
+          className={joinClasses(
+            'text-sm text-gray-300 select-none',
+            disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:text-white',
+            labelClassName,
+          )}
+        >
+          {label}
+        </label>
+      </div>
+      {error && <div id={errorId} className={styles.error}>{error}</div>}
+      {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
+    </div>
   )
 }
 

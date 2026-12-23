@@ -4,7 +4,7 @@ import StatusAlert from '../ui/StatusAlert'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
-import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -12,6 +12,14 @@ import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
+const REDACTED_SECRET = '[REDACTED]'
+const endpointOrigin = (endpoint) => {
+  if (typeof endpoint !== 'string' || !endpoint.trim()) return null
+  try {
+    const parsed = new URL(endpoint.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null
+  } catch { return null }
+}
 // Local endpoints (Ollama, LM Studio) authenticate with no key, so only a remote one shows "No key".
 // The whole 127.0.0.0/8 block is loopback, not only 127.0.0.1.
 const isLocalEndpoint = (endpoint) => {
@@ -419,6 +427,10 @@ function ProviderForm({ provider, onClose, onSave }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const pendingLock = useRef(false)
+  // Null when the stored endpoint is missing or unparseable; any valid endpoint then counts as a change.
+  const originalOrigin = endpointOrigin(provider?.endpoint)
+  const hadSavedKey = provider?.apiKey === REDACTED_SECRET
+  const [keyClearedForOriginChange, setKeyClearedForOriginChange] = useState(false)
   const [formData, setFormData] = useState({
     name: provider?.name || '',
     type: 'api',
@@ -429,6 +441,24 @@ function ProviderForm({ provider, onClose, onSave }) {
     timeout: provider?.timeout || 300000,
     enabled: provider?.enabled !== false
   })
+  const currentOrigin = endpointOrigin(formData.endpoint)
+  const originChanged = Boolean(hadSavedKey && currentOrigin && currentOrigin !== originalOrigin)
+
+  const handleEndpointChange = (endpoint) => {
+    const nextOrigin = endpointOrigin(endpoint)
+    const changedOrigin = Boolean(hadSavedKey && nextOrigin && nextOrigin !== originalOrigin)
+    if (changedOrigin && formData.apiKey === REDACTED_SECRET) {
+      setKeyClearedForOriginChange(true)
+      setFormData(prev => ({ ...prev, endpoint, apiKey: '' }))
+      return
+    }
+    if (!changedOrigin && keyClearedForOriginChange && nextOrigin === originalOrigin && formData.apiKey === '') {
+      setKeyClearedForOriginChange(false)
+      setFormData(prev => ({ ...prev, endpoint, apiKey: REDACTED_SECRET }))
+      return
+    }
+    setFormData(prev => ({ ...prev, endpoint }))
+  }
 
   // Local state for textarea input to avoid premature parsing on each keystroke
   const [modelsText, setModelsText] = useState((provider?.models || []).join(', '))
@@ -482,7 +512,6 @@ function ProviderForm({ provider, onClose, onSave }) {
   const apiKeyInputId = useId()
   const availableModelsId = useId()
   const defaultModelId = useId()
-  const enabledCheckboxId = useId()
 
   return (
     <ModalDialog onClose={onClose} dismissible={!pending} labelledBy={headingId} maxWidthClassName="max-w-lg">
@@ -513,7 +542,7 @@ function ProviderForm({ provider, onClose, onSave }) {
             label="Endpoint *"
             type="url"
             value={formData.endpoint}
-            onChange={(endpoint) => setFormData(prev => ({ ...prev, endpoint }))}
+            onChange={handleEndpointChange}
             placeholder="http://localhost:1234/v1"
             required={formData.type === 'api'}
           />
@@ -521,9 +550,13 @@ function ProviderForm({ provider, onClose, onSave }) {
             id={apiKeyInputId}
             density="standard"
             label="API Key"
+            hint={originChanged ? 'Endpoint origin changed. Enter a new API key for this host, or leave blank to clear it.' : undefined}
             type="password"
             value={formData.apiKey}
-            onChange={(apiKey) => setFormData(prev => ({ ...prev, apiKey }))}
+            onChange={(apiKey) => {
+              setKeyClearedForOriginChange(false)
+              setFormData(prev => ({ ...prev, apiKey }))
+            }}
           />
           <FormInput
             id={availableModelsId}
@@ -570,16 +603,11 @@ function ProviderForm({ provider, onClose, onSave }) {
             onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
           />
 
-          <label htmlFor={enabledCheckboxId} className="flex items-center gap-2">
-            <input
-              id={enabledCheckboxId}
-              type="checkbox"
-              checked={formData.enabled}
-              onChange={(e) => setFormData(prev => ({ ...prev, enabled: e.target.checked }))}
-              className="w-4 h-4 rounded-sm border-gray-700 bg-gray-900"
-            />
-            <span className="text-sm text-gray-400">Enabled</span>
-          </label>
+          <FormCheckbox
+            label="Enabled"
+            checked={formData.enabled}
+            onChange={(enabled) => setFormData(prev => ({ ...prev, enabled }))}
+          />
 
           <div className="flex justify-end gap-3 pt-4">
             <Button variant="quiet" onClick={onClose} disabled={pending}>
