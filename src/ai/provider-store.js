@@ -15,7 +15,7 @@ const path = require('path');
 const { atomicWriteSync } = require('../storage/durable-write');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { httpError } = require('../routes/route-utils');
-const { AiEndpointError, createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../gateway/ai-security');
+const { AiEndpointError, REDACTED, createProviderFetch, restoreRedactedValues, scrubSecretText, validateProvider } = require('../gateway/ai-security');
 
 const DEFAULT_SAMPLES_FILE = path.join(__dirname, 'providers.sample.json');
 const PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -35,6 +35,13 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const isLoopbackEndpoint = (endpoint) => {
   if (typeof endpoint !== 'string') return false;
   try { return LOOPBACK_HOSTS.has(new URL(endpoint).hostname); } catch { return false; }
+};
+const parseHttpUrl = (endpoint) => {
+  if (typeof endpoint !== 'string') return null;
+  try {
+    const parsed = new URL(endpoint);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : null;
+  } catch { return null; }
 };
 
 /**
@@ -278,9 +285,19 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       if (!existing) return null;
       // Preserve stored API settings verbatim and discard legacy CLI fields.
       const storedFields = Object.fromEntries(Object.entries(existing).filter(([key]) => API_PROVIDER_FIELDS.includes(key)));
+      /** @type {Record<string, any>} */
       const provider = { ...storedFields, ...pickProviderFields(restoreRedactedValues(body, existing)), id };
       const error = validateProvider(provider);
       if (error) throw httpError(400, error);
+      const existingUrl = parseHttpUrl(existing.endpoint);
+      const nextUrl = parseHttpUrl(provider.endpoint);
+      // An endpoint that cannot be parsed has no known origin, so its key may not move either.
+      if (existing.apiKey && (!existingUrl || !nextUrl || existingUrl.origin !== nextUrl.origin)) {
+        const hasExplicitApiKey = body.apiKey !== undefined && body.apiKey !== REDACTED;
+        if (!hasExplicitApiKey) {
+          throw httpError(400, 'Changing the provider endpoint origin requires providing a new API key or clearing it');
+        }
+      }
       data.providers[id] = provider;
       save(data);
       return provider;
