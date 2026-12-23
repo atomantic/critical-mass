@@ -29,6 +29,7 @@ const CameraFit = ({ fit, controlsRef }) => {
       controls.maxDistance = fit.maxDistance
       controls.target.set(0, 0, 0)
       controls.update()
+      controls.saveState?.()
     }
     invalidate()
   }, [camera, controlsRef, invalidate, px, py, pz, fit.far, fit.minDistance, fit.maxDistance])
@@ -41,7 +42,7 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, active = true, fitCamera = false, livePrice, onBodySelect }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, active = true, fitCamera = false, livePrice, onBodySelect, activeBodyId: controlledActiveBodyId, onActiveBodyChange }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
 
   // A price tick changes only what frame callbacks read; a visible
@@ -86,9 +87,16 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
   const hasHighTier = bodies.some(b => ['sun', 'hypergiant', 'nebula', 'galaxy', 'black_hole'].includes(b.tier))
   const hasBlackHole = bodies.some(b => b.tier === 'black_hole')
 
-  // Pinned tooltip: stays on last-hovered body until a different one is hovered
-  const [activeBodyId, setActiveBodyId] = useState(null)
-  const onBodyHover = useCallback((bodyId) => setActiveBodyId(bodyId), [])
+  // Pinned tooltip: stays on last-hovered or keyboard-highlighted body until replaced or dismissed
+  const [uncontrolledActiveBodyId, setUncontrolledActiveBodyId] = useState(null)
+  const isControlled = controlledActiveBodyId !== undefined
+  const activeBodyId = isControlled ? controlledActiveBodyId : uncontrolledActiveBodyId
+  const setActiveBodyId = useCallback((nextBodyId) => {
+    if (!isControlled) setUncontrolledActiveBodyId(nextBodyId)
+    onActiveBodyChange?.(nextBodyId)
+  }, [isControlled, onActiveBodyChange])
+  const onBodyHover = useCallback((bodyId) => setActiveBodyId(bodyId), [setActiveBodyId])
+  const onCloseTooltip = useCallback(() => setActiveBodyId(null), [setActiveBodyId])
 
   return (
     <>
@@ -140,6 +148,7 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
         bodies={sortedBodies}
         activeBodyId={activeBodyId}
         onBodyHover={onBodyHover}
+        onCloseTooltip={onCloseTooltip}
         onBodySelect={onBodySelect}
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}

@@ -1,14 +1,15 @@
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
-import Button from '../ui/Button'
-import { lazy, memo, useMemo, useRef, Suspense } from 'react'
-import { Pause, Play } from '../icons'
+import { lazy, memo, useId, useMemo, useRef, useState, Suspense } from 'react'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR } from './celestialConstants'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters } from '../../utils/format.mjs'
 import { FormSelect } from '../ui/FormControls'
+import MotionPauseButton from './MotionPauseButton'
+import CelestialCameraToolbar from './CelestialCameraToolbar'
+import CelestialDataTable from './CelestialDataTable'
 
 const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
 
@@ -16,7 +17,7 @@ const EMPTY_BODIES = []
 const EMPTY_ORDERS = []
 
 /**
- * Card wrapper: header, 3D canvas container, and legend.
+ * Card wrapper: header, 3D canvas container, camera toolbar, legend, and data table.
  * `livePrice` (from useLivePrice) is a stable cell, so price ticks reach the
  * scene's glow and tooltip without re-rendering this card. `onBodySelect`
  * makes bodies clickable (and adds a body picker for the keyboard); it toggles
@@ -26,17 +27,19 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
-  const [motionPaused, setMotionPaused] = useMotionPaused()
+  const [motionPaused] = useMotionPaused()
 
   // Mount the WebGL canvas only while the card is near the viewport (releasing
   // its context once scrolled far away), and stop rendering frames while it is
   // off-screen or the tab is hidden. The motion toggle / reduced-motion still
   // win: they never resume motion.
   const canvasBoxRef = useRef(null)
+  const controlsRef = useRef(null)
+  const summaryId = useId()
   const { active: canvasActive, nearView } = useCanvasActive(canvasBoxRef)
   const frameloop = motionPaused || !canvasActive ? 'demand' : 'always'
-
-  const toggleMotionPaused = () => setMotionPaused(!motionPaused)
+  const [activeBodyId, setActiveBodyId] = useState(null)
+  const resolvedActiveBodyId = bodies.some(b => b.id === activeBodyId) ? activeBodyId : null
 
   // Filter open buy orders
   const buyOrders = useMemo(() =>
@@ -79,25 +82,24 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
     return parts.length > 0 ? `Celestial system: ${parts.join(', ')}` : 'Celestial system: no bodies yet'
   }, [tierSummary, buyOrders.length])
 
+  const summaryText = useMemo(() => {
+    const parts = [plural(bodies.length, 'celestial body', 'celestial bodies')]
+    if (buyOrders.length > 0) parts.push(plural(buyOrders.length, 'incoming buy order'))
+    return `3D celestial system showing ${parts.join(' and ')}. Use the camera controls or open View celestial data for the full table.`
+  }, [bodies.length, buyOrders.length])
+
+  const hasSceneContent = bodies.length > 0 || buyOrders.length > 0
+
   return (
     <Card>
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between gap-2 mb-2">
         <h3 className="text-sm font-medium text-gray-400">Celestial System</h3>
         <div className="flex items-center gap-2 text-xs">
           <span className="text-cyan-400 font-mono">{plural(bodies.length, 'body', 'bodies')}</span>
           {buyOrders.length > 0 && (
             <span className="text-gray-400 font-mono">+{buyOrders.length} incoming</span>
           )}
-          <Button
-            type="button"
-            onClick={toggleMotionPaused}
-            aria-pressed={motionPaused}
-            variant="quiet-muted" size="pill" className="pointer-events-auto gap-1 border border-gray-600 hover:border-gray-500"
-            title={motionPaused ? 'Resume motion' : 'Pause motion'}
-          >
-            {motionPaused ? <Play size={12} /> : <Pause size={12} />}
-            <span>{motionPaused ? 'Paused' : 'Pause motion'}</span>
-          </Button>
+          <MotionPauseButton />
         </div>
       </div>
 
@@ -107,7 +109,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
         className="relative w-full rounded-lg overflow-hidden"
         style={{ aspectRatio: '16/10', background: '#0f0f14' }}
       >
-        {bodies.length === 0 && buyOrders.length === 0 ? (
+        {!hasSceneContent ? (
           <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-xs">
             No celestial bodies yet
           </div>
@@ -117,6 +119,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           }>
             <CelestialCanvas
               label={canvasLabel}
+              describedBy={summaryId}
               frameloop={frameloop}
               canvasActive={canvasActive}
               bodies={bodies}
@@ -127,10 +130,19 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
               motionPaused={motionPaused}
               livePrice={livePrice}
               onBodySelect={onBodySelect}
+              controlsRef={controlsRef}
+              activeBodyId={resolvedActiveBodyId}
+              onActiveBodyChange={setActiveBodyId}
             />
           </Suspense>
         )}
       </div>
+
+      {hasSceneContent && (
+        <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+          <CelestialCameraToolbar controlsRef={controlsRef} />
+        </div>
+      )}
 
       {/* Tier legend */}
       <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-2xs">
@@ -170,16 +182,34 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
           {/* The same filter without a pointer: keyboard and screen reader users pick the body here. */}
           <FormSelect
-            className="mt-2 max-w-xs"
+            className="mt-2 max-w-xs pointer-events-auto"
             label="Filter Open Orders by body"
             value={selectedBody?.tpOrderId ?? ''}
             options={bodyOptions}
             onChange={(tpOrderId) => {
               const target = tpOrderId ? selectableBodies.find(b => b.tpOrderId === tpOrderId) : selectedBody
+              setActiveBodyId(tpOrderId && target ? target.id : null)
               if (target) onBodySelect(target)
             }}
           />
         </>
+      )}
+
+      {hasSceneContent && (
+        <CelestialDataTable
+          summaryId={summaryId}
+          summary={[summaryText]}
+          bodies={bodies}
+          buyOrders={buyOrders}
+          maxUsdcDeployed={maxUsdcDeployed}
+          baseCurrency={baseCurrency}
+          quoteCurrency={quoteCurrency}
+          livePrice={livePrice}
+          highlightedBodyId={resolvedActiveBodyId}
+          onHighlightBody={setActiveBodyId}
+          onBodySelect={onBodySelect}
+          selectedTpOrderId={selectedTpOrderId}
+        />
       )}
     </Card>
   )
