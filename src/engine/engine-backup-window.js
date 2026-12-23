@@ -7,6 +7,7 @@ const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 // treats the pause as abandoned, and the retry cadence while writers drain.
 const ABANDON_GRACE_MS = 1_000;
 const RECOVERY_RETRY_MS = 5_000;
+const MAX_CONCURRENT_MARKET_RESTARTS = 4;
 
 /**
  * Quiesce this process's writers for a backup and publish one generation of
@@ -82,31 +83,42 @@ const registerEngineBackupHandlers = (registry, {
   const resumeProducers = async (current) => {
     const producers = pendingProducers;
     if (!producers) return;
-    const remaining = [];
-    const failures = [];
     const ready = current() && !isShuttingDown();
     const drained = ready && producers.marketFunds.length ? (await drainMarketWrites()).drained : ready;
     if (pendingProducers !== producers || producers.cancelled) return;
-    for (const fund of producers.marketFunds) {
-      if (pendingProducers !== producers || producers.cancelled) return;
-      if (!producers.marketFunds.includes(fund)) continue;
-      const { exchange, pair } = fund;
-      const blocked = !current() || isShuttingDown();
-      if (blocked || !drained) {
-        remaining.push(fund);
-        failures.push({ exchange, pair, error: blocked ? 'Backup market-data writer is still paused' : 'Backup market-data writers are still draining', recovering: true });
-        continue;
+    const funds = [...producers.marketFunds];
+    const remainingByIndex = new Array(funds.length);
+    const failureByIndex = new Array(funds.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(MAX_CONCURRENT_MARKET_RESTARTS, funds.length);
+    const worker = async () => {
+      while (nextIndex < funds.length) {
+        if (pendingProducers !== producers || producers.cancelled) return;
+        const index = nextIndex++;
+        const fund = funds[index];
+        if (!producers.marketFunds.includes(fund)) continue;
+        const { exchange, pair } = fund;
+        const blocked = !current() || isShuttingDown();
+        if (blocked || !drained) {
+          remainingByIndex[index] = fund;
+          failureByIndex[index] = { exchange, pair, error: blocked ? 'Backup market-data writer is still paused' : 'Backup market-data writers are still draining', recovering: true };
+          continue;
+        }
+        if (regimeEngines.has(`${exchange}::${pair}`)) continue;
+        let result;
+        try { result = await startMarketService(exchange, pair); }
+        catch (err) { result = { success: false, error: err.message }; }
+        if (pendingProducers !== producers || producers.cancelled) return;
+        if (!result?.success && producers.marketFunds.includes(fund)) {
+          remainingByIndex[index] = fund;
+          failureByIndex[index] = { exchange, pair, error: result?.error || 'No restart acknowledgement' };
+        }
       }
-      if (regimeEngines.has(`${exchange}::${pair}`)) continue;
-      let result;
-      try { result = await startMarketService(exchange, pair); }
-      catch (err) { result = { success: false, error: err.message }; }
-      if (!result?.success && producers.marketFunds.includes(fund)) {
-        remaining.push(fund);
-        failures.push({ exchange, pair, error: result?.error || 'No restart acknowledgement' });
-      }
-    }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
     if (pendingProducers !== producers || producers.cancelled) return;
+    const remaining = remainingByIndex.filter(Boolean);
+    const failures = failureByIndex.filter(Boolean);
     producers.marketFunds = remaining.filter(fund => producers.marketFunds.includes(fund));
     producers.failures = failures.filter(failure => producers.marketFunds.some(fund => fund.exchange === failure.exchange && fund.pair === failure.pair));
     if (current() && !isShuttingDown() && producers.buffers) { resumeBuffers(); producers.buffers = false; }
@@ -260,4 +272,4 @@ const registerEngineBackupHandlers = (registry, {
   };
   return { cancelFund, cancelAll: () => cancelFund() };
 };
-module.exports = { registerEngineBackupHandlers, ABANDON_GRACE_MS, RECOVERY_RETRY_MS };
+module.exports = { registerEngineBackupHandlers, ABANDON_GRACE_MS, RECOVERY_RETRY_MS, MAX_CONCURRENT_MARKET_RESTARTS };

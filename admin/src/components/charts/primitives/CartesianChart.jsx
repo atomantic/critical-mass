@@ -1,5 +1,6 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, pointScale } from '../../../lib/chart-math'
+import ChartDataAlternative from '../ChartDataAlternative'
 import { Axis } from './Axis'
 import { ChartContext } from './chartContext'
 import { ClipRect, Grid } from './Grid'
@@ -44,6 +45,126 @@ function selectTicks(positions, sizes, interval) {
   return kept.reverse()
 }
 
+// Lazy variant of selectTicks for monotonic non-decreasing x-axis positions: formats and
+// measures only candidate indices that can clear the previous kept tick.
+function selectLazyTicks(n, rawX, measure, interval) {
+  if (n === 0) return []
+  const clear = (a, b) => {
+    const ma = measure(a)
+    const mb = measure(b)
+    return Math.abs(mb.center - ma.center) >= (ma.width + mb.width) / 2 + TICK_GAP
+  }
+  const firstAtOrAfter = (start, end, target) => {
+    let lo = start
+    let hi = end
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rawX(mid) < target) lo = mid + 1
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const lastAtOrBefore = (start, end, target) => {
+    let lo = start
+    let hi = end
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rawX(mid) <= target) lo = mid + 1
+      else hi = mid - 1
+    }
+    return hi
+  }
+
+  if (interval === 'preserveStartEnd') {
+    const kept = [0]
+    measure(0)
+    if (n === 1) return kept
+    const endTick = measure(n - 1)
+    const maxRawX = endTick.center - endTick.width / 2 - TICK_GAP
+    const hi = lastAtOrBefore(1, n - 2, maxRawX)
+
+    while (true) {
+      const last = kept[kept.length - 1]
+      const lastTick = measure(last)
+      const minRawX = lastTick.center + lastTick.width / 2 + TICK_GAP
+      const lo = firstAtOrAfter(last + 1, hi, minRawX)
+      if (lo > hi) break
+
+      let guess = Math.min(hi, firstAtOrAfter(lo, hi, lastTick.center + lastTick.width + TICK_GAP))
+      let candidate = -1
+      if (clear(last, guess)) {
+        candidate = guess
+        for (let j = guess - 1; j >= lo; j--) {
+          if (clear(last, j)) candidate = j
+          else break
+        }
+      } else {
+        while (guess < hi) {
+          const g = measure(guess)
+          const nextTarget = lastTick.center + (lastTick.width + g.width) / 2 + TICK_GAP
+          const next = Math.max(guess + 1, firstAtOrAfter(guess + 1, hi, nextTarget))
+          if (next > hi) break
+          guess = next
+          if (clear(last, guess)) {
+            candidate = guess
+            for (let j = guess - 1; j >= lo; j--) {
+              if (clear(last, j)) candidate = j
+              else break
+            }
+            break
+          }
+        }
+      }
+
+      if (candidate === -1 || !clear(candidate, n - 1)) break
+      kept.push(candidate)
+    }
+
+    kept.push(n - 1)
+    return kept
+  }
+
+  const kept = [n - 1]
+  measure(n - 1)
+  while (true) {
+    const last = kept[kept.length - 1]
+    const lastTick = measure(last)
+    const maxRawX = lastTick.center - lastTick.width / 2 - TICK_GAP
+    const hi = lastAtOrBefore(0, last - 1, maxRawX)
+    if (hi < 0) break
+
+    let guess = Math.max(0, lastAtOrBefore(0, hi, lastTick.center - lastTick.width - TICK_GAP))
+    let candidate = -1
+    if (clear(guess, last)) {
+      candidate = guess
+      for (let j = guess + 1; j <= hi; j++) {
+        if (clear(j, last)) candidate = j
+        else break
+      }
+    } else {
+      while (guess > 0) {
+        const g = measure(guess)
+        const nextTarget = lastTick.center - (lastTick.width + g.width) / 2 - TICK_GAP
+        const next = Math.min(guess - 1, lastAtOrBefore(0, guess - 1, nextTarget))
+        if (next < 0) break
+        guess = next
+        if (clear(guess, last)) {
+          candidate = guess
+          for (let j = guess + 1; j <= hi; j++) {
+            if (clear(j, last)) candidate = j
+            else break
+          }
+          break
+        }
+      }
+    }
+
+    if (candidate === -1) break
+    kept.push(candidate)
+  }
+  return kept.reverse()
+}
+
 // Recharts' default orderings: legend entries by value, tooltip rows by series name.
 const sortBy = (items, key) => [...items].sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0))
 
@@ -83,13 +204,25 @@ function resolveSeries(series, data) {
 
 // Hover and keyboard state live here. The static SVG elements are created by
 // Plot and retain their identity through cursor updates.
-function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sampleCount, data, axesLayer, children }) {
+function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, tooltip, geometry, sampleCount, data, axesLayer, children }) {
   const [active, setActive] = useState(null)
   const { plot, x, layers, categoryOf } = geometry
   // sampleCount can shrink while a keyboard-focused tooltip holds an old index.
   const index = active?.index == null || sampleCount === 0
     ? undefined
     : Math.min(active.index, sampleCount - 1)
+  const hasActiveTooltip = Boolean(tooltip && index != null)
+
+  // WCAG 2.2 SC 1.4.13 (SCR39): allow Escape to dismiss hover-triggered tooltips
+  // without moving the pointer or changing keyboard focus.
+  useEffect(() => {
+    if (!hasActiveTooltip) return undefined
+    const onWindowKeyDown = (event) => {
+      if (event.key === 'Escape') setActive(null)
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
+  }, [hasActiveTooltip])
 
   const onMouseMove = (event) => {
     if (!sampleCount) return
@@ -99,8 +232,15 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sample
     setActive({ index: Math.max(0, Math.min(sampleCount - 1, i)), y: plot.y + py })
   }
 
-  // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples.
+  // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples, Escape dismisses.
   const onKeyDown = (event) => {
+    if (event.key === 'Escape') {
+      if (index != null) {
+        event.preventDefault()
+        setActive(null)
+      }
+      return
+    }
     const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!delta || !sampleCount) return
     event.preventDefault()
@@ -109,16 +249,19 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sample
       return { index: Math.max(0, Math.min(sampleCount - 1, from + delta)), y: plot.y + plot.height / 2 }
     })
   }
-  const svgAccessibility = tooltip ? {
+  const svgAccessibility = decorative ? {
+    'aria-hidden': true,
+  } : tooltip ? {
     role: 'application',
     tabIndex: 0,
-    'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples`,
+    'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples and Escape to dismiss`,
+    'aria-describedby': summaryId,
     onKeyDown,
     onBlur: () => setActive(null),
   } : {
-    role: ariaLabel ? 'img' : undefined,
-    'aria-label': ariaLabel,
-    'aria-hidden': ariaLabel ? undefined : true,
+    role: 'img',
+    'aria-label': ariaLabel || 'Chart',
+    'aria-describedby': summaryId,
   }
 
   const payload = index == null ? [] : sortBy(layers
@@ -168,7 +311,7 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, tooltip, geometry, sample
 
 function Plot({
   width, height, data, margin: marginOverride, xAxis = {}, yAxes = [{}], series = [],
-  referenceLines = [], grid, tooltip, legend, underlay, overlay, ariaLabel,
+  referenceLines = [], grid, tooltip, legend, underlay, overlay, ariaLabel, decorative, summaryId,
 }) {
   const clipId = svgId('plot-clip', useId())
   const plotClip = `url(#${clipId})`
@@ -213,12 +356,24 @@ function Plot({
 
     const xFontSize = xAxis.tick?.fontSize ?? FONT_SIZE
     const categoryOf = (i) => (xAxis.dataKey ? data[i]?.[xAxis.dataKey] : i)
-    const labels = data.map((_, i) => (xAxis.tickFormatter ? xAxis.tickFormatter(categoryOf(i), i) : categoryOf(i)))
-    const widths = labels.map((label) => labelWidth(label, xFontSize))
-    // Edge labels slide inward to stay within the plot; collisions use the slid centres.
-    const centers = data.map((_, i) => Math.min(Math.max(x(i), plot.x + widths[i] / 2), plot.x + plot.width - widths[i] / 2))
-    const xTicks = xAxis.hide ? [] : selectTicks(centers, widths, xAxis.interval)
-    const xLabelDx = (i) => (centers[i] === x(i) ? undefined : centers[i] - x(i))
+    const xMeasured = new Map()
+    const measureX = (i) => {
+      let entry = xMeasured.get(i)
+      if (entry) return entry
+      const label = xAxis.tickFormatter ? xAxis.tickFormatter(categoryOf(i), i) : categoryOf(i)
+      const width = labelWidth(label, xFontSize)
+      // Edge labels slide inward to stay within the plot; collisions use the slid centres.
+      const center = Math.min(Math.max(x(i), plot.x + width / 2), plot.x + plot.width - width / 2)
+      entry = { label, width, center }
+      xMeasured.set(i, entry)
+      return entry
+    }
+    const xTicks = xAxis.hide ? [] : selectLazyTicks(data.length, x, measureX, xAxis.interval)
+    const xLabel = (i) => measureX(i).label
+    const xLabelDx = (i) => {
+      const center = measureX(i).center
+      return center === x(i) ? undefined : center - x(i)
+    }
 
     const layers = resolved.map((s) => {
       const scale = y(s.yAxisId)
@@ -239,10 +394,10 @@ function Plot({
         area: s.type === 'area' ? areaPath(shown, { ...shape, y0: (p) => p.y0, y1: (p) => p.y1 }) : null,
       }
     })
-    return { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize, categoryOf }
+    return { axes, plot, x, y, clips, yTicks, layers, xLabel, xTicks, xLabelDx, xFontSize, categoryOf }
   }, [width, svgHeight, data, margin.top, margin.right, margin.bottom, margin.left, xAxis, yAxes, series])
 
-  const { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize } = geometry
+  const { axes, plot, x, y, clips, yTicks, layers, xLabel, xTicks, xLabelDx, xFontSize } = geometry
   const context = useMemo(() => ({ plot, x, y }), [plot, x, y])
   const axesLayer = (
     <>
@@ -264,7 +419,7 @@ function Plot({
           transform={`translate(0,${plot.y + plot.height})`}
           scale={x}
           ticks={xTicks}
-          format={(i) => labels[i]}
+          format={xLabel}
           labelDx={xLabelDx}
           stroke={xAxis.stroke ?? AXIS_STROKE}
           textFill={xAxis.tick?.fill ?? xAxis.stroke ?? AXIS_STROKE}
@@ -300,7 +455,7 @@ function Plot({
 
   return (
     <ChartContext.Provider value={context}>
-      <InteractiveSvg width={width} svgHeight={svgHeight} ariaLabel={ariaLabel}
+      <InteractiveSvg width={width} svgHeight={svgHeight} ariaLabel={ariaLabel} decorative={decorative} summaryId={summaryId}
         tooltip={tooltip} geometry={geometry} sampleCount={data.length} data={data} axesLayer={axesLayer}>
         <ClipRect id={clipId} x={plot.x} y={plot.y} width={plot.width} height={plot.height} />
         <g clipPath={clips() ? plotClip : undefined}>{underlay}</g>
@@ -336,10 +491,29 @@ function Plot({
  * `height` is a pixel height or "100%" of the parent. `ariaLabel` names the
  * interactive chart or exposes a static chart as a named image.
  */
-export function CartesianChart({ height, ...props }) {
+export function CartesianChart({ height, dataAlternative, decorative = false, ...props }) {
+  const summaryId = useId()
+  const hasDataAlternative = Boolean(dataAlternative)
   return (
-    <Responsive height={height} className="relative">
-      {(size) => <Plot {...size} {...props} />}
-    </Responsive>
+    <>
+      <Responsive height={height} className="relative">
+        {(size) => (
+          <Plot
+            {...size}
+            {...props}
+            decorative={decorative}
+            summaryId={hasDataAlternative ? summaryId : undefined}
+          />
+        )}
+      </Responsive>
+      {hasDataAlternative && (
+        <ChartDataAlternative
+          summaryId={summaryId}
+          summary={dataAlternative.summary}
+          getTables={dataAlternative.getTables}
+          pageSize={dataAlternative.pageSize}
+        />
+      )}
+    </>
   )
 }

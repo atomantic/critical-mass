@@ -114,7 +114,7 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrenc
 
 // `maxIntervalMs`: the maximum wait in force from the status (Cash Pacing may
 // stretch it); the configured value when the status does not carry one.
-export default function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, aggressiveness, entryMode, ladder, autoSwitch, entryBlock, maxIntervalMs, quoteCurrency = 'USD' }) {
+function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, aggressiveness, entryMode, ladder, autoSwitch, entryBlock, maxIntervalMs, quoteCurrency = 'USD' }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   const maxWaitMs = Number.isFinite(maxIntervalMs) ? maxIntervalMs : fieldValue(config, 'maxIntervalMs')
   return (
@@ -177,3 +177,5 @@ export default function LiveStatusBar({ asset, market, position, config, prevPri
 
   )
 }
+
+export default React.memo(LiveStatusBar)

@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { memo, Fragment, useState, useId } from 'react'
@@ -50,6 +51,7 @@ async function readTrades(options) {
 }
 
 function TradeHistory() {
+  const headingId = useId()
   const costId = useId()
   const returnId = useId()
   const directionId = useId()
@@ -168,7 +170,7 @@ function TradeHistory() {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <History size={16} className="text-emerald-400" />
-          <h2 className="text-sm font-semibold">Trade History</h2>
+          <h2 id={headingId} className="text-sm font-semibold">Trade History</h2>
           {summary && (
             <span className="text-xs text-gray-400">{plural(summary.count, "trade")}</span>
           )}
@@ -354,8 +356,8 @@ function TradeHistory() {
       {!loaded ? (
         !loadError && <LoadingState message="Loading trades..." className="text-xs text-center py-4" />
       ) : trades.length > 0 ? (
-        <div className="relative overflow-x-auto max-h-96">
-          <table className="w-full text-xs">
+        <ScrollableTableRegion aria-labelledby={headingId} className="relative max-h-96">
+          <table aria-labelledby={headingId} className="w-full text-xs">
             <thead>
               <tr className="text-gray-400 border-b border-gray-700">
                 <th scope="col" className="text-left py-1 pr-1">Date</th>
@@ -436,7 +438,7 @@ function TradeHistory() {
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       ) : (
         <div className="text-gray-400 text-xs text-center py-4">No trades recorded yet</div>
       )}

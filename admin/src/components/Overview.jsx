@@ -2,6 +2,8 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
+import StatusBadge from './ui/StatusBadge'
+import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -103,25 +105,6 @@ const TICK_BATCH_MS = 1000
 
 // Three.js loads only when a fund card with celestial bodies renders.
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
-
-const getEngineStatus = (isRunning, isDryRun, lifecycle, engineDown) => {
-  if (lifecycle === 'closed') {
-    return { label: 'Closed', color: 'bg-gray-700', textColor: 'text-gray-400' }
-  }
-  if (engineDown) {
-    return { label: 'Unreachable', color: 'bg-orange-700', textColor: 'text-orange-200' }
-  }
-  if (lifecycle === 'draining') {
-    return { label: 'Draining', color: 'bg-yellow-700', textColor: 'text-yellow-200', pulse: true }
-  }
-  if (isRunning) {
-    return isDryRun
-      ? { label: 'Dry-Run', color: 'bg-purple-600', textColor: 'text-purple-100', pulse: true }
-      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
-      : { label: 'Running', color: 'bg-green-600', textColor: 'text-green-100', pulse: true }
-  }
-  return { label: 'Stopped', color: 'bg-gray-600', textColor: 'text-gray-300' }
-}
 
 // Each keyed observer can settle independently while Overview derives totals
 // and closed/active grouping from the current list of funds.
@@ -554,7 +537,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 }
 
 const FundCard = memo(function FundCard({ retryFund, ...card }) {
-  const engineStatus = getEngineStatus(card.isRunning, card.isDryRun, card.lifecycle, card.engineDown)
+  const engineStatus = getEngineStatusBadge(
+    { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
+    { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
+  )
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
   const healthColor = HEALTH_COLORS[card.healthMode]?.text || 'text-gray-400'
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
@@ -583,9 +569,9 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               Status stale
             </span>
           )}
-          <span className={`text-xs px-2 py-0.5 rounded-sm ${engineStatus.color} ${engineStatus.textColor} ${engineStatus.pulse ? 'animate-pulse' : ''}`}>
+          <StatusBadge tone={engineStatus.tone} pulse={engineStatus.pulse}>
             {engineStatus.label}
-          </span>
+          </StatusBadge>
         </div>
       </Link>
 

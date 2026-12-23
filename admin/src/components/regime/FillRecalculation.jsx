@@ -1,11 +1,11 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
 
-export default function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency }) {
+function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
@@ -142,3 +142,5 @@ export default function FillRecalculation({ asset, exchange, pairQuery, fetchSta
     </>
   )
 }
+
+export default memo(FillRecalculation)

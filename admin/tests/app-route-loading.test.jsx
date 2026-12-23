@@ -106,8 +106,10 @@ it('recovers from a failed route with an alert and a Reload page button', async 
 it('remounts the fund page when the fund changes', async () => {
   mount('/coinbase/BTC-USDC')
   await screen.findByText('Regime dashboard coinbase/BTC-USDC')
+  expect(document.title).toBe('Fund Dashboard - coinbase/BTC-USDC - Critical Mass Admin')
   window.history.pushState({}, '', '/coinbase/ETH-USDC')
   await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')) })
   await screen.findByText('Regime dashboard coinbase/ETH-USDC')
+  expect(document.title).toBe('Fund Dashboard - coinbase/ETH-USDC - Critical Mass Admin')
   await waitFor(() => expect(mocks.mounts).toEqual(['coinbase/BTC-USDC', 'coinbase/ETH-USDC']))
 })

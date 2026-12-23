@@ -6,6 +6,7 @@ import { BarChart3 } from '../icons'
 import useCandleData from '../../hooks/useCandleData'
 import { floorBucketTimestamp } from '../../utils/candleSync.mjs'
 import { AXIS_TICK, GRID } from './chartUtils'
+import { describeSeries, isNum, summarizeSeries } from './chartDataText'
 import { BTC_TOOLTIP_STYLE } from './chartStyles'
 import { CartesianChart } from './primitives/CartesianChart'
 import AtomokuCloudRenderer from './AtomokuCloudRenderer'
@@ -197,6 +198,74 @@ function BTCPriceChart({
     label: ref.label ? { value: ref.label, fontSize: 10, fill: ref.labelFill || ref.stroke } : undefined,
   })), [referenceLines])
 
+  const dataAlternative = useMemo(() => {
+    if (!displayData.length) return null
+    const formatLabel = label => label || 'unknown time'
+    const formatPriceCell = v => (isNum(v) && v > 0 ? formatBTCPrice(v) : 'missing')
+    const startLabel = formatLabel(displayData[0].label)
+    const endLabel = formatLabel(displayData[displayData.length - 1].label)
+    const priceSummary = summarizeSeries(displayData, 'price', 'label')
+    const summary = [
+      `${displayData.length} ${defaultInterval} candles from ${startLabel} to ${endLabel}.`,
+      describeSeries('Price', priceSummary, formatBTCPrice, formatLabel),
+    ]
+    if (overlay) {
+      const overlaySummary = summarizeSeries(displayData, 'overlayPrice', 'label')
+      if (overlaySummary.present > 0) {
+        summary.push(describeSeries(overlay.label, overlaySummary, formatBTCPrice, formatLabel))
+      }
+    }
+    if (referenceLines.length > 0) {
+      const levels = referenceLines.map(ref => (ref.label ? `${ref.label} (${formatBTCPrice(ref.y)})` : formatBTCPrice(ref.y)))
+      summary.push(`Reference levels: ${levels.join(', ')}.`)
+    }
+    const overlayColumns = [
+      ...(overlay ? [{ key: 'overlayPrice', label: overlay.label }] : []),
+      ...(showVwap ? [{ key: 'vwap', label: SERIES_LABELS.vwap }] : []),
+      ...(showBollinger ? [
+        { key: 'bollingerUpper', label: SERIES_LABELS.bollingerUpper },
+        { key: 'bollingerMiddle', label: SERIES_LABELS.bollingerMiddle },
+        { key: 'bollingerLower', label: SERIES_LABELS.bollingerLower },
+      ] : []),
+      ...(showAtomoku ? [
+        { key: 'atomokuConv', label: SERIES_LABELS.atomokuConv },
+        { key: 'atomokuBase', label: SERIES_LABELS.atomokuBase },
+        { key: 'atomokuLead1', label: SERIES_LABELS.atomokuLead1 },
+        { key: 'atomokuLead2', label: SERIES_LABELS.atomokuLead2 },
+        { key: 'atomokuLagging', label: SERIES_LABELS.atomokuLagging },
+      ] : []),
+    ]
+    const columns = [
+      { key: 'time', label: 'Time' },
+      { key: 'open', label: 'Open' },
+      { key: 'high', label: 'High' },
+      { key: 'low', label: 'Low' },
+      { key: 'close', label: 'Close' },
+      ...overlayColumns,
+    ]
+    return {
+      summary,
+      getTables: () => [{
+        caption: `BTC ${defaultInterval} OHLC and overlay values (${displayData.length} candles)`,
+        columns,
+        rows: displayData,
+        formatRow: d => {
+          const row = {
+            time: formatLabel(d.label),
+            open: formatPriceCell(d.open ?? d.haOpen),
+            high: formatPriceCell(d.high ?? d.haHigh),
+            low: formatPriceCell(d.low ?? d.haLow),
+            close: formatPriceCell(d.price ?? d.haClose),
+          }
+          for (const col of overlayColumns) {
+            row[col.key] = formatPriceCell(d[col.key])
+          }
+          return row
+        },
+      }],
+    }
+  }, [displayData, defaultInterval, overlay, showVwap, showBollinger, showAtomoku, referenceLines])
+
   return (
     <div className={`bg-gray-800 rounded-lg p-4 border border-gray-700 ${className || ''}`}>
       <div className="flex items-center gap-2 mb-3">
@@ -238,6 +307,7 @@ function BTCPriceChart({
               {showAtomoku && <AtomokuCloudRenderer data={displayData} />}
             </>}
             overlay={signalAnnotations?.length > 0 && <SignalAnnotationRenderer data={displayData} />}
+            dataAlternative={dataAlternative}
           />
         </div>
       )}

@@ -1,6 +1,7 @@
 import { quoteFormatters } from '../utils/format.mjs'
 import { Link } from '../lib/router'
 import { plural } from '../utils/plural.mjs'
+import StatusBadge from './ui/StatusBadge'
 
 // Closed fund summary link. Flex-wrap + min-w-0/break-words keep identity and
 // result summary inside the card at any container width.
@@ -28,7 +29,7 @@ function ClosedFundCard({ card, icon, iconClass }) {
             {formatMoney(card.realizedPnL, { signed: true })}
           </span>
         )}
-        <span className="px-1.5 py-0.5 rounded-sm bg-gray-700 text-gray-400">Closed</span>
+        <StatusBadge tone="muted" size="compact">Closed</StatusBadge>
       </div>
     </Link>
   )
