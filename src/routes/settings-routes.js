@@ -9,7 +9,7 @@ const {
   finalizeBackup,
   createBackup,
   listBackups,
-  listFundStateBackups,
+  listFundStateBackupsAsync,
   deleteBackup,
   pruneBackups,
   applyStagedAsync,
@@ -143,7 +143,7 @@ module.exports = (app, deps) => {
 
   app.get('/api/backups', asyncRoute(async (req, res) => {
     const backups = await listBackups();
-    const fundStateBackups = listFundStateBackups({ cached: true });
+    const fundStateBackups = await listFundStateBackupsAsync({ cached: true });
     const config = getBackupConfig();
     res.json({ success: true, backups, fundStateBackups, config, schedulerStatus: getBackupSchedulerStatus?.() ?? null });
   }));

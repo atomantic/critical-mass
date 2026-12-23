@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { atomicWriteSync, fsyncFile } = require('../src/storage/durable-write');
+const { atomicWriteSync, fsyncFile, fsyncFileAsync } = require('../src/storage/durable-write');
+const { fsyncDirAsync } = require('../src/storage/fsync-dir');
 
 const fixture = (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'durable-write-')));
@@ -139,4 +140,38 @@ test('restore preserves staged permissions for a new destination under a stricte
   }
   assert.equal(fs.statSync(path.join(dataDir, 'new.json')).mode & 0o777, 0o640);
   assert.equal(fs.readFileSync(path.join(dataDir, 'new.json'), 'utf8'), '{"restored":true}');
+});
+
+test('fsyncFileAsync flushes an existing file and rejects on missing files', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'async-file');
+  fs.writeFileSync(file, 'async-bytes');
+  await fsyncFileAsync(file);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'async-bytes');
+  await assert.rejects(() => fsyncFileAsync(path.join(dir, 'missing')), { code: 'ENOENT' });
+});
+
+for (const code of ['EINVAL', 'EPERM']) {
+  test(`fsyncDirAsync tolerates unsupported directory fsync ${code}`, async (t) => {
+    const dir = fixture(t);
+    const open = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (...args) => {
+      const handle = await open.apply(fs.promises, args);
+      handle.sync = async () => { throw Object.assign(new Error(`unsupported ${code}`), { code }); };
+      return handle;
+    });
+    await assert.doesNotReject(() => fsyncDirAsync(dir));
+  });
+}
+
+test('fsyncDirAsync propagates real directory flush errors unless ignoreAllErrors is set', async (t) => {
+  const dir = fixture(t);
+  const open = fs.promises.open;
+  t.mock.method(fs.promises, 'open', async (...args) => {
+    const handle = await open.apply(fs.promises, args);
+    handle.sync = async () => { throw Object.assign(new Error('disk error'), { code: 'EIO' }); };
+    return handle;
+  });
+  await assert.rejects(() => fsyncDirAsync(dir), { code: 'EIO' });
+  await assert.doesNotReject(() => fsyncDirAsync(dir, { ignoreAllErrors: true }));
 });
