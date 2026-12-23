@@ -2,8 +2,9 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import Card from '../ui/Card'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import { FormInput } from '../ui/FormControls'
+import StatusAlert from '../ui/StatusAlert'
 import IconButton from '../ui/IconButton'
-import { inputClassName } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
@@ -202,13 +203,12 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
           {/* Unaccounted Fills Section */}
           <div className="bg-gray-900/40 rounded-lg p-3">
             <h3 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
-            <div className="flex items-center gap-2 mb-3">
-              <input
-                aria-label="Start Date for Unaccounted Fills"
+            <div className="flex flex-wrap items-end gap-2 mb-3">
+              <FormInput
+                label="Start Date"
                 type="date"
                 value={startDate}
-                onChange={(e) => setTypedDate({ fund: tradesUrl, value: e.target.value })}
-                className={inputClassName('compact')}
+                onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
               />
               <Button
                 onClick={fetchUnaccounted}
@@ -226,10 +226,16 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             </div>
 
             {error && (
-              <div className="mb-2 p-2 rounded-sm text-xs bg-red-900/30 border border-red-700/50 text-red-400">
+              <StatusAlert
+                tone="error"
+                size="compact"
+                className="mb-2"
+                action={
+                  <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="inline">&times;</IconButton>
+                }
+              >
                 {error}
-                <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="inline" className="ml-2">&times;</IconButton>
-              </div>
+              </StatusAlert>
             )}
 
             {dismissedOrderIds.length > 0 && (

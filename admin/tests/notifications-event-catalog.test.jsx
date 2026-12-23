@@ -42,7 +42,7 @@ const setup = async () => {
   return api
 }
 
-const groupOf = async (name) => (await screen.findByRole('heading', { name: new RegExp(`^${name}`) })).parentElement
+const groupOf = async (name) => screen.findByRole('group', { name: new RegExp(`^${name}`) })
 
 it('renders the eight formerly unmutable event types, on by default, each with its own label', async () => {
   await setup()
@@ -55,7 +55,7 @@ it('renders the eight formerly unmutable event types, on by default, each with i
 it('renders no Simple DCA heading', async () => {
   await setup()
   await groupOf('Critical')
-  expect(screen.queryByRole('heading', { name: /^Simple DCA/ })).toBeNull()
+  expect(screen.queryByRole('group', { name: /^Simple DCA/ })).toBeNull()
 })
 
 it('never renders the legacy keys and strips them on save, while a new switch is sent', async () => {

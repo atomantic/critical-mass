@@ -1,4 +1,4 @@
-import { FormInput } from '../ui/FormControls'
+import { FormFieldset, FormInput } from '../ui/FormControls'
 import { SectionCard } from '../ui/SectionCard'
 import DisclosureCard from '../ui/DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
@@ -8,10 +8,11 @@ import { TIERS as CELESTIAL_TIERS, formatTierCapitalRange } from '../../../../sh
 
 // Each card places its groups alongside its own conditions and explanatory copy.
 // Ungrouped fields render in declaration order in the card's main input grid.
-function fieldsFor(card, { regimeConfig, handleRegimeChange, baseCurrency, quoteCurrency }) {
+function fieldsFor(card, { regimeConfig, handleRegimeChange, baseCurrency, quoteCurrency, fieldErrors }) {
   return (group) => REGIME_FIELDS.filter(field => field.editable && field.card === card && field.group === group)
     .map(field => <RegimeField key={field.key} field={field} value={fieldValue(regimeConfig, field.key)}
-      onChange={value => handleRegimeChange(field.key, value)} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />)
+      onChange={value => handleRegimeChange(field.key, value)} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency}
+      error={fieldErrors?.[field.key]} />)
 }
 
 export function VolatilityClockCard(props) {
@@ -163,24 +164,36 @@ export function MacroRegimeCard(props) {
             {fields()}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <div className="bg-green-900/15 border border-green-800/30 rounded-sm p-3">
-              <div className="text-xs text-green-400 font-medium mb-2">Accumulation (buying dips harder)</div>
+            <FormFieldset
+              variant="card"
+              legend="Accumulation (buying dips harder)"
+              className="bg-green-900/15 border-green-800/30"
+              legendClassName="text-green-400"
+            >
               <div className="grid grid-cols-3 gap-2">
                 {fields('accumulation')}
               </div>
-            </div>
-            <div className="bg-yellow-900/15 border border-yellow-800/30 rounded-sm p-3">
-              <div className="text-xs text-yellow-400 font-medium mb-2">Markup (uptrend — reduce exposure)</div>
+            </FormFieldset>
+            <FormFieldset
+              variant="card"
+              legend="Markup (uptrend — reduce exposure)"
+              className="bg-yellow-900/15 border-yellow-800/30"
+              legendClassName="text-yellow-400"
+            >
               <div className="grid grid-cols-3 gap-2">
                 {fields('markup')}
               </div>
-            </div>
-            <div className="bg-red-900/15 border border-red-800/30 rounded-sm p-3">
-              <div className="text-xs text-red-400 font-medium mb-2">Decline (capitulation — conservative)</div>
+            </FormFieldset>
+            <FormFieldset
+              variant="card"
+              legend="Decline (capitulation — conservative)"
+              className="bg-red-900/15 border-red-800/30"
+              legendClassName="text-red-400"
+            >
               <div className="grid grid-cols-3 gap-2">
                 {fields('decline')}
               </div>
-            </div>
+            </FormFieldset>
           </div>
           <div className="mt-2 text-xs text-gray-400">
             RANGING mode uses 1.0x for all multipliers (passthrough). Score range: -100 to +100. Thresholds must be ordered: decline &lt; accumulation &lt; markup.

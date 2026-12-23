@@ -185,7 +185,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
                           </div>
                         )}
-                        {notice?.error && <div role="alert" className="text-red-400">{notice.error}</div>}
+                        {!formOpen && notice?.error && <div role="alert" className="text-red-400">{notice.error}</div>}
                         {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
                         {formOpen && (
                           <div className="mt-1 flex flex-wrap items-end gap-2">
@@ -196,6 +196,8 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               rawNumber
                               value={recoveryForm.value}
                               onChange={(value) => setRecoveryForm(prev => ({ ...prev, value }))}
+                              error={notice?.error || undefined}
+                              errorRole="alert"
                               controlClassName="font-mono"
                             />
                             <Button

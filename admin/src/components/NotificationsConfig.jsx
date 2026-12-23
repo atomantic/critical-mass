@@ -4,11 +4,11 @@ import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
-import { DurationInput, FormInput } from './ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
+import StatusAlert from './ui/StatusAlert'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
-import { CHECKBOX_TARGET } from './ui/touchTarget'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
@@ -133,16 +133,20 @@ function NotificationsConfig() {
       />
 
       {error && (
-        <div className="p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-          <span>Settings may be out of date: {error}</span>
-          <Button
-            onClick={reload}
-            disabled={saving}
-            variant="warning" size="sm" className="font-medium"
-          >
-            Refresh
-          </Button>
-        </div>
+        <StatusAlert
+          tone="warning"
+          action={
+            <Button
+              onClick={reload}
+              disabled={saving}
+              variant="warning" size="sm" className="font-medium"
+            >
+              Refresh
+            </Button>
+          }
+        >
+          Settings may be out of date: {error}
+        </StatusAlert>
       )}
 
       {/* Stats bar */}
@@ -292,25 +296,25 @@ function NotificationsConfig() {
           <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
-              <div key={group}>
-                <h3 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h3>
+              <FormFieldset
+                key={group}
+                legend={group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}
+                legendClassName="uppercase tracking-wider mb-2"
+              >
                 {group === 'Critical' && (
                   <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (
-                    <label key={evt.key} className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-sm cursor-pointer hover:text-white text-gray-300">
-                      <input
-                        type="checkbox"
-                        checked={config.events[evt.key] !== false}
-                        onChange={e => updateEvent(evt.key, e.target.checked)}
-                        className={`${CHECKBOX_TARGET} rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0`}
-                      />
-                      {evt.label}
-                    </label>
+                    <FormCheckbox
+                      key={evt.key}
+                      label={evt.label}
+                      checked={config.events[evt.key] !== false}
+                      onChange={checked => updateEvent(evt.key, checked)}
+                    />
                   ))}
                 </div>
-              </div>
+              </FormFieldset>
             ))}
           </div>
         </Card>

@@ -1,10 +1,10 @@
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
+import StatusAlert from './ui/StatusAlert'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
-import { FormInput, FormSelect } from './ui/FormControls'
-import { CHECKBOX_TARGET } from './ui/touchTarget'
+import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useState, useRef } from 'react'
@@ -353,17 +353,22 @@ function BackupRestore() {
         <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-            <span>Backup list may be out of date: {error}</span>
-            <Button
-              variant="warning"
-              size="sm"
-              className="font-medium"
-              onClick={reload}
-            >
-              Refresh
-            </Button>
-          </div>
+          <StatusAlert
+            tone="warning"
+            className="mb-4"
+            action={
+              <Button
+                variant="warning"
+                size="sm"
+                className="font-medium"
+                onClick={reload}
+              >
+                Refresh
+              </Button>
+            }
+          >
+            Backup list may be out of date: {error}
+          </StatusAlert>
         )}
 
         <fieldset disabled={saving} className="min-w-0">
@@ -421,16 +426,16 @@ function BackupRestore() {
             </div>
 
             {/* Include price cache */}
-            <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-sm cursor-pointer hover:text-white text-gray-300">
-              <input
-                type="checkbox"
-                checked={config.includePriceCache}
-                onChange={e => setField('includePriceCache', e.target.checked)}
-                className={`${CHECKBOX_TARGET} rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0`}
-              />
-              Include price cache files
-              <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
-            </label>
+            <FormCheckbox
+              label={
+                <>
+                  Include price cache files{' '}
+                  <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
+                </>
+              }
+              checked={config.includePriceCache}
+              onChange={checked => setField('includePriceCache', checked)}
+            />
           </div>
 
         </fieldset>

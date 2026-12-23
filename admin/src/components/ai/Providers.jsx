@@ -1,10 +1,10 @@
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import RetryBanner from '../ui/RetryBanner'
+import StatusAlert from '../ui/StatusAlert'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
-import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -322,12 +322,16 @@ export default function AIProviders() {
                 </div>
 
                 {testResults[provider.id] && !testResults[provider.id].testing && (
-                  <div className={`mt-2 text-sm ${testResults[provider.id].success ? 'text-green-400' : 'text-red-400'}`}>
+                  <StatusAlert
+                    tone={testResults[provider.id].success ? 'success' : 'error'}
+                    variant="inline"
+                    className="mt-2 text-sm"
+                  >
                     {testResults[provider.id].success
                       ? `Available${testResults[provider.id].version ? ` (${testResults[provider.id].version})` : ''}`
                       : `${testResults[provider.id].error}`
                     }
-                  </div>
+                  </StatusAlert>
                 )}
               </div>
 
@@ -508,7 +512,6 @@ function ProviderForm({ provider, onClose, onSave }) {
   const apiKeyInputId = useId()
   const availableModelsId = useId()
   const defaultModelId = useId()
-  const enabledCheckboxId = useId()
 
   return (
     <ModalDialog onClose={onClose} dismissible={!pending} labelledBy={headingId} maxWidthClassName="max-w-lg">
@@ -600,16 +603,11 @@ function ProviderForm({ provider, onClose, onSave }) {
             onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
           />
 
-          <label htmlFor={enabledCheckboxId} className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
-            <input
-              id={enabledCheckboxId}
-              type="checkbox"
-              checked={formData.enabled}
-              onChange={(e) => setFormData(prev => ({ ...prev, enabled: e.target.checked }))}
-              className={`${CHECKBOX_TARGET} rounded-sm border-gray-700 bg-gray-900`}
-            />
-            <span className="text-sm text-gray-400">Enabled</span>
-          </label>
+          <FormCheckbox
+            label="Enabled"
+            checked={formData.enabled}
+            onChange={(enabled) => setFormData(prev => ({ ...prev, enabled }))}
+          />
 
           <div className="flex justify-end gap-3 pt-4">
             <Button variant="quiet" onClick={onClose} disabled={pending}>

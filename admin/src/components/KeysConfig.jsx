@@ -6,6 +6,7 @@ import PageHeader from './ui/PageHeader'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { FormInput } from './ui/FormControls'
+import StatusAlert from './ui/StatusAlert'
 import { useState, useEffect, useRef } from 'react'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { plural } from '../utils/plural.mjs'
@@ -334,9 +335,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         </p>
 
         {loadError && (
-          <div className="mb-4 p-3 rounded-lg bg-red-900/50 border border-red-700 text-red-200">
+          <StatusAlert tone="error" className="mb-4">
             {loadError}
-          </div>
+          </StatusAlert>
         )}
 
         <div className="space-y-4">
