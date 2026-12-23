@@ -26,7 +26,7 @@ function OwnMissingFills({ own, exchange, pair }) {
   )
 }
 
-export default function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair }) {
+function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair }) {
   const own = fillDrift?.own
   const hasOwnMissing = own?.orders > 0
   const hasLedgerGap = coverage?.hasLedgerGap === true
@@ -70,3 +70,5 @@ export default function PositionCoverageBanner({ coverage, fillDrift, asset, exc
     </div>
   )
 }
+
+export default React.memo(PositionCoverageBanner)

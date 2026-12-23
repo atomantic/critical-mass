@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import { shareStructure } from '../src/utils/structuralShare.mjs'
 import { mockApi } from './fixtures/vitestApi'
@@ -8,15 +8,42 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 
 // Render counters: the real leaf components are kept (including their real
 // React.memo comparison); only the inner render function is wrapped to count.
-const renders = vi.hoisted(() => ({ filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null }))
+const initialRenders = () => ({
+  filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null,
+  stoppedBanner: 0, authDeniedBanner: 0, buysPausedBanner: 0, positionCoverageBanner: 0,
+  legacyDcaPanel: 0, tpOptimizer: 0, sizeOptimizer: 0, fillTimeStats: 0, riskLimits: 0,
+  macroRegime: 0, longTermBias: 0, ladderPanel: 0, placementIntents: 0, fillRecalculation: 0,
+  cancelLadderDialog: 0, collapseAllDialog: 0, resumeDrawdownDialog: 0, rollUpDialog: 0,
+  tpSplitDialog: 0, tpEditDialog: 0, dcaConvertDialog: 0,
+})
+const renders = vi.hoisted(() => ({
+  filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null,
+  stoppedBanner: 0, authDeniedBanner: 0, buysPausedBanner: 0, positionCoverageBanner: 0,
+  legacyDcaPanel: 0, tpOptimizer: 0, sizeOptimizer: 0, fillTimeStats: 0, riskLimits: 0,
+  macroRegime: 0, longTermBias: 0, ladderPanel: 0, placementIntents: 0, fillRecalculation: 0,
+  cancelLadderDialog: 0, collapseAllDialog: 0, resumeDrawdownDialog: 0, rollUpDialog: 0,
+  tpSplitDialog: 0, tpEditDialog: 0, dcaConvertDialog: 0,
+}))
 const store = vi.hoisted(() => ({ status: null, socket: null }))
 
-async function counted(path, key, { passthrough = false, onProps } = {}) {
-  const actual = await vi.importActual(path)
-  const Real = actual.default
+function wrapMemoComponent(Real, key, { passthrough = false, onProps } = {}) {
   const Inner = Real.type ?? Real
   const Counted = (props) => { renders[key] += 1; onProps?.(props); return passthrough ? Inner(props) : null }
-  return { ...actual, default: Real.type ? React.memo(Counted, Real.compare) : Counted }
+  return Real.type ? React.memo(Counted, Real.compare) : Counted
+}
+
+async function counted(path, key, options = {}) {
+  const actual = await vi.importActual(path)
+  return { ...actual, default: wrapMemoComponent(actual.default, key, options) }
+}
+
+async function countedNamed(path, entries) {
+  const actual = await vi.importActual(path)
+  const wrapped = { ...actual }
+  for (const [exportName, key, options] of entries) {
+    wrapped[exportName] = wrapMemoComponent(actual[exportName], key, options)
+  }
+  return wrapped
 }
 
 const stableHistory = vi.hoisted(() => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: () => {} }))
@@ -27,9 +54,32 @@ vi.mock('../src/components/charts/RegimePriceChart', () => counted('../src/compo
 vi.mock('../src/components/regime/FilledOrdersSection', () => counted('../src/components/regime/FilledOrdersSection', 'filled', { passthrough: true }))
 vi.mock('../src/components/regime/OpenOrdersTable', () => counted('../src/components/regime/OpenOrdersTable', 'openOrders', { passthrough: true }))
 vi.mock('../src/components/regime/ConfigurationSummary', () => counted('../src/components/regime/ConfigurationSummary', 'config', { passthrough: true }))
+vi.mock('../src/components/regime/StoppedBanner', () => counted('../src/components/regime/StoppedBanner', 'stoppedBanner', { passthrough: true }))
+vi.mock('../src/components/regime/AuthDeniedBanner', () => counted('../src/components/regime/AuthDeniedBanner', 'authDeniedBanner', { passthrough: true }))
+vi.mock('../src/components/regime/BuysPausedBanner', () => counted('../src/components/regime/BuysPausedBanner', 'buysPausedBanner', { passthrough: true }))
+vi.mock('../src/components/regime/PositionCoverageBanner', () => counted('../src/components/regime/PositionCoverageBanner', 'positionCoverageBanner', { passthrough: true }))
+vi.mock('../src/components/regime/LegacyDcaPanel', () => counted('../src/components/regime/LegacyDcaPanel', 'legacyDcaPanel', { passthrough: true }))
+vi.mock('../src/components/regime/TpOptimizerPanel', () => counted('../src/components/regime/TpOptimizerPanel', 'tpOptimizer', { passthrough: true }))
+vi.mock('../src/components/regime/SizeOptimizerPanel', () => counted('../src/components/regime/SizeOptimizerPanel', 'sizeOptimizer', { passthrough: true }))
+vi.mock('../src/components/regime/FillTimeStats', () => counted('../src/components/regime/FillTimeStats', 'fillTimeStats', { passthrough: true }))
+vi.mock('../src/components/regime/RiskLimitsPanel', () => counted('../src/components/regime/RiskLimitsPanel', 'riskLimits', { passthrough: true }))
+vi.mock('../src/components/regime/MacroRegimePanel', () => counted('../src/components/regime/MacroRegimePanel', 'macroRegime', { passthrough: true }))
+vi.mock('../src/components/regime/LongTermBiasPanel', () => counted('../src/components/regime/LongTermBiasPanel', 'longTermBias', { passthrough: true }))
+vi.mock('../src/components/regime/LadderPanel', () => counted('../src/components/regime/LadderPanel', 'ladderPanel', { passthrough: true }))
+vi.mock('../src/components/regime/PlacementIntentsPanel', () => counted('../src/components/regime/PlacementIntentsPanel', 'placementIntents', { passthrough: true }))
+vi.mock('../src/components/regime/FillRecalculation', () => counted('../src/components/regime/FillRecalculation', 'fillRecalculation', { passthrough: true }))
+vi.mock('../src/components/regime/RegimeActionConfirmations', () => countedNamed('../src/components/regime/RegimeActionConfirmations', [
+  ['CancelLadderConfirmation', 'cancelLadderDialog', { passthrough: true }],
+  ['CollapseAllConfirmation', 'collapseAllDialog', { passthrough: true }],
+  ['ResumeDrawdownConfirmation', 'resumeDrawdownDialog', { passthrough: true }],
+  ['RollUpConfirmation', 'rollUpDialog', { passthrough: true }],
+]))
+vi.mock('../src/components/regime/TpSplitDialog', () => counted('../src/components/regime/TpSplitDialog', 'tpSplitDialog', { passthrough: true }))
+vi.mock('../src/components/regime/TpEditDialog', () => counted('../src/components/regime/TpEditDialog', 'tpEditDialog', { passthrough: true }))
+vi.mock('../src/components/regime/DcaConvertDialog', () => counted('../src/components/regime/DcaConvertDialog', 'dcaConvertDialog', { passthrough: true }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => null }))
 
-const config = { productId: 'BTC-USDC', maxCycleBuys: 3, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative' }
+const config = { productId: 'BTC-USDC', maxCycleBuys: 3, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative', macroEnabled: true }
 const aggregates = {
   detailFills: [], fillCount: 5, cycleCount: 1, sellOrderCount: 1, latestCycleId: 'cycle-1',
   totalPnl: 90, totalHoldback: 0.1, detailsTruncated: true,
@@ -43,6 +93,8 @@ const statusAt = (lastPrice, totalAsset = 0.1) => ({
   position: { cycleBuys: 1, totalAsset, totalCostBasis: 5000, avgCostBasis: 50000, realizedPnL: 90, realizedAssetPnL: 0.1 },
   apy: { realizedReturn: 90, reservesValue: lastPrice / 10, priceUnknown: false },
   regime: { mode: 'HARVEST', since: 1 }, health: { mode: 'ACTIVE' }, risk: {},
+  tpOptimizer: { enabled: true, currentConfig: { tpMinPercent: 1, tpMaxPercent: 2, holdbackRatio: 0.2 }, sampleCount: 1 },
+  macro: { mode: 'RANGING', score: 50, emas: { h21: 60000, h50: 59500, h200: 58000, d20: 57000 } },
   pendingOrders: [{ orderId: 'tp-1', type: 'take_profit', side: 'sell', size: 0.01, price: 61000, timestamp: 1, status: 'open' }],
   placementIntents: [], config,
 })
@@ -56,7 +108,7 @@ const snapshot = () => ({ ...renders })
 
 beforeEach(() => {
   store.socket = fakeRealtime({ shared: true, startConnected: true })
-  Object.assign(renders, { filled: 0, volatility: 0, timeline: 0, priceChart: 0, openOrders: 0, config: 0, lastPrice: null })
+  Object.assign(renders, initialRenders())
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
   api = mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
@@ -183,5 +235,62 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     const before = snapshot()
     await push(statusAt(60000))
     expect(snapshot()).toEqual(before)
+  })
+
+  it('a price-only push triggers zero extra renders in price-independent panels and closed dialogs', async () => {
+    await settle()
+    const before = snapshot()
+
+    await push(statusAt(61000))
+    await push(statusAt(61500))
+
+    const after = snapshot()
+    const priceIndependentKeys = [
+      'stoppedBanner', 'authDeniedBanner', 'buysPausedBanner', 'positionCoverageBanner',
+      'legacyDcaPanel', 'tpOptimizer', 'sizeOptimizer', 'fillTimeStats', 'riskLimits',
+      'macroRegime', 'longTermBias', 'ladderPanel', 'placementIntents', 'fillRecalculation',
+      'cancelLadderDialog', 'collapseAllDialog', 'resumeDrawdownDialog', 'rollUpDialog',
+      'tpSplitDialog', 'tpEditDialog', 'dcaConvertDialog',
+    ]
+    for (const key of priceIndependentKeys) {
+      expect(after[key], `${key} should not re-render on price-only pushes`).toBe(before[key])
+    }
+    expect(document.body.textContent).toContain('61,500')
+  })
+
+  it('mutating a panel slice or opening a dialog still re-renders that target and updates the DOM', async () => {
+    await settle()
+    const before = snapshot()
+
+    // Mutate tpOptimizer slice
+    const withNewTp = statusAt(60000)
+    withNewTp.tpOptimizer = { ...withNewTp.tpOptimizer, sampleCount: 4 }
+    await push(withNewTp)
+    expect(renders.tpOptimizer).toBe(before.tpOptimizer + 1)
+    expect(document.body.textContent).toContain('4 cycles')
+    expect(renders.macroRegime).toBe(before.macroRegime)
+    expect(renders.ladderPanel).toBe(before.ladderPanel)
+
+    // Mutate macro slice
+    const beforeMacro = snapshot()
+    const withNewMacro = { ...withNewTp, macro: { ...withNewTp.macro, mode: 'MARKUP', score: 78 } }
+    await push(withNewMacro)
+    expect(renders.macroRegime).toBe(beforeMacro.macroRegime + 1)
+    expect(document.body.textContent).toContain('Markup (78)')
+    expect(renders.tpOptimizer).toBe(beforeMacro.tpOptimizer)
+    expect(renders.ladderPanel).toBe(beforeMacro.ladderPanel)
+
+    // Mutate config slice (affects LadderPanel)
+    const beforeConfig = snapshot()
+    const withNewConfig = { ...withNewMacro, config: { ...withNewMacro.config, maxCycleBuys: 5 } }
+    await push(withNewConfig)
+    expect(renders.ladderPanel).toBeGreaterThan(beforeConfig.ladderPanel)
+
+    // Open CancelLadderConfirmation dialog via button click
+    const beforeDialog = snapshot()
+    fireEvent.click(screen.getByRole('button', { name: /Cancel Ladder/ }))
+    expect(renders.cancelLadderDialog).toBe(beforeDialog.cancelLadderDialog + 1)
+    expect(screen.getByText('Cancel ladder orders?')).toBeTruthy()
+    expect(renders.collapseAllDialog).toBe(beforeDialog.collapseAllDialog)
   })
 })

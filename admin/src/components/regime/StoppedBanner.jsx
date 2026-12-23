@@ -2,11 +2,21 @@ import RetryBanner from '../ui/RetryBanner'
 import React from 'react'
 import { STATUS_SILENCE_MESSAGE } from '../../hooks/useFundStatus'
 
-export default function StoppedBanner({ status, unreachable, showStopped = false, onRetry }) {
+function StoppedBanner({
+  status,
+  hasStatus = Boolean(status),
+  isRunning = status?.isRunning,
+  statusSilent = status?.statusSilent,
+  marketStale = status?.market?.stale,
+  hasPriceOrPosition = Boolean(status?.market?.lastPrice > 0 || status?.position?.totalAsset > 0),
+  unreachable,
+  showStopped = false,
+  onRetry,
+}) {
   if (unreachable) {
     let detail = 'Engine status is unavailable'
-    if (status?.statusSilent) detail = STATUS_SILENCE_MESSAGE
-    else if (status) detail = `Showing last known state${status.market?.stale ? ' · prices may be stale' : ''}`
+    if (statusSilent) detail = STATUS_SILENCE_MESSAGE
+    else if (hasStatus) detail = `Showing last known state${marketStale ? ' · prices may be stale' : ''}`
     return (
       <RetryBanner
         variant="inline"
@@ -24,14 +34,14 @@ export default function StoppedBanner({ status, unreachable, showStopped = false
       />
     )
   }
-  if (!showStopped || !status || status.isRunning || !(status.market?.lastPrice > 0 || status.position?.totalAsset > 0)) return null
+  if (!showStopped || !hasStatus || isRunning || !hasPriceOrPosition) return null
   return (
     <div className="bg-red-900/30 border border-red-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
       <span className="text-red-400 text-lg" aria-hidden="true">■</span>
       <div>
         <span className="text-red-300 font-medium text-sm">Engine Stopped</span>
         <span className="text-gray-400 text-xs ml-2">
-          {status.market?.stale
+          {marketStale
             ? 'Price from the last fill · no live market data'
             : 'Live market data streaming · no trading'}
         </span>
@@ -39,3 +49,5 @@ export default function StoppedBanner({ status, unreachable, showStopped = false
     </div>
   )
 }
+
+export default React.memo(StoppedBanner)
