@@ -3,7 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
-import { DurationInput, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -477,7 +477,6 @@ function ProviderForm({ provider, onClose, onSave }) {
   const apiKeyInputId = useId()
   const availableModelsId = useId()
   const defaultModelId = useId()
-  const enabledCheckboxId = useId()
 
   return (
     <ModalDialog onClose={onClose} dismissible={!pending} labelledBy={headingId} maxWidthClassName="max-w-lg">
@@ -565,16 +564,11 @@ function ProviderForm({ provider, onClose, onSave }) {
             onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
           />
 
-          <label htmlFor={enabledCheckboxId} className="flex items-center gap-2">
-            <input
-              id={enabledCheckboxId}
-              type="checkbox"
-              checked={formData.enabled}
-              onChange={(e) => setFormData(prev => ({ ...prev, enabled: e.target.checked }))}
-              className="w-4 h-4 rounded-sm border-gray-700 bg-gray-900"
-            />
-            <span className="text-sm text-gray-400">Enabled</span>
-          </label>
+          <FormCheckbox
+            label="Enabled"
+            checked={formData.enabled}
+            onChange={(enabled) => setFormData(prev => ({ ...prev, enabled }))}
+          />
 
           <div className="flex justify-end gap-3 pt-4">
             <Button variant="quiet" onClick={onClose} disabled={pending}>
