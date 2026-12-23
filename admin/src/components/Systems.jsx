@@ -1,6 +1,6 @@
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
 import useMotionPaused from '../hooks/useMotionPaused'
@@ -11,8 +11,12 @@ import CelestialBody from './celestial/CelestialBody'
 import BlackHole from './celestial/BlackHole'
 import GalaxyBody from './celestial/GalaxyBody'
 import NebulaBody from './celestial/NebulaBody'
+import MotionPauseButton from './celestial/MotionPauseButton'
+import CelestialCameraToolbar from './celestial/CelestialCameraToolbar'
+import CelestialDataTable from './celestial/CelestialDataTable'
+import { handleCameraKeyDown } from './celestial/cameraControls'
 import { TIERS as CELESTIAL_TIERS, formatTierPctRange } from '../../../shared/celestial-tiers.mjs'
-import { TIER_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celestial/celestialConstants'
+import { TIER_COLORS, TIER_TEXT_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celestial/celestialConstants'
 
 const SHOWCASE_BODIES = [
   { id: 'showcase-black_hole', tier: 'black_hole', symbol: 'BTC', costBasis: 25000, tpPrice: 0, mergeCount: 8, assetQty: 0.5, avgPrice: 50000, currentPrice: 65000 },
@@ -60,6 +64,7 @@ const CameraController = ({ targetView, controlsRef }) => {
     if (controls) {
       controls.target.set(0, 0, 0)
       controls.update()
+      controls.saveState?.()
     }
     invalidate()
   }, [targetView, camera, controlsRef, invalidate])
@@ -134,60 +139,111 @@ const TierPreview = ({ tier, body }) => {
 
 const Systems = () => {
   const [{ view, revision }, setSelection] = useState({ view: 'perspective', revision: 0 })
+  const [activeBodyId, setActiveBodyId] = useState(null)
   const controlsRef = useRef(null)
   const showcaseRef = useRef(null)
+  const summaryId = useId()
   const { active, nearView } = useCanvasActive(showcaseRef)
   const [motionPaused] = useMotionPaused()
   const paused = motionPaused || !active
   const selectedBody = TIER_BODIES[view]
 
-  const selectView = (view) => setSelection(previous => ({ view, revision: previous.revision + 1 }))
+  const selectView = (nextView) => setSelection(previous => ({ view: nextView, revision: previous.revision + 1 }))
   const previewTier = (tier) => {
     selectView(tier)
     showcaseRef.current?.focus({ preventScroll: true })
     showcaseRef.current?.scrollIntoView?.({ block: 'nearest' })
   }
+  const handleHighlightBody = (bodyId) => {
+    if (bodyId && selectedBody) selectView('perspective')
+    setActiveBodyId(bodyId)
+  }
+  const showcaseSummary = `Celestial body showcase: ${SHOWCASE_BODIES.length} bodies across ${TIER_ORDER.length} tiers and ${MOCK_BUY_ORDERS.length} incoming buy orders.`
 
   return (
     <div className="space-y-6">
       <PageHeader title="Celestial Body Showcase" description={
         selectedBody
-          ? 'Drag to orbit the selected body. Choose a camera view to return to the full system.'
-          : 'Full hierarchical system with every body type at scale. Drag to orbit, scroll to zoom, right-click to pan.'
+          ? 'Drag or use the camera controls to orbit the selected body. Choose a camera view to return to the full system.'
+          : 'Full hierarchical system with every body type at scale. Drag, scroll, or use the camera controls and keyboard shortcuts to navigate.'
       } />
 
-      <div className="flex items-center gap-2">
-        <span className="text-gray-400 text-xs uppercase tracking-wider mr-1">View:</span>
-        {Object.entries(CAMERA_VIEWS).map(([key, cameraView]) => (
-          <Button
-            key={key}
-            onClick={() => selectView(key)}
-            aria-pressed={view === key}
-            variant={view === key ? 'accent' : 'secondary'} size="compact-xs"
-          >
-            {cameraView.name}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-gray-400 text-xs uppercase tracking-wider mr-1">View:</span>
+          {Object.entries(CAMERA_VIEWS).map(([key, cameraView]) => (
+            <Button
+              key={key}
+              onClick={() => selectView(key)}
+              aria-pressed={view === key}
+              variant={view === key ? 'accent' : 'secondary'} size="compact-xs"
+              className="focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
+            >
+              {cameraView.name}
+            </Button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <CelestialCameraToolbar
+            controlsRef={controlsRef}
+            allowZoom={!selectedBody}
+            onReset={() => selectView(view)}
+          />
+          <MotionPauseButton />
+        </div>
       </div>
 
-      <div ref={showcaseRef} tabIndex={-1} role="region" aria-label={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial system preview'} className="rounded-lg overflow-hidden border border-gray-700 bg-gray-900" style={{ aspectRatio: '16/9' }}>
+      <div
+        ref={showcaseRef}
+        tabIndex={-1}
+        role="region"
+        aria-label={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial system preview'}
+        aria-describedby={summaryId}
+        onKeyDown={(event) => handleCameraKeyDown(event, controlsRef, { allowZoom: !selectedBody, onReset: () => selectView(view) })}
+        className="rounded-lg overflow-hidden border border-gray-700 bg-gray-900 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
+        style={{ aspectRatio: '16/9' }}
+      >
         {nearView && (
           <Canvas
             dpr={[1, 1.5]}
             camera={SHOWCASE_CAMERA}
             frameloop={paused ? 'demand' : 'always'}
             gl={{ antialias: false, alpha: false }}
-            onCreated={({ gl }) => gl.setClearColor(CANVAS_BG)}
+            onCreated={({ gl }) => {
+              gl.setClearColor(CANVAS_BG)
+              gl.domElement?.setAttribute?.('aria-describedby', summaryId)
+            }}
           >
             <Suspense fallback={null}>
               {selectedBody
                 ? <SingleBodyScene key={view} body={selectedBody} controlsRef={controlsRef} paused={paused} />
-                : <CelestialScene bodies={SHOWCASE_BODIES} buyOrders={MOCK_BUY_ORDERS} maxUsdcDeployed={MAX_USDC} controlsRef={controlsRef} reducedMotion={paused} />}
+                : (
+                  <CelestialScene
+                    bodies={SHOWCASE_BODIES}
+                    buyOrders={MOCK_BUY_ORDERS}
+                    maxUsdcDeployed={MAX_USDC}
+                    controlsRef={controlsRef}
+                    reducedMotion={paused}
+                    activeBodyId={activeBodyId}
+                    onActiveBodyChange={setActiveBodyId}
+                  />
+                )}
               <CameraController key={revision} targetView={view} controlsRef={controlsRef} />
             </Suspense>
           </Canvas>
         )}
       </div>
+
+      <CelestialDataTable
+        summaryId={summaryId}
+        summary={[showcaseSummary]}
+        bodies={SHOWCASE_BODIES}
+        buyOrders={MOCK_BUY_ORDERS}
+        maxUsdcDeployed={MAX_USDC}
+        baseCurrency="BTC"
+        highlightedBodyId={selectedBody ? null : activeBodyId}
+        onHighlightBody={handleHighlightBody}
+      />
 
       <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 text-sm">
         {TIER_ORDER.map((tier) => (
@@ -199,7 +255,7 @@ const Systems = () => {
       </div>
 
       <div>
-        <h3 className="text-lg font-semibold text-white mb-3">Body Types</h3>
+        <h2 className="text-lg font-semibold text-white mb-3">Body Types</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {TIER_ORDER.map((tier) => {
             const body = TIER_BODIES[tier]
@@ -218,7 +274,7 @@ const Systems = () => {
                     </div>
                     <span
                       className="text-xs font-mono font-medium px-1.5 py-0.5 rounded-sm"
-                      style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
+                      style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_TEXT_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
                     >{TIER_RANGES[tier]}</span>
                   </div>
                   <p className="text-gray-400 text-xs leading-relaxed">

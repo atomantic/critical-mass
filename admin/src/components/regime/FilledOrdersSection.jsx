@@ -2,6 +2,7 @@ import { inputClassName } from '../ui/FormControls'
 import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
+import StatusBadge from '../ui/StatusBadge'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -199,7 +200,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
   return (
     <Card>
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-medium text-gray-400">Filled Orders</h3>
+        <h2 className="text-sm font-medium text-gray-400">Filled Orders</h2>
         <div className="flex items-center gap-3">
           {!isDryRun && (fillAggregates?.fillCount || liveFills?.length) > 0 && (
             <Button
@@ -561,15 +562,12 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
                       >
                         <span className="flex items-center gap-2">
                           <span aria-hidden="true" className={`inline-block transition-transform text-xs text-gray-400 ${isCycleExpanded ? 'rotate-90' : ''}`}>&#9654;</span>
-                          <span className={`px-2 py-0.5 rounded text-xs ${
-                            cycle.cycleId === 'unknown'
-                              ? 'bg-gray-700 text-gray-400'
-                              : isCurrentCycle
-                                ? 'bg-blue-900/50 text-blue-400'
-                                : 'bg-green-900/50 text-green-400'
-                          }`}>
+                          <StatusBadge
+                            tone={cycle.cycleId === 'unknown' ? 'muted' : isCurrentCycle ? 'info' : 'running'}
+                            appearance="soft"
+                          >
                             {cycleLabel}
-                          </span>
+                          </StatusBadge>
                           <span className="text-xs text-gray-400">
                             {plural(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length, 'sell')}, {plural(cycle.buyCount, 'buy')}
                           </span>

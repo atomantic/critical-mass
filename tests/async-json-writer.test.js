@@ -404,3 +404,52 @@ describe('cached tradeLog', () => {
     assert.equal(log.list().length, 1, 'failed add must not pollute cached trade list');
   });
 });
+
+describe('overlapping gateway state changes', () => {
+  it('keeps every trade when adds, edits and deletes arrive together', async (t) => {
+    const dir = makeTempDir(t);
+    const log = createTradeLog({ path: path.join(dir, 'updown-trades.json'), writeJSONAsync });
+    const input = (cost) => ({ cost, returnAmount: cost + 1, exitTime: null });
+    const first = await log.add(input(1));
+
+    const [second, third, edited, removed] = await Promise.all([
+      log.add(input(2)), log.add(input(3)), log.update(first.id, { cost: 10, returnAmount: 25 }), log.remove(2),
+    ]);
+
+    assert.deepEqual([second.id, third.id], [2, 3], 'each trade gets its own id');
+    assert.equal(edited?.pnl, 15);
+    assert.equal(removed, true);
+    assert.deepEqual(log.list().map((trade) => [trade.id, trade.pnl]), [[1, 15], [3, 1]]);
+  });
+
+  it('restarts UpDown on the state saved by the stop, not the older file', async (t) => {
+    const dir = makeTempDir(t);
+    const asyncJsonWriter = createAsyncJsonWriter();
+    const service = createUpDownService({ to: () => ({ emit: () => {} }) }, {
+      readJSON,
+      writeJSON,
+      asyncJsonWriter,
+      DATA_DIR: dir,
+      priceSources: createPriceSources({ candleCache: { getCandles: () => [], isSeeded: () => true }, cryptocomCandles: /** @type {any} */ (null) }),
+      getPriceSource: () => 'coinbase',
+      createScorecard: () => /** @type {any} */ ({
+        start: () => Promise.resolve(),
+        stop() {},
+        getMetrics: () => ({ byWindow: {} }),
+        recordPrediction() {},
+        recordPerpFill() {},
+      }),
+    });
+    t.after(() => service.stop());
+    service.setContract({ target: 100 });
+    await asyncJsonWriter.flush();
+
+    service.setContract({ target: 200 });
+    const stopping = service.stop();
+    await service.start();
+    await stopping;
+
+    assert.equal(service.getStatus().running, true);
+    assert.equal(service.getStatus().contract.target, 200);
+  });
+});

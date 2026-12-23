@@ -401,8 +401,8 @@ const registerUpdownRoutes = (app, deps) => {
     }
   });
 
-  app.post('/api/updown/stop', (req, res) => {
-    updownService.stop();
+  app.post('/api/updown/stop', async (req, res) => {
+    await updownService.stop();
     updownRouteLogger('/api/updown/stop').info('ℹ️ 📊 UpDown service stopped via API', { action: 'stop' });
     res.json({ success: true });
   });

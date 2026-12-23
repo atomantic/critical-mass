@@ -774,6 +774,14 @@ const createUpDownService = (io, deps) => {
   /** A switch owns the lifecycle until it restarts on the new source. */
   const start = async () => {
     if (switching) throw codedError('A price source switch is running; it restarts UpDown when it finishes', 'UPDOWN_SWITCH_BUSY');
+    // startService() reloads the state file, so a save queued by a recent stop
+    // must land first or the reload would bring back older state.
+    if (!running && asyncJsonWriter?.isPending(stateFilePath)) {
+      const generation = lifecycleGeneration;
+      await asyncJsonWriter.flush(stateFilePath).catch(() => {}); // the writer reported the failure
+      if (generation !== lifecycleGeneration) return startPromise; // stopped or started meanwhile
+      return start();
+    }
     return startService();
   };
 

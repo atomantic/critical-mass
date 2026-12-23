@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
@@ -10,7 +11,7 @@ import { formatQuotePrice, isUsdQuote } from '../../utils/format.mjs'
 // (null while closed); `setTp` is its setter, so the dialog needs no per-field
 // callbacks. The initial-focus marker is used when the dialog opens. React's
 // autoFocus handles inputs mounted by a mode switch while it is open.
-export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2, quoteCurrency = 'USD' }) {
+function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2, quoteCurrency = 'USD' }) {
   if (!tp) return null
   const close = () => setTp(null)
   return (
@@ -154,3 +155,5 @@ export default function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, on
     </ModalDialog>
   )
 }
+
+export default memo(TpEditDialog)

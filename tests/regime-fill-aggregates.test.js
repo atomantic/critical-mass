@@ -255,3 +255,43 @@ test('#3052: detail rows carry the holdback-corrected pnl and cost once, so the 
   assert.ok(Math.abs(client.totalPnl - 0.98) < 1e-9, `client total, got ${client.totalPnl}`);
   assert.equal(rows[1].bodyPnl, 1.98, 'the stored annotation is never rewritten');
 });
+
+test('mixed current/missing cycleId sells and multi-partial sells preserve buyKeys placement and precomputed pairing parity', () => {
+  const { pairCycleFills } = require('../shared/cycle-pairing.mjs');
+  const rows = [
+    { tradeId: 'b1', orderId: 'B1', side: 'buy', cycleId: undefined, timestamp: 100, size: 1, price: 100, quoteAmount: 100, sellOrderId: 'S1', isBodyOwned: true },
+    { tradeId: 's1-a', orderId: 'S1', side: 'sell', cycleId: undefined, timestamp: 200, size: 0.3, price: 120, quoteAmount: 36, bodyPnl: 20, holdbackCostCharged: true, isBodyOwned: true },
+    { tradeId: 's1-b', orderId: 'S1', side: 'sell', cycleId: undefined, timestamp: 210, size: 0.2, price: 120, quoteAmount: 24, bodyPnl: 20, holdbackCostCharged: true, isBodyOwned: true },
+    { tradeId: 's1-c', orderId: 'S1', side: 'sell', cycleId: 'current', timestamp: 220, size: 0.3, price: 120, quoteAmount: 36, bodyPnl: 20, holdbackCostCharged: true, isBodyOwned: true },
+    { tradeId: 's1-d', orderId: 'S1', side: 'sell', cycleId: 'current', timestamp: 230, size: 0.2, price: 120, quoteAmount: 24, bodyPnl: 20, holdbackCostCharged: true, isBodyOwned: true },
+    { tradeId: 'b2', orderId: 'B2', side: 'buy', cycleId: 'current', timestamp: 300, size: 1, price: 100, quoteAmount: 100, sellOrderId: 'S2', isBodyOwned: true },
+    { tradeId: 's2-a', orderId: 'S2', side: 'sell', cycleId: 'current', timestamp: 400, size: 1, price: 115, quoteAmount: 115, bodyPnl: 15, holdbackCostCharged: true, isBodyOwned: true },
+  ];
+  const direct = aggregateRegimeFills(rows);
+  const precomputed = aggregateRegimeFills(rows, '', pairCycleFills(rows));
+  assert.deepEqual(precomputed, direct);
+
+  // cycles maps both undefined and 'current' to 'current', while fillCycleGroups keeps 'unknown' separate from 'current'.
+  assert.equal(direct.cycles.length, 1);
+  assert.equal(direct.cycles[0].cycleId, 'current');
+  assert.equal(direct.cycles[0].totalPnl, 35);
+  assert.deepEqual(
+    direct.fillCycleGroups.map(g => [g.cycleId, g.totalPnl, g.minTs, g.maxTs]),
+    [
+      ['current', 15, 300, 400],
+      ['unknown', 20, 100, 230],
+    ],
+  );
+
+  // buyKeys must appear only on the first partial of S1 for each distinct cycleId (undefined -> s1-a, 'current' -> s1-c).
+  const s1Details = direct.detailFills.filter(r => r.orderId === 'S1');
+  assert.deepEqual(
+    s1Details.map(r => [r.tradeId, Array.isArray(r.buyKeys)]),
+    [
+      ['s1-a', true],
+      ['s1-b', false],
+      ['s1-c', true],
+      ['s1-d', false],
+    ],
+  );
+});

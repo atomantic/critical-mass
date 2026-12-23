@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { atomicWriteSync, atomicWrite, fsyncFile } = require('../src/storage/durable-write');
+const { atomicWriteSync, atomicWrite, fsyncFile, fsyncFileAsync } = require('../src/storage/durable-write');
 const { fsyncDirAsync } = require('../src/storage/fsync-dir');
 
 const fixture = (t) => {
@@ -226,24 +226,38 @@ for (const operation of ['writeFile', 'sync', 'rename', 'link']) {
   });
 }
 
-test('fsyncDirAsync ignores EINVAL and EPERM but propagates EIO', async (t) => {
+test('fsyncFileAsync flushes an existing file and rejects on missing files', async (t) => {
   const dir = fixture(t);
-  const origOpen = fs.promises.open;
-  for (const code of ['EINVAL', 'EPERM']) {
+  const file = path.join(dir, 'async-file');
+  fs.writeFileSync(file, 'async-bytes');
+  await fsyncFileAsync(file);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'async-bytes');
+  await assert.rejects(() => fsyncFileAsync(path.join(dir, 'missing')), { code: 'ENOENT' });
+});
+
+for (const code of ['EINVAL', 'EPERM']) {
+  test(`fsyncDirAsync tolerates unsupported directory fsync ${code}`, async (t) => {
+    const dir = fixture(t);
+    const open = fs.promises.open;
     t.mock.method(fs.promises, 'open', async (...args) => {
-      const handle = await origOpen.apply(fs.promises, args);
-      handle.sync = async () => { throw Object.assign(new Error(code), { code }); };
+      const handle = await open.apply(fs.promises, args);
+      handle.sync = async () => { throw Object.assign(new Error(`unsupported ${code}`), { code }); };
       return handle;
     });
-    await fsyncDirAsync(dir);
-    t.mock.restoreAll();
-  }
+    await assert.doesNotReject(() => fsyncDirAsync(dir));
+  });
+}
+
+test('fsyncDirAsync propagates real directory flush errors unless ignoreAllErrors is set', async (t) => {
+  const dir = fixture(t);
+  const open = fs.promises.open;
   t.mock.method(fs.promises, 'open', async (...args) => {
-    const handle = await origOpen.apply(fs.promises, args);
+    const handle = await open.apply(fs.promises, args);
     handle.sync = async () => { throw Object.assign(new Error('disk error'), { code: 'EIO' }); };
     return handle;
   });
   await assert.rejects(() => fsyncDirAsync(dir), { code: 'EIO' });
+  await assert.doesNotReject(() => fsyncDirAsync(dir, { ignoreAllErrors: true }));
 });
 
 test('async FileHandle.sync still validates open handles under skip-fsync', async (t) => {
@@ -254,4 +268,3 @@ test('async FileHandle.sync still validates open handles under skip-fsync', asyn
   await handle.close();
   await assert.rejects(() => handle.sync(), { code: 'EBADF' });
 });
-

@@ -4,7 +4,7 @@
 const { computeFillsWithPnL } = require('../../shared/transactions-regime-pnl.mjs');
 const { sortFills, summarizeFills, paginate } = require('../../shared/transactions-regime-page.mjs');
 const { aggregateRegimeFills } = require('../../shared/regime-fill-aggregates.mjs');
-const { compareCycleIds } = require('../../shared/cycle-pairing.mjs');
+const { compareCycleIds, pairCycleFills } = require('../../shared/cycle-pairing.mjs');
 
 // Page rows contain only table fields. Ledger ownership annotations and raw
 // exchange records remain server-side; accounting still uses the full ledger.
@@ -81,18 +81,26 @@ function parseAggregateQuery(input = {}) {
   return input.revision === undefined ? {} : { revision: input.revision };
 }
 
-function createTransactionsReadView(readFills, readRevision, baseCurrency = '') {
+function createTransactionsReadView(readFills, readRevision, baseCurrency = '', readPairing) {
   let snapshot;
   let recomputations = 0;
   const queries = new Map();
   const currentSnapshot = () => {
     const revision = readRevision();
     if (!snapshot || snapshot.revision !== revision) {
-      snapshot = { revision, fills: readFills(), rows: null, cycleIds: null, aggregates: null };
+      snapshot = { revision, fills: readFills(), pairing: null, rows: null, cycleIds: null, aggregates: null };
       queries.clear();
       recomputations++;
     }
     return snapshot;
+  };
+  const getPairing = snap => {
+    if (!snap.pairing) {
+      snap.pairing = typeof readPairing === 'function'
+        ? readPairing()
+        : pairCycleFills(snap.fills, baseCurrency);
+    }
+    return snap.pairing;
   };
   return {
     query(input, currentPrice) {
@@ -104,7 +112,7 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '') 
       }
       currentSnapshot();
       if (!snapshot.rows) {
-        const rows = computeFillsWithPnL(snapshot.fills, baseCurrency);
+        const rows = computeFillsWithPnL(snapshot.fills, baseCurrency, getPairing(snapshot));
         snapshot.cycleIds = [...new Set(rows.map(row => row.cycleId || 'current'))].sort(compareCycleIds);
         snapshot.rows = rows;
       }
@@ -146,7 +154,7 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '') 
       // Check at the ledger owner, before enrichment or IPC serialization.
       if (query.revision === revision) return { unchanged: true, revision };
       const current = currentSnapshot();
-      if (!current.aggregates) current.aggregates = { ...aggregateRegimeFills(current.fills, baseCurrency), revision: current.revision };
+      if (!current.aggregates) current.aggregates = { ...aggregateRegimeFills(current.fills, baseCurrency, getPairing(current)), revision: current.revision };
       return current.aggregates;
     },
     getRecomputeCount: () => recomputations,

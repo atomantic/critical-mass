@@ -7,7 +7,7 @@ import { describeLegacyDcaCounts } from '../../utils/legacyDca.mjs'
 // Offers Convert DCA while the fund still holds Simple DCA records, whatever
 // its regime position. Convert DCA itself is unchanged: preview, confirm, and
 // the engine-side refusals while running.
-export default function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, retryDcaState, handlePreviewConvert }) {
+function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, retryDcaState, handlePreviewConvert }) {
   // Only for an engine known to be stopped: an unread status is not "stopped".
   if (isRunning !== false) return null
   const counts = dcaState ? countLegacyDcaRecords(dcaState) : null
@@ -46,3 +46,5 @@ export default function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, ret
     </section>
   )
 }
+
+export default React.memo(LegacyDcaPanel)

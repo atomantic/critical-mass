@@ -40,7 +40,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
 
   return (
     <div className="bg-gray-900/40 rounded-lg p-3">
-      <h4 className="text-xs font-medium text-purple-400 mb-2 flex items-center gap-2">
+      <h3 className="text-xs font-medium text-purple-400 mb-2 flex items-center gap-2">
         Tracked Manual Trades
         <Button
           onClick={onRefresh}
@@ -49,7 +49,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
         >
           {loading ? '...' : 'Refresh'}
         </Button>
-      </h4>
+      </h3>
 
       {error && (
         <p role="alert" className="mb-2 text-xs text-red-400">{error}</p>
@@ -64,15 +64,15 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           <table className="w-full text-xs">
             <thead>
               <tr className="text-gray-400 text-left">
-                <th className="px-2 py-1">Status</th>
-                <th className="px-2 py-1">Type</th>
-                <th className="px-2 py-1">Anchor</th>
-                <th className="px-2 py-1 text-right">Size ({baseCurrency})</th>
-                <th className="px-2 py-1 text-right">Buy Price</th>
-                <th className="px-2 py-1 text-right">Sell Price</th>
-                <th className="px-2 py-1 text-right">P&L</th>
-                <th className="px-2 py-1">Note</th>
-                <th className="px-2 py-1">Actions</th>
+                <th scope="col" className="px-2 py-1">Status</th>
+                <th scope="col" className="px-2 py-1">Type</th>
+                <th scope="col" className="px-2 py-1">Anchor</th>
+                <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
+                <th scope="col" className="px-2 py-1 text-right">Buy Price</th>
+                <th scope="col" className="px-2 py-1 text-right">Sell Price</th>
+                <th scope="col" className="px-2 py-1 text-right">P&L</th>
+                <th scope="col" className="px-2 py-1">Note</th>
+                <th scope="col" className="px-2 py-1">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -185,7 +185,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
                           </div>
                         )}
-                        {notice?.error && <div role="alert" className="text-red-400">{notice.error}</div>}
+                        {!formOpen && notice?.error && <div role="alert" className="text-red-400">{notice.error}</div>}
                         {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
                         {formOpen && (
                           <div className="mt-1 flex flex-wrap items-end gap-2">
@@ -196,6 +196,8 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               rawNumber
                               value={recoveryForm.value}
                               onChange={(value) => setRecoveryForm(prev => ({ ...prev, value }))}
+                              error={notice?.error || undefined}
+                              errorRole="alert"
                               controlClassName="font-mono"
                             />
                             <Button

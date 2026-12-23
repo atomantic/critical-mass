@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Link, NavLink } from '../../lib/router'
 import { useLocation } from '../../lib/routerContext'
 
@@ -25,7 +26,22 @@ const isFundsPath = (pathname) => {
 
 export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobileSection }) {
   const { pathname } = useLocation()
+  const menuButtonRef = useRef(null)
   const activeFor = (to) => (to === '/' ? isFundsPath(pathname) : undefined)
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        menuButtonRef.current?.focus()
+        onToggleMobileMenu()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [mobileMenuOpen, onToggleMobileMenu])
+
   return (
     <header className="bg-gray-800 border-b border-gray-700">
       <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-2 md:py-4">
@@ -58,16 +74,20 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
               {/* Hamburger menu button for mobile */}
               {/* eslint-disable-next-line no-restricted-syntax -- mobile menu toggle */}
               <button
+                ref={menuButtonRef}
+                type="button"
+                aria-expanded={mobileMenuOpen}
+                aria-controls="mobile-section-nav"
                 onClick={() => onToggleMobileMenu()}
                 className="min-h-11 min-w-11 p-2 text-gray-400 hover:text-white transition-colors inline-flex items-center justify-center"
                 aria-label="Toggle menu"
               >
                 {mobileMenuOpen ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 ) : (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
                   </svg>
                 )}
@@ -92,7 +112,7 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
 
         {/* Mobile menu dropdown */}
         {mobileMenuOpen && (
-          <nav aria-label="Sections" className="lg:hidden mt-2 pt-2 border-t border-gray-700 flex flex-col gap-1">
+          <nav id="mobile-section-nav" aria-label="Sections" className="lg:hidden mt-2 pt-2 border-t border-gray-700 flex flex-col gap-1">
             {SECTION_LINKS.map(({ to, label }) => (
               <NavLink
                 key={to}

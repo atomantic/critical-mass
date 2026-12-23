@@ -456,14 +456,17 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
 
   /** Poll for newly completed 1m bars every intervalMs; returns a stop function. */
   let timer = null;
-  const stop = () => {
+  const halt = () => {
     if (timer) clearInterval(timer);
     timer = null;
     if (dirty) save();
+  };
+  const stop = () => {
+    halt();
     if (asyncJsonWriter) return asyncJsonWriter.flush(statePath);
   };
   const start = (intervalMs = 15_000) => {
-    stop();
+    halt();
     const run = () => {
       try { step(); } catch (err) { logger?.warn?.(`⚠️ 📊 ${label} step failed err=${err.message}`, { action: 'up-dip-step', error: err.message }); }
     };

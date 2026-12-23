@@ -15,24 +15,30 @@
  * real fsync.
  */
 const fs = require('fs');
+const util = require('util');
 
-const { fstatSync } = fs;
+const { fstatSync, fstat } = fs;
 fs.fsyncSync = (fd) => {
   fstatSync(fd);
 };
-
+const fstatAsync = util.promisify(fstat);
+/** @type {typeof fs.fsync} */
+const skipFsync = Object.assign(
+  (fd, callback) => {
+    fstat(fd, (err) => callback(err));
+  },
+  {
+    __promisify__: async (fd) => {
+      await fstatAsync(fd);
+    },
+  },
+);
+fs.fsync = skipFsync;
 const originalOpen = fs.promises.open;
-let patchedFileHandleSync = false;
 fs.promises.open = async (...args) => {
-  const handle = await originalOpen.apply(fs.promises, args);
-  if (!patchedFileHandleSync && handle) {
-    const proto = Object.getPrototypeOf(handle);
-    if (proto && typeof proto.sync === 'function') {
-      proto.sync = async function sync() {
-        await this.stat();
-      };
-      patchedFileHandleSync = true;
-    }
-  }
+  const handle = await Reflect.apply(originalOpen, fs.promises, args);
+  handle.sync = async () => {
+    await handle.stat();
+  };
   return handle;
 };

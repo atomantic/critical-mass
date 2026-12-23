@@ -28,8 +28,8 @@ const fsyncDir = (dir, { ignoreAllErrors = false } = {}) => {
 };
 
 /**
- * Asynchronously flush directory metadata after creating or renaming entries.
- * Matches fsyncDir error handling semantics.
+ * Flush directory metadata asynchronously after creating or renaming entries.
+ * Matches fsyncDir's EINVAL/EPERM and ignoreAllErrors contract.
  * @param {string} dir - Directory to flush
  * @param {{ignoreAllErrors?: boolean}} [options]
  * @returns {Promise<void>}
@@ -40,15 +40,13 @@ const fsyncDirAsync = async (dir, { ignoreAllErrors = false } = {}) => {
     handle = await fs.promises.open(dir, 'r');
     await handle.sync();
   } catch (err) {
-    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
-    if (!ignoreAllErrors && code !== 'EINVAL' && code !== 'EPERM') throw err;
+    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
   } finally {
     if (handle !== undefined) {
       try {
         await handle.close();
       } catch (err) {
-        const code = /** @type {NodeJS.ErrnoException} */ (err).code;
-        if (!ignoreAllErrors && code !== 'EINVAL' && code !== 'EPERM') throw err;
+        if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
       }
     }
   }

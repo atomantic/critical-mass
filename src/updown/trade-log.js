@@ -21,6 +21,22 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
   /** @type {{ signature: string, data: { trades: any[], nextId: number } } | null} */
   let cache = null;
 
+  // Writes are async, so each read-modify-write must finish before the next one
+  // reads. Without this, two requests at once could reuse an id or drop a trade.
+  /** @type {Promise<unknown>} */
+  let tail = Promise.resolve();
+  /**
+   * @template {any[]} A
+   * @template R
+   * @param {(...args: A) => Promise<R>} mutate
+   * @returns {(...args: A) => Promise<R>}
+   */
+  const serialized = (mutate) => (...args) => {
+    const run = tail.then(() => mutate(...args));
+    tail = run.catch(() => {});
+    return run;
+  };
+
   const parseFile = () => {
     const content = fs.readFileSync(tradesPath, 'utf8');
     if (content && content.trim() !== '') {
@@ -190,7 +206,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     return true;
   };
 
-  return { list, summary: () => summarize(list()), summarize, has, get, add, update, remove };
+  return { list, summary: () => summarize(list()), summarize, has, get, add: serialized(add), update: serialized(update), remove: serialized(remove) };
 };
 
 module.exports = { createTradeLog };

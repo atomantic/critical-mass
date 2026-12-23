@@ -1,15 +1,18 @@
 import { useState } from 'react'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { DurationInput, FormInput, FormSelect, inputClassName } from '../src/components/ui/FormControls'
+import { checkboxClassName, DurationInput, FormCheckbox, FormInput, FormSelect, inputClassName } from '../src/components/ui/FormControls'
+import ToggleSwitch from '../src/components/ui/ToggleSwitch'
 import RegimeField from '../src/components/config/RegimeField'
 import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 
 const tokens = (className) => className.split(/\s+/)
 
 describe('inputClassName', () => {
-  it.each(['compact', 'standard'])('has the focus ring and invalid border and no width for %s', (density) => {
+  it.each(['compact', 'standard'])('has high-contrast border, focus ring, invalid border, and no width for %s', (density) => {
     const classes = tokens(inputClassName(density))
+    expect(classes).toContain('border-gray-400')
+    expect(classes).not.toContain('border-gray-600')
     expect(classes).toContain('focus-visible:ring-2')
     expect(classes).toContain('focus-visible:ring-blue-400')
     expect(classes).toContain('aria-invalid:border-red-500')
@@ -19,6 +22,68 @@ describe('inputClassName', () => {
   it('defaults to compact', () => {
     expect(inputClassName()).toBe(inputClassName('compact'))
     expect(inputClassName('standard')).not.toBe(inputClassName('compact'))
+  })
+})
+
+describe('checkboxClassName and FormCheckbox', () => {
+  it('provides >= 3.0:1 unchecked border, checked fill, focus ring, and forced-colors fallback', () => {
+    const classes = tokens(checkboxClassName())
+    expect(classes).toContain('appearance-none')
+    expect(classes).toContain('forced-colors:appearance-auto')
+    expect(classes).toContain('bg-gray-900')
+    expect(classes).toContain('border')
+    expect(classes).toContain('border-gray-500')
+    expect(classes).toContain('checked:bg-cyan-600')
+    expect(classes).toContain('checked:border-cyan-600')
+    expect(classes).toContain('focus-visible:outline-hidden')
+    expect(classes).toContain('focus-visible:ring-2')
+    expect(classes).toContain('focus-visible:ring-blue-400')
+  })
+
+  it('wires native checkbox, label, hint, and boolean onChange callback', () => {
+    const onChange = vi.fn()
+    render(<FormCheckbox name="dryRun" label="Start in dry-run" hint="No real orders" checked={false} onChange={onChange} />)
+    const checkbox = screen.getByRole('checkbox', { name: 'Start in dry-run' })
+    expect(checkbox.tagName).toBe('INPUT')
+    expect(checkbox.type).toBe('checkbox')
+    expect(checkbox.checked).toBe(false)
+    expect(checkbox.getAttribute('name')).toBe('dryRun')
+    const hintId = checkbox.getAttribute('aria-describedby')
+    expect(hintId).toBeTruthy()
+    expect(document.getElementById(hintId)?.textContent).toBe('No real orders')
+    for (const c of tokens(checkboxClassName())) expect(tokens(checkbox.className)).toContain(c)
+
+    fireEvent.click(checkbox)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(true)
+  })
+})
+
+describe('ToggleSwitch', () => {
+  it('renders high-contrast unchecked track, default cyan-600 checked track, and focus-visible ring', () => {
+    const { rerender } = render(<ToggleSwitch label="Auto mode" checked={false} onChange={() => {}} />)
+    const button = screen.getByRole('switch', { name: 'Auto mode' })
+    expect(tokens(button.className)).toContain('focus-visible:outline-hidden')
+    expect(tokens(button.className)).toContain('focus-visible:ring-2')
+    expect(tokens(button.className)).toContain('focus-visible:ring-blue-400')
+
+    const track = button.firstElementChild
+    const thumb = track.firstElementChild
+    expect(tokens(track.className)).toContain('bg-gray-700')
+    expect(tokens(track.className)).toContain('border-gray-500')
+    expect(tokens(thumb.className)).toContain('bg-white')
+
+    rerender(<ToggleSwitch label="Auto mode" checked={true} onChange={() => {}} />)
+    expect(tokens(track.className)).toContain('bg-cyan-600')
+    expect(tokens(thumb.className)).toContain('bg-white')
+  })
+
+  it('uses a dark thumb on bright warning tracks such as bg-yellow-500', () => {
+    render(<ToggleSwitch label="Dry Run" checked={true} colorOn="bg-yellow-500" onChange={() => {}} />)
+    const button = screen.getByRole('switch', { name: 'Dry Run' })
+    const track = button.firstElementChild
+    const thumb = track.firstElementChild
+    expect(tokens(track.className)).toContain('bg-yellow-500')
+    expect(tokens(thumb.className)).toContain('bg-gray-900')
   })
 })
 

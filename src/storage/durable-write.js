@@ -13,6 +13,15 @@ const fsyncFile = (file) => {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 };
 
+/** Flush existing file bytes asynchronously without changing its contents or permissions.
+ * @param {string} file
+ * @returns {Promise<void>}
+ */
+const fsyncFileAsync = async (file) => {
+  const handle = await fs.promises.open(file, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+};
+
 /**
  * Publish flushed bytes atomically, then flush the directory entry. A failure
  * after publication can leave the new bytes visible; transaction callers own
@@ -98,4 +107,4 @@ const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exc
   }
 };
 
-module.exports = { fsyncFile, atomicWriteSync, atomicWrite };
+module.exports = { fsyncFile, fsyncFileAsync, atomicWriteSync, atomicWrite };

@@ -105,6 +105,7 @@ const { pairCycleFills, mergeConsumedBy, sumConsumedBy, sumBaseFeeCashflow } = r
  * @param {Map<string, Fill>|Fill[]} fills - the ledger rows; `.values()` must
  *   yield a fresh iterator on every call
  * @param {string} [baseCurrency] - Fund base, used to distinguish fees in other assets
+ * @param {import('../../shared/cycle-pairing.mjs').CyclePairing} [precomputedPairing]
  * @returns {{realizedPnL: number, realizedAssetPnL: number, heldOpenAssetQty: number, ledgerNetAsset: number, ledgerCash: import('../types').LedgerCash, unpairedSellQty: number, untrackedSellQty: number}}
  */
 /**
@@ -175,11 +176,16 @@ const cashRealizedPnL = (position, held) => {
   return roundUSDC(cash.netCash + (held.cost || 0));
 };
 
-const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
+/**
+ * @param {Map<string, any>|any[]} fills
+ * @param {string} [baseCurrency]
+ * @param {import('../../shared/cycle-pairing.mjs').CyclePairing} [precomputedPairing]
+ */
+const computeRealizedFromCyclePairs = (fills, baseCurrency, precomputedPairing) => {
   // Pairing and per-sell pnl/holdback come from the shared rule set the
   // dashboard's Filled Orders rows also use (issue #697), so realizedPnL is
   // the sum of those rows. The fund total shown is cashRealizedPnL.
-  const pairing = pairCycleFills(fills.values(), baseCurrency);
+  const pairing = precomputedPairing || pairCycleFills(fills.values(), baseCurrency);
 
   // Held-open quantity is each paired buy's `openQty`
   // (shared/cycle-pairing.mjs), so the server and the Filled Orders view
@@ -253,10 +259,11 @@ const computeRealizedFromCyclePairs = (fills, baseCurrency) => {
  * @param {Map<string, Fill>|Fill[]} fills
  * @param {Iterable<string>} sellOrderIds
  * @param {string} [baseCurrency]
+ * @param {import('../../shared/cycle-pairing.mjs').CyclePairing} [precomputedPairing]
  * @returns {Map<string, number|null>}
  */
-const realizedPnlBySell = (fills, sellOrderIds, baseCurrency) => {
-  const { sells } = pairCycleFills(fills.values(), baseCurrency);
+const realizedPnlBySell = (fills, sellOrderIds, baseCurrency, precomputedPairing) => {
+  const { sells } = precomputedPairing || pairCycleFills(fills.values(), baseCurrency);
   /** @type {Map<string, number|null>} */
   const result = new Map();
   for (const orderId of sellOrderIds) {
