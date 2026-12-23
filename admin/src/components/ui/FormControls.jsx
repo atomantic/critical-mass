@@ -1,4 +1,4 @@
-import NumberInput from './NumberInput'
+import NumberInput, { INVALID_NUMBER_MESSAGE } from './NumberInput'
 import { useId, useRef, useState } from 'react'
 import useNumericDraft from '../../hooks/useNumericDraft'
 import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../../utils/duration.mjs'
@@ -8,11 +8,13 @@ const fieldStyles = {
     label: 'block text-xs text-gray-400 mb-1',
     input: 'px-2 py-1.5 bg-gray-700 border border-gray-400 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'text-2xs text-gray-400 mt-0.5 leading-tight',
+    error: 'text-2xs text-red-400 mt-0.5 leading-tight',
   },
   standard: {
     label: 'block text-sm font-medium text-gray-300 mb-1',
     input: 'px-3 py-2 bg-gray-700 border border-gray-400 rounded-lg text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
     hint: 'mt-1 text-xs text-gray-400',
+    error: 'mt-1 text-xs text-red-400',
   },
 }
 
@@ -38,14 +40,39 @@ export function checkboxClassName() {
 }
 
 const joinClasses = (...parts) => parts.filter(Boolean).join(' ')
+const joinIds = (...ids) => ids.filter(Boolean).join(' ') || undefined
+
+export function FormFieldset({
+  legend,
+  children,
+  variant = 'plain',
+  padding = 'p-3',
+  className = '',
+  legendClassName = '',
+  ...fieldsetProps
+}) {
+  const baseClass = variant === 'card'
+    ? joinClasses('min-w-0 rounded-sm border', padding)
+    : 'min-w-0 border-0 p-0'
+  const baseLegendClass = variant === 'card'
+    ? 'px-1 text-xs font-medium'
+    : 'w-full p-0 text-sm font-medium text-gray-400'
+  return (
+    <fieldset className={joinClasses(baseClass, className)} {...fieldsetProps}>
+      <legend className={joinClasses(baseLegendClass, legendClassName)}>{legend}</legend>
+      {children}
+    </fieldset>
+  )
+}
 
 export function FormCheckbox({
-  id, name, label, hint, checked, onChange, disabled = false,
+  id, name, label, hint, error, checked, onChange, disabled = false,
   className = '', controlClassName = '', labelClassName = '', density = 'compact', ...inputProps
 }) {
   const generatedId = useId()
   const checkboxId = id ?? generatedId
   const hintId = `${checkboxId}-hint`
+  const errorId = `${checkboxId}-error`
   const styles = fieldStyles[density]
   return (
     <div className={className}>
@@ -56,7 +83,8 @@ export function FormCheckbox({
           type="checkbox"
           checked={Boolean(checked)}
           disabled={disabled}
-          aria-describedby={hint ? hintId : undefined}
+          aria-describedby={joinIds(hint && hintId, error && errorId)}
+          aria-invalid={error ? true : undefined}
           onChange={event => onChange(event.target.checked)}
           className={joinClasses(checkboxClassName(), controlClassName)}
           {...inputProps}
@@ -72,22 +100,28 @@ export function FormCheckbox({
           {label}
         </label>
       </div>
+      {error && <div id={errorId} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
   )
 }
 
 export function FormInput({
-  id, name, label, hint, value, onChange, type = 'text', className = '', controlClassName = '',
-  readOnly = false, density = 'compact', rawNumber = false, multiline = false, ...inputProps
+  id, name, label, hint, error, errorRole, value, onChange, type = 'text', className = '', controlClassName = '',
+  readOnly = false, density = 'compact', rawNumber = false, multiline = false,
+  'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
 }) {
   const generatedId = useId()
   const inputId = id ?? generatedId
   const hintId = `${inputId}-hint`
+  const errorId = `${inputId}-error`
   const styles = fieldStyles[density]
   const numeric = type === 'number' && !rawNumber
   const Control = multiline ? 'textarea' : numeric ? NumberInput : 'input'
   const decimalText = numeric && density === 'compact'
+  const describedBy = numeric
+    ? joinIds(ariaDescribedBy, hint && hintId)
+    : joinIds(ariaDescribedBy, hint && hintId, error && errorId)
   return (
     <div className={className}>
       <label htmlFor={inputId} className={styles.label}>{label}</label>
@@ -96,30 +130,39 @@ export function FormInput({
         name={name}
         type={multiline ? undefined : decimalText ? 'text' : type}
         inputMode={decimalText ? 'decimal' : undefined}
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={describedBy}
+        aria-invalid={error ? true : ariaInvalid}
         value={value ?? ''}
         readOnly={readOnly}
         onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
         className={joinClasses('w-full', inputClassName(density), controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
+        {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
         {...inputProps}
       />
+      {!numeric && error && <div id={errorId} role={errorRole} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
   )
 }
 
-export function FormSelect({ id, name, label, hint, value, onChange, options, className = '', controlClassName = '', density = 'compact', ...inputProps }) {
+export function FormSelect({
+  id, name, label, hint, error, errorRole, value, onChange, options, className = '', controlClassName = '',
+  density = 'compact', 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
+}) {
   const generatedId = useId()
   const selectId = id ?? generatedId
   const hintId = `${selectId}-hint`
+  const errorId = `${selectId}-error`
   const styles = fieldStyles[density]
+  const describedBy = joinIds(ariaDescribedBy, hint && hintId, error && errorId)
   return (
     <div className={className}>
       <label htmlFor={selectId} className={styles.label}>{label}</label>
       <select
         id={selectId}
         name={name}
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={describedBy}
+        aria-invalid={error ? true : ariaInvalid}
         value={value ?? options[0]?.value}
         onChange={event => onChange(event.target.value)}
         className={joinClasses('w-full', inputClassName(density), controlClassName)}
@@ -129,6 +172,7 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
           <option key={opt.value} value={opt.value}>{opt.label}</option>
         ))}
       </select>
+      {error && <div id={errorId} role={errorRole} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
   )
@@ -138,10 +182,15 @@ export function FormSelect({ id, name, label, hint, value, onChange, options, cl
 // always milliseconds, so the saved payload is unchanged. Like FormInput's
 // number mode it keeps the raw text while editing and commits only complete
 // numbers.
-export function DurationInput({ name, label, hint, value, onChange, className = '', density = 'compact' }) {
+export function DurationInput({
+  id, name, label, hint, error, errorRole, value, onChange, className = '', density = 'compact',
+  'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid,
+}) {
   const styles = fieldStyles[density]
-  const inputId = useId()
+  const generatedId = useId()
+  const inputId = id ?? generatedId
   const hintId = `${inputId}-hint`
+  const errorId = `${inputId}-error`
   const [unit, setUnit] = useState(() => pickDurationUnit(value))
   const pickedRef = useRef(false)
   const emittedRef = useRef(value)
@@ -160,6 +209,8 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
     }
   }
   const display = text ?? msToDisplay(value, unit)
+  const activeError = invalid ? INVALID_NUMBER_MESSAGE : error
+  const describedBy = joinIds(ariaDescribedBy, hint && hintId, activeError && errorId)
   return (
     <div className={className}>
       <label htmlFor={inputId} className={styles.label}>{label}</label>
@@ -169,8 +220,8 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
           name={name}
           type="text"
           inputMode="decimal"
-          aria-describedby={hint ? hintId : undefined}
-          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          aria-invalid={activeError ? true : ariaInvalid}
           value={display}
           onChange={e => edit(e.target)}
           onBlur={endEdit}
@@ -185,6 +236,7 @@ export function DurationInput({ name, label, hint, value, onChange, className = 
           {DURATION_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
         </select>
       </div>
+      {activeError && <div id={errorId} role={errorRole} className={styles.error}>{activeError}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
   )

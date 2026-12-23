@@ -4,11 +4,13 @@ const BRIGHT_TRACK_RE = /\bbg-(?:yellow|amber|lime)-[2-5]00\b/
 
 // Accessible on/off switch (44px tap target). `onChange` receives the next value.
 export default function ToggleSwitch({
-  name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint,
+  name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint, error,
 }) {
   const labelId = useId()
   const hintId = `${labelId}-hint`
   const checkedThumbColor = thumbColorOn ?? (BRIGHT_TRACK_RE.test(colorOn) ? 'bg-gray-900' : 'bg-white')
+  const errorId = `${labelId}-error`
+  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
   return (
     <div className="flex flex-col items-start gap-1 text-sm">
       <div className="flex items-center gap-2">
@@ -19,7 +21,8 @@ export default function ToggleSwitch({
           name={name}
           aria-checked={checked}
           aria-labelledby={labelId}
-          aria-describedby={hint ? hintId : undefined}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : undefined}
           onClick={() => onChange(!checked)}
           disabled={disabled}
           className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
@@ -33,6 +36,7 @@ export default function ToggleSwitch({
           </span>
         </button>
       </div>
+      {error && <div id={errorId} className="text-2xs text-red-400 leading-tight">{error}</div>}
       {hint && <div id={hintId} className="text-2xs text-gray-400 leading-tight">{hint}</div>}
     </div>
   )

@@ -15,13 +15,13 @@ function boundsHint(field) {
   return `Use ${field.allowZero ? '0 or ' : ''}${range}${unit}.`
 }
 
-export default function RegimeField({ field, value, onChange, quoteCurrency, baseCurrency, preset = false }) {
+export default function RegimeField({ field, value, onChange, quoteCurrency, baseCurrency, preset = false, error }) {
   const tokens = { baseCurrency, quoteCurrency, default: field.default, min: field.min, max: field.max,
     minMinutes: field.min / 60000, maxMinutes: field.max / 60000, minSeconds: field.min / 1000 }
   const format = text => text?.replace(/\{(\w+)\}/g, (_, key) => String(tokens[key]))
   const label = format(field.label) + (field.labelDetail && !preset ? ` (${field.labelDetail})` : '')
   const hint = [format(field.hint), boundsHint(field)].filter(Boolean).join(' ')
-  const props = { name: field.key, label, hint, value, onChange }
+  const props = { name: field.key, label, hint, error, value, onChange }
 
   if (field.input === 'duration') return <DurationInput {...props} />
   if (field.input === 'select') {
@@ -32,7 +32,7 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
   }
   if (field.input === 'toggle') {
     if (!field.checkbox) return <ToggleSwitch {...props} checked={Boolean(value)} />
-    return <FormCheckbox name={field.key} label={label} hint={hint} checked={Boolean(value)} onChange={onChange} />
+    return <FormCheckbox name={field.key} label={label} hint={hint} error={error} checked={Boolean(value)} onChange={onChange} />
   }
   const changeNumber = (next, restored) => {
     // A value put back after an unreadable entry was not typed, so keep it exact.
