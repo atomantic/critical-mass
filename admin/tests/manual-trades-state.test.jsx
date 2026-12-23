@@ -29,7 +29,7 @@ it('reports a rejected dismissal and keeps the order listed', async () => {
   })
   render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
-  fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
 
@@ -45,7 +45,7 @@ it('allows keyboard activation of a match selection and enables pair import', as
   })
   render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
-  fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
   fireEvent.click(await screen.findAllByRole('button', { name: 'Import' }).then(buttons => buttons[0]))
   fireEvent.click(screen.getByRole('button', { name: /Pair with Match/ }))

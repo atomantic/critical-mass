@@ -35,7 +35,7 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
   expect(screen.getByText('cycle-1')).toBeTruthy()
 
   fireEvent.click(await screen.findByRole('button', { name: /Manual Trades/ }))
-  fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   const fillsReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/fills')).length
   const before = fillsReads()
 
@@ -43,5 +43,5 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
   await waitFor(() => expect(fillsReads()).toBeGreaterThan(before))
   await new Promise(resolve => setTimeout(resolve, 0))
 
-  expect(screen.getByLabelText('Start Date for Unaccounted Fills').value).toBe('2026-09-01')
+  expect(screen.getByLabelText('Start Date').value).toBe('2026-09-01')
 })

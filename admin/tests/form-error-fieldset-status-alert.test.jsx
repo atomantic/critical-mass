@@ -1,0 +1,373 @@
+import React, { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { DurationInput, FormFieldset, FormInput, FormSelect } from '../src/components/ui/FormControls'
+import NumberInput, { INVALID_NUMBER_MESSAGE } from '../src/components/ui/NumberInput'
+import StatusAlert from '../src/components/ui/StatusAlert'
+import AddFundModal from '../src/components/AddFundModal'
+import Providers from '../src/components/ai/Providers'
+import KeysConfig from '../src/components/KeysConfig'
+import NotificationsConfig from '../src/components/NotificationsConfig'
+import BackupRestore from '../src/components/BackupRestore'
+import ManualTrades from '../src/components/manual-trades/ManualTrades'
+import ArbitrageDashboard from '../src/components/arbitrage/Dashboard'
+import { errorFieldKeys, errorFieldMap } from '../src/utils/regimeCardState.mjs'
+import { renderWithToasts } from './renderWithToasts'
+import { renderFundConfig } from './fixtures/renderFundConfig'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+
+describe('FormControls and NumberInput error wiring', () => {
+  it('links error and hint via aria-describedby and sets aria-invalid on FormInput and FormSelect', () => {
+    render(
+      <>
+        <FormInput
+          id="pair-input"
+          label="Pair"
+          hint="Use BASE-QUOTE format."
+          error="Pair is required."
+          value=""
+          onChange={() => {}}
+        />
+        <FormSelect
+          id="mode-select"
+          label="Mode"
+          hint="Choose execution mode."
+          error="Mode is unsupported."
+          value="reactive"
+          onChange={() => {}}
+          options={[{ value: 'reactive', label: 'Reactive' }]}
+        />
+      </>,
+    )
+
+    const input = screen.getByLabelText('Pair')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe('pair-input-hint pair-input-error')
+    expect(document.getElementById('pair-input-error')?.textContent).toBe('Pair is required.')
+
+    const select = screen.getByLabelText('Mode')
+    expect(select.getAttribute('aria-invalid')).toBe('true')
+    expect(select.getAttribute('aria-describedby')).toBe('mode-select-hint mode-select-error')
+    expect(document.getElementById('mode-select-error')?.textContent).toBe('Mode is unsupported.')
+  })
+
+  it('surfaces inline error text via aria-describedby for unreadable numeric drafts in NumberInput, FormInput, and DurationInput', () => {
+    function Harness() {
+      const [standalone, setStandalone] = useState(10)
+      const [formNum, setFormNum] = useState(25)
+      const [duration, setDuration] = useState(60000)
+      return (
+        <>
+          <NumberInput id="standalone-num" type="text" inputMode="decimal" aria-label="Standalone" value={standalone} onChange={setStandalone} />
+          <FormInput id="form-num" label="Amount" type="number" hint="Positive number." value={formNum} onChange={setFormNum} />
+          <DurationInput id="dur-num" label="Cooldown" hint="Wait period." value={duration} onChange={setDuration} />
+        </>
+      )
+    }
+
+    render(<Harness />)
+
+    const standalone = screen.getByLabelText('Standalone')
+    fireEvent.change(standalone, { target: { value: '0,5' } })
+    expect(standalone.getAttribute('aria-invalid')).toBe('true')
+    expect(standalone.getAttribute('aria-describedby')).toBe('standalone-num-error')
+    expect(document.getElementById('standalone-num-error')?.textContent).toBe(INVALID_NUMBER_MESSAGE)
+    fireEvent.blur(standalone)
+    expect(standalone.getAttribute('aria-invalid')).toBeNull()
+    expect(document.getElementById('standalone-num-error')).toBeNull()
+
+    const formNum = screen.getByLabelText('Amount')
+    fireEvent.change(formNum, { target: { value: '12abc' } })
+    expect(formNum.getAttribute('aria-invalid')).toBe('true')
+    expect(formNum.getAttribute('aria-describedby')).toBe('form-num-hint form-num-error')
+    expect(document.getElementById('form-num-error')?.textContent).toBe(INVALID_NUMBER_MESSAGE)
+
+    const dur = screen.getByLabelText('Cooldown')
+    fireEvent.change(dur, { target: { value: '0,5' } })
+    expect(dur.getAttribute('aria-invalid')).toBe('true')
+    expect(dur.getAttribute('aria-describedby')).toBe('dur-num-hint dur-num-error')
+    expect(document.getElementById('dur-num-error')?.textContent).toBe(INVALID_NUMBER_MESSAGE)
+  })
+})
+
+describe('FormFieldset primitive', () => {
+  it('renders semantic fieldset and legend with min-w-0', () => {
+    render(
+      <FormFieldset variant="card" legend="Accumulation" className="bg-green-900/15 border-green-800/30">
+        <FormInput label="Size" value="1" onChange={() => {}} />
+      </FormFieldset>,
+    )
+    const group = screen.getByRole('group', { name: 'Accumulation' })
+    expect(group.tagName).toBe('FIELDSET')
+    expect(group.className).toContain('min-w-0')
+    expect(group.querySelector('legend')?.textContent).toBe('Accumulation')
+    expect(within(group).getByLabelText('Size')).toBeTruthy()
+  })
+})
+
+describe('StatusAlert primitive', () => {
+  it('uses role="alert" for error and warning and role="status" for success and info', () => {
+    render(
+      <>
+        <StatusAlert tone="error">Error banner</StatusAlert>
+        <StatusAlert tone="warning">Warning banner</StatusAlert>
+        <StatusAlert tone="success">Success banner</StatusAlert>
+        <StatusAlert tone="info">Info banner</StatusAlert>
+      </>,
+    )
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts.map(el => el.textContent)).toEqual(['Error banner', 'Warning banner'])
+    const statuses = screen.getAllByRole('status')
+    expect(statuses.map(el => el.textContent)).toEqual(['Success banner', 'Info banner'])
+  })
+})
+
+describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
+  it('maps server validation errors across all editable REGIME_FIELDS', () => {
+    const errors = errorFieldMap([
+      'regime.baseSizeUsdc must be greater than 0',
+      'regime.momentumMult must be between 0.1 and 5',
+    ])
+    expect(errors).toEqual({
+      baseSizeUsdc: 'Base Size must be greater than 0',
+      momentumMult: 'Momentum Mult must be between 0.1 and 5',
+    })
+    expect(errorFieldKeys('regime.baseSizeUsdc must be greater than 0')).toEqual(['baseSizeUsdc'])
+  })
+
+  it('binds rejected save errors to RegimeField controls and groups macro regime cards in fieldsets', async () => {
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => (
+      options.method === 'PUT'
+        ? jsonReply({ errors: ['regime.baseSizeUsdc must be greater than 0', 'regime.momentumMult must be between 0.1 and 5'] }, 400)
+        : Response.json({ presets: {} })
+    ))
+    await renderFundConfig(renderWithToasts, { productId: 'BTC-USD', regime: { macroEnabled: true } })
+
+    for (const legend of [
+      'Accumulation (buying dips harder)',
+      'Markup (uptrend — reduce exposure)',
+      'Decline (capitulation — conservative)',
+    ]) {
+      const group = screen.getByRole('group', { name: legend })
+      expect(group.tagName).toBe('FIELDSET')
+      expect(group.className).toContain('min-w-0')
+      expect(within(group).getByLabelText('Size')).toBeTruthy()
+      expect(within(group).getByLabelText('TP')).toBeTruthy()
+      expect(within(group).getByLabelText('Offset')).toBeTruthy()
+    }
+
+    fireEvent.change(screen.getByLabelText('Base Size (USD)'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Base Size (USD)').getAttribute('aria-invalid')).toBe('true')
+    })
+    const baseSize = screen.getByLabelText('Base Size (USD)')
+    const baseErrorId = `${baseSize.id}-error`
+    expect(baseSize.getAttribute('aria-describedby')).toContain(baseErrorId)
+    expect(document.getElementById(baseErrorId)?.textContent).toBe('Base Size must be greater than 0')
+
+    const momentum = screen.getByLabelText('Momentum Mult')
+    expect(momentum.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(`${momentum.id}-error`)?.textContent).toBe('Momentum Mult must be between 0.1 and 5')
+
+    // Editing a field clears its server error.
+    fireEvent.change(baseSize, { target: { value: '100' } })
+    expect(baseSize.getAttribute('aria-invalid')).toBeNull()
+    expect(document.getElementById(baseErrorId)).toBeNull()
+  })
+})
+
+describe('Arbitrage Dashboard venue fieldsets', () => {
+  it('groups each venue toggle and taker fee inside a fieldset with a legend', async () => {
+    fakeRealtime({ shared: true })
+    mockApi({
+      'GET /api/arbitrage/status': {
+        success: true, running: true, enabled: true, pollCount: 1, lastPollAt: new Date().toISOString(),
+        referenceFx: { enabled: false },
+        venues: [
+          { id: 'coinbase', label: 'Coinbase', enabled: true, takerFeeBps: 60, ok: true },
+          { id: 'kraken', label: 'Kraken', enabled: true, takerFeeBps: 40, ok: true },
+        ],
+        config: {
+          enabled: true, pollIntervalMs: 60000, notionalUsd: 1000, alertMinNetBps: 50,
+          minAlertNotionalUsd: 500, dislocationAlertBps: 300, confirmPolls: 2, closeAfterPolls: 3,
+          venues: {
+            coinbase: { enabled: true, takerFeeBps: 60 },
+            kraken: { enabled: true, takerFeeBps: 40 },
+          },
+        },
+      },
+      'GET /api/arbitrage/snapshot': { success: true, venues: {} },
+      'GET /api/arbitrage/alerts?limit=200': { success: true, items: [] },
+    })
+    renderWithToasts(<ArbitrageDashboard />)
+
+    const coinbaseGroup = await screen.findByRole('group', { name: 'Coinbase' })
+    expect(coinbaseGroup.tagName).toBe('FIELDSET')
+    expect(within(coinbaseGroup).getByLabelText('Taker fee (bps)').value).toBe('60')
+
+    const krakenGroup = screen.getByRole('group', { name: 'Kraken' })
+    expect(krakenGroup.tagName).toBe('FIELDSET')
+    expect(within(krakenGroup).getByLabelText('Taker fee (bps)').value).toBe('40')
+  })
+})
+
+describe('ManualTrades visible Start Date label, recovery input error, and StatusAlert', () => {
+  it('associates a visible Start Date label via htmlFor and renders scan errors as role="alert" without moving focus', async () => {
+    mockApi({
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': { success: true, trades: [] },
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC': Response.json({ error: 'Exchange rate limited' }, { status: 503 }),
+    })
+    await act(async () => { renderWithToasts(<ManualTrades pair="BTC-USDC" />) })
+    fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+
+    const dateInput = screen.getByLabelText('Start Date')
+    expect(dateInput.type).toBe('date')
+    const labelEl = document.querySelector(`label[for="${dateInput.id}"]`)
+    expect(labelEl?.textContent).toBe('Start Date')
+
+    fireEvent.change(dateInput, { target: { value: '2026-09-01' } })
+    const fetchBtn = screen.getByRole('button', { name: 'Fetch' })
+    dateInput.focus()
+    fireEvent.click(fetchBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Exchange rate limited')
+    expect(document.activeElement).toBe(dateInput)
+  })
+
+  it('binds recovery error to recovery FormInput via aria-invalid and aria-describedby', async () => {
+    mockApi({
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': {
+        success: true,
+        trades: [{
+          id: 'trade-9',
+          tradeType: 'sell_first',
+          status: 'buy_cancelled',
+          sellOrderId: 'sell-1',
+          sellPrice: 100000,
+          sellSize: 0.002,
+          buyOrderId: 'buy-1',
+          buyPrice: 95000,
+          buySize: 0,
+          recoveryAttempts: [{ orderId: 'buy-1', outcome: 'cancelled', filledSize: 0 }],
+          lastCheck: null,
+          note: '',
+        }],
+      },
+      'POST /api/coinbase/regime/manual-trade/trade-9/retry?pair=BTC-USDC': {
+        success: false,
+        error: 'Limit price must be below market',
+      },
+    })
+    await act(async () => { renderWithToasts(<ManualTrades pair="BTC-USDC" />) })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry recovery' }))
+    const priceInput = screen.getByLabelText('Recovery Buy Limit Price (USDC)')
+    fireEvent.change(priceInput, { target: { value: '99999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Place Recovery Buy' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Limit price must be below market')
+    expect(priceInput.getAttribute('aria-invalid')).toBe('true')
+    expect(priceInput.getAttribute('aria-describedby')).toBe('recovery-trade-9-error')
+    expect(alert.id).toBe('recovery-trade-9-error')
+  })
+})
+
+describe('StatusAlert adoption across dynamic feedback banners', () => {
+  it('renders AddFundModal error banner with role="alert" without stealing focus', async () => {
+    mockApi({ 'POST /api/coinbase/funds': Response.json({ error: 'Fund already exists' }, { status: 409 }) })
+    render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
+    const pairInput = screen.getByLabelText('Pair')
+    pairInput.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Fund already exists')
+    expect(document.activeElement).toBe(pairInput)
+  })
+
+  it('renders AI Providers test results with role="status" on success and role="alert" on failure', async () => {
+    let succeed = true
+    mockApi({
+      'GET /api/providers': { providers: [{ id: 'p1', name: 'Local LLM', type: 'api', enabled: true, endpoint: 'http://localhost:11434/v1' }], activeProvider: 'p1' },
+      'POST /api/providers/p1/test': () => succeed
+        ? Response.json({ success: true, version: '1.2' })
+        : Response.json({ success: false, error: 'Connection refused' }),
+    })
+    renderWithToasts(<Providers />)
+    const testBtn = await screen.findByRole('button', { name: 'Test' })
+    fireEvent.click(testBtn)
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('Available (1.2)')
+
+    succeed = false
+    fireEvent.click(testBtn)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Connection refused')
+  })
+
+  it('renders KeysConfig loadError banner with role="alert"', async () => {
+    mockApi({
+      'GET /api/coinbase/keys': Response.json({ error: 'Vault locked' }, { status: 500 }),
+    })
+    renderWithToasts(<KeysConfig exchange="coinbase" funds={[{ pair: 'BTC-USDC' }]} />)
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert')
+      expect(alerts.some(el => el.textContent.includes('Failed to load keys'))).toBe(true)
+    })
+  })
+
+  it('renders NotificationsConfig refresh warning banner with role="alert" and event groups as fieldsets', async () => {
+    fakeRealtime({ shared: true })
+    let fail = false
+    mockApi({
+      'GET /api/notifications/config': () => fail
+        ? Response.json({ error: 'Gateway restarting' }, { status: 503 })
+        : Response.json({
+          enabled: true,
+          telegram: { botToken: '••••', chatId: '123' },
+          events: {},
+          rateLimitMs: 5000,
+          dailySummaryHour: 8,
+          quietHours: { enabled: false, start: 23, end: 7 },
+        }),
+      'GET /api/notifications/stats': {},
+    })
+    await act(async () => { renderWithToasts(<NotificationsConfig />) })
+    const criticalGroup = screen.getByRole('group', { name: /Critical events/ })
+    expect(criticalGroup.tagName).toBe('FIELDSET')
+
+    fail = true
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Settings may be out of date')
+    expect(within(alert).getByRole('button', { name: 'Refresh' })).toBeTruthy()
+  })
+
+  it('renders BackupRestore refresh warning banner with role="alert"', async () => {
+    fakeRealtime({ shared: true })
+    let fail = false
+    mockApi({
+      'GET /api/backups': () => fail
+        ? new Response(null, { status: 503 })
+        : Response.json({
+          backups: [],
+          config: { enabled: true, intervalMs: 3600000, maxBackups: 10, fundStateIntervalMs: 3600000, fundStateMaxBackups: 10 },
+          status: { running: false },
+          fundStateSnapshots: [],
+        }),
+      'POST /api/backups': Response.json({ filename: 'backup-1.zip', size: 1024, createdAt: new Date().toISOString() }),
+    })
+    await act(async () => { renderWithToasts(<BackupRestore />) })
+    fail = true
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Backup Now' })) })
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert')
+      const banner = alerts.find(el => el.textContent.includes('Backup list may be out of date'))
+      expect(banner).toBeTruthy()
+      expect(within(banner).getByRole('button', { name: 'Refresh' })).toBeTruthy()
+    })
+  })
+})

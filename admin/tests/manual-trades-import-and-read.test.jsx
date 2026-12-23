@@ -29,7 +29,7 @@ async function mount(routes) {
 async function openImport(orders, routes = {}) {
   const api = await mount({ [`POST ${base}/unaccounted-fills${pair}`]: { success: true, pending: false, unaccountedOrders: orders }, ...routes })
   click(/Manual Trades/)
-  change('Start Date for Unaccounted Fills', '2026-09-01')
+  change('Start Date', '2026-09-01')
   click('Fetch')
   fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
   return api
@@ -122,9 +122,9 @@ it('records a sell on its own by default, sending no price and no buy id (#3089)
 it('defaults the scan date to the last drift sweep start (#3089)', async () => {
   await mount({ [tradesRead]: { ...trades(), scanStartDate: '2026-08-15T09:30:00.000Z' } })
   await act(async () => { click(/Manual Trades/) })
-  expect(screen.getByLabelText('Start Date for Unaccounted Fills').value).toBe('2026-08-15')
-  change('Start Date for Unaccounted Fills', '')
-  expect(screen.getByLabelText('Start Date for Unaccounted Fills').value).toBe('')
+  expect(screen.getByLabelText('Start Date').value).toBe('2026-08-15')
+  change('Start Date', '')
+  expect(screen.getByLabelText('Start Date').value).toBe('')
 })
 
 it('restores a dismissed order from the Dismissed list (#3089)', async () => {
@@ -212,7 +212,7 @@ it('imports an orphan buy with its create-body choice', async () => {
 it('gives the five Manual Trades fields the shared field style', async () => {
   await openImport([sellOrder])
   const shared = inputClassName('compact')
-  expect(screen.getByLabelText('Start Date for Unaccounted Fills').className).toBe(shared)
+  expect(screen.getByLabelText('Start Date').className).toContain(shared)
   click('Place Recovery Buy')
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').className).toContain(shared)
   expect(screen.getByLabelText('Note (optional)').className).toContain(shared)

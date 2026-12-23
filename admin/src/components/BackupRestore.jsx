@@ -1,5 +1,6 @@
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import RetryBanner from './ui/RetryBanner'
+import StatusAlert from './ui/StatusAlert'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
@@ -352,17 +353,22 @@ function BackupRestore() {
         <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-yellow-900/50 border border-yellow-700 text-yellow-200 flex items-center justify-between gap-3">
-            <span>Backup list may be out of date: {error}</span>
-            <Button
-              variant="warning"
-              size="sm"
-              className="font-medium"
-              onClick={reload}
-            >
-              Refresh
-            </Button>
-          </div>
+          <StatusAlert
+            tone="warning"
+            className="mb-4"
+            action={
+              <Button
+                variant="warning"
+                size="sm"
+                className="font-medium"
+                onClick={reload}
+              >
+                Refresh
+              </Button>
+            }
+          >
+            Backup list may be out of date: {error}
+          </StatusAlert>
         )}
 
         <fieldset disabled={saving} className="min-w-0">

@@ -1,5 +1,6 @@
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import RetryBanner from '../ui/RetryBanner'
+import StatusAlert from '../ui/StatusAlert'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
@@ -313,12 +314,16 @@ export default function AIProviders() {
                 </div>
 
                 {testResults[provider.id] && !testResults[provider.id].testing && (
-                  <div className={`mt-2 text-sm ${testResults[provider.id].success ? 'text-green-400' : 'text-red-400'}`}>
+                  <StatusAlert
+                    tone={testResults[provider.id].success ? 'success' : 'error'}
+                    variant="inline"
+                    className="mt-2 text-sm"
+                  >
                     {testResults[provider.id].success
                       ? `Available${testResults[provider.id].version ? ` (${testResults[provider.id].version})` : ''}`
                       : `${testResults[provider.id].error}`
                     }
-                  </div>
+                  </StatusAlert>
                 )}
               </div>
 
