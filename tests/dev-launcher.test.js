@@ -5,6 +5,7 @@ const { mkdtempSync, writeFileSync, rmSync, realpathSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { launch, developmentChildren } = require('../scripts/dev');
+const { isProcessRunning, stopProcessGroup } = require('../scripts/lib/process-group');
 
 const fixture = (name, source) => ({ name, command: process.execPath, args: ['-e', source] });
 function capture() {
@@ -94,7 +95,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     ], io);
     assert.equal(result, signal === 'SIGINT' ? 0 : 1);
     assert.equal(pids.length, 2);
-    for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    for (const pid of pids) assert.equal(isProcessRunning(pid), false);
   });
 }
 
@@ -123,11 +124,10 @@ test('shutdown escalates for a stubborn child and stops its watch descendant', {
   assert.equal(pids.length, 2);
   for (const pid of pids) {
     // Reaping a force-killed orphan can lag its closed stdout briefly.
-    for (let tries = 0; tries < 100; tries++) {
-      try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') break; throw error; }
+    for (let tries = 0; tries < 100 && isProcessRunning(pid); tries++) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(isProcessRunning(pid), false);
   }
   assert.deepEqual(io.signals.eventNames(), []);
 });
@@ -190,7 +190,7 @@ for (const mode of [0, 7, 'signal']) {
     assert.equal(await launch([fixture('parent', source)], { ...io, killGraceMs }), mode === 7 ? 1 : 0);
     if (mode === 'signal') assert.doesNotMatch(io.errors(), /shutdown grace period/);
     const child = JSON.parse(fs.readFileSync(witness, 'utf8'));
-    assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' });
+    assert.equal(isProcessRunning(child.pid), false);
     const socket = require('net').connect(child.port, '127.0.0.1');
     await assert.rejects(require('events').once(socket, 'connect'), { code: 'ECONNREFUSED' });
     assert.deepEqual(io.signals.eventNames(), []);
@@ -201,6 +201,21 @@ for (const mode of [0, 7, 'signal']) {
     }
   });
 }
+
+test('a group whose only member exited but was never reaped counts as stopped', {
+  skip: process.platform !== 'linux',
+  timeout: 10000,
+}, async t => {
+  const { spawn } = require('node:child_process');
+  // The group leader exits while its parent, now `sleep`, never waits for it.
+  const parent = spawn('sh', ['-c', `setsid sh -c 'echo $$' & exec sleep 30`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => parent.kill('SIGKILL'));
+  const [chunk] = await require('node:events').once(parent.stdout, 'data');
+  const pid = Number(chunk);
+  while (isProcessRunning(pid)) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.doesNotThrow(() => process.kill(-pid, 0), 'the zombie must still hold its group');
+  await stopProcessGroup(pid);
+});
 
 test('development specs preserve script cwd, node executable and port environment', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dev-specs-'));

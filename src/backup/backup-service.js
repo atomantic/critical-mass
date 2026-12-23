@@ -282,21 +282,22 @@ const createBackup = async ({ includePriceCache = false, includeTelemetry = fals
 
 /**
  * Recover an archive's creation time from its stable filename timestamp.
- * Legacy or hand-named archives retain their filesystem time fallback.
+ * Legacy or hand-named archives retain their filesystem time fallback, rounded
+ * to whole ms so the listing and the schedule anchor report the same time.
  * @param {string} filename
  * @param {import('fs').Stats} stats
  * @returns {number}
  */
 const archiveCreatedAtMs = (filename, stats) => {
   const match = /^backup-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-/.exec(filename);
-  if (!match) return stats.mtimeMs;
+  if (!match) return Math.round(stats.mtimeMs);
 
   const [, date, hours, minutes, seconds] = match;
   const iso = `${date}T${hours}:${minutes}:${seconds}.000Z`;
   const timestamp = Date.parse(iso);
   // Date.parse accepts some out-of-range dates by normalizing them. Require an
   // exact round-trip so malformed names safely use their filesystem time.
-  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== iso) return stats.mtimeMs;
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== iso) return Math.round(stats.mtimeMs);
   return timestamp;
 };
 
@@ -407,7 +408,7 @@ const pruneBackups = async (maxBackups) => {
  */
 const getNewestBackupTimeAsync = async () => {
   for (const { filePath, stats, createdAtMs } of listArchiveCandidates()) {
-    if (await isArchiveListableAsync(filePath, stats)) return Math.round(createdAtMs);
+    if (await isArchiveListableAsync(filePath, stats)) return createdAtMs;
   }
   return null;
 };

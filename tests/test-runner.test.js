@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 
 const { defaultChildArgs, parseSelection, ROOT_PREFIX } = require('../scripts/test');
+const { isProcessRunning } = require('../scripts/lib/process-group');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const FIXTURE_OWNER_PIDS = [process.pid, process.ppid].map(String);
@@ -225,7 +226,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
       const run = start(mode);
       assert.deepEqual(await run.exit, { code, signal: null });
       const child = JSON.parse(fs.readFileSync(path.join(control, 'descendant.json'), 'utf8'));
-      assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' }, 'owned descendant must already be stopped');
+      assert.equal(isProcessRunning(child.pid), false, 'owned descendant must already be stopped');
       assert.equal(fs.existsSync(child.root), false, 'descendant cannot recreate its deleted fixture root');
       assert.deepEqual(ownedRoots(), []);
       const socket = require('net').connect(child.port, '127.0.0.1');
