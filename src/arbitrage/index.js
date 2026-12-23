@@ -6,8 +6,8 @@ const { monitorLifecycle } = require('../gateway/monitor-feature');
 const registerRoutes = require('../routes/arbitrage-routes');
 
 /** @returns {import('../gateway/gateway-features').GatewayFeature} */
-const createFeature = ({ io, readJSON, writeJSON, DATA_DIR }) => {
-  const service = createArbitrageService(io, { readJSON, writeJSON, DATA_DIR, getArbitrageConfig });
+const createFeature = ({ io, readJSON, writeJSON, asyncJsonWriter, DATA_DIR }) => {
+  const service = createArbitrageService(io, { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getArbitrageConfig });
   return {
     name: 'arbitrage',
     room: 'arbitrage',

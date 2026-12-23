@@ -43,6 +43,7 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
  * @param {Object} deps
  * @param {import('../gateway/poll-monitor').MonitorOptions['readJSON']} deps.readJSON
  * @param {import('../gateway/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON
+ * @param {import('../gateway/poll-monitor').MonitorOptions['asyncJsonWriter']} [deps.asyncJsonWriter]
  * @param {string} deps.DATA_DIR
  * @param {() => import('../gateway/poll-monitor').MonitorConfig} deps.getArbitrageConfig
  * @param {Record<string, any>} [deps.sources] - venue sources override for tests
@@ -52,7 +53,7 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
  */
 const createArbitrageService = (io, deps) => {
   const {
-    readJSON, writeJSON, DATA_DIR, getArbitrageConfig,
+    readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getArbitrageConfig,
     fetchReferenceFx = defaultFetchReferenceFx,
     sleep = defaultSleep,
     now = Date.now,
@@ -527,6 +528,7 @@ const createArbitrageService = (io, deps) => {
     stateFile: stateFilePath,
     readJSON,
     writeJSON,
+    asyncJsonWriter,
     queueWhileActive: true,
     getStatusDetails,
     // Open episodes first, then newest-opened first.

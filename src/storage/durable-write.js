@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
-const { fsyncDir } = require('./fsync-dir');
+const { fsyncDir, fsyncDirAsync } = require('./fsync-dir');
 
 /** Flush existing file bytes without changing its contents or permissions.
  * @param {string} file
@@ -56,4 +56,46 @@ const atomicWriteSync = (file, data, { mode = 0o600, preserveMode = false, exclu
   }
 };
 
-module.exports = { fsyncFile, atomicWriteSync };
+/**
+ * Asynchronously publish flushed bytes atomically, then flush the directory
+ * entry. Matches `atomicWriteSync` durability semantics without blocking the
+ * main event loop.
+ * @param {string} file
+ * @param {string|Buffer} data
+ * @param {{mode?: number, preserveMode?: boolean, exclusive?: boolean, temporaryPath?: string}} [options]
+ * @returns {Promise<void>}
+ */
+const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exclusive = false, temporaryPath } = {}) => {
+  let existingMode;
+  if (preserveMode) {
+    try { existingMode = (await fs.promises.stat(file)).mode & 0o777; }
+    catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error; }
+  }
+  const temporary = temporaryPath ?? `${file}.${process.pid}.${randomUUID()}.tmp`;
+  let handle;
+  let ownsTemporary = false;
+  try {
+    handle = await fs.promises.open(temporary, 'wx', existingMode ?? mode);
+    ownsTemporary = true;
+    // Preserve the operator's exact permissions, even under a stricter umask.
+    if (preserveMode) await handle.chmod(existingMode ?? mode);
+    await handle.writeFile(data);
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    if (exclusive) {
+      await fs.promises.link(temporary, file);
+      await fs.promises.unlink(temporary);
+    } else {
+      await fs.promises.rename(temporary, file);
+    }
+    ownsTemporary = false;
+    await fsyncDirAsync(path.dirname(file));
+  } catch (error) {
+    if (handle !== undefined) { try { await handle.close(); } catch {} }
+    if (ownsTemporary) { try { await fs.promises.rm(temporary, { force: true }); } catch {} }
+    throw error;
+  }
+};
+
+module.exports = { fsyncFile, atomicWriteSync, atomicWrite };

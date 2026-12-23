@@ -9,7 +9,8 @@
 const { isIncomplete, defaultSleep: sleep } = require('./adapters/base-adapter');
 const fs = require('fs');
 const path = require('path');
-const { atomicWriteSync } = require('./storage/durable-write');
+const { atomicWriteSync, atomicWrite } = require('./storage/durable-write');
+const { createAsyncJsonWriter } = require('./storage/async-json-writer');
 const { fsyncDir } = require('./storage/fsync-dir');
 const { createContextLogger } = require('./logger');
 const { resolveFundDataDir } = require('./config/fund-paths');
@@ -68,6 +69,18 @@ const writeJSON = (filepath, data) => {
   const dir = path.dirname(filepath);
   fs.mkdirSync(dir, { recursive: true });
   atomicWriteSync(filepath, JSON.stringify(data, null, 2));
+};
+
+/**
+ * Write JSON atomically without blocking the event loop.
+ * @param {string} filepath
+ * @param {*} data
+ * @returns {Promise<void>}
+ */
+const writeJSONAsync = async (filepath, data) => {
+  const dir = path.dirname(filepath);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await atomicWrite(filepath, JSON.stringify(data, null, 2));
 };
 
 // ============ Fund Identity Helpers ============
@@ -381,6 +394,8 @@ module.exports = {
   isOrderConfirmedAbsent,
   readJSON,
   writeJSON,
+  writeJSONAsync,
+  createAsyncJsonWriter,
   fundKey,
   fundLabel,
   getRegimeRunningFlagPath,

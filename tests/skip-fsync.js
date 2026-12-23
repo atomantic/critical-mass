@@ -20,3 +20,19 @@ const { fstatSync } = fs;
 fs.fsyncSync = (fd) => {
   fstatSync(fd);
 };
+
+const originalOpen = fs.promises.open;
+let patchedFileHandleSync = false;
+fs.promises.open = async (...args) => {
+  const handle = await originalOpen.apply(fs.promises, args);
+  if (!patchedFileHandleSync && handle) {
+    const proto = Object.getPrototypeOf(handle);
+    if (proto && typeof proto.sync === 'function') {
+      proto.sync = async function sync() {
+        await this.stat();
+      };
+      patchedFileHandleSync = true;
+    }
+  }
+  return handle;
+};

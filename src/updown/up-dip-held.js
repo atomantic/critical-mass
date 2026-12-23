@@ -71,13 +71,34 @@ const parseHeld = (body, now) => {
 
 /**
  * @param {{statePath: string, readJSON: (p: string, d: any) => any, writeJSON: (p: string, d: any) => void,
+ *   asyncJsonWriter?: ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>,
  *   getCandles: (tf: string) => any[], getCoinbaseCandles?: (tf: string) => any[], getHalfSpread: (range: number) => number,
  *   clock?: () => number, onChange?: () => void}} deps  `getCandles` is the Crypto.com index source
  */
-const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinbaseCandles = () => [], getHalfSpread, clock = Date.now, onChange }) => {
+const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getCandles, getCoinbaseCandles = () => [], getHalfSpread, clock = Date.now, onChange }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError('the operator contract needs getHalfSpread');
-  const read = () => readJSON(statePath, null)?.held ?? null;
-  const write = (held) => { writeJSON(statePath, { held }); onChange?.(); };
+  let hasPendingWrite = false;
+  /** @type {any} */
+  let pendingHeld = null;
+  const read = () => {
+    if (asyncJsonWriter && hasPendingWrite) {
+      if (asyncJsonWriter.isPending(statePath)) return pendingHeld;
+      hasPendingWrite = false;
+      pendingHeld = null;
+    }
+    return readJSON(statePath, null)?.held ?? null;
+  };
+  const write = (held) => {
+    if (asyncJsonWriter) {
+      hasPendingWrite = true;
+      pendingHeld = held;
+      asyncJsonWriter.enqueue(statePath, { held });
+    } else {
+      writeJSON(statePath, { held });
+    }
+    onChange?.();
+  };
+  const flush = () => (asyncJsonWriter ? asyncJsonWriter.flush(statePath) : Promise.resolve());
 
   /** The first bound these bars touched since the fill, floor before ceiling. */
   const touchedBy = (held, bars, tf) => {
@@ -153,7 +174,7 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, getCandles, getCoinba
     return {};
   };
 
-  return { getStatus, set, observe, clear: () => write(null) };
+  return { getStatus, set, observe, clear: () => write(null), flush };
 };
 
 module.exports = { createUpDipHeld };

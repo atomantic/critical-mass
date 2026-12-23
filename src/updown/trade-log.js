@@ -8,31 +8,51 @@
 
 const fs = require('fs');
 const { APP_SOURCE } = require('./app-order-history');
+const { writeJSONAsync: defaultWriteJSONAsync } = require('../shared-utils');
 
 const toPercent2 = (n) => Math.round(n * 10000) / 100;
 const cents = (n) => Math.round(n * 100) / 100;
 
 /**
- * @param {{ path: string, writeJSON: (path: string, data: any) => void }} deps
+ * @param {{ path: string, writeJSON?: (path: string, data: any) => void | Promise<void>, writeJSONAsync?: (path: string, data: any) => Promise<void> }} deps
  */
-const createTradeLog = ({ path: tradesPath, writeJSON }) => {
+const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
+  const persist = writeJSONAsync ?? writeJSON ?? defaultWriteJSONAsync;
+  /** @type {{ signature: string, data: { trades: any[], nextId: number } } | null} */
+  let cache = null;
+
+  const parseFile = () => {
+    const content = fs.readFileSync(tradesPath, 'utf8');
+    if (content && content.trim() !== '') {
+      try {
+        return JSON.parse(content);
+      } catch (err) {
+        const tmpPath = `${tradesPath}.tmp`;
+        const tmpExists = fs.existsSync(tmpPath);
+        throw new Error(
+          `Trades file is corrupted or incomplete: ${err.message}. ` +
+          `Please restore from backup or repair ${tradesPath}.` +
+          (tmpExists ? ` A recovery file may exist at ${tmpPath}.` : '')
+        );
+      }
+    }
+    return { trades: [], nextId: 1 };
+  };
+
   const read = () => {
     // Missing or empty file is OK — return default. Corrupt file is an error.
+    const stat = fs.statSync(tradesPath, { throwIfNoEntry: false });
+    if (stat) {
+      const signature = `${stat.size}:${stat.mtimeMs}`;
+      if (cache?.signature === signature) return cache.data;
+      const data = parseFile();
+      cache = { signature, data };
+      return data;
+    }
+    cache = null;
+    // Fallback for unit tests that mock fs.existsSync/readFileSync without fs.statSync.
     if (fs.existsSync(tradesPath)) {
-      const content = fs.readFileSync(tradesPath, 'utf8');
-      if (content && content.trim() !== '') {
-        try {
-          return JSON.parse(content);
-        } catch (err) {
-          const tmpPath = `${tradesPath}.tmp`;
-          const tmpExists = fs.existsSync(tmpPath);
-          throw new Error(
-            `Trades file is corrupted or incomplete: ${err.message}. ` +
-            `Please restore from backup or repair ${tradesPath}.` +
-            (tmpExists ? ` A recovery file may exist at ${tmpPath}.` : '')
-          );
-        }
-      }
+      return parseFile();
     }
     return { trades: [], nextId: 1 };
   };
@@ -71,7 +91,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON }) => {
    *   direction?: string, exitTime: string|null, boughtAtMs?: number|undefined}} input
    * @param {{ctx?: any, getPriceAt?: (ms: number) => number|null|undefined}} [opts]
    */
-  const add = (input, { ctx = {}, getPriceAt } = {}) => {
+  const add = async (input, { ctx = {}, getPriceAt } = {}) => {
     const { date, cost, returnAmount, note, direction: bodyDirection, exitTime, boughtAtMs } = input;
     const data = read();
 
@@ -114,9 +134,9 @@ const createTradeLog = ({ path: tradesPath, writeJSON }) => {
       // The venue that priced btcPriceAtEntry (absent = Coinbase, pre-stamping).
       ...(ctx.priceSource ? { priceSource: ctx.priceSource } : {}),
     };
-    data.trades.push(trade);
-    data.nextId = trade.id + 1;
-    writeJSON(tradesPath, data);
+    const nextData = { ...data, trades: [...data.trades, trade], nextId: trade.id + 1 };
+    await persist(tradesPath, nextData);
+    cache = null;
     return trade;
   };
 
@@ -128,10 +148,11 @@ const createTradeLog = ({ path: tradesPath, writeJSON }) => {
    *   null clears direction, or an operator-entered buy time; other fields ignore it.
    * @param {{ctx?: any, getPriceAt?: (ms: number) => number|null|undefined}} [opts]
    */
-  const update = (id, patch, { ctx = {}, getPriceAt } = {}) => {
+  const update = async (id, patch, { ctx = {}, getPriceAt } = {}) => {
     const data = read();
-    const trade = data.trades.find(t => t.id === id);
-    if (!trade) return null;
+    const idx = data.trades.findIndex(t => t.id === id);
+    if (idx === -1) return null;
+    const trade = { ...data.trades[idx] };
     // Clearing goes back to the log moment, as if no buy time had been given.
     // A logged or app-imported entry time was never the operator's to clear.
     const clearBoughtAt = patch.boughtAtMs === null && trade.entryTimeSource === 'operator';
@@ -150,17 +171,22 @@ const createTradeLog = ({ path: tradesPath, writeJSON }) => {
     // Rounded like the app-history importer, so an edit that keeps cost and
     // return unchanged leaves pnl byte-identical and a re-import stays a no-op.
     trade.pnl = cents(trade.returnAmount - trade.cost);
-    writeJSON(tradesPath, data);
+    const nextTrades = data.trades.slice();
+    nextTrades[idx] = trade;
+    await persist(tradesPath, { ...data, trades: nextTrades });
+    cache = null;
     return trade;
   };
 
-  /** @returns {boolean} true if a trade was removed */
-  const remove = (id) => {
+  /** @returns {Promise<boolean>} true if a trade was removed */
+  const remove = async (id) => {
     const data = read();
     const idx = data.trades.findIndex(t => t.id === id);
     if (idx === -1) return false;
-    data.trades.splice(idx, 1);
-    writeJSON(tradesPath, data);
+    const nextTrades = data.trades.slice();
+    nextTrades.splice(idx, 1);
+    await persist(tradesPath, { ...data, trades: nextTrades });
+    cache = null;
     return true;
   };
 

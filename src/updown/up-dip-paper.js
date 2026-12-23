@@ -113,15 +113,18 @@ const summarizePosition = (state) => {
 };
 
 /**
+ * @template {ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter> | undefined} [W=undefined]
  * @param {{getCandles: (tf: string) => any[], statePath: string,
  *   getHalfSpread: (range: number) => number, pick?: typeof pickContract | ((price: number, now: number, params: any) => any),
  *   archiveDir?: string,
- *   writeJSON: (p: string, d: any) => void, backtestPath?: string, backtestMethod?: string,
+ *   writeJSON: (p: string, d: any) => void,
+ *   asyncJsonWriter?: W,
+ *   backtestPath?: string, backtestMethod?: string,
  *   params?: typeof UP_DIP_PARAMS | import('./swing-dip-setup').SwingDipParams, logger?: {warn: Function}, onChange?: () => void,
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
  *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void, onEvent?: (event: any) => void, flatSignal?: boolean}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent, flatSignal = true }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, asyncJsonWriter, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent, flatSignal = true }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -173,7 +176,17 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   const save = () => {
     dirty = true;
     if (rule.getState) state.rule = rule.getState();
-    writeJSON(statePath, state);
+    if (asyncJsonWriter) {
+      asyncJsonWriter.enqueue(statePath, state, {
+        onError: (err) => {
+          dirty = true;
+          durableChange = true;
+          logger?.warn?.(`⚠️ 📊 ${label} state save failed err=${err.message}`, { action: 'up-dip-save', error: err.message });
+        },
+      });
+    } else {
+      writeJSON(statePath, state);
+    }
     checkpointBarTs = state.lastBarTs;
     dirty = false;
     durableChange = false;
@@ -447,6 +460,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
     if (timer) clearInterval(timer);
     timer = null;
     if (dirty) save();
+    if (asyncJsonWriter) return asyncJsonWriter.flush(statePath);
   };
   const start = (intervalMs = 15_000) => {
     stop();
@@ -465,49 +479,60 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
    * changes nothing. A frozen book archives the bytes on disk (an unreadable file is
    * kept raw), because its in-memory state is only what it last evaluated.
    * @param {{now?: number}} [options]
-   * @returns {{archivePath: string, summary: Object}}
+   * @returns {W extends undefined ? {archivePath: string, summary: Object} : Promise<{archivePath: string, summary: Object}>}
    */
   const reset = ({ now = Date.now() } = {}) => {
     if (!archiveDir) throw new Error(`${label} has no archive directory`);
-    let raw = null;
-    /** @type {any} */
-    let snapshot = state;
-    if (needsReset) {
-      // A file that cannot be read cannot be archived, and the save below would replace it: refuse.
-      try { raw = fs.readFileSync(statePath, 'utf8'); } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
-      }
-      if (raw !== null) {
-        try {
-          const parsed = JSON.parse(raw);
-          snapshot = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-        } catch { snapshot = null; }
-      }
-    }
-    const book = path.basename(statePath, '.json');
-    const pnls = (snapshot?.cycles || []).map((/** @type {any} */ c) => c.pnl);
-    const summary = snapshot
-      ? {
-          book, archivedAt: now, pricing: snapshot.pricing ?? null,
-          closedCycles: snapshot.totals?.cycles ?? pnls.length,
-          wins: snapshot.totals?.wins ?? pnls.filter((/** @type {number} */ p) => p > 0).length,
-          pnl: snapshot.totals?.pnl ?? r2(pnls.reduce((/** @type {number} */ a, /** @type {number} */ b) => a + b, 0)),
-          openPosition: summarizePosition(snapshot),
+    const performReset = () => {
+      let raw = null;
+      /** @type {any} */
+      let snapshot = state;
+      if (needsReset) {
+        // A file that cannot be read cannot be archived, and the save below would replace it: refuse.
+        try { raw = fs.readFileSync(statePath, 'utf8'); } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
         }
-      : { book, archivedAt: now, unreadable: true };
-    const archivePath = path.join(archiveDir, `${book}-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
-    fs.mkdirSync(archiveDir, { recursive: true });
-    atomicWriteSync(archivePath, JSON.stringify(snapshot ? { summary, state: snapshot } : { summary, raw }, null, 2), { exclusive: true });
-    state = { ...emptyState(), totals: totalsOf([]) };
-    needsReset = false;
-    rule.setState?.(null);
-    frozen = { lastBarTs: 0, latest: null, lastEntrySignal: null };
-    archived = summary;
-    durableChange = true; // a failed save below is retried by the next step
-    checkpointBarTs = 0;
-    save();
-    onChange?.();
-    return { archivePath, summary };
+        if (raw !== null) {
+          try {
+            const parsed = JSON.parse(raw);
+            snapshot = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+          } catch { snapshot = null; }
+        }
+      }
+      const book = path.basename(statePath, '.json');
+      const pnls = (snapshot?.cycles || []).map((/** @type {any} */ c) => c.pnl);
+      const summary = snapshot
+        ? {
+            book, archivedAt: now, pricing: snapshot.pricing ?? null,
+            closedCycles: snapshot.totals?.cycles ?? pnls.length,
+            wins: snapshot.totals?.wins ?? pnls.filter((/** @type {number} */ p) => p > 0).length,
+            pnl: snapshot.totals?.pnl ?? r2(pnls.reduce((/** @type {number} */ a, /** @type {number} */ b) => a + b, 0)),
+            openPosition: summarizePosition(snapshot),
+          }
+        : { book, archivedAt: now, unreadable: true };
+      const archivePath = path.join(archiveDir, `${book}-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
+      fs.mkdirSync(archiveDir, { recursive: true });
+      atomicWriteSync(archivePath, JSON.stringify(snapshot ? { summary, state: snapshot } : { summary, raw }, null, 2), { exclusive: true });
+      state = { ...emptyState(), totals: totalsOf([]) };
+      needsReset = false;
+      rule.setState?.(null);
+      frozen = { lastBarTs: 0, latest: null, lastEntrySignal: null };
+      archived = summary;
+      durableChange = true; // a failed save below is retried by the next step
+      checkpointBarTs = 0;
+      save();
+      onChange?.();
+      return { archivePath, summary };
+    };
+    if (asyncJsonWriter) {
+      return /** @type {any} */ ((async () => {
+        await asyncJsonWriter.flush(statePath);
+        const result = performReset();
+        await asyncJsonWriter.flush(statePath);
+        return result;
+      })());
+    }
+    return /** @type {any} */ (performReset());
   };
 
   /** Re-read the state file (after a restore) so in-memory state never overwrites it. */

@@ -50,6 +50,7 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {Object} deps
  * @param {import('../gateway/poll-monitor').MonitorOptions['readJSON']} deps.readJSON - Read JSON file
  * @param {import('../gateway/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON - Write JSON file
+ * @param {import('../gateway/poll-monitor').MonitorOptions['asyncJsonWriter']} [deps.asyncJsonWriter] - Coalescing async JSON writer
  * @param {string} deps.DATA_DIR - Data directory path
  * @param {() => import('../gateway/poll-monitor').MonitorConfig} deps.getSentinelConfig - Get sentinel config
  * @param {Function} [deps.fetchAllFeeds] - Feed fetcher override for tests
@@ -58,7 +59,7 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {number} [deps.aiClassifyDeadlineMs] - Per-poll AI classification deadline override for tests
  */
 const createSentinelService = (io, deps) => {
-  const { readJSON, writeJSON, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
+  const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
     providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal, aiStatus),
     aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
@@ -444,6 +445,7 @@ const createSentinelService = (io, deps) => {
     stateFile: stateFilePath,
     readJSON,
     writeJSON,
+    asyncJsonWriter,
     getStatusDetails,
     // Feed order is independent of publication order.
     selectAlerts: (alerts, { severity }) => alerts

@@ -20,7 +20,7 @@ const { createEngineDownAlert } = require('./engine-down-alert');
 const { tradeEvents } = require('../trade-events');
 const { createBackupScheduler, createBackupKinds } = require('../backup/backup-scheduler');
 const { DATA_DIR } = require('../config/paths');
-const { readJSON, writeJSON } = require('../shared-utils');
+const { readJSON, writeJSON, writeJSONAsync, createAsyncJsonWriter } = require('../shared-utils');
 const { createIPCClient } = require('../ipc/ipc-client');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { forwardIPCEvent } = require('../ipc/realtime-proxy');
@@ -261,8 +261,11 @@ const createGateway = () => {
 
   // Construct shared feeds before the features that subscribe to them.
   const providers = createProviderStore({ dataDir: DATA_DIR });
+  const asyncJsonWriter = createAsyncJsonWriter({
+    onError: (err, filepath) => log('ERROR', `Async JSON write failed for ${path.basename(filepath)}: ${err.message}`),
+  });
   const features = createGatewayFeatures(GATEWAY_FEATURES, {
-    io, readJSON, writeJSON, DATA_DIR, providers, candleCache, exchangeIPCMap, log,
+    io, readJSON, writeJSON, writeJSONAsync, asyncJsonWriter, DATA_DIR, providers, candleCache, exchangeIPCMap, log,
     track: gatewayShutdown.track, onIpcEvent: (listener) => ipcEventListeners.push(listener),
   });
   const runBackup = createGatewayBackupRunner({ exchangeIPCMap, featureWriters: features.writers });

@@ -21,13 +21,13 @@ const { DAILY_TREND_PARAMS, createDailyTrendEntryFilter } = require('./up-dip-tr
 
 const registerFeatureRoutes = (app, deps) => registerRoutes(app, {
   ...deps,
-  tradeLog: createTradeLog({ path: path.join(deps.DATA_DIR, 'updown-trades.json'), writeJSON: deps.writeJSON }),
+  tradeLog: createTradeLog({ path: path.join(deps.DATA_DIR, 'updown-trades.json'), writeJSON: deps.writeJSON, writeJSONAsync: deps.writeJSONAsync }),
   visionClient: createVisionClient({ providers: deps.providers }),
   readScorecardAnalysis: createScorecardJournalReader(),
 });
 
 const createFeature = (ctx, built) => {
-  const { io, candleCache, readJSON, writeJSON, DATA_DIR, providers, track, log } = ctx;
+  const { io, candleCache, readJSON, writeJSON, writeJSONAsync, asyncJsonWriter, DATA_DIR, providers, track, log } = ctx;
   const btcFeedService = built.get('btc-feed').service;
   // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
   // BTC_USD trade volume; the other venue is the chart overlay, never a fallback. The
@@ -48,12 +48,13 @@ const createFeature = (ctx, built) => {
     statePath: path.join(DATA_DIR, 'updown', 'app-quotes.json'),
     readJSON,
     writeJSON,
+    asyncJsonWriter,
     getLatest: btcFeedService.getLatest,
     logger: upDipLogger,
   });
   const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const updownService = createUpDownService(io, {
-    readJSON, writeJSON, DATA_DIR,
+    readJSON, writeJSON, asyncJsonWriter, DATA_DIR,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
     // An unreadable setting throws its reason, so UpDown can log and report why it holds.
     getPriceSource: () => {
@@ -91,6 +92,7 @@ const createFeature = (ctx, built) => {
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
     readJSON,
     writeJSON,
+    asyncJsonWriter,
     onChange: () => io.to('updown').emit('updown:up-dip', {}),
   });
   const upDipPaper = createUpDipPaper({
@@ -101,6 +103,7 @@ const createFeature = (ctx, built) => {
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper.json'),
     backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'up-dip-report.json'),
     writeJSON,
+    asyncJsonWriter,
     logger: createContextLogger({ module: 'up-dip-paper' }),
     onChange: () => {
       upDipHeld.observe();
@@ -120,6 +123,7 @@ const createFeature = (ctx, built) => {
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-shadow.json'),
     writeJSON,
+    asyncJsonWriter,
     logger: createContextLogger({ module: 'up-dip-shadow' }),
     label: 'up-dip shadow',
     entryFilter: createDailyTrendEntryFilter({
@@ -139,6 +143,7 @@ const createFeature = (ctx, built) => {
     backtestPath: path.join(DATA_DIR, 'updown', 'backtest', 'swing-dip-report.json'),
     backtestMethod: SWING_BACKTEST_METHOD,
     writeJSON,
+    asyncJsonWriter,
     logger: createContextLogger({ module: 'up-dip-swing' }),
     label: 'up-dip swing',
     params: SWING_DIP_PARAMS,
@@ -151,9 +156,15 @@ const createFeature = (ctx, built) => {
   return {
     name: 'updown', room: 'updown',
     routes: (app) => registerFeatureRoutes(app, {
-      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes, cryptocomCandles, writeJSON,
+      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes, cryptocomCandles, writeJSON, writeJSONAsync,
     }),
-    ...updownLifecycle(updownService, { isMaintenanceActive, track, log }),
+    ...updownLifecycle(updownService, {
+      isMaintenanceActive, track, log,
+      flushers: [
+        ...(typeof appQuotes?.flush === 'function' ? [/** @type {const} */ (['UpDown app quotes', () => appQuotes.flush()])] : []),
+        ...(typeof upDipHeld?.flush === 'function' ? [/** @type {const} */ (['UpDown held contract', () => upDipHeld.flush()])] : []),
+      ],
+    }),
     consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipSwing, cryptocomCandles }, isMaintenanceActive)],
     health: () => summarizeUpDown(updownService.getStatus()),
   };
