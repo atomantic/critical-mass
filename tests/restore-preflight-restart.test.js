@@ -881,8 +881,13 @@ describe('full restore stages and validates before quiescence', () => {
         // Extraction refuses a link whose path is also a directory parent.
         assert.ok(check.code, 'a symlinked directory member must be refused');
       } else {
-        // The staged walk refuses the link (or unzip refuses to create it).
-        assert.ok(check.code === 'archive-corrupt' || /symbolic link "config.json"/.test(check.error), check.error);
+        // The staged walk refuses the link (or unzip refuses to create it). A
+        // hardened unzip can instead store the target as plain text, which
+        // leaves no link to refuse; the victim checks below still apply.
+        const probe = path.join(root, 'link-probe');
+        spawnSync('unzip', ['-q', path.join(backups, filename), '-d', probe]);
+        const storedAsText = fs.lstatSync(path.join(probe, 'config.json'), { throwIfNoEntry: false })?.isFile();
+        if (!storedAsText) assert.ok(check.code === 'archive-corrupt' || /symbolic link "config.json"/.test(check.error), check.error);
       }
       assert.equal((await restoreBackup(filename, options)).code, check.code);
       assert.equal(fs.readFileSync(victim, 'utf8'), '{"sentinel":"untouched"}');

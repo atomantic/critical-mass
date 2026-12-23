@@ -203,7 +203,16 @@ const makeRecoveryFixture = (t) => {
 
 const damagedSnapshots = {
   'missing child': ({ ledger }) => fs.unlinkSync(ledger),
-  'unreadable child': ({ ledger }) => fs.chmodSync(ledger, 0),
+  'unreadable child': ({ ledger }, t) => {
+    fs.chmodSync(ledger, 0);
+    if (process.getuid?.() !== 0) return;
+    // Root ignores mode bits, so report the refusal any other user would get.
+    const openSync = fs.openSync;
+    t.mock.method(fs, 'openSync', (file, flags, mode) => {
+      if (file === ledger) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+      return openSync(file, flags, mode);
+    });
+  },
   'nonregular child': ({ ledger }) => { fs.unlinkSync(ledger); fs.mkdirSync(ledger); },
   'symlinked child': ({ ledger, root }) => {
     const outside = path.join(root, 'outside.json');
@@ -267,7 +276,7 @@ describe('complete snapshot validation (#1703)', () => {
   for (const [name, damage] of Object.entries(damagedSnapshots)) {
     it(`excludes ${name} from listing, preflight and retention without deleting it`, (t) => {
       const fixture = makeRecoveryFixture(t);
-      damage(fixture);
+      damage(fixture, t);
       // A symlinked manifest must stay untouched, rather than being rewritten.
       if (name !== 'symlinked manifest') writeJson(fixture.manifestFile, fixture.manifest);
       const before = fs.readdirSync(fixture.paths.dataDir).sort();

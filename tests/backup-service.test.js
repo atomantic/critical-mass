@@ -944,6 +944,16 @@ describe('backup-service — pruneBackups retention', () => {
     assert.equal(anchor, Date.parse((await listBackups())[0].createdAt));
   });
 
+  it('getNewestBackupTimeAsync matches the listing when the mtime has a fractional millisecond', async () => {
+    const filename = `backup-${prefix}-fractional.zip`;
+    makeBackup(filename, Date.now());
+    const seconds = Math.floor(Date.now() / 1000) + 60.0009;
+    fs.utimesSync(path.join(BACKUP_DIR, filename), seconds, seconds);
+    const [newest] = await listBackups();
+    assert.equal(newest.filename, filename);
+    assert.equal(await getNewestBackupTimeAsync(), Date.parse(newest.createdAt));
+  });
+
   it('getNewestBackupTimeAsync skips an archive removed after directory enumeration', async (t) => {
     const newestRemaining = await getNewestBackupTimeAsync();
     const filename = `backup-${prefix}-disappearing.zip`;
