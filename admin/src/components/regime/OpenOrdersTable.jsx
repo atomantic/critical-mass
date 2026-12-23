@@ -1,7 +1,7 @@
 import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
-import Button from '../ui/Button'
+import IconButton from '../ui/IconButton'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
@@ -68,7 +68,8 @@ function OpenOrdersTable({
     const bd = bodyLookup.get(order.orderId)
     if (!bd) return null
     return (
-      <Button
+      <IconButton
+        label={mode === 'pct' ? `Edit TP percentage for ${bd.id.slice(-8)}` : `Edit TP price for ${bd.id.slice(-8)}`}
         title="Edit TP target"
         variant="quiet" size="xs" touchTarget="always" className={`${REGIME_ORDER_TOUCH_TARGET} ml-1 leading-none`}
         onClick={(e) => {
@@ -77,7 +78,7 @@ function OpenOrdersTable({
         }}
       >
         ✎
-      </Button>
+      </IconButton>
     )
   }
 
@@ -141,17 +142,17 @@ function OpenOrdersTable({
         <table className="w-full text-sm">
         <thead>
           <tr className="text-gray-400 text-xs border-b border-gray-700">
-            <th className="text-left py-2 pr-1 w-6"></th>
-            <th className="text-left py-2 pr-2">Order ID</th>
-            <th className="text-left py-2 pr-2">Type</th>
-            <th className="text-right py-2 pr-2">TP%</th>
-            <th className="text-right py-2 pr-2">Size ({asset})</th>
-            <th className="text-right py-2 pr-2">Price</th>
-            <th className="text-right py-2 pr-2">Value</th>
-            <th className="text-right py-2 pr-2">Est. P&L</th>
-            <th className="text-right py-2 pr-2">Holdback</th>
-            <th className="text-right py-2 pr-2">Age</th>
-            <th className="py-2 w-6"></th>
+            <th scope="col" className="text-left py-2 pr-1 w-6"><span className="sr-only">Details</span></th>
+            <th scope="col" className="text-left py-2 pr-2">Order ID</th>
+            <th scope="col" className="text-left py-2 pr-2">Type</th>
+            <th scope="col" className="text-right py-2 pr-2">TP%</th>
+            <th scope="col" className="text-right py-2 pr-2">Size ({asset})</th>
+            <th scope="col" className="text-right py-2 pr-2">Price</th>
+            <th scope="col" className="text-right py-2 pr-2">Value</th>
+            <th scope="col" className="text-right py-2 pr-2">Est. P&L</th>
+            <th scope="col" className="text-right py-2 pr-2">Holdback</th>
+            <th scope="col" className="text-right py-2 pr-2">Age</th>
+            <th scope="col" className="py-2 w-6"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
           {sellRows.map((order) => {
@@ -265,9 +266,9 @@ function OpenOrdersTable({
                       return (
                         <>
                           {canSplit && (
-                            <Button
+                            <IconButton
+                              label={`Split TP ${bodyLabel} into two`}
                               title="Split into two TPs"
-                              aria-label={`Split TP ${bodyLabel} into two`}
                               variant="quiet-blue" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -275,10 +276,11 @@ function OpenOrdersTable({
                               }}
                             >
                               ✂
-                            </Button>
+                            </IconButton>
                           )}
                           {showRollUp && (
-                            <Button
+                            <IconButton
+                              label={`Roll up ${bodyLabel} into ${tgtLabel}`}
                               title={`Roll up into ${tgtLabel}`}
                               variant="quiet-warning" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
                               onClick={(e) => {
@@ -287,7 +289,7 @@ function OpenOrdersTable({
                               }}
                             >
                               ↑
-                            </Button>
+                            </IconButton>
                           )}
                         </>
                       )
@@ -364,11 +366,11 @@ function OpenOrdersTable({
         <div className="overflow-x-auto"><table className="w-full text-sm">
         <thead>
           <tr className="text-gray-400 text-xs border-b border-gray-700">
-            <th className="text-left py-2 pr-2">Order ID</th>
-            <th className="text-right py-2 pr-2">Size ({asset})</th>
-            <th className="text-right py-2 pr-2">Price</th>
-            <th className="text-right py-2 pr-2">Value</th>
-            <th className="text-right py-2 pr-2">Age</th>
+            <th scope="col" className="text-left py-2 pr-2">Order ID</th>
+            <th scope="col" className="text-right py-2 pr-2">Size ({asset})</th>
+            <th scope="col" className="text-right py-2 pr-2">Price</th>
+            <th scope="col" className="text-right py-2 pr-2">Value</th>
+            <th scope="col" className="text-right py-2 pr-2">Age</th>
           </tr>
         </thead>
         <tbody>

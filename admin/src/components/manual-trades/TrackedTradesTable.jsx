@@ -64,15 +64,15 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           <table className="w-full text-xs">
             <thead>
               <tr className="text-gray-400 text-left">
-                <th className="px-2 py-1">Status</th>
-                <th className="px-2 py-1">Type</th>
-                <th className="px-2 py-1">Anchor</th>
-                <th className="px-2 py-1 text-right">Size ({baseCurrency})</th>
-                <th className="px-2 py-1 text-right">Buy Price</th>
-                <th className="px-2 py-1 text-right">Sell Price</th>
-                <th className="px-2 py-1 text-right">P&L</th>
-                <th className="px-2 py-1">Note</th>
-                <th className="px-2 py-1">Actions</th>
+                <th scope="col" className="px-2 py-1">Status</th>
+                <th scope="col" className="px-2 py-1">Type</th>
+                <th scope="col" className="px-2 py-1">Anchor</th>
+                <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
+                <th scope="col" className="px-2 py-1 text-right">Buy Price</th>
+                <th scope="col" className="px-2 py-1 text-right">Sell Price</th>
+                <th scope="col" className="px-2 py-1 text-right">P&L</th>
+                <th scope="col" className="px-2 py-1">Note</th>
+                <th scope="col" className="px-2 py-1">Actions</th>
               </tr>
             </thead>
             <tbody>
