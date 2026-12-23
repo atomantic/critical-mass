@@ -41,6 +41,9 @@ const { ORDER_LEVEL_FIELDS } = require('./fill-ledger-recalc');
  * @property {Set<string>} pendingCorrectionIds - tradeIds of rows carrying a possibly-pending correction journal
  * @property {Set<string>} syntheticOrders - orderIds with unresolved coverage
  * @property {Set<string>} reconciledTradeIds - real tradeIds recorded only on coverage rows
+ * @property {(tradeId: string) => void} [invalidateRow] - invalidate one serialized row cache entry
+ * @property {() => void} [invalidateAllRows] - clear the serialized row cache
+ * @property {() => void} [markSortedIndexDirty] - mark the timestamp-sorted tradeId index for rebuild
  */
 
 const ECONOMIC_FIELDS = ['quoteAmount', 'fee', 'netFee', 'rebate'];
@@ -304,7 +307,12 @@ const getBookableReconciliationFills = (fill, reconciliation) => {
  * @param {CoverageState} state
  */
 const createSyntheticCoverage = (state) => {
-  const { fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds } = state;
+  const {
+    fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds,
+    invalidateRow = () => {},
+    invalidateAllRows = () => {},
+    markSortedIndexDirty = () => {},
+  } = state;
 
   const recordPreservedCoverage = (fill, reconciliation, tradeId) => {
     for (const allocation of reconciliation.allocations) {
@@ -342,6 +350,7 @@ const createSyntheticCoverage = (state) => {
         }],
       };
       fills.set(allocation.row.tradeId, allocation.row);
+      invalidateRow(allocation.row.tradeId);
     }
     reconciledTradeIds.add(tradeId);
   };
@@ -352,14 +361,19 @@ const createSyntheticCoverage = (state) => {
     // belongs to the coverage row that durably records the real identity.
     const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0].row;
     journalRow.buyEconomicCorrections = [...(journalRow.buyEconomicCorrections || []), correction];
+    invalidateRow(journalRow.tradeId);
     pendingCorrectionIds.add(journalRow.tradeId);
     for (const sell of correction.sells) {
       for (const row of fills.values()) {
         if (row.side !== 'sell' || row.orderId !== sell.sellOrderId) continue;
         if (row.bodyPnl != null) row.bodyPnl -= sell.costDelta;
-        if (row.bodyCostBasis == null) continue;
+        if (row.bodyCostBasis == null) {
+          if (row.bodyPnl != null) invalidateRow(row.tradeId);
+          continue;
+        }
         row.bodyCostBasis += sell.costDelta;
         if (row.bodyBtcQty != null && row.bodyBtcQty > 0) row.bodyAvgPrice = row.bodyCostBasis / row.bodyBtcQty;
+        invalidateRow(row.tradeId);
       }
     }
     delete fill.buyEconomicCorrection;
@@ -371,6 +385,7 @@ const createSyntheticCoverage = (state) => {
     // belongs to the synthetic row that durably records the real identity.
     const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0].row;
     journalRow.sellEconomicCorrections = [...(journalRow.sellEconomicCorrections || []), correction];
+    invalidateRow(journalRow.tradeId);
     pendingCorrectionIds.add(journalRow.tradeId);
     const applyPnlDelta = (field, delta) => {
       if (Math.abs(delta) <= 1e-12) return;
@@ -379,6 +394,7 @@ const createSyntheticCoverage = (state) => {
         const exact = Number(row[field]) + delta + Number(row.sellCorrectionPnlRemainder || 0);
         row[field] = roundUSDC(exact);
         row.sellCorrectionPnlRemainder = exact - row[field];
+        invalidateRow(row.tradeId);
       }
     };
     // These are order-level annotations: update each copy by the portion
@@ -416,13 +432,17 @@ const createSyntheticCoverage = (state) => {
     else syntheticOrders.delete(fill.orderId);
     if (snapshot.hadReconciledTrade) reconciledTradeIds.add(tradeId);
     else reconciledTradeIds.delete(tradeId);
+    invalidateAllRows();
+    markSortedIndexDirty();
   };
 
   const applyCoverageReplacements = (replacements) => {
     for (const { old, residual } of replacements) {
+      invalidateRow(old.tradeId);
       if (residual) fills.set(old.tradeId, residual);
       else {
         fills.delete(old.tradeId);
+        markSortedIndexDirty();
         const orderTradeIds = orderIdIndex.get(old.orderId);
         orderTradeIds?.delete(old.tradeId);
         if (orderTradeIds?.size === 0) orderIdIndex.delete(old.orderId);

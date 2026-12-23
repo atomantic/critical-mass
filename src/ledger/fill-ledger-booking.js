@@ -9,7 +9,7 @@ const { LEGACY_CONSUMPTION_KEY } = require('./fill-ledger-recalc');
 const { sumConsumedBy, mergeConsumedBy } = require('./fill-ledger-realized');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 
-const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsForOrder, setDirty, bumpLedgerVersion, persist }) => {
+const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsForOrder, setDirty, bumpLedgerVersion, persist, invalidateRow = /** @type {(tradeId: string) => void} */ (() => {}) }) => {
   /** Rows of one order via the ledger's orderId index (O(rows of the order)). */
   function* rowsOfOrder(orderId) {
     for (const tradeId of orderIdIndex.get(orderId) || []) {
@@ -109,6 +109,7 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
       Object.assign(fill, merged);
       if (!merged.partialFill) delete fill.partialFill;
       if (!booked || booked.has(fill.tradeId) || legacyBooked) fill.bodyBooked = true;
+      invalidateRow(fill.tradeId);
       matched = true;
     }
     if (matched) {
@@ -192,7 +193,10 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
     const priorForSell = additive ? (Number(consumedBy[sellOrderId]) || 0) : 0;
     consumedBy[sellOrderId] = roundAsset(priorForSell + Math.max(0, qty));
     for (const f of rowsOfOrder(buyOrderId)) {
-      if (f.side === 'buy') f.consumedBy = { ...consumedBy };
+      if (f.side === 'buy') {
+        f.consumedBy = { ...consumedBy };
+        invalidateRow(f.tradeId);
+      }
     }
     setDirty();
     bumpLedgerVersion();
@@ -231,7 +235,10 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
           changed = true;
         }
       }
-      if (changed) prior.push(before);
+      if (changed) {
+        invalidateRow(f.tradeId);
+        prior.push(before);
+      }
     }
     const publish = () => {
       setDirty();
@@ -242,6 +249,7 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
       for (const { row, ...links } of prior) {
         if (links.sellOrderId !== undefined) row.sellOrderId = links.sellOrderId;
         if (links.consumedBy !== undefined) row.consumedBy = links.consumedBy;
+        invalidateRow(row.tradeId);
       }
     };
     if (prior.length === 0) return () => {};
@@ -290,7 +298,10 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
     for (const [orderId, agg] of byOrder) {
       if (agg.hasRecord || !agg.legacyClosed || skipOrderIds.has(orderId)) continue;
       const seed = roundAsset(Math.max(0, agg.size - (openQtyByOrder.get(orderId) || 0)));
-      for (const f of agg.rows) f.consumedBy = { [LEGACY_CONSUMPTION_KEY]: seed };
+      for (const f of agg.rows) {
+        f.consumedBy = { [LEGACY_CONSUMPTION_KEY]: seed };
+        invalidateRow(f.tradeId);
+      }
       sealed += 1;
     }
     if (sealed > 0) {
@@ -344,6 +355,7 @@ const createBookingStore = ({ baseCurrency = '', fills, orderIdIndex, getFillsFo
       fill.capitalCredited = true;
       if (Number.isFinite(stampSize)) fill.capitalCreditedSize = stampSize;
       else delete fill.capitalCreditedSize;
+      invalidateRow(fill.tradeId);
       setDirty();
     }
     if (matched) bumpLedgerVersion();

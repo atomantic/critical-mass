@@ -20,3 +20,10 @@ const { fstatSync } = fs;
 fs.fsyncSync = (fd) => {
   fstatSync(fd);
 };
+
+const realOpen = fs.promises.open;
+fs.promises.open = async (...args) => {
+  const fh = await realOpen(...args);
+  fh.sync = () => fh.stat().then(() => undefined);
+  return fh;
+};

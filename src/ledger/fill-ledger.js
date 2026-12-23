@@ -13,7 +13,8 @@ const { createTransactionsReadView } = require('./transactions-regime-query');
 const path = require('path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
-const { atomicWriteSync } = require('../storage/durable-write');
+const { atomicWriteSync, atomicWriteAsync } = require('../storage/durable-write');
+const { trackPendingWrite } = require('../storage/pending-writes');
 const { applyPersistedBuyCorrection } = require('./buy-fill-correction');
 const { applyPersistedSellCorrection } = require('./sell-fill-correction');
 const { getBaseCurrency } = require('../config/config-utils');
@@ -144,6 +145,12 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const orderSizeIndex = new Map();
   /** @type {Map<string, Set<string>>} orderId -> tradeIds for order-scoped lookups */
   const orderIdIndex = new Map();
+  /** @type {Map<string, string>} tradeId -> cached JSON.stringify(rowWithFormatVersion) */
+  const serializedRowCache = new Map();
+  /** @type {string[]} tradeIds ordered by ascending timestamp (stable for equal timestamps) */
+  let sortedTradeIds = [];
+  let sortedIndexDirty = false;
+  let writeGeneration = 0;
   // tradeIds of rows that may carry a pending buy/sell economic correction, so
   // resume*Corrections is O(pending) instead of a full ledger scan per fill.
   const pendingCorrectionIds = new Set();
@@ -206,6 +213,89 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     ledgerVersion += 1;
   };
 
+  /** @param {string} tradeId */
+  const invalidateSerializedRow = (tradeId) => {
+    serializedRowCache.delete(tradeId);
+  };
+
+  const invalidateAllSerializedRows = () => {
+    serializedRowCache.clear();
+  };
+
+  const markSortedIndexDirty = () => {
+    sortedIndexDirty = true;
+  };
+
+  /**
+   * Insert a newly added tradeId into the timestamp-ordered array, preserving
+   * Map insertion stability for equal timestamps.
+   * @param {string} tradeId
+   * @param {number} timestamp
+   */
+  const insertSortedTradeId = (tradeId, timestamp) => {
+    if (sortedIndexDirty) return;
+    const len = sortedTradeIds.length;
+    if (len === 0) {
+      sortedTradeIds.push(tradeId);
+      return;
+    }
+    const lastFill = fills.get(sortedTradeIds[len - 1]);
+    if (lastFill && lastFill.timestamp <= timestamp) {
+      sortedTradeIds.push(tradeId);
+      return;
+    }
+    // Binary search for upper bound (first index with timestamp > new timestamp)
+    let lo = 0;
+    let hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const midFill = fills.get(sortedTradeIds[mid]);
+      if (midFill && midFill.timestamp <= timestamp) lo = mid + 1;
+      else hi = mid;
+    }
+    sortedTradeIds.splice(lo, 0, tradeId);
+  };
+
+  /**
+   * Serialize a single fill row with its formatVersion stamp, matching the
+   * exact key ordering of `{ ...fill, formatVersion: LEDGER_FORMAT_VERSION }`.
+   * @param {Fill} fill
+   * @returns {string}
+   */
+  const serializeFillRow = (fill) => JSON.stringify(
+    (fill.formatVersion ?? 0) >= LEDGER_FORMAT_VERSION
+      ? fill
+      : { ...fill, formatVersion: LEDGER_FORMAT_VERSION }
+  );
+
+  /**
+   * Build the compact JSON array payload for fill-ledger.json using cached
+   * serialized rows and the timestamp-ordered tradeId index.
+   * @returns {string}
+   */
+  const buildSerializedPayload = () => {
+    if (sortedIndexDirty) {
+      sortedTradeIds = Array.from(fills.values())
+        .sort((a, b) => a.timestamp - b.timestamp)
+        .map(fill => fill.tradeId);
+      sortedIndexDirty = false;
+    }
+    /** @type {string[]} */
+    const parts = [];
+    for (let i = 0; i < sortedTradeIds.length; i++) {
+      const tradeId = sortedTradeIds[i];
+      let serialized = serializedRowCache.get(tradeId);
+      if (serialized === undefined) {
+        const fill = fills.get(tradeId);
+        if (!fill) continue;
+        serialized = serializeFillRow(fill);
+        serializedRowCache.set(tradeId, serialized);
+      }
+      parts.push(serialized);
+    }
+    return `[${parts.join(',')}]`;
+  };
+
   /**
    * Load fill ledger from disk
    */
@@ -225,6 +315,10 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     pendingCorrectionIds.clear();
     syntheticOrders.clear();
     reconciledTradeIds.clear();
+    serializedRowCache.clear();
+    sortedTradeIds = [];
+    sortedIndexDirty = false;
+    writeGeneration += 1;
     currentCycleId = null;
     currentCycleStartedAt = null;
     nextCycleNumber = 1;
@@ -480,6 +574,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       });
     }
     rebuildLoadedOrderIndexes();
+    sortedIndexDirty = true;
 
     restoreCycleState();
 
@@ -499,69 +594,202 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   let writeCount = 0;
 
   /**
-   * Persist fill ledger to disk. No-op when nothing has changed since the
-   * last successful persist — callers can invoke this defensively on
+   * Determine whether a persist call should actually write to disk.
+   * @param {string} filePath
+   * @param {boolean} force
+   * @returns {boolean}
+   */
+  const shouldWriteToDisk = (filePath, force) => {
+    if (dirtySinceLastPersist) return true;
+    // Clean shutdowns must still write when the on-disk file has gone
+    // missing (operator rm, transient unmount, etc.) — otherwise
+    // regime-engine.stop()'s defensive persist() would no-op, the
+    // process exits, and the next boot's load() sees no file and
+    // treats it as a fresh deployment with empty history. Subsequent
+    // persists would then write a file containing only post-restart
+    // fills, silently destroying the recoverable in-memory ledger
+    // that the dirty-flag short-circuit refused to flush.
+    if (!fs.existsSync(filePath)) return true;
+    if (!force) return false;
+    // `force: true` — used by shutdown paths to flush a healthy
+    // in-memory snapshot when the on-disk file became unreadable /
+    // truncated externally during the run. Honor force ONLY when
+    // the on-disk content would survive load()'s pre-pass: if the
+    // file is a valid array of well-shaped fill rows, the operator
+    // may have made manual reconciliation edits that we should not
+    // clobber with our (potentially-staler) in-memory state.
+    // findInvalidLedgerReason runs the same per-row checks load()
+    // does, so partial corruption modes (`[validFill, null]`,
+    // duplicates, missing required fields on a later row) are
+    // detected and rewritten — not silently preserved as the next
+    // boot's load() would reject them, defeating the repair-on-stop
+    // path. Operators can still SIGUSR1-reload before stop if they
+    // want on-disk edits applied to the engine before shutdown.
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return findInvalidLedgerReason(parsed) !== null;
+    } catch (_) {
+      // unparseable — fall through and rewrite from in-memory
+      return true;
+    }
+  };
+
+  /**
+   * Persist fill ledger to disk synchronously. No-op when nothing has changed
+   * since the last successful persist — callers can invoke this defensively on
    * every retry tick without churning the ledger file.
    */
   const persist = (options = {}) => {
     const { force = false } = options;
     const filePath = getFillLedgerPath(exchange, pair);
-    if (!dirtySinceLastPersist) {
-      // Clean shutdowns must still write when the on-disk file has gone
-      // missing (operator rm, transient unmount, etc.) — otherwise
-      // regime-engine.stop()'s defensive persist() would no-op, the
-      // process exits, and the next boot's load() sees no file and
-      // treats it as a fresh deployment with empty history. Subsequent
-      // persists would then write a file containing only post-restart
-      // fills, silently destroying the recoverable in-memory ledger
-      // that the dirty-flag short-circuit refused to flush.
-      if (!fs.existsSync(filePath)) {
-        // fall through to write
-      } else if (!force) {
-        return;
-      } else {
-        // `force: true` — used by shutdown paths to flush a healthy
-        // in-memory snapshot when the on-disk file became unreadable /
-        // truncated externally during the run. Honor force ONLY when
-        // the on-disk content would survive load()'s pre-pass: if the
-        // file is a valid array of well-shaped fill rows, the operator
-        // may have made manual reconciliation edits that we should not
-        // clobber with our (potentially-staler) in-memory state.
-        // findInvalidLedgerReason runs the same per-row checks load()
-        // does, so partial corruption modes (`[validFill, null]`,
-        // duplicates, missing required fields on a later row) are
-        // detected and rewritten — not silently preserved as the next
-        // boot's load() would reject them, defeating the repair-on-stop
-        // path. Operators can still SIGUSR1-reload before stop if they
-        // want on-disk edits applied to the engine before shutdown.
-        try {
-          const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-          if (findInvalidLedgerReason(parsed) === null) return;
-        } catch (_) {
-          // unparseable — fall through and rewrite from in-memory
-        }
-      }
-    }
+    if (!shouldWriteToDisk(filePath, force)) return;
 
     const dir = path.dirname(filePath);
-
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    const fillsArray = Array.from(fills.values())
-      .sort((a, b) => a.timestamp - b.timestamp)
-      .map(fill => ((fill.formatVersion ?? 0) >= LEDGER_FORMAT_VERSION ? fill : { ...fill, formatVersion: LEDGER_FORMAT_VERSION }));
-
-    atomicWriteSync(filePath, JSON.stringify(fillsArray));
+    writeGeneration += 1;
+    atomicWriteSync(filePath, buildSerializedPayload());
     dirtySinceLastPersist = false;
     writeCount += 1;
+  };
+
+  // Single-flight coalescing async write queue wrapped in trackPendingWrite so
+  // backup drains wait for active and coalesced ledger writes without gaps.
+  const persistLabel = `fill-ledger:${exchange}:${pair || productId || 'default'}`;
+  /** @typedef {{resolve: (value?: void) => void, reject: (err: any) => void}} PersistWaiter */
+  /** @type {Promise<void>|null} */
+  let activeLoopPromise = null;
+  let writeInFlight = false;
+  let activeWriteVersion = -1;
+  /** @type {PersistWaiter[]} */
+  let pendingStartWaiters = [];
+  let pendingStartForce = false;
+  /** @type {PersistWaiter[]} */
+  let currentBatchWaiters = [];
+  /** @type {PersistWaiter[]} */
+  let queuedWaiters = [];
+  let hasQueuedWrite = false;
+  let queuedForce = false;
+
+  const startAsyncWriteLoop = () => {
+    activeLoopPromise = trackPendingWrite(persistLabel, async () => {
+      while (true) {
+        const currentForce = pendingStartForce;
+        pendingStartForce = false;
+        currentBatchWaiters = pendingStartWaiters;
+        pendingStartWaiters = [];
+        writeInFlight = true;
+
+        const filePath = getFillLedgerPath(exchange, pair);
+        if (shouldWriteToDisk(filePath, currentForce)) {
+          const dir = path.dirname(filePath);
+          const snapshotVersion = ledgerVersion;
+          const payload = buildSerializedPayload();
+          const gen = ++writeGeneration;
+          activeWriteVersion = snapshotVersion;
+          try {
+            await fs.promises.mkdir(dir, { recursive: true });
+            const published = await atomicWriteAsync(filePath, payload, {
+              shouldPublish: () => writeGeneration === gen,
+            });
+            if (published) {
+              writeCount += 1;
+              if (ledgerVersion === snapshotVersion && writeGeneration === gen) {
+                dirtySinceLastPersist = false;
+              }
+            }
+            const waiters = currentBatchWaiters;
+            currentBatchWaiters = [];
+            writeInFlight = false;
+            for (const w of waiters) w.resolve();
+          } catch (err) {
+            const waiters = currentBatchWaiters;
+            currentBatchWaiters = [];
+            writeInFlight = false;
+            for (const w of waiters) w.reject(err);
+          }
+        } else {
+          activeWriteVersion = ledgerVersion;
+          const waiters = currentBatchWaiters;
+          currentBatchWaiters = [];
+          writeInFlight = false;
+          for (const w of waiters) w.resolve();
+        }
+
+        if (!hasQueuedWrite) {
+          activeLoopPromise = null;
+          activeWriteVersion = -1;
+          return;
+        }
+        hasQueuedWrite = false;
+        pendingStartForce = queuedForce;
+        queuedForce = false;
+        pendingStartWaiters = queuedWaiters;
+        queuedWaiters = [];
+      }
+    });
+  };
+
+  /**
+   * Persist fill ledger to disk asynchronously on libuv worker threads.
+   * Coalesces concurrent callers into at most one active write plus one
+   * trailing write, tracked via trackPendingWrite for backup quiescence.
+   * @param {{force?: boolean}} [options]
+   * @returns {Promise<void>}
+   */
+  const persistAsync = (options = {}) => {
+    const { force = false } = options;
+    if (!activeLoopPromise) {
+      const filePath = getFillLedgerPath(exchange, pair);
+      if (!shouldWriteToDisk(filePath, force)) {
+        return Promise.resolve();
+      }
+      pendingStartForce = force;
+      const promise = new Promise((resolve, reject) => {
+        pendingStartWaiters.push({ resolve, reject });
+      });
+      startAsyncWriteLoop();
+      return promise;
+    }
+    if (!writeInFlight) {
+      pendingStartForce = pendingStartForce || force;
+      return new Promise((resolve, reject) => {
+        pendingStartWaiters.push({ resolve, reject });
+      });
+    }
+    if (!force && !hasQueuedWrite && ledgerVersion === activeWriteVersion) {
+      return new Promise((resolve, reject) => {
+        currentBatchWaiters.push({ resolve, reject });
+      });
+    }
+    hasQueuedWrite = true;
+    queuedForce = queuedForce || force;
+    return new Promise((resolve, reject) => {
+      queuedWaiters.push({ resolve, reject });
+    });
+  };
+
+  /**
+   * Wait for any in-flight or queued async ledger persists to settle before
+   * proceeding (for example, before synchronous shutdown/backup force-persist
+   * or before leaving a live fill handler).
+   * @returns {Promise<void>}
+   */
+  const drainPersist = async () => {
+    while (activeLoopPromise) {
+      await activeLoopPromise;
+    }
   };
 
   // Synthetic coverage reconciliation (issue #1613): planners and mutators
   // bound to this ledger's maps; dirty flag, persistence and version stay here.
   const coverage = createSyntheticCoverage({
     fills, cycleIndex, orderSizeIndex, orderIdIndex, syntheticOrders, reconciledTradeIds, pendingCorrectionIds, baseCurrency,
+    invalidateRow: invalidateSerializedRow,
+    invalidateAllRows: invalidateAllSerializedRows,
+    markSortedIndexDirty,
   });
 
   /**
@@ -647,7 +875,11 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     // Identity-only executions are represented by their real ID in the
     // synthetic rows' reconciliation metadata. Avoid persisting a zero-size
     // row that could enter cycle reconstruction or ordinary fill aggregates.
-    if (row.size > 1e-9) fills.set(tradeId, row);
+    if (row.size > 1e-9) {
+      fills.set(tradeId, row);
+      invalidateSerializedRow(tradeId);
+      insertSortedTradeId(tradeId, row.timestamp);
+    }
     coverage.refreshSyntheticOrder(row, reconciliation);
     coverage.indexIngestedFill(row, tradeId, replacements);
     if (row.buyEconomicCorrection) {
@@ -723,9 +955,14 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
         if (correction.status !== 'pending') continue;
         apply(correction);
         correction.status = 'applied';
+        invalidateSerializedRow(tradeId);
         dirtySinceLastPersist = true;
         bumpLedgerVersion();
-        try { persist(); } catch (err) { correction.status = 'pending'; throw err; }
+        try { persist(); } catch (err) {
+          correction.status = 'pending';
+          invalidateSerializedRow(tradeId);
+          throw err;
+        }
       }
       if (!rowHasPendingCorrection(row)) pendingCorrectionIds.delete(tradeId);
     }
@@ -1080,7 +1317,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     cycleCompletionRatio,
     persist,
     bumpLedgerVersion,
-    setDirty: () => { dirtySinceLastPersist = true; },
+    setDirty: () => { dirtySinceLastPersist = true; invalidateAllSerializedRows(); },
     get currentCycleId() { return currentCycleId; },
     set currentCycleId(value) { currentCycleId = value; },
     get currentCycleStartedAt() { return currentCycleStartedAt; },
@@ -1141,6 +1378,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       if (fill.cycleId) cycleIndex.get(fill.cycleId)?.delete(tradeId);
       fill.cycleId = cycleId;
       fills.set(tradeId, fill);
+      invalidateSerializedRow(tradeId);
       dirtySinceLastPersist = true;
       bumpLedgerVersion();
       // Add to new cycle index
@@ -1156,30 +1394,34 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * Annotate a fill with additional metadata (e.g. celestial body TP data)
    * @param {Iterable<string>} orderIds - Order IDs to annotate fills for
    * @param {Object} metadata - Key-value pairs to merge into the fill (bodyId, bodyTier, isBodyOwned, etc.)
-   * @param {{include?: (fill: Fill) => boolean}} [options] - `include` limits
-   *   the annotation to the rows it accepts (default: every row of the orders)
+   * @param {{include?: (fill: Fill) => boolean, skipPersist?: boolean}} [options] - `include` limits
+   *   the annotation to the rows it accepts (default: every row of the orders);
+   *   `skipPersist` defers persistence when the caller persists immediately afterward
    */
-  const annotateFillsByOrderIds = (orderIds, metadata, { include } = {}) => {
+  const annotateFillsByOrderIds = (orderIds, metadata, { include, skipPersist = false } = {}) => {
     let matched = false;
+    const timestampChanged = Boolean(metadata && 'timestamp' in metadata);
     for (const orderId of new Set(orderIds)) {
       for (const tradeId of orderIdIndex.get(orderId) || []) {
         const fill = fills.get(tradeId);
         if (fill && (!include || include(fill))) {
           Object.assign(fill, metadata);
+          invalidateSerializedRow(tradeId);
           matched = true;
           dirtySinceLastPersist = true;
         }
       }
     }
+    if (matched && timestampChanged) markSortedIndexDirty();
     if (matched) bumpLedgerVersion();
     // Persist when sellOrderId is set to ensure it survives restarts
-    if (matched && metadata.sellOrderId) {
+    if (matched && metadata.sellOrderId && !skipPersist) {
       persist();
     }
   };
 
   // Keep single-order callers on the same persistence contract.
-  const annotateFillsByOrderId = (orderId, metadata) => annotateFillsByOrderIds([orderId], metadata);
+  const annotateFillsByOrderId = (orderId, metadata, options) => annotateFillsByOrderIds([orderId], metadata, options);
 
   const {
     getSellBooking,
@@ -1198,6 +1440,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     setDirty: () => { dirtySinceLastPersist = true; },
     bumpLedgerVersion,
     persist,
+    invalidateRow: invalidateSerializedRow,
   });
 
   // Realized P&L derivation (cycle-pair source of truth) is the pure,
@@ -1302,6 +1545,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     commitSellBooking,
     claimCapitalCredit,
     persist,
+    persistAsync,
+    drainPersist,
     /** Mark the in-memory ledger as dirty so the next persist() actually
      * writes to disk. Restricted contract: callers MUST limit mutations
      * to METADATA-ONLY fields that do not feed any derived index — i.e.
@@ -1313,7 +1558,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
      * this only for the sellOrderId annotation, which is metadata. For
      * indexed-field changes use the dedicated mutators
      * (annotateFillsByOrderId, updateFillCycleId). */
-    markDirty: () => { dirtySinceLastPersist = true; bumpLedgerVersion(); },
+    markDirty: () => { invalidateAllSerializedRows(); dirtySinceLastPersist = true; bumpLedgerVersion(); },
     /** True when in-memory fills hold changes the next persist() would write.
      * A load() now would discard them (resetCaches clears the flag too), so
      * the engine's SIGUSR1 reload refuses while this is set (issue #1407). */

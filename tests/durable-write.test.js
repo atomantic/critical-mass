@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { atomicWriteSync, fsyncFile } = require('../src/storage/durable-write');
+const { atomicWriteSync, atomicWriteAsync, fsyncFile } = require('../src/storage/durable-write');
 
 const fixture = (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'durable-write-')));
@@ -140,3 +140,150 @@ test('restore preserves staged permissions for a new destination under a stricte
   assert.equal(fs.statSync(path.join(dataDir, 'new.json')).mode & 0o777, 0o640);
   assert.equal(fs.readFileSync(path.join(dataDir, 'new.json'), 'utf8'), '{"restored":true}');
 });
+
+test('atomicWriteAsync flushes bytes before publication and directory afterward with owner-only mode', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'ledger.json');
+  fs.writeFileSync(file, '[]', { mode: 0o640 });
+  const operations = [];
+  const origOpen = fs.promises.open;
+  const origRename = fs.promises.rename;
+  t.mock.method(fs.promises, 'open', async (...args) => {
+    const fh = await origOpen(...args);
+    const isDir = (await fh.stat()).isDirectory();
+    const origWriteFile = fh.writeFile.bind(fh);
+    const origSync = fh.sync.bind(fh);
+    fh.writeFile = async (...wArgs) => {
+      operations.push('file-write');
+      return origWriteFile(...wArgs);
+    };
+    fh.sync = async (...sArgs) => {
+      operations.push(isDir ? 'directory-fsync' : 'file-fsync');
+      return origSync(...sArgs);
+    };
+    return fh;
+  });
+  t.mock.method(fs.promises, 'rename', async (...args) => {
+    operations.push('rename');
+    return origRename(...args);
+  });
+
+  const published = await atomicWriteAsync(file, '[{"id":1}]');
+  assert.equal(published, true);
+  assert.deepEqual(operations, ['file-write', 'file-fsync', 'rename', 'directory-fsync']);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(file, 'utf8'), '[{"id":1}]');
+  assert.deepEqual(fs.readdirSync(dir), ['ledger.json']);
+});
+
+test('atomicWriteAsync preserveMode retains zero permissions and permissions masked by umask', async (t) => {
+  const dir = fixture(t);
+  const newFile = path.join(dir, 'new');
+  const existingFile = path.join(dir, 'restricted');
+  fs.writeFileSync(existingFile, 'old');
+
+  const mask1 = process.umask(0o077);
+  try {
+    await atomicWriteAsync(newFile, 'new', { preserveMode: true, mode: 0o640 });
+  } finally {
+    process.umask(mask1);
+  }
+  assert.equal(fs.statSync(newFile).mode & 0o777, 0o640);
+
+  for (const mode of [0, 0o640]) {
+    fs.chmodSync(existingFile, mode);
+    const mask = process.umask(0o077);
+    try {
+      await atomicWriteAsync(existingFile, 'new', { preserveMode: true });
+    } finally {
+      process.umask(mask);
+    }
+    assert.equal(fs.statSync(existingFile).mode & 0o777, mode);
+  }
+});
+
+test('atomicWriteAsync exclusive publication refuses an existing file and removes only its temporary inode', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'journal');
+  assert.equal(await atomicWriteAsync(file, 'first', { exclusive: true }), true);
+  await assert.rejects(
+    () => atomicWriteAsync(file, 'second', { exclusive: true }),
+    { code: 'EEXIST' },
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), 'first');
+  assert.deepEqual(fs.readdirSync(dir), ['journal']);
+});
+
+for (const operation of ['writeFile', 'sync', 'rename', 'link']) {
+  test(`atomicWriteAsync ${operation} failure preserves previous bytes and removes temporary file`, async (t) => {
+    const dir = fixture(t);
+    const file = path.join(dir, 'target');
+    fs.writeFileSync(file, 'old');
+    const failure = Object.assign(new Error(`injected async ${operation}`), { code: 'EIO' });
+
+    if (operation === 'writeFile' || operation === 'sync') {
+      const origOpen = fs.promises.open;
+      t.mock.method(fs.promises, 'open', async (...args) => {
+        const fh = await origOpen(...args);
+        fh[operation] = async () => { throw failure; };
+        return fh;
+      });
+    } else {
+      t.mock.method(fs.promises, operation, async () => { throw failure; });
+    }
+
+    await assert.rejects(
+      () => atomicWriteAsync(file, 'new', { exclusive: operation === 'link' }),
+      failure,
+    );
+    assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+    assert.deepEqual(fs.readdirSync(dir), ['target']);
+  });
+}
+
+for (const code of ['EINVAL', 'EPERM']) {
+  test(`atomicWriteAsync ignores ${code} on directory fsync`, async (t) => {
+    const dir = fixture(t);
+    const file = path.join(dir, 'target');
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (...args) => {
+      const fh = await origOpen(...args);
+      if ((await fh.stat()).isDirectory()) {
+        fh.sync = async () => { throw Object.assign(new Error('unsupported dir sync'), { code }); };
+      }
+      return fh;
+    });
+    assert.equal(await atomicWriteAsync(file, 'published'), true);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'published');
+    assert.deepEqual(fs.readdirSync(dir), ['target']);
+  });
+}
+
+test('atomicWriteAsync propagates real directory flush failures after publication without leaking temp files', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'target');
+  const origOpen = fs.promises.open;
+  t.mock.method(fs.promises, 'open', async (...args) => {
+    const fh = await origOpen(...args);
+    if ((await fh.stat()).isDirectory()) {
+      fh.sync = async () => { throw Object.assign(new Error('disk error'), { code: 'EIO' }); };
+    }
+    return fh;
+  });
+  await assert.rejects(() => atomicWriteAsync(file, 'published'), { code: 'EIO' });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'published');
+  assert.deepEqual(fs.readdirSync(dir), ['target']);
+});
+
+test('atomicWriteAsync shouldPublish returning false removes temp file without replacing destination', async (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'target');
+  fs.writeFileSync(file, 'newer-sync-state');
+  const published = await atomicWriteAsync(file, 'older-async-state', {
+    shouldPublish: () => false,
+  });
+  assert.equal(published, false);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'newer-sync-state');
+  assert.deepEqual(fs.readdirSync(dir), ['target']);
+});
+

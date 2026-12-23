@@ -27,4 +27,30 @@ const fsyncDir = (dir, { ignoreAllErrors = false } = {}) => {
   }
 };
 
-module.exports = { fsyncDir };
+/**
+ * Async sibling of fsyncDir: flushes directory metadata on a libuv worker
+ * thread without blocking the event loop. Preserves the same EINVAL / EPERM
+ * and best-effort error handling.
+ * @param {string} dir - Directory to flush
+ * @param {{ignoreAllErrors?: boolean}} [options]
+ * @returns {Promise<void>}
+ */
+const fsyncDirAsync = async (dir, { ignoreAllErrors = false } = {}) => {
+  let fh;
+  try {
+    fh = await fs.promises.open(dir, 'r');
+    await fh.sync();
+  } catch (err) {
+    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
+  } finally {
+    if (fh !== undefined) {
+      try {
+        await fh.close();
+      } catch (err) {
+        if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
+      }
+    }
+  }
+};
+
+module.exports = { fsyncDir, fsyncDirAsync };

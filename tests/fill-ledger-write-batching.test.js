@@ -140,16 +140,16 @@ describe('fill ledger writes per order are independent of row/tranche count', ()
     assert.equal(manyWrites, fewWrites, `10 tranches cost ${manyWrites} writes vs ${fewWrites} for 2`);
   });
 
-  it('persists a 12-row / 5-buy closing fill in exactly three ledger writes and loses nothing on reload', async () => {
+  it('persists a 12-row / 5-buy closing fill in exactly two ledger writes and loses nothing on reload', async () => {
     const pair = '__testbatchdisk__';
     const scenario = makeScenario({ rows: 12, tranches: 5 }, pair);
 
     const writes = await scenario.fillTp();
 
     // Relative checks above only prove "same count for 2 and 12"; a dropped flush
-    // would pass them. Pin the absolute cost: one flush of the ingested execution
-    // rows, one buy -> sell linkage write, one booking commit.
-    assert.equal(writes, 3);
+    // would pass them. Pin the absolute cost: one async flush of the ingested
+    // execution rows, and one booking commit + buy -> sell linkage write.
+    assert.equal(writes, 2);
     // A fresh ledger on the same pair sees only what reached disk.
     const reloaded = createFillLedger('coinbase', pair, pair);
     assert.equal(reloaded.getFillsForOrder(TP_ORDER_ID).length, 12, 'every execution row reached disk');
@@ -162,22 +162,22 @@ describe('fill ledger writes per order are independent of row/tranche count', ()
     assert.equal(Array.isArray(JSON.parse(raw)), true);
   });
 
-  it('live fill ingest surfaces the ingest error when the flush also fails', async () => {
+  it('live fill ingest surfaces the ingest error when the async flush also fails', async () => {
     const scenario = makeScenario({ rows: 3, tranches: 2 }, '__testbatchflush_live__');
     const ledger = scenario.ledger;
     const realIngest = ledger.ingestFill;
-    const realPersist = ledger.persist;
+    const realPersistAsync = ledger.persistAsync;
     let ingests = 0;
     ledger.ingestFill = (...args) => {
       if (++ingests === 2) throw new Error('ingest root cause');
       return realIngest(...args);
     };
-    ledger.persist = () => { throw new Error('disk full'); };
+    ledger.persistAsync = async () => { throw new Error('disk full'); };
     try {
       await assert.rejects(scenario.fillTp(), /ingest root cause/);
     } finally {
       ledger.ingestFill = realIngest;
-      ledger.persist = realPersist;
+      ledger.persistAsync = realPersistAsync;
     }
   });
 });

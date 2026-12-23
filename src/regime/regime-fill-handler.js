@@ -79,7 +79,7 @@ const createFillHandler = ({
    * @param {Object} fillData
    * @param {Array<Object>} rawFills
    * @param {number|null} orderPlacedAt
-   * @returns {Array<Object>} Newly ingested, bookable rows
+   * @returns {{ingestedFills: Array<Object>, persistPromise: Promise<void>}} Newly ingested, bookable rows and the async persist promise
    */
   const ingestRawFillRows = (fillData, rawFills, orderPlacedAt) => {
     const ingestedFills = [];
@@ -110,7 +110,11 @@ const createFillHandler = ({
       // they had when every row persisted on its own. The ingest error stays
       // the root cause even if this flush fails too.
       try {
-        fillLedger.persist();
+        void Promise.resolve(fillLedger.persistAsync()).catch((persistErr) => {
+          logger.error(`❌ [${exchange}] Ledger flush after failed ingest for ${fillData.orderId} also failed: ${persistErr.message}`, {
+            orderId: fillData.orderId, error: persistErr.message,
+          });
+        });
       } catch (persistErr) {
         logger.error(`❌ [${exchange}] Ledger flush after failed ingest for ${fillData.orderId} also failed: ${persistErr.message}`, {
           orderId: fillData.orderId, error: persistErr.message,
@@ -118,8 +122,12 @@ const createFillHandler = ({
       }
       throw err;
     }
-    fillLedger.persist();
-    return ingestedFills;
+    const persistPromise = fillLedger.persistAsync();
+    // Prevent unhandled rejection if downstream booking throws before awaiting;
+    // handleOrderFillImpl awaits persistPromise on normal completion and always
+    // awaits drainPersist() in finally.
+    persistPromise.catch(() => {});
+    return { ingestedFills, persistPromise };
   };
 
   /**
@@ -141,7 +149,7 @@ const createFillHandler = ({
     const ingestCycleId = fillLedger.getCurrentCycleId();
 
     // Ingest each fill and collect the normalized fills.
-    const ingestedFills = ingestRawFillRows(fillData, rawFills, orderPlacedAt);
+    const { ingestedFills, persistPromise } = ingestRawFillRows(fillData, rawFills, orderPlacedAt);
 
     // Use ingested fills (which have quoteAmount) for aggregation
     // Fall back to getting fills from ledger if all were duplicates
@@ -271,7 +279,7 @@ const createFillHandler = ({
       }
     }
 
-    return { ingestCycleId, ingestedFills, fillsToAggregate, isTerminalFill };
+    return { ingestCycleId, ingestedFills, fillsToAggregate, isTerminalFill, persistPromise };
   };
 
   /**
@@ -453,22 +461,31 @@ const createFillHandler = ({
 
     const rawFills = await fetchRawFillsWithRetry(fillData);
 
-    const { ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate: evidenceFills } =
-      ingestOrderFillEvidence(fillData, rawFills);
-    const fillsToAggregate = evidenceFills;
+    try {
+      const { ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate: evidenceFills, persistPromise } =
+        ingestOrderFillEvidence(fillData, rawFills);
+      const fillsToAggregate = evidenceFills;
 
-    // Determine if buy or sell
-    if (fillData.side.toLowerCase() === 'buy') {
-      return handleBuyOrderFill(fillData, dedupRef, keepEntryTracked, {
-        ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate,
-      });
-    } else if (fillData.side.toLowerCase() === 'sell') {
-      return handleSellOrderFill(fillData, dedupRef, keepEntryTracked, {
-        ingestedFills, fillsToAggregate,
-      });
+      // Determine if buy or sell
+      if (fillData.side.toLowerCase() === 'buy') {
+        const res = await handleBuyOrderFill(fillData, dedupRef, keepEntryTracked, {
+          ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate, persistPromise,
+        });
+        await persistPromise;
+        return res;
+      } else if (fillData.side.toLowerCase() === 'sell') {
+        const res = await handleSellOrderFill(fillData, dedupRef, keepEntryTracked, {
+          ingestedFills, fillsToAggregate,
+        });
+        await persistPromise;
+        return res;
+      }
+
+      if (!keepEntryTracked) getOrderExecutor().handleOrderFill(fillData.orderId);
+      await persistPromise;
+    } finally {
+      await fillLedger.drainPersist();
     }
-
-    if (!keepEntryTracked) getOrderExecutor().handleOrderFill(fillData.orderId);
   };
 
   /**
@@ -668,7 +685,7 @@ const createFillHandler = ({
         const booking = fillLedger.getSellBooking(orderId);
         if (booking?.hasMarker && booking.bookedSize + 1e-9 >= /** @type {number} */ (execution.filledSize)) {
           saveLiveState();
-          fillLedger.persist();
+          await fillLedger.persistAsync();
           logger.warn(`⚠️ [${exchange}] ${context}: TP ${orderId} execution booked, follow-up failed: ${err.message}`);
           return 'booked';
         }
