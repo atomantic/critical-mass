@@ -404,6 +404,115 @@ describe('stopped-fund status stream with an unreadable regime-state.json', () =
     svc._test.handleTicker({ price: 101, bid: 100.9, ask: 101.1 });
     assert.equal(emitted.length, 1, 'the stream resumes once the state file loads again');
   });
+
+  it('uses loadFundRegimeStateReadOnly, passes regimeState into buildStoppedRegimeStatus, and avoids uncached loadFundRegimeState across repeated 10s intervals', (t) => {
+    const stateFile = regimeStateStore.getRegimeStateFile('coinbase', 'BTC-USD');
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    const position = {
+      ...regimeStateStore.createInitialRegimePositionState(),
+      celestialBodies: [{ id: 'b1', tier: 'MOON', tpOrderId: 'tp-ro-1', assetQty: 0.01, costBasis: 100, avgPrice: 10000, tpPrice: 10500 }],
+      totalAsset: 0.01,
+      totalCostBasis: 100,
+    };
+    fs.writeFileSync(stateFile, JSON.stringify({ position, regime: { mode: 'HARVEST', since: 100 } }, null, 2));
+    regimeStateStore.evictFundRegimeStateReadOnly('coinbase', 'BTC-USD');
+
+    const MDS_PATH = require.resolve('../src/engine/market-data-service');
+    const RSS_PATH = require.resolve('../src/regime/regime-state-store');
+    const RS_PATH = require.resolve('../src/regime/regime-status');
+    const saved = {
+      mds: require.cache[MDS_PATH],
+      rss: require.cache[RSS_PATH],
+      rs: require.cache[RS_PATH],
+    };
+
+    const realStore = require('../src/regime/regime-state-store');
+    const realStatus = require('../src/regime/regime-status');
+    let uncachedCalls = 0;
+    let readOnlyCalls = 0;
+    /** @type {Array<any>} */
+    const buildStatusOptions = [];
+
+    t.after(() => {
+      if (saved.mds) require.cache[MDS_PATH] = saved.mds;
+      else delete require.cache[MDS_PATH];
+      if (saved.rss) require.cache[RSS_PATH] = saved.rss;
+      else delete require.cache[RSS_PATH];
+      if (saved.rs) require.cache[RS_PATH] = saved.rs;
+      else delete require.cache[RS_PATH];
+      regimeStateStore.evictFundRegimeStateReadOnly('coinbase', 'BTC-USD');
+    });
+
+    require.cache[RSS_PATH] = /** @type {any} */ ({
+      id: RSS_PATH,
+      filename: RSS_PATH,
+      loaded: true,
+      exports: {
+        ...realStore,
+        loadFundRegimeState: (/** @type {string} */ ex, /** @type {string} */ p) => {
+          uncachedCalls += 1;
+          return realStore.loadFundRegimeState(ex, p);
+        },
+        loadFundRegimeStateReadOnly: (/** @type {string} */ ex, /** @type {string} */ p) => {
+          readOnlyCalls += 1;
+          return realStore.loadFundRegimeStateReadOnly(ex, p);
+        },
+      },
+    });
+    require.cache[RS_PATH] = /** @type {any} */ ({
+      id: RS_PATH,
+      filename: RS_PATH,
+      loaded: true,
+      exports: {
+        ...realStatus,
+        buildStoppedRegimeStatus: (/** @type {string} */ ex, /** @type {string} */ p, /** @type {any} */ opts) => {
+          buildStatusOptions.push(opts);
+          return realStatus.buildStoppedRegimeStatus(ex, p, opts);
+        },
+      },
+    });
+    delete require.cache[MDS_PATH];
+    const isolatedMds = require('../src/engine/market-data-service');
+
+    let now = 2_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const readSpy = t.mock.method(fs, 'readFileSync');
+
+    const svc = isolatedMds.createMarketDataService('coinbase', 'BTC-USD');
+    const emitted = [];
+    svc.setOnStatusUpdate((/** @type {any} */ status) => emitted.push(status));
+
+    // Tick 1 (initial load): 1 read-only lookup, 1 disk read, seeds tracked orders, passes regimeState.
+    svc._test.handleTicker({ price: 10000, bid: 9999, ask: 10001 });
+    assert.equal(emitted.length, 1);
+    assert.equal(uncachedCalls, 0);
+    assert.equal(readOnlyCalls, 1);
+    assert.ok(buildStatusOptions[0].regimeState, 'emitStatus must pass loadedState as regimeState');
+    assert.deepEqual(svc.getOpenOrders().map((/** @type {any} */ o) => o.orderId), ['tp-ro-1']);
+    const initialStateReads = readSpy.mock.calls.filter((c) => String(c.arguments[0]) === stateFile).length;
+    assert.equal(initialStateReads, 1);
+
+    // Tick 2 (2s later, within 10s TTL): hits read-only cache, 0 disk reads.
+    readSpy.mock.resetCalls();
+    now += 2_000;
+    svc._test.handleTicker({ price: 10010, bid: 10009, ask: 10011 });
+    assert.equal(emitted.length, 2);
+    assert.equal(uncachedCalls, 0);
+    assert.equal(readOnlyCalls, 2);
+    assert.ok(buildStatusOptions[1].regimeState);
+    assert.equal(readSpy.mock.calls.filter((c) => String(c.arguments[0]) === stateFile).length, 0);
+
+    // Ticks 3 and 4 (across repeated 10s intervals): still zero uncached loadFundRegimeState calls,
+    // and each tick passes regimeState so buildStoppedRegimeStatus never double-reads.
+    now += 11_000;
+    svc._test.handleTicker({ price: 10020, bid: 10019, ask: 10021 });
+    now += 11_000;
+    svc._test.handleTicker({ price: 10030, bid: 10029, ask: 10031 });
+    assert.equal(emitted.length, 4);
+    assert.equal(uncachedCalls, 0, 'emitStatus must never call uncached loadFundRegimeState');
+    assert.equal(readOnlyCalls, 4, 'emitStatus calls loadFundRegimeStateReadOnly once per throttled tick');
+    assert.ok(buildStatusOptions[2].regimeState && buildStatusOptions[3].regimeState);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -655,7 +764,7 @@ describe('startMarketDataService stop-during-start cancellation (issue #415)', (
       },
     });
     // Keep the race off the real data directory entirely.
-    stub(STUBBED.regimeStateStore, { evictFundRegimeStateReadOnly: () => {}, loadFundRegimeState: () => ({ position: { celestialBodies: [] } }) });
+    stub(STUBBED.regimeStateStore, { evictFundRegimeStateReadOnly: () => {}, loadFundRegimeStateReadOnly: () => ({ position: { celestialBodies: [] } }) });
 
     delete require.cache[MDS_PATH];
     mds = require('../src/engine/market-data-service');
@@ -833,7 +942,7 @@ describe('started service leaves the fill ledger alone (issue #3060)', () => {
       feedConfig = config;
       return { connect: () => {}, disconnect: () => {} };
     } });
-    stub(STUBBED.regimeStateStore, { ...realState, evictFundRegimeStateReadOnly: () => {}, loadFundRegimeState: () => ({
+    stub(STUBBED.regimeStateStore, { ...realState, evictFundRegimeStateReadOnly: () => {}, loadFundRegimeStateReadOnly: () => ({
       position: { celestialBodies: [{ id: 'body-1', tpOrderId: TP, tpPrice: 110, assetOnOrder: 0.9, assetQty: 1 }] },
     }) });
     delete require.cache[MDS_PATH];

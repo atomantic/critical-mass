@@ -58,6 +58,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     unaccountedFillsJobs,
     getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe = regimeStateStore.loadRegimeStateSafe,
+    loadFundRegimeStateReadOnlySafe = deps.loadRegimeStateSafe ?? regimeStateStore.loadFundRegimeStateReadOnlySafe,
     loadFundRegimeState,
     saveFundRegimeState = regimeStateStore.saveFundRegimeState,
     hasRegimeStateFile = (ex, p) => fs.existsSync(regimeStateStore.getRegimeStateFile(ex, p)),
@@ -92,15 +93,33 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   // The only write in the regime:status path: the engine process owns
   // regime-state.json (the gateway must not write it), so a stopped draining
   // fund with an empty position is closed here, before status is synthesized.
+  // When a live fund is draining, re-read fresh uncached state before writing
+  // so the close decision never acts on a cached snapshot.
   const autoCloseDrainedFundWhileStopped = (exchange, pair, savedState, dryRun = false) => {
+    if (savedState?.position?.lifecycle !== LIFECYCLE.DRAINING) {
+      return { state: savedState, error: null };
+    }
+    let currentState = savedState;
+    if (!dryRun) {
+      const fresh = loadRegimeStateSafe(exchange, pair);
+      if (fresh.error) return { state: null, error: fresh.error };
+      currentState = fresh.state;
+      if (currentState?.position?.lifecycle !== LIFECYCLE.DRAINING) {
+        return { state: currentState, error: null };
+      }
+    }
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
-    const position = dryRun && savedState?.position ? { ...savedState.position } : savedState?.position;
-    if (position?.lifecycle !== LIFECYCLE.DRAINING) return;
+    const position = dryRun && currentState?.position ? { ...currentState.position } : currentState?.position;
     // Only a running engine settles these, and a closed fund cannot start (#3168).
-    if (!dryRun && describeUnsettledPlacement(exchange, pair, getManualTradeStore?.(exchange, pair))) return;
-    if (!closeDrainedEmptyPosition(position)) return;
-    if (dryRun) dryRunState.forceSave(exchange, { ...savedState, position }, pair);
-    else saveFundRegimeState(exchange, pair, { ...savedState, position });
+    if (!dryRun && describeUnsettledPlacement(exchange, pair, getManualTradeStore?.(exchange, pair))) {
+      return { state: currentState, error: null };
+    }
+    if (!closeDrainedEmptyPosition(position)) {
+      return { state: currentState, error: null };
+    }
+    const closedState = { ...currentState, position };
+    if (dryRun) dryRunState.forceSave(exchange, closedState, pair);
+    else saveFundRegimeState(exchange, pair, closedState);
     saveRegimeRunningFlag(exchange, pair, false);
     ioProxy?.emit('regime:closed', {
       exchange,
@@ -108,6 +127,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       isDryRun: dryRun || Boolean(getFundConfig?.(exchange, pair)?.dryRun),
     });
     logger(exchange, pair).info(`ℹ️ 🛑 [${fundLabel(exchange, pair)}] Draining fund has empty position — auto-closed`);
+    return { state: closedState, error: null };
   };
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_STATUS, async (payload, exchange, pair) => {
@@ -119,23 +139,27 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!engine) {
       const { buildStoppedRegimeStatus } = require('../regime/regime-status');
       const dryRun = isDryRunFund(exchange, resolvedPair);
-      // A dry-run fund's saved position is the paper one; the live file is never opened for it (#2664).
-      const { state: savedState, error: stateError } = dryRun
-        ? { state: dryRunState.peekState(exchange, resolvedPair), error: null }
-        : loadRegimeStateSafe(exchange, resolvedPair);
-      if (stateError) {
+      const stateErrorResponse = (error) => {
         // Report the descriptive repair instruction instead of throwing out of
         // the handler — this is how an operator sees WHY a fund won't boot (#532).
         logger(exchange, resolvedPair).error(
-          `❌ [${fundLabel(exchange, resolvedPair)}] regime:status unavailable — ${stateError}`,
-          { action: 'regime:status', error: stateError }
+          `❌ [${fundLabel(exchange, resolvedPair)}] regime:status unavailable — ${error}`,
+          { action: 'regime:status', error }
         );
-        return { success: false, exchange, pair: resolvedPair, running: false, status: null, error: stateError, startup };
-      }
+        return { success: false, exchange, pair: resolvedPair, running: false, status: null, error, startup };
+      };
+      // A dry-run fund's saved position is the paper one; the live file is never opened for it (#2664).
+      const { state: savedState, error: stateError } = dryRun
+        ? { state: dryRunState.peekState(exchange, resolvedPair), error: null }
+        : loadFundRegimeStateReadOnlySafe(exchange, resolvedPair);
+      if (stateError) return stateErrorResponse(stateError);
       const marketService = getMarketDataService(exchange, resolvedPair);
       const serviceStatus = marketService ? marketService.getStatus() : null;
 
-      autoCloseDrainedFundWhileStopped(exchange, resolvedPair, savedState, dryRun);
+      const { state: resolvedState, error: autoCloseError } = autoCloseDrainedFundWhileStopped(
+        exchange, resolvedPair, savedState, dryRun
+      );
+      if (autoCloseError) return stateErrorResponse(autoCloseError);
 
       // Delegate to the shared stopped/offline status synthesizer (issue #357)
       // so enrichment (P&L re-derivation, APY, pendingOrders, celestial) stays
@@ -147,7 +171,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         regime: serviceStatus?.regime || null,
         getOrderStatus: marketService?.getOrderStatus,
         mode: 'STOPPED',
-        regimeState: savedState,
+        regimeState: resolvedState,
         dryRun,
       });
 
