@@ -19,7 +19,8 @@
 
   input::placeholder,
   textarea::placeholder {
-    color: var(--color-gray-400);
+    color: var(--color-gray-300);
+    opacity: 1;
   }
 
   button:not(:disabled),

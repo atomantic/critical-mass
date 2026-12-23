@@ -2,6 +2,7 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
+import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormCheckbox, FormInput } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
@@ -114,12 +115,9 @@ function NotificationsConfig() {
         title="Telegram Notifications"
         actions={<>
           {stats && (
-            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-              stats.isRunning ? 'bg-green-900/50 text-green-300 border border-green-700/50' : 'bg-gray-700 text-gray-400 border border-gray-600/50'
-            }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${stats.isRunning ? 'bg-green-400' : 'bg-gray-500'}`} />
+            <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
               {stats.isRunning ? 'Running' : 'Stopped'}
-            </span>
+            </StatusBadge>
           )}
           <Button
             onClick={handleTest}

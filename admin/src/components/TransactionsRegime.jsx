@@ -2,6 +2,7 @@ import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
+import StatusBadge from './ui/StatusBadge'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import SegmentedControl from './ui/SegmentedControl'
@@ -286,13 +287,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       {formatDateTime(fill.timestamp, 'localStamp')}
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded text-xs ${
-                        !fill.cycleId || fill.cycleId === 'current'
-                          ? 'bg-blue-900/50 text-blue-400'
-                          : 'bg-gray-700 text-gray-400'
-                      }`}>
+                      <StatusBadge
+                        tone={!fill.cycleId || fill.cycleId === 'current' ? 'info' : 'muted'}
+                        appearance="soft"
+                      >
                         {fill.cycleId || 'current'}
-                      </span>
+                      </StatusBadge>
                     </td>
                     <td className={`px-4 py-3 font-medium ${
                       fill.side === 'buy' ? 'text-green-400' : 'text-red-400'

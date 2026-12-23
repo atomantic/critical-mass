@@ -1,63 +1,20 @@
 import Button from './ui/Button'
+import StatusBadge from './ui/StatusBadge'
+import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
 import findFund from '../utils/findFund'
 
 // Get engine status for an exchange
-const getEngineStatus = (exchange) => {
-  if (exchange?.engineDown) {
-    return {
-      label: 'Unreachable',
-      color: 'bg-orange-700',
-      textColor: 'text-orange-200',
-      dropdownColor: 'bg-orange-700/50',
-      dropdownTextColor: 'text-orange-200',
-    }
-  }
-  // Lifecycle takes precedence over running/ready state.
-  if (exchange?.lifecycle === 'draining') {
-    return {
-      label: 'Draining',
-      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
-      color: 'bg-yellow-600',
-      textColor: 'text-yellow-100',
-      dropdownColor: 'bg-yellow-700/50',
-      dropdownTextColor: 'text-yellow-200',
-      pulse: true,
-    }
-  }
-  if (exchange?.lifecycle === 'closed') {
-    return {
-      label: 'Closed',
-      color: 'bg-red-700',
-      textColor: 'text-red-100',
-      dropdownColor: 'bg-red-700/50',
-      dropdownTextColor: 'text-red-200',
-    }
-  }
-
-  const isRunning = exchange?.regimeRunning
-  const isDry = exchange?.dryRun
-
-  if (isRunning) {
-    return {
-      label: isDry ? 'Dry-Run' : 'Running',
-      // eslint-disable-next-line no-restricted-syntax -- status badge color map, not an action button
-      color: isDry ? 'bg-purple-600' : 'bg-green-600',
-      textColor: isDry ? 'text-purple-100' : 'text-green-100',
-      dropdownColor: isDry ? 'bg-purple-600/50' : 'bg-green-700/50',
-      dropdownTextColor: isDry ? 'text-purple-200' : 'text-green-200',
-      pulse: true,
-    }
-  }
-  return {
-    label: 'Off',
-    color: 'bg-gray-600',
-    textColor: 'text-gray-300',
-    dropdownColor: 'bg-gray-600/50',
-    dropdownTextColor: 'text-gray-300',
-  }
-}
+const getEngineStatus = (exchange) => getEngineStatusBadge(
+  {
+    isRunning: exchange?.regimeRunning,
+    isDryRun: exchange?.dryRun,
+    lifecycle: exchange?.lifecycle,
+    engineDown: exchange?.engineDown,
+  },
+  { stoppedLabel: 'Off' },
+)
 
 function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, onRefresh, onAddFund }) {
   const [isOpen, setIsOpen] = useState(false)
@@ -166,9 +123,9 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
         <span className="font-medium capitalize sr-only md:not-sr-only">{currentExchange}</span>
         <span aria-hidden="true" className="text-gray-400 hidden md:inline">/</span>
         <span className="text-xs md:text-sm text-gray-300 shrink-0">{displayPair}</span>
-        <span className={`text-2xs md:text-xs px-1 md:px-2 py-0.5 rounded-sm shrink-0 ${currentStatus.color} ${currentStatus.textColor} ${currentStatus.pulse ? 'animate-pulse' : ''}`}>
+        <StatusBadge tone={currentStatus.tone} size="responsive" pulse={currentStatus.pulse} className="shrink-0">
           {currentStatus.label}
-        </span>
+        </StatusBadge>
         <svg aria-hidden="true" className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
@@ -205,9 +162,9 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
                     <div className="text-sm font-medium capitalize">{exchange.name}</div>
                     <div className="text-xs text-gray-400">{pairValue || 'Not configured'}</div>
                   </div>
-                  <span className={`text-xs px-2 py-0.5 rounded-sm ${status.dropdownColor} ${status.dropdownTextColor} ${status.pulse ? 'animate-pulse' : ''}`}>
+                  <StatusBadge tone={status.tone} appearance="soft" pulse={status.pulse}>
                     {status.label}
-                  </span>
+                  </StatusBadge>
                 </button>
               )
             })}
