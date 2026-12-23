@@ -142,6 +142,73 @@ describe('CartesianChart', () => {
     rerender(<CartesianChart data={data} height={200} yAxes={[{ domain: [0, 10] }]} series={[{ dataKey: 'v' }]} />)
     expect(container.querySelector('.series-line').getAttribute('clip-path')).toBeNull()
   })
+
+  it('formats x-axis labels lazily on 300-point series and skips formatting when xAxis.hide is true', () => {
+    stubBox(800, 240)
+    const T0 = 1_800_000_000_000
+    const data = Array.from({ length: 300 }, (_, i) => ({
+      chartIndex: i,
+      t: T0 + i * 1000,
+      v: 60000 + (i % 20),
+    }))
+    const formatLabel = (i) => {
+      const s = i % 60
+      const m = Math.floor(i / 60)
+      return `12:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    }
+
+    // Reference full-series tick selection matching CartesianChart geometry:
+    // width=800, margin left/right=5, yAxis width=60 => plot.x=65, plot.width=730, fontSize=12.
+    const plotX = 65
+    const plotWidth = 730
+    const step = plotWidth / (data.length - 1)
+    const expectedLabels = (interval) => {
+      const labels = data.map((_, i) => formatLabel(i))
+      const widths = labels.map((l) => String(l).length * 12 * 0.6)
+      const centers = data.map((_, i) => Math.min(Math.max(plotX + i * step, plotX + widths[i] / 2), plotX + plotWidth - widths[i] / 2))
+      const clear = (a, b) => Math.abs(centers[b] - centers[a]) >= (widths[a] + widths[b]) / 2 + 5
+      if (interval === 'preserveStartEnd') {
+        const kept = [0]
+        for (let i = 1; i < data.length - 1; i++) {
+          if (clear(kept[kept.length - 1], i) && clear(i, data.length - 1)) kept.push(i)
+        }
+        kept.push(data.length - 1)
+        return kept.map((i) => labels[i])
+      }
+      const kept = [data.length - 1]
+      for (let i = data.length - 2; i >= 0; i--) {
+        if (clear(i, kept[kept.length - 1])) kept.push(i)
+      }
+      return kept.reverse().map((i) => labels[i])
+    }
+
+    for (const interval of ['preserveStartEnd', undefined]) {
+      const tickFormatter = vi.fn((i) => formatLabel(i))
+      const { container, unmount } = render(
+        <CartesianChart
+          data={data}
+          height={240}
+          xAxis={{ dataKey: 'chartIndex', tickFormatter, interval }}
+          series={[{ dataKey: 'v' }]}
+        />,
+      )
+      const [xAxis] = axes(container)
+      expect(tickLabels(xAxis)).toEqual(expectedLabels(interval))
+      expect(tickFormatter.mock.calls.length).toBeLessThan(30)
+      unmount()
+    }
+
+    const hiddenFormatter = vi.fn((i) => formatLabel(i))
+    render(
+      <CartesianChart
+        data={data}
+        height={60}
+        xAxis={{ dataKey: 'chartIndex', tickFormatter: hiddenFormatter, hide: true }}
+        series={[{ dataKey: 'v' }]}
+      />,
+    )
+    expect(hiddenFormatter).not.toHaveBeenCalled()
+  })
 })
 
 describe('BTCPriceChart', () => {

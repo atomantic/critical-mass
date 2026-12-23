@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useState, useSyncExternalStore } from 'react'
 import Button from '../ui/Button'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
@@ -26,10 +26,24 @@ const usd0 = (value) => formatUsd(value, { decimals: 0 })
 const signed = (value) => formatUsd(value, { decimals: 0, signed: true })
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`
 
+const NOOP_SUBSCRIBE = () => () => {}
+
 function freshnessText(state, age) {
   if (state === 'stale') return age === null ? 'stale' : `stale ${seconds(age)}`
   return state === 'live' ? `live ${seconds(age)}` : `slow ${seconds(age)}`
 }
+
+const FreshnessBadge = memo(function FreshnessBadge({ age, clock }) {
+  const liveAge = useSyncExternalStore(
+    clock ? clock.subscribe : NOOP_SUBSCRIBE,
+    clock ? clock.getCoinbaseAge : () => age,
+  )
+  const currentAge = clock ? liveAge : age
+  const state = freshness(currentAge)
+  return (
+    <span data-testid="second-freshness" className={`ml-auto text-xs font-mono ${FRESHNESS_COLOR[state]}`}>● {freshnessText(state, currentAge)}</span>
+  )
+})
 
 // Fits visible candles and index values only, so a distant bound never flattens the chart.
 function priceDomain(slots) {
@@ -80,7 +94,8 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
 function SecondChart({ contract, held }) {
   const [interval, setIntervalSeconds] = useState(1)
   const [range, setRange] = useState(300)
-  const { bars, index, nowMs, ages, error } = useBtcSeconds(range)
+  const slotMs = interval * 1000
+  const { bars, index, nowMs, ages, error, clock } = useBtcSeconds(range, { slotMs })
 
   const chooseInterval = (next) => {
     setIntervalSeconds(next)
@@ -99,7 +114,6 @@ function SecondChart({ contract, held }) {
   const distances = (level) => `index ${signed(indexValue === null ? null : level - indexValue)} / Coinbase ${signed(stale || price === null ? null : level - price)}`
 
   // The clock ticks twice a second; slots only need to move when a slot boundary passes.
-  const slotMs = interval * 1000
   const slotNow = nowMs === null ? null : Math.floor(nowMs / slotMs) * slotMs
   const slots = useMemo(
     () => (slotNow === null ? [] : buildSlots({ bars, index, interval, range, nowMs: slotNow })),
@@ -121,7 +135,7 @@ function SecondChart({ contract, held }) {
             <Button key={r} onClick={() => setRange(r)} disabled={!isAllowed(interval, r)} aria-pressed={range === r} variant={range === r ? 'soft-info' : 'secondary'} size="xs">{RANGE_LABELS[r]}</Button>
           ))}
         </div>
-        <span data-testid="second-freshness" className={`ml-auto text-xs font-mono ${FRESHNESS_COLOR[state]}`}>● {freshnessText(state, ages.coinbase)}</span>
+        <FreshnessBadge age={ages.coinbase} clock={clock} />
       </div>
 
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-2 text-xs font-mono">

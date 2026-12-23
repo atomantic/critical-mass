@@ -44,6 +44,126 @@ function selectTicks(positions, sizes, interval) {
   return kept.reverse()
 }
 
+// Lazy variant of selectTicks for monotonic non-decreasing x-axis positions: formats and
+// measures only candidate indices that can clear the previous kept tick.
+function selectLazyTicks(n, rawX, measure, interval) {
+  if (n === 0) return []
+  const clear = (a, b) => {
+    const ma = measure(a)
+    const mb = measure(b)
+    return Math.abs(mb.center - ma.center) >= (ma.width + mb.width) / 2 + TICK_GAP
+  }
+  const firstAtOrAfter = (start, end, target) => {
+    let lo = start
+    let hi = end
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rawX(mid) < target) lo = mid + 1
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const lastAtOrBefore = (start, end, target) => {
+    let lo = start
+    let hi = end
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rawX(mid) <= target) lo = mid + 1
+      else hi = mid - 1
+    }
+    return hi
+  }
+
+  if (interval === 'preserveStartEnd') {
+    const kept = [0]
+    measure(0)
+    if (n === 1) return kept
+    const endTick = measure(n - 1)
+    const maxRawX = endTick.center - endTick.width / 2 - TICK_GAP
+    const hi = lastAtOrBefore(1, n - 2, maxRawX)
+
+    while (true) {
+      const last = kept[kept.length - 1]
+      const lastTick = measure(last)
+      const minRawX = lastTick.center + lastTick.width / 2 + TICK_GAP
+      const lo = firstAtOrAfter(last + 1, hi, minRawX)
+      if (lo > hi) break
+
+      let guess = Math.min(hi, firstAtOrAfter(lo, hi, lastTick.center + lastTick.width + TICK_GAP))
+      let candidate = -1
+      if (clear(last, guess)) {
+        candidate = guess
+        for (let j = guess - 1; j >= lo; j--) {
+          if (clear(last, j)) candidate = j
+          else break
+        }
+      } else {
+        while (guess < hi) {
+          const g = measure(guess)
+          const nextTarget = lastTick.center + (lastTick.width + g.width) / 2 + TICK_GAP
+          const next = Math.max(guess + 1, firstAtOrAfter(guess + 1, hi, nextTarget))
+          if (next > hi) break
+          guess = next
+          if (clear(last, guess)) {
+            candidate = guess
+            for (let j = guess - 1; j >= lo; j--) {
+              if (clear(last, j)) candidate = j
+              else break
+            }
+            break
+          }
+        }
+      }
+
+      if (candidate === -1 || !clear(candidate, n - 1)) break
+      kept.push(candidate)
+    }
+
+    kept.push(n - 1)
+    return kept
+  }
+
+  const kept = [n - 1]
+  measure(n - 1)
+  while (true) {
+    const last = kept[kept.length - 1]
+    const lastTick = measure(last)
+    const maxRawX = lastTick.center - lastTick.width / 2 - TICK_GAP
+    const hi = lastAtOrBefore(0, last - 1, maxRawX)
+    if (hi < 0) break
+
+    let guess = Math.max(0, lastAtOrBefore(0, hi, lastTick.center - lastTick.width - TICK_GAP))
+    let candidate = -1
+    if (clear(guess, last)) {
+      candidate = guess
+      for (let j = guess + 1; j <= hi; j++) {
+        if (clear(j, last)) candidate = j
+        else break
+      }
+    } else {
+      while (guess > 0) {
+        const g = measure(guess)
+        const nextTarget = lastTick.center - (lastTick.width + g.width) / 2 - TICK_GAP
+        const next = Math.min(guess - 1, lastAtOrBefore(0, guess - 1, nextTarget))
+        if (next < 0) break
+        guess = next
+        if (clear(guess, last)) {
+          candidate = guess
+          for (let j = guess + 1; j <= hi; j++) {
+            if (clear(j, last)) candidate = j
+            else break
+          }
+          break
+        }
+      }
+    }
+
+    if (candidate === -1) break
+    kept.push(candidate)
+  }
+  return kept.reverse()
+}
+
 // Recharts' default orderings: legend entries by value, tooltip rows by series name.
 const sortBy = (items, key) => [...items].sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0))
 
@@ -213,12 +333,24 @@ function Plot({
 
     const xFontSize = xAxis.tick?.fontSize ?? FONT_SIZE
     const categoryOf = (i) => (xAxis.dataKey ? data[i]?.[xAxis.dataKey] : i)
-    const labels = data.map((_, i) => (xAxis.tickFormatter ? xAxis.tickFormatter(categoryOf(i), i) : categoryOf(i)))
-    const widths = labels.map((label) => labelWidth(label, xFontSize))
-    // Edge labels slide inward to stay within the plot; collisions use the slid centres.
-    const centers = data.map((_, i) => Math.min(Math.max(x(i), plot.x + widths[i] / 2), plot.x + plot.width - widths[i] / 2))
-    const xTicks = xAxis.hide ? [] : selectTicks(centers, widths, xAxis.interval)
-    const xLabelDx = (i) => (centers[i] === x(i) ? undefined : centers[i] - x(i))
+    const xMeasured = new Map()
+    const measureX = (i) => {
+      let entry = xMeasured.get(i)
+      if (entry) return entry
+      const label = xAxis.tickFormatter ? xAxis.tickFormatter(categoryOf(i), i) : categoryOf(i)
+      const width = labelWidth(label, xFontSize)
+      // Edge labels slide inward to stay within the plot; collisions use the slid centres.
+      const center = Math.min(Math.max(x(i), plot.x + width / 2), plot.x + plot.width - width / 2)
+      entry = { label, width, center }
+      xMeasured.set(i, entry)
+      return entry
+    }
+    const xTicks = xAxis.hide ? [] : selectLazyTicks(data.length, x, measureX, xAxis.interval)
+    const xLabel = (i) => measureX(i).label
+    const xLabelDx = (i) => {
+      const center = measureX(i).center
+      return center === x(i) ? undefined : center - x(i)
+    }
 
     const layers = resolved.map((s) => {
       const scale = y(s.yAxisId)
@@ -239,10 +371,10 @@ function Plot({
         area: s.type === 'area' ? areaPath(shown, { ...shape, y0: (p) => p.y0, y1: (p) => p.y1 }) : null,
       }
     })
-    return { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize, categoryOf }
+    return { axes, plot, x, y, clips, yTicks, layers, xLabel, xTicks, xLabelDx, xFontSize, categoryOf }
   }, [width, svgHeight, data, margin.top, margin.right, margin.bottom, margin.left, xAxis, yAxes, series])
 
-  const { axes, plot, x, y, clips, yTicks, layers, labels, xTicks, xLabelDx, xFontSize } = geometry
+  const { axes, plot, x, y, clips, yTicks, layers, xLabel, xTicks, xLabelDx, xFontSize } = geometry
   const context = useMemo(() => ({ plot, x, y }), [plot, x, y])
   const axesLayer = (
     <>
@@ -264,7 +396,7 @@ function Plot({
           transform={`translate(0,${plot.y + plot.height})`}
           scale={x}
           ticks={xTicks}
-          format={(i) => labels[i]}
+          format={xLabel}
           labelDx={xLabelDx}
           stroke={xAxis.stroke ?? AXIS_STROKE}
           textFill={xAxis.tick?.fill ?? xAxis.stroke ?? AXIS_STROKE}

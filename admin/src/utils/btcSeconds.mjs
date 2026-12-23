@@ -11,12 +11,36 @@ const STALE_MS = 10_000
 
 export const isAllowed = (interval, range) => range / interval <= MAX_CANDLES
 
-// Merge by `t`: incoming wins, entries before `cutoffT` are dropped, ascending.
-export function mergeByT(existing, incoming, cutoffT) {
+function mergeByTSlow(existing, incoming, cutoffT) {
   const byT = new Map()
   for (const item of existing) if (item.t >= cutoffT) byT.set(item.t, item)
   for (const item of incoming) if (item.t >= cutoffT) byT.set(item.t, item)
   return [...byT.values()].sort((a, b) => a.t - b.t)
+}
+
+// Merge by `t`: incoming wins, entries before `cutoffT` are dropped, ascending.
+export function mergeByT(existing, incoming, cutoffT) {
+  let lo = 0
+  let hi = existing.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (existing[mid].t < cutoffT) lo = mid + 1
+    else hi = mid
+  }
+  const result = existing.slice(lo)
+  for (let i = 0; i < incoming.length; i++) {
+    const item = incoming[i]
+    if (item.t < cutoffT) continue
+    const last = result[result.length - 1]
+    if (!last || item.t > last.t) {
+      result.push(item)
+    } else if (item.t === last.t) {
+      result[result.length - 1] = item
+    } else {
+      return mergeByTSlow(existing, incoming, cutoffT)
+    }
+  }
+  return result
 }
 
 // Fixed slots ending at the one containing `nowMs`, or the newest bar if the gateway
@@ -51,12 +75,23 @@ export function buildSlots({ bars, index, interval, range, nowMs }) {
 
 // Last close minus the close exactly N seconds earlier; null when that second is a gap.
 export function priceMoves(bars, { stale }) {
-  const last = stale ? null : bars.at(-1)
-  const closes = new Map(last ? bars.map(b => [b.t, b.close]) : [])
-  return Object.fromEntries(MOVE_SECONDS.map((seconds) => {
-    const then = last ? closes.get(last.t - seconds * 1000) : undefined
-    return [seconds, then === undefined ? null : last.close - then]
-  }))
+  const moves = { 10: null, 30: null, 60: null }
+  if (stale || bars.length === 0) return moves
+  const last = bars[bars.length - 1]
+  for (let i = bars.length - 2; i >= 0; i--) {
+    const bar = bars[i]
+    const delta = last.t - bar.t
+    if (delta > 60_000) break
+    if (delta === 10_000) {
+      if (moves[10] === null) moves[10] = last.close - bar.close
+    } else if (delta === 30_000) {
+      if (moves[30] === null) moves[30] = last.close - bar.close
+    } else if (delta === 60_000) {
+      if (moves[60] === null) moves[60] = last.close - bar.close
+      break
+    }
+  }
+  return moves
 }
 
 export function freshness(ageMs) {
