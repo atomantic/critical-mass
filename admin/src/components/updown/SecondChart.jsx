@@ -4,6 +4,7 @@ import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
 import VolumeRenderer from '../charts/VolumeRenderer'
 import { AXIS_TICK, GRID } from '../charts/chartUtils'
+import { describeSeries, isNum, summarizeSeries } from '../charts/chartDataText'
 import { BTC_TOOLTIP_STYLE, colors } from '../charts/chartStyles'
 import useBtcSeconds from '../../hooks/useBtcSeconds'
 import { formatUsd, formatBTCPrice, formatDateTime } from '../../utils/format.mjs'
@@ -25,6 +26,7 @@ const Y_WIDTH = 70
 const usd0 = (value) => formatUsd(value, { decimals: 0 })
 const signed = (value) => formatUsd(value, { decimals: 0, signed: true })
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`
+const formatSlotTime = (t) => formatDateTime(t, 'clock24')
 
 const NOOP_SUBSCRIBE = () => () => {}
 
@@ -76,15 +78,105 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
     { y: ceiling, stroke: colors.green, strokeDasharray: '3 3', label: { value: 'Ceiling', fontSize: 10 } },
   ], [floor, ceiling])
 
+  const priceDataAlternative = useMemo(() => {
+    if (!slots.length) return null
+    const start = slots[0].t
+    const end = slots[slots.length - 1].t
+    const closeSummary = summarizeSeries(slots, 'close', 't')
+    const indexSummary = summarizeSeries(slots, 'indexValue', 't')
+    const summary = [
+      `${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)} (${closeSummary.present} with Coinbase trades).`,
+      describeSeries('Coinbase close', closeSummary, formatBTCPrice, formatSlotTime),
+    ]
+    if (indexSummary.present > 0) {
+      summary.push(describeSeries('Index (proxy)', indexSummary, formatBTCPrice, formatSlotTime))
+    }
+    if (floor != null) {
+      summary.push(`Contract bounds: floor ${formatBTCPrice(floor)}, ceiling ${formatBTCPrice(ceiling)}.`)
+    }
+    return {
+      summary,
+      getTables: () => [{
+        caption: `BTC ${interval}s price and index samples from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,
+        columns: [
+          { key: 'time', label: 'Time' },
+          { key: 'open', label: 'Open' },
+          { key: 'high', label: 'High' },
+          { key: 'low', label: 'Low' },
+          { key: 'close', label: 'Close' },
+          { key: 'indexValue', label: 'Index (proxy)' },
+        ],
+        rows: slots,
+        formatRow: s => ({
+          time: formatSlotTime(s.t),
+          open: isNum(s.open) ? formatBTCPrice(s.open) : 'missing',
+          high: isNum(s.high) ? formatBTCPrice(s.high) : 'missing',
+          low: isNum(s.low) ? formatBTCPrice(s.low) : 'missing',
+          close: isNum(s.close) ? formatBTCPrice(s.close) : 'missing',
+          indexValue: isNum(s.indexValue) ? formatBTCPrice(s.indexValue) : 'missing',
+        }),
+      }],
+    }
+  }, [slots, floor, ceiling, interval])
+
+  const volumeDataAlternative = useMemo(() => {
+    if (!slots.length) return null
+    const start = slots[0].t
+    const end = slots[slots.length - 1].t
+    let totalBuy = 0
+    let totalSell = 0
+    let activeSlots = 0
+    let peakVol = 0
+    let peakT = start
+    for (const s of slots) {
+      const buy = s.buyVolume || 0
+      const sell = s.sellVolume || 0
+      const total = buy + sell
+      totalBuy += buy
+      totalSell += sell
+      if (total > 0) activeSlots++
+      if (total > peakVol) {
+        peakVol = total
+        peakT = s.t
+      }
+    }
+    const totalVol = totalBuy + totalSell
+    const summary = totalVol > 0
+      ? [`Buy volume ${totalBuy.toFixed(2)} BTC, sell volume ${totalSell.toFixed(2)} BTC (total ${totalVol.toFixed(2)} BTC across ${activeSlots} active slots; peak ${peakVol.toFixed(2)} BTC at ${formatSlotTime(peakT)}).`]
+      : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
+    return {
+      summary,
+      getTables: () => [{
+        caption: `BTC ${interval}s buy and sell volume from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,
+        columns: [
+          { key: 'time', label: 'Time' },
+          { key: 'buyVolume', label: 'Buy volume (BTC)' },
+          { key: 'sellVolume', label: 'Sell volume (BTC)' },
+          { key: 'totalVolume', label: 'Total volume (BTC)' },
+        ],
+        rows: slots,
+        formatRow: s => ({
+          time: formatSlotTime(s.t),
+          buyVolume: (s.buyVolume || 0).toFixed(4),
+          sellVolume: (s.sellVolume || 0).toFixed(4),
+          totalVolume: ((s.buyVolume || 0) + (s.sellVolume || 0)).toFixed(4),
+        }),
+      }],
+    }
+  }, [slots, interval])
+
   return domain && (
     <>
       <CartesianChart
         ariaLabel={`BTC ${interval}s price chart`}
         data={slots} height={240} margin={MAIN_MARGIN} grid={GRID} xAxis={xAxis} yAxes={yAxes} tooltip={tooltip}
         series={SERIES} referenceLines={referenceLines} underlay={<HeikinAshiRenderer data={slots} fields={OHLC} />}
+        dataAlternative={priceDataAlternative}
       />
       <CartesianChart
+        ariaLabel={`BTC ${interval}s volume chart`}
         data={slots} height={60} margin={VOLUME_MARGIN} xAxis={VOLUME_X_AXIS} yAxes={volumeYAxes} underlay={<VolumeRenderer data={slots} />}
+        dataAlternative={volumeDataAlternative}
       />
     </>
   )
