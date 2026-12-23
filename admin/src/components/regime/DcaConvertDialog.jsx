@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { formatUsd, formatAsset } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { plural } from '../../utils/plural.mjs'
@@ -5,7 +6,7 @@ import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 
 // DCA-to-regime conversion confirmation, owned by useDcaConversion. `preview`
 // is the server's conversion preview; the dialog is closed while it is null.
-export default function DcaConvertDialog({ preview, busy, onClose, onConfirm }) {
+function DcaConvertDialog({ preview, busy, onClose, onConfirm }) {
   if (!preview) return null
   const asset = getBaseCurrency(preview.productId)
   const quote = getQuoteCurrency(preview.productId)
@@ -63,3 +64,5 @@ export default function DcaConvertDialog({ preview, busy, onClose, onConfirm }) 
     </ConfirmDialog>
   )
 }
+
+export default memo(DcaConvertDialog)

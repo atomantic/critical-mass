@@ -96,11 +96,27 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     if (!body?.tpOrderId) return
     setOpenSearchId(current => (current === body.tpOrderId ? '' : body.tpOrderId))
   }, [])
+  const closeCancelLadder = useCallback(() => setCancelLadderConfirm(false), [setCancelLadderConfirm])
+  const closeCollapseAll = useCallback(() => setCollapseAllConfirm(false), [setCollapseAllConfirm])
+  const closeDrawdownResume = useCallback(() => setDrawdownResumeConfirm(false), [setDrawdownResumeConfirm])
+  const closeRollUp = useCallback(() => setRollUpConfirm(null), [setRollUpConfirm])
+  const closeSplitTp = useCallback(() => setSplitTp(null), [setSplitTp])
+  const closeConvertConfirm = useCallback(() => setShowConvertConfirm(false), [setShowConvertConfirm])
+
+  const hasStatus = Boolean(status)
+  const statusSilent = Boolean(status?.statusSilent)
+  const marketStale = Boolean(market.stale)
+  const hasPriceOrPosition = Boolean(market.lastPrice > 0 || position.totalAsset > 0)
 
   if (loading) {
     return (
       <>
-        <StoppedBanner status={status} unreachable={unreachable} />
+        <StoppedBanner
+          hasStatus={hasStatus}
+          statusSilent={statusSilent}
+          marketStale={marketStale}
+          unreachable={unreachable}
+        />
         <div className="flex items-center justify-center h-64">
           <LoadingState message="Loading regime engine status..." />
         </div>
@@ -126,7 +142,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         />
       )}
 
-      <StoppedBanner status={status} unreachable={unreachable} showStopped />
+      <StoppedBanner
+        hasStatus={hasStatus}
+        isRunning={Boolean(isRunning)}
+        statusSilent={statusSilent}
+        marketStale={marketStale}
+        hasPriceOrPosition={hasPriceOrPosition}
+        unreachable={unreachable}
+        showStopped
+      />
 
       {/* API-key-denied banner: the exchange rejected the key (commonly the
           server IP is not on the key's allowlist). New orders are halted until
@@ -349,7 +373,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
             <LadderPanel
               quoteCurrency={quoteCurrency}
               config={config}
-              status={status}
+              running={Boolean(isRunning)}
+              entryMode={status?.entryMode}
+              entryModeOverride={status?.entryModeOverride}
+              statusConfig={status?.config}
               exchange={exchange}
               pairQuery={pairQuery}
               addToast={addToast}
@@ -413,7 +440,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         open={cancelLadderConfirm}
         busy={cancellingLadder}
         orderCount={status?.position?.pendingLadderOrders?.length || 0}
-        onClose={() => setCancelLadderConfirm(false)}
+        onClose={closeCancelLadder}
         onConfirm={handleExecuteCancelLadder}
       />
       <CollapseAllConfirmation
@@ -421,28 +448,28 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         busy={collapsingAll}
         bodyCount={status?.celestial?.bodies?.length || 0}
         recoveryTargetsEnabled={!isDryRun && macroConfig?.recoveryTargetsEnabled === true}
-        onClose={() => setCollapseAllConfirm(false)}
+        onClose={closeCollapseAll}
         onConfirm={handleCollapseAll}
       />
       <ResumeDrawdownConfirmation
         open={drawdownResumeConfirm}
         busy={resumingDrawdown}
         error={drawdownResumeError}
-        onClose={() => setDrawdownResumeConfirm(false)}
+        onClose={closeDrawdownResume}
         onConfirm={handleResumeDrawdown}
       />
       <RollUpConfirmation
         rollUp={rollUpConfirm}
         busy={rollingUp}
-        onClose={() => setRollUpConfirm(null)}
+        onClose={closeRollUp}
         onConfirm={handleRollUp}
       />
-      <TpSplitDialog split={splitTp} exchange={exchange} pairQuery={pairQuery} busy={splittingTp} error={splitTpError} onClose={() => setSplitTp(null)} onConfirm={handleSplitTp} quoteCurrency={quoteCurrency} asset={asset} />
+      <TpSplitDialog split={splitTp} exchange={exchange} pairQuery={pairQuery} busy={splittingTp} error={splitTpError} onClose={closeSplitTp} onConfirm={handleSplitTp} quoteCurrency={quoteCurrency} asset={asset} />
       <TpEditDialog tp={tpEditModal} setTp={setTpEditModal} busy={settingTp} error={tpError} onSubmit={handleSetTp} onClearManual={handleClearManualTp} priceDecimals={priceDecimals} quoteCurrency={quoteCurrency} />
       <DcaConvertDialog
         preview={showConvertConfirm ? convertPreview : null}
         busy={converting}
-        onClose={() => setShowConvertConfirm(false)}
+        onClose={closeConvertConfirm}
         onConfirm={handleExecuteConvert}
       />
     </div>

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 
@@ -5,7 +6,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 // mounted by the dashboard next to the control state it reads, renders nothing
 // while closed, and is given only its own open flag, pending flag and handlers.
 
-export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onConfirm }) {
+export const CancelLadderConfirmation = memo(function CancelLadderConfirmation({ open, busy, orderCount, onClose, onConfirm }) {
   if (!open) return null
   const orderLabel = plural(orderCount, 'resting ladder buy order').slice(String(orderCount).length + 1)
 
@@ -29,9 +30,9 @@ export function CancelLadderConfirmation({ open, busy, orderCount, onClose, onCo
       </p>
     </ConfirmDialog>
   )
-}
+})
 
-export function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargetsEnabled = false, onClose, onConfirm }) {
+export const CollapseAllConfirmation = memo(function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargetsEnabled = false, onClose, onConfirm }) {
   if (!open) return null
   return (
     <ConfirmDialog
@@ -55,9 +56,9 @@ export function CollapseAllConfirmation({ open, busy, bodyCount, recoveryTargets
       </p>
     </ConfirmDialog>
   )
-}
+})
 
-export function ResumeDrawdownConfirmation({ open, busy = false, error = '', onClose, onConfirm }) {
+export const ResumeDrawdownConfirmation = memo(function ResumeDrawdownConfirmation({ open, busy = false, error = '', onClose, onConfirm }) {
   if (!open) return null
   return (
     <ConfirmDialog
@@ -73,9 +74,9 @@ export function ResumeDrawdownConfirmation({ open, busy = false, error = '', onC
       onConfirm={onConfirm}
     />
   )
-}
+})
 
-export function RollUpConfirmation({ rollUp, busy, onClose, onConfirm }) {
+export const RollUpConfirmation = memo(function RollUpConfirmation({ rollUp, busy, onClose, onConfirm }) {
   if (!rollUp) return null
   return (
     <ConfirmDialog
@@ -97,4 +98,4 @@ export function RollUpConfirmation({ rollUp, busy, onClose, onConfirm }) {
       </p>
     </ConfirmDialog>
   )
-}
+})
