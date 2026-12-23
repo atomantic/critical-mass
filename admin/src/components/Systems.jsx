@@ -12,7 +12,7 @@ import BlackHole from './celestial/BlackHole'
 import GalaxyBody from './celestial/GalaxyBody'
 import NebulaBody from './celestial/NebulaBody'
 import { TIERS as CELESTIAL_TIERS, formatTierPctRange } from '../../../shared/celestial-tiers.mjs'
-import { TIER_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celestial/celestialConstants'
+import { TIER_COLORS, TIER_TEXT_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celestial/celestialConstants'
 
 const SHOWCASE_BODIES = [
   { id: 'showcase-black_hole', tier: 'black_hole', symbol: 'BTC', costBasis: 25000, tpPrice: 0, mergeCount: 8, assetQty: 0.5, avgPrice: 50000, currentPrice: 65000 },
@@ -218,7 +218,7 @@ const Systems = () => {
                     </div>
                     <span
                       className="text-xs font-mono font-medium px-1.5 py-0.5 rounded-sm"
-                      style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
+                      style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_TEXT_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
                     >{TIER_RANGES[tier]}</span>
                   </div>
                   <p className="text-gray-400 text-xs leading-relaxed">

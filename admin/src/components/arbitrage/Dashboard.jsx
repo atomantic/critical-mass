@@ -7,6 +7,7 @@ import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
+import StatusBadge from '../ui/StatusBadge'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
@@ -82,9 +83,9 @@ function OpportunityCard({ alert, onDismiss }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`text-xs px-1.5 py-0.5 rounded-sm ${isOpportunity ? 'bg-green-700 text-white' : 'bg-yellow-700 text-black'}`}>
+            <StatusBadge tone={isOpportunity ? 'opportunity' : 'dislocation'} size="compact">
               {isOpportunity ? 'Opportunity' : 'Dislocation'}
-            </span>
+            </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
             <span className="text-gray-300">{alert.pair}</span>
             {!open && <span className="text-xs text-gray-400">closed</span>}
