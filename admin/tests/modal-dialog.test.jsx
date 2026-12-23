@@ -119,3 +119,26 @@ it('ModalDialog syncs parent state through the close event and calls onClose onc
   act(() => { dialog.close() })
   expect(onClose).toHaveBeenCalledTimes(1)
 })
+
+it('supports optional ariaLabel and fullscreen layout without padding or outer scroll', () => {
+  const onClose = vi.fn()
+  render(
+    <ModalDialog fullscreen ariaLabel="Gateway Logs" onClose={onClose}>
+      <button data-dialog-initial-focus="">Close</button>
+    </ModalDialog>
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Gateway Logs' })
+  expect(dialog.getAttribute('aria-label')).toBe('Gateway Logs')
+  expect(dialog.className).toContain('w-full')
+  expect(dialog.className).toContain('h-dvh')
+  expect(dialog.className).toContain('max-w-none')
+  expect(dialog.className).toContain('max-h-none')
+  expect(dialog.className).toContain('overflow-hidden')
+  expect(dialog.firstElementChild.className).toContain('h-full')
+  expect(dialog.firstElementChild.className).toContain('flex-col')
+  expect(dialog.firstElementChild.className).not.toContain('p-6')
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }))
+
+  act(() => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); dialog.close() })
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
