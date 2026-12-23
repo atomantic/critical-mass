@@ -118,6 +118,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
             <CelestialCanvas
               label={canvasLabel}
               frameloop={frameloop}
+              canvasActive={canvasActive}
               bodies={bodies}
               buyOrders={buyOrders}
               maxUsdcDeployed={maxUsdcDeployed}
