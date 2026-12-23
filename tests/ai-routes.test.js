@@ -215,6 +215,99 @@ describe('owned AI provider routes', () => {
     assert.equal((await api('/api/providers/second')).status, 404);
   });
 
+  it('requires an explicit apiKey when changing a keyed provider endpoint origin', async () => {
+    const initialEndpoint = 'https://api.example.invalid/v1';
+    const canaryKey = 'canary-api-key-marker-12345678';
+    const created = await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'canary-provider', name: 'Canary', endpoint: initialEndpoint, apiKey: canaryKey }),
+    });
+    assert.equal(created.status, 201);
+
+    // Same-origin path updates preserve the stored key when omitted or redacted.
+    const sameOriginOmit = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: 'https://api.example.invalid/v2' },
+    });
+    assert.equal(sameOriginOmit.status, 200);
+    assert.equal(readProvidersFile().providers['canary-provider'].endpoint, 'https://api.example.invalid/v2');
+    assert.equal(readProvidersFile().providers['canary-provider'].apiKey, canaryKey);
+
+    const sameOriginRedacted = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: initialEndpoint, apiKey: REDACTED },
+    });
+    assert.equal(sameOriginRedacted.status, 200);
+    assert.equal(readProvidersFile().providers['canary-provider'].endpoint, initialEndpoint);
+    assert.equal(readProvidersFile().providers['canary-provider'].apiKey, canaryKey);
+
+    const beforeCrossOrigin = readProvidersFile();
+    const expectedError = 'Changing the provider endpoint origin requires providing a new API key or clearing it';
+
+    // Cross-origin updates without an explicit key (redacted, omitted, scheme or port change) fail with 400 and leave providers.json untouched.
+    const crossOriginCases = [
+      { endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+      { endpoint: `${provider.origin}/v1` },
+      { endpoint: 'http://api.example.invalid/v1', apiKey: REDACTED },
+      { endpoint: 'https://api.example.invalid:8443/v1' },
+    ];
+    for (const body of crossOriginCases) {
+      const res = await api('/api/providers/canary-provider', { method: 'PUT', body });
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.json.error, expectedError);
+      assert.deepEqual(readProvidersFile(), beforeCrossOrigin);
+    }
+
+    // Subsequent test/refresh never contacts the loopback sink with the old key.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm1' }] }));
+    assert.deepEqual(providerRequests, []);
+
+    // Cross-origin update with a new explicit key succeeds and sends the new key to the new origin.
+    const replaced = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: `${provider.origin}/v1`, apiKey: 'sk-new-host-key' },
+    });
+    assert.equal(replaced.status, 200);
+    assert.equal(replaced.json.apiKey, REDACTED);
+    assert.equal(readProvidersFile().providers['canary-provider'].endpoint, `${provider.origin}/v1`);
+    assert.equal(readProvidersFile().providers['canary-provider'].apiKey, 'sk-new-host-key');
+    const testedNew = await api('/api/providers/canary-provider/test', { method: 'POST' });
+    assert.equal(testedNew.status, 200);
+    assert.equal(testedNew.json.success, true);
+    assert.equal(providerRequests.at(-1)?.auth, 'Bearer sk-new-host-key');
+
+    // Cross-origin update with an explicit empty string clears the stored key.
+    const cleared = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: 'http://localhost:11434/v1', apiKey: '' },
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.json.apiKey, '');
+    assert.equal(readProvidersFile().providers['canary-provider'].apiKey, '');
+
+    // Keyless providers may change origin without supplying apiKey.
+    const movedKeyless = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: `${provider.origin}/v1` },
+    });
+    assert.equal(movedKeyless.status, 200);
+    const testedKeyless = await api('/api/providers/canary-provider/test', { method: 'POST' });
+    assert.equal(testedKeyless.status, 200);
+    assert.equal(providerRequests.at(-1)?.auth, undefined);
+
+    // Explicit null also clears the stored key across an origin change.
+    assert.equal((await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { apiKey: 'sk-temp-key' },
+    })).status, 200);
+    const clearedWithNull = await api('/api/providers/canary-provider', {
+      method: 'PUT',
+      body: { endpoint: 'http://localhost:1234/v1', apiKey: null },
+    });
+    assert.equal(clearedWithNull.status, 200);
+    assert.equal(readProvidersFile().providers['canary-provider'].apiKey, '');
+  });
+
   it('rejects CLI providers and malformed, non-HTTP or credentialed endpoints', async () => {
     /** @type {Array<[object, RegExp]>} */
     const cases = [
