@@ -229,7 +229,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   if (loading && !stored) {
     return (
       <div className="max-w-2xl">
-        <PageHeader title={config.title} />
+        <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} />
         <div className="flex items-center justify-center h-32">
           <LoadingState message="Loading keys..." />
         </div>
@@ -258,7 +258,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       </div>
 
       <Card padding="p-6">
-        <PageHeader title={config.title} className="mb-4" actions={<>
+        <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} className="mb-4" actions={<>
           {configured ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
               Configured

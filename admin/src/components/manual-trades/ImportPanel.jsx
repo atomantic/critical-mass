@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import SegmentedControl from '../ui/SegmentedControl'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
@@ -12,9 +13,9 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
 
   return (
     <div className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30">
-      <h4 className="text-xs font-medium text-purple-400 mb-3">
+      <h3 className="text-xs font-medium text-purple-400 mb-3">
         Import {order.side.toUpperCase()}: {truncId(order.orderId)}
-      </h4>
+      </h3>
 
       {/* Order summary */}
       <div className="grid grid-cols-3 gap-3 mb-3 text-xs">
@@ -33,23 +34,29 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       </div>
 
       {/* Tab selector */}
-      <div className="flex gap-2 mb-3">
-        <Button
-          onClick={() => updateDraft({ importTab: 'orphan', selectedMatch: null })}
-          variant={importTab === 'orphan' ? 'soft-purple' : 'secondary'} size="xs"
-        >
-          Import as Orphan
-        </Button>
-        <Button
-          onClick={() => updateDraft({ importTab: 'pair' })}
-          variant={importTab === 'pair' ? 'soft-purple' : 'secondary'} size="xs"
-        >
-          Pair with Match
-          {matchSuggestions.length > 0 && (
-            <span className="ml-1 text-2xs opacity-60">({matchSuggestions.length})</span>
-          )}
-        </Button>
-      </div>
+      <SegmentedControl
+        label="Import type"
+        className="flex gap-2 mb-3"
+        value={importTab}
+        onChange={(nextTab) => updateDraft(nextTab === 'orphan' ? { importTab: 'orphan', selectedMatch: null } : { importTab: nextTab })}
+        options={[
+          { value: 'orphan', label: 'Import as Orphan' },
+          {
+            value: 'pair',
+            label: (
+              <>
+                Pair with Match
+                {matchSuggestions.length > 0 && (
+                  <span className="ml-1 text-2xs opacity-60">({matchSuggestions.length})</span>
+                )}
+              </>
+            ),
+          },
+        ]}
+        activeVariant="soft-purple"
+        inactiveVariant="secondary"
+        size="xs"
+      />
 
       {/* Orphan tab */}
       {importTab === 'orphan' && (
@@ -57,26 +64,20 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
           {order.side === 'sell' ? (
             <>
               {/* Existing sell orphan flow */}
-              <div className="flex gap-2 mb-3">
-                <Button
-                  onClick={() => updateDraft({ importMode: 'record' })}
-                  variant={importMode === 'record' ? 'soft-purple' : 'secondary'} size="xs"
-                >
-                  Record Only
-                </Button>
-                <Button
-                  onClick={() => updateDraft({ importMode: 'place' })}
-                  variant={importMode === 'place' ? 'soft-purple' : 'secondary'} size="xs"
-                >
-                  Place Recovery Buy
-                </Button>
-                <Button
-                  onClick={() => updateDraft({ importMode: 'link' })}
-                  variant={importMode === 'link' ? 'soft-purple' : 'secondary'} size="xs"
-                >
-                  Link Existing Buy
-                </Button>
-              </div>
+              <SegmentedControl
+                label="Sell orphan import mode"
+                className="flex gap-2 mb-3"
+                value={importMode}
+                onChange={(nextMode) => updateDraft({ importMode: nextMode })}
+                options={[
+                  { value: 'record', label: 'Record Only' },
+                  { value: 'place', label: 'Place Recovery Buy' },
+                  { value: 'link', label: 'Link Existing Buy' },
+                ]}
+                activeVariant="soft-purple"
+                inactiveVariant="secondary"
+                size="xs"
+              />
 
               {importMode === 'record' ? (
                 <div className="text-2xs text-gray-400 mb-3">

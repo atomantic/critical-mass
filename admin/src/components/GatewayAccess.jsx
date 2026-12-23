@@ -74,6 +74,7 @@ export default function GatewayAccess() {
         <PageHeader
           className="mb-1"
           title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
+          documentTitle="Gateway access"
           description={<>
             Gateway APIs always require operator authentication. The password is stored as a hash in <code className="text-gray-300">data/operator-auth.json</code>, not as an environment variable.
             {' '}Authenticated browsers stay signed in for 30 days after each visit.

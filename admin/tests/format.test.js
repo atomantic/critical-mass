@@ -113,6 +113,9 @@ describe('formatDateTime', () => {
     expect(formatDateTime(date, 'dateInput')).toBe('2026-01-02')
     expect(formatDateTime(date, 'timeInput')).toBe('03:04')
     expect(formatDateTime(date, 'logTime')).toBe('03:04:05.067')
+    expect(formatDateTime(date, 'clock24')).toBe('03:04:05')
+    expect(formatDateTime(new Date(2026, 0, 2, 0, 4, 5), 'clock24')).toBe('00:04:05')
+    expect(formatDateTime(new Date(2026, 0, 2, 23, 4, 5), 'clock24')).toBe('23:04:05')
   })
   it('zero-pads local components', () => {
     expect(formatDateTime(new Date(2026, 0, 2, 3, 4, 5), 'localStamp')).toBe('2026-01-02 03:04:05')

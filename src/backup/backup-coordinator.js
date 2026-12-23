@@ -25,8 +25,10 @@ const performBackup = async ({
   const reason = `backup ${kind}`;
   const lock = beginMaintenance(reason);
   if (!lock.acquired) return { success: false, code: 'maintenance-in-progress', error: `Another maintenance operation is in progress (${lock.heldBy})` };
-  const opened = [];
-  const paused = [];
+  /** @type {Set<string>} */
+  const opened = new Set();
+  /** @type {Set<string>} */
+  const paused = new Set();
   const writers = [];
   const warnings = [];
   let result;
@@ -38,16 +40,25 @@ const performBackup = async ({
   };
   try {
     try {
-      for (const exchange of configuredExchanges) {
-        // Include even timed-out opens/pauses in cleanup: the engine may still
-        // execute a request after the caller lost its acknowledgement.
-        opened.push(exchange);
-        const ack = await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: true, kind: 'backup', reason, ttlMs: ENGINE_MAINTENANCE_TTL_MS });
-        if (ack?.success !== true || !ack.maintenance || ack.maintenance.reason !== reason || (ack.maintenance.kind !== undefined && ack.maintenance.kind !== 'backup')) throw new Error(`Engine ${exchange} did not confirm its maintenance window`);
-        paused.push(exchange);
-        const quiet = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_PAUSE);
-        if (quiet?.success !== true || quiet.quiesced !== true) throw new Error(`Engine ${exchange} did not confirm quiescence`);
-      }
+      let pauseFailed = false;
+      const pauseResults = await Promise.allSettled(configuredExchanges.map(async (exchange) => {
+        try {
+          // Include even timed-out opens/pauses in cleanup: the engine may still
+          // execute a request after the caller lost its acknowledgement.
+          opened.add(exchange);
+          const ack = await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: true, kind: 'backup', reason, ttlMs: ENGINE_MAINTENANCE_TTL_MS });
+          if (ack?.success !== true || !ack.maintenance || ack.maintenance.reason !== reason || (ack.maintenance.kind !== undefined && ack.maintenance.kind !== 'backup')) throw new Error(`Engine ${exchange} did not confirm its maintenance window`);
+          if (pauseFailed) return;
+          paused.add(exchange);
+          const quiet = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_PAUSE);
+          if (quiet?.success !== true || quiet.quiesced !== true) throw new Error(`Engine ${exchange} did not confirm quiescence`);
+        } catch (err) {
+          pauseFailed = true;
+          throw err;
+        }
+      }));
+      const pauseFailure = pauseResults.find((entry) => entry.status === 'rejected');
+      if (pauseFailure) throw pauseFailure.reason;
       for (const writer of gatewayWriters) {
         writers.push(writer);
         await writer.stop();
@@ -61,13 +72,18 @@ const performBackup = async ({
       result = { success: false, code: copying ? 'backup-failed' : 'writers-not-quiesced', error: err.message };
       logger.error(`Backup ${kind} failed: ${err.message}`, { action: 'create-backup', kind });
     } finally {
-      for (const exchange of paused.reverse()) {
-        const ack = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_RESUME).catch((err) => ({ success: false, error: err.message }));
-        if (ack?.success !== true) warnings.push(`Engine ${exchange} failed to resume after backup`);
-      }
-      for (const exchange of opened.reverse()) {
-        await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: false }).catch((err) => warnings.push(`Engine ${exchange} maintenance release failed: ${err.message}`));
-      }
+      const cleanupOrder = [...opened];
+      const exchangeWarnings = await Promise.all(cleanupOrder.map(async (exchange) => {
+        /** @type {string[]} */
+        const localWarnings = [];
+        if (paused.has(exchange)) {
+          const ack = await request(exchange, IPC_CHANNELS.ENGINE_BACKUP_RESUME).catch((err) => ({ success: false, error: err.message }));
+          if (ack?.success !== true) localWarnings.push(`Engine ${exchange} failed to resume after backup`);
+        }
+        await request(exchange, IPC_CHANNELS.ENGINE_MAINTENANCE, { active: false }).catch((err) => localWarnings.push(`Engine ${exchange} maintenance release failed: ${err.message}`));
+        return localWarnings;
+      }));
+      for (const localWarnings of exchangeWarnings) warnings.push(...localWarnings);
       for (const writer of writers.reverse()) {
         await Promise.resolve().then(() => writer.resume()).catch((err) => warnings.push(`${writer.name} failed to resume: ${err.message}`));
       }

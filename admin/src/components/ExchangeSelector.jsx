@@ -111,21 +111,22 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
       {/* eslint-disable-next-line no-restricted-syntax -- listbox trigger */}
       <button
         ref={triggerRef}
+        type="button"
         aria-expanded={isOpen}
         aria-controls="exchange-selector-options"
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-1 md:gap-2 px-1.5 md:px-3 py-1.5 md:py-2 min-h-[40px] bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
       >
-        <span className={`w-5 h-5 md:w-6 md:h-6 text-xs md:text-sm flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[currentExchange] || 'bg-gray-600'}`}>
+        <span aria-hidden="true" className={`w-5 h-5 md:w-6 md:h-6 text-xs md:text-sm flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[currentExchange] || 'bg-gray-600'}`}>
           {EXCHANGE_ICONS[currentExchange] || '?'}
         </span>
-        <span className="font-medium capitalize hidden md:inline">{currentExchange}</span>
-        <span className="text-gray-400 hidden md:inline">/</span>
+        <span className="font-medium capitalize sr-only md:not-sr-only">{currentExchange}</span>
+        <span aria-hidden="true" className="text-gray-400 hidden md:inline">/</span>
         <span className="text-xs md:text-sm text-gray-300 shrink-0">{displayPair}</span>
         <StatusBadge tone={currentStatus.tone} size="responsive" pulse={currentStatus.pulse} className="shrink-0">
           {currentStatus.label}
         </StatusBadge>
-        <svg className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg aria-hidden="true" className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
@@ -145,6 +146,8 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
                 // eslint-disable-next-line no-restricted-syntax -- listbox option
                 <button
                   key={key}
+                  type="button"
+                  aria-current={isSelected ? 'true' : undefined}
                   onClick={() => handleSelect(exchange.name, pairValue)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 mb-1 rounded-lg transition-colors ${
                     isSelected
@@ -152,7 +155,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
                       : 'hover:bg-gray-700 text-gray-300'
                   }`}
                 >
-                  <span className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[exchange.name] || 'bg-gray-600'}`}>
+                  <span aria-hidden="true" className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[exchange.name] || 'bg-gray-600'}`}>
                     {EXCHANGE_ICONS[exchange.name] || '?'}
                   </span>
                   <div className="flex-1 text-left">
@@ -173,7 +176,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
                 onClick={handleAddFund}
                 variant="soft-primary" size="md" className="w-full gap-2"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                 </svg>
                 Add Fund
@@ -186,7 +189,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
               }}
               variant="secondary" size="md" className="w-full gap-2"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
               Refresh Exchanges

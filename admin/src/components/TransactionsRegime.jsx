@@ -5,6 +5,7 @@ import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import SegmentedControl from './ui/SegmentedControl'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { isBaseAssetFee } from '../../../shared/cycle-pairing.mjs'
@@ -129,7 +130,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       {/* Summary */}
       {pageInfo.total > 0 && (
         <Card>
-          <h3 className="text-sm font-medium text-gray-400 mb-3">Summary</h3>
+          <h2 className="text-sm font-medium text-gray-400 mb-3">Summary</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <span className="text-gray-400">Buy Orders:</span>
@@ -175,17 +176,19 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
       {/* Filters */}
       <div className="flex flex-wrap gap-4 items-center">
-        <div className="flex gap-2">
-          {['all', 'buy', 'sell'].map(f => (
-            <Button
-              key={f}
-              onClick={() => { setFilter(f); setPage(0) }}
-              variant={filter === f ? 'primary' : 'secondary'} size="sm"
-            >
-              {f === 'all' ? 'All' : f.charAt(0).toUpperCase() + f.slice(1) + 's'}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Filter transactions by side"
+          value={filter}
+          onChange={(nextFilter) => { setFilter(nextFilter); setPage(0) }}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'buy', label: 'Buys' },
+            { value: 'sell', label: 'Sells' },
+          ]}
+          activeVariant="primary"
+          inactiveVariant="secondary"
+          size="sm"
+        />
 
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
           event.preventDefault()

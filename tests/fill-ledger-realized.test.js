@@ -345,4 +345,32 @@ describe('cash-basis realized P&L', () => {
     assert.equal(realized.cashRealizedPnL({ ...derived }, { qty: 2, cost: 200 }), 30);
     assert.equal(realized.cashRealizedPnL({ realizedPnL: 30 }, openBody), 30);
   });
+
+  it('computes pairCycleFills once per revision across realized, sell PnL, page, and aggregate reads', () => {
+    const ledger = loadLedger(fixture());
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 0);
+
+    const derived = ledger.computeRealizedFromCyclePairs();
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 1);
+    assert.deepStrictEqual(derived, EXPECTED_PAIRS);
+
+    const bySell = ledger.getSellRealizedPnL(['s-plain', 's-body']);
+    assert.ok(Math.abs((bySell.get('s-plain') ?? 0) - (-4.2)) < 1e-9);
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 1);
+
+    const page = ledger.getFillPage({ paged: true }, 120);
+    assert.equal(page.pageInfo.total, fixture().length);
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 1);
+
+    const aggregates = ledger.getFillAggregates();
+    assert.equal(aggregates.fillCount, fixture().length);
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 1);
+
+    // A revision bump invalidates the memoized pairing and recomputes once.
+    ledger.markDirty();
+    ledger.getFillAggregates();
+    ledger.getFillPage({ paged: true }, 120);
+    ledger.computeRealizedFromCyclePairs();
+    assert.equal(ledger._test.getCyclePairingComputeCount(), 2);
+  });
 });

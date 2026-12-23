@@ -200,7 +200,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
   return (
     <Card>
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-medium text-gray-400">Filled Orders</h3>
+        <h2 className="text-sm font-medium text-gray-400">Filled Orders</h2>
         <div className="flex items-center gap-3">
           {!isDryRun && (fillAggregates?.fillCount || liveFills?.length) > 0 && (
             <Button

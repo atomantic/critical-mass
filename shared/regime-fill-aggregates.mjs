@@ -24,11 +24,17 @@ const time = row => {
 // Runs only when createTransactionsReadView advances its ledger revision.
 // Pairing remains owned by the shared cycle rules; this projection never
 // mutates fill rows or trading state.
-export function aggregateRegimeFills(rows, baseCurrency = '') {
-  const pairing = pairCycleFills(rows, baseCurrency)
+/**
+ * @param {any[]} rows
+ * @param {string} [baseCurrency]
+ * @param {import('./cycle-pairing.mjs').CyclePairing} [precomputedPairing]
+ */
+export function aggregateRegimeFills(rows, baseCurrency = '', precomputedPairing = undefined) {
+  const pairing = precomputedPairing || pairCycleFills(rows, baseCurrency)
   const cycles = new Map()
   const buysByKey = new Map()
   const sellsByOrder = new Map()
+  const firstRowBySell = new Map()
   let buyCount = 0
   let sellCount = 0
   const buyOrderIds = new Set()
@@ -71,20 +77,27 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       cycle.exitCount++
       cycle.totalSold += row.size || 0
       cycle.totalProceeds += quoteOf(row) - quoteFeeOf(row, baseCurrency)
-      if (!sellsByOrder.has(sellPairKey(row))) sellsByOrder.set(sellPairKey(row), [])
-      sellsByOrder.get(sellPairKey(row)).push(row)
+      const sellKey = sellPairKey(row)
+      let orderSells = sellsByOrder.get(sellKey)
+      if (!orderSells) {
+        orderSells = []
+        sellsByOrder.set(sellKey, orderSells)
+        firstRowBySell.set(sellKey, row)
+      }
+      orderSells.push(row)
     }
   }
 
   // The existing chart dates each aggregated sell at its first partial fill.
-  const firstSellTime = sell => time(sellsByOrder.get(sell.orderId)?.[0] || {})
+  const firstSellTime = sell => time(firstRowBySell.get(sell.orderId) || {})
   const orderedSells = [...pairing.sells.values()].sort((a, b) => firstSellTime(a) - firstSellTime(b))
   const displayBuyKeys = displayBuyKeysBySell(pairing)
   // Per-cycle pnl, holdback and counts come from the one shared attribution
   // (the Recalculate preview rows read it too); this loop keeps only the
   // chart points and the per-group time ranges.
-  const cycleTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'current', orderedSells)
-  const groupTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'unknown', orderedSells)
+  const precomputed = { firstRowBySell, displayBuyKeys }
+  const cycleTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'current', orderedSells, precomputed)
+  const groupTotals = sumPairedSellsByCycle(pairing, rows, row => row.cycleId || 'unknown', orderedSells, precomputed)
   for (const [id, totals] of cycleTotals) {
     const cycle = cycles.get(id)
     if (!cycle) continue
@@ -102,14 +115,25 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
   }
   let cumulative = 0
   const allPoints = []
-  for (const sell of orderedSells) {
-    const buyKeys = displayBuyKeys.get(sell.orderId) || []
-    const group = fillCycleMap.get(sellsByOrder.get(sell.orderId)?.[0]?.cycleId || 'unknown')
-    for (const row of [...(sellsByOrder.get(sell.orderId) || []), ...buyKeys.flatMap(key => buysByKey.get(key) || [])]) {
-      const ts = time(row)
+  const updateGroupBounds = (group, list) => {
+    if (!list) return
+    for (let i = 0; i < list.length; i++) {
+      const ts = time(list[i])
       if (ts > 0) {
         group.minTs = group.minTs == null ? ts : Math.min(group.minTs, ts)
         group.maxTs = group.maxTs == null ? ts : Math.max(group.maxTs, ts)
+      }
+    }
+  }
+  for (const sell of orderedSells) {
+    const group = fillCycleMap.get(firstRowBySell.get(sell.orderId)?.cycleId || 'unknown')
+    if (group) {
+      updateGroupBounds(group, sellsByOrder.get(sell.orderId))
+      const buyKeys = displayBuyKeys.get(sell.orderId)
+      if (buyKeys) {
+        for (let i = 0; i < buyKeys.length; i++) {
+          updateGroupBounds(group, buysByKey.get(buyKeys[i]))
+        }
       }
     }
     if (sell.pnl != null) {
@@ -127,7 +151,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
   // Details are deliberately a separate, bounded projection. Include buys
   // paired with recent sells even when their fill timestamps are much older.
   const detail = new Map()
-  const add = row => {
+  const add = (row, includeBuyKeys = false) => {
     if (detail.size >= MAX_DETAIL_FILLS) return
     const display = project(row)
     const paired = row.side === 'sell' ? pairing.sells.get(sellPairKey(row)) : null
@@ -145,7 +169,7 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       // The projection drops consumedBy, so the client cannot re-link buys.
       // Once per order and cycle: repeating the list on every partial bloats the
       // payload, and the client's cycle filter must not drop the only copy.
-      if (row === sellsByOrder.get(paired.orderId).find(other => other.cycleId === row.cycleId)) {
+      if (includeBuyKeys) {
         display.buyKeys = displayBuyKeys.get(paired.orderId)
       }
     }
@@ -159,8 +183,13 @@ export function aggregateRegimeFills(rows, baseCurrency = '') {
       if (detail.size >= MAX_DETAIL_FILLS) break
       continue
     }
-    sellRows.forEach(add)
-    linked.forEach(add)
+    const seenCycles = new Set()
+    for (const row of sellRows) {
+      const firstForCycle = !seenCycles.has(row.cycleId)
+      if (firstForCycle) seenCycles.add(row.cycleId)
+      add(row, firstForCycle)
+    }
+    for (const row of linked) add(row)
   }
   // Unpaired buys may appear as orphan rows in Filled Orders. The same bounded
   // rows also support the Open Orders relation index and live-core fallback.

@@ -18,7 +18,7 @@ function OwnMissingFills({ own, exchange, pair }) {
         </>
       )}
       {'. '}
-      <Link to={`/${exchange}/${pair}/transactions`} className="text-blue-300 hover:underline">
+      <Link to={`/${exchange}/${pair}/transactions`} className="text-blue-300 hover:text-blue-200 underline underline-offset-2">
         Review in Manual Trades
       </Link>
       {' '}to import them.
@@ -26,7 +26,7 @@ function OwnMissingFills({ own, exchange, pair }) {
   )
 }
 
-export default function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair }) {
+function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair }) {
   const own = fillDrift?.own
   const hasOwnMissing = own?.orders > 0
   const hasLedgerGap = coverage?.hasLedgerGap === true
@@ -70,3 +70,5 @@ export default function PositionCoverageBanner({ coverage, fillDrift, asset, exc
     </div>
   )
 }
+
+export default React.memo(PositionCoverageBanner)

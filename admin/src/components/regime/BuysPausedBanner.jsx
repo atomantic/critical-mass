@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import React from 'react'
 
-export default function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle }) {
+function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle }) {
   return (
     <>
       {buysPaused && (
@@ -31,3 +31,5 @@ export default function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, 
     </>
   )
 }
+
+export default React.memo(BuysPausedBanner)
