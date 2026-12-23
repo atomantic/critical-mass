@@ -18,7 +18,7 @@ function OwnMissingFills({ own, exchange, pair }) {
         </>
       )}
       {'. '}
-      <Link to={`/${exchange}/${pair}/transactions`} className="text-blue-300 hover:underline">
+      <Link to={`/${exchange}/${pair}/transactions`} className="text-blue-300 hover:text-blue-200 underline underline-offset-2">
         Review in Manual Trades
       </Link>
       {' '}to import them.
