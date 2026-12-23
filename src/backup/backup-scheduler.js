@@ -39,17 +39,25 @@ const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
     intervalKey: 'fundStateIntervalMs',
     // Keeps the first snapshot off the archive's instant when both are due at boot.
     startupOffsetMs: 2 * 60_000,
-    newest: backups.getNewestFundStateBackupTime,
-    run: async (config) => {
-      const result = await runBackup('fund state', () => backups.createFundStateBackup({ maxBackups: config.fundStateMaxBackups }), { stopGatewayWriters: false });
-      if (result.success && result.snapshotId) {
-        log('INFO', `💾 Fund-state snapshot created: ${result.snapshotId} (${result.files} files, ${result.funds.length} funds)`);
-        if (result.pruned > 0) {
-          log('INFO', `💾 Pruned ${result.pruned} old fund-state snapshots, ${result.remaining} remaining`);
-        }
-      }
-      return result;
-    },
+    newest: backups.getNewestFundStateBackupTimeAsync,
+    run: async (config) => runBackup(
+      'fund state',
+      () => backups.snapshotFundStateBackupAsync(),
+      {
+        stopGatewayWriters: false,
+        finalize: async (snapped) => {
+          if (!snapped.snapshot) return snapped;
+          const result = await backups.finalizeFundStateBackupAsync(snapped.snapshot);
+          if (!result.success) return result;
+          log('INFO', `💾 Fund-state snapshot created: ${result.snapshotId} (${result.files} files, ${result.funds.length} funds)`);
+          const pruneResult = await backups.pruneFundStateBackupsAsync(config.fundStateMaxBackups);
+          if (pruneResult.pruned > 0) {
+            log('INFO', `💾 Pruned ${pruneResult.pruned} old fund-state snapshots, ${pruneResult.remaining} remaining`);
+          }
+          return { ...result, pruned: pruneResult.pruned, remaining: pruneResult.remaining };
+        },
+      },
+    ),
   },
 });
 

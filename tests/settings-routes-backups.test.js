@@ -199,3 +199,42 @@ describe('PUT /api/backups/config', () => {
     assert.equal(res3.body.config.fundStateIntervalMs, 2147483647);
   });
 });
+
+describe('GET /api/backups async fund-state listing', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('awaits listFundStateBackupsAsync({ cached: true }) and never invokes synchronous listFundStateBackups', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const calls = [];
+    const expected = [{ snapshotId: 'fund-state-1', createdAt: '2026-10-01T00:00:00.000Z', funds: [], placementIntentsCaptured: true, sizeBytes: 42 }];
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        listBackups: async () => [],
+        listFundStateBackups: () => { throw new Error('synchronous listFundStateBackups must not be called by GET /api/backups'); },
+        listFundStateBackupsAsync: async (options) => {
+          calls.push(options);
+          return expected;
+        },
+      }),
+      'config/config-utils': (actual) => ({
+        ...actual,
+        getBackupConfig: () => BASE_CONFIG.global.backup,
+      }),
+    });
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+    const res = await invoke(app, 'GET /api/backups');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(calls, [{ cached: true }]);
+    assert.deepEqual(res.body.fundStateBackups, expected);
+  });
+});
