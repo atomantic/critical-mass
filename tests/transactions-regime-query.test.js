@@ -246,4 +246,64 @@ describe('regime fills paged query', () => {
     console.log(JSON.stringify({ fixtureRows: history.length, decodedBeforeBytes: Buffer.byteLength(oldResponse), decodedAfterBytes: Buffer.byteLength(response), gzipProjectionBeforeBytes: gzipSync(oldResponse).length, gzipProjectionAfterBytes: gzipSync(response).length, retainedClientRowsBefore: history.length, retainedClientRowsAfter: 100, coldEnrichmentAndEncodingMs: coldMs.toFixed(2), medianEncodeDecodeBeforeMs: beforeMs, medianCachedReadEncodeDecodeAfterMs: afterMs }));
     assert.ok(Buffer.byteLength(response) < Buffer.byteLength(oldResponse) / 100);
   });
+
+  it('reuses readPairing once per revision across query and aggregates while keeping aggregate-only reads copy-free', () => {
+    const { pairCycleFills } = require('../shared/cycle-pairing.mjs');
+    let copies = 0;
+    let pairCalls = 0;
+    let revision = 'rev-1';
+    const makeTracked = rows => rows.map(row => new Proxy(row, {
+      ownKeys(target) { copies++; return Reflect.ownKeys(target); },
+    }));
+    let history = makeTracked(fills(20));
+    const view = createTransactionsReadView(
+      () => history,
+      () => revision,
+      '',
+      () => { pairCalls++; return pairCycleFills(history, ''); },
+    );
+
+    const agg = view.aggregates();
+    assert.equal(agg.fillCount, 20);
+    assert.equal(pairCalls, 1);
+    assert.equal(copies, 0, 'aggregate-only revision must not copy raw rows');
+
+    const page = view.query({ paged: true });
+    assert.equal(page.pageInfo.total, 20);
+    assert.equal(pairCalls, 1, 'chronological query reuses the revision pairing');
+    assert.equal(copies, 20);
+
+    // Revision bump recomputes pairing once across query-first then aggregates.
+    history = makeTracked(fills(10));
+    revision = 'rev-2';
+    view.query({ paged: true });
+    view.aggregates();
+    assert.equal(pairCalls, 2);
+  });
+
+  it('falls back to chronological pairing for out-of-order or missing-timestamp fills even when precomputed pairing is supplied', () => {
+    const { pairCycleFills } = require('../shared/cycle-pairing.mjs');
+    // Two partials of the same sell with different bodyPnl annotations: raw order
+    // (later timestamp first) folds 99, while chronological order folds 12.
+    const outOfOrder = [
+      { tradeId: 's-late', orderId: 's1', side: 'sell', timestamp: 2000, size: 0.5, price: 120, quoteAmount: 60, bodyPnl: 99, bodyHoldbackAsset: 0, isBodyOwned: true, cycleId: 'cycle-1' },
+      { tradeId: 's-early', orderId: 's1', side: 'sell', timestamp: 1000, size: 0.5, price: 120, quoteAmount: 60, bodyPnl: 12, bodyHoldbackAsset: 0, isBodyOwned: true, cycleId: 'cycle-1' },
+    ];
+    const rawPairing = pairCycleFills(outOfOrder);
+    assert.equal(rawPairing.realizedPnL, 99);
+
+    const enriched = computeFillsWithPnL(outOfOrder, '', rawPairing);
+    assert.deepEqual(enriched.map(r => r.tradeId), ['s-early', 's-late']);
+    assert.equal(enriched.reduce((sum, r) => sum + (r.pnl || 0), 0), 12);
+
+    // Missing/non-finite timestamps must also skip raw-order reuse and match un-precomputed output.
+    const missingTs = [
+      { tradeId: 'b1', orderId: 'b1', side: 'buy', size: 1, price: 100, quoteAmount: 100, sellOrderId: 's2' },
+      { tradeId: 's2', orderId: 's2', side: 'sell', timestamp: Number.NaN, size: 1, price: 110, quoteAmount: 110 },
+    ];
+    assert.deepEqual(
+      computeFillsWithPnL(missingTs, '', pairCycleFills(missingTs)),
+      computeFillsWithPnL(missingTs),
+    );
+  });
 });
