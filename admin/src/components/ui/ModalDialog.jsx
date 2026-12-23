@@ -20,7 +20,7 @@ import { useEffect, useRef } from 'react'
  * in-flight actions (e.g. `disabled={closing}` on the existing buttons) can
  * keep the dialog open the same way they already disable Cancel/Confirm.
  */
-function ModalDialog({ onClose, labelledBy, describedBy, dismissible = true, maxWidthClassName = 'max-w-md', className = '', children }) {
+function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, fullscreen = false, maxWidthClassName = 'max-w-md', className = '', children }) {
   const dialogRef = useRef(null)
   const previouslyFocusedRef = useRef(null)
   const dismissibleRef = useRef(dismissible)
@@ -95,12 +95,15 @@ function ModalDialog({ onClose, labelledBy, describedBy, dismissible = true, max
   return (
     <dialog
       ref={dialogRef}
+      aria-label={ariaLabel}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       onClick={handleBackdropClick}
-      className={`bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`}
+      className={fullscreen
+        ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
+        : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`}
     >
-      <div className="p-6">{children}</div>
+      <div className={fullscreen ? 'h-full flex flex-col' : 'p-6'}>{children}</div>
     </dialog>
   )
 }

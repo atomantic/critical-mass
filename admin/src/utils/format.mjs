@@ -71,6 +71,7 @@ export const formatPercent = (n, decimals = 2) => `${(n || 0).toFixed(decimals)}
 const shortDate = { month: 'short', day: 'numeric' }
 const shortTime = { hour: 'numeric', minute: '2-digit' }
 const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+const clock24Formatter = new Intl.DateTimeFormat('en-US', { ...clock, hourCycle: 'h23' })
 
 export function formatDateTime(value, style = 'shortDateTime') {
   // A date-only trade record represents a calendar date in the viewer's timezone.
@@ -84,11 +85,11 @@ export function formatDateTime(value, style = 'shortDateTime') {
     case 'local':
       return date.toLocaleString()
     case 'clock24':
-      return date.toLocaleTimeString('en-US', { ...clock, hour12: false })
+      return clock24Formatter.format(date)
     case 'localClock24':
       return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     case 'logTime':
-      return `${date.toLocaleTimeString('en-US', { ...clock, hour12: false })}.${String(date.getMilliseconds()).padStart(3, '0')}`
+      return `${clock24Formatter.format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`
     case 'dateInput':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
     case 'timeInput':

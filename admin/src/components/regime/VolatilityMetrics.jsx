@@ -2,7 +2,7 @@ import Card from '../ui/Card'
 import { quoteFormatters } from '../../utils/format.mjs'
 import React from 'react'
 
-export default function VolatilityMetrics({ market, quoteCurrency }) {
+function VolatilityMetrics({ market, quoteCurrency }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <>
@@ -42,3 +42,5 @@ export default function VolatilityMetrics({ market, quoteCurrency }) {
     </>
   )
 }
+
+export default React.memo(VolatilityMetrics)

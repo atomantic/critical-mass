@@ -8,7 +8,7 @@ import { RECOVERY_LEVEL_NAMES, RECOVERY_SOURCE_LABELS } from '../../../../shared
 
 const RECOVERY_LEVEL_ROWS = RECOVERY_LEVEL_NAMES.map(key => [key, RECOVERY_SOURCE_LABELS[key]])
 
-export default function MacroRegimePanel({ config, macro, quoteCurrency }) {
+function MacroRegimePanel({ config, macro, quoteCurrency }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   return (
     <>
@@ -88,3 +88,5 @@ export default function MacroRegimePanel({ config, macro, quoteCurrency }) {
     </>
   )
 }
+
+export default React.memo(MacroRegimePanel)

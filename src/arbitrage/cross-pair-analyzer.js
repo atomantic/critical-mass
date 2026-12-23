@@ -147,6 +147,117 @@ const median = (values) => {
 
 const round = (value, digits = 2) => Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
 
+/** Receipt-time span of these books; NaN when one has no receipt time. */
+const spanMs = (symbols, bookFetchedAt) => {
+  const timestamps = symbols.map((symbol) => bookFetchedAt?.[symbol] ?? NaN);
+  return Math.max(...timestamps) - Math.min(...timestamps);
+};
+
+const buildAlertSizes = (sizeGridUsd, minAlertNotionalUsd) => (
+  minAlertNotionalUsd > 0
+    ? [...new Set([...sizeGridUsd, minAlertNotionalUsd])].sort((a, b) => a - b)
+    : sizeGridUsd
+);
+
+/**
+ * Evaluate one buy-via-A / sell-via-B loop on a venue.
+ *
+ * @param {Object} args
+ * @param {VenuePlan} args.plan
+ * @param {Market|string} args.buy - buy asset market or its symbol
+ * @param {Market|string} args.sell - sell asset market or its symbol
+ * @param {Record<string, Book>} args.books - by market symbol
+ * @param {Record<string, number>} [args.bookFetchedAt] - receipt times by market symbol
+ * @param {number} [args.feeBps=0] - taker fee per (non-parity) leg
+ * @param {number} [args.notionalUsd=1000] - the size the route is quoted at
+ * @param {number[]} [args.sizeGridUsd] - sizes scanned for the best executable size
+ * @param {number} [args.minEdgeBps=0] - net edge a size must clear to count as profitable
+ * @param {number} [args.minAlertNotionalUsd=0] - minimum size eligible for an alert
+ * @returns {Object|null}
+ */
+const evaluateRoute = ({
+  plan,
+  buy,
+  sell,
+  books,
+  bookFetchedAt,
+  feeBps = 0,
+  notionalUsd = 1000,
+  sizeGridUsd = DEFAULT_SIZE_GRID_USD,
+  minEdgeBps = 0,
+  minAlertNotionalUsd = 0,
+}) => {
+  const buyMarket = typeof buy === 'string' ? plan.assetMarkets.find((m) => m.symbol === buy) : buy;
+  const sellMarket = typeof sell === 'string' ? plan.assetMarkets.find((m) => m.symbol === sell) : sell;
+  if (!buyMarket || !sellMarket || buyMarket.symbol === sellMarket.symbol) return null;
+  const buyPath = plan.paths[buyMarket.quote];
+  const sellPath = plan.paths[sellMarket.quote];
+  if (!buyPath || !sellPath) return null;
+  if (!isUsableBook(books[buyMarket.symbol]) || !isUsableBook(books[sellMarket.symbol])) return null;
+
+  const { asset } = plan;
+  const legs = [
+    ...buyPath,
+    { market: buyMarket, from: buyMarket.quote, to: asset },
+    { market: sellMarket, from: asset, to: sellMarket.quote },
+    ...reversePath(sellPath),
+  ];
+  const quote = (size, fee) => {
+    const result = simulateLegs(size, legs, books, fee);
+    if (!result || !(result.out > 0)) return null;
+    return {
+      notionalUsd: size,
+      netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
+      profitUsd: result.exhausted ? null : round(result.out - size),
+      exhausted: result.exhausted,
+    };
+  };
+  const atNotional = quote(notionalUsd, feeBps);
+  const gross = quote(notionalUsd, 0);
+  if (!atNotional || !gross) return null;
+
+  const alertSizes = buildAlertSizes(sizeGridUsd, minAlertNotionalUsd);
+  let best = null;
+  let alertBest = null;
+  let largestProfitableUsd = null;
+  for (const size of alertSizes) {
+    const q = quote(size, feeBps);
+    if (!q || q.exhausted) break;
+    if (q.netBps < minEdgeBps || q.profitUsd <= 0) continue;
+    largestProfitableUsd = size;
+    if (!best || q.profitUsd > best.profitUsd) best = q;
+    if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;
+  }
+
+  // FX books first and the two BTC books last, so a re-fetch in this order
+  // receives the fast-moving books back to back.
+  const fxSymbols = legs.filter((leg) => !leg.market.synthetic && leg.market.base !== asset).map((leg) => leg.market.symbol);
+  const bookSymbols = [...new Set([...fxSymbols, buyMarket.symbol, sellMarket.symbol])];
+  const stale = Boolean(bookFetchedAt)
+    && !(spanMs([buyMarket.symbol, sellMarket.symbol], bookFetchedAt) <= MAX_BOOK_SKEW_MS
+      && spanMs(bookSymbols, bookFetchedAt) <= MAX_ROUTE_SKEW_MS);
+
+  return {
+    id: `${buyMarket.symbol}>${sellMarket.symbol}`,
+    buy: buyMarket.symbol,
+    sell: sellMarket.symbol,
+    buyPair: pairLabel(buyMarket),
+    sellPair: pairLabel(sellMarket),
+    legs: legs.map((leg) => ({
+      market: leg.market.synthetic ? `${leg.market.base}=${leg.market.quote}` : pairLabel(leg.market),
+      from: leg.from,
+      to: leg.to,
+    })),
+    grossBps: gross.netBps,
+    atNotional,
+    best,
+    alertBest: alertBest && { ...alertBest, grossBps: quote(alertBest.notionalUsd, 0)?.netBps ?? null },
+    largestProfitableUsd,
+    bookSymbols,
+    stale,
+  };
+};
+
 /**
  * Analyze one venue snapshot.
  *
@@ -176,14 +287,6 @@ const analyzeVenue = ({
   minAlertNotionalUsd = 0,
 }) => {
   const { home, asset } = plan;
-  /** Receipt-time span of these books; NaN when one has no receipt time. */
-  const spanMs = (symbols) => {
-    const timestamps = symbols.map((symbol) => bookFetchedAt?.[symbol] ?? NaN);
-    return Math.max(...timestamps) - Math.min(...timestamps);
-  };
-  const alertSizes = minAlertNotionalUsd > 0
-    ? [...new Set([...sizeGridUsd, minAlertNotionalUsd])].sort((a, b) => a - b)
-    : sizeGridUsd;
   const pairs = plan.assetMarkets.map((market) => {
     const book = books[market.symbol];
     const path = plan.paths[market.quote] || null;
@@ -310,64 +413,19 @@ const analyzeVenue = ({
   for (const buy of executable) {
     for (const sell of executable) {
       if (buy.symbol === sell.symbol) continue;
-      const legs = [
-        ...plan.paths[buy.quote],
-        { market: buy, from: buy.quote, to: asset },
-        { market: sell, from: asset, to: sell.quote },
-        ...reversePath(plan.paths[sell.quote]),
-      ];
-      const quote = (size, fee) => {
-        const result = simulateLegs(size, legs, books, fee);
-        if (!result || !(result.out > 0)) return null;
-        return {
-          notionalUsd: size,
-          netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
-          profitUsd: result.exhausted ? null : round(result.out - size),
-          exhausted: result.exhausted,
-        };
-      };
-      const atNotional = quote(notionalUsd, feeBps);
-      const gross = quote(notionalUsd, 0);
-      if (!atNotional || !gross) continue;
-
-      let best = null;
-      let alertBest = null;
-      let largestProfitableUsd = null;
-      for (const size of alertSizes) {
-        const q = quote(size, feeBps);
-        if (!q || q.exhausted) break;
-        if (q.netBps < minEdgeBps || q.profitUsd <= 0) continue;
-        largestProfitableUsd = size;
-        if (!best || q.profitUsd > best.profitUsd) best = q;
-        if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;
-      }
-
-      // FX books first and the two BTC books last, so a re-fetch in this order
-      // receives the fast-moving books back to back.
-      const fxSymbols = legs.filter((leg) => !leg.market.synthetic && leg.market.base !== asset).map((leg) => leg.market.symbol);
-      const bookSymbols = [...new Set([...fxSymbols, buy.symbol, sell.symbol])];
-      const stale = Boolean(bookFetchedAt)
-        && !(spanMs([buy.symbol, sell.symbol]) <= MAX_BOOK_SKEW_MS && spanMs(bookSymbols) <= MAX_ROUTE_SKEW_MS);
-
-      routes.push({
-        id: `${buy.symbol}>${sell.symbol}`,
-        buy: buy.symbol,
-        sell: sell.symbol,
-        buyPair: pairLabel(buy),
-        sellPair: pairLabel(sell),
-        legs: legs.map((leg) => ({
-          market: leg.market.synthetic ? `${leg.market.base}=${leg.market.quote}` : pairLabel(leg.market),
-          from: leg.from,
-          to: leg.to,
-        })),
-        grossBps: gross.netBps,
-        atNotional,
-        best,
-        alertBest: alertBest && { ...alertBest, grossBps: quote(alertBest.notionalUsd, 0)?.netBps ?? null },
-        largestProfitableUsd,
-        bookSymbols,
-        stale,
+      const route = evaluateRoute({
+        plan,
+        buy,
+        sell,
+        books,
+        bookFetchedAt,
+        feeBps,
+        notionalUsd,
+        sizeGridUsd,
+        minEdgeBps,
+        minAlertNotionalUsd,
       });
+      if (route) routes.push(route);
     }
   }
   routes.sort((a, b) => (b.best?.profitUsd ?? -Infinity) - (a.best?.profitUsd ?? -Infinity) || (b.atNotional.netBps ?? -Infinity) - (a.atNotional.netBps ?? -Infinity));
@@ -383,9 +441,9 @@ const analyzeVenue = ({
     routes,
     // Routes that cannot alert from this snapshot without a re-fetch of their legs.
     skewSkippedRoutes: routes.filter((r) => r.stale).length,
-    bookSpanMs: Object.keys(bookFetchedAt || {}).length ? spanMs(Object.keys(bookFetchedAt)) : null,
+    bookSpanMs: Object.keys(bookFetchedAt || {}).length ? spanMs(Object.keys(bookFetchedAt), bookFetchedAt) : null,
     unconvertible: plan.unconvertible,
   };
 };
 
-module.exports = { planVenue, analyzeVenue, reversePath, DEFAULT_SIZE_GRID_USD };
+module.exports = { planVenue, analyzeVenue, evaluateRoute, reversePath, DEFAULT_SIZE_GRID_USD };

@@ -11,7 +11,7 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
 
@@ -88,7 +88,21 @@ function confirmedLadderFields(regime, submitted) {
   return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, String(regime?.[key] ?? submitted[key])]))
 }
 
-function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addToast, fetchConfig, fetchStatus, onSingleOrders }) {
+function LadderPanel({
+  quoteCurrency,
+  config,
+  status,
+  running: runningProp,
+  entryMode: entryModeProp,
+  entryModeOverride: entryModeOverrideProp,
+  statusConfig: statusConfigProp,
+  exchange,
+  pairQuery,
+  addToast,
+  fetchConfig,
+  fetchStatus,
+  onSingleOrders,
+}) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(null)
@@ -102,12 +116,27 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   const [previewRequest] = useState(createRequestOwner)
   // A ladder can be built in either saved mode: one built while the saved mode is
   // single orders is one-off and ends when it is done.
-  const running = Boolean(status?.isRunning)
-  const savedMode = fieldValue(status?.config, 'entryMode')
-  const entryMode = status?.entryMode ?? savedMode
+  const running = runningProp !== undefined ? Boolean(runningProp) : Boolean(status?.isRunning)
+  const statusConfig = statusConfigProp !== undefined ? statusConfigProp : status?.config
+  const entryModeOverride = entryModeOverrideProp !== undefined ? entryModeOverrideProp : status?.entryModeOverride
+  const savedMode = fieldValue(statusConfig, 'entryMode')
+  const entryMode = (entryModeProp !== undefined ? entryModeProp : status?.entryMode) ?? savedMode
 
-  const saved = Object.fromEntries(LADDER_FIELDS.map(({ key }) =>
-    [key, String(config?.[key] ?? fieldValue(status?.config, key))]))
+  const savedMaxAthDropPct = String(config?.ladderMaxAthDropPct ?? fieldValue(statusConfig, 'ladderMaxAthDropPct'))
+  const savedSpacingMode = String(config?.ladderSpacingMode ?? fieldValue(statusConfig, 'ladderSpacingMode'))
+  const savedSizeMode = String(config?.ladderSizeMode ?? fieldValue(statusConfig, 'ladderSizeMode'))
+  const savedMinSpacingPct = String(config?.ladderMinSpacingPct ?? fieldValue(statusConfig, 'ladderMinSpacingPct'))
+  const savedMaxCycleBuys = String(config?.maxCycleBuys ?? fieldValue(statusConfig, 'maxCycleBuys'))
+  const saved = useMemo(() => {
+    const values = {
+      ladderMaxAthDropPct: savedMaxAthDropPct,
+      ladderSpacingMode: savedSpacingMode,
+      ladderSizeMode: savedSizeMode,
+      ladderMinSpacingPct: savedMinSpacingPct,
+      maxCycleBuys: savedMaxCycleBuys,
+    }
+    return Object.fromEntries(LADDER_FIELDS.map(({ key }) => [key, values[key]]))
+  }, [savedMaxAthDropPct, savedSpacingMode, savedSizeMode, savedMinSpacingPct, savedMaxCycleBuys])
   const { draft, setField, dirty, saving, reset, submit, getDraftState } = useDraftConfig({
     saved,
     scope: `${exchange}${pairQuery}`,
@@ -247,7 +276,7 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
       {(running || open) && (
         <div className="mb-3 flex flex-wrap items-center gap-3">
           {running && (
-            <EntryModeSwitch mode={entryMode} savedMode={savedMode} override={status?.entryModeOverride}
+            <EntryModeSwitch mode={entryMode} savedMode={savedMode} override={entryModeOverride}
               disabled={saving || placingLadder} onSelect={selectMode} />
           )}
           {(entryMode === 'ladder' || open) && (
@@ -354,4 +383,4 @@ function LadderPanel({ quoteCurrency, config, status, exchange, pairQuery, addTo
   )
 }
 
-export default LadderPanel
+export default React.memo(LadderPanel)

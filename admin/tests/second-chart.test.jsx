@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import SecondChart from '../src/components/updown/SecondChart.jsx'
 
 const feed = vi.hoisted(() => ({ current: null, ranges: [] }))
@@ -147,17 +147,49 @@ describe('readouts', () => {
 })
 
 describe('chart', () => {
-  it('names the price chart by interval and hides the non-interactive volume chart', async () => {
+  it('names both the price chart and the volume chart by interval and links their data alternatives', async () => {
     const { container } = await show()
-    expect(screen.getByRole('application', {
-      name: 'BTC 1s price chart: use the left and right arrow keys to inspect samples',
-    }).getAttribute('tabindex')).toBe('0')
-    const volume = container.querySelector('.volume-buy').closest('svg')
-    expect(volume.getAttribute('aria-hidden')).toBe('true')
-    expect(volume.hasAttribute('tabindex')).toBe(false)
+    const priceSvg = screen.getByRole('application', {
+      name: 'BTC 1s price chart: use the left and right arrow keys to inspect samples and Escape to dismiss',
+    })
+    expect(priceSvg.getAttribute('tabindex')).toBe('0')
+    expect(priceSvg.hasAttribute('aria-hidden')).toBe(false)
+
+    const volumeSvg = screen.getByRole('img', { name: 'BTC 1s volume chart' })
+    expect(volumeSvg).toBe(container.querySelector('.volume-buy').closest('svg'))
+    expect(volumeSvg.hasAttribute('aria-hidden')).toBe(false)
+    expect(volumeSvg.hasAttribute('tabindex')).toBe(false)
+
+    const priceSummary = document.getElementById(priceSvg.getAttribute('aria-describedby'))
+    expect(priceSummary.textContent).toContain('300 1s slots')
+    expect(priceSummary.textContent).toContain('Coinbase close')
+    expect(priceSummary.hasAttribute('aria-live')).toBe(false)
+
+    const volumeSummary = document.getElementById(volumeSvg.getAttribute('aria-describedby'))
+    expect(volumeSummary.textContent).toContain('Buy volume 70.00 BTC')
+    expect(volumeSummary.textContent).toContain('sell volume 70.00 BTC')
+    expect(volumeSummary.hasAttribute('aria-live')).toBe(false)
+
+    const [priceDetails, volumeDetails] = container.querySelectorAll('details[data-chart-data]')
+    priceDetails.open = true
+    fireEvent(priceDetails, new Event('toggle'))
+    const priceTable = within(priceDetails).getByRole('table', { name: /BTC 1s price and index samples/ })
+    expect(within(priceTable).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
+      'Time', 'Open', 'High', 'Low', 'Close', 'Index (proxy)',
+    ])
+    expect(within(priceDetails).getByText('Rows 1 to 100 of 300')).toBeTruthy()
+
+    volumeDetails.open = true
+    fireEvent(volumeDetails, new Event('toggle'))
+    const volumeTable = within(volumeDetails).getByRole('table', { name: /BTC 1s buy and sell volume/ })
+    expect(within(volumeTable).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
+      'Time', 'Buy volume (BTC)', 'Sell volume (BTC)', 'Total volume (BTC)',
+    ])
+    expect(within(volumeDetails).getByText('Rows 1 to 100 of 300')).toBeTruthy()
 
     fireEvent.click(button('5s'))
     expect(screen.getByRole('application', { name: /^BTC 5s price chart:/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'BTC 5s volume chart' })).toBeTruthy()
   })
 
   it('draws a candle per traded slot and none in a gap', async () => {

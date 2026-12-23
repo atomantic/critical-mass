@@ -1,5 +1,6 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
+import PageHeader from './ui/PageHeader'
 import { SectionCard } from './ui/SectionCard'
 import RegimeField from './config/RegimeField'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
@@ -48,13 +49,15 @@ export default function AggressivenessPresets() {
   }
 
   return (
-    <section aria-label="Global presets" className="bg-gray-800 rounded-lg p-4">
-      {presetsLoading && !editingPresets && <LoadingState message="Loading presets..." />}
-      {presetsError && (
-        <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
-      )}
-      {editingPresets && (
-        <SectionCard title="Global Aggressiveness Presets">
+    <div className="space-y-4">
+      <PageHeader title="Aggressiveness Presets" />
+      <section aria-label="Global presets" className="bg-gray-800 rounded-lg p-4">
+        {presetsLoading && !editingPresets && <LoadingState message="Loading presets..." />}
+        {presetsError && (
+          <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
+        )}
+        {editingPresets && (
+          <SectionCard as="h2" title="Global Aggressiveness Presets">
           <div className="text-xs text-gray-400 mb-3">
             These presets are shared across all regime funds.
           </div>
@@ -94,8 +97,9 @@ export default function AggressivenessPresets() {
             <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
               onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
           </fieldset>
-        </SectionCard>
-      )}
-    </section>
+          </SectionCard>
+        )}
+      </section>
+    </div>
   )
 }

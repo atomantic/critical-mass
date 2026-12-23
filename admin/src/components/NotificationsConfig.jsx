@@ -188,9 +188,9 @@ function NotificationsConfig() {
             </div>
             <p className="text-gray-400 text-sm mb-5">
               Create a bot with{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@BotFather</a>
+              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@BotFather</a>
               {' '}and get your chat ID from{' '}
-              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@userinfobot</a>.
+              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@userinfobot</a>.
             </p>
 
             <div className="space-y-4">
@@ -295,7 +295,7 @@ function NotificationsConfig() {
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
               <div key={group}>
-                <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h4>
+                <h3 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h3>
                 {group === 'Critical' && (
                   <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}
