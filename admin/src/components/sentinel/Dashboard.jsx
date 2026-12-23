@@ -3,6 +3,7 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
@@ -117,9 +118,10 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
               value={draft.maxAlerts}
               onChange={value => edit('maxAlerts', value)}
             />
-            <label className="flex items-center gap-2 text-sm text-gray-300">
+            <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer text-sm text-gray-300">
               <input
                 type="checkbox"
+                className={CHECKBOX_TARGET}
                 checked={draft.aiEnabled}
                 onChange={event => edit('aiEnabled', event.target.checked)}
               />

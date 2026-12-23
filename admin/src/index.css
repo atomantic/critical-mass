@@ -31,6 +31,11 @@
   dialog {
     margin: auto;
   }
+
+  input[type='checkbox'] {
+    min-width: 24px;
+    min-height: 24px;
+  }
 }
 
 @layer components {
@@ -52,12 +57,13 @@ body {
   @apply bg-gray-900 text-gray-100;
 }
 
-/* Keep compact table controls on wide desktop while making order actions easy to tap. */
+/* Keep compact table controls on wide desktop at the 24px WCAG 2.5.8 minimum
+   while preserving 44px touch targets on coarse pointers and narrow viewports. */
 @media (pointer: fine) and (min-width: 768px) {
   .regime-order-touch-target,
   .trade-history-touch-target {
-    min-height: unset;
-    min-width: unset;
+    min-height: 24px;
+    min-width: 24px;
   }
 }
 

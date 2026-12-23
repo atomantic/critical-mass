@@ -1,3 +1,4 @@
+import { CHECKBOX_TARGET } from './touchTarget'
 import NumberInput, { INVALID_NUMBER_MESSAGE } from './NumberInput'
 import { useId, useRef, useState } from 'react'
 import useNumericDraft from '../../hooks/useNumericDraft'
@@ -31,7 +32,7 @@ export function inputClassName(density = 'compact') {
 // eslint-disable-next-line react-refresh/only-export-components -- a pure class helper shared with raw checkboxes
 export function checkboxClassName() {
   return [
-    'form-checkbox w-4 h-4 shrink-0 appearance-none forced-colors:appearance-auto rounded-sm',
+    `form-checkbox w-6 h-6 ${CHECKBOX_TARGET} appearance-none forced-colors:appearance-auto rounded-sm`,
     'bg-gray-900 border border-gray-500',
     'checked:bg-cyan-600 checked:border-cyan-600',
     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400',
@@ -92,12 +93,12 @@ export function FormCheckbox({
         <label
           htmlFor={checkboxId}
           className={joinClasses(
-            'text-sm text-gray-300 select-none',
+            'inline-flex items-center min-h-11 md:pointer-fine:min-h-6 text-sm text-gray-300 select-none',
             disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:text-white',
             labelClassName,
           )}
         >
-          {label}
+          <span>{label}</span>
         </label>
       </div>
       {error && <div id={errorId} className={styles.error}>{error}</div>}
