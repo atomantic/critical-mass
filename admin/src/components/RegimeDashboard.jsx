@@ -309,7 +309,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           {/* Open Orders */}
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
-              <h3 className="text-sm font-medium text-gray-400">Open Orders</h3>
+              <h2 className="text-sm font-medium text-gray-400">Open Orders</h2>
               <div className="flex flex-wrap items-center gap-2">
                 {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
                 {status?.isRunning && (status.position?.ladderActive || (status.entryMode ?? status.config?.entryMode) === 'ladder') && (

@@ -110,6 +110,7 @@ async function mount(path) {
 
 it.each([
   ['/', 'Funds'],
+  ['/presets', 'Aggressiveness Presets'],
   ['/notifications', 'Telegram Notifications'],
   ['/backups', 'Backups'],
   ['/systems', 'Celestial Body Showcase'],
@@ -125,6 +126,7 @@ it.each([
   const heading = await screen.findByRole('heading', { level: 1, name: title }, { timeout: 10000 })
   expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
   expect(heading.classList.contains('text-2xl')).toBe(true)
+  expect(document.title).toBe(`${title} - Critical Mass Admin`)
 })
 
 it('links the Systems showcase from the top navigation', async () => {

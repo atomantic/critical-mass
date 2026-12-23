@@ -128,7 +128,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       {/* Summary */}
       {pageInfo.total > 0 && (
         <Card>
-          <h3 className="text-sm font-medium text-gray-400 mb-3">Summary</h3>
+          <h2 className="text-sm font-medium text-gray-400 mb-3">Summary</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <span className="text-gray-400">Buy Orders:</span>

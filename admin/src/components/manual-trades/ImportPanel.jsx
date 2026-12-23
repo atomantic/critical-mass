@@ -12,9 +12,9 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
 
   return (
     <div className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30">
-      <h4 className="text-xs font-medium text-purple-400 mb-3">
+      <h3 className="text-xs font-medium text-purple-400 mb-3">
         Import {order.side.toUpperCase()}: {truncId(order.orderId)}
-      </h4>
+      </h3>
 
       {/* Order summary */}
       <div className="grid grid-cols-3 gap-3 mb-3 text-xs">

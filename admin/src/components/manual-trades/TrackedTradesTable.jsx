@@ -40,7 +40,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
 
   return (
     <div className="bg-gray-900/40 rounded-lg p-3">
-      <h4 className="text-xs font-medium text-purple-400 mb-2 flex items-center gap-2">
+      <h3 className="text-xs font-medium text-purple-400 mb-2 flex items-center gap-2">
         Tracked Manual Trades
         <Button
           onClick={onRefresh}
@@ -49,7 +49,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
         >
           {loading ? '...' : 'Refresh'}
         </Button>
-      </h4>
+      </h3>
 
       {error && (
         <p role="alert" className="mb-2 text-xs text-red-400">{error}</p>
