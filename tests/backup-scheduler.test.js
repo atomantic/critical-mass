@@ -69,6 +69,58 @@ describe('backup scheduler', () => {
     }
   });
 
+  it('releases engine pause before finalizing and pruning a scheduled fund-state snapshot, and uses async newest lookup', async () => {
+    for (const scenario of ['success', 'snapshot-fails', 'finalize-fails', 'no-files']) {
+      const calls = [];
+      const snapResult = scenario === 'snapshot-fails'
+        ? { success: false, error: 'copy failed' }
+        : scenario === 'no-files'
+          ? { success: true, snapshot: null, createdAt: '2026-10-01T00:00:00.000Z', funds: [], files: 0, pruned: 0 }
+          : { success: true, snapshot: { stageDir: '/tmp/.stage', snapshotId: 'fund-state-1' } };
+      const finalResult = scenario === 'finalize-fails'
+        ? { success: false, error: 'validation failed' }
+        : { success: true, snapshotId: 'fund-state-1', files: 3, funds: [{ exchange: 'coinbase', pair: 'BTC-USDC' }], sizeBytes: 128 };
+      const getNewestFundStateBackupTimeAsync = async () => 12345;
+      const kinds = createBackupKinds({
+        log() {},
+        runBackup: async (name, copy, { finalize, stopGatewayWriters } = {}) => {
+          calls.push(['begin', name, stopGatewayWriters]);
+          let out;
+          try { out = await copy(); } finally { calls.push('release-pause'); }
+          try {
+            if (out?.success && typeof finalize === 'function') out = await finalize(out);
+            return out;
+          } finally {
+            calls.push('release-lock');
+          }
+        },
+        backups: {
+          getNewestFundStateBackupTimeAsync,
+          snapshotFundStateBackupAsync: async () => { calls.push('snapshot'); return snapResult; },
+          finalizeFundStateBackupAsync: async (snapshot) => { calls.push(['finalize', snapshot.snapshotId]); return finalResult; },
+          pruneFundStateBackupsAsync: async (limit) => { calls.push(['prune', limit]); return { pruned: 1, remaining: 24 }; },
+        },
+      });
+      assert.equal(kinds.fundState.newest, getNewestFundStateBackupTimeAsync);
+      const out = await kinds.fundState.run({ fundStateMaxBackups: 24 });
+      if (scenario === 'success') {
+        assert.deepEqual(out, { ...finalResult, pruned: 1, remaining: 24 });
+      } else if (scenario === 'finalize-fails') {
+        assert.equal(out, finalResult);
+      } else {
+        assert.equal(out, snapResult);
+      }
+      assert.deepEqual(calls, [
+        ['begin', 'fund state', false],
+        'snapshot',
+        'release-pause',
+        ...(scenario === 'snapshot-fails' || scenario === 'no-files' ? [] : [['finalize', 'fund-state-1']]),
+        ...(scenario === 'success' ? [['prune', 24]] : []),
+        'release-lock',
+      ]);
+    }
+  });
+
   it('derives the archive due time from disk, not boot time', () => {
     const h = harness();
     h.state.archiveNewest = h.now() - 23 * HOUR;
