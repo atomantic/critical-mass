@@ -42,14 +42,27 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, fitCamera = false, livePrice, onBodySelect, activeBodyId: controlledActiveBodyId, onActiveBodyChange }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, active = true, fitCamera = false, livePrice, onBodySelect, activeBodyId: controlledActiveBodyId, onActiveBodyChange }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
 
-  // A price tick changes only what frame callbacks read; a demand-rendered
-  // (paused or off-screen) canvas needs one redraw to show it. That redraw
-  // moves nothing: motion advances only while the loop is running.
+  // A price tick changes only what frame callbacks read; a visible
+  // demand-rendered (paused) canvas needs one redraw to show it. Off-screen
+  // and hidden-tab canvases skip ticks while inactive and sync once on resume
+  // if the price moved while hidden. That redraw moves nothing: motion advances
+  // only while the loop is running.
   const invalidate = useThree(s => s.invalidate)
-  useEffect(() => livePrice?.subscribe(() => invalidate()), [livePrice, invalidate])
+  const lastSyncedPriceRef = useRef(livePrice?.current)
+  useEffect(() => {
+    if (!livePrice || !active) return
+    if (!Object.is(lastSyncedPriceRef.current, livePrice.current)) {
+      lastSyncedPriceRef.current = livePrice.current
+      invalidate()
+    }
+    return livePrice.subscribe(() => {
+      lastSyncedPriceRef.current = livePrice.current
+      invalidate()
+    })
+  }, [livePrice, invalidate, active])
 
   // Opt-in framing (previews): derive the camera from the actual hierarchy
   // bounds instead of the caller's fixed camera.

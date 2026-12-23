@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Canvas } from '@react-three/fiber'
 import CelestialScene from './CelestialScene'
 
-export default function CelestialCanvas({ label, describedBy, frameloop, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
+export default function CelestialCanvas({ label, describedBy, frameloop, canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   useEffect(() => {
@@ -36,6 +36,7 @@ export default function CelestialCanvas({ label, describedBy, frameloop, bodies,
         quoteCurrency={quoteCurrency}
         controlsRef={controlsRef}
         reducedMotion={motionPaused}
+        active={canvasActive}
         fitCamera
         livePrice={livePrice}
         onBodySelect={onBodySelect}
