@@ -59,7 +59,7 @@ const { createStoppedFundWriteFence } = require('./stopped-fund-write-fence');
 const { guardCurrentLayout } = require('../config/layout-preflight');
 const { guardIncompleteRestore } = require('../backup/restore-apply');
 const { recoverDcaImport } = require('../dca-legacy/dca-conversion-transaction');
-const { LIFECYCLE, closeDrainedEmptyPosition, loadFundRegimeState, loadRegimeStateSafe, saveFundRegimeState } = require('../regime/regime-state-store');
+const { LIFECYCLE, closeDrainedEmptyPosition, loadFundRegimeState, loadFundRegimeStateReadOnlySafe, loadRegimeStateSafe, saveFundRegimeState } = require('../regime/regime-state-store');
 const { getAdapter } = require('../adapters');
 const { getExchangeKeysPath } = require('../config/fund-paths');
 const { scrubSecretText } = require('../gateway/ai-security');
@@ -374,7 +374,7 @@ const runEngine = ({ proc = process } = {}) => {
     getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore,
     unaccountedFillsJobs,
     getFundConfig, getMarketDataService, getChartData, getAdapter,
-    loadRegimeStateSafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
+    loadRegimeStateSafe, loadFundRegimeStateReadOnlySafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,

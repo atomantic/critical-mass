@@ -9,7 +9,7 @@ import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
 
-export default function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, addToast, fetchStatus, fetchFills, quoteCurrency }) {
+function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, addToast, fetchStatus, fetchFills, quoteCurrency }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   // { intent, action: 'adopt'|'discard' } — operator reconcile of an unresolved placement intent
   const [intentConfirm, setIntentConfirm] = useState(null)
@@ -131,3 +131,5 @@ export default function PlacementIntentsPanel({ placementIntents, asset, exchang
     </>
   )
 }
+
+export default React.memo(PlacementIntentsPanel)

@@ -3,7 +3,7 @@ import { formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 
-export default function TpOptimizerPanel({ tpOptimizer }) {
+function TpOptimizerPanel({ tpOptimizer }) {
   return (
     <>
       {tpOptimizer.enabled && (
@@ -84,3 +84,5 @@ export default function TpOptimizerPanel({ tpOptimizer }) {
     </>
   )
 }
+
+export default React.memo(TpOptimizerPanel)

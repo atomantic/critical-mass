@@ -23,7 +23,7 @@ const { fmtCurrency } = require('../shared-utils');
 const { LEDGER_FORMAT_VERSION, maxLedgerFormatVersion, findInvalidLedgerReason } = require('../storage/persisted-payload-validation');
 const { createContextLogger } = require('../logger');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { isBodyOwnedFill, isBaseAssetFee, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, isBaseAssetFee, quoteFeeOf, pairCycleFills } = require('../../shared/cycle-pairing.mjs');
 // Realized P&L derivation (issue #1613).
 const realized = require('./fill-ledger-realized');
 const { createCycleApplication } = require('./fill-ledger-cycle-application');
@@ -197,10 +197,23 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // bumpLedgerVersion() alongside its existing dirtySinceLastPersist flag.
   const ledgerInstance = randomUUID();
   let ledgerVersion = 0;
+  /** @type {{version: number, pairing: ReturnType<typeof pairCycleFills>}|null} */
+  let cachedCyclePairing = null;
+  let cyclePairingComputeCount = 0;
+  const getCyclePairing = () => {
+    if (cachedCyclePairing && cachedCyclePairing.version === ledgerVersion) {
+      return cachedCyclePairing.pairing;
+    }
+    const pairing = pairCycleFills(fills.values(), baseCurrency);
+    cyclePairingComputeCount += 1;
+    cachedCyclePairing = { version: ledgerVersion, pairing };
+    return pairing;
+  };
   const transactionsReadView = createTransactionsReadView(
     () => Array.from(fills.values()),
     () => `${ledgerInstance}:${ledgerVersion}`,
     baseCurrency,
+    getCyclePairing,
   );
   const bumpLedgerVersion = () => {
     ledgerVersion += 1;
@@ -1222,7 +1235,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     if (cachedRealized && cachedRealized.version === ledgerVersion) {
       return { ...cachedRealized.result };
     }
-    const result = realized.computeRealizedFromCyclePairs(fills, baseCurrency);
+    const result = realized.computeRealizedFromCyclePairs(fills, baseCurrency, getCyclePairing());
     realizedRecomputeCount += 1;
     cachedRealized = { version: ledgerVersion, result };
     return { ...result };
@@ -1239,7 +1252,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * @param {Iterable<string>} sellOrderIds
    * @returns {Map<string, number|null>}
    */
-  const getSellRealizedPnL = (sellOrderIds) => realized.realizedPnlBySell(fills, sellOrderIds, baseCurrency);
+  const getSellRealizedPnL = (sellOrderIds) => realized.realizedPnlBySell(fills, sellOrderIds, baseCurrency, getCyclePairing());
 
   /**
    * Count unique buy ORDERS in the current cycle regardless of body ownership.
@@ -1328,6 +1341,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       getLedgerVersion: () => ledgerVersion,
       getTransactionsRecomputeCount: transactionsReadView.getRecomputeCount,
       getRealizedRecomputeCount: () => realizedRecomputeCount,
+      getCyclePairingComputeCount: () => cyclePairingComputeCount,
       getFillTimeStatsRecomputeCount: () => fillTimeStatsRecomputeCount,
       reconcileSyntheticCoverage: coverage.reconcile,
     },

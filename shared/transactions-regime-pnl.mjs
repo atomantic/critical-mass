@@ -25,12 +25,30 @@ import { sellPairKey, quoteOf, pairCycleFills } from './cycle-pairing.mjs';
 //
 // Exported as a standalone pure function (no React) so it can be unit
 // tested directly.
-export function computeFillsWithPnL(fills, baseCurrency = '') {
+function isChronological(fills) {
+  let prev = -Infinity
+  for (let i = 0; i < fills.length; i++) {
+    const ts = fills[i].timestamp
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < prev) return false
+    prev = ts
+  }
+  return true
+}
+
+/**
+ * @param {any[]} fills
+ * @param {string} [baseCurrency]
+ * @param {import('./cycle-pairing.mjs').CyclePairing} [precomputedPairing]
+ */
+export function computeFillsWithPnL(fills, baseCurrency = '', precomputedPairing = undefined) {
+  const ordered = isChronological(fills)
   // Pair over ALL fills (not just the currently-filtered subset), in
   // chronological order, so orderId aggregation matches the totals.
-  const chronological = [...fills].sort((a, b) => a.timestamp - b.timestamp)
+  const chronological = ordered ? fills : [...fills].sort((a, b) => a.timestamp - b.timestamp)
 
-  const { sells } = pairCycleFills(chronological, baseCurrency)
+  const { sells } = ordered && precomputedPairing
+    ? precomputedPairing
+    : pairCycleFills(chronological, baseCurrency)
 
   return chronological.map(fill => {
     const order = fill.side === 'sell' ? sells.get(sellPairKey(fill)) : undefined

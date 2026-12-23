@@ -2,6 +2,7 @@ import RetryBanner from './ui/RetryBanner'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { inputClassName } from './ui/FormControls'
+import ModalDialog from './ui/ModalDialog'
 import { memo, useState, useEffect, useRef, useId } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
@@ -44,6 +45,8 @@ export default function LogViewer({ processName, exchange }) {
   const { addToast } = useToast()
   const containerRef = useRef(null)
   const autoScrollRef = useRef(true)
+  const fullscreenButtonRef = useRef(null)
+  const wasFullscreenRef = useRef(false)
 
   // Fire exactly one toast per completed flush — success or failure — and
   // never for a duplicate/stale/disconnect-abandoned response (#451).
@@ -52,13 +55,22 @@ export default function LogViewer({ processName, exchange }) {
     addToast(flushResultToast(flushResult, processName))
   }, [flushResult, processName, addToast])
 
-  // Auto-scroll to bottom on new lines (unless user scrolled up)
+  // Auto-scroll to bottom on new lines or fullscreen toggle (unless user scrolled up)
   useEffect(() => {
     const el = containerRef.current
     if (el && autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
     }
-  }, [logs])
+  }, [logs, fullscreen])
+
+  // Toggling inline/fullscreen remounts the Fullscreen button, so restore
+  // focus explicitly to the newly mounted inline trigger after closing.
+  useEffect(() => {
+    if (wasFullscreenRef.current && !fullscreen) {
+      fullscreenButtonRef.current?.focus()
+    }
+    wasFullscreenRef.current = fullscreen
+  }, [fullscreen])
 
   const handleScroll = () => {
     const el = containerRef.current
@@ -69,9 +81,15 @@ export default function LogViewer({ processName, exchange }) {
 
   const status = describeStatus(subscribed, terminal)
   const exchangeLabel = exchange ? (EXCHANGE_LABELS[exchange] || exchange) : null
+  const logRegionLabel = exchangeLabel
+    ? `${exchangeLabel} exchange engine log output`
+    : 'Gateway log output'
+  const fullscreenDialogLabel = exchangeLabel
+    ? `${exchangeLabel} Exchange Engine Logs`
+    : 'Gateway Logs'
 
   const logContent = (
-    <div className={fullscreen ? 'fixed inset-0 z-50 h-dvh bg-gray-900 flex flex-col' : ''}>
+    <div className={fullscreen ? 'flex-1 min-h-0 bg-gray-900 flex flex-col' : ''}>
       {exchangeLabel && (
         <div className="px-4 pt-3">
           <h2 className="text-sm font-semibold text-gray-100">Exchange Engine Logs</h2>
@@ -126,6 +144,8 @@ export default function LogViewer({ processName, exchange }) {
           </Button>
 
           <Button
+            ref={fullscreen ? undefined : fullscreenButtonRef}
+            data-dialog-initial-focus={fullscreen ? '' : undefined}
             onClick={() => setFullscreen(!fullscreen)}
             variant="secondary" size="xs"
           >
@@ -137,8 +157,11 @@ export default function LogViewer({ processName, exchange }) {
       {/* Log container */}
       <div
         ref={containerRef}
+        role="region"
+        aria-label={logRegionLabel}
+        tabIndex={0}
         onScroll={handleScroll}
-        className={`${fullscreen ? 'flex-1' : 'h-128'} overflow-y-auto bg-gray-950 font-mono text-xs leading-5 p-3`}
+        className={`${fullscreen ? 'flex-1 min-h-0' : 'h-128'} overflow-y-auto bg-gray-950 font-mono text-xs leading-5 p-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400`}
       >
         {logs.length === 0 ? (
           <div className="text-gray-400 text-center py-8">
@@ -151,7 +174,15 @@ export default function LogViewer({ processName, exchange }) {
     </div>
   )
 
-  return fullscreen ? logContent : (
+  return fullscreen ? (
+    <ModalDialog
+      fullscreen
+      ariaLabel={fullscreenDialogLabel}
+      onClose={() => setFullscreen(false)}
+    >
+      {logContent}
+    </ModalDialog>
+  ) : (
     <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
       {logContent}
     </div>

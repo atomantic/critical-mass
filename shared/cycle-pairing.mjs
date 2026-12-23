@@ -597,17 +597,21 @@ export function displayBuyKeysBySell(pairing) {
  * @param {Iterable<any>} rows - the fill rows the pairing was built from, in pairing order
  * @param {(row: any) => string} cycleOf - cycle id of a row
  * @param {Iterable<PairedSell>} [sells] - sells in the order to accumulate (default: pairing order)
+ * @param {{firstRowBySell?: Map<string, any>, displayBuyKeys?: Map<string, string[]>}} [precomputed]
  * @returns {Map<string, CycleSellTotals>}
  */
-export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.sells.values()) {
-  /** @type {Map<string, any>} */
-  const firstRowBySell = new Map();
-  for (const row of rows) {
-    if (row.side !== 'sell') continue;
-    const key = sellPairKey(row);
-    if (!firstRowBySell.has(key)) firstRowBySell.set(key, row);
+export function sumPairedSellsByCycle(pairing, rows, cycleOf, sells = pairing.sells.values(), precomputed = undefined) {
+  let firstRowBySell = precomputed?.firstRowBySell;
+  if (!firstRowBySell) {
+    /** @type {Map<string, any>} */
+    firstRowBySell = new Map();
+    for (const row of rows) {
+      if (row.side !== 'sell') continue;
+      const key = sellPairKey(row);
+      if (!firstRowBySell.has(key)) firstRowBySell.set(key, row);
+    }
   }
-  const buyKeys = displayBuyKeysBySell(pairing);
+  const buyKeys = precomputed?.displayBuyKeys || displayBuyKeysBySell(pairing);
   /** @type {Map<string, CycleSellTotals>} */
   const totals = new Map();
   /** @type {Map<string, Set<string>>} */

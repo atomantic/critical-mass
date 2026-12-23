@@ -192,9 +192,9 @@ function NotificationsConfig() {
             </div>
             <p className="text-gray-400 text-sm mb-5">
               Create a bot with{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@BotFather</a>
+              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@BotFather</a>
               {' '}and get your chat ID from{' '}
-              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">@userinfobot</a>.
+              <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">@userinfobot</a>.
             </p>
 
             <div className="space-y-4">

@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { performBackup, createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
-const { registerEngineBackupHandlers } = require('../src/engine/engine-backup-window');
+const { registerEngineBackupHandlers, MAX_CONCURRENT_MARKET_RESTARTS, RECOVERY_RETRY_MS } = require('../src/engine/engine-backup-window');
+const { loadWithFakes } = require('./helpers/module-fakes');
 const { trackPendingWrite, drainPendingWrites, parkPendingWrites, isParkedWrite } = require('../src/storage/pending-writes');
 const maintenance = require('../src/backup/restore-maintenance');
 const { getEngineMaintenance, setEngineMaintenance, setEngineBackupPaused, refuseDuringMaintenance } = require('../src/engine/engine-maintenance');
@@ -169,6 +170,162 @@ describe('scheduled backup maintenance windows', () => {
     assert.equal(failedFinalize.code, 'backup-failed');
     assert.equal(failedFinalize.error, 'validation exploded');
     assert.deepEqual(failedFinalize.warnings, ['Engine coinbase failed to resume after backup']);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+  it('overlaps pause and resume across exchanges and releases a fast exchange without waiting on a slow one', async () => {
+    const events = [];
+    const gates = {
+      coinbaseMaint: deferred(),
+      geminiMaint: deferred(),
+      coinbasePause: deferred(),
+      geminiPause: deferred(),
+      coinbaseResume: deferred(),
+      geminiResume: deferred(),
+    };
+    const makeClient = (exchange, maintGate, pauseGate, resumeGate) => ipc({
+      request: async (channel, payload) => {
+        const tag = `${exchange}:${channel}:${payload?.active ?? ''}`;
+        events.push(`start:${tag}`);
+        if (channel === 'engine:maintenance' && payload.active) {
+          await maintGate.promise;
+          events.push(`done:${tag}`);
+          return { success: true, maintenance: { reason: payload.reason } };
+        }
+        if (channel === 'engine:backup-pause') {
+          await pauseGate.promise;
+          events.push(`done:${tag}`);
+          return { success: true, quiesced: true };
+        }
+        if (channel === 'engine:backup-resume') {
+          await resumeGate.promise;
+          events.push(`done:${tag}`);
+          return { success: true };
+        }
+        events.push(`done:${tag}`);
+        return { success: true, maintenance: null };
+      },
+    });
+    const backup = run({
+      configuredExchanges: ['coinbase', 'gemini'],
+      exchangeIPCMap: {
+        coinbase: makeClient('coinbase', gates.coinbaseMaint, gates.coinbasePause, gates.coinbaseResume),
+        gemini: makeClient('gemini', gates.geminiMaint, gates.geminiPause, gates.geminiResume),
+      },
+      create: () => { events.push('copy'); return { success: true }; },
+    });
+
+    await settle();
+    assert.ok(events.includes('start:coinbase:engine:maintenance:true'), 'coinbase maintenance starts immediately');
+    assert.ok(events.includes('start:gemini:engine:maintenance:true'), 'gemini maintenance overlaps with coinbase');
+    assert.equal(events.includes('start:coinbase:engine:backup-pause:'), false, 'coinbase waits for maintenance confirmation before pause');
+    assert.equal(events.includes('start:gemini:engine:backup-pause:'), false, 'gemini waits for maintenance confirmation before pause');
+
+    gates.geminiMaint.resolve();
+    await settle();
+    assert.ok(events.includes('start:gemini:engine:backup-pause:'), 'gemini pauses once its own maintenance confirms');
+    assert.equal(events.includes('start:coinbase:engine:backup-pause:'), false, 'coinbase still waits for its own maintenance ack');
+
+    gates.coinbaseMaint.resolve();
+    await settle();
+    assert.ok(events.includes('start:coinbase:engine:backup-pause:'), 'coinbase pauses concurrently while gemini pause is still in flight');
+    assert.equal(events.includes('copy'), false, 'copy waits until both exchanges confirm quiescence');
+
+    gates.geminiPause.resolve();
+    await settle();
+    assert.equal(events.includes('copy'), false, 'copy still waits for coinbase pause');
+
+    gates.coinbasePause.resolve();
+    await settle();
+    assert.ok(events.includes('copy'), 'copy runs after both exchanges quiesce');
+    assert.ok(events.includes('start:coinbase:engine:backup-resume:'), 'coinbase resume starts');
+    assert.ok(events.includes('start:gemini:engine:backup-resume:'), 'gemini resume overlaps with coinbase resume');
+
+    gates.geminiResume.resolve();
+    await settle();
+    assert.ok(events.includes('done:gemini:engine:maintenance:false'), 'fast exchange clears maintenance without waiting on slow exchange');
+    assert.equal(events.includes('start:coinbase:engine:maintenance:false'), false, 'slow exchange holds maintenance until its own resume finishes');
+
+    gates.coinbaseResume.resolve();
+    const result = await backup;
+    assert.equal(result.success, true);
+    assert.ok(events.indexOf('done:gemini:engine:maintenance:false') < events.indexOf('done:coinbase:engine:backup-resume:'));
+    assert.ok(events.indexOf('done:coinbase:engine:backup-resume:') < events.indexOf('start:coinbase:engine:maintenance:false'));
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+  it('cleans up all attempted exchanges when one fails during parallel pause and collects warnings deterministically', async () => {
+    const events = [];
+    const coinbasePause = deferred();
+    const geminiPause = deferred();
+    const makeClient = (exchange, pauseGate, failPause) => ipc({
+      request: async (channel, payload) => {
+        events.push(`${exchange}:${channel}:${payload?.active ?? ''}`);
+        if (channel === 'engine:maintenance') return { success: true, maintenance: payload.active ? { reason: payload.reason } : null };
+        if (channel === 'engine:backup-pause') {
+          await pauseGate.promise;
+          return failPause ? { success: false, quiesced: false } : { success: true, quiesced: true };
+        }
+        if (channel === 'engine:backup-resume') return { success: false };
+        return { success: true };
+      },
+    });
+    const backup = run({
+      configuredExchanges: ['coinbase', 'gemini'],
+      exchangeIPCMap: {
+        coinbase: makeClient('coinbase', coinbasePause, false),
+        gemini: makeClient('gemini', geminiPause, true),
+      },
+      create: () => assert.fail('must not copy when any exchange fails quiescence'),
+    });
+    await settle();
+    geminiPause.resolve();
+    coinbasePause.resolve();
+    const result = await backup;
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'writers-not-quiesced');
+    assert.ok(events.includes('coinbase:engine:backup-resume:'), 'healthy paused exchange is resumed');
+    assert.ok(events.includes('gemini:engine:backup-resume:'), 'attempted failing exchange is also resumed');
+    assert.ok(events.includes('coinbase:engine:maintenance:false'), 'healthy exchange maintenance is cleared');
+    assert.ok(events.includes('gemini:engine:maintenance:false'), 'failing exchange maintenance is cleared');
+    assert.deepEqual(result.warnings, [
+      'Engine coinbase failed to resume after backup',
+      'Engine gemini failed to resume after backup',
+    ], 'warnings are collected in deterministic configuredExchanges order');
+    assert.equal(maintenance.isMaintenanceActive(), false);
+
+    // Also verify cleanup when one exchange fails maintenance confirmation while another succeeds maintenance.
+    const maintEvents = [];
+    const slowMaint = deferred();
+    const failedMaint = run({
+      configuredExchanges: ['coinbase', 'gemini'],
+      exchangeIPCMap: {
+        coinbase: ipc({
+          request: async (channel, payload) => {
+            maintEvents.push(`coinbase:${channel}:${payload?.active ?? ''}`);
+            if (channel === 'engine:maintenance' && payload.active) {
+              await slowMaint.promise;
+              return { success: true, maintenance: { reason: payload.reason } };
+            }
+            return { success: true, maintenance: null };
+          },
+        }),
+        gemini: ipc({
+          request: async (channel, payload) => {
+            maintEvents.push(`gemini:${channel}:${payload?.active ?? ''}`);
+            if (channel === 'engine:maintenance' && payload.active) return { success: false };
+            return { success: true, maintenance: null };
+          },
+        }),
+      },
+      create: () => assert.fail('must not copy when maintenance confirmation fails'),
+    });
+    await settle();
+    slowMaint.resolve();
+    const maintResult = await failedMaint;
+    assert.equal(maintResult.success, false);
+    assert.equal(maintResult.code, 'writers-not-quiesced');
+    assert.equal(maintEvents.includes('coinbase:engine:backup-pause:'), false, 'healthy exchange skips pause after peer maintenance failure');
+    assert.ok(maintEvents.includes('coinbase:engine:maintenance:false'), 'healthy exchange maintenance is closed');
+    assert.ok(maintEvents.includes('gemini:engine:maintenance:false'), 'failed exchange maintenance is closed');
     assert.equal(maintenance.isMaintenanceActive(), false);
   });
 });
@@ -434,6 +591,139 @@ describe('in-place backup hold', () => {
     events.length = 0;
     await h.resume();
     assert.deepEqual(events, ['release:eth', 'start-market:SOL-USDC', 'resume-buffers']);
+  });
+  it('restarts stopped funds with bounded concurrency, respects cancelFund, and retries failures with backoff', async () => {
+    const events = [];
+    const pairs = Array.from({ length: 7 }, (_, i) => `FUND${i}-USDC`);
+    const starts = new Map();
+    const startOrder = [];
+    let active = 0;
+    let maxActive = 0;
+    let retryMode = false;
+    const h = harness([['coinbase::BTC-USDC', fakeEngine(events, 'btc')]], {
+      getMarketFunds: () => pairs.map((pair) => ({ exchange: 'coinbase', pair })),
+      startMarketService: async (_, pair) => {
+        startOrder.push(pair);
+        events.push(`start-market:${pair}`);
+        if (retryMode) return { success: true };
+        active++;
+        maxActive = Math.max(maxActive, active);
+        const gate = deferred();
+        starts.set(pair, gate);
+        try { return await gate.promise; }
+        finally { active--; }
+      },
+    }, events);
+
+    setEngineMaintenance({ active: true, kind: 'backup', reason: 'backup test' });
+    assert.equal((await h.pause()).success, true);
+    events.length = 0;
+
+    const resuming = h.resume();
+    await settle();
+    assert.equal(events[0], 'release:btc', 'live engine holds release before stopped-fund restarts begin');
+    assert.equal(active, MAX_CONCURRENT_MARKET_RESTARTS, 'starts up to the concurrency cap in parallel');
+    assert.equal(maxActive, MAX_CONCURRENT_MARKET_RESTARTS);
+    assert.deepEqual(startOrder, ['FUND0-USDC', 'FUND1-USDC', 'FUND2-USDC', 'FUND3-USDC']);
+
+    // Cancel one queued fund (FUND5) and one in-flight fund (FUND1) before settling.
+    h.recovery.cancelFund('coinbase::FUND5-USDC');
+    h.recovery.cancelFund('coinbase::FUND1-USDC');
+
+    starts.get('FUND0-USDC').resolve({ success: true });
+    starts.get('FUND1-USDC').reject(new Error('cancelled fund failure'));
+    starts.get('FUND2-USDC').reject(new Error('rest timeout'));
+    starts.get('FUND3-USDC').resolve({ success: true });
+    await settle();
+
+    // Remaining non-cancelled queued funds (FUND4 and FUND6) should now be running; FUND5 must never start.
+    assert.equal(starts.has('FUND5-USDC'), false, 'cancelled queued fund is skipped');
+    assert.ok(starts.has('FUND4-USDC'));
+    assert.ok(starts.has('FUND6-USDC'));
+    assert.ok(maxActive <= MAX_CONCURRENT_MARKET_RESTARTS, 'concurrency never exceeds cap');
+
+    starts.get('FUND4-USDC').resolve({ success: false, error: 'rate limited' });
+    starts.get('FUND6-USDC').resolve({ success: true });
+
+    const resumeResult = await resuming;
+    assert.deepEqual(resumeResult, {
+      success: false,
+      failures: [
+        { exchange: 'coinbase', pair: 'FUND2-USDC', error: 'rest timeout' },
+        { exchange: 'coinbase', pair: 'FUND4-USDC', error: 'rate limited' },
+      ],
+    });
+    assert.ok(events.includes('resume-buffers'));
+
+    setEngineMaintenance({ active: false });
+    const [retryTimer] = h.liveTimers();
+    assert.ok(retryTimer, 'failed restarts schedule a retry timer');
+    assert.equal(retryTimer.delay, RECOVERY_RETRY_MS, 'first retry uses base backoff delay');
+
+    retryMode = true;
+    await h.fire(retryTimer);
+    assert.equal(h.liveTimers().length, 0, 'retry clears pending failures once recovered');
+    assert.deepEqual(await h.resume(), { success: true });
+  });
+  it('cuts 3-exchange x 8-stopped-fund resume latency from ~1200ms serial to ~100ms bounded parallel', async () => {
+    const exchanges = ['coinbase', 'gemini', 'cryptocom'];
+    const pairs = Array.from({ length: 8 }, (_, i) => `FUND${i}-USDC`);
+    const exchangeIPCMap = {};
+    let totalStarted = 0;
+    const maxPerExchange = new Map();
+    for (const exchange of exchanges) {
+      const engineMaint = loadWithFakes('engine/engine-maintenance');
+      const { registerEngineBackupHandlers: registerIsolated } = loadWithFakes('engine/engine-backup-window', {
+        'engine/engine-maintenance': () => engineMaint,
+      });
+      const handlers = new Map();
+      let active = 0;
+      maxPerExchange.set(exchange, 0);
+      registerIsolated({ onRequest: (name, handler) => handlers.set(name, handler) }, {
+        regimeEngines: new Map(),
+        drainPendingWrites,
+        getMarketFunds: () => pairs.map((pair) => ({ exchange, pair })),
+        stopMarketServices: () => {},
+        drainMarketStarts: async () => {},
+        startMarketService: async () => {
+          active++;
+          maxPerExchange.set(exchange, Math.max(maxPerExchange.get(exchange), active));
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            totalStarted++;
+            return { success: true };
+          } finally {
+            active--;
+          }
+        },
+        logger,
+      });
+      exchangeIPCMap[exchange] = {
+        isConnected: () => true,
+        request: async (channel, payload) => {
+          if (channel === 'engine:maintenance') return engineMaint.setEngineMaintenance(payload);
+          return handlers.get(channel)(payload);
+        },
+      };
+    }
+
+    let resumeStart = 0;
+    const result = await performBackup({
+      kind: 'benchmark',
+      configuredExchanges: exchanges,
+      exchangeIPCMap,
+      drainPendingWrites,
+      logger,
+      create: () => { resumeStart = performance.now(); return { success: true }; },
+    });
+    const resumeElapsedMs = performance.now() - resumeStart;
+    assert.equal(result.success, true);
+    assert.equal(totalStarted, exchanges.length * pairs.length);
+    for (const exchange of exchanges) {
+      assert.equal(maxPerExchange.get(exchange), MAX_CONCURRENT_MARKET_RESTARTS, `${exchange} uses bounded concurrency`);
+    }
+    // 3 exchanges x 8 funds x 50ms = 1200ms serial; at concurrency 4 across 3 parallel exchanges it is ~100ms.
+    assert.ok(resumeElapsedMs < 400, `expected bounded parallel resume (<400ms, ~100ms), got ${Math.round(resumeElapsedMs)}ms`);
   });
 });
 

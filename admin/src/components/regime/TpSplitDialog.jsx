@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
 import LoadingState from '../ui/LoadingState'
@@ -34,7 +34,7 @@ function HalfSummary({ title, half, quoteCurrency, asset, accent }) {
  * their automatic targets, held as manual targets so the operator can edit
  * either afterwards. `split` is { bodyId, bodyLabel } while open, else null.
  */
-export default function TpSplitDialog({ split, exchange, pairQuery, busy, error = '', onClose, onConfirm, quoteCurrency = 'USD', asset = '' }) {
+function TpSplitDialog({ split, exchange, pairQuery, busy, error = '', onClose, onConfirm, quoteCurrency = 'USD', asset = '' }) {
   if (!split) return null
   return (
     <ModalDialog onClose={onClose} dismissible={!busy} labelledBy="tp-split-title" describedBy="tp-split-description" maxWidthClassName="max-w-lg">
@@ -42,6 +42,8 @@ export default function TpSplitDialog({ split, exchange, pairQuery, busy, error 
     </ModalDialog>
   )
 }
+
+export default memo(TpSplitDialog)
 
 function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfirm, quoteCurrency, asset }) {
   const url = `/api/${exchange}/regime/split-body-preview${pairQuery}&bodyId=${encodeURIComponent(split.bodyId)}`
