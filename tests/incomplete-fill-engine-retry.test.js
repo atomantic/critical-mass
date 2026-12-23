@@ -876,7 +876,6 @@ describe('advancing retry books earlier unsettled tranches (#1021)', () => {
     await eng._test.handleOrderFill(status(orderId, [a]));
     const ledgerPath = path.join(isolatedData.fundDir('coinbase', pair), 'fill-ledger.json');
     const originalRename = fs.renameSync;
-    const originalRenameAsync = fs.promises.rename;
     let failures = 1;
     fs.renameSync = (from, to) => {
       if (to === ledgerPath && failures > 0) {
@@ -885,18 +884,10 @@ describe('advancing retry books earlier unsettled tranches (#1021)', () => {
       }
       return originalRename(from, to);
     };
-    fs.promises.rename = async (from, to) => {
-      if (to === ledgerPath && failures > 0) {
-        failures--;
-        throw Object.assign(new Error('ENOSPC: ledger publication failed'), { code: 'ENOSPC' });
-      }
-      return originalRenameAsync(from, to);
-    };
     try {
       await assert.rejects(eng._test.handleOrderFill(status(orderId, [a, b])), /ledger publication failed/);
     } finally {
       fs.renameSync = originalRename;
-      fs.promises.rename = originalRenameAsync;
     }
     near(body().assetQty, 0.01, 'B not booked by the failed pass');
 

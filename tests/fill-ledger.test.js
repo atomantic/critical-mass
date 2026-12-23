@@ -3915,10 +3915,10 @@ describe('Fill Ledger', () => {
   });
 
   // =======================================================================
-  // Serialized row cache & async atomic writes (persistAsync / drainPersist)
+  // Serialized row cache
   // =======================================================================
-  describe('Serialized row cache and persistAsync()', () => {
-    it('produces byte-identical compact JSON for equal-timestamp and out-of-order inserts', async () => {
+  describe('Serialized row cache', () => {
+    it('produces byte-identical compact JSON for equal-timestamp and out-of-order inserts', () => {
       const { createFillLedger, getFillLedgerPath, LEDGER_FORMAT_VERSION } = freshFillLedgerModule();
       const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
       ledger.startNewCycle();
@@ -3934,7 +3934,7 @@ describe('Fill Ledger', () => {
       ];
       for (const r of rows) ledger.ingestFill(r, null, { skipPersist: true });
 
-      await ledger.persistAsync();
+      ledger.persist();
       const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
       const actualRaw = fs.readFileSync(filePath, 'utf8');
 
@@ -3948,7 +3948,7 @@ describe('Fill Ledger', () => {
       assert.equal(actualRaw.includes('\n'), false, 'output remains compact JSON');
     });
 
-    it('invalidates cached serialized rows on every mutator', async () => {
+    it('invalidates cached serialized rows on every mutator', () => {
       const { createFillLedger, getFillLedgerPath } = freshFillLedgerModule();
       const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
       const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
@@ -3961,18 +3961,16 @@ describe('Fill Ledger', () => {
       ledger.ingestFill(makeBuyFill({ tradeId: 'b2', orderId: 'buy-2', size: '0.01', price: '50000', tradeTime: new Date(t0 + 1000).toISOString() }), null, { skipPersist: true });
       ledger.ingestFill(makeSellFill({ tradeId: 's1', orderId: 'sell-1', size: '0.01', price: '51000', tradeTime: new Date(t0 + 2000).toISOString() }), null, { skipPersist: true });
       // Prime the serialized row cache with an initial persist.
-      await ledger.persistAsync();
+      ledger.persist();
 
       // 1. updateFillCycleId
       ledger.updateFillCycleId('b1', 'cycle-99');
-      await ledger.persistAsync();
+      ledger.persist();
       assert.equal(findDiskRow('b1').cycleId, 'cycle-99');
 
-      // 2. annotateFillsByOrderIds (with skipPersist: true, then persistAsync)
-      const writesBeforeAnnotate = ledger._test.getWriteCount();
-      ledger.annotateFillsByOrderIds(['buy-1'], { sellOrderId: 'sell-1', bodyId: 'body-1' }, { skipPersist: true });
-      assert.equal(ledger._test.getWriteCount(), writesBeforeAnnotate, 'skipPersist: true defers disk write');
-      await ledger.persistAsync();
+      // 2. annotateFillsByOrderIds 
+      ledger.annotateFillsByOrderIds(['buy-1'], { sellOrderId: 'sell-1', bodyId: 'body-1' });
+      ledger.persist();
       assert.equal(findDiskRow('b1').sellOrderId, 'sell-1');
       assert.equal(findDiskRow('b1').bodyId, 'body-1');
 
@@ -3980,20 +3978,20 @@ describe('Fill Ledger', () => {
       ledger.commitSellBooking('sell-1', {
         isBodyOwned: true, bodyId: 'body-1', bodyPnl: 10, bodyCostBasis: 500, bodyBtcQty: 0.01, bodyHoldbackAsset: 0,
       }, { soldSize: 0.01, bookedTradeIds: ['s1'] });
-      await ledger.persistAsync();
+      ledger.persist();
       assert.equal(findDiskRow('s1').bodyPnl, 10);
       assert.equal(findDiskRow('s1').bodyBooked, true);
 
       // 4. recordBuyConsumption
       ledger.recordBuyConsumption('buy-1', 'sell-1', 0.01);
-      await ledger.persistAsync();
+      ledger.persist();
       assert.deepEqual(findDiskRow('b1').consumedBy, { 'sell-1': 0.01 });
 
       // 5. sealLegacyClosedBuys (buy-2 has sellOrderId pointing to sell-1 but no consumedBy yet)
-      ledger.annotateFillsByOrderIds(['buy-2'], { sellOrderId: 'sell-1' }, { skipPersist: true });
-      await ledger.persistAsync();
+      ledger.annotateFillsByOrderIds(['buy-2'], { sellOrderId: 'sell-1' });
+      ledger.persist();
       assert.equal(ledger.sealLegacyClosedBuys(new Map()), 1);
-      await ledger.persistAsync();
+      ledger.persist();
       assert.ok(findDiskRow('b2').consumedBy && '__legacy__' in findDiskRow('b2').consumedBy);
 
       // 6. claimCapitalCredit
@@ -4011,186 +4009,15 @@ describe('Fill Ledger', () => {
       const b1Mem = ledger.getFillsForOrder('buy-1')[0];
       b1Mem.customExternalTag = 'edited-via-markDirty';
       ledger.markDirty();
-      await ledger.persistAsync();
+      ledger.persist();
       assert.equal(findDiskRow('b1').customExternalTag, 'edited-via-markDirty');
 
       // 9. recalculateCycles
       ledger.ingestFill(makeBuyFill({ tradeId: 'orphan-1', orderId: 'orphan-ord', tradeTime: new Date(t0 + 3000).toISOString() }), null, { skipPersist: true, cycleId: null });
-      await ledger.persistAsync();
+      ledger.persist();
       assert.equal(findDiskRow('orphan-1').cycleId, null);
       ledger.recalculateCycles();
       assert.notEqual(findDiskRow('orphan-1').cycleId, null);
-    });
-
-    it('coalesces concurrent persistAsync() calls into one active plus one trailing write', async (t) => {
-      const { createFillLedger, getFillLedgerPath } = freshFillLedgerModule();
-      const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
-      const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
-      ledger.startNewCycle();
-
-      // Gate the first async rename so we can enqueue multiple mutations while it is in flight.
-      const realRename = fs.promises.rename;
-      /** @type {((value?: any) => void)|null} */
-      let releaseFirstRename = null;
-      let renameStarted = false;
-      /** @type {((value?: any) => void)|null} */
-      let notifyFirstRename = null;
-      const firstRenameStarted = new Promise((resolve) => { notifyFirstRename = resolve; });
-
-      t.mock.method(fs.promises, 'rename', async (from, to) => {
-        if (!renameStarted && to === filePath) {
-          renameStarted = true;
-          notifyFirstRename?.();
-          await new Promise((resolve) => { releaseFirstRename = resolve; });
-        }
-        return realRename(from, to);
-      });
-
-      const writesBefore = ledger._test.getWriteCount();
-      ledger.ingestFill(makeBuyFill({ tradeId: 'c-1', orderId: 'o-1' }), null, { skipPersist: true });
-      const p1 = ledger.persistAsync();
-      await firstRenameStarted;
-
-      // Enqueue three more mutations + persistAsync calls while write #1 is in flight.
-      ledger.ingestFill(makeBuyFill({ tradeId: 'c-2', orderId: 'o-2' }), null, { skipPersist: true });
-      const p2 = ledger.persistAsync();
-      ledger.ingestFill(makeBuyFill({ tradeId: 'c-3', orderId: 'o-3' }), null, { skipPersist: true });
-      const p3 = ledger.persistAsync();
-      ledger.ingestFill(makeBuyFill({ tradeId: 'c-4', orderId: 'o-4' }), null, { skipPersist: true });
-      const p4 = ledger.persistAsync();
-
-      releaseFirstRename?.();
-      await Promise.all([p1, p2, p3, p4]);
-
-      assert.equal(ledger._test.getWriteCount() - writesBefore, 2, 'four persistAsync calls coalesce into 1 active + 1 trailing write');
-      assert.equal(ledger.isDirty(), false);
-      const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      assert.deepEqual(onDisk.map((/** @type {any} */ f) => f.tradeId), ['c-1', 'c-2', 'c-3', 'c-4']);
-    });
-
-    it('keeps dirty flag true and retries cleanly after a failed persistAsync()', async (t) => {
-      const { createFillLedger, getFillLedgerPath } = freshFillLedgerModule();
-      const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
-      const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
-      ledger.startNewCycle();
-
-      const realRename = fs.promises.rename;
-      let failOnce = true;
-      t.mock.method(fs.promises, 'rename', async (from, to) => {
-        if (failOnce && to === filePath) {
-          failOnce = false;
-          throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
-        }
-        return realRename(from, to);
-      });
-
-      ledger.ingestFill(makeBuyFill({ tradeId: 'retry-1', orderId: 'o-r1' }), null, { skipPersist: true });
-      await assert.rejects(ledger.persistAsync(), { code: 'ENOSPC' });
-      assert.equal(ledger.isDirty(), true, 'dirty flag must stay true after failed async write');
-
-      // Retry succeeds and persists cleanly.
-      await ledger.persistAsync();
-      assert.equal(ledger.isDirty(), false);
-      const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      assert.equal(onDisk.length, 1);
-      assert.equal(onDisk[0].tradeId, 'retry-1');
-    });
-
-    it('write generation guard prevents a superseded async write from overwriting a newer sync persist()', async (t) => {
-      const { createFillLedger, getFillLedgerPath } = freshFillLedgerModule();
-      const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
-      const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
-      ledger.startNewCycle();
-
-      // Pause the async write right before rename (during fh.writeFile/sync -> close)
-      const realOpen = fs.promises.open;
-      /** @type {((value?: any) => void)|null} */
-      let releaseAsyncWrite = null;
-      /** @type {((value?: any) => void)|null} */
-      let notifyAsyncOpen = null;
-      const asyncOpened = new Promise((resolve) => { notifyAsyncOpen = resolve; });
-      let pausedOnce = false;
-
-      t.mock.method(fs.promises, 'open', async (target, flags, mode) => {
-        const fh = await realOpen(target, flags, mode);
-        if (!pausedOnce && typeof target === 'string' && target.startsWith(`${filePath}.`)) {
-          pausedOnce = true;
-          const origWriteFile = fh.writeFile.bind(fh);
-          fh.writeFile = async (...args) => {
-            const res = await origWriteFile(...args);
-            notifyAsyncOpen?.();
-            await new Promise((resolve) => { releaseAsyncWrite = resolve; });
-            return res;
-          };
-        }
-        return fh;
-      });
-
-      ledger.ingestFill(makeBuyFill({ tradeId: 'gen-1', orderId: 'o-g1' }), null, { skipPersist: true });
-      const asyncWrite = ledger.persistAsync();
-      await asyncOpened;
-
-      // While async write #1 (only gen-1) is paused before rename, ingest gen-2 and sync persist().
-      ledger.ingestFill(makeBuyFill({ tradeId: 'gen-2', orderId: 'o-g2' }), null, { skipPersist: true });
-      ledger.persist();
-
-      // Now let the older async write resume — it must NOT overwrite gen-2 on disk!
-      releaseAsyncWrite?.();
-      await asyncWrite;
-
-      const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      assert.deepEqual(onDisk.map((/** @type {any} */ f) => f.tradeId), ['gen-1', 'gen-2'],
-        'older async write must not overwrite newer synchronous persist');
-    });
-
-    it('integrates persistAsync() with drainPendingWrites() for backup quiescence', async (t) => {
-      const { drainPendingWrites, getPendingWrites } = require('../src/storage/pending-writes');
-      const { createFillLedger, getFillLedgerPath } = freshFillLedgerModule();
-      const ledger = createFillLedger('test-exchange', 'BTC-USDC', 'BTC-USDC', { quiet: true });
-      const filePath = getFillLedgerPath('test-exchange', 'BTC-USDC');
-      ledger.startNewCycle();
-
-      const realRename = fs.promises.rename;
-      /** @type {((value?: any) => void)|null} */
-      let releaseRename = null;
-      /** @type {((value?: any) => void)|null} */
-      let notifyRename = null;
-      const renameReached = new Promise((resolve) => { notifyRename = resolve; });
-      let held = false;
-
-      t.mock.method(fs.promises, 'rename', async (from, to) => {
-        if (!held && to === filePath) {
-          held = true;
-          notifyRename?.();
-          await new Promise((resolve) => { releaseRename = resolve; });
-        }
-        return realRename(from, to);
-      });
-
-      ledger.ingestFill(makeBuyFill({ tradeId: 'bw-1', orderId: 'o-bw1' }), null, { skipPersist: true });
-      const p1 = ledger.persistAsync();
-      await renameReached;
-
-      assert.ok(getPendingWrites().some((w) => w.label.startsWith('fill-ledger:')),
-        'in-flight persistAsync() is visible to getPendingWrites()');
-
-      let drainedYet = false;
-      const drainPromise = drainPendingWrites(5_000).then((res) => {
-        drainedYet = true;
-        return res;
-      });
-      await new Promise((r) => setImmediate(r));
-      assert.equal(drainedYet, false, 'drainPendingWrites waits while persistAsync() is in flight');
-
-      // Queue a trailing write before releasing the first one — drain must wait for BOTH!
-      ledger.ingestFill(makeBuyFill({ tradeId: 'bw-2', orderId: 'o-bw2' }), null, { skipPersist: true });
-      const p2 = ledger.persistAsync();
-
-      releaseRename?.();
-      const [drainResult] = await Promise.all([drainPromise, p1, p2]);
-      assert.equal(drainResult.drained, true);
-      const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      assert.deepEqual(onDisk.map((/** @type {any} */ f) => f.tradeId), ['bw-1', 'bw-2']);
     });
   });
 });

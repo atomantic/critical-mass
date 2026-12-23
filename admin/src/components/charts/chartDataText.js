@@ -39,7 +39,7 @@ export const formatPct = (v) => (isNum(v) ? formatPercent(v) : 'missing')
  * Summarize one numeric series. Missing values are counted but excluded from first/latest/min/max.
  * Returns null when the series has no numeric sample at all.
  */
-export function summarizeSeries(samples, key) {
+export function summarizeSeries(samples, key, timeKey = 'timestamp') {
   let first = null
   let latest = null
   let min = null
@@ -53,10 +53,10 @@ export function summarizeSeries(samples, key) {
       continue
     }
     present++
-    if (first === null) first = { value, timestamp: sample.timestamp }
-    latest = { value, timestamp: sample.timestamp }
-    if (min === null || value < min.value) min = { value, timestamp: sample.timestamp }
-    if (max === null || value > max.value) max = { value, timestamp: sample.timestamp }
+    if (first === null) first = { value, timestamp: sample[timeKey] }
+    latest = { value, timestamp: sample[timeKey] }
+    if (min === null || value < min.value) min = { value, timestamp: sample[timeKey] }
+    if (max === null || value > max.value) max = { value, timestamp: sample[timeKey] }
   }
   if (present === 0) return { count: samples.length, present, missing, first: null, latest: null, min: null, max: null, trend: 'unavailable' }
   const trend = latest.value > first.value ? 'rose' : latest.value < first.value ? 'fell' : 'was unchanged'
@@ -64,12 +64,12 @@ export function summarizeSeries(samples, key) {
 }
 
 /** One-sentence description of a series: "Price rose from $1 to $2 (low $0.5 at 10:00:00, high ...)". */
-export function describeSeries(label, summary, format) {
+export function describeSeries(label, summary, format, formatTimeLabel = formatClock) {
   if (!summary || summary.present === 0) return `${label}: no values available.`
   const { first, latest, min, max, trend, missing } = summary
   const parts = [
     `${label} ${trend}${trend === 'was unchanged' ? ` at ${format(first.value)}` : ` from ${format(first.value)} to ${format(latest.value)}`}`,
-    `(low ${format(min.value)} at ${formatClock(min.timestamp)}, high ${format(max.value)} at ${formatClock(max.timestamp)})`,
+    `(low ${format(min.value)} at ${formatTimeLabel(min.timestamp)}, high ${format(max.value)} at ${formatTimeLabel(max.timestamp)})`,
   ]
   const tail = missing > 0 ? `; ${missing} of ${summary.count} samples have no value.` : '.'
   return `${parts.join(' ')}${tail}`

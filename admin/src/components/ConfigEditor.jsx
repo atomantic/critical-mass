@@ -3,7 +3,7 @@ import Card from './ui/Card'
 import LoadingState from './ui/LoadingState'
 import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
-import { errorFieldKeys } from '../utils/regimeCardState.mjs'
+import { errorFieldMap } from '../utils/regimeCardState.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
 import { useState, useRef } from 'react'
 import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
@@ -33,7 +33,8 @@ function editableFund(config) {
 function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
-  const [errorKeys, setErrorKeys] = useState([])
+  const [fieldErrors, setFieldErrors] = useState({})
+  const errorKeys = Object.keys(fieldErrors)
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   // Per config URL, the payload written to disk that the live engine did not
@@ -100,6 +101,12 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
 
   const handleRegimeChange = (key, value) => {
     setField('regime', prev => ({ ...prev, [key]: value }))
+    setFieldErrors(prev => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
   }
 
   const regimeConfig = config.regime || {}
@@ -109,7 +116,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     const savePayload = buildSavePayload(draft, baseline, unapplied.current.get(configUrl))
     if (!Object.keys(savePayload).length) return draft
     writing.current = true
-    setErrorKeys([])
+    setFieldErrors({})
     try {
       const { kind, message, config: savedFund, data } = await saveFundConfig(exchange, pairQuery, savePayload)
       const result = data || {}
@@ -120,7 +127,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         onSave?.()
         throw new Error(NOT_APPLIED_WARNING)
       } else if (kind !== 'applied') {
-        setErrorKeys(errorFieldKeys([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
+        setFieldErrors(errorFieldMap([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
         throw new Error(message)
       }
       unapplied.current.delete(configUrl)
@@ -145,7 +152,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
 
   const handleReset = async () => {
     if (writing.current) return
-    setErrorKeys([])
+    setFieldErrors({})
     if (!unapplied.current.has(configUrl)) return reset()
     // Disk already holds the unapplied values, so discard to what a reload
     // returns. A failed reload keeps the draft and its retry payload.
@@ -246,19 +253,19 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
           <p className="mb-3 text-xs text-yellow-400">Changing a preset setting turns Auto-follow off.</p>
         )}
         <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} productIdLocked={Boolean(savedConfig?.productId)} />
-          <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
-          <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-          <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-          <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-          <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} />
-          <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-          <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} />
-          <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-          <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} />
-          <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-          <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
-          <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} disclosure={disclosure} />
+          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} productIdLocked={Boolean(savedConfig?.productId)} />
+          <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+          <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+          <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+          <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+          <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+          <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
         </fieldset>
       </Card>
 

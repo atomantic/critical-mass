@@ -1121,9 +1121,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       if (isDryRun) {
         dryRunState.forceSave(exchange, snapshotDryRunState(), pair);
       } else {
-        // Drain any in-flight async ledger persists before the final
-        // synchronous force-persist so an older async rename cannot race it.
-        await fillLedger.drainPersist();
         // Save live state on shutdown
         saveLiveState();
         // Force-persist the fill ledger: if the on-disk file became
@@ -2472,10 +2469,6 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const orders = idle.orderIds.length ? `; orders: ${idle.orderIds.join(', ')}` : '';
       return { quiesced: false, error: `Engine writers still in flight after ${timeoutMs / 1000}s (${idle.busy.join(', ')}${orders})` };
     }
-    // Wait for any in-flight async ledger persist to settle before running
-    // the synchronous backup flush so an older async write cannot race it.
-    await fillLedger.drainPersist();
-    if (!engineLocks.isBackupFenceHeld()) return { quiesced: false, error: 'The fund stopped during the backup hold' };
     try {
       flushForBackup();
     } catch (err) {

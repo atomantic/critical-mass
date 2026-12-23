@@ -14,7 +14,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
-const { planVenue, analyzeVenue } = require('./cross-pair-analyzer');
+const { planVenue, analyzeVenue, evaluateRoute } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../gateway/poll-monitor');
@@ -32,6 +32,8 @@ const ROOM = 'arbitrage';
 const ARBITRAGE_DASHBOARD_VERSION = 4;
 /** Stale candidate routes re-fetched per anomalous pair before giving up for the poll. */
 const MAX_CONFIRM_ROUTES = 3;
+/** Maximum concurrent in-flight order-book fetches per venue when paced. */
+const MAX_IN_FLIGHT_BOOKS = 4;
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -43,6 +45,7 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
  * @param {Object} deps
  * @param {import('../gateway/poll-monitor').MonitorOptions['readJSON']} deps.readJSON
  * @param {import('../gateway/poll-monitor').MonitorOptions['writeJSON']} deps.writeJSON
+ * @param {import('../gateway/poll-monitor').MonitorOptions['asyncJsonWriter']} [deps.asyncJsonWriter]
  * @param {string} deps.DATA_DIR
  * @param {() => import('../gateway/poll-monitor').MonitorConfig} deps.getArbitrageConfig
  * @param {Record<string, any>} [deps.sources] - venue sources override for tests
@@ -52,7 +55,7 @@ const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Mat
  */
 const createArbitrageService = (io, deps) => {
   const {
-    readJSON, writeJSON, DATA_DIR, getArbitrageConfig,
+    readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getArbitrageConfig,
     fetchReferenceFx = defaultFetchReferenceFx,
     sleep = defaultSleep,
     now = Date.now,
@@ -136,18 +139,44 @@ const createArbitrageService = (io, deps) => {
       const bookFetchedAt = {};
       const assetSymbols = new Set(plan.assetMarkets.map((market) => market.symbol));
       const symbols = [...plan.requiredSymbols.filter((symbol) => !assetSymbols.has(symbol)), ...assetSymbols];
-      let first = true;
-      for (const symbol of symbols) {
-        if (!first && source.minRequestSpacingMs) await sleep(source.minRequestSpacingMs);
-        if (!isCurrent()) return result;
-        first = false;
-        try {
-          books[symbol] = await source.fetchBook(symbol, config.bookDepth);
-          bookFetchedAt[symbol] = now();
-        } catch (err) {
-          result.failedBooks.push({ symbol, error: err.message });
+      const spacingMs = source.minRequestSpacingMs || 0;
+      /** @type {number|null} */
+      let lastRequestStartAt = null;
+      const waitForSlot = async () => {
+        if (!isCurrent()) return false;
+        if (spacingMs > 0 && lastRequestStartAt !== null) {
+          const waitMs = Math.max(0, lastRequestStartAt + spacingMs - now());
+          if (waitMs > 0) await sleep(waitMs);
+          if (!isCurrent()) return false;
         }
+        lastRequestStartAt = now();
+        return true;
+      };
+      const maxInFlight = spacingMs > 0 ? MAX_IN_FLIGHT_BOOKS : 1;
+      /** @type {Set<Promise<void>>} */
+      const inFlight = new Set();
+      for (const symbol of symbols) {
+        while (inFlight.size >= maxInFlight) {
+          await Promise.race(inFlight);
+          if (!isCurrent()) return result;
+        }
+        if (!(await waitForSlot())) return result;
+        const runFetch = async () => {
+          try {
+            const book = await source.fetchBook(symbol, config.bookDepth);
+            if (!isCurrent()) return;
+            books[symbol] = book;
+            bookFetchedAt[symbol] = now();
+          } catch (err) {
+            if (!isCurrent()) return;
+            result.failedBooks.push({ symbol, error: err.message });
+          }
+        };
+        const task = runFetch().finally(() => { inFlight.delete(task); });
+        inFlight.add(task);
       }
+      await Promise.allSettled(inFlight);
+      if (!isCurrent()) return result;
       const analyze = (venueBooks, fetchedAt) => analyzeVenue({
         venue: id,
         plan,
@@ -170,18 +199,29 @@ const createArbitrageService = (io, deps) => {
         /** @type {Record<string, number>} */
         const freshAt = {};
         for (const symbol of route.bookSymbols) {
-          if (source.minRequestSpacingMs) await sleep(source.minRequestSpacingMs);
-          if (!isCurrent()) return undefined;
+          if (!(await waitForSlot())) return undefined;
           try {
-            freshBooks[symbol] = await source.fetchBook(symbol, config.bookDepth);
+            const book = await source.fetchBook(symbol, config.bookDepth);
+            if (!isCurrent()) return undefined;
+            freshBooks[symbol] = book;
             freshAt[symbol] = now();
           } catch (err) {
+            if (!isCurrent()) return undefined;
             result.failedBooks.push({ symbol, error: err.message });
             return undefined;
           }
         }
-        const confirmed = analyze({ ...books, ...freshBooks }, { ...bookFetchedAt, ...freshAt })
-          .routes.find((r) => r.id === route.id);
+        const confirmed = evaluateRoute({
+          plan,
+          buy: route.buy,
+          sell: route.sell,
+          books: { ...books, ...freshBooks },
+          bookFetchedAt: { ...bookFetchedAt, ...freshAt },
+          feeBps: venueConfig.takerFeeBps,
+          notionalUsd: config.notionalUsd,
+          minEdgeBps: config.alertMinNetBps,
+          minAlertNotionalUsd: config.minAlertNotionalUsd,
+        });
         // A late re-read says nothing either way, even if it shows no edge.
         if (confirmed?.stale) return undefined;
         return confirmed?.alertBest ? confirmed : null;
@@ -527,6 +567,7 @@ const createArbitrageService = (io, deps) => {
     stateFile: stateFilePath,
     readJSON,
     writeJSON,
+    asyncJsonWriter,
     queueWhileActive: true,
     getStatusDetails,
     // Open episodes first, then newest-opened first.

@@ -307,6 +307,176 @@ describe('arbitrage service episodes', () => {
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
   });
 
+  const createVirtualClock = () => {
+    let time = Date.UTC(2026, 0, 1);
+    let nextId = 1;
+    /** @type {Array<{ id: number, at: number, fn: () => void }>} */
+    const timers = [];
+    const wait = (ms) => new Promise((resolve) => {
+      const id = nextId++;
+      timers.push({ id, at: time + Math.max(0, ms), fn: () => resolve(undefined) });
+      timers.sort((a, b) => a.at - b.at || a.id - b.id);
+    });
+    const drainUntil = async (promise) => {
+      let done = false;
+      promise.finally(() => { done = true; });
+      while (!done) {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        if (done) break;
+        if (!timers.length) {
+          await new Promise((r) => setImmediate(r));
+          continue;
+        }
+        const next = timers.shift();
+        time = next.at;
+        next.fn();
+      }
+      return promise;
+    };
+    return { now: () => time, wait, drainUntil };
+  };
+
+  it('paces book fetches start-to-start without RTT stacking and carries pacing into confirmRoute', async () => {
+    const clock = createVirtualClock();
+    const extra = ['AUD', 'CHF', 'DAI', 'EUR', 'EURC', 'GBP', 'GUSD', 'JPY', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG', 'USDT'];
+    const markets = [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote }))];
+    const spacingMs = 1100;
+    const rttMs = 120;
+    /** @type {Array<{ symbol: string, at: number }>} */
+    const starts = [];
+    let totalSleepMs = 0;
+    const { service, setBooks } = makeService({
+      markets,
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs,
+      now: clock.now,
+      sleep: async (ms) => {
+        totalSleepMs += ms;
+        await clock.wait(ms);
+      },
+      beforeFetchBook: async (symbol) => {
+        starts.push({ symbol, at: clock.now() });
+        await clock.wait(rttMs);
+      },
+    });
+    setBooks(SLIPPED);
+    await clock.drainUntil(service.forcePoll());
+
+    // 17 scan symbols + 3 confirmation legs (USDCAD, BTCCAD, BTCUSD)
+    assert.equal(starts.length, markets.length + 3);
+    for (let i = 1; i < starts.length; i++) {
+      assert.equal(starts[i].at - starts[i - 1].at, spacingMs, `gap before ${starts[i].symbol} (#${i})`);
+    }
+    const [kraken] = service.getStatus().venues.filter((v) => v.id === 'kraken');
+    assert.equal(kraken.bookSpanMs, (markets.length - 1) * spacingMs);
+    assert.equal(kraken.durationMs, (starts.length - 1) * spacingMs + rttMs);
+    // Confirm legs sleep (spacingMs - rttMs) each instead of full spacingMs.
+    assert.equal(totalSleepMs, (markets.length - 1) * spacingMs + 3 * (spacingMs - rttMs));
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+  });
+
+  it('overlaps slow responses with bounded concurrency when minRequestSpacingMs is positive', async () => {
+    const clock = createVirtualClock();
+    const extra = ['AUD', 'CHF', 'EUR', 'GBP', 'JPY', 'SGD', 'USDC', 'USDT'];
+    const markets = [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote }))];
+    const spacingMs = 100;
+    const rttMs = 500;
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const startTimes = [];
+    const { service } = makeService({
+      markets,
+      spacingMs,
+      now: clock.now,
+      sleep: (ms) => clock.wait(ms),
+      beforeFetchBook: async () => {
+        startTimes.push(clock.now());
+        inFlight++;
+        if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        await clock.wait(rttMs);
+        inFlight--;
+      },
+    });
+
+    await clock.drainUntil(service.forcePoll());
+    assert.equal(startTimes.length, markets.length);
+    assert.equal(maxConcurrent, 4, 'concurrency is capped at MAX_IN_FLIGHT_BOOKS');
+    for (let i = 1; i < startTimes.length; i++) {
+      assert.ok(startTimes[i] - startTimes[i - 1] >= spacingMs, `gap #${i} respected spacingMs`);
+    }
+    assert.equal(service.getSnapshot().venues.kraken.ok, true);
+  });
+
+  it('stops launching new symbols and discards late responses when a poll is superseded', async () => {
+    const firstStarted = Promise.withResolvers();
+    const releaseFirst = Promise.withResolvers();
+    const requested = [];
+    const { service } = makeService({
+      spacingMs: 50,
+      sleep: async () => {},
+      beforeFetchBook: async (symbol) => {
+        requested.push(symbol);
+        if (requested.length === 1) {
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+        }
+      },
+    });
+    service.start();
+    const poll = service.forcePoll();
+    await firstStarted.promise;
+    service.stop();
+    releaseFirst.resolve(undefined);
+    await poll;
+    assert.equal(requested.length, 1, 'no remaining symbols launched after stop');
+    assert.equal(service.getSnapshot().at, null, 'late response discarded');
+  });
+
+  it('fails fast in confirmRoute without fetching remaining legs when an earlier leg fails', async () => {
+    let scan = 0;
+    const made = slowPoll({
+      onFetch: (symbol, count) => {
+        if (scan && count > scan && symbol === 'USDCAD') throw new Error('fx book failed');
+      },
+    });
+    await made.service.forcePoll();
+    scan = made.requests.length;
+    made.requests.length = 0;
+    made.setBooks(SLIPPED);
+    await made.service.forcePoll();
+    assert.deepEqual(made.requests.slice(scan), ['USDCAD'], 'stops after failed FX leg');
+    assert.equal(made.service.getAlerts().length, 0);
+  });
+
+  it('confirms a stale route with evaluateRoute without reading unrelated pairs', async () => {
+    let scan = 0;
+    let unrelatedReads = 0;
+    const unrelatedBook = {
+      get bids() { unrelatedReads++; return [[95_990, 2]]; },
+      get asks() { unrelatedReads++; return [[96_010, 2]]; },
+    };
+    const books = {
+      ...SLIPPED,
+      BTCMUSDT: unrelatedBook,
+      USDTUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+    };
+    const made = slowPoll({
+      moreMarkets: [{ symbol: 'USDTUSD', base: 'USDT', quote: 'USD' }],
+      onFetch: (_symbol, count) => {
+        if (scan && count === scan + 1) unrelatedReads = 0;
+      },
+    });
+    made.setBooks({ ...books, BTCCAD: HEALTHY.BTCCAD });
+    await made.service.forcePoll();
+    scan = made.requests.length;
+    made.requests.length = 0;
+    made.setBooks(books);
+    await made.service.forcePoll();
+    assert.deepEqual(made.requests.slice(scan), ['USDCAD', 'BTCCAD', 'BTCUSD']);
+    assert.equal(made.service.getAlerts({ status: 'open' }).length, 1);
+    assert.equal(unrelatedReads, 0, 'confirmRoute must not re-run analyzeVenue across unrelated pairs');
+  });
+
   it('refetches reference FX as soon as homeCurrency changes, dropping the old rates', async () => {
     const homes = [];
     const { service, config } = makeService({

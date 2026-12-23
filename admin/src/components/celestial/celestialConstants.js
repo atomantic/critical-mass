@@ -4,8 +4,8 @@
  */
 
 // Colors, emojis and ordering come from the shared tier table (shared/celestial-tiers.mjs)
-import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER } from '../../../../shared/celestial-tiers.mjs'
-export { TIER_COLORS, TIER_EMOJIS, TIER_ORDER }
+import { TIER_COLORS, TIER_TEXT_COLORS, TIER_EMOJIS, TIER_ORDER } from '../../../../shared/celestial-tiers.mjs'
+export { TIER_COLORS, TIER_TEXT_COLORS, TIER_EMOJIS, TIER_ORDER }
 
 // Hot core colors for stellar tiers (white-hot center that triggers bloom)
 export const CORE_COLORS = {

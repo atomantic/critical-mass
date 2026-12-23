@@ -13,6 +13,15 @@ const fsyncFile = (file) => {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 };
 
+/** Flush existing file bytes asynchronously without changing its contents or permissions.
+ * @param {string} file
+ * @returns {Promise<void>}
+ */
+const fsyncFileAsync = async (file) => {
+  const handle = await fs.promises.open(file, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+};
+
 /**
  * Publish flushed bytes atomically, then flush the directory entry. A failure
  * after publication can leave the new bytes visible; transaction callers own
@@ -57,39 +66,32 @@ const atomicWriteSync = (file, data, { mode = 0o600, preserveMode = false, exclu
 };
 
 /**
- * Async sibling of atomicWriteSync: writes, fsyncs, renames/links, and flushes
- * the parent directory on libuv worker threads without blocking the event loop.
- * When `shouldPublish` is provided and returns false right before publication,
- * the temporary file is removed without replacing the destination and `false`
- * is returned.
+ * Asynchronously publish flushed bytes atomically, then flush the directory
+ * entry. Matches `atomicWriteSync` durability semantics without blocking the
+ * main event loop.
  * @param {string} file
  * @param {string|Buffer} data
- * @param {{mode?: number, preserveMode?: boolean, exclusive?: boolean, temporaryPath?: string, shouldPublish?: () => boolean}} [options]
- * @returns {Promise<boolean>} True if published, false if skipped by shouldPublish
+ * @param {{mode?: number, preserveMode?: boolean, exclusive?: boolean, temporaryPath?: string}} [options]
+ * @returns {Promise<void>}
  */
-const atomicWriteAsync = async (file, data, { mode = 0o600, preserveMode = false, exclusive = false, temporaryPath, shouldPublish } = {}) => {
+const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exclusive = false, temporaryPath } = {}) => {
   let existingMode;
   if (preserveMode) {
     try { existingMode = (await fs.promises.stat(file)).mode & 0o777; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error; }
   }
   const temporary = temporaryPath ?? `${file}.${process.pid}.${randomUUID()}.tmp`;
-  let fh;
+  let handle;
   let ownsTemporary = false;
   try {
-    fh = await fs.promises.open(temporary, 'wx', existingMode ?? mode);
+    handle = await fs.promises.open(temporary, 'wx', existingMode ?? mode);
     ownsTemporary = true;
     // Preserve the operator's exact permissions, even under a stricter umask.
-    if (preserveMode) await fh.chmod(existingMode ?? mode);
-    await fh.writeFile(data);
-    await fh.sync();
-    await fh.close();
-    fh = undefined;
-    if (shouldPublish && !shouldPublish()) {
-      await fs.promises.rm(temporary, { force: true });
-      ownsTemporary = false;
-      return false;
-    }
+    if (preserveMode) await handle.chmod(existingMode ?? mode);
+    await handle.writeFile(data);
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
     if (exclusive) {
       await fs.promises.link(temporary, file);
       await fs.promises.unlink(temporary);
@@ -98,12 +100,11 @@ const atomicWriteAsync = async (file, data, { mode = 0o600, preserveMode = false
     }
     ownsTemporary = false;
     await fsyncDirAsync(path.dirname(file));
-    return true;
   } catch (error) {
-    if (fh !== undefined) { try { await fh.close(); } catch {} }
+    if (handle !== undefined) { try { await handle.close(); } catch {} }
     if (ownsTemporary) { try { await fs.promises.rm(temporary, { force: true }); } catch {} }
     throw error;
   }
 };
 
-module.exports = { fsyncFile, atomicWriteSync, atomicWriteAsync };
+module.exports = { fsyncFile, fsyncFileAsync, atomicWriteSync, atomicWrite };

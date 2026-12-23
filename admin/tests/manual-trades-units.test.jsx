@@ -19,7 +19,7 @@ async function openImportFor(pair, unaccountedOrders) {
       : { success: true, pending: false, unaccountedOrders }))
   render(<ManualTrades exchange="cryptocom" pair={pair} />)
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
-  fireEvent.change(screen.getByLabelText('Start Date for Unaccounted Fills'), { target: { value: '2026-09-01' } })
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
   fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
 }

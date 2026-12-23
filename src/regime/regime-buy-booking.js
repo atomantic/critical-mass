@@ -421,7 +421,7 @@ const createBuyBooking = ({
       annotate();
     }
     commitBuyAccounting();
-    await saveBooking();
+    saveBooking();
 
     if (isMerge) {
       await placeBodyTpWithRetry(body, 'Merge');
@@ -459,7 +459,7 @@ const createBuyBooking = ({
     });
     // Finish tracking and persistence in this continuation, before resolving
     // the helper promise can yield to another order's booking/reset cycle.
-    await finishBooking();
+    finishBooking();
   };
 
   // Prepare the booking inputs before any merge cancellation awaits.
@@ -526,7 +526,7 @@ const createBuyBooking = ({
 
   // This step retains each early return's executor acknowledgement behavior.
   const handleBuyOrderFill = async (fillData, dedupRef, keepEntryTracked, {
-    ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate, persistPromise = /** @type {Promise<void>|null} */ (null),
+    ingestCycleId, ingestedFills, isTerminalFill, fillsToAggregate,
   }) => {
     const booking = resolveBuyBookingBatch(fillData, {
       ingestedFills, isTerminalFill, keepEntryTracked, dedupRef, fillsToAggregate,
@@ -549,12 +549,6 @@ const createBuyBooking = ({
     const { summary, newBuy, commitBuyAccounting, isLadderFill, fillTypeLabel,
       mergeTarget: initialMergeTarget } = prepareBuyBodyBooking(fillData, fillsToAggregate, ingestCycleId);
     let mergeTarget = initialMergeTarget;
-
-    // Ensure raw fill rows from ingestRawFillRows are durable on disk before
-    // cancelling any merge target TP, mutating bodies, or writing
-    // regime-state.json. If raw-fill publication failed (e.g. ENOSPC), abort
-    // cleanly so the next retry books the retained tranche once.
-    if (persistPromise) await persistPromise;
 
     // NOTE: cycleBuys / lastEntry* are committed AFTER the body is created or
     // merged below (issue #131). Incrementing here — before the merge-cancel
@@ -615,7 +609,7 @@ const createBuyBooking = ({
       // The body and its entry's shrink are saved together before the TP is
       // dispatched: the TP's placement intent names the body, so a kill
       // during the placement must restart with that body on disk (#3165).
-      saveBooking: async () => {
+      saveBooking: () => {
         updatePendingBuyTracking(fillData, summary, keepEntryTracked, isLadderFill);
         if (isLadderFill && endOneOffLadderIfDone(positionState)) {
           logger.info(`🔄 [${exchange}] One-off ladder filled — back to single orders`);
@@ -624,18 +618,14 @@ const createBuyBooking = ({
         // Ladder orders stay in place on individual fills (no reprice).
         // Rebuild happens only after cycle reset.
 
-        // Ensure raw fill rows from ingestRawFillRows are durable on disk
-        // before regime-state.json records the body, then persist the
-        // body-ownership annotations after state is saved.
-        await fillLedger.drainPersist();
         // State before ledger: rows annotated on disk for a body that was
         // never saved would read as settled and the buy would be lost.
-        if (saveLiveStateGuarded('buy-booked')) await fillLedger.persistAsync();
+        if (saveLiveStateGuarded('buy-booked')) fillLedger.persist();
       },
-      finishBooking: async () => {
+      finishBooking: () => {
         // Persist state immediately after buy fill to prevent loss on crash
         saveLiveState();
-        await fillLedger.persistAsync();
+        fillLedger.persist();
 
         if (!keepEntryTracked) getOrderExecutor().handleOrderFill(fillData.orderId);
       },

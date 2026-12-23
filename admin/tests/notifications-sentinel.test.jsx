@@ -22,10 +22,7 @@ const setupRoutes = () => mockApi({
   'PUT /api/notifications/config': { success: true, config: CONFIG },
 })
 
-const newsSentinelGroup = async () => {
-  const heading = await screen.findByRole('heading', { name: 'News Sentinel' })
-  return heading.parentElement
-}
+const newsSentinelGroup = async () => screen.findByRole('group', { name: 'News Sentinel' })
 
 it('renders Critical News Alerts and News Warnings toggles under News Sentinel', async () => {
   fakeRealtime({ shared: true })

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import CapitalAdjust from './CapitalAdjust'
@@ -164,4 +165,4 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
   )
 }
 
-export default PositionCard
+export default memo(PositionCard)

@@ -925,7 +925,7 @@ const createStartupRecovery = ({
    * @param {Object} body
    * @param {import('../types').OpenOrder} order
    */
-  const adoptOrphanBodyTp = async (body, order) => {
+  const adoptOrphanBodyTp = (body, order) => {
     const size = placedSizeOf(order);
     body.tpOrderId = order.orderId;
     body.tpPrice = order.price;
@@ -934,7 +934,7 @@ const createStartupRecovery = ({
     if (body.needsTpReprice) body.needsTpReprice = false;
     const placedAt = order.createdTime ? new Date(order.createdTime).getTime() : Date.now();
     getOrderExecutor().restoreBodyTpOrder(body.id, order.orderId, size, order.price, placedAt);
-    await linkBodyBuysToTp(body, order.orderId);
+    linkBodyBuysToTp(body, order.orderId);
     celestialHierarchy.syncPositionState(positionState, /** @type {import('./celestial-hierarchy').CelestialBody[]} */ (positionState.celestialBodies));
     const tierCfg = celestialHierarchy.getTierConfig(body.tier);
     logger.info(
@@ -1257,9 +1257,9 @@ const createStartupRecovery = ({
           );
           continue;
         }
-        await containOrphanAction(order, [body], async () => {
+        await containOrphanAction(order, [body], () => {
           try {
-            await adoptOrphanBodyTp(body, order);
+            adoptOrphanBodyTp(body, order);
           } finally {
             // Ownership is assigned before restoring tracking and buy links.
             if (body.tpOrderId === order.orderId) adopted++;

@@ -3,7 +3,7 @@ import { formatDateTime, isUsdQuote, quoteFormatters } from '../../utils/format.
 import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 
-export default function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
+function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const baseSize = sizeOptimizer.currentConfig?.baseSizeUsdc
   return (
@@ -84,3 +84,5 @@ export default function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
     </>
   )
 }
+
+export default React.memo(SizeOptimizerPanel)

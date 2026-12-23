@@ -1,29 +1,42 @@
 // @ts-check
 const { stopProducers } = require('../gateway/gateway-features');
 
-const updownLifecycle = (service, { track, log, isMaintenanceActive }) => ({
-  start() {
-    track(service.start()).catch((err) => log('ERROR', `UpDown startup failed: ${err.message}`));
-  },
-  stop() {
-    if (!isMaintenanceActive() || service.getStatus().running) service.stop();
-  },
-  writers() {
-    let wasRunning = false;
-    return [{
-      name: 'UpDown',
-      pause() {
-        wasRunning = service.getStatus().running;
-        return service.stop();
-      },
-      resume({ reload }) {
-        // A running UpDown reloads state as the first step of start().
-        if (wasRunning) return service.start();
-        if (reload) service.reloadState();
-      },
-    }];
-  },
-});
+const updownLifecycle = (service, { track, log, isMaintenanceActive, flushers = [] }) => {
+  return {
+    start() {
+      track(service.start()).catch((err) => log('ERROR', `UpDown startup failed: ${err.message}`));
+    },
+    stop() {
+      const steps = /** @type {Array<readonly [string, () => unknown]>} */ ([
+        ['UpDown', () => {
+          if (!isMaintenanceActive() || service.getStatus().running) return service.stop();
+        }],
+        ...flushers,
+      ]);
+      return stopProducers(steps);
+    },
+    writers() {
+      let wasRunning = false;
+      return [{
+        name: 'UpDown',
+        pause() {
+          wasRunning = service.getStatus().running;
+          const stopResult = service.stop();
+          if (!flushers.length) return stopResult;
+          return stopProducers([
+            ['UpDown', () => stopResult],
+            ...flushers,
+          ]);
+        },
+        resume({ reload }) {
+          // A running UpDown reloads state as the first step of start().
+          if (wasRunning) return service.start();
+          if (reload) service.reloadState();
+        },
+      }];
+    },
+  };
+};
 
 const bookWriter = (name, book) => {
   let wasRunning = false;
@@ -50,9 +63,9 @@ const upDipLifecycle = ({ upDipPaper, upDipShadow, upDipSwing = null, cryptocomC
       for (const [, book] of books) book.start();
     },
     stop() {
-      stopProducers([
+      return stopProducers([
         ...books.map(([name, book]) => /** @type {const} */ ([name, () => {
-          if (!isMaintenanceActive() || book.isRunning()) book.stop();
+          if (!isMaintenanceActive() || book.isRunning()) return book.stop();
         }])),
         ['Crypto.com candles', () => cryptocomCandles.stop()],
       ]);

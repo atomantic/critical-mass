@@ -211,6 +211,20 @@ const ensureBackupsDir = (dir = BACKUPS_DIR) => {
 };
 
 /**
+ * Ensure backups directory exists asynchronously
+ * @param {string} [dir]
+ * @returns {Promise<void>}
+ */
+const ensureBackupsDirAsync = async (dir = BACKUPS_DIR) => {
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  try {
+    if (((await fs.promises.stat(dir)).mode & 0o777) !== 0o700) await fs.promises.chmod(dir, 0o700);
+  } catch (error) {
+    if (!['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
+  }
+};
+
+/**
  * Reject filenames that could escape the backups directory or name something
  * that is not one of our archives. Shared by every filename-taking entrypoint.
  * @param {string} filename
@@ -295,6 +309,7 @@ module.exports = {
   SILENT_LOGGER,
   resolvePaths,
   ensureBackupsDir,
+  ensureBackupsDirAsync,
   resolveArchivePath,
   readJsonFile,
   readEffectiveConfig,

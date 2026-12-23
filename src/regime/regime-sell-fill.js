@@ -460,7 +460,7 @@ const createSellFillBooking = ({
       consume((body.buyOrders || []).filter((/** @type {any} */ e) => !entries.includes(e)), roundAsset(body.assetQty - openQty), otherQty);
       // Buys with no measurable tranche fall back to the cost fraction.
       if (!(openQty > 0)) stampConsumedCostFraction(body, ratio);
-      if (drained) fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId }, { skipPersist: true });
+      if (drained) fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId });
 
       body.assetQty = drained ? 0 : roundAsset(body.assetQty - qty);
       if (drained) body.assetOnOrder = 0;
@@ -489,7 +489,7 @@ const createSellFillBooking = ({
     retainBookedTp(mergeSnapshot);
     celestialHierarchy.syncPositionState(positionState, /** @type {any[]} */ (positionState.celestialBodies));
     saveLiveState();
-    await fillLedger.persistAsync();
+    fillLedger.persist();
 
     const tierCfg = celestialHierarchy.getTierConfig(mergeSnapshot.tier);
     const remainingAsset = roundAsset(parts.reduce((sum, { body }) => sum + body.assetQty, 0));
@@ -519,7 +519,7 @@ const createSellFillBooking = ({
       positionState.pendingCycleResetFor = sellOrderId;
     }
     saveLiveState();
-    await fillLedger.persistAsync();
+    fillLedger.persist();
     getOrderExecutor().handleOrderFill(sellOrderId);
     if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
   };
@@ -722,7 +722,7 @@ const createSellFillBooking = ({
     });
 
     saveLiveState();
-    await fillLedger.persistAsync();
+    fillLedger.persist();
     getOrderExecutor().handleOrderFill(fillData.orderId);
   };
 
@@ -898,7 +898,7 @@ const createSellFillBooking = ({
       // from heldOpenAssetQty until the residual TP fills.
       // One ledger write for every linked buy (a merged body can own
       // hundreds), not a full-ledger rewrite per buy.
-      fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId: fillData.orderId }, { skipPersist: true });
+      fillLedger.annotateFillsByOrderIds(collectBodyLinkedBuyOrderIds(body), { sellOrderId: fillData.orderId });
     }
 
     // If no bodies remain, do a full cycle reset — AFTER the bookkeeping
@@ -915,8 +915,7 @@ const createSellFillBooking = ({
       // it instead of skipping it.
       positionState.pendingCycleResetFor = fillData.orderId;
       saveLiveState();
-      const closePersistPromise = fillLedger.persistAsync();
-      closePersistPromise.catch(() => {});
+      fillLedger.persist();
       // Capture before resetCycle() zeroes cycleBuys, and run the
       // optimizer's real-balance fetch (issue #694) AFTER resetCycle()
       // flips the fill-ledger's cycle boundary (fillLedger.startNewCycle())
@@ -949,12 +948,7 @@ const createSellFillBooking = ({
       // as the periodic save timer already does.
       let resetResult;
       try {
-        // Call resetCycle() synchronously before awaiting closePersistPromise
-        // so it snapshots the closing cycle's baselineTradeIds before any
-        // concurrent buy can land in the closing cycle (#711).
-        const resetPromise = resetCycle();
-        const [res] = await Promise.all([resetPromise, closePersistPromise]);
-        resetResult = res;
+        resetResult = await resetCycle();
       } finally {
         // Keep the close count persisted before the reset wait above, but
         // undo it when a queued reset discovers that an earlier close
@@ -974,13 +968,13 @@ const createSellFillBooking = ({
     }
 
     saveLiveState();
-    await fillLedger.persistAsync();
+    fillLedger.persist();
     if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
 
   };
 
   /**
-   * Record a sell no body owns: it never closes the cycle. The
+   * Record a sell no body owns (synchronous): it never closes the cycle. The
    * position model is deliberately left untouched (issue #750); the ledger
    * keeps the fact as `untrackedSell`.
    * @param {Object} args
@@ -989,7 +983,7 @@ const createSellFillBooking = ({
    * @param {string} args.reason - Why no body owns it (logged)
    * @param {number} args.remainingBodies
    */
-  const markUntrackedSell = async ({ sellOrderId, summary, reason, remainingBodies }) => {
+  const markUntrackedSell = ({ sellOrderId, summary, reason, remainingBodies }) => {
     logger.warn(`⚠️ [${exchange}] Untracked sell ${String(sellOrderId).slice(0,8)} (${summary.totalSize} ${baseCurrency} @ ${fmtPrice(summary.avgPrice)}) — ${reason}, skipping cycle completion`);
     // Position model is deliberately left untouched (issue #750). Which
     // holding a foreign sell drew down — zero-cost reserves or the
@@ -1008,7 +1002,7 @@ const createSellFillBooking = ({
     }
     fillLedger.annotateFillsByOrderId(sellOrderId, { untrackedSell: true });
     saveLiveState();
-    await fillLedger.persistAsync();
+    fillLedger.persist();
   };
 
   /**
@@ -1037,7 +1031,7 @@ const createSellFillBooking = ({
         await resetCycle();
         positionState.pendingCycleResetFor = null;
         saveLiveState();
-        await fillLedger.persistAsync();
+        fillLedger.persist();
         return;
       }
       logger.info(`⏭️ [${exchange}] Sell ${fillData.orderId.slice(0,8)} already processed as body TP, skipping`);
@@ -1051,7 +1045,7 @@ const createSellFillBooking = ({
     const reason = remainingBodies > 0
       ? `${remainingBodies} celestial bodies still active`
       : 'no celestial body owns it (manual/external sell?)';
-    await markUntrackedSell({ sellOrderId: fillData.orderId, summary, reason, remainingBodies });
+    markUntrackedSell({ sellOrderId: fillData.orderId, summary, reason, remainingBodies });
     getOrderExecutor().handleOrderFill(fillData.orderId);
   };
 

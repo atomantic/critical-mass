@@ -54,7 +54,7 @@ function pacingText({ multiplier, ladderShare }) {
   return ladders ? `Buys at full size while little cash is used. ${ladders}` : 'Using cash freely'
 }
 
-export default function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
+function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
   const [applying, setApplying] = useState(false)
   const [saving, setSaving] = useState(null)
   const [switchError, setSwitchError] = useState(null)
@@ -261,3 +261,5 @@ export default function LongTermBiasPanel({ aggressiveness, isRunning, bias, con
     </div>
   )
 }
+
+export default React.memo(LongTermBiasPanel)

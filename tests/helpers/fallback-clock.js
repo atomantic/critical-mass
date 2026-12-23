@@ -18,22 +18,13 @@
 //   await clock.run(() => eng.start(), { waits: [2000] });
 const { beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { getPendingWrites } = require('../../src/storage/pending-writes');
 
 /** The engine's production fallback delay in fetchRawFillsWithRetry. */
 const FILL_FALLBACK_MS = 2000;
-const LEDGER_IO_BUDGET_NS = 5_000_000_000n;
 
 // setImmediate stays real: it drains pending promise continuations without
-// advancing fallback, engine retry, or deduplication TTL deadlines. Also let
-// in-flight libuv fill-ledger writes complete before asserting settlement.
-const drainPromises = async () => {
-  const deadline = process.hrtime.bigint() + LEDGER_IO_BUDGET_NS;
-  await new Promise(resolve => setImmediate(resolve));
-  while (getPendingWrites().some((w) => w.label.startsWith('fill-ledger:')) && process.hrtime.bigint() < deadline) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
-};
+// advancing fallback, engine retry, or deduplication TTL deadlines.
+const drainPromises = () => new Promise(resolve => setImmediate(resolve));
 
 const advanceClock = async (ms) => {
   mock.timers.tick(ms);

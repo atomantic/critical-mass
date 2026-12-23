@@ -29,6 +29,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {string} stateFile
  * @property {(file: string, fallback: null) => any} readJSON
  * @property {(file: string, data: object) => void} writeJSON
+ * @property {ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>} [asyncJsonWriter]
  * @property {boolean} [queueWhileActive] - Queue overlap within the same lifecycle.
  * @property {(config: MonitorConfig, alerts: Alert[]) => StatusDetails} getStatusDetails
  * @property {(alerts: Alert[], filter: Record<string, unknown>) => Alert[]} selectAlerts
@@ -47,7 +48,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @param {MonitorOptions<StatusDetails>} options
  */
 const createPollMonitor = ({
-  name, room, io, getConfig, runPoll, stateFile, readJSON, writeJSON,
+  name, room, io, getConfig, runPoll, stateFile, readJSON, writeJSON, asyncJsonWriter,
   queueWhileActive = false, getStatusDetails, selectAlerts, trimAlerts,
   retainOnClear = () => false, loadExtraState, saveExtraState, migrateAlert,
   onStart, onStop, onConfigChange,
@@ -85,7 +86,12 @@ const createPollMonitor = ({
 
   const persistState = () => {
     alerts = trimAlerts(alerts, getConfig());
-    writeJSON(stateFile, { alerts, pollCount, lastPollAt, ...saveExtraState?.() });
+    const payload = { alerts, pollCount, lastPollAt, ...saveExtraState?.() };
+    if (asyncJsonWriter) {
+      asyncJsonWriter.enqueue(stateFile, payload);
+    } else {
+      writeJSON(stateFile, payload);
+    }
   };
 
   const invalidatePendingPolls = () => {
@@ -213,6 +219,7 @@ const createPollMonitor = ({
     persistState();
     if (changed) emitStatus();
     if (wasRunning) logger.info(`ℹ️ ${name} stopped`, { action: 'stop' });
+    if (asyncJsonWriter) return asyncJsonWriter.flush(stateFile);
   };
 
   const applyConfig = () => {

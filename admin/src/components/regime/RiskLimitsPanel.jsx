@@ -4,7 +4,7 @@ import { formatQuote, formatAsset, isUsdQuote } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
-export default function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, asset, setDrawdownResumeConfirm }) {
+function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, asset, setDrawdownResumeConfirm }) {
   return (
     <>
       <Card padding="p-3">
@@ -78,3 +78,5 @@ export default function RiskLimitsPanel({ quoteCurrency, risk, position, config,
     </>
   )
 }
+
+export default React.memo(RiskLimitsPanel)

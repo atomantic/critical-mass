@@ -110,6 +110,18 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
       events.push('fund-state');
       return backup.createFundStateBackup({ ...options, paths });
     },
+    snapshotFundStateBackupAsync: (options) => {
+      events.push('fund-state');
+      return backup.snapshotFundStateBackupAsync({ ...options, paths });
+    },
+    finalizeFundStateBackupAsync: async (snapshot) => {
+      events.push('fund-state-finalize');
+      return backup.finalizeFundStateBackupAsync(snapshot);
+    },
+    pruneFundStateBackupsAsync: async (maxBackups) => {
+      events.push('fund-state-prune');
+      return backup.pruneFundStateBackupsAsync(maxBackups, { paths });
+    },
   };
   const backupKinds = createBackupKinds({
     runBackup, log() {},
@@ -410,6 +422,47 @@ describe('manual backups use the server writer-quiescence gate', () => {
     assert.equal(w.prunes(), 1, 'failed validation must not run pruneBackups');
     assert.deepEqual(fs.readdirSync(backupsDir), [first.body.filename], 'staging zip removed and prior archive untouched');
     assert.deepEqual(fs.readFileSync(path.join(backupsDir, first.body.filename)), existingBytes);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+
+  it('scheduled fund-state snapshots resume engines and release write fence before finalize and prune', async (t) => {
+    const w = setup(t);
+    w.write('regime-state.json', 1);
+    const res = await w.fundStateJob.run({ fundStateMaxBackups: 24 });
+    assert.equal(res.success, true, JSON.stringify(res));
+
+    const pauseIdx = w.events.indexOf('engine:backup-pause');
+    const snapshotIdx = w.events.indexOf('fund-state');
+    const resumeIdx = w.events.indexOf('engine:backup-resume');
+    const maintCloseIdx = w.events.indexOf('engine:maintenance:false');
+    const finalizeIdx = w.events.indexOf('fund-state-finalize');
+    const pruneIdx = w.events.indexOf('fund-state-prune');
+    assert.ok(pauseIdx >= 0 && pauseIdx < snapshotIdx, `pause before snapshot: ${w.events.join(', ')}`);
+    assert.ok(snapshotIdx < resumeIdx, `snapshot before engine resume: ${w.events.join(', ')}`);
+    assert.ok(resumeIdx < maintCloseIdx, `engine resume before maintenance close: ${w.events.join(', ')}`);
+    assert.ok(maintCloseIdx < finalizeIdx, `engine maintenance close before finalize: ${w.events.join(', ')}`);
+    assert.ok(finalizeIdx < pruneIdx, `finalize before prune: ${w.events.join(', ')}`);
+    assert.equal(maintenance.isMaintenanceActive(), false);
+  });
+
+  it('cleans up fund-state staging and skips pruning when post-release finalization fails', async (t) => {
+    const w = setup(t);
+    w.write('regime-state.json', 1);
+    const first = await w.fundStateJob.run({ fundStateMaxBackups: 1 });
+    assert.equal(first.success, true, JSON.stringify(first));
+    w.events.length = 0;
+
+    // Write corrupt manual-trades.json so snapshotFundStateBackupAsync copies it
+    // cleanly while engines are paused, and post-release finalizeFundStateBackupAsync rejects it.
+    fs.writeFileSync(path.join(w.fundDir, 'manual-trades.json'), '{not-json');
+    const failed = await w.fundStateJob.run({ fundStateMaxBackups: 1 });
+    assert.equal(failed.success, false);
+    assert.equal(failed.code, 'backup-failed');
+    assert.ok(w.events.indexOf('engine:backup-resume') < w.events.indexOf('fund-state-finalize'), 'engines resumed before finalize failed');
+    assert.equal(w.events.includes('fund-state-prune'), false, 'failed finalize must not prune prior snapshots');
+    const backupsDir = path.join(w.paths.dataDir, 'backups');
+    assert.deepEqual(fs.readdirSync(backupsDir), ['fund-state'], 'staging dir cleaned up');
+    assert.deepEqual((await backup.listFundStateBackupsAsync({ paths: w.paths })).map((s) => s.snapshotId), [first.snapshotId]);
     assert.equal(maintenance.isMaintenanceActive(), false);
   });
 });

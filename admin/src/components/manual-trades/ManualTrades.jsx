@@ -2,7 +2,9 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import Card from '../ui/Card'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import { inputClassName } from '../ui/FormControls'
+import { FormInput } from '../ui/FormControls'
+import StatusAlert from '../ui/StatusAlert'
+import IconButton from '../ui/IconButton'
 import { TOUCH_TARGET } from '../ui/touchTarget'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
@@ -176,7 +178,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
 
   return (
     <Card>
-      <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+      <h2 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
         {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
         <button
           type="button"
@@ -185,26 +187,28 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
           aria-controls="manual-trades-content"
           className={`${TOUCH_TARGET} flex items-center gap-2 p-0 bg-transparent border-0 text-gray-300 hover:text-gray-100 transition-colors focus:outline-hidden focus:ring-2 focus:ring-purple-400 focus:ring-offset-2 focus:ring-offset-gray-800 rounded-sm`}
         >
-          <span className={`transition-transform ${expanded ? 'rotate-90' : ''}`}>&#9654;</span>
+          <span aria-hidden="true" className={`transition-transform ${expanded ? 'rotate-90' : ''}`}>&#9654;</span>
           Manual Trades
         </button>
         {manualTrades.some(t => needsAttention(t) || t.status === 'tp_pending') && (
-          <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse" />
+          <span className="inline-flex items-center">
+            <span aria-hidden="true" className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse" />
+            <span className="sr-only">Manual trades need attention</span>
+          </span>
         )}
-      </h3>
+      </h2>
 
       {expanded && (
         <div id="manual-trades-content" className="space-y-4">
           {/* Unaccounted Fills Section */}
           <div className="bg-gray-900/40 rounded-lg p-3">
-            <h4 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h4>
-            <div className="flex items-center gap-2 mb-3">
-              <input
-                aria-label="Start Date for Unaccounted Fills"
+            <h3 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
+            <div className="flex flex-wrap items-end gap-2 mb-3">
+              <FormInput
+                label="Start Date"
                 type="date"
                 value={startDate}
-                onChange={(e) => setTypedDate({ fund: tradesUrl, value: e.target.value })}
-                className={inputClassName('compact')}
+                onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
               />
               <Button
                 onClick={fetchUnaccounted}
@@ -222,10 +226,16 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             </div>
 
             {error && (
-              <div className="mb-2 p-2 rounded-sm text-xs bg-red-900/30 border border-red-700/50 text-red-400">
+              <StatusAlert
+                tone="error"
+                size="compact"
+                className="mb-2"
+                action={
+                  <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="inline">&times;</IconButton>
+                }
+              >
                 {error}
-                <Button onClick={() => setError(null)} variant="quiet-danger" size="inline" className="ml-2">&times;</Button>
-              </div>
+              </StatusAlert>
             )}
 
             {dismissedOrderIds.length > 0 && (
@@ -257,13 +267,13 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-gray-800">
                     <tr className="text-gray-400 text-left">
-                      <th className="px-2 py-1">Order ID</th>
-                      <th className="px-2 py-1">Side</th>
-                      <th className="px-2 py-1 text-right">Size ({baseCurrency})</th>
-                      <th className="px-2 py-1 text-right">Avg Price</th>
-                      <th className="px-2 py-1 text-right">Total</th>
-                      <th className="px-2 py-1">Time</th>
-                      <th className="px-2 py-1">Actions</th>
+                      <th scope="col" className="px-2 py-1">Order ID</th>
+                      <th scope="col" className="px-2 py-1">Side</th>
+                      <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
+                      <th scope="col" className="px-2 py-1 text-right">Avg Price</th>
+                      <th scope="col" className="px-2 py-1 text-right">Total</th>
+                      <th scope="col" className="px-2 py-1">Time</th>
+                      <th scope="col" className="px-2 py-1">Actions</th>
                     </tr>
                   </thead>
                   <tbody>

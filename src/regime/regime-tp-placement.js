@@ -476,11 +476,11 @@ const createTpPlacement = ({
   };
 
   /**
-   * Link every source buy of a body to its TP sell order in one async ledger write.
+   * Link every source buy of a body to its TP sell order in one ledger write.
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {string} orderId - The body's TP order id
    */
-  const linkBodyBuysToTp = async (body, orderId) => {
+  const linkBodyBuysToTp = (body, orderId) => {
     // Link all source buy fills to this sell order (use both sourceOrderIds and buyOrders for coverage)
     // A large merged body can own hundreds of buys. Persist all links in one
     // ledger write before reporting success, rather than blocking the engine
@@ -489,16 +489,9 @@ const createTpPlacement = ({
     for (const buyOrder of (body.buyOrders || [])) {
       if (buyOrder.orderId && buyOrder.orderId !== 'core-migration') sourceIds.add(buyOrder.orderId);
     }
-    if (typeof fillLedger.persistAsync === 'function') {
-      fillLedger.annotateFillsByOrderIds(sourceIds, {
-        sellOrderId: orderId, bodyId: body.id, bodyTier: body.tier,
-      }, { skipPersist: true });
-      await fillLedger.persistAsync();
-    } else {
-      fillLedger.annotateFillsByOrderIds(sourceIds, {
-        sellOrderId: orderId, bodyId: body.id, bodyTier: body.tier,
-      });
-    }
+    fillLedger.annotateFillsByOrderIds(sourceIds, {
+      sellOrderId: orderId, bodyId: body.id, bodyTier: body.tier,
+    });
   };
 
   /**
@@ -764,7 +757,7 @@ const createTpPlacement = ({
           return false;
         }
         adoptTpOrder(result.orderId, placedQty, placedPrice);
-        await linkBodyBuysToTp(body, result.orderId);
+        linkBodyBuysToTp(body, result.orderId);
         if (outcome === 'unresolved') {
           body.needsTpReprice = true;
         } else {
@@ -790,7 +783,7 @@ const createTpPlacement = ({
 
       const actualHoldbackQty = Math.max(0, roundAsset(body.assetQty - placedQty));
       adoptTpOrder(result.orderId, placedQty, placedPrice);
-      await linkBodyBuysToTp(body, result.orderId);
+      linkBodyBuysToTp(body, result.orderId);
 
       logger.info(`${tierCfg.emoji} [${exchange}] Body TP placed (${body.tier}): ${placedQty} ${baseCurrency} @ ${fmtPrice(placedPrice)} (holdback=${actualHoldbackQty.toFixed(6)} ${baseCurrency}, body=${body.id.slice(-8)})`);
 

@@ -13,8 +13,7 @@ const { createTransactionsReadView } = require('./transactions-regime-query');
 const path = require('path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
-const { atomicWriteSync, atomicWriteAsync } = require('../storage/durable-write');
-const { trackPendingWrite } = require('../storage/pending-writes');
+const { atomicWriteSync } = require('../storage/durable-write');
 const { applyPersistedBuyCorrection } = require('./buy-fill-correction');
 const { applyPersistedSellCorrection } = require('./sell-fill-correction');
 const { getBaseCurrency } = require('../config/config-utils');
@@ -24,7 +23,7 @@ const { fmtCurrency } = require('../shared-utils');
 const { LEDGER_FORMAT_VERSION, maxLedgerFormatVersion, findInvalidLedgerReason } = require('../storage/persisted-payload-validation');
 const { createContextLogger } = require('../logger');
 // Canonical cycle pairing shared with the admin Filled Orders view (issue #697).
-const { isBodyOwnedFill, isBaseAssetFee, quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
+const { isBodyOwnedFill, isBaseAssetFee, quoteFeeOf, pairCycleFills } = require('../../shared/cycle-pairing.mjs');
 // Realized P&L derivation (issue #1613).
 const realized = require('./fill-ledger-realized');
 const { createCycleApplication } = require('./fill-ledger-cycle-application');
@@ -145,12 +144,14 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   const orderSizeIndex = new Map();
   /** @type {Map<string, Set<string>>} orderId -> tradeIds for order-scoped lookups */
   const orderIdIndex = new Map();
-  /** @type {Map<string, string>} tradeId -> cached JSON.stringify(rowWithFormatVersion) */
+  // Persisted JSON of each row, so a write re-serializes only the rows that
+  // changed. Every in-place row edit MUST invalidate its entry (or call
+  // markDirty()), or the next persist() writes the row's old values.
+  /** @type {Map<string, string>} tradeId -> JSON with its formatVersion stamp */
   const serializedRowCache = new Map();
   /** @type {string[]} tradeIds ordered by ascending timestamp (stable for equal timestamps) */
   let sortedTradeIds = [];
   let sortedIndexDirty = false;
-  let writeGeneration = 0;
   // tradeIds of rows that may carry a pending buy/sell economic correction, so
   // resume*Corrections is O(pending) instead of a full ledger scan per fill.
   const pendingCorrectionIds = new Set();
@@ -204,10 +205,23 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   // bumpLedgerVersion() alongside its existing dirtySinceLastPersist flag.
   const ledgerInstance = randomUUID();
   let ledgerVersion = 0;
+  /** @type {{version: number, pairing: ReturnType<typeof pairCycleFills>}|null} */
+  let cachedCyclePairing = null;
+  let cyclePairingComputeCount = 0;
+  const getCyclePairing = () => {
+    if (cachedCyclePairing && cachedCyclePairing.version === ledgerVersion) {
+      return cachedCyclePairing.pairing;
+    }
+    const pairing = pairCycleFills(fills.values(), baseCurrency);
+    cyclePairingComputeCount += 1;
+    cachedCyclePairing = { version: ledgerVersion, pairing };
+    return pairing;
+  };
   const transactionsReadView = createTransactionsReadView(
     () => Array.from(fills.values()),
     () => `${ledgerInstance}:${ledgerVersion}`,
     baseCurrency,
+    getCyclePairing,
   );
   const bumpLedgerVersion = () => {
     ledgerVersion += 1;
@@ -274,7 +288,8 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * @returns {string}
    */
   const buildSerializedPayload = () => {
-    if (sortedIndexDirty) {
+    // The size check keeps a missed index update from ever dropping a row.
+    if (sortedIndexDirty || sortedTradeIds.length !== fills.size) {
       sortedTradeIds = Array.from(fills.values())
         .sort((a, b) => a.timestamp - b.timestamp)
         .map(fill => fill.tradeId);
@@ -286,9 +301,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       const tradeId = sortedTradeIds[i];
       let serialized = serializedRowCache.get(tradeId);
       if (serialized === undefined) {
-        const fill = fills.get(tradeId);
-        if (!fill) continue;
-        serialized = serializeFillRow(fill);
+        serialized = serializeFillRow(/** @type {Fill} */ (fills.get(tradeId)));
         serializedRowCache.set(tradeId, serialized);
       }
       parts.push(serialized);
@@ -318,7 +331,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     serializedRowCache.clear();
     sortedTradeIds = [];
     sortedIndexDirty = false;
-    writeGeneration += 1;
     currentCycleId = null;
     currentCycleStartedAt = null;
     nextCycleNumber = 1;
@@ -635,7 +647,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
   };
 
   /**
-   * Persist fill ledger to disk synchronously. No-op when nothing has changed
+   * Persist fill ledger to disk. No-op when nothing has changed
    * since the last successful persist — callers can invoke this defensively on
    * every retry tick without churning the ledger file.
    */
@@ -649,138 +661,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    writeGeneration += 1;
     atomicWriteSync(filePath, buildSerializedPayload());
     dirtySinceLastPersist = false;
     writeCount += 1;
-  };
-
-  // Single-flight coalescing async write queue wrapped in trackPendingWrite so
-  // backup drains wait for active and coalesced ledger writes without gaps.
-  const persistLabel = `fill-ledger:${exchange}:${pair || productId || 'default'}`;
-  /** @typedef {{resolve: (value?: void) => void, reject: (err: any) => void}} PersistWaiter */
-  /** @type {Promise<void>|null} */
-  let activeLoopPromise = null;
-  let writeInFlight = false;
-  let activeWriteVersion = -1;
-  /** @type {PersistWaiter[]} */
-  let pendingStartWaiters = [];
-  let pendingStartForce = false;
-  /** @type {PersistWaiter[]} */
-  let currentBatchWaiters = [];
-  /** @type {PersistWaiter[]} */
-  let queuedWaiters = [];
-  let hasQueuedWrite = false;
-  let queuedForce = false;
-
-  const startAsyncWriteLoop = () => {
-    activeLoopPromise = trackPendingWrite(persistLabel, async () => {
-      while (true) {
-        const currentForce = pendingStartForce;
-        pendingStartForce = false;
-        currentBatchWaiters = pendingStartWaiters;
-        pendingStartWaiters = [];
-        writeInFlight = true;
-
-        const filePath = getFillLedgerPath(exchange, pair);
-        if (shouldWriteToDisk(filePath, currentForce)) {
-          const dir = path.dirname(filePath);
-          const snapshotVersion = ledgerVersion;
-          const payload = buildSerializedPayload();
-          const gen = ++writeGeneration;
-          activeWriteVersion = snapshotVersion;
-          try {
-            await fs.promises.mkdir(dir, { recursive: true });
-            const published = await atomicWriteAsync(filePath, payload, {
-              shouldPublish: () => writeGeneration === gen,
-            });
-            if (published) {
-              writeCount += 1;
-              if (ledgerVersion === snapshotVersion && writeGeneration === gen) {
-                dirtySinceLastPersist = false;
-              }
-            }
-            const waiters = currentBatchWaiters;
-            currentBatchWaiters = [];
-            writeInFlight = false;
-            for (const w of waiters) w.resolve();
-          } catch (err) {
-            const waiters = currentBatchWaiters;
-            currentBatchWaiters = [];
-            writeInFlight = false;
-            for (const w of waiters) w.reject(err);
-          }
-        } else {
-          activeWriteVersion = ledgerVersion;
-          const waiters = currentBatchWaiters;
-          currentBatchWaiters = [];
-          writeInFlight = false;
-          for (const w of waiters) w.resolve();
-        }
-
-        if (!hasQueuedWrite) {
-          activeLoopPromise = null;
-          activeWriteVersion = -1;
-          return;
-        }
-        hasQueuedWrite = false;
-        pendingStartForce = queuedForce;
-        queuedForce = false;
-        pendingStartWaiters = queuedWaiters;
-        queuedWaiters = [];
-      }
-    });
-  };
-
-  /**
-   * Persist fill ledger to disk asynchronously on libuv worker threads.
-   * Coalesces concurrent callers into at most one active write plus one
-   * trailing write, tracked via trackPendingWrite for backup quiescence.
-   * @param {{force?: boolean}} [options]
-   * @returns {Promise<void>}
-   */
-  const persistAsync = (options = {}) => {
-    const { force = false } = options;
-    if (!activeLoopPromise) {
-      const filePath = getFillLedgerPath(exchange, pair);
-      if (!shouldWriteToDisk(filePath, force)) {
-        return Promise.resolve();
-      }
-      pendingStartForce = force;
-      const promise = new Promise((resolve, reject) => {
-        pendingStartWaiters.push({ resolve, reject });
-      });
-      startAsyncWriteLoop();
-      return promise;
-    }
-    if (!writeInFlight) {
-      pendingStartForce = pendingStartForce || force;
-      return new Promise((resolve, reject) => {
-        pendingStartWaiters.push({ resolve, reject });
-      });
-    }
-    if (!force && !hasQueuedWrite && ledgerVersion === activeWriteVersion) {
-      return new Promise((resolve, reject) => {
-        currentBatchWaiters.push({ resolve, reject });
-      });
-    }
-    hasQueuedWrite = true;
-    queuedForce = queuedForce || force;
-    return new Promise((resolve, reject) => {
-      queuedWaiters.push({ resolve, reject });
-    });
-  };
-
-  /**
-   * Wait for any in-flight or queued async ledger persists to settle before
-   * proceeding (for example, before synchronous shutdown/backup force-persist
-   * or before leaving a live fill handler).
-   * @returns {Promise<void>}
-   */
-  const drainPersist = async () => {
-    while (activeLoopPromise) {
-      await activeLoopPromise;
-    }
   };
 
   // Synthetic coverage reconciliation (issue #1613): planners and mutators
@@ -1394,11 +1277,10 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * Annotate a fill with additional metadata (e.g. celestial body TP data)
    * @param {Iterable<string>} orderIds - Order IDs to annotate fills for
    * @param {Object} metadata - Key-value pairs to merge into the fill (bodyId, bodyTier, isBodyOwned, etc.)
-   * @param {{include?: (fill: Fill) => boolean, skipPersist?: boolean}} [options] - `include` limits
-   *   the annotation to the rows it accepts (default: every row of the orders);
-   *   `skipPersist` defers persistence when the caller persists immediately afterward
+   * @param {{include?: (fill: Fill) => boolean}} [options] - `include` limits
+   *   the annotation to the rows it accepts (default: every row of the orders)
    */
-  const annotateFillsByOrderIds = (orderIds, metadata, { include, skipPersist = false } = {}) => {
+  const annotateFillsByOrderIds = (orderIds, metadata, { include } = {}) => {
     let matched = false;
     const timestampChanged = Boolean(metadata && 'timestamp' in metadata);
     for (const orderId of new Set(orderIds)) {
@@ -1415,13 +1297,13 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     if (matched && timestampChanged) markSortedIndexDirty();
     if (matched) bumpLedgerVersion();
     // Persist when sellOrderId is set to ensure it survives restarts
-    if (matched && metadata.sellOrderId && !skipPersist) {
+    if (matched && metadata.sellOrderId) {
       persist();
     }
   };
 
   // Keep single-order callers on the same persistence contract.
-  const annotateFillsByOrderId = (orderId, metadata, options) => annotateFillsByOrderIds([orderId], metadata, options);
+  const annotateFillsByOrderId = (orderId, metadata) => annotateFillsByOrderIds([orderId], metadata);
 
   const {
     getSellBooking,
@@ -1465,7 +1347,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     if (cachedRealized && cachedRealized.version === ledgerVersion) {
       return { ...cachedRealized.result };
     }
-    const result = realized.computeRealizedFromCyclePairs(fills, baseCurrency);
+    const result = realized.computeRealizedFromCyclePairs(fills, baseCurrency, getCyclePairing());
     realizedRecomputeCount += 1;
     cachedRealized = { version: ledgerVersion, result };
     return { ...result };
@@ -1482,7 +1364,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * @param {Iterable<string>} sellOrderIds
    * @returns {Map<string, number|null>}
    */
-  const getSellRealizedPnL = (sellOrderIds) => realized.realizedPnlBySell(fills, sellOrderIds, baseCurrency);
+  const getSellRealizedPnL = (sellOrderIds) => realized.realizedPnlBySell(fills, sellOrderIds, baseCurrency, getCyclePairing());
 
   /**
    * Count unique buy ORDERS in the current cycle regardless of body ownership.
@@ -1545,8 +1427,6 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     commitSellBooking,
     claimCapitalCredit,
     persist,
-    persistAsync,
-    drainPersist,
     /** Mark the in-memory ledger as dirty so the next persist() actually
      * writes to disk. Restricted contract: callers MUST limit mutations
      * to METADATA-ONLY fields that do not feed any derived index — i.e.
@@ -1573,6 +1453,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
       getLedgerVersion: () => ledgerVersion,
       getTransactionsRecomputeCount: transactionsReadView.getRecomputeCount,
       getRealizedRecomputeCount: () => realizedRecomputeCount,
+      getCyclePairingComputeCount: () => cyclePairingComputeCount,
       getFillTimeStatsRecomputeCount: () => fillTimeStatsRecomputeCount,
       reconcileSyntheticCoverage: coverage.reconcile,
     },

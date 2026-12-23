@@ -9,20 +9,13 @@
  */
 
 const { beforeEach, afterEach, mock } = require('node:test');
-const { getPendingWrites } = require('../src/storage/pending-writes');
 
 const DEFAULT_NOW = 1_700_000_000_000;
 const DEFAULT_STEP_MS = 50;
 const DEFAULT_MAX_MS = 120_000;
-const LEDGER_IO_BUDGET_NS = 5_000_000_000n;
 
-/** Let every promise continuation that is already runnable finish, including in-flight async ledger disk I/O. */
+/** Let every promise continuation that is already runnable finish. */
 const settle = async (rounds = 3) => {
-  const deadline = process.hrtime.bigint() + LEDGER_IO_BUDGET_NS;
-  for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
-  while (getPendingWrites().some((w) => w.label.startsWith('fill-ledger:')) && process.hrtime.bigint() < deadline) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
   for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 

@@ -1375,9 +1375,7 @@ describe('#1123 merge-snapshot sell settlement is complete before stale-TP recov
 
     const ledger = eng.getFillLedger();
     const originalPersist = ledger.persist;
-    const originalPersistAsync = ledger.persistAsync;
     ledger.persist = (...args) => { log.push('persist'); return originalPersist.apply(ledger, args); };
-    ledger.persistAsync = (...args) => { log.push('persist'); return originalPersistAsync.apply(ledger, args); };
     const originalEmit = tradeEvents.emitTradeEvent;
     tradeEvents.emitTradeEvent = function (type, exchange, message, data) {
       if (type === 'body_tp_filled' && data?.mergeSnapshot) {
@@ -1390,7 +1388,6 @@ describe('#1123 merge-snapshot sell settlement is complete before stale-TP recov
     } finally {
       tradeEvents.emitTradeEvent = originalEmit;
       ledger.persist = originalPersist;
-      ledger.persistAsync = originalPersistAsync;
     }
 
     const eventIdx = log.indexOf('event:booked');

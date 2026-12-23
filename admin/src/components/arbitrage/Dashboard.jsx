@@ -2,11 +2,12 @@ import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
-import { DurationInput, FormInput } from '../ui/FormControls'
+import { DurationInput, FormFieldset, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
+import StatusBadge from '../ui/StatusBadge'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
@@ -82,9 +83,9 @@ function OpportunityCard({ alert, onDismiss }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`text-xs px-1.5 py-0.5 rounded-sm ${isOpportunity ? 'bg-green-700 text-white' : 'bg-yellow-700 text-black'}`}>
+            <StatusBadge tone={isOpportunity ? 'opportunity' : 'dislocation'} size="compact">
               {isOpportunity ? 'Opportunity' : 'Dislocation'}
-            </span>
+            </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
             <span className="text-gray-300">{alert.pair}</span>
             {!open && <span className="text-xs text-gray-400">closed</span>}
@@ -420,17 +421,27 @@ export default function ArbitrageDashboard() {
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {Object.entries(draft.venues || {}).map(([id, v]) => (
-                <div key={id} className="bg-gray-900/50 rounded-sm p-2 text-sm text-gray-300 space-y-1">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
-                    <span className="text-white">{status?.venues?.find(s => s.id === id)?.label || id}</span>
-                  </label>
-                  <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
-                    onChange={value => editVenue(id, 'takerFeeBps', value)}
-                    className="grid grid-cols-[auto_5rem] items-center gap-2" />
-                </div>
-              ))}
+              {Object.entries(draft.venues || {}).map(([id, v]) => {
+                const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
+                return (
+                  <FormFieldset
+                    key={id}
+                    variant="card"
+                    padding="p-2"
+                    legend={venueLabel}
+                    className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
+                    legendClassName="text-white"
+                  >
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
+                      <span className="text-white">Enabled</span>
+                    </label>
+                    <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
+                      onChange={value => editVenue(id, 'takerFeeBps', value)}
+                      className="grid grid-cols-[auto_5rem] items-center gap-2" />
+                  </FormFieldset>
+                )
+              })}
             </div>
             <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
           </fieldset>

@@ -178,6 +178,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {Object} deps
  * @param {Function} deps.readJSON - Read JSON file
  * @param {Function} deps.writeJSON - Write JSON file
+ * @param {ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>} [deps.asyncJsonWriter] - Coalescing async JSON writer
  * @param {string} deps.DATA_DIR - Data directory path
  * @param {{get: (name: string) => import('./price-source').PriceSource | undefined}} deps.priceSources - price-source.js
  * @param {() => string | null} deps.getPriceSource - selected source name; throws (with the reason) or returns null when the setting is unreadable
@@ -192,7 +193,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {
-  const { readJSON, writeJSON, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
+  const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
   const tickBuffer = []; // { price, timestamp }
@@ -377,7 +378,7 @@ const createUpDownService = (io, deps) => {
     assertStateWritable();
     const flushSetup = signalEngine.getFlushSetupState?.();
     const priceSource = /** @type {import('./price-source').PriceSource} */ (active).name;
-    writeJSON(stateFilePath, {
+    const payload = {
       formatVersion: STATE_FORMAT_VERSION,
       priceSource,
       contract,
@@ -386,7 +387,12 @@ const createUpDownService = (io, deps) => {
       stability: signalEngine.getStabilityState(),
       ...(flushSetup ? { flushSetup } : {}),
       perpBook: perpBook.serialize(),
-    });
+    };
+    if (asyncJsonWriter) {
+      asyncJsonWriter.enqueue(stateFilePath, payload);
+    } else {
+      writeJSON(stateFilePath, payload);
+    }
     stateSource = priceSource;
   };
 
@@ -768,6 +774,14 @@ const createUpDownService = (io, deps) => {
   /** A switch owns the lifecycle until it restarts on the new source. */
   const start = async () => {
     if (switching) throw codedError('A price source switch is running; it restarts UpDown when it finishes', 'UPDOWN_SWITCH_BUSY');
+    // startService() reloads the state file, so a save queued by a recent stop
+    // must land first or the reload would bring back older state.
+    if (!running && asyncJsonWriter?.isPending(stateFilePath)) {
+      const generation = lifecycleGeneration;
+      await asyncJsonWriter.flush(stateFilePath).catch(() => {}); // the writer reported the failure
+      if (generation !== lifecycleGeneration) return startPromise; // stopped or started meanwhile
+      return start();
+    }
     return startService();
   };
 
@@ -787,6 +801,7 @@ const createUpDownService = (io, deps) => {
     // A source hold never saves: the file keeps the stamp and history it was loaded with.
     if (!getSourceHold()) persistState();
     updownLogger.info('ℹ️ 📊 UpDown service stopped', { action: 'stop' });
+    if (asyncJsonWriter) return asyncJsonWriter.flush(stateFilePath);
   };
 
   /**
@@ -990,7 +1005,8 @@ const createUpDownService = (io, deps) => {
       updownLogger.error(`❌ 📊 UpDown restart after price source switch failed err=${err.message}`, { action: 'switch-source', error: err.message });
     });
     try {
-      if (running) stop();
+      if (running) await stop();
+      if (asyncJsonWriter) await asyncJsonWriter.flush(stateFilePath);
       /** @type {{archiveDir: string | null, summary: Object | null}} */
       let archived = { archiveDir: null, summary: null };
       try {
@@ -1016,6 +1032,7 @@ const createUpDownService = (io, deps) => {
       stateSource = to;
       try {
         persistState();
+        if (asyncJsonWriter) await asyncJsonWriter.flush(stateFilePath);
       } catch (err) {
         updownLogger.error(`❌ 📊 UpDown switched to ${to} but its state could not be saved err=${err.message}`, { action: 'switch-source', from, to, error: err.message });
         if (wasRunning) await restart();
@@ -1039,7 +1056,7 @@ const createUpDownService = (io, deps) => {
    * Paper only: no orders. Refused under a source hold or a backup/restore, as a
    * price source switch is, so nothing is written while state is not saved.
    * @param {string} book - `main`, `shadow` or `perp`
-   * @returns {{archivePath: string, summary: Object}}
+   * @returns {{archivePath: string, summary: Object} | Promise<{archivePath: string, summary: Object}>}
    */
   const resetPaperBook = (book) => {
     if (!PAPER_BOOKS.includes(book)) {
@@ -1050,30 +1067,45 @@ const createUpDownService = (io, deps) => {
       throw codedError('A gateway backup or restore is running; reset the book when it finishes', 'UPDOWN_MAINTENANCE');
     }
     const now = Date.now();
-    let result;
+    const finish = (/** @type {{archivePath: string, summary: Object}} */ result) => {
+      updownLogger.info(`ℹ️ 📊 UpDown paper book reset book=${book} archive=${result.archivePath}`, { action: 'reset-paper-book', book, archivePath: result.archivePath });
+      io.to('updown').emit(book === 'perp' ? 'updown:changed' : 'updown:up-dip', book === 'perp' ? { field: 'perpBook' } : {});
+      return result;
+    };
     if (book === 'perp') {
-      const serialized = perpBook.serialize();
-      const summary = { book: 'perp', archivedAt: now, realizedPnl: Math.round((Number(serialized.realizedPnl) || 0) * 100) / 100, openContracts: perpBook.snapshot().contracts };
-      const archiveDir = path.join(DATA_DIR, 'updown', 'archive');
-      const archivePath = path.join(archiveDir, `perp-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
-      fs.mkdirSync(archiveDir, { recursive: true });
-      atomicWriteSync(archivePath, JSON.stringify({ summary, state: serialized }, null, 2), { exclusive: true });
-      perpBook.hydrate({});
-      // A held composite long or active flush setup would reopen the lot on the next cycle.
-      // The flush tracker keeps its last bar and cooldown, so the same flush cannot re-enter.
-      signalEngine.setStabilityState({});
-      signalEngine.setFlushSetupState?.({ ...signalEngine.getFlushSetupState?.(), ...STALE_ENTRY_RESET });
-      clearLiveSignal();
-      persistState();
-      result = { archivePath, summary };
-    } else {
-      const paper = upDipBooks()[book];
-      if (!paper) throw codedError(`The ${book} Up-dip paper book is not running`, 'UPDOWN_BOOK_UNAVAILABLE');
-      result = paper.reset({ now });
+      const performPerpReset = () => {
+        const serialized = perpBook.serialize();
+        const summary = { book: 'perp', archivedAt: now, realizedPnl: Math.round((Number(serialized.realizedPnl) || 0) * 100) / 100, openContracts: perpBook.snapshot().contracts };
+        const archiveDir = path.join(DATA_DIR, 'updown', 'archive');
+        const archivePath = path.join(archiveDir, `perp-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
+        fs.mkdirSync(archiveDir, { recursive: true });
+        atomicWriteSync(archivePath, JSON.stringify({ summary, state: serialized }, null, 2), { exclusive: true });
+        perpBook.hydrate({});
+        // A held composite long or active flush setup would reopen the lot on the next cycle.
+        // The flush tracker keeps its last bar and cooldown, so the same flush cannot re-enter.
+        signalEngine.setStabilityState({});
+        signalEngine.setFlushSetupState?.({ ...signalEngine.getFlushSetupState?.(), ...STALE_ENTRY_RESET });
+        clearLiveSignal();
+        persistState();
+        return { archivePath, summary };
+      };
+      if (asyncJsonWriter) {
+        return (async () => {
+          await asyncJsonWriter.flush(stateFilePath);
+          const result = performPerpReset();
+          await asyncJsonWriter.flush(stateFilePath);
+          return finish(result);
+        })();
+      }
+      return finish(performPerpReset());
     }
-    updownLogger.info(`ℹ️ 📊 UpDown paper book reset book=${book} archive=${result.archivePath}`, { action: 'reset-paper-book', book, archivePath: result.archivePath });
-    io.to('updown').emit(book === 'perp' ? 'updown:changed' : 'updown:up-dip', book === 'perp' ? { field: 'perpBook' } : {});
-    return result;
+    const paper = upDipBooks()[book];
+    if (!paper) throw codedError(`The ${book} Up-dip paper book is not running`, 'UPDOWN_BOOK_UNAVAILABLE');
+    const result = paper.reset({ now });
+    if (result && typeof result.then === 'function') {
+      return result.then(finish);
+    }
+    return finish(result);
   };
 
   return {
