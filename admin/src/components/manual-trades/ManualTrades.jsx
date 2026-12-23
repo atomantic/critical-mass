@@ -177,7 +177,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
 
   return (
     <Card>
-      <h3 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
+      <h2 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
         {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
         <button
           type="button"
@@ -195,13 +195,13 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             <span className="sr-only">Manual trades need attention</span>
           </span>
         )}
-      </h3>
+      </h2>
 
       {expanded && (
         <div id="manual-trades-content" className="space-y-4">
           {/* Unaccounted Fills Section */}
           <div className="bg-gray-900/40 rounded-lg p-3">
-            <h4 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h4>
+            <h3 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
             <div className="flex items-center gap-2 mb-3">
               <input
                 aria-label="Start Date for Unaccounted Fills"

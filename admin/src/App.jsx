@@ -140,6 +140,9 @@ function AppContent() {
   const fundTitle = isFundRoute && fundPageTitles.find(([path]) =>
     matchPath(path, location.pathname),
   )?.[1]
+  const fundDocumentTitle = fundTitle && currentExchange && currentPair
+    ? `${fundTitle} - ${currentExchange}/${currentPair}`
+    : fundTitle
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
   const openAddFund = () => setAddFundDialogOpen(true)
@@ -219,7 +222,7 @@ function AppContent() {
 
         {/* Main Content */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-6 focus:outline-hidden">
-          {fundTitle && <PageHeader title={fundTitle} className="mb-4" />}
+          {fundTitle && <PageHeader title={fundTitle} documentTitle={fundDocumentTitle} className="mb-4" />}
           {pollRegime && statusError && (
             <RetryBanner message={statusError} onRetry={fetchRegimeStatus} retryLabel="Retry engine status" />
           )}

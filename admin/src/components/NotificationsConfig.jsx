@@ -294,7 +294,7 @@ function NotificationsConfig() {
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
               <div key={group}>
-                <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h4>
+                <h3 className="text-sm font-medium text-gray-400 uppercase tracking-wider mb-2">{group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}</h3>
                 {group === 'Critical' && (
                   <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}

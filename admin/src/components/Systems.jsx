@@ -199,7 +199,7 @@ const Systems = () => {
       </div>
 
       <div>
-        <h3 className="text-lg font-semibold text-white mb-3">Body Types</h3>
+        <h2 className="text-lg font-semibold text-white mb-3">Body Types</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {TIER_ORDER.map((tier) => {
             const body = TIER_BODIES[tier]
