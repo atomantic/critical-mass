@@ -1,9 +1,14 @@
 import { useId } from 'react'
 
+const BRIGHT_TRACK_RE = /\bbg-(?:yellow|amber|lime)-[2-5]00\b/
+
 // Accessible on/off switch (44px tap target). `onChange` receives the next value.
-export default function ToggleSwitch({ name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-500', hint }) {
+export default function ToggleSwitch({
+  name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint,
+}) {
   const labelId = useId()
   const hintId = `${labelId}-hint`
+  const checkedThumbColor = thumbColorOn ?? (BRIGHT_TRACK_RE.test(colorOn) ? 'bg-gray-900' : 'bg-white')
   return (
     <div className="flex flex-col items-start gap-1 text-sm">
       <div className="flex items-center gap-2">
@@ -17,13 +22,13 @@ export default function ToggleSwitch({ name, label, checked, onChange, disabled 
           aria-describedby={hint ? hintId : undefined}
           onClick={() => onChange(!checked)}
           disabled={disabled}
-          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors disabled:opacity-50"
+          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
         >
-          <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            checked ? colorOn : 'bg-gray-600'
+          <span className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${
+            checked ? `${colorOn} border-transparent` : 'bg-gray-700 border-gray-500'
           }`}>
-            <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-              checked ? 'translate-x-5' : 'translate-x-1'
+            <span className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+              checked ? `translate-x-4.5 ${checkedThumbColor}` : 'translate-x-1 bg-white'
             }`} />
           </span>
         </button>

@@ -3,7 +3,7 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import PageHeader from './ui/PageHeader'
-import { FormInput, FormSelect } from './ui/FormControls'
+import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useState, useRef } from 'react'
@@ -420,16 +420,16 @@ function BackupRestore() {
             </div>
 
             {/* Include price cache */}
-            <label className="flex items-center gap-2 text-sm cursor-pointer hover:text-white text-gray-300">
-              <input
-                type="checkbox"
-                checked={config.includePriceCache}
-                onChange={e => setField('includePriceCache', e.target.checked)}
-                className="w-4 h-4 rounded-sm bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-0"
-              />
-              Include price cache files
-              <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
-            </label>
+            <FormCheckbox
+              label={
+                <>
+                  Include price cache files{' '}
+                  <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
+                </>
+              }
+              checked={config.includePriceCache}
+              onChange={checked => setField('includePriceCache', checked)}
+            />
           </div>
 
         </fieldset>
