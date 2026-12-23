@@ -38,8 +38,8 @@ it('gives the LogViewer toolbar buttons touch-sized targets that reset only for 
     const button = screen.getByRole('button', { name })
     expect(button.className).toContain('min-h-11')
     expect(button.className).toContain('min-w-11')
-    expect(button.className).toContain('md:pointer-fine:min-h-0')
-    expect(button.className).toContain('md:pointer-fine:min-w-0')
+    expect(button.className).toContain('md:pointer-fine:min-h-6')
+    expect(button.className).toContain('md:pointer-fine:min-w-6')
   }
 })
 

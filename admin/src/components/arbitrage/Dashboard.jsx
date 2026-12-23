@@ -5,6 +5,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import { DurationInput, FormFieldset, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
+import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
@@ -432,8 +433,8 @@ export default function ArbitrageDashboard() {
                     className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
                     legendClassName="text-white"
                   >
-                    <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
+                    <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
+                      <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
                       <span className="text-white">Enabled</span>
                     </label>
                     <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
