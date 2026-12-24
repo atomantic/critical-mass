@@ -95,4 +95,45 @@ describe('candle seed retry', () => {
     assert.equal(calls, 0, 'retries from before invalidate are dropped');
     cache.stop();
   });
+
+  it('fetches all 6 timeframe/page requests with bounded concurrency 3 and preserves seeded1mAsOf and derived timeframes', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let calls = 0;
+    let fetched1mAt = 0;
+    mock.method(global, 'fetch', async (url) => {
+      calls++;
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await sleep(25);
+      inFlight--;
+      if (granularityOf(url) === 60) fetched1mAt = Date.now();
+      return okResponse(url);
+    });
+    const cache = createCandleCache(FAST);
+    try {
+      await cache.seedAll();
+      assert.equal(calls, 6, 'all 5 timeframes (with 2 daily pages) fetched');
+      assert.equal(maxInFlight, 3, 'bounded concurrency of 3 (fails if serial or unbounded)');
+      assert.equal(cache.isSeeded('coinbase'), true);
+      for (const tf of ['1m', '5m', '15m', '1h', '1d']) {
+        assert.ok(cache.getCandles('coinbase', tf).length > 0, `timeframe ${tf} seeded`);
+      }
+      for (const tf of ['3m', '10m', '30m', '2h', '4h', '1w']) {
+        assert.ok(
+          cache.getCandles('coinbase', tf).length > 0 || cache.getCurrentCandle('coinbase', tf) !== null,
+          `timeframe ${tf} derived`,
+        );
+      }
+      // Verify seeded1mAsOf suppresses volume for trades older than the 1m fetch
+      assert.ok(fetched1mAt > 0);
+      const currentBucket = Math.floor(fetched1mAt / 60_000) * 60_000;
+      cache.processTrade('coinbase', 100, Math.max(currentBucket, fetched1mAt - 5), 50);
+      assert.equal(cache.getCurrentCandle('coinbase', '1m')?.volume ?? 0, 0, 'pre-seed trade volume suppressed');
+      cache.processTrade('coinbase', 101, fetched1mAt + 100, 12);
+      assert.equal(cache.getCurrentCandle('coinbase', '1m')?.volume, 12, 'post-seed trade volume booked');
+    } finally {
+      cache.stop();
+    }
+  });
 });

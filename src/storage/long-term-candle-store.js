@@ -52,6 +52,7 @@ const storeLogger = (exchange, productId) => createContextLogger({
 
 const SECONDS_PER_DAY = 86400;
 const COINBASE_PAGE_DAYS = 300; // Stay under Coinbase's 350-candle hard limit
+const DAILY_WINDOW_CONCURRENCY = 3;
 
 /**
  * Get the on-disk cache path for a (exchange, productId).
@@ -142,28 +143,54 @@ const dedupeAndSort = (candles) => {
  * @returns {Promise<Candle[]>}
  */
 const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent) => {
-  const out = [];
+  /** @type {Array<{start: number, end: number}>} */
+  const chunks = [];
   let cursor = startSec;
-  while (cursor < endSec && isCurrent()) {
+  while (cursor < endSec) {
     const pageEnd = Math.min(cursor + COINBASE_PAGE_DAYS * SECONDS_PER_DAY, endSec);
-    try {
-      const page = await adapter.getCandles(productId, cursor, pageEnd, 'ONE_DAY');
-      if (Array.isArray(page) && page.length) {
-        out.push(...page);
-      }
-    } catch (err) {
-      storeLogger(adapter?.name, productId).warn(`⚠️ 🗓️ long-term page fetch failed (${cursor}→${pageEnd}): ${err.message}`, {
-        action: 'page-fetch',
-        startSec: cursor,
-        endSec: pageEnd,
-        error: err.message,
-      });
-      // Bail on this window — return whatever we have so far
-      break;
-    }
+    chunks.push({ start: cursor, end: pageEnd });
     cursor = pageEnd;
   }
-  return out;
+  if (!chunks.length || !isCurrent()) return [];
+
+  /** @type {Array<Candle[]|undefined>} */
+  const results = new Array(chunks.length);
+  let nextIndex = 0;
+  let failed = false;
+  const workerCount = Math.min(DAILY_WINDOW_CONCURRENCY, chunks.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async (_, workerIdx) => {
+    // Yield a microtask for secondary workers so a synchronous stop() right after
+    // start() cancels queued pages before they dispatch.
+    if (workerIdx > 0) await Promise.resolve();
+    while (nextIndex < chunks.length && !failed && isCurrent()) {
+      const idx = nextIndex++;
+      const { start, end } = chunks[idx];
+      try {
+        const page = await adapter.getCandles(productId, start, end, 'ONE_DAY');
+        if (Array.isArray(page) && page.length) {
+          results[idx] = page;
+        }
+      } catch (err) {
+        failed = true;
+        storeLogger(adapter?.name, productId).warn(`⚠️ 🗓️ long-term page fetch failed (${start}→${end}): ${err.message}`, {
+          action: 'page-fetch',
+          startSec: start,
+          endSec: end,
+          error: err.message,
+        });
+        // Bail on launching further pages — return whatever completed
+        break;
+      }
+    }
+  }));
+
+  /** @type {Candle[]} */
+  const out = [];
+  for (const page of results) {
+    if (page) out.push(...page);
+  }
+  return dedupeAndSort(out);
 };
 
 /**
