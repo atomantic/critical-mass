@@ -7,6 +7,7 @@ import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
+import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
 import useServiceAction from '../../hooks/useServiceAction'
@@ -134,7 +135,7 @@ function VenueCard({ venue, status, alertBps }) {
   const analysis = venue?.analysis
   const topRoute = analysis?.routes?.[0]
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 min-w-0">
+    <Card className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 className="text-white font-semibold">{status.label}</h3>
         <div className="text-xs text-gray-400 flex flex-wrap gap-x-3">
@@ -202,7 +203,7 @@ function VenueCard({ venue, status, alertBps }) {
           )}
         </>
       )}
-    </div>
+    </Card>
   )
 }
 
@@ -357,7 +358,7 @@ export default function ArbitrageDashboard() {
         <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={refresh} touchTarget="always" size="compact" />
       )}
 
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <ServiceStatusBar
           serviceState={status?.running ? 'running' : 'stopped'}
           serviceLabel={!status ? 'Loading...' : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
@@ -381,7 +382,7 @@ export default function ArbitrageDashboard() {
             </div>
           )}
         </ServiceStatusBar>
-      </div>
+      </Card>
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
@@ -407,7 +408,7 @@ export default function ArbitrageDashboard() {
       )}
 
       {draft && (
-        <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+        <Card as="section">
           <h2 className="text-lg font-semibold text-white mb-4">Alert settings</h2>
           <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -446,9 +447,9 @@ export default function ArbitrageDashboard() {
             </div>
             <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
           </fieldset>
-          <SaveBar className="mt-4" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
+          <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
             onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
-        </section>
+        </Card>
       )}
 
       {clearHistoryOpen && (

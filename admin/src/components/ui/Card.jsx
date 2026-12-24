@@ -1,7 +1,7 @@
-export default function Card({ padding = 'p-4', className = '', children, ...props }) {
+export default function Card({ as: Component = 'div', padding = 'p-4', border = 'border-gray-700', className = '', children, ...props }) {
   return (
-    <div className={`bg-gray-800 rounded-lg ${padding} ${className}`} {...props}>
+    <Component className={`bg-gray-800 border ${border} rounded-lg ${padding} ${className}`} {...props}>
       {children}
-    </div>
+    </Component>
   )
 }
