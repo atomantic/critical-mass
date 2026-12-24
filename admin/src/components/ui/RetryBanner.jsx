@@ -2,7 +2,7 @@ import Button from './Button'
 
 const VARIANTS = {
   banner: {
-    layout: 'p-4 bg-red-900/50 border border-red-700 rounded-lg text-red-200 flex flex-wrap items-center justify-between gap-4',
+    layout: 'p-4 border rounded-lg flex flex-wrap items-center justify-between gap-4',
     margin: 'mb-4',
     button: 'danger',
   },
@@ -16,20 +16,28 @@ const VARIANTS = {
   },
 }
 
+const BANNER_TONES = {
+  error: 'bg-red-900/50 border-red-700 text-red-200',
+  warning: 'bg-amber-950/60 border-amber-700/60 text-amber-200',
+}
+
 export default function RetryBanner({
   message, onRetry, retryLabel = 'Retry', retrying = false, retryingLabel = 'Retrying...',
   variant = 'banner', className, touchTarget, disabled = false, size = 'sm', buttonVariant,
   actions, role = 'alert', tone = 'error',
 }) {
   const { layout, margin = '', button } = VARIANTS[variant] ?? VARIANTS.banner
-  const color = tone === 'warning' ? 'text-amber-300' : 'text-red-300'
+  const color = variant === 'banner'
+    ? (BANNER_TONES[tone] ?? BANNER_TONES.error)
+    : (tone === 'warning' ? 'text-amber-300' : 'text-red-300')
+  const defaultButton = variant === 'banner' && tone === 'warning' ? 'caution' : button
   const retry = onRetry && (
-    <Button variant={buttonVariant ?? button} size={size} touchTarget={touchTarget} onClick={onRetry} disabled={retrying || disabled}>
+    <Button variant={buttonVariant ?? defaultButton} size={size} touchTarget={touchTarget} onClick={onRetry} disabled={retrying || disabled}>
       {retrying ? retryingLabel : retryLabel}
     </Button>
   )
   return (
-    <div role={role} className={`${className ?? margin} ${layout} ${variant === 'banner' ? '' : color}`}>
+    <div role={role} className={`${className ?? margin} ${layout} ${color}`}>
       {message && <span>{message}</span>}
       {actions ? <div className="flex flex-wrap items-center justify-center gap-2">{retry}{actions}</div> : retry}
     </div>

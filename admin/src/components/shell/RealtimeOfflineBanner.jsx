@@ -63,11 +63,12 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
     <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 pt-6">
       <RetryBanner
         variant="banner"
+        tone="warning"
         className="mb-0"
-        buttonVariant="destructive"
+        buttonVariant="caution"
         message={
           <>
-            <span className="font-semibold text-amber-200">Live updates paused — WebSocket disconnected.</span>{' '}
+            <span className="font-semibold text-amber-200">Live updates paused — connection to the gateway dropped.</span>{' '}
             <span className="text-amber-100/90">Displayed prices and statuses may be stale while reconnecting.</span>
           </>
         }
