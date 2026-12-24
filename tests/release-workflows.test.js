@@ -128,11 +128,19 @@ test('the required CI jobs keep their check names and run on every PR to main', 
 
 test('release tags need smoke tests, then both candidate scans, then the manifest', () => {
   const build = job(docker, 'build');
+  assert.match(build, /^    strategy:\n      fail-fast: false$/m);
+  const pull = build.indexOf('- name: Pull candidate for smoke tests');
   const smoke = build.indexOf('- name: Run Docker smoke tests in parallel');
-  assert.ok(smoke >= 0 && smoke < build.indexOf('- name: Record image digest and revision'));
-  const step = build.slice(smoke, build.indexOf('- name: Record image digest and revision'));
-  assert.match(step, /if: matrix\.arch == 'amd64'\n[\s\S]*bash scripts\/docker-smoke-all\.sh/);
-  assert.equal(step.match(/IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}$/gm).length, 3);
+  const record = build.indexOf('- name: Record image digest and revision');
+  assert.ok(pull >= 0 && pull < smoke && smoke < record);
+  const pullStep = build.slice(pull, smoke);
+  assert.doesNotMatch(pullStep, /^\s+if:/m);
+  assert.match(pullStep, /^          PLATFORM: linux\/\$\{\{ matrix\.arch \}\}$/m);
+  assert.match(pullStep, /docker pull --platform "\$PLATFORM" "\$IMAGE"/);
+  const smokeStep = build.slice(smoke, record);
+  assert.doesNotMatch(smokeStep, /^\s+if:/m);
+  assert.match(smokeStep, /bash scripts\/docker-smoke-all\.sh/);
+  assert.equal(smokeStep.match(/IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}$/gm).length, 3);
   assert.match(job(docker, 'scan-candidates'), /^    needs: build$/m);
   assert.match(job(docker, 'scan-candidates'), /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
   assert.match(job(docker, 'scan-candidates'), /^      candidate_artifacts: true$/m);

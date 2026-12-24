@@ -27,6 +27,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -91,14 +92,13 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
 
-      - name: Pull amd64 candidate for smoke tests
-        if: matrix.arch == 'amd64'
+      - name: Pull candidate for smoke tests
         env:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
-        run: docker pull --platform linux/amd64 "$IMAGE"
+          PLATFORM: linux/${{ matrix.arch }}
+        run: docker pull --platform "$PLATFORM" "$IMAGE"
 
       - name: Run Docker smoke tests in parallel
-        if: matrix.arch == 'amd64'
         shell: bash
         env:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
