@@ -7,6 +7,7 @@ import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
+import RealtimeOfflineBanner from './components/shell/RealtimeOfflineBanner'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
@@ -201,6 +202,9 @@ function AppContent() {
             fundActions={fundActions}
           />
         )}
+
+        {/* Global Offline Banner */}
+        <RealtimeOfflineBanner wsConnected={wsConnected} />
 
         {/* Global Alert Banner */}
         <AlertBanner />
