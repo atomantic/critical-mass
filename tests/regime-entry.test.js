@@ -37,8 +37,8 @@ describe('entry spacing settings', () => {
   /** @param {number} avgPrice @param {string} orderId */
   const openBody = (avgPrice, orderId) => /** @type {any} */ ({ id: `body-${orderId}`, avgPrice, sourceOrderIds: [orderId] });
   /** @param {{entryMinGapPct?: number, entryUnsoldWaitMs?: number}} settings */
-  const spaced = (settings) => {
-    const harness = make({ config: { ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+  const spaced = (settings, overrides = {}) => {
+    const harness = make({ ...overrides, config: { ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
       maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50, ...settings } });
     const placed = async () => {
       harness.calls.length = 0;
@@ -83,6 +83,22 @@ describe('entry spacing settings', () => {
     const { positionState, placed } = spaced({ entryUnsoldWaitMs: 4 * HOUR });
     positionState.celestialBodies = [openBody(100, 'old')];
     positionState.lastFilledBuy = { orderId: 'last', at: Date.now() - 60_000 };
+    assert.equal(await placed(), true);
+  });
+
+  it('no buy is placed while a fill is still being recorded, since its position is not there to measure from', async () => {
+    const engineLocks = createEngineLocks({ logWarn() {} });
+    const { positionState, placed } = spaced({ entryMinGapPct: 1 }, { engineLocks });
+    let record = () => {};
+    const booking = engineLocks.withFillGate(async () => {
+      await new Promise((resolve) => { record = () => resolve(undefined); });
+      positionState.celestialBodies = [openBody(100, 'just-filled')];
+    });
+    assert.equal(await placed(), false, 'the filled order is no longer pending and has no position yet');
+    record();
+    await booking;
+    assert.equal(await placed(), false, 'held by the new position');
+    positionState.celestialBodies = [];
     assert.equal(await placed(), true);
   });
 });
