@@ -9,10 +9,8 @@ const os = require('os');
 const path = require('path');
 const {
   createBackup,
-  createFundStateBackup,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
-  listFundStateBackups,
   listFundStateBackupsAsync,
   pruneFundStateBackupsAsync,
 } = require('../src/backup/backup-service');
@@ -136,69 +134,6 @@ describe('durable full archive publication', () => {
     mock.restoreAll();
     const restored = await restoreBackup(result.filename, { paths });
     assert.equal(restored.success, true, restored.error);
-  });
-});
-
-describe('durable fund-state snapshot publication before retention', () => {
-  it('refuses an incomplete staged snapshot before publication or pruning (#1703)', () => {
-    const previous = createFundStateBackup({ paths, now: new Date('2026-10-01'), maxBackups: 1 });
-    assert.equal(previous.success, true, previous.error);
-    const events = observePublication((file) => {
-      if (path.basename(file) === 'fund-state-manifest.json') {
-        fs.unlinkSync(path.join(path.dirname(file), 'coinbase', 'BTC-USDC', 'fill-ledger.json'));
-      }
-      return false;
-    });
-    const result = createFundStateBackup({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
-    assert.equal(result.success, false);
-    assert.match(result.error, /incomplete.*fill-ledger.json/);
-    assert.equal(events.some(({ kind }) => kind === 'rename'), false);
-    assert.deepEqual(listFundStateBackups({ paths }).map(({ snapshotId }) => snapshotId), [previous.snapshotId]);
-    assert.deepEqual(fs.readdirSync(backupsDir), ['fund-state']);
-  });
-
-  const points = [...stateFiles, 'fund-state-manifest.json', 'fund directory', 'exchange directory', 'staging directory', 'snapshot parent', 'backups directory', 'data directory'];
-  for (const point of points) {
-    it(`preserves the last recovery point when flushing ${point} fails`, async () => {
-      const previous = createFundStateBackup({ paths, now: new Date('2026-10-01'), maxBackups: 1 });
-      assert.equal(previous.success, true, previous.error);
-      const matches = (file) => {
-        if (point === 'snapshot parent') return file === fundBackupsDir;
-        if (point === 'backups directory') return file === backupsDir;
-        if (point === 'data directory') return file === paths.dataDir;
-        if (!file.includes('.fund-state-stage-')) return false;
-        if (point === 'fund directory') return file.endsWith(path.join('coinbase', 'BTC-USDC'));
-        if (point === 'exchange directory') return path.basename(file) === 'coinbase';
-        if (point === 'staging directory') return path.dirname(file) === backupsDir;
-        return path.basename(file) === point;
-      };
-      const events = observePublication(matches);
-      const result = createFundStateBackup({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
-      assert.equal(result.success, false, 'a failed replacement must not prune the prior snapshot');
-      assert.match(result.error, /Synthetic backup flush failure/);
-      assert.ok(events.some(({ kind, file }) => kind === 'sync' && matches(file)));
-      assert.deepEqual(listFundStateBackups({ paths }).map((backup) => backup.snapshotId), [previous.snapshotId]);
-      assert.deepEqual(fs.readdirSync(backupsDir), ['fund-state']);
-      for (const file of stateFiles) {
-        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundBackupsDir, previous.snapshotId, 'coinbase', 'BTC-USDC', file), 'utf8')), fixturePayload(file, { marker: file }));
-      }
-    });
-  }
-
-  it('flushes every copied file, manifest and nested directory before exposing the snapshot', async () => {
-    const events = observePublication();
-    const result = createFundStateBackup({ paths });
-    assert.equal(result.success, true, result.error);
-    const publication = events.findIndex(({ kind }) => kind === 'rename');
-    assert.ok(publication > 0);
-    const synced = events.slice(0, publication).filter(({ kind }) => kind === 'sync').map(({ file }) => file);
-    const copiedCount = stateFiles.length + 1;
-    assert.deepEqual(synced.slice(0, copiedCount).map((file) => path.basename(file)), [...stateFiles, 'fund-state-manifest.json']);
-    const stageDir = events[publication].file;
-    assert.deepEqual(synced.slice(copiedCount), [path.join(stageDir, 'coinbase', 'BTC-USDC'), path.join(stageDir, 'coinbase'), stageDir]);
-    assert.deepEqual(events.slice(publication + 1), [
-      { kind: 'sync', file: fundBackupsDir }, { kind: 'sync', file: backupsDir }, { kind: 'sync', file: paths.dataDir },
-    ]);
   });
 });
 

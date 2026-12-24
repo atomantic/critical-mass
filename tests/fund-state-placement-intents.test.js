@@ -15,11 +15,11 @@ const { ledgerOf } = require('./helpers/ledger-fixture');
 const placementIntents = require('../src/storage/placement-intent-storage');
 const { placeWithUnknownReconcile } = require('../src/storage/place-with-reconcile');
 const {
-  createFundStateBackup,
-  listFundStateBackups,
+  listFundStateBackupsAsync,
   checkFundStateRestorePreconditions,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 
 const EXCHANGE = 'coinbase';
 // The client-id lookup is unavailable, so an unknown outcome stays pending.
@@ -63,8 +63,8 @@ const leaveUnresolvedIntent = async () => {
   return intent;
 };
 
-const snapshot = (now = '2026-10-27T00:00:00.000Z') => {
-  const result = createFundStateBackup({ paths, now: new Date(now) });
+const snapshot = async (now = '2026-10-27T00:00:00.000Z') => {
+  const result = await createFundStateBackupAsync({ paths, now: new Date(now) });
   assert.equal(result.success, true, JSON.stringify(result));
   return result;
 };
@@ -81,9 +81,9 @@ const attemptPlacement = async () => {
 describe('fund-state snapshots preserve placement intents (#1810)', () => {
   it('restores an unresolved intent after fund-directory loss and the dispatch funnel stays closed', async () => {
     const intent = await leaveUnresolvedIntent();
-    const backup = snapshot();
+    const backup = await snapshot();
     assert.ok(backup.funds[0].files.includes('placement-intents.json'));
-    assert.equal(listFundStateBackups({ paths })[0].placementIntentsCaptured, true);
+    assert.equal((await listFundStateBackupsAsync({ paths }))[0].placementIntentsCaptured, true);
 
     fs.rmSync(fundDir, { recursive: true, force: true });
     assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).length, 0, 'precondition: the safety record is gone');
@@ -111,7 +111,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     writeJson(path.join(fundDir, 'placement-intents.json'), { version: 1, intents: [{
       id: 'dead-1', instanceId: 'dead-process', status: 'dispatching', exchange: EXCHANGE, pair: PAIR, action: 'take_profit', clientOrderId: null, createdAt: 1, updatedAt: 1,
     }] });
-    const backup = snapshot();
+    const backup = await snapshot();
     fs.rmSync(fundDir, { recursive: true, force: true });
     assert.equal((await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths })).success, true);
     assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).map((i) => i.id), ['dead-1']);
@@ -123,7 +123,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       fs.mkdirSync(path.join(fundDir, name), { recursive: true });
       writeJson(path.join(fundDir, name, 'owner.json'), { pid: 1 });
     }
-    const backup = snapshot();
+    const backup = await snapshot();
     assert.deepEqual(backup.funds[0].files.filter((name) => name.includes('.lock')), []);
     const snapshotFund = path.join(dataDir, 'backups', 'fund-state', backup.snapshotId, EXCHANGE, PAIR);
     assert.deepEqual(fs.readdirSync(snapshotFund).filter((name) => name.includes('.lock')), []);
@@ -135,7 +135,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
 
   it('adds snapshot intents to destination intents without clearing either side', async () => {
     const original = await leaveUnresolvedIntent();
-    const backup = snapshot();
+    const backup = await snapshot();
     placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, original.id);
     await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PAIR, async () => { throw unknownError('coid-2'); }, scope);
     const newer = placementIntents.loadPlacementIntents(EXCHANGE, PAIR)[0];
@@ -145,7 +145,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
   });
 
   it('does not clear destination blockers when the snapshot holds no intents file', async () => {
-    const backup = snapshot();
+    const backup = await snapshot();
     assert.equal(backup.funds[0].files.includes('placement-intents.json'), false);
     const intent = await leaveUnresolvedIntent();
 
@@ -154,8 +154,8 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
   });
 
   describe('legacy snapshots without intent capture', () => {
-    const makeLegacy = () => {
-      const backup = snapshot();
+    const makeLegacy = async () => {
+      const backup = await snapshot();
       const manifestFile = path.join(dataDir, 'backups', 'fund-state', backup.snapshotId, 'fund-state-manifest.json');
       const manifest = readJson(manifestFile);
       delete manifest.placementIntentsCaptured;
@@ -164,8 +164,8 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     };
 
     it('is marked and refused before any engine stops, unless explicitly accepted', async () => {
-      const backup = makeLegacy();
-      assert.equal(listFundStateBackups({ paths })[0].placementIntentsCaptured, false);
+      const backup = await makeLegacy();
+      assert.equal((await listFundStateBackupsAsync({ paths }))[0].placementIntentsCaptured, false);
 
       const preflight = checkFundStateRestorePreconditions(backup.snapshotId, EXCHANGE, PAIR, { paths });
       assert.equal(preflight.ok, false);
@@ -180,7 +180,7 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
     });
 
     it('restores accounting on acknowledgement, warns, and keeps the destination blockers', async () => {
-      const backup = makeLegacy();
+      const backup = await makeLegacy();
       const intent = await leaveUnresolvedIntent();
 
       const restored = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true });
@@ -193,10 +193,10 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
 
   it('rejects a snapshot whose intents file is not a valid envelope', async () => {
     await leaveUnresolvedIntent();
-    const backup = snapshot();
+    const backup = await snapshot();
     const file = path.join(dataDir, 'backups', 'fund-state', backup.snapshotId, EXCHANGE, PAIR, 'placement-intents.json');
     writeJson(file, { intents: [{ status: 'unresolved' }] });
-    assert.equal(listFundStateBackups({ paths }).length, 0, 'a snapshot with a malformed row is not a usable recovery point');
+    assert.equal((await listFundStateBackupsAsync({ paths })).length, 0, 'a snapshot with a malformed row is not a usable recovery point');
     const result = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
     assert.equal(result.success, false);
     assert.match(result.error, /malformed row/);
@@ -204,14 +204,14 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
 
   it('refuses to snapshot a corrupt live intents file instead of recording it as empty', async () => {
     fs.writeFileSync(path.join(fundDir, 'placement-intents.json'), '{not json');
-    const result = createFundStateBackup({ paths, now: new Date('2026-10-27T01:00:00.000Z') });
+    const result = await createFundStateBackupAsync({ paths, now: new Date('2026-10-27T01:00:00.000Z') });
     assert.equal(result.success, false);
     assert.match(result.error, /corrupted or unreadable/);
   });
 
   it('rolls intents and accounting back together when the restore fails midway', async () => {
     const original = await leaveUnresolvedIntent();
-    const backup = snapshot();
+    const backup = await snapshot();
     writeJson(path.join(fundDir, 'fill-ledger.json'), ledgerOf('live-newer'));
     writeJson(path.join(fundDir, 'regime-state.json'), { live: true });
     placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, original.id);

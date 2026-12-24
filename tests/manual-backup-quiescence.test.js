@@ -106,10 +106,6 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
       if (pruneFails) throw new Error('Synthetic retention failure');
       return { pruned: 0, remaining: 1 };
     },
-    createFundStateBackup: (options) => {
-      events.push('fund-state');
-      return backup.createFundStateBackup({ ...options, paths });
-    },
     snapshotFundStateBackupAsync: (options) => {
       events.push('fund-state');
       return backup.snapshotFundStateBackupAsync({ ...options, paths });
