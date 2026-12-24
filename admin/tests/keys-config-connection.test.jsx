@@ -24,7 +24,9 @@ it('labels the checked quote currency and announces the same zero-balance result
   })
 
   expect(screen.getByText('Available USDC: 0.00 (quote currency of BTC-USDC) No USDC balance found on this account.')).toBeTruthy()
-  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('✓ Connected to Gemini Available USDC: 0.00 (quote currency of BTC-USDC) No USDC balance found on this account.'))
+  await waitFor(() => expect(
+    screen.getAllByRole('status').some(el => el.textContent === '✓ Connected to Gemini Available USDC: 0.00 (quote currency of BTC-USDC) No USDC balance found on this account.'),
+  ).toBe(true))
   expect(document.body.textContent).not.toContain('$')
 })
 

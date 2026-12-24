@@ -1,12 +1,12 @@
 import { useState } from 'react'
 
-function Chevron({ open }) {
+function Chevron({ open, className = '' }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 20 20"
       fill="currentColor"
-      className={`size-4 shrink-0 text-gray-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+      className={`size-4 shrink-0 text-gray-400 transition-transform duration-150 ${open ? 'rotate-180' : ''} ${className}`}
     >
       <path
         fillRule="evenodd"
@@ -39,18 +39,20 @@ export default function CollapsibleSection({
   const isOpen = pinned || (isControlled ? controlledOpen : uncontrolledOpen)
 
   const handleToggleClick = (event) => {
-    if (isControlled || pinned) {
-      event.preventDefault()
-      if (pinned) return
-      onToggle?.(!isOpen)
-    }
+    event.preventDefault()
+    if (pinned) return
+    const next = !isOpen
+    if (!isControlled) setUncontrolledOpen(next)
+    onToggle?.(next)
   }
 
   const handleNativeToggle = (event) => {
     if (isControlled || pinned) return
     const next = event.currentTarget.open
-    setUncontrolledOpen(next)
-    onToggle?.(next)
+    if (next !== uncontrolledOpen) {
+      setUncontrolledOpen(next)
+      onToggle?.(next)
+    }
   }
 
   if (as === 'button') {
@@ -81,19 +83,17 @@ export default function CollapsibleSection({
 
   return (
     <details
-      open={isControlled || pinned ? isOpen : defaultOpen || undefined}
+      open={isOpen}
       onToggle={handleNativeToggle}
       className={className}
     >
       <summary
         onClick={handleToggleClick}
-        className={`list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-2 cursor-pointer select-none rounded-sm focus-visible:outline-2 focus-visible:outline-blue-500 ${summaryClassName}`}
+        className={`list-none [&::-webkit-details-marker]:hidden flex flex-wrap items-center gap-2 cursor-pointer select-none rounded-sm focus-visible:outline-2 focus-visible:outline-blue-500 ${summaryClassName}`}
       >
-        <span className="flex flex-wrap items-center gap-2 min-w-0">
-          {title}
-          {badge}
-        </span>
-        <Chevron open={isOpen} />
+        {title}
+        {badge}
+        <Chevron open={isOpen} className="ml-auto" />
       </summary>
       <div className={contentClassName}>{children}</div>
     </details>

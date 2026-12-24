@@ -18,7 +18,7 @@ describe('standardized UI primitives', () => {
     expect(saveBtn.disabled).toBe(true)
     expect(saveBtn.className).toContain('bg-blue-600')
     expect(discardBtn.disabled).toBe(true)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('')
 
     rerender(<SaveBar dirty={true} saving={false} onSave={onSave} onDiscard={onDiscard} />)
     expect(screen.getByRole('status').textContent).toBe('Unsaved changes')
@@ -57,16 +57,41 @@ describe('standardized UI primitives', () => {
       )
     }
 
-    const { container: detailsContainer } = render(
-      <CollapsibleSection title="Sentinel Settings">
+    const { container: detailsContainer, rerender: rerenderDetails } = render(
+      <CollapsibleSection title="Sentinel Settings" defaultOpen={true}>
         <p>Details body</p>
       </CollapsibleSection>,
     )
+    const detailsEl = detailsContainer.querySelector('details')
     const summary = detailsContainer.querySelector('summary')
     expect(summary.textContent).not.toMatch(/[▶▼▸▾]/)
     const chevron = summary.querySelector('svg')
     expect(chevron).toBeTruthy()
+    expect(detailsEl.open).toBe(true)
+    expect(chevron.getAttribute('class')).toContain('rotate-180')
+
+    // Uncontrolled click closes even when defaultOpen={true}
+    fireEvent.click(summary)
+    expect(detailsEl.open).toBe(false)
     expect(chevron.getAttribute('class')).not.toContain('rotate-180')
+
+    // Uncontrolled click re-opens and survives pinned toggle without desync
+    fireEvent.click(summary)
+    expect(detailsEl.open).toBe(true)
+    rerenderDetails(
+      <CollapsibleSection title="Sentinel Settings" defaultOpen={true} pinned={true}>
+        <p>Details body</p>
+      </CollapsibleSection>,
+    )
+    fireEvent.click(summary)
+    expect(detailsEl.open).toBe(true)
+    rerenderDetails(
+      <CollapsibleSection title="Sentinel Settings" defaultOpen={true} pinned={false}>
+        <p>Details body</p>
+      </CollapsibleSection>,
+    )
+    expect(detailsEl.open).toBe(true)
+    expect(chevron.getAttribute('class')).toContain('rotate-180')
 
     const { container: btnContainer } = render(<ControlledDemo />)
     const toggle = screen.getByRole('button', { name: /Regime Settings/ })
@@ -123,5 +148,8 @@ describe('standardized UI primitives', () => {
     const { container: defaultContainer } = render(<Card>Default</Card>)
     expect(defaultContainer.firstChild.className).toContain('border-gray-700')
     expect(defaultContainer.firstChild.className).toContain('rounded-lg')
+
+    const { container: borderlessContainer } = render(<Card border="">Borderless</Card>)
+    expect(borderlessContainer.firstChild.className.split(/\s+/)).not.toContain('border')
   })
 })

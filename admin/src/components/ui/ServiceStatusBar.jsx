@@ -50,13 +50,11 @@ export default function ServiceStatusBar({
   const hasConnection = Boolean(CONNECTION_INDICATORS[connectionState])
   return (
     <div className={`flex flex-wrap items-center gap-3 ${className}`}>
-      {(hasService || hasConnection) && (
-        <div role="status" className="flex flex-wrap items-center gap-3 text-xs md:text-sm">
-          {hasService && <ServiceIndicator state={serviceState} label={serviceLabel} />}
-          {hasService && hasConnection && <span aria-hidden="true" className="h-4 w-px bg-gray-700" />}
-          {hasConnection && <ConnectionIndicator state={connectionState} label={connectionLabel} />}
-        </div>
-      )}
+      <div role="status" className="flex flex-wrap items-center gap-3 text-xs md:text-sm empty:hidden">
+        {hasService && <ServiceIndicator state={serviceState} label={serviceLabel} />}
+        {hasService && hasConnection && <span aria-hidden="true" className="h-4 w-px bg-gray-700" />}
+        {hasConnection && <ConnectionIndicator state={connectionState} label={connectionLabel} />}
+      </div>
       {children}
       {actions && <div className={`flex flex-wrap items-center gap-2 ${actionsClassName}`}>{actions}</div>}
     </div>
