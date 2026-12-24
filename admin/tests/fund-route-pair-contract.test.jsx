@@ -129,11 +129,11 @@ it.each([
   expect(document.title).toBe(`${title} - Critical Mass Admin`)
 })
 
-it('links the Systems showcase from the top navigation', async () => {
+it('links the Visual Showcase from the Settings navigation menu', async () => {
   await mount('/')
-  const links = await screen.findAllByRole('link', { name: 'Systems' })
-  expect(links.length).toBeGreaterThan(0)
-  for (const link of links) expect(link.getAttribute('href')).toBe('/systems')
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const link = await screen.findByRole('link', { name: 'Visual Showcase' })
+  expect(link.getAttribute('href')).toBe('/systems')
 })
 
 it('requires a nonempty pair when building a fund query', () => {

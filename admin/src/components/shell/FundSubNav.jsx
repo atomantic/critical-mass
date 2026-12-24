@@ -129,13 +129,13 @@ export default function FundSubNav({
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
       <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6">
         <div className="flex flex-col xl:flex-row xl:items-center gap-0 xl:gap-2">
-          <div className="flex flex-wrap w-full xl:w-auto gap-x-1 gap-y-1 min-w-0">
+          <div className="flex flex-nowrap overflow-x-auto w-full xl:w-auto gap-x-0.5 sm:gap-x-1 min-w-0">
             {!fundsUnavailable && tabs.map(tab => (
               <Link
                 key={tab.path}
                 to={buildPath(tab.path)}
                 aria-current={isActiveTab(tab.path) ? 'page' : undefined}
-                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
+                className={`px-2 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   isActiveTab(tab.path)
                     ? 'text-white border-blue-500'
                     : 'text-gray-400 hover:text-white border-transparent'

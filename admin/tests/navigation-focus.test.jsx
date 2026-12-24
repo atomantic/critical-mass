@@ -156,10 +156,10 @@ it('preserves modified links and does not focus main on ordinary links or browse
     expect(document.activeElement).toBe(link)
   }
   const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
-  const ordinary = within(desktop).getByRole('link', { name: 'Notifications' })
+  const ordinary = within(desktop).getByRole('link', { name: 'Funds' })
   ordinary.focus()
   fireEvent.click(ordinary)
-  await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
+  await waitFor(() => expect(window.location.pathname).toBe('/'))
   expect(document.activeElement).toBe(ordinary)
   act(() => {
     window.history.replaceState({}, '', '/backups')

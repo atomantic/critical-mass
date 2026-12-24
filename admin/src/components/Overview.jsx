@@ -7,6 +7,7 @@ import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
+import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
@@ -384,22 +385,25 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   return (
     <div>
       {exchanges.map(fund => <ObserveFundStatus key={fundKey(fund)} fund={fund} report={report} forget={forget} />)}
-      {/* Header with Add Fund button */}
+      {/* Header with Presets and Add Fund actions */}
       <PageHeader title="Funds" className="mb-4" actions={
-        <Button
-          onClick={onAddFund}
-          variant="primary" size="compact" className="font-medium"
-          title="Create a new trading fund on a supported exchange"
-        >
-          + Add Fund
-        </Button>
+        <>
+          <Link
+            to="/presets"
+            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm transition-colors bg-gray-700 hover:bg-gray-600 text-gray-200 px-3 py-1.5 text-sm font-medium border border-gray-600`}
+            title="Edit global aggressiveness presets"
+          >
+            Presets
+          </Link>
+          <Button
+            onClick={onAddFund}
+            variant="primary" size="compact" className="font-medium"
+            title="Create a new trading fund on a supported exchange"
+          >
+            + Add Fund
+          </Button>
+        </>
       } />
-      <Link to="/presets" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
-        Global Aggressiveness Presets
-      </Link>
-      <Link to="/systems" className="mb-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
-        Celestial visualization showcase
-      </Link>
 
       {fundsError && (
         <RetryBanner message={`Unable to load exchanges: ${fundsError}`} onRetry={load} size="compact" />

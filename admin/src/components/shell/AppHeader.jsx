@@ -1,32 +1,53 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink } from '../../lib/router'
 import { useLocation } from '../../lib/routerContext'
 
-// Top-level section links, rendered in both the desktop bar and the mobile menu.
-const SECTION_LINKS = [
+// Primary trading workspace links shown directly in the desktop bar and under Trading on mobile.
+const PRIMARY_LINKS = [
   { to: '/', label: 'Funds' },
-  { to: '/notifications', label: 'Notifications' },
-  { to: '/backups', label: 'Backups' },
-  { to: '/systems', label: 'Systems' },
   { to: '/updown', label: 'UpDown' },
   { to: '/sentinel', label: 'Sentinel' },
   { to: '/arbitrage', label: 'Arbitrage' },
+]
+
+// Administration links grouped inside the Settings menu on desktop and under Settings on mobile.
+const SETTINGS_LINKS = [
+  { to: '/notifications', label: 'Notifications' },
+  { to: '/backups', label: 'Backups' },
   { to: '/ai', label: 'AI Providers' },
   { to: '/gateway', label: 'Gateway' },
 ]
 
+// Visual showcase link kept reachable as a subtle footer item inside Settings.
+const SHOWCASE_LINK = { to: '/systems', label: 'Visual Showcase' }
+
+const SETTINGS_ALL_LINKS = [...SETTINGS_LINKS, SHOWCASE_LINK]
+
 // First path segments owned by the other sections; every other multi-segment
 // path (/:exchange/:pair/*) is a fund page.
-const NON_FUND_ROOTS = new Set([...SECTION_LINKS.map(({ to }) => to.split('/')[1]).filter(Boolean), 'presets'])
+const NON_FUND_ROOTS = new Set([
+  ...[...PRIMARY_LINKS, ...SETTINGS_ALL_LINKS].map(({ to }) => to.split('/')[1]).filter(Boolean),
+  'presets',
+])
 
 const isFundsPath = (pathname) => {
   const [root, pair] = pathname.split('/').filter(Boolean)
   return !root || root === 'presets' || (!!pair && !NON_FUND_ROOTS.has(root))
 }
 
+const isSettingsPath = (pathname) => {
+  const current = pathname.replace(/\/+$/, '') || '/'
+  return SETTINGS_ALL_LINKS.some(({ to }) => current === to || current.startsWith(`${to}/`))
+}
+
 export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobileSection }) {
   const { pathname } = useLocation()
   const menuButtonRef = useRef(null)
+  const settingsRef = useRef(null)
+  const settingsButtonRef = useRef(null)
+  const [openForPath, setOpenForPath] = useState(null)
+  const settingsOpen = openForPath === pathname
+  const settingsActive = isSettingsPath(pathname)
   const activeFor = (to) => (to === '/' ? isFundsPath(pathname) : undefined)
 
   useEffect(() => {
@@ -42,11 +63,36 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [mobileMenuOpen, onToggleMobileMenu])
 
+  useEffect(() => {
+    if (!settingsOpen) return
+    const handleClickOutside = (event) => {
+      if (!settingsRef.current?.contains(event.target)) {
+        setOpenForPath(null)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpenForPath(null)
+        settingsButtonRef.current?.focus()
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('click', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [settingsOpen])
+
+  const closeSettings = () => setOpenForPath(null)
+  const toggleSettings = () => setOpenForPath(settingsOpen ? null : pathname)
+
   return (
     <header className="bg-gray-800 border-b border-gray-700">
       <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-2 md:py-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 xl:gap-3">
-          {/* Top row: Title + Exchange selector */}
+          {/* Top row: Title + Mobile toggle */}
           <div className="flex items-center justify-between">
             <Link to="/" className="text-lg md:text-2xl font-bold text-white hover:text-gray-200 flex items-center gap-2 whitespace-nowrap min-w-0 shrink">
               <svg viewBox="0 0 32 32" className="w-6 h-6 md:w-8 md:h-8 shrink-0" aria-hidden="true">
@@ -95,9 +141,9 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
             </div>
           </div>
 
-          {/* Bottom row on mobile / Right side on desktop */}
+          {/* Right side on desktop: 4 trading workspaces + Settings dropdown */}
           <nav aria-label="Sections" className="hidden lg:flex items-center justify-end gap-1 xl:gap-4">
-            {SECTION_LINKS.map(({ to, label }) => (
+            {PRIMARY_LINKS.map(({ to, label }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -107,13 +153,77 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
                 {label}
               </NavLink>
             ))}
+
+            <div ref={settingsRef} className="relative">
+              {/* eslint-disable-next-line no-restricted-syntax -- settings navigation disclosure trigger */}
+              <button
+                ref={settingsButtonRef}
+                id="settings-menu-button"
+                type="button"
+                aria-expanded={settingsOpen}
+                aria-haspopup="true"
+                aria-controls="settings-dropdown-panel"
+                onClick={toggleSettings}
+                className={`min-h-11 inline-flex items-center gap-1.5 px-2 xl:px-3 py-1.5 text-xs xl:text-sm hover:text-white transition-colors whitespace-nowrap ${
+                  settingsActive
+                    ? 'text-white underline underline-offset-4 decoration-blue-500'
+                    : settingsOpen
+                      ? 'text-white'
+                      : 'text-gray-400'
+                }`}
+              >
+                <span>Settings</span>
+                <svg
+                  aria-hidden="true"
+                  className={`w-4 h-4 text-gray-400 transition-transform ${settingsOpen ? 'rotate-180' : ''}`}
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              {settingsOpen && (
+                <div
+                  id="settings-dropdown-panel"
+                  aria-labelledby="settings-menu-button"
+                  className="absolute right-0 mt-1.5 w-48 rounded-lg border border-gray-700 bg-gray-800 py-1.5 shadow-xl shadow-black/50 z-50"
+                >
+                  {SETTINGS_LINKS.map(({ to, label }) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      onNavigate={closeSettings}
+                      className={({ isActive }) => `block px-4 py-2 text-sm transition-colors hover:bg-gray-700 hover:text-white ${isActive ? 'bg-gray-700/70 text-white font-medium' : 'text-gray-200'}`}
+                    >
+                      {label}
+                    </NavLink>
+                  ))}
+                  <div className="my-1.5 border-t border-gray-700" role="separator" />
+                  <NavLink
+                    to={SHOWCASE_LINK.to}
+                    onNavigate={closeSettings}
+                    className={({ isActive }) => `block px-4 py-2 text-sm transition-colors hover:bg-gray-700 hover:text-gray-200 ${isActive ? 'bg-gray-700/70 text-white font-medium' : 'text-gray-400'}`}
+                  >
+                    {SHOWCASE_LINK.label}
+                  </NavLink>
+                </div>
+              )}
+            </div>
           </nav>
         </div>
 
-        {/* Mobile menu dropdown */}
+        {/* Mobile menu dropdown: Trading and Settings groups */}
         {mobileMenuOpen && (
           <nav id="mobile-section-nav" aria-label="Sections" className="lg:hidden mt-2 pt-2 border-t border-gray-700 flex flex-col gap-1">
-            {SECTION_LINKS.map(({ to, label }) => (
+            <div className="px-3 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-gray-400">
+              Trading
+            </div>
+            {PRIMARY_LINKS.map(({ to, label }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -124,6 +234,28 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
                 {label}
               </NavLink>
             ))}
+
+            <div className="mt-1 pt-2 border-t border-gray-700 px-3 pb-0.5 text-xs font-semibold uppercase tracking-wider text-gray-400">
+              Settings
+            </div>
+            {SETTINGS_LINKS.map(({ to, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                onNavigate={() => onMobileSection(to)}
+                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700' : 'text-gray-400'}`}
+              >
+                {label}
+              </NavLink>
+            ))}
+            <div className="my-1 border-t border-gray-700/60" role="separator" />
+            <NavLink
+              to={SHOWCASE_LINK.to}
+              onNavigate={() => onMobileSection(SHOWCASE_LINK.to)}
+              className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700' : 'text-gray-400'}`}
+            >
+              {SHOWCASE_LINK.label}
+            </NavLink>
           </nav>
         )}
       </div>

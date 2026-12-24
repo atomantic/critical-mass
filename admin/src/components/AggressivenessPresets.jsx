@@ -50,7 +50,7 @@ export default function AggressivenessPresets() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Aggressiveness Presets" />
+      <PageHeader title="Aggressiveness Presets" backTo="/" backLabel="Back to Funds" />
       <section aria-label="Global presets" className="bg-gray-800 rounded-lg p-4">
         {presetsLoading && !editingPresets && <LoadingState message="Loading presets..." />}
         {presetsError && (
