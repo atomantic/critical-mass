@@ -140,7 +140,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toHaveLength(3)
   expect(JSON.parse(writes[2].body)).toEqual({ force: true })
-  expect(await screen.findByText(/Forced restore done — FORCED past 1 unconfirmed writer/)).toBeTruthy()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/Forced restore done — FORCED past 1 unconfirmed writer/)).toBeTruthy()
 })
 
 it('Cancel on a blocked fund-state restore clears the blocked list so the next dialog starts clean', async () => {
@@ -181,7 +181,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
   const force = screen.getByRole('button', { name: 'Force Restore Anyway' })
   expect(force.disabled).toBe(false)
   fireEvent.click(force)
-  expect(await screen.findByText(/FORCED past 1 unconfirmed writer/)).toBeTruthy()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/FORCED past 1 unconfirmed writer/)).toBeTruthy()
   expect(writes).toHaveLength(2)
   expect(JSON.parse(writes[1].body).force).toBe(true)
 })
@@ -238,7 +238,7 @@ it('a successful restore names its recovery archive and shows the server warning
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
-  expect(await screen.findByText(/saved as backup-pre\.zip; restore that backup to undo\..*UpDown failed to reload restored state: boom/)).toBeTruthy()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/saved as backup-pre\.zip; restore that backup to undo\..*UpDown failed to reload restored state: boom/)).toBeTruthy()
 })
 
 it('a later clean backup dismisses the earlier sticky engine-status warning', async () => {
@@ -250,8 +250,8 @@ it('a later clean backup dismisses the earlier sticky engine-status warning', as
   render(<BackupRestore />)
   const create = await screen.findByRole('button', { name: /Create Backup Now/ })
   fireEvent.click(create)
-  expect(await screen.findByText(/Check engine status before resuming trading/)).toBeTruthy()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/Check engine status before resuming trading/)).toBeTruthy()
   fireEvent.click(create)
-  expect(await screen.findByText(/Backup created: b2\.zip/)).toBeTruthy()
-  expect(screen.queryByText(/Check engine status before resuming trading/)).toBeNull()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/Backup created: b2\.zip/)).toBeTruthy()
+  expect(within(screen.getByTestId('toast-stack')).queryByText(/Check engine status before resuming trading/)).toBeNull()
 })

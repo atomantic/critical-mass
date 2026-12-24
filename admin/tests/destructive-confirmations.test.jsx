@@ -73,7 +73,9 @@ it('provider delete names the default provider, waits for confirmation, and stay
   fail = true
   failMessage = 'Provider is in use by a running prompt'
   fireEvent.click(screen.getByRole('button', { name: 'Delete provider' }))
-  expect((await screen.findByRole('alert')).textContent).toContain(failMessage)
+  await waitFor(() => {
+    expect(screen.getAllByRole('alert').some(el => el.textContent.includes(failMessage))).toBe(true)
+  })
   expect(screen.getByRole('dialog')).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'Delete provider "OpenAI"?' })).toBeTruthy()
   expect(writes).toHaveLength(1)

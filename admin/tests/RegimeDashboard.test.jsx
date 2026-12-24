@@ -111,8 +111,9 @@ describe('RegimeDashboard panel errors', () => {
     fixture.failingPanel = panel
     rerender(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
 
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByRole('heading', { name: `${panel} unavailable` })).toBeTruthy()
+    const heading = await screen.findByRole('heading', { name: `${panel} unavailable` })
+    const alert = heading.closest('[role="alert"]')
+    expect(alert).toBeTruthy()
     expect(within(alert).queryByText(message)).toBeNull()
     fireEvent.click(within(alert).getByRole('button', { name: 'Technical details' }))
     expect(within(alert).getByText(message)).toBeTruthy()
@@ -475,7 +476,9 @@ describe('RegimeDashboard failed reads', () => {
     fixture.status = runningStatus()
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(
+      screen.queryAllByRole('alert').filter(el => !el.textContent.includes('New buys paused')),
+    ).toHaveLength(0))
     expect(fetch.mock.calls.slice(initialCount).map(([url]) => url)).toEqual([
       '/api/coinbase/regime/status?pair=BTC-USDC',
       '/api/coinbase/regime/fills/cycles?pair=BTC-USDC',
@@ -789,7 +792,9 @@ describe('RegimeDashboard candle backfill', () => {
     await renderDashboard()
     await waitFor(() => expect(screen.queryByText('Loading price history...')).toBeNull())
     expect(screen.queryByText(/Price history unavailable/)).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(
+      screen.queryAllByRole('alert').filter(el => !el.textContent.includes('New buys paused')),
+    ).toHaveLength(0)
   })
 })
 

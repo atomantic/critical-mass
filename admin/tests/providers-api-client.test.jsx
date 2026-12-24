@@ -25,7 +25,9 @@ it('joins validation errors when a provider write is rejected', async () => {
   stubProviders(() => reply(400, { errors: ['endpoint is required', 'timeout must be positive'] }))
   render(<AIProviders />)
   fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('endpoint is required; timeout must be positive')
+  await vi.waitFor(() => {
+    expect(screen.getByTestId('toast-live-assertive').textContent).toContain('endpoint is required; timeout must be positive')
+  })
 })
 
 it('says a provider write may have been applied when the reply never arrived', async () => {
@@ -40,7 +42,8 @@ it('accepts a provider write that answers without a body', async () => {
   render(<AIProviders />)
   fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/providers/p1', expect.objectContaining({ method: 'PUT' })))
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByTestId('toast-live-assertive').textContent).toBe('')
+  expect(screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')).toHaveLength(0)
 })
 
 it('highlights Add Provider as primary and explains dependent AI features in the empty state', async () => {

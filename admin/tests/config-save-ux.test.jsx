@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import { describe, expect, it, vi } from 'vitest'
 import { renderFundConfig } from './fixtures/renderFundConfig'
@@ -124,7 +124,7 @@ describe('config save response handling', () => {
     await renderFundConfig(render, config, { onSave })
     if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Dry Run' }) : screen.getByRole('button', { name: /Save Configuration/ }))
-    await screen.findByText(action === 'toggle' ? /Restart the engine to apply it/ : /Save again to retry/)
+    await within(screen.getByTestId('toast-stack')).findByText(action === 'toggle' ? /Restart the engine to apply it/ : /Save again to retry/)
     if (action === 'toggle') expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
     else expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
     expect(onSave).toHaveBeenCalledTimes(1)
@@ -138,7 +138,7 @@ describe('config save response handling', () => {
     await renderFundConfig(render, stored)
     fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
-    await screen.findByText(/Save again to retry/)
+    await within(screen.getByTestId('toast-stack')).findByText(/Save again to retry/)
     stored.regime.minOrderSizeUsdc = 12
     fireEvent.blur(screen.getByLabelText('Min Order Size ($)'))
     // A failed reload keeps the draft, so the save can still be retried.
@@ -170,7 +170,7 @@ describe('config save response handling', () => {
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     fireEvent.change(field, { target: { value: '12' } })
     fireEvent.click(save)
-    await screen.findByText(/Save again to retry/)
+    await within(screen.getByTestId('toast-stack')).findByText(/Save again to retry/)
     expect(save.disabled).toBe(false)
     fireEvent.change(field, { target: { value: retryValue } })
     expect(save.disabled).toBe(false)
@@ -251,7 +251,7 @@ describe('config save response handling', () => {
         // focused text buffer, so the test detects a replaced draft.
         fireEvent.blur(screen.getByLabelText(orderLabel))
         fireEvent.click(screen.getByRole('switch', { name: toggle }))
-        if (outcome === 'persisted-not-applied') await screen.findByText(/Restart the engine to apply it/)
+        if (outcome === 'persisted-not-applied') await within(screen.getByTestId('toast-stack')).findByText(/Restart the engine to apply it/)
         else await screen.findByText(persisted ? `${toggle} saved` : 'Toggle rejected for test')
         expect(onSave).toHaveBeenCalledTimes(persisted ? 1 : 0)
         expect(screen.getByRole('switch', { name: toggle }).getAttribute('aria-checked')).toBe(String(persisted))

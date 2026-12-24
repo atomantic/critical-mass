@@ -40,9 +40,10 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   const health = { exchange: 'coinbase', pair: 'ETH-USD' }
 
   act(() => socket.emit('regime:health', { ...health, mode: 'SAFE', reason: 'REST rate limited' }))
-  const warning = screen.getByText('[coinbase/ETH-USD] Entered SAFE mode').closest('[role="alert"]')
+  const warning = within(screen.getByTestId('toast-stack')).getByText('[coinbase/ETH-USD] Entered SAFE mode').closest('[data-toast-card]')
   expect(warning.classList.contains('bg-yellow-900/90')).toBe(true)
   expect(within(warning).getByText('REST rate limited')).toBeTruthy()
+  expect(screen.getByTestId('toast-live-assertive').textContent).toContain('Entered SAFE mode')
 
   fireEvent.click(screen.getByRole('link', { name: 'Arbitrage', exact: true }))
   await screen.findByRole('heading', { name: 'Arbitrage dashboard' })
@@ -52,11 +53,12 @@ it('shows fund health toasts across routes and releases the listener on unmount'
     socket.emit('regime:health', { ...health, mode: 'AUTH_DENIED', reason: 'IP outside the allowlist' })
     socket.emit('regime:health', { ...health, mode: 'ACTIVE', reason: null })
   })
-  const error = screen.getByText('[coinbase/ETH-USD] API key denied — trading paused').closest('[role="alert"]')
+  const error = within(screen.getByTestId('toast-stack')).getByText('[coinbase/ETH-USD] API key denied — trading paused').closest('[data-toast-card]')
   expect(error.classList.contains('bg-red-900/90')).toBe(true)
   expect(within(error).getByText('IP outside the allowlist')).toBeTruthy()
-  const success = screen.getByText('[coinbase/ETH-USD] Health restored to ACTIVE').closest('[role="alert"]')
+  const success = within(screen.getByTestId('toast-stack')).getByText('[coinbase/ETH-USD] Health restored to ACTIVE').closest('[data-toast-card]')
   expect(success.classList.contains('bg-green-900/90')).toBe(true)
+  expect(screen.getByTestId('toast-live-polite').textContent).toContain('Health restored to ACTIVE')
 
   unmount()
   expect(getRealtimeClient().listeners('regime:health').length).toBe(0)

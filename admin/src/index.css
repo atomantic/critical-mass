@@ -77,6 +77,24 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .animate-bounded-pulse {
+    animation: none !important;
+  }
+}
+
+/* Bounded pulse for critical warning indicators (stops within 4.5s, WCAG 2.2 SC 2.2.2 G11) */
+@keyframes bounded-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.animate-bounded-pulse {
+  animation: bounded-pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) 3;
 }
 
 /* Toast slide-in animation */

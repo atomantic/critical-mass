@@ -1,7 +1,7 @@
 import React from 'react'
 import { TransformStream } from 'node:stream/web'
 import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import BackupRestore from '../src/components/BackupRestore'
 import NotificationsConfig from '../src/components/NotificationsConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -25,7 +25,7 @@ const button = name => screen.getByRole('button', { name, exact: true })
 const click = name => fireEvent.click(button(name))
 const change = (label, value) => fireEvent.change(input(label), { target: { value } })
 const locked = label => input(label).matches(':disabled')
-const toast = text => screen.getByText(text).closest('[role="alert"]')
+const toast = text => within(screen.getByTestId('toast-stack')).getByText(text).closest('[data-toast-card]')
 const configReads = calls => calls.filter(request => request.method === 'GET' && new URL(request.url).pathname === '/api/notifications/config').length
 // Showing the tab again re-reads the notification settings.
 const showTab = () => {

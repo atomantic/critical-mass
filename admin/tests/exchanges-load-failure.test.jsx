@@ -1,7 +1,7 @@
 import React from 'react'
 import { beforeEach, expect, it as baseIt, vi } from 'vitest'
 const it = (name, fn) => baseIt(name, fn, 30000)
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -78,7 +78,7 @@ it('fund created but list refresh fails: success toast, refresh warning, modal c
   fireEvent.change(screen.getByLabelText(/initial capital/i), { target: { value: '100' } })
   refreshDown = true
   fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
-  expect(await screen.findByText(/Fund created: coinbase\/ETH-USDC/)).toBeTruthy()
+  expect(await within(screen.getByTestId('toast-stack')).findByText(/Fund created: coinbase\/ETH-USDC/)).toBeTruthy()
   expect(await screen.findByText('Fund list not refreshed')).toBeTruthy()
   expect(created).toBe(true)
   expect(window.location.pathname).toBe('/coinbase/BTC-USDC/config')

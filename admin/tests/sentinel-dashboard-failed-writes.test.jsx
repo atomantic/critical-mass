@@ -116,7 +116,9 @@ describe('Sentinel dashboard failed writes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Clear alerts' }))
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Storage unavailable')
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Storage unavailable'))).toBe(true)
+    })
     expect(screen.getByText('Test alert')).toBeTruthy()
   })
 

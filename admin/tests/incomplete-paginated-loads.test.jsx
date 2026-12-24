@@ -71,7 +71,9 @@ it('retains matching Sentinel data on later-page failure, blocks Clear-all, and 
   await screen.findByText('Synthetic alert saved')
   mode = 'down'
   fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('Showing the last loaded alerts.')
+  await waitFor(() => {
+    expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Showing the last loaded alerts.'))).toBe(true)
+  })
   expect(screen.getByText('Synthetic alert saved')).toBeTruthy()
   expect(screen.queryByText('Synthetic alert 0')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
@@ -122,7 +124,9 @@ it('trade refresh failure preserves its previous table and summary until a compl
   fireEvent.change(screen.getByLabelText('Cost (Open)'), { target: { value: '10' } })
   fireEvent.change(screen.getByLabelText('Return (Close)'), { target: { value: '20' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Showing the last loaded trades.'))
+  await waitFor(() => expect(
+    screen.getAllByRole('alert').some(el => el.textContent.includes('Showing the last loaded trades.')),
+  ).toBe(true))
   expect(screen.getByText('Note: Saved snapshot')).toBeTruthy()
   expect(screen.getByText('1 trade')).toBeTruthy()
   expect(screen.queryByText('Note: Replacement snapshot')).toBeNull()

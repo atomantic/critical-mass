@@ -107,7 +107,7 @@ describe('Sentinel dashboard settings', () => {
     await openSettings()
     change('Poll Interval', '0.5')
     save()
-    expect(screen.getByRole('alert').textContent).toContain('between 1 minute and 24 hours')
+    expect(screen.getAllByRole('alert').some(el => el.textContent.includes('between 1 minute and 24 hours'))).toBe(true)
     expect(write).not.toHaveBeenCalled()
     change('Poll Interval', '5')
     change('Max Alerts Retained', '0')

@@ -156,7 +156,7 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
   expect(screen.queryByText(probeError)).toBeNull()
   fireEvent.click(within(alertBanner).getByRole('button', { name: 'Show details' }))
   expect(within(alertBanner).getByText(probeError)).toBeTruthy()
-  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(screen.getAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')).toHaveLength(1)
   expect(statusReads()).toBe(2)
   expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
   expectOrderActions()
@@ -406,13 +406,17 @@ describe('mutation/socket status ordering', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reset cycle & resume buying' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     emitStatus(stoppedStatus(61000))
-    expect((await screen.findByRole('alert')).textContent).toContain('Engine status timed out')
-    expect(screen.getByRole('alert').textContent).toContain('Showing last good data (stale)')
+    await waitFor(() => {
+      const errorAlert = screen.queryAllByRole('alert').find(el => el.textContent.includes('Engine status timed out'))
+      expect(errorAlert?.textContent).toContain('Showing last good data (stale)')
+    })
     expectNoRunningPanels()
     statusResponse = null
     httpStatus = stoppedStatus(62000)
     fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(
+      screen.queryAllByRole('alert').some(el => el.textContent.includes('Engine status timed out')),
+    ).toBe(false))
     expect(screen.getByText('Engine Stopped')).toBeTruthy()
     expectNoRunningPanels()
   })

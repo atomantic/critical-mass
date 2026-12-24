@@ -13,6 +13,13 @@ const TONE_STYLES = {
   },
 }
 
+const TITLE_TONE_STYLES = {
+  error: 'text-red-300',
+  warning: 'text-yellow-300',
+  success: 'text-green-300',
+  info: 'text-blue-300',
+}
+
 const SIZE_STYLES = {
   standard: 'p-3 rounded-lg',
   compact: 'p-2 rounded-sm text-xs',
@@ -22,6 +29,9 @@ export default function StatusAlert({
   tone = 'info',
   variant = 'banner',
   size = 'standard',
+  icon,
+  title,
+  description,
   action,
   className = '',
   children,
@@ -30,8 +40,12 @@ export default function StatusAlert({
   const role = tone === 'error' || tone === 'warning' ? 'alert' : 'status'
   const variantTones = TONE_STYLES[variant] ?? TONE_STYLES.banner
   const toneClass = variantTones[tone] ?? variantTones.info
+  const hasRichSlots = Boolean(icon || title || description)
   const layoutClass = variant === 'banner'
-    ? [SIZE_STYLES[size] ?? SIZE_STYLES.standard, action && 'flex items-center justify-between gap-3'].filter(Boolean).join(' ')
+    ? [
+      SIZE_STYLES[size] ?? SIZE_STYLES.standard,
+      action ? 'flex items-center justify-between gap-3' : hasRichSlots && 'flex items-center gap-3',
+    ].filter(Boolean).join(' ')
     : action ? 'flex items-center justify-between gap-2' : ''
 
   return (
@@ -40,8 +54,24 @@ export default function StatusAlert({
       className={[layoutClass, toneClass, className].filter(Boolean).join(' ')}
       {...props}
     >
-      {action ? <span>{children}</span> : children}
-      {action}
+      {hasRichSlots ? (
+        <>
+          <div className="flex items-center gap-3 min-w-0">
+            {icon && <span className="shrink-0" aria-hidden="true">{icon}</span>}
+            <div className="min-w-0">
+              {title && <div className={`font-medium text-sm ${TITLE_TONE_STYLES[tone] ?? ''}`}>{title}</div>}
+              {description && <div className="text-gray-400 text-xs mt-0.5">{description}</div>}
+              {children}
+            </div>
+          </div>
+          {action}
+        </>
+      ) : (
+        <>
+          {action ? <span>{children}</span> : children}
+          {action}
+        </>
+      )}
     </div>
   )
 }

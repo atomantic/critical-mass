@@ -1,6 +1,6 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { act, fireEvent, screen, cleanup as unmountRendered } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -80,7 +80,9 @@ it('submits Retry recovery for the existing trade and reports a refusal without 
   click('Retry recovery')
   change('Recovery Buy Limit Price (USDC)', '94000')
   click('Place Recovery Buy')
-  expect((await screen.findByRole('alert')).textContent).toMatch(/INSUFFICIENT_FUNDS/)
+  await waitFor(() => {
+    expect(screen.getAllByRole('alert').some(el => /INSUFFICIENT_FUNDS/.test(el.textContent))).toBe(true)
+  })
   expect(await writes(api)[0].json()).toEqual({ recoveryBuyPrice: 94000 })
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
   expect(button('Link replacement')).toBeTruthy()
@@ -109,7 +111,9 @@ it('shows a failed status check on a pending row and keeps Check Status availabl
     status: 'buy_pending', lastCheck: null, recoveryAttempts: [{ orderId: 'buy-order-1', outcome: null }],
   })), { [check]: { success: false, error: 'Failed to check buy order: 503 upstream' } })
   click('Check Status')
-  expect((await screen.findByRole('alert')).textContent).toMatch(/503 upstream/)
+  await waitFor(() => {
+    expect(screen.getAllByRole('alert').some(el => /503 upstream/.test(el.textContent))).toBe(true)
+  })
   expect(button('Check Status')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
 })
