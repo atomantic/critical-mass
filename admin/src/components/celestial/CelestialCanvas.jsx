@@ -26,13 +26,16 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
         camera={{ position: [0, 8, 12], fov: 45, near: 0.1, far: 100 }}
         gl={{ antialias: false, alpha: false }}
         frameloop={frameloop}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, invalidate }) => {
           gl.setClearColor('#0f0f14')
           canvasRef.current = gl.domElement
           gl.domElement.setAttribute('role', 'img')
           gl.domElement.setAttribute('aria-label', label)
           if (describedBy) gl.domElement.setAttribute('aria-describedby', describedBy)
-          attachCanvas(gl.domElement)
+          attachCanvas(gl.domElement, () => {
+            gl.setClearColor('#0f0f14')
+            invalidate()
+          })
         }}
       >
         <CelestialScene

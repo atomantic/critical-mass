@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Each Body Types card on /systems animates its own body again, but only once
 // seen, only while visible, and never under reduced motion.
-const state = vi.hoisted(() => ({ canvas: { active: true, nearView: true }, reducedMotion: false, canvases: [] }))
+const state = vi.hoisted(() => ({ canvas: { active: true, nearView: true }, reducedMotion: false, canvases: [], clearColorCalls: [], invalidateCount: 0 }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
@@ -15,7 +15,10 @@ vi.mock('@react-three/fiber', () => ({
       const domElement = document.createElement('canvas')
       hostRef.current?.appendChild(domElement)
       state.canvases.push(domElement)
-      onCreated?.({ gl: { setClearColor() {}, domElement } })
+      onCreated?.({
+        gl: { setClearColor(color) { state.clearColorCalls.push(color) }, domElement },
+        invalidate() { state.invalidateCount += 1 },
+      })
       return () => { domElement.remove() }
     }, []) // eslint-disable-line react-hooks/exhaustive-deps
     return (
@@ -49,6 +52,8 @@ beforeEach(() => {
   state.canvas = { active: true, nearView: true }
   state.reducedMotion = false
   state.canvases.length = 0
+  state.clearColorCalls.length = 0
+  state.invalidateCount = 0
 })
 afterEach(() => cleanup())
 
@@ -118,9 +123,14 @@ it('handles WebGL context loss and restoration on the showcase canvas while keep
   fireEvent(details, new Event('toggle'))
   expect(screen.getByRole('table', { name: 'Celestial bodies (10)' })).toBeTruthy()
 
-  // Automatic restoration clears the fallback notice.
+  // Automatic restoration clears the fallback notice, restores clear color, and invalidates demand frames.
+  const clearBefore = state.clearColorCalls.length
+  const invalidateBefore = state.invalidateCount
   act(() => { showcaseCanvas.dispatchEvent(new Event('webglcontextrestored')) })
   expect(within(showcaseRegion).queryByRole('alert')).toBeNull()
+  expect(state.clearColorCalls.length).toBe(clearBefore + 1)
+  expect(state.clearColorCalls.at(-1)).toBe('#0f0f14')
+  expect(state.invalidateCount).toBe(invalidateBefore + 1)
 
   // Clicking Reload 3D view remounts the canvas with a fresh DOM element.
   act(() => { showcaseCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })) })

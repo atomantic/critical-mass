@@ -15,7 +15,7 @@ export default function useWebGLContextRecovery(mounted = true) {
     cleanupRef.current = null
   }, [])
 
-  const attachCanvas = useCallback((domElement) => {
+  const attachCanvas = useCallback((domElement, onRestored) => {
     detach()
     if (!domElement?.addEventListener) return
 
@@ -25,6 +25,7 @@ export default function useWebGLContextRecovery(mounted = true) {
     }
     const handleContextRestored = () => {
       setContextLost(false)
+      onRestored?.()
     }
 
     domElement.addEventListener('webglcontextlost', handleContextLost, false)

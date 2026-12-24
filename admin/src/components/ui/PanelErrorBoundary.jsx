@@ -1,6 +1,7 @@
 import { Component, Fragment } from 'react'
 import Button from './Button'
 import Card from './Card'
+import { TOUCH_TARGET_RESET } from './touchTarget'
 
 let nextDetailsId = 1
 
@@ -41,7 +42,8 @@ export default class PanelErrorBoundary extends Component {
       <Card
         role="alert"
         padding="p-0"
-        className="border border-red-900/60 overflow-hidden shadow-xs"
+        border="border-red-900/60"
+        className="overflow-hidden shadow-xs"
       >
         <div className="bg-red-950/25 px-5 py-4 flex items-start justify-between gap-4">
           <div className="space-y-1 min-w-0">
@@ -80,7 +82,7 @@ export default class PanelErrorBoundary extends Component {
             aria-expanded={detailsOpen}
             aria-controls={this.detailsId}
             onClick={this.toggleDetails}
-            className="flex items-center gap-1.5 text-xs font-medium text-gray-400 hover:text-gray-200 transition-colors"
+            className={`min-h-11 ${TOUCH_TARGET_RESET} flex items-center gap-1.5 text-xs font-medium text-gray-400 hover:text-gray-200 transition-colors`}
           >
             <span>Technical details</span>
             <svg

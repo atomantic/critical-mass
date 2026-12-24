@@ -131,9 +131,12 @@ const TierPreview = ({ tier, body }) => {
             camera={TIER_CARD_CAMERA}
             frameloop={paused ? 'demand' : 'always'}
             gl={TIER_CARD_GL}
-            onCreated={({ gl }) => {
+            onCreated={({ gl, invalidate }) => {
               gl.setClearColor(CANVAS_BG)
-              attachCanvas(gl.domElement)
+              attachCanvas(gl.domElement, () => {
+                gl.setClearColor(CANVAS_BG)
+                invalidate()
+              })
             }}
           >
             <Suspense fallback={null}>
@@ -226,10 +229,13 @@ const Systems = () => {
             camera={SHOWCASE_CAMERA}
             frameloop={paused ? 'demand' : 'always'}
             gl={{ antialias: false, alpha: false }}
-            onCreated={({ gl }) => {
+            onCreated={({ gl, invalidate }) => {
               gl.setClearColor(CANVAS_BG)
               gl.domElement?.setAttribute?.('aria-describedby', summaryId)
-              attachShowcaseCanvas(gl.domElement)
+              attachShowcaseCanvas(gl.domElement, () => {
+                gl.setClearColor(CANVAS_BG)
+                invalidate()
+              })
             }}
           >
             <Suspense fallback={null}>
