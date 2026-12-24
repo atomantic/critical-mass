@@ -32,9 +32,10 @@ RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
 # zip/unzip are used by src/backup/backup-service.js for archive create/restore.
 # The OpenSSL minimums pull in the fix for CVE-2026-124709 ahead of the base image.
-# BusyBox and its installed subpackages need the fix for CVE-2026-140044.
+# BusyBox and its installed subpackages need the fixes for CVE-2026-140044,
+# CVE-2026-38754, and CVE-2026-124747.
 RUN apk add --no-cache zip unzip 'zlib>=1.4-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
+    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs

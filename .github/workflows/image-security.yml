@@ -72,6 +72,7 @@ jobs:
         env:
           PLATFORM: linux/${{ matrix.arch }}
         run: |
+          cat trivy-results.txt
           {
             printf '### Fixable HIGH and CRITICAL vulnerabilities (%s)\n\n```text\n' "$PLATFORM"
             cat trivy-results.txt
