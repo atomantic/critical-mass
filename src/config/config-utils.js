@@ -9,9 +9,9 @@
 const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('./regime-preset-contract');
 const { createNotificationSettings, NOTIFICATION_DEFAULTS } = require('./settings/notification');
 const { createAggressivenessSettings } = require('./settings/aggressiveness');
-const { createBackupSettings, BACKUP_INTERVAL_BOUNDS } = require('./settings/backup');
+const { createBackupSettings } = require('./settings/backup');
 const { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS } = require('./settings/updown');
-const { createSentinelSettings, SENTINEL_DEFAULTS, SENTINEL_POLL_INTERVAL_BOUNDS, SENTINEL_MAX_ALERTS_BOUNDS } = require('./settings/sentinel');
+const { createSentinelSettings, SENTINEL_DEFAULTS } = require('./settings/sentinel');
 const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('./settings/arbitrage');
 const fs = require('fs');
 const { atomicWriteSync } = require('../storage/durable-write');
@@ -63,7 +63,6 @@ const {
   DEFAULTS,
   REGIME_DEFAULTS,
   GLOBAL_DEFAULTS,
-  EXCHANGE_LEVEL_KEYS,
   CONFIG_FORMAT_KEY,
   CONFIG_FORMAT_VERSION,
   LEGACY_CELESTIAL_FLAG,
@@ -71,10 +70,7 @@ const {
   PAIR_RE,
   STRICT_PAIR_RE,
   GLOBAL_SECRET_KEYS,
-  GLOBAL_PORTABLE_SECTION_KEYS,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
-  omitExcludedGlobals,
-  deepMerge,
   isMultiExchangeConfig,
   normalizeToMultiExchange,
   normalizeExchangeBlock,
@@ -826,7 +822,6 @@ module.exports = {
   withConfigWriteLock,
   withConfigWriteLockAsync,
   toStoredConfig,
-  BACKUP_INTERVAL_BOUNDS,
   loadConfig,
   mutateConfig,
   mutateConfigAsync,
@@ -877,8 +872,6 @@ module.exports = {
   getSentinelConfig,
   updateSentinelConfigAsync,
   SENTINEL_DEFAULTS,
-  SENTINEL_POLL_INTERVAL_BOUNDS,
-  SENTINEL_MAX_ALERTS_BOUNDS,
   // Cross-pair arbitrage monitor
   getArbitrageConfig,
   updateArbitrageConfigAsync,
@@ -894,19 +887,15 @@ module.exports = {
   getFundStateConflict,
   writeUserConfigFile,
   USER_CONFIG_FILE,
-  deepMerge,
   resolveBaseConfigFile,
   // Global section classification
   GLOBAL_SECRET_KEYS,
-  GLOBAL_PORTABLE_SECTION_KEYS,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
   // Secret handling
   maskSecret,
   isMaskedSecret,
   resolveFundConfig,
   resolveRegimeConfig,
-  EXCHANGE_LEVEL_KEYS,
-  omitExcludedGlobals,
   PAIR_RE,
   STRICT_PAIR_RE,
 };
