@@ -1,6 +1,7 @@
 import RetryBanner from './ui/RetryBanner'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import ConfirmDialog from './ui/ConfirmDialog'
 import { inputClassName } from './ui/FormControls'
 import ModalDialog from './ui/ModalDialog'
 import { memo, useState, useEffect, useRef, useId } from 'react'
@@ -16,8 +17,9 @@ const EXCHANGE_LABELS = { coinbase: 'Coinbase', gemini: 'Gemini', cryptocom: 'Cr
 // and label can never disagree on tone. `terminal` (from useLogStream) is
 // set once the PM2 log child for this process stops on its own — a clean
 // exit is a mild "Stopped", an error/crash reads as a red alert.
-const describeStatus = (subscribed, terminal) => {
+const describeStatus = (subscribed, terminal, error) => {
   if (subscribed) return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
+  if (error) return { text: `Error: ${error.message || 'stream failed'}`, dotClass: 'bg-red-500', textClass: 'text-red-400' }
   if (!terminal) return { text: 'Disconnected', dotClass: 'bg-gray-500', textClass: 'text-gray-400' }
   if (terminal.reason === 'exited') return { text: 'Stopped', dotClass: 'bg-yellow-500', textClass: 'text-yellow-400' }
   const text = terminal.reason === 'error'
@@ -41,7 +43,8 @@ export default function LogViewer({ processName, exchange }) {
   const tailSelectId = useId()
   const [tailLines, setTailLines] = useState(500)
   const [fullscreen, setFullscreen] = useState(false)
-  const { logs, subscribed, clear, flush, flushing, flushResult, terminal, retry } = useLogStream(processName, { lines: tailLines })
+  const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
+  const { logs, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry } = useLogStream(processName, { lines: tailLines })
   const { addToast } = useToast()
   const containerRef = useRef(null)
   const autoScrollRef = useRef(true)
@@ -79,7 +82,19 @@ export default function LogViewer({ processName, exchange }) {
     autoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50
   }
 
-  const status = describeStatus(subscribed, terminal)
+  const status = describeStatus(subscribed, terminal, error)
+  const hasStreamError = Boolean(error) || (Boolean(terminal) && terminal.reason !== 'exited')
+  const flushDisabled = flushing || !connected
+  const flushTitle = !connected
+    ? 'Reconnect to the gateway to flush logs'
+    : flushing
+      ? 'Log flush in progress'
+      : `Permanently truncate saved logs for ${processName}`
+  const confirmFlushOpen = confirmFlushProcess === processName
+  const handleConfirmFlush = () => {
+    setConfirmFlushProcess(null)
+    flush()
+  }
   const exchangeLabel = exchange ? (EXCHANGE_LABELS[exchange] || exchange) : null
   const logRegionLabel = exchangeLabel
     ? `${exchangeLabel} exchange engine log output`
@@ -118,13 +133,13 @@ export default function LogViewer({ processName, exchange }) {
           {/* Streaming status */}
           <RetryBanner
             variant="inline"
-            role="status"
+            role={hasStreamError ? 'alert' : 'status'}
             className="text-xs"
             message={<span className="inline-flex items-center gap-1.5">
               <span aria-hidden="true" className={`w-2 h-2 rounded-full ${status.dotClass}`} />
               <span className={status.textClass}>{status.text}</span>
             </span>}
-            onRetry={!subscribed && terminal ? retry : undefined}
+            onRetry={!subscribed && (error || terminal) ? retry : undefined}
             size="xs"
           />
 
@@ -136,8 +151,9 @@ export default function LogViewer({ processName, exchange }) {
           </Button>
 
           <Button
-            onClick={flush}
-            disabled={flushing}
+            onClick={() => setConfirmFlushProcess(processName)}
+            disabled={flushDisabled}
+            title={flushTitle}
             variant="warning" size="xs"
           >
             {flushing ? 'Flushing...' : 'Flush'}
@@ -165,7 +181,7 @@ export default function LogViewer({ processName, exchange }) {
       >
         {logs.length === 0 ? (
           <div className="text-gray-400 text-center py-8">
-            {subscribed ? 'Waiting for log output...' : terminal ? status.text : exchangeLabel ? `Connecting to the shared ${exchangeLabel} exchange engine log...` : `Connecting to ${processName}...`}
+            {subscribed ? 'Waiting for log output...' : (error || terminal) ? status.text : exchangeLabel ? `Connecting to the shared ${exchangeLabel} exchange engine log...` : `Connecting to ${processName}...`}
           </div>
         ) : (
           logs.map((entry) => <LogRow key={entry.id} entry={entry} />)
@@ -174,17 +190,39 @@ export default function LogViewer({ processName, exchange }) {
     </div>
   )
 
-  return fullscreen ? (
-    <ModalDialog
-      fullscreen
-      ariaLabel={fullscreenDialogLabel}
-      onClose={() => setFullscreen(false)}
-    >
-      {logContent}
-    </ModalDialog>
-  ) : (
-    <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
-      {logContent}
-    </div>
+  const flushDialog = confirmFlushOpen && (
+    <ConfirmDialog
+      title={`Flush logs for ${processName}?`}
+      description={
+        <>
+          This permanently truncates the saved PM2 log files for{' '}
+          <span className="font-mono text-gray-100">{processName}</span>. Flushed logs cannot be recovered.
+        </>
+      }
+      confirmLabel="Flush logs"
+      onConfirm={handleConfirmFlush}
+      onClose={() => setConfirmFlushProcess(null)}
+      confirmDisabled={!connected || flushing}
+      error={!connected ? 'Disconnected from the gateway. Reconnect before flushing logs.' : ''}
+    />
+  )
+
+  return (
+    <>
+      {fullscreen ? (
+        <ModalDialog
+          fullscreen
+          ariaLabel={fullscreenDialogLabel}
+          onClose={() => setFullscreen(false)}
+        >
+          {logContent}
+        </ModalDialog>
+      ) : (
+        <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+          {logContent}
+        </div>
+      )}
+      {flushDialog}
+    </>
   )
 }
