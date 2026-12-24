@@ -41,6 +41,7 @@ const stoppedEmpty = () => ({ isRunning: false, lifecycle: { lifecycle: 'active'
 function serveDashboard({ status, dcaState }) {
   const posted = []
   mockApi([
+    'GET /api/coinbase/keys',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
@@ -61,7 +62,7 @@ function serveDashboard({ status, dcaState }) {
     if (url.includes('/api/coinbase/state')) return dcaState
     return {}
   })
-  render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+  render(<BrowserRouter><RegimeDashboard exchange="coinbase" pair="BTC-USDC" /></BrowserRouter>)
   return posted
 }
 

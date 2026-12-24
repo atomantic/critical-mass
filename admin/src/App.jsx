@@ -267,7 +267,13 @@ function AppContent() {
                       previous fund. */}
                   {isFundRoute && (<>
                     <Route path={routePaths.fund} element={
-                      <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
+                      <RegimeDashboard
+                        key={`${currentExchange}-${currentPair}`}
+                        exchange={currentExchange}
+                        pair={currentPair}
+                        onStart={fundActions.start}
+                        starting={fundActions.pendingAction === 'start'}
+                      />
                     } />
                     <Route path={routePaths.transactions} element={
                       <TransactionsRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />

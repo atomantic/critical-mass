@@ -190,7 +190,7 @@ export default function AIProviders() {
           <Button variant="secondary" onClick={handleLoadSamples}>
             {loadingSamples ? 'Loading...' : 'Load Samples'}
           </Button>
-          <Button variant="secondary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
+          <Button variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
             Add Provider
           </Button>
       </>} />
@@ -402,9 +402,12 @@ export default function AIProviders() {
         ))}
 
         {providersLoaded && providers.length === 0 && (
-          <div className="text-center py-12 text-gray-400">
-            <p>No providers configured.</p>
-            <Button className="mt-3" onClick={handleLoadSamples}>
+          <div className="bg-gray-800 border border-gray-700 rounded-xl p-8 text-center max-w-xl mx-auto">
+            <p className="text-base font-medium text-white">No providers configured.</p>
+            <p className="text-sm text-gray-400 mt-2">
+              Configured providers power <span className="text-gray-200">Sentinel AI classification</span> and <span className="text-gray-200">UpDown Vision</span>. Add an API provider above or load sample presets to enable these features.
+            </p>
+            <Button variant="secondary" className="mt-5" onClick={handleLoadSamples}>
               Load Sample Providers
             </Button>
           </div>
