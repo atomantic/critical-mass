@@ -21,6 +21,7 @@ import {
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import AlertBanner from './components/sentinel/AlertBanner'
+import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
 import { ToastProvider } from './components/ui/Toast'
 import { useToast } from './components/useToast'
@@ -293,6 +294,7 @@ function AppContent() {
         {/* Global Offline Banner */}
         <RealtimeOfflineBanner wsConnected={wsConnected} />
 
+        <SentinelProvider isSentinelRoute={Boolean(matchPath(routePaths.sentinel, location.pathname))}>
         {/* Global Alert Banner */}
         <AlertBanner />
 
@@ -421,6 +423,7 @@ function AppContent() {
           )}
           </FundConnectivityContext>
         </main>
+        </SentinelProvider>
       </div>
   )
 }

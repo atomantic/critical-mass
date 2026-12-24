@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 const baseConfig = {
-  feeds: [],
+  feeds: [{ name: 'Market News', url: 'https://news.example/rss', enabled: true }],
   pollIntervalMs: 300_000,
   maxAlerts: 200,
   aiClassification: { enabled: false, maxPerHour: 0 },
@@ -37,5 +37,101 @@ describe('Sentinel dashboard Force Poll', () => {
     render(<SentinelDashboard />)
     const button = await screen.findByRole('button', { name: 'Force Poll' })
     expect(button.disabled).toBe(false)
+  })
+
+  it('updates status from POST /api/sentinel/poll without calling GET /api/sentinel/status and preserves config', async () => {
+    let pollTriggered = false
+    const api = mockApi([
+      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/status',
+      'POST /api/sentinel/poll',
+    ], async (url, options) => {
+      if (url === '/api/sentinel/status') {
+        return jsonReply({
+          running: true,
+          pollCount: 3,
+          totalAlerts: 1,
+          activeAlerts: 1,
+          criticalAlerts: 0,
+          warningAlerts: 1,
+          config: { ...baseConfig, enabled: true },
+        })
+      }
+      if (url === '/api/sentinel/poll' && options?.method === 'POST') {
+        pollTriggered = true
+        // Mirrors real gateway response: includes monitor status + acquisition, omits `config`.
+        return jsonReply({
+          success: true,
+          acquisition: 'healthy',
+          running: true,
+          pollCount: 4,
+          totalAlerts: 2,
+          activeAlerts: 2,
+          criticalAlerts: 1,
+          warningAlerts: 1,
+          feedState: 'healthy',
+        })
+      }
+      return jsonReply({
+        items: pollTriggered
+          ? [
+            { id: 'c1', severity: 'critical', title: 'New critical alert', dismissed: false },
+            { id: 'w1', severity: 'warning', title: 'Existing warning', dismissed: false },
+          ]
+          : [{ id: 'w1', severity: 'warning', title: 'Existing warning', dismissed: false }],
+      })
+    })
+
+    render(<SentinelDashboard />)
+    await screen.findByText('Polls: 3')
+    await screen.findByText('Market News')
+
+    const statusCallsBefore = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status').length
+    expect(statusCallsBefore).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))
+
+    await screen.findByText('Polls: 4')
+    await screen.findByText('New critical alert')
+    expect(screen.getByText('Alerts: 2')).toBeTruthy()
+    expect(screen.getByText('Active: 2')).toBeTruthy()
+    // status.config must remain intact (feeds and enabled state preserved).
+    expect(screen.getByText('Market News')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Disable service' })).toBeTruthy()
+    // No trailing GET /api/sentinel/status call after POST /api/sentinel/poll.
+    const statusCallsAfter = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status').length
+    expect(statusCallsAfter).toBe(statusCallsBefore)
+  })
+
+  it('opens Clear all confirmation using loaded allAlerts without extra /api/sentinel/alerts requests', async () => {
+    const seededAlerts = [
+      { id: 'c1', severity: 'critical', title: 'Critical 1', dismissed: false },
+      { id: 'w1', severity: 'warning', title: 'Warning 1', dismissed: false },
+      { id: 'i1', severity: 'info', title: 'Info 1', dismissed: true },
+    ]
+    const api = mockApi([
+      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/status',
+    ], async (url) => {
+      if (url === '/api/sentinel/status') {
+        return jsonReply({ running: true, config: { ...baseConfig, enabled: true } })
+      }
+      return jsonReply({ items: seededAlerts, total: seededAlerts.length })
+    })
+
+    render(<SentinelDashboard />)
+    await screen.findByText('Critical 1')
+
+    // Filter down to critical only; Clear all must still count all 3 alerts and 2 undismissed.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'critical' } })
+    const alertCallsBefore = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
+    expect(alertCallsBefore).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
+
+    expect(await screen.findByRole('heading', { name: 'Clear all 3 alerts?' })).toBeTruthy()
+    expect(screen.getByText(/including 2 undismissed/)).toBeTruthy()
+    const alertCallsAfter = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
+    expect(alertCallsAfter).toBe(alertCallsBefore)
   })
 })
