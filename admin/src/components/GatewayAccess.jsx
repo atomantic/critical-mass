@@ -18,6 +18,7 @@ export default function GatewayAccess() {
   const [validationError, setValidationError] = useState(null)
   const notify = useNotify()
   const [confirmRestart, setConfirmRestart] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
 
   const handleRestart = async () => {
     const res = await apiPost('/api/gateway/restart')
@@ -51,10 +52,19 @@ export default function GatewayAccess() {
   }
 
   const handleSignOut = async () => {
-    // The server answers 204, so an empty reply is the success case.
-    const result = await apiDelete('/api/auth/session', { allowEmpty: true })
-    if (result.ok) window.location.reload()
-    else notify('error', `Sign out failed: ${result.error}`)
+    setSigningOut(true)
+    try {
+      // The server answers 204, so an empty reply is the success case.
+      const result = await apiDelete('/api/auth/session', { allowEmpty: true })
+      if (result.ok) {
+        window.location.reload()
+        return
+      }
+      notify('error', `Sign out failed: ${result.error}`)
+      setSigningOut(false)
+    } catch {
+      setSigningOut(false)
+    }
   }
 
   return (
@@ -62,10 +72,7 @@ export default function GatewayAccess() {
       <PageHeader
         title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
         documentTitle="Gateway access"
-        description={<>
-          Gateway APIs always require operator authentication. The password is stored as a hash in <code className="text-gray-300">data/operator-auth.json</code>, not as an environment variable.
-          {' '}Authenticated browsers stay signed in for 30 days after each visit.
-        </>}
+        description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
       />
 
       <Card>
@@ -124,6 +131,7 @@ export default function GatewayAccess() {
             <Button
               type="button"
               onClick={handleSignOut}
+              loading={signingOut}
               variant="secondary" size="compact" className="ml-auto"
             >
               Sign out
@@ -154,7 +162,7 @@ export default function GatewayAccess() {
           onConfirm={handleRestart}
           onClose={() => setConfirmRestart(false)}
         >
-          This restarts the Critical Mass gateway server (critical-mass) via PM2. Active dashboards will briefly disconnect.
+          This restarts the Critical Mass gateway server. Active dashboards will briefly disconnect and reconnect automatically.
         </DestructiveConfirmation>
       )}
 

@@ -18,6 +18,7 @@ export default function WorkspaceTabs({
   activeTab,
   onChange,
   idPrefix = 'workspace-tab',
+  panelsMounted = true,
   trailing = null,
   className = '',
 }) {
@@ -52,8 +53,8 @@ export default function WorkspaceTabs({
               id={`${idPrefix}-${tab.id}`}
               type="button"
               role="tab"
-              aria-selected={isActive}
-              aria-controls={`${idPrefix}-panel-${tab.id}`}
+              aria-selected={panelsMounted ? isActive : false}
+              aria-controls={panelsMounted ? `${idPrefix}-panel-${tab.id}` : undefined}
               tabIndex={isActive ? 0 : -1}
               onClick={() => onChange(tab.id)}
               onKeyDown={event => handleKeyDown(event, index)}

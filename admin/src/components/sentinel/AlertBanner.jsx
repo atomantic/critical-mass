@@ -118,14 +118,31 @@ export default function AlertBanner() {
   const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
-  // while visible; otherwise it permanently covers the last rows of the page.
+  // and publish --alert-banner-height while visible; otherwise it covers the
+  // last rows of the page and bottom-right toasts overlap its action controls.
   // A layout effect applies it in the banner's own commit, so no frame (or
-  // test observing the committed banner) sees the banner without its padding.
+  // test observing the committed banner) sees the banner without its offset.
   useLayoutEffect(() => {
     if (!visible) return undefined
-    const prev = document.body.style.paddingBottom
-    document.body.style.paddingBottom = `${bannerRef.current?.offsetHeight || 40}px`
-    return () => { document.body.style.paddingBottom = prev }
+    const prevPadding = document.body.style.paddingBottom
+    const prevHeightVar = document.documentElement.style.getPropertyValue('--alert-banner-height')
+    const syncHeight = () => {
+      const height = bannerRef.current?.offsetHeight || 40
+      document.body.style.paddingBottom = `${height}px`
+      document.documentElement.style.setProperty('--alert-banner-height', `${height}px`)
+    }
+    syncHeight()
+    let observer
+    if (typeof ResizeObserver !== 'undefined' && bannerRef.current) {
+      observer = new ResizeObserver(syncHeight)
+      observer.observe(bannerRef.current)
+    }
+    return () => {
+      observer?.disconnect()
+      document.body.style.paddingBottom = prevPadding
+      if (prevHeightVar) document.documentElement.style.setProperty('--alert-banner-height', prevHeightVar)
+      else document.documentElement.style.removeProperty('--alert-banner-height')
+    }
   }, [visible])
 
   const dismissAll = async () => {

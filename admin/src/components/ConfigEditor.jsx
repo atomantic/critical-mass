@@ -24,10 +24,11 @@ import { useQueryTab } from '../hooks/useQueryTab'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
-import { useNotify } from './useToast'
+import { useNotify, useToast } from './useToast'
 import Button from './ui/Button'
+import AggressivenessControl from './regime/AggressivenessControl'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
-import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
+import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/aggressiveness'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 
 // The fields whose manual change turns Auto-follow off.
@@ -44,20 +45,29 @@ function editableFund(config) {
   return { ...fund, regime: regime && editableRegime }
 }
 
-function formatPresetName(regimeConfig) {
-  const raw = fieldValue(regimeConfig, 'aggressiveness')
+function formatPresetName(regimeConfig, presets) {
+  const detected = detectAggressivenessLevel(regimeConfig, presets)
+  const raw = detected ?? fieldValue(regimeConfig, 'aggressiveness')
   if (raw === 'custom') return 'Custom'
   return AGGRESSIVENESS_LEVEL_META[raw]?.label ?? raw
+}
+
+function searchFieldForDisplay(field) {
+  if (field.card === 'macro' && field.errorLabel && field.errorLabel !== field.label) {
+    return { ...field, label: field.errorLabel }
+  }
+  return field
 }
 
 function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
+  const { addToast } = useToast()
   const [fieldErrors, setFieldErrors] = useState({})
   const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
   const [searchQuery, setSearchQuery] = useState('')
   const [showEngineHelp, setShowEngineHelp] = useState(false)
-  const errorKeys = Object.keys(fieldErrors)
+  const errorKeys = useMemo(() => Object.keys(fieldErrors), [fieldErrors])
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   // Per config URL, the payload written to disk that the live engine did not
@@ -69,6 +79,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     data: savedConfig, error: configError, loading: configLoading,
     reload: loadConfig, setData: setSavedConfig,
   } = useOwnedResource(configUrl, { errorMessage: 'Configuration is unavailable' })
+  const {
+    data: presetsResponse, error: presetsError, loading: presetsLoading, reload: retryPresets,
+  } = useOwnedResource('/api/presets/aggressiveness', { errorMessage: 'Presets unavailable' })
+  const presets = presetsResponse?.presets ?? null
   const loadError = configError || (!configLoading && !savedConfig ? 'Configuration is unavailable' : null)
 
   const { draft, baseline, dirty: isDirty, saving, setField, reset, adopt, submit, getDraftState } = useDraftConfig({
@@ -90,7 +104,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     onRefresh: refreshConfig,
   })
 
-  const config = draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }
+  const config = useMemo(
+    () => (draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }),
+    [draft, optimisticDryRun, savedConfig?.dryRun],
+  )
   const quoteCurrency = getQuoteCurrency(config?.productId)
   const baseCurrency = getBaseCurrency(config?.productId)
 
@@ -103,6 +120,25 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     'product id'.includes(trimmedSearch.toLowerCase()) || 'productid'.includes(trimmedSearch.toLowerCase())
   )
   const totalSearchMatches = searchGroups.reduce((sum, group) => sum + group.fields.length, 0) + (productIdMatchesSearch ? 1 : 0)
+
+  const tabItems = useMemo(() => CONFIG_TABS.map(tab => {
+    const { unsavedCount, hasUnsaved, errorCount } = getConfigTabState(tab.id, config, baseline, errorKeys)
+    let badge = null
+    if (errorCount > 0) {
+      badge = {
+        count: errorCount,
+        tone: 'error',
+        ariaLabel: `${errorCount} validation ${errorCount === 1 ? 'error' : 'errors'}`,
+      }
+    } else if (hasUnsaved) {
+      badge = {
+        count: unsavedCount,
+        tone: 'warning',
+        ariaLabel: `${unsavedCount} unsaved ${unsavedCount === 1 ? 'edit' : 'edits'}`,
+      }
+    }
+    return { id: tab.id, label: tab.label, badge }
+  }), [config, baseline, errorKeys])
 
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
@@ -149,26 +185,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
   const productIdLocked = Boolean(savedConfig?.productId)
   const autoFollowOn = savedConfig.regime?.aggressivenessAutoFollow === true
-  const presetLabel = formatPresetName(regimeConfig)
-
-  const tabItems = CONFIG_TABS.map(tab => {
-    const { unsavedCount, hasUnsaved, errorCount } = getConfigTabState(tab.id, config, baseline, errorKeys)
-    let badge = null
-    if (errorCount > 0) {
-      badge = {
-        count: errorCount,
-        tone: 'error',
-        ariaLabel: `${errorCount} validation ${errorCount === 1 ? 'error' : 'errors'}`,
-      }
-    } else if (hasUnsaved) {
-      badge = {
-        count: unsavedCount,
-        tone: 'warning',
-        ariaLabel: `${unsavedCount} unsaved ${unsavedCount === 1 ? 'edit' : 'edits'}`,
-      }
-    }
-    return { id: tab.id, label: tab.label, badge }
-  })
+  const presetLabel = formatPresetName(regimeConfig, presets)
 
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline, unapplied.current.get(configUrl))
@@ -298,29 +315,47 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       <Card>
         <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
 
-        {/* Compact Preset and Auto-follow bar */}
-        <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-2 mb-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-medium text-gray-200">
-              Preset: <span className="text-blue-400">{presetLabel}</span>
-            </span>
-            <span className="text-gray-400" aria-hidden="true">|</span>
-            <span className="text-gray-300">
-              Auto-follow: <span className={autoFollowOn ? 'text-blue-400 font-medium' : 'text-gray-400'}>{autoFollowOn ? 'On' : 'Off'}</span>
-            </span>
-            {autoFollowOn && (
-              <>
-                <span className="text-gray-400 hidden sm:inline" aria-hidden="true">|</span>
-                <span className="text-yellow-400">Changing a preset setting turns Auto-follow off.</span>
-              </>
-            )}
+        {/* Compact Preset selector and Auto-follow bar */}
+        <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-3 mb-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium text-gray-200">
+                Preset: <span className="text-blue-400">{presetLabel}</span>
+              </span>
+              <span className="text-gray-400" aria-hidden="true">|</span>
+              <span className="text-gray-300">
+                Auto-follow: <span className={autoFollowOn ? 'text-blue-400 font-medium' : 'text-gray-400'}>{autoFollowOn ? 'On' : 'Off'}</span>
+              </span>
+              {autoFollowOn && (
+                <>
+                  <span className="text-gray-400 hidden sm:inline" aria-hidden="true">|</span>
+                  <span className="text-yellow-400">Changing a preset setting turns Auto-follow off.</span>
+                </>
+              )}
+            </div>
+            <SafeLink
+              to="/presets"
+              className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
+            >
+              Manage presets
+            </SafeLink>
           </div>
-          <SafeLink
-            to="/presets"
-            className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
-          >
-            Manage presets
-          </SafeLink>
+          <fieldset disabled={locked} className="min-w-0">
+            <AggressivenessControl
+              config={regimeConfig}
+              exchange={exchange}
+              pairQuery={pairQuery}
+              onConfigUpdate={() => {
+                loadConfig()
+                onSave?.()
+              }}
+              presets={presets}
+              presetsLoading={presetsLoading}
+              presetsError={presetsError}
+              retryPresets={retryPresets}
+              addToast={addToast}
+            />
+          </fieldset>
         </div>
 
         {/* Horizontal four-tab bar + collapsed engine help toggle */}
@@ -329,6 +364,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
           idPrefix="config-tab"
           tabs={tabItems}
           activeTab={activeTab}
+          panelsMounted={!trimmedSearch}
           onChange={tabId => {
             if (trimmedSearch) setSearchQuery('')
             setActiveTab(tabId)
@@ -410,7 +446,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                     {group.fields.map(field => (
                       <RegimeField
                         key={field.key}
-                        field={field}
+                        field={searchFieldForDisplay(field)}
                         value={fieldValue(regimeConfig, field.key)}
                         onChange={value => handleRegimeChange(field.key, value)}
                         baseCurrency={baseCurrency}

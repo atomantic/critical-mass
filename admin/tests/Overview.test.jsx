@@ -117,7 +117,7 @@ it('loads statuses for added funds, removes departed funds, and ignores changes 
   const [coinbase, gemini] = exchangeList
   replyToApi.mockImplementation(async url => Response.json({ status: status(url.includes('/coinbase/') ? 100 : 900, 0) }))
   const { rerender } = render(<Overview funds={[coinbase]} fundsLoaded />)
-  const capital = screen.getByText('Capital').parentElement
+  const capital = (await screen.findByText('Capital')).parentElement
   await within(capital).findByText('$100.00')
 
   rerender(<Overview funds={[coinbase, gemini]} fundsLoaded />)
@@ -151,7 +151,7 @@ describe('Overview realtime engine availability', () => {
         lifecycle: { lifecycle: badge === 'Draining' ? 'draining' : 'active' } })
       : statusResponse({ ...status(900, 90), isRunning: false }))
     render(<Overview funds={funds} fundsLoaded />)
-    const capital = screen.getByText('Capital').parentElement
+    const capital = (await screen.findByText('Capital')).parentElement
     await within(capital).findByText('$1,000.00')
     const affected = screen.getByText('BTC-USDC').closest('.bg-gray-800')
     const sibling = screen.getByText('ETH-USDC').closest('.bg-gray-800')
@@ -307,16 +307,46 @@ it('keeps fund links and other visualizations available when one card cannot ren
 describe('Overview read failures', () => {
   it('shows an exchange error instead of the empty state and retries through refreshFunds', async () => {
     const refreshFunds = vi.fn(async () => [])
-    const { rerender } = render(<Overview funds={[]} fundsError="Exchange list request failed (HTTP 500)" refreshFunds={refreshFunds} />)
+    const onAddFund = vi.fn()
+    const { rerender } = render(<Overview funds={[]} fundsError="Exchange list request failed (HTTP 500)" refreshFunds={refreshFunds} onAddFund={onAddFund} />)
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText(/Unable to load exchanges/)).toBeTruthy()
-    expect(screen.queryByText(/No exchanges configured/)).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull()
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(refreshFunds).toHaveBeenCalledTimes(1))
-    rerender(<Overview funds={[]} fundsLoaded refreshFunds={refreshFunds} />)
+    rerender(<Overview funds={[]} fundsLoaded refreshFunds={refreshFunds} onAddFund={onAddFund} />)
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByText(/No exchanges configured/)).toBeTruthy()
+    expect(screen.queryByText('Capital')).toBeNull()
+    expect(screen.queryByText('$0.00')).toBeNull()
+    const emptyCard = screen.getByRole('region', { name: 'Get started' })
+    expect(within(emptyCard).getByText('Get started with your first fund')).toBeTruthy()
+    expect(within(emptyCard).getAllByRole('listitem')).toHaveLength(3)
+    const addBtn = within(emptyCard).getByRole('button', { name: 'Add Fund' })
+    expect(addBtn.className).toContain('bg-blue-600')
+    fireEvent.click(addBtn)
+    expect(onAddFund).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides zeroed KPI tiles and shows a single primary Retry All banner when all funds are unavailable', async () => {
+    replyToApi.mockImplementation(async () => Response.json({}, { status: 503 }))
+    renderOverview()
+    const notice = await screen.findByRole('region', { name: 'Unavailable funds notice' })
+    expect(within(notice).getByRole('status').textContent).toContain('2 funds unavailable — totals hidden until live status loads')
+    expect(screen.queryByText('Capital')).toBeNull()
+    expect(screen.queryByText('Unrealized P&L')).toBeNull()
+    expect(screen.queryByText('$0.00')).toBeNull()
+
+    const retryAll = within(notice).getByRole('button', { name: 'Retry All' })
+    expect(retryAll.className).toContain('bg-blue-600')
+    expect(within(notice).getByRole('link', { name: 'Gateway logs' }).getAttribute('href')).toBe('/gateway/logs')
+
+    const cardRetries = screen.getAllByRole('button', { name: 'Retry' })
+    expect(cardRetries).toHaveLength(2)
+    for (const button of cardRetries) {
+      expect(button.className).toContain('bg-gray-700')
+      expect(button.className).not.toContain('bg-blue-600')
+    }
   })
 
   it('marks a failed fund unavailable, excludes it from totals, and retries the status read', async () => {
@@ -383,7 +413,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     resolveCoinbaseHttp()
 
     // Stopped socket event survives the delayed HTTP response
-    expect(await screen.findByText('Stopped')).toBeTruthy()
+    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
     expect(screen.queryByText('Running')).toBeNull()
   })
 
@@ -419,7 +449,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
       socket.reconnect()
       socket.reconnect()
     })
-    expect(screen.getByText('Stopped')).toBeTruthy()
+    expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(screen.getByText('$102.00 cost')).toBeTruthy()
     expect(screen.queryByText('$101.00 cost')).toBeNull()
@@ -455,7 +485,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
           apy: { deployedInPosition: 100, estimatedApy: 0, availableCapital: 5 },
         }))
 
-    expect(await screen.findByText('Stopped')).toBeTruthy()
+    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
     expect(screen.queryByText('Running')).toBeNull()
   })
 
@@ -536,7 +566,7 @@ describe('Overview status freshness and silent engine expiration', () => {
 
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
     await waitFor(() => expect(screen.getAllByText('Running').length).toBe(1))
-    expect(screen.getByText('Stopped')).toBeTruthy()
+    expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
     expect(screen.queryByText('Status probe failed')).toBeNull()
   })
 
@@ -692,7 +722,7 @@ it('shows the same server-valued Unrealized P&L as the position card for a stopp
   }
   replyToApi.mockImplementation(async () => Response.json({ status: stopped }))
   render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
-  await screen.findByText('Stopped')
+  await screen.findAllByText('Stopped')
   // The last label is the fund card's (the first is the page summary).
   const overviewLabel = screen.getAllByText('Unrealized P&L').at(-1)
   expect(overviewLabel.nextElementSibling.textContent).toBe('+$47.25')
@@ -757,7 +787,7 @@ it('shows unpriced reserves and total return while keeping realized quote income
   }
   replyToApi.mockImplementation(async () => Response.json({ status: snapshot }))
   renderOverview([exchangeList[0]])
-  await screen.findByText('Stopped')
+  await screen.findAllByText('Stopped')
   for (const label of screen.getAllByText('Total Return')) {
     expect(label.nextElementSibling.textContent).toBe('Price unavailable')
   }
@@ -784,7 +814,7 @@ describe('Overview funds priced from their last fill', () => {
   it('keeps a stopped fund in the totals without a stale pill', async () => {
     replyToApi.mockImplementation(async () => Response.json({ status: lastFill() }))
     renderOverview([exchangeList[0]])
-    await screen.findByText('Stopped')
+    await screen.findAllByText('Stopped')
     expect(within(screen.getByText('Capital').parentElement).getByText('$160.00')).toBeTruthy()
     expect(screen.queryByText('Status stale')).toBeNull()
     expect(screen.queryByText(/unavailable; excluded from totals/)).toBeNull()
@@ -807,7 +837,7 @@ describe('Overview funds priced from their last fill', () => {
       status: lastFill({ market: { lastPrice: 0 }, position: { totalAsset: 3, totalCostBasis: 160, unrealizedPnL: 0 }, apy: { priceUnknown: true } }),
     }))
     renderOverview([exchangeList[0]])
-    await screen.findByText('Stopped')
+    await screen.findAllByText('Stopped')
     expect(screen.getByText('excludes unpriced funds')).toBeTruthy()
   })
 })
@@ -832,4 +862,30 @@ it('shows Price unavailable for Unrealized P&L on a held position with no price'
   const { container } = render(<PositionCard position={{ totalAsset: 1, totalCostBasis: 100, unrealizedPnL: 0 }}
     apy={{ priceUnknown: true }} market={{ lastPrice: 0 }} config={{}} asset="BTC" exchange="coinbase" />)
   expect(within(container).getByText('Unrealized P&L').nextElementSibling.textContent).toBe('Price unavailable')
+})
+
+it('renders summary and card skeletons during initial load', () => {
+  const { container } = render(<Overview funds={[]} fundsLoaded={false} />)
+  expect(screen.getByRole('status').textContent).toContain('Loading funds...')
+  expect(container.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThan(0)
+})
+
+it('hides the zeroed aggregate summary bar when no funds are configured and offers a guided Add Fund CTA', () => {
+  const onAddFund = vi.fn()
+  render(<Overview funds={[]} fundsLoaded onAddFund={onAddFund} />)
+  expect(screen.queryByText('Capital')).toBeNull()
+  expect(screen.queryByText('Unrealized P&L')).toBeNull()
+  const emptyCard = screen.getByRole('region', { name: 'Get started' })
+  expect(within(emptyCard).getByText('Get started with your first fund')).toBeTruthy()
+  fireEvent.click(within(emptyCard).getByRole('button', { name: 'Add Fund' }))
+  expect(onAddFund).toHaveBeenCalledTimes(1)
+})
+
+it('reserves FundCard skeleton geometry while a fund status read is pending', async () => {
+  replyToApi.mockImplementation(() => new Promise(() => {}))
+  render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
+  const loadingText = screen.getByText('Loading status…')
+  const card = loadingText.closest('.min-h-80')
+  expect(card).toBeTruthy()
+  expect(card.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThan(0)
 })

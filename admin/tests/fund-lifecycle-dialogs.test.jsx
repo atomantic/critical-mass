@@ -113,3 +113,36 @@ it('lifecycle dialogs render no alert without an error', () => {
   render(<FundLifecycleDialogs {...props({ openDialog: 'close' })} />)
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it.each([
+  ['reset', true, true, 'active', 'Reset'],
+  ['close', true, false, 'active', 'Close Fund'],
+  ['reactivate', true, false, 'draining', 'Reactivate'],
+  ['stop', true, false, 'active', 'Stop'],
+  ['reopen', false, false, 'closed', 'Reopen'],
+  ['start', false, false, 'active', 'Start'],
+])('FundSubNav keeps the %s button label with aria-busy="true" while pending', (pendingAction, running, dryRun, lifecycle, label) => {
+  render(
+    <BrowserRouter>
+      <FundSubNav
+        tabs={[]}
+        buildPath={(t) => t}
+        isActiveTab={() => false}
+        currentExchange="coinbase"
+        currentPair="BTC-USDC"
+        exchanges={[]}
+        onExchangeChange={vi.fn()}
+        onAddFund={vi.fn()}
+        regimeRunning={running}
+        regimeDryRun={dryRun}
+        regimeLifecycle={lifecycle}
+        wsConnected
+        fundActions={fundActions({ pendingAction })}
+      />
+    </BrowserRouter>,
+  )
+  const button = screen.getByRole('button', { name: label, exact: true })
+  expect(button.disabled).toBe(true)
+  expect(button.getAttribute('aria-busy')).toBe('true')
+  expect(screen.queryByRole('button', { name: '...', exact: true })).toBeNull()
+})

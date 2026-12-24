@@ -413,6 +413,10 @@ export default function useFundController({ location, navigate, addToast, isGlob
     // Engine status
     pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
+    unreachable,
+    statusSilent: header.statusSilent,
+    hasStatus: header.hasStatus,
+    marketStale: header.marketStale,
     // Tabs
     tabs, isActiveTab, buildPath,
     // Reads

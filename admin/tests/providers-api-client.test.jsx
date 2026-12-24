@@ -42,3 +42,18 @@ it('accepts a provider write that answers without a body', async () => {
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/providers/p1', expect.objectContaining({ method: 'PUT' })))
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('highlights Add Provider as primary and explains dependent AI features in the empty state', async () => {
+  mockApi(['GET /api/providers'], async () => reply(200, { providers: [], activeProvider: null }))
+  render(<AIProviders />)
+  expect(await screen.findByText('No providers configured.')).toBeTruthy()
+  expect(screen.getByText(/Sentinel AI classification/)).toBeTruthy()
+  expect(screen.getByText(/UpDown Vision/)).toBeTruthy()
+
+  const headerAdd = screen.getByRole('button', { name: 'Add Provider' })
+  const loadSamples = screen.getByRole('button', { name: 'Load Samples' })
+  const loadSampleProviders = screen.getByRole('button', { name: 'Load Sample Providers' })
+  expect(headerAdd.className).toContain('bg-blue-600')
+  expect(loadSamples.className).toContain('bg-gray-700')
+  expect(loadSampleProviders.className).toContain('bg-gray-700')
+})

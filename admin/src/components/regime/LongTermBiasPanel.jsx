@@ -4,8 +4,9 @@ import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
 import LongTermBiasDetails from './LongTermBiasDetails'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { detectAggressivenessLevel, computeAggressivenessParams, AGGRESSIVENESS_LEVEL_META } from './aggressiveness'
+import { useAggressivenessAdvisoryToast } from './useAggressivenessAdvisoryToast'
 import { SUGGESTED_LEVEL_STYLES, CACHE_HEALTH_STYLES } from './regimeStyles'
 import { ConfigTooltip } from './RegimeHelp'
 import { RECOMMENDED_AGGRESSIVENESS_TOOLTIP } from './regimeTooltips'
@@ -58,23 +59,10 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
   const [applying, setApplying] = useState(false)
   const [saving, setSaving] = useState(null)
   const [switchError, setSwitchError] = useState(null)
-  const seenAdvisories = useRef(new Set())
   useEffect(() => { setSwitchError(null) }, [config?.aggressivenessAutoFollow, config?.cashPacingEnabled, exchange, pairQuery])
   const recommendation = aggressiveness?.recommendation
   const recommended = recommendation?.level || null
-  const advisory = aggressiveness?.advisory
-  useEffect(() => {
-    if (!advisory || !addToast || !exchange) return
-    const current = detectAggressivenessLevel(config, presets)
-    if (current !== advisory.currentLevel || recommended !== advisory.suggestedLevel) return
-    const key = `aggressiveness-advisory:${exchange}:${pairQuery || ''}:${advisory.id}`
-    if (seenAdvisories.current.has(key)) return
-    try { if (sessionStorage.getItem(key)) return } catch { /* storage may be disabled */ }
-    seenAdvisories.current.add(key)
-    try { sessionStorage.setItem(key, '1') } catch { /* in-memory dedup still applies */ }
-    addToast({ type: 'info', title: 'Aggressiveness suggestion',
-      message: `${exchange}${pairQuery ? ` ${new URLSearchParams(pairQuery).get('pair') || ''}` : ''}: The recommendation is ${AGGRESSIVENESS_LEVEL_META[advisory.suggestedLevel]?.label || advisory.suggestedLevel} (stable for ${advisory.hours}h). Apply the suggestion manually to switch presets.` })
-  }, [advisory, addToast, exchange, pairQuery, config, presets, recommended])
+  useAggressivenessAdvisoryToast({ aggressiveness, config, presets, exchange, pairQuery, addToast })
 
   const currentLevel = detectAggressivenessLevel(config, presets)
   const style = (recommended && SUGGESTED_LEVEL_STYLES[recommended]) || NEUTRAL_STYLE

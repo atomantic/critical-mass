@@ -1,43 +1,61 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
+import { RouterContext } from '../lib/routerContext'
 
-function readTabFromUrl(paramName, validIds, defaultTab) {
-  if (typeof window === 'undefined') return defaultTab
-  const raw = new URLSearchParams(window.location.search).get(paramName)
+function readTabFromSearch(search, paramName, validIds, defaultTab) {
+  const raw = new URLSearchParams(search || '').get(paramName)
   return raw && validIds.includes(raw) ? raw : defaultTab
 }
 
-function writeTabToUrl(paramName, tabId, defaultTab) {
-  if (typeof window === 'undefined') return
+function readTabFromWindow(paramName, validIds, defaultTab) {
+  if (typeof window === 'undefined') return defaultTab
+  return readTabFromSearch(window.location.search, paramName, validIds, defaultTab)
+}
+
+function buildNextUrl(paramName, tabId, defaultTab) {
   const url = new URL(window.location.href)
   if (tabId === defaultTab) url.searchParams.delete(paramName)
   else url.searchParams.set(paramName, tabId)
-  const next = `${url.pathname}${url.search}${url.hash}`
-  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
-  if (next !== current) {
-    window.history.replaceState(window.history.state, '', next)
-  }
+  return `${url.pathname}${url.search}${url.hash}`
 }
 
 /**
  * Persists a workspace tab selection in the URL query string (?tab=...)
- * without triggering BrowserRouter's unsaved-changes navigation blocker.
+ * without triggering BrowserRouter's unsaved-changes navigation blocker,
+ * while staying synchronized with BrowserRouter location updates when mounted
+ * inside a router.
  */
 export function useQueryTab(validIds, defaultTab, paramName = 'tab') {
-  const [activeTab, setActiveTabState] = useState(() => readTabFromUrl(paramName, validIds, defaultTab))
+  const router = useContext(RouterContext)
+  const [standaloneTab, setStandaloneTab] = useState(() => readTabFromWindow(paramName, validIds, defaultTab))
+
+  const activeTab = router
+    ? readTabFromSearch(router.location.search, paramName, validIds, defaultTab)
+    : standaloneTab
 
   useEffect(() => {
+    if (router) return
     const onPopState = () => {
-      setActiveTabState(readTabFromUrl(paramName, validIds, defaultTab))
+      setStandaloneTab(readTabFromWindow(paramName, validIds, defaultTab))
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [paramName, validIds, defaultTab])
+  }, [router, paramName, validIds, defaultTab])
 
   const setActiveTab = useCallback((nextTab) => {
     const resolved = validIds.includes(nextTab) ? nextTab : defaultTab
-    setActiveTabState(resolved)
-    writeTabToUrl(paramName, resolved, defaultTab)
-  }, [paramName, validIds, defaultTab])
+    if (typeof window === 'undefined') {
+      if (!router) setStandaloneTab(resolved)
+      return
+    }
+    const next = buildNextUrl(paramName, resolved, defaultTab)
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (router) {
+      if (next !== current) router.navigate(next, { replace: true, skipBlocker: true })
+    } else {
+      setStandaloneTab(resolved)
+      if (next !== current) window.history.replaceState(window.history.state, '', next)
+    }
+  }, [router, paramName, validIds, defaultTab])
 
   return [activeTab, setActiveTab]
 }

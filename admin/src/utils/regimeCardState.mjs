@@ -84,8 +84,10 @@ export function searchRegimeFields(query, { baseCurrency = 'BTC', quoteCurrency 
       const fields = EDITABLE_REGIME_FIELDS.filter(field => {
         if (field.card !== cardId) return false
         const label = `${format(field.label)}${field.labelDetail ? ` (${field.labelDetail})` : ''}`.toLowerCase()
+        const errorLabel = (field.errorLabel || '').toLowerCase()
         return field.key.toLowerCase().includes(normalized)
           || label.includes(normalized)
+          || errorLabel.includes(normalized)
           || cardTitle.toLowerCase().includes(normalized)
       })
       if (fields.length) {

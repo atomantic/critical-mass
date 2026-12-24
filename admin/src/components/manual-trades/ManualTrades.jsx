@@ -19,6 +19,8 @@ import TrackedTradesTable from './TrackedTradesTable'
 import { useImportPanel } from './useImportPanel'
 import { useTradeActions } from './useTradeActions'
 import { needsAttention, truncId } from './tradeRules'
+import { useFundConnectivity, useRegisterFundRetry } from '../shell/FundConnectivityContext'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 function ManualTrades({ exchange = 'coinbase', pair }) {
   const [expanded, setExpanded] = useState(false)
@@ -33,6 +35,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
   const notify = useNotify()
+  const { shellBannerActive } = useFundConnectivity()
 
   const [dismissing, setDismissing] = useState(null)
   // Set while a resume import runs; no tracked-trades read starts until it settles.
@@ -94,6 +97,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   }, [exchange, pairQuery, startDate, scanRequest])
 
   const fetchManualTrades = () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload())
+  useRegisterFundRetry(fetchManualTrades)
 
   // Runs a resume import with tracked-trades reads held. Revoking the read in
   // flight keeps it from resurrecting a completed intent (setData also settles
@@ -110,14 +114,16 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     return true
   }
 
-  // The first read of a fund opens the section when it fails or finds a trade
+  // The first read of a fund opens the section when it fails (unless the shell
+  // connectivity banner already explains the offline outage) or finds a trade
   // that needs attention.
   const autoExpandedFor = useRef(null)
   useEffect(() => {
     if (tracked.loading || autoExpandedFor.current === tradesUrl) return
+    if (!tracked.data && shellBannerActive) return
     autoExpandedFor.current = tradesUrl
-    if (!tracked.data || tracked.data.trades.some(needsAttention)) setExpanded(true)
-  }, [tradesUrl, tracked.loading, tracked.data])
+    if (!tracked.data || tracked.data?.trades.some(needsAttention)) setExpanded(true)
+  }, [tradesUrl, tracked.loading, tracked.data, shellBannerActive])
 
   const handleExpand = () => {
     const next = !expanded
@@ -234,7 +240,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                   <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="inline">&times;</IconButton>
                 }
               >
-                {error}
+                {formatOperatorErrorText(error, { exchange })}
               </StatusAlert>
             )}
 
@@ -320,7 +326,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             trades={manualTrades}
             loaded={tracked.data !== null}
             loading={tracked.loading}
-            error={tracked.error}
+            error={tracked.error ? formatOperatorErrorText(tracked.error, { exchange }) : null}
             onRefresh={fetchManualTrades}
             actions={tradeActions}
           />

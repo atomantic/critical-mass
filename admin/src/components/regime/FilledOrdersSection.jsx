@@ -99,7 +99,7 @@ function CycleCostLine({ cost, quoteCurrency }) {
  * shared/cycle-pairing.mjs via deriveRegimeFillGroups; dry-run:
  * deriveDryRunFillGroups). Parent passes only fetched data.
  */
-function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD' }) {
+function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD' }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const disclosureId = useId()
   const dryRunFilled = dryRunFilledProp || EMPTY
@@ -238,7 +238,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
         // zero/partial P&L total in its place.
         <LoadingState message="Loading fills…" className="text-sm text-center py-4" />
       ) : (<>
-      {fillsUnavailable && !isDryRun && (
+      {fillsUnavailable && !isDryRun && !engineOffline && (
         <RetryBanner
           role="status"
           variant="inline"
@@ -257,7 +257,9 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, r
         <div className="text-gray-400 text-sm text-center py-4">
           {!isDryRun && (fillAggregates?.fillCount || liveFills?.length) > 0 && !showAllCycles
             ? 'No fills in current cycle (toggle to see all cycles)'
-            : fillsUnavailable ? null : 'No filled orders yet'
+            : fillsUnavailable
+              ? (engineOffline ? 'No cached fills available while the engine is offline.' : null)
+              : 'No filled orders yet'
           }
         </div>
       ) : (

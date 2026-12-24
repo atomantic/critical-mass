@@ -108,9 +108,13 @@ describe('ConfigEditor workspace tabs and UX improvements', () => {
     expect(screen.queryByText('Regime & drawdown-scaled sizing')).toBeNull()
   })
 
-  it('renders Preset & Auto-follow bar with /presets link and conditional warning', async () => {
+  it('renders Preset & Auto-follow bar with AggressivenessControl, /presets link, and conditional warning', async () => {
     await setupConfig({ aggressiveness: 'moderate', aggressivenessAutoFollow: true })
-    expect(screen.getByText('Moderate')).toBeTruthy()
+    expect(screen.getByText('Preset:').textContent).toContain('Moderate')
+    expect(screen.getByRole('button', { name: 'Conservative' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Moderate' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Aggressive' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Maximum' })).toBeTruthy()
     expect(screen.getByText('Auto-follow:').textContent).toContain('On')
     expect(screen.getByText('Changing a preset setting turns Auto-follow off.')).toBeTruthy()
     const presetsLink = screen.getByRole('link', { name: /Manage presets/i })
@@ -134,6 +138,12 @@ describe('ConfigEditor workspace tabs and UX improvements', () => {
     const matchingInput = screen.getByRole('textbox', { name: 'Max Open Orders' })
     fireEvent.change(matchingInput, { target: { value: '12' } })
     expect(matchingInput.value).toBe('12')
+    // While search replaces tab panels, tabs must not reference unmounted panels.
+    expect(screen.getByRole('tab', { name: /Core Strategy/ }).getAttribute('aria-controls')).toBeNull()
+
+    // Macro search disambiguates Accumulation / Markup / Decline size fields.
+    fireEvent.change(filterInput, { target: { value: 'Accumulation' } })
+    expect(screen.getByRole('textbox', { name: 'Accumulation Size' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(filterInput.value).toBe('')

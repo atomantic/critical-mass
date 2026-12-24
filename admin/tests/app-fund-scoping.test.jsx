@@ -161,11 +161,11 @@ it('drops fund banners, sub-nav and status when navigating from a fund to a glob
     return Promise.resolve(response({}))
   })
   mount('/coinbase/BTC-USDC')
-  await screen.findByText(error)
+  await screen.findByText('Coinbase engine connection issue')
   expect(screen.getByRole('navigation', { name: 'Fund views' })).toBeTruthy()
   fireEvent.click(screen.getAllByRole('link', { name: 'Backups' })[0])
   await screen.findByText('Backups page')
-  expect(screen.queryByText(error)).toBeNull()
+  expect(screen.queryByText('Coinbase engine connection issue')).toBeNull()
   expect(screen.queryByRole('navigation', { name: 'Fund views' })).toBeNull()
 })
 

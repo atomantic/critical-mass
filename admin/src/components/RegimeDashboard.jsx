@@ -45,11 +45,14 @@ import MacroRegimePanel from './regime/MacroRegimePanel'
 import ConfigurationSummary from './regime/ConfigurationSummary'
 import PlacementIntentsPanel from './regime/PlacementIntentsPanel'
 import LongTermBiasPanel from './regime/LongTermBiasPanel'
+import { useAggressivenessAdvisoryToast } from './regime/useAggressivenessAdvisoryToast'
 import LiveStatusBar from './regime/LiveStatusBar'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
+import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
+import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
 
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
@@ -62,7 +65,7 @@ function ChartPlaceholder({ height, label }) {
   )
 }
 
-function RegimeDashboard({ exchange = 'coinbase', pair }) {
+function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = false }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
   const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
@@ -70,6 +73,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     status, config, loading, fillsLoading, chartLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
+  const { shellBannerActive, statusError } = useFundConnectivity()
+  useRegisterFundRetry(retry)
+  const shellHandlesOffline = shellBannerActive && unreachable
+  const shellCoversError = shellBannerActive && (
+    unreachable
+    || (Boolean(statusError) && error === statusError)
+    || isTransportError(error)
+  )
   const {
     dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm,
     handlePreviewConvert, handleExecuteConvert,
@@ -107,6 +118,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const closeRollUp = useCallback(() => setRollUpConfirm(null), [setRollUpConfirm])
   const closeSplitTp = useCallback(() => setSplitTp(null), [setSplitTp])
   const closeConvertConfirm = useCallback(() => setShowConvertConfirm(false), [setShowConvertConfirm])
+  useAggressivenessAdvisoryToast({
+    aggressiveness: status?.aggressiveness,
+    config,
+    presets,
+    exchange,
+    pairQuery,
+    addToast,
+  })
 
   const hasStatus = Boolean(status)
   const statusSilent = Boolean(status?.statusSilent)
@@ -116,12 +135,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   if (loading) {
     return (
       <>
-        <StoppedBanner
-          hasStatus={hasStatus}
-          statusSilent={statusSilent}
-          marketStale={marketStale}
-          unreachable={unreachable}
-        />
+        {!shellHandlesOffline && (
+          <StoppedBanner
+            hasStatus={hasStatus}
+            statusSilent={statusSilent}
+            marketStale={marketStale}
+            unreachable={unreachable}
+          />
+        )}
         <div className="flex items-center justify-center h-64">
           <LoadingState message="Loading regime engine status..." />
         </div>
@@ -146,7 +167,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         ariaLabel: `${unresolvedCount} unresolved ${unresolvedCount === 1 ? 'placement' : 'placements'}`,
       } : null,
     },
-    { id: 'analytics', label: 'Analytics & Risk' },
+    {
+      id: 'analytics',
+      label: 'Analytics & Risk',
+      badge: risk?.isDrawdownPaused ? {
+        count: 1,
+        tone: 'warning',
+        ariaLabel: 'Drawdown pause active',
+      } : null,
+    },
   ]
 
   const openOrdersCard = (
@@ -228,6 +257,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
         fillsUnavailable={fillsUnavailable}
+        engineOffline={shellHandlesOffline}
         retry={retry}
         liveFills={liveFills}
         fillAggregates={fillAggregates}
@@ -242,11 +272,11 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   return (
     <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
-      {/* Error display */}
-      {error && (
+      {/* Error display (suppressed when the shell connectivity banner already covers the outage) */}
+      {error && !shellCoversError && (
         <RetryBanner
           className=""
-          message={<>{error}. {stale && 'Showing last good data (stale). '}</>}
+          message={<>{formatOperatorErrorText(error, { exchange })}. {stale && 'Showing last good data (stale). '}</>}
           onRetry={retry}
           size="inline"
           buttonVariant="link"
@@ -259,7 +289,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         statusSilent={statusSilent}
         marketStale={marketStale}
         hasPriceOrPosition={hasPriceOrPosition}
-        unreachable={unreachable}
+        unreachable={shellHandlesOffline ? false : unreachable}
         showStopped
       />
 
@@ -280,7 +310,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
       {isEmptyState ? (
         <>
-          <EmptyRegimeState isDryRun={isDryRun} />
+          <EmptyRegimeState
+            exchange={exchange}
+            pair={pair}
+            isDryRun={isDryRun}
+            lifecycle={status?.lifecycle?.lifecycle}
+            unreachable={unreachable}
+            onStart={onStart}
+            starting={starting}
+          />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
             <PanelErrorBoundary title="Price chart">
@@ -354,16 +392,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                       addToast={addToast}
                     />
                   </PanelErrorBoundary>
-
-                  <PanelErrorBoundary title="Configuration summary">
-                    <ConfigurationSummary
-                      config={config}
-                      quoteCurrency={quoteCurrency}
-                      exchange={exchange}
-                      pair={pair || config?.productId}
-                      presets={presets}
-                    />
-                  </PanelErrorBoundary>
                 </div>
 
                 <div className="lg:col-span-7 space-y-4">
@@ -382,6 +410,16 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
                       kFactor={config?.kFactor}
                       height={280}
                     />}
+                  </PanelErrorBoundary>
+
+                  <PanelErrorBoundary title="Configuration summary">
+                    <ConfigurationSummary
+                      config={config}
+                      quoteCurrency={quoteCurrency}
+                      exchange={exchange}
+                      pair={pair || config?.productId}
+                      presets={presets}
+                    />
                   </PanelErrorBoundary>
                 </div>
               </div>
