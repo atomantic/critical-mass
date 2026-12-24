@@ -39,6 +39,9 @@ vi.mock('../src/components/BackupRestore', () => ({
 vi.mock('../src/components/AggressivenessPresets', () => ({
   default: () => <PageHeader title="Aggressiveness Presets" />,
 }))
+vi.mock('../src/components/TransactionsRegime', () => ({
+  default: () => <div>Transactions</div>,
+}))
 const exchanges = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }]
 const response = data => Response.json(data)
 
