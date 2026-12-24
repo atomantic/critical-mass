@@ -280,7 +280,12 @@ describe('createVisionClient.analyzeScreenshot', () => {
   it('aborts the request at provider.timeout', async () => {
     const { client } = makeClient({
       fetchImpl: (_url, opts) => new Promise((_resolve, reject) => {
-        opts.signal.addEventListener('abort', () => reject(new Error('This operation was aborted')));
+        // Mirror an open socket: AbortSignal.timeout() uses an unref'd timer.
+        const keepAlive = setInterval(() => {}, 1000);
+        opts.signal.addEventListener('abort', () => {
+          clearInterval(keepAlive);
+          reject(new Error('This operation was aborted'));
+        }, { once: true });
       }),
     });
     const args = baseArgs(makeLogger());

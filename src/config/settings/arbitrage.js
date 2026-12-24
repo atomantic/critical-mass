@@ -11,8 +11,6 @@
 
 const {
   arbitrage,
-  ARBITRAGE_VENUE_IDS,
-  ARBITRAGE_POLL_INTERVAL_BOUNDS,
   isCurrencyCode,
 } = require('../../../shared/settings-sections.mjs');
 const { createSection } = require('./section');
@@ -42,6 +40,4 @@ module.exports = {
   createArbitrageSettings,
   ARBITRAGE_CONFIG_SCHEMA,
   ARBITRAGE_DEFAULTS,
-  ARBITRAGE_VENUE_IDS,
-  ARBITRAGE_POLL_INTERVAL_BOUNDS,
 };

@@ -5,8 +5,6 @@
  */
 
 const {
-  BUY_SIDE,
-  SELL_SIDE,
   isBuyType,
   isSellType,
   signalSide,
@@ -18,8 +16,6 @@ const {
 } = require('../../shared/signal-actions.mjs')
 
 module.exports = {
-  BUY_SIDE,
-  SELL_SIDE,
   isBuyType,
   isSellType,
   signalSide,

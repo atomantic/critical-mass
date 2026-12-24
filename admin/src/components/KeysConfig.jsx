@@ -8,7 +8,8 @@ import Button from './ui/Button'
 import { FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import { useState, useEffect, useRef } from 'react'
-import ConfirmDialog from './ui/ConfirmDialog'
+import DestructiveConfirmation from './ui/DestructiveConfirmation'
+import SaveBar from './ui/SaveBar'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
@@ -72,12 +73,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   // secret values, so this always starts blank regardless of stored state.
   const [keys, setKeys] = useState({})
   const [saving, setSaving] = useState(false)
-  const [deleting, setDeleting] = useState(false)
   const [writePending, setWritePending] = useState(false)
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  // The delete confirmation is a native modal that sits above the toast stack, so its failure is shown inside it.
-  const [deleteError, setDeleteError] = useState(null)
   const notify = useNotify()
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -203,27 +201,30 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const hasTypedKeys = config.fields.some(f => keys[f.key]?.trim())
   const canTest = hasTypedKeys ? hasAllFields : configured
 
+  const handleDiscard = () => {
+    if (writePendingRef.current) return
+    setKeys({})
+    testRequest.invalidate()
+    setTesting(false)
+    setTestResult(null)
+  }
+
   const handleDelete = async () => {
     if (writePendingRef.current) return
     writePendingRef.current = true
     setWritePending(true)
-    setDeleting(true)
-    setDeleteError(null)
     try {
       const result = await apiDelete(`/api/${exchange}/keys`, { allowEmpty: true })
-      if (result.ok) {
-        setKeys({})
-        setConfirmDelete(false)
-        notify('success', 'API keys deleted successfully!')
-        await fetchKeys()
-        onSave?.()
-      } else {
-        setDeleteError(describeMutationFailure(result, 'Failed to delete keys'))
+      if (!result.ok) {
+        throw new Error(describeMutationFailure(result, 'Failed to delete keys'))
       }
+      setKeys({})
+      notify('success', 'API keys deleted successfully!')
+      await fetchKeys()
+      onSave?.()
     } finally {
       writePendingRef.current = false
       setWritePending(false)
-      setDeleting(false)
     }
   }
 
@@ -239,7 +240,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   }
 
   return (
-    <div className="max-w-2xl">
+    <div className="max-w-2xl space-y-4">
       {/* Live regions for screen reader announcements */}
       <div
         role="status"
@@ -258,39 +259,40 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         {alertAnnouncement}
       </div>
 
-      <Card padding="p-6">
-        <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} className="mb-4" actions={<>
-          {configured ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
-              Configured
-            </span>
+      <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} actions={<>
+        {configured ? (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
+            Configured
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-700 border border-gray-600 text-gray-300">
+            Not configured
+          </span>
+        )}
+        <Button
+          onClick={() => setShowSecrets(!showSecrets)}
+          variant="quiet" size="bare" className="gap-1"
+        >
+          {showSecrets ? (
+            <>
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+              </svg>
+              Hide Secrets
+            </>
           ) : (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-700 border border-gray-600 text-gray-300">
-              Not configured
-            </span>
+            <>
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+              </svg>
+              Show Secrets
+            </>
           )}
-          <Button
-            onClick={() => setShowSecrets(!showSecrets)}
-            variant="quiet" size="bare" className="gap-1"
-          >
-            {showSecrets ? (
-              <>
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                </svg>
-                Hide Secrets
-              </>
-            ) : (
-              <>
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-                Show Secrets
-              </>
-            )}
-          </Button>
-        </>} />
+        </Button>
+      </>} />
+
+      <Card padding="p-6">
 
         {config.notice && (
           <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
@@ -404,60 +406,56 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         )}
 
         {/* Action Buttons */}
-        <div className="mt-6 flex flex-col sm:flex-row gap-3">
-          <Button
-            onClick={handleSave}
-            disabled={writePending || saving || !hasAllFields}
-            variant="primary" size="md" touchTarget="always" className="flex-1 font-medium"
-          >
-            {saving ? 'Saving...' : 'Save Keys'}
-          </Button>
-          <Button
-            onClick={handleTest}
-            disabled={testing || writePending || !canTest}
-            variant="secondary" size="md" touchTarget="always" className="font-medium"
-          >
-            {testing ? 'Testing...' : 'Test Connection'}
-          </Button>
-          {hasTypedKeys && (
-            <p className="text-xs text-gray-400 sm:self-center">{hasAllFields ? 'Tests the entered keys without saving.' : 'Enter both credential fields to test new keys.'}</p>
-          )}
-          {hasAnyKeys && (
+        <div className="mt-6 pt-4 border-t border-gray-700 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
-              onClick={() => setConfirmDelete(true)}
-              disabled={writePending || deleting}
-              variant="destructive" size="md" touchTarget="always" className="font-medium"
+              onClick={handleTest}
+              disabled={testing || writePending || !canTest}
+              variant="secondary" size="md" touchTarget="always" className="font-medium"
             >
-              Delete Keys
+              {testing ? 'Testing...' : 'Test Connection'}
             </Button>
+            {hasAnyKeys && (
+              <Button
+                onClick={() => setConfirmDelete(true)}
+                disabled={writePending}
+                variant="destructive" size="md" touchTarget="always" className="font-medium"
+              >
+                Delete Keys
+              </Button>
+            )}
+          </div>
+          <SaveBar
+            className="ml-auto justify-end"
+            dirty={hasTypedKeys}
+            saving={saving}
+            disabled={writePending || !hasAllFields}
+            discardDisabled={writePending}
+            onSave={handleSave}
+            onDiscard={handleDiscard}
+            saveLabel="Save Keys"
+            touchTarget="always"
+          />
+          {hasTypedKeys && (
+            <p className="basis-full text-xs text-gray-400">{hasAllFields ? 'Tests the entered keys without saving.' : 'Enter both credential fields to test new keys.'}</p>
           )}
         </div>
 
         {/* Delete Confirmation Modal */}
         {confirmDelete && (
-          <ConfirmDialog
+          <DestructiveConfirmation
             id="delete-keys"
             title={`Delete ${exchangeName} API keys?`}
-            description={<>
-              Every {exchangeName} fund ({pairList}) uses these keys. {runningFunds > 0 && `${plural(runningFunds, 'running fund')} will immediately fail to place, cancel or check orders until new keys are saved. `}
-              {exchange === 'gemini' && 'If this key has "Requires Heartbeat" enabled, Gemini cancels its open orders about 5 minutes after heartbeats stop. '}
-              Exchanges show the secret only once, so reconnecting usually means creating a new key.
-            </>}
             cancelLabel="Keep keys"
-            cancelVariant="secondary"
             confirmLabel={`Delete ${exchangeName} keys`}
             busyLabel="Deleting…"
-            busy={deleting}
-            error={deleteError}
-            touchTarget="always"
-            titleClassName="text-lg font-semibold text-white mb-2"
-            descriptionClassName="text-gray-400 mb-4"
-            errorClassName="text-red-300 mb-4"
-            actionsClassName="flex flex-col-reverse sm:flex-row gap-3 sm:justify-end"
-            buttonClassName="font-medium"
-            onClose={() => { setConfirmDelete(false); setDeleteError(null) }}
+            onClose={() => setConfirmDelete(false)}
             onConfirm={handleDelete}
-          />
+          >
+            Every {exchangeName} fund ({pairList}) uses these keys. {runningFunds > 0 && `${plural(runningFunds, 'running fund')} will immediately fail to place, cancel or check orders until new keys are saved. `}
+            {exchange === 'gemini' && 'If this key has "Requires Heartbeat" enabled, Gemini cancels its open orders about 5 minutes after heartbeats stop. '}
+            Exchanges show the secret only once, so reconnecting usually means creating a new key.
+          </DestructiveConfirmation>
         )}
       </Card>
 

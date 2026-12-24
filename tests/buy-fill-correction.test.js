@@ -63,9 +63,12 @@ describe('terminal buy economic reconciliation (#836)', () => {
     }
     ledger.annotateFillsByOrderId('buy', { bodyId: 'body', isBodyOwned: true });
     ledger.persist();
-    regimeStateStore.saveRegimeState({ ...regimeStateStore.createInitialRegimePositionState(),
-      celestialBodies: closed ? [] : [body], totalAsset: body.assetQty,
-      totalCostBasis: body.costBasis, activeCycleId: cycleId, cyclesCompleted: closed ? 1 : 0 }, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
+    regimeStateStore.saveFundRegimeState(EXCHANGE, PAIR, {
+      position: { ...regimeStateStore.createInitialRegimePositionState(),
+        celestialBodies: closed ? [] : [body], totalAsset: body.assetQty,
+        totalCostBasis: body.costBasis, activeCycleId: cycleId, cyclesCompleted: closed ? 1 : 0 },
+      regime: regimeStateStore.createInitialRegimeState(),
+    });
     return { ledger, cycleId };
   };
 
@@ -334,7 +337,7 @@ describe('terminal buy economic reconciliation (#836)', () => {
     let { ledger } = seed();
     const saved = position();
     saved.celestialBodies = [];
-    regimeStateStore.saveRegimeState(saved, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
+    regimeStateStore.saveFundRegimeState(EXCHANGE, PAIR, { position: saved, regime: regimeStateStore.createInitialRegimeState() });
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });
     ledger = createLedger();
     assert.throws(() => ledger.ingestFill(real('actual', 1, 110)), { buyCorrectionPending: true });

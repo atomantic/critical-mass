@@ -9,14 +9,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const { fsyncDir, fsyncDirAsync } = require('../storage/fsync-dir');
-const { fsyncFile, fsyncFileAsync } = require('../storage/durable-write');
+const { fsyncDirAsync } = require('../storage/fsync-dir');
+const { fsyncFileAsync } = require('../storage/durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
 const { applyStagedFilesAsync, STAGE_PREFIX } = require('./restore-apply');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('../config/config-utils');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('../dca-legacy/dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../storage/placement-intent-document');
-const { ensureBackupsDir, ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
+const { ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
 
 const FUND_STATE_MANIFEST_VERSION = 1;
@@ -394,7 +394,7 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
 };
 
 /**
- * Async variant of directorySizeBytes without following symlinks.
+ * Calculate a snapshot's size asynchronously without following symlinks.
  * @param {string} root
  * @returns {Promise<number>}
  */
@@ -404,21 +404,6 @@ const directorySizeBytesAsync = async (root) => {
     const full = path.join(root, entry.name);
     if (entry.isDirectory()) total += await directorySizeBytesAsync(full);
     else if (entry.isFile()) total += (await fs.promises.stat(full)).size;
-  }
-  return total;
-};
-
-/**
- * Calculate a snapshot's size without following symlinks.
- * @param {string} root
- * @returns {number}
- */
-const directorySizeBytes = (root) => {
-  let total = 0;
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    const full = path.join(root, entry.name);
-    if (entry.isDirectory()) total += directorySizeBytes(full);
-    else if (entry.isFile()) total += fs.statSync(full).size;
   }
   return total;
 };
@@ -435,34 +420,10 @@ const snapshotListingCache = new Map();
 /** In-flight async cold-cache validations keyed by `${snapshotDir}:${key}`. */
 const pendingSnapshotListing = new Map();
 
-const snapshotListingKey = (snapshotDir) => {
-  const dir = fs.lstatSync(snapshotDir);
-  const manifest = fs.lstatSync(path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME));
-  return `${dir.mtimeMs}:${dir.ctimeMs}:${manifest.mtimeMs}:${manifest.ctimeMs}:${manifest.size}`;
-};
-
 const snapshotListingKeyAsync = async (snapshotDir) => {
   const dir = await fs.promises.lstat(snapshotDir);
   const manifest = await fs.promises.lstat(path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME));
   return `${dir.mtimeMs}:${dir.ctimeMs}:${manifest.mtimeMs}:${manifest.ctimeMs}:${manifest.size}`;
-};
-
-const buildSnapshotListing = (snapshotDir, name) => {
-  const parsed = validateFundStateSnapshot(snapshotDir, name);
-  if (!parsed.ok) return null;
-  const { manifest } = parsed;
-  try {
-    return {
-      snapshotId: manifest.snapshotId,
-      createdAt: manifest.createdAt,
-      funds: manifest.funds,
-      // Snapshots from before intents were captured cannot recover them.
-      placementIntentsCaptured: manifest.placementIntentsCaptured === true,
-      sizeBytes: directorySizeBytes(snapshotDir),
-    };
-  } catch (_error) {
-    return null; // A snapshot may disappear while it is being listed.
-  }
 };
 
 const buildSnapshotListingAsync = async (snapshotDir, name) => {
@@ -474,6 +435,7 @@ const buildSnapshotListingAsync = async (snapshotDir, name) => {
       snapshotId: manifest.snapshotId,
       createdAt: manifest.createdAt,
       funds: manifest.funds,
+      // Snapshots from before intents were captured cannot recover them.
       placementIntentsCaptured: manifest.placementIntentsCaptured === true,
       sizeBytes: await directorySizeBytesAsync(snapshotDir),
     };
@@ -484,16 +446,6 @@ const buildSnapshotListingAsync = async (snapshotDir, name) => {
 
 /**
  * Published snapshot directory names (staging and unsafe names excluded).
- * @param {ReturnType<typeof resolvePaths>} paths
- * @returns {string[]}
- */
-const listSnapshotNames = (paths) => (!fs.existsSync(paths.fundStateBackupsDir) ? [] : fs
-  .readdirSync(paths.fundStateBackupsDir, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && isSafeFundStateSegment(entry.name) && !entry.name.startsWith('.'))
-  .map((entry) => entry.name));
-
-/**
- * Async variant of listSnapshotNames.
  * @param {ReturnType<typeof resolvePaths>} paths
  * @returns {Promise<string[]>}
  */
@@ -511,44 +463,6 @@ const listSnapshotNamesAsync = async (paths) => {
 };
 
 const newestSnapshotFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
-
-/**
- * List the hourly fund-state snapshots, newest first.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean}} [options]
- *   `cached` reuses validation of unchanged snapshot directories (read-only listing
- *   endpoints); retention and recovery callers always re-validate from disk.
- * @returns {Array<{snapshotId: string, createdAt: string, funds: Array<Object>, placementIntentsCaptured: boolean, sizeBytes: number}>}
- */
-const listFundStateBackups = ({ paths: pathOverrides, cached = false } = {}) => {
-  const paths = resolvePaths(pathOverrides);
-  const names = listSnapshotNames(paths);
-  if (cached) {
-    // Forget pruned snapshots so the cache cannot grow without bound.
-    const live = new Set(names.map((name) => path.join(paths.fundStateBackupsDir, name)));
-    for (const dir of snapshotListingCache.keys()) {
-      if (dir.startsWith(paths.fundStateBackupsDir + path.sep) && !live.has(dir)) snapshotListingCache.delete(dir);
-    }
-  }
-  return names
-    .map((name) => {
-      const snapshotDir = path.join(paths.fundStateBackupsDir, name);
-      if (!cached) return buildSnapshotListing(snapshotDir, name);
-      let key;
-      try {
-        key = snapshotListingKey(snapshotDir);
-      } catch (_error) {
-        snapshotListingCache.delete(snapshotDir);
-        return null; // Missing/unreadable manifest: not a usable snapshot.
-      }
-      const hit = snapshotListingCache.get(snapshotDir);
-      if (hit?.key === key) return hit.entry;
-      const built = buildSnapshotListing(snapshotDir, name);
-      snapshotListingCache.set(snapshotDir, { key, entry: built });
-      return built;
-    })
-    .filter(Boolean)
-    .sort(newestSnapshotFirst);
-};
 
 /**
  * List the hourly fund-state snapshots asynchronously, newest first.
@@ -605,37 +519,6 @@ const listFundStateBackupsAsync = async ({ paths: pathOverrides, cached = false 
 /**
  * The creation time a snapshot's manifest claims, before any validation.
  * @param {string} snapshotDir
- * @returns {number} epoch ms, or NaN when the manifest is unreadable
- */
-const claimedSnapshotTime = (snapshotDir) => {
-  try {
-    const file = path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME);
-    if (!fs.lstatSync(file).isFile()) return NaN;
-    return Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).createdAt);
-  } catch {
-    return NaN;
-  }
-};
-
-/**
- * Epoch ms of the newest valid fund-state snapshot, or null when none exist.
- * Validates newest-first and stops at the first good one.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
- * @returns {number | null}
- */
-const getNewestFundStateBackupTime = ({ paths: pathOverrides } = {}) => {
-  const paths = resolvePaths(pathOverrides);
-  const candidates = listSnapshotNames(paths)
-    .map((name) => ({ name, time: claimedSnapshotTime(path.join(paths.fundStateBackupsDir, name)) }))
-    .filter(({ time }) => Number.isFinite(time))
-    .sort((a, b) => b.time - a.time);
-  const newest = candidates.find(({ name }) => validateFundStateSnapshot(path.join(paths.fundStateBackupsDir, name), name).ok);
-  return newest ? newest.time : null;
-};
-
-/**
- * Async variant of claimedSnapshotTime.
- * @param {string} snapshotDir
  * @returns {Promise<number>} epoch ms, or NaN when the manifest is unreadable
  */
 const claimedSnapshotTimeAsync = async (snapshotDir) => {
@@ -650,8 +533,8 @@ const claimedSnapshotTimeAsync = async (snapshotDir) => {
 
 /**
  * Epoch ms of the newest valid fund-state snapshot, or null when none exist.
- * Async counterpart of getNewestFundStateBackupTime; validates newest-first and
- * stops at the first good one without blocking the event loop.
+ * Validates newest-first and stops at the first good one without blocking the
+ * event loop.
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
  * @returns {Promise<number | null>}
  */
@@ -673,34 +556,8 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
 
 /**
  * Prune hourly fund-state snapshots independently from the full archive
- * retention policy.
- * @param {number} [maxBackups]
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
- * @returns {{pruned: number, remaining: number}}
- */
-const pruneFundStateBackups = (maxBackups, { paths: pathOverrides } = {}) => {
-  const paths = resolvePaths(pathOverrides);
-  const keep = Number.isInteger(maxBackups) && maxBackups >= 1
-    ? maxBackups
-    : GLOBAL_DEFAULTS.backup.fundStateMaxBackups;
-  // Only valid snapshots count toward retention or are deleted; sizes are not needed.
-  const backups = listSnapshotNames(paths)
-    .flatMap((name) => {
-      const parsed = validateFundStateSnapshot(path.join(paths.fundStateBackupsDir, name), name);
-      return parsed.ok ? [parsed.manifest] : [];
-    })
-    .sort(newestSnapshotFirst);
-  let pruned = 0;
-  for (const backup of backups.slice(keep)) {
-    fs.rmSync(path.join(paths.fundStateBackupsDir, backup.snapshotId), { recursive: true, force: true });
-    pruned++;
-  }
-  return { pruned, remaining: backups.length - pruned };
-};
-
-/**
- * Async counterpart of pruneFundStateBackups. Counts only valid snapshots
- * toward fundStateMaxBackups and never deletes damaged snapshot directories.
+ * retention policy. Counts only valid snapshots toward fundStateMaxBackups and
+ * never deletes damaged snapshot directories.
  * @param {number} [maxBackups]
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
  * @returns {Promise<{pruned: number, remaining: number}>}
@@ -896,115 +753,6 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
     funds,
     files,
     sizeBytes,
-  };
-};
-
-/**
- * Copy the small set of non-reconstructable per-fund state files into a
- * separate rolling snapshot. These snapshots live under data/backups, so
- * deleting a fund directory cannot delete its recovery point.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, now?: Date, maxBackups?: number}} [options]
- * @returns {{success: boolean, snapshotId?: string, createdAt?: string, funds?: Array<Object>, files?: number, sizeBytes?: number, pruned?: number, remaining?: number, error?: string, code?: string}}
- */
-const createFundStateBackup = ({ paths: pathOverrides, now = new Date(), maxBackups } = {}) => {
-  const paths = resolvePaths(pathOverrides);
-  const effective = readEffectiveConfig(paths);
-  if (!effective.ok) return { success: false, error: effective.error };
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return { success: false, error: 'Invalid snapshot time' };
-
-  const identities = configuredFundIdentities(effective.config);
-  const unsafe = identities.find(({ exchange, pair }) => !isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair));
-  if (unsafe) return { success: false, error: `Cannot snapshot unsafe fund path ${unsafe.exchange}/${unsafe.pair}` };
-
-  // A fund mid-import would be captured as a mixed generation without the
-  // journal that completes it (#1809): refuse, publishing and pruning nothing.
-  const snapshotRefusal = (pending) => ({ success: false,
-    ...pendingDcaImportRefusal(pending, 'No fund-state snapshot was published or pruned.') });
-  const pendingBefore = fundsWithPendingDcaImport(paths.dataDir, identities);
-  if (pendingBefore.length > 0) return snapshotRefusal(pendingBefore);
-
-  ensureBackupsDir(paths.backupsDir);
-  const createdAt = now.toISOString();
-  let snapshotId = `fund-state-${now.getTime()}`;
-  let suffix = 0;
-  while (fs.existsSync(path.join(paths.fundStateBackupsDir, snapshotId))) snapshotId = `fund-state-${now.getTime()}-${++suffix}`;
-
-  const stageDir = fs.mkdtempSync(path.join(paths.backupsDir, '.fund-state-stage-'));
-  const funds = [];
-  const snapshotDirs = new Set([stageDir]);
-  const publishedPath = path.join(paths.fundStateBackupsDir, snapshotId);
-  let published = false;
-  let files = 0;
-  try {
-    for (const { exchange, pair } of identities) {
-      const sourceDir = path.join(paths.dataDir, exchange, pair);
-      const copied = [];
-      for (const name of FUND_STATE_CAPTURED_FILENAMES) {
-        const source = path.join(sourceDir, name);
-        if (!fs.existsSync(source)) continue;
-        const stat = fs.lstatSync(source);
-        if (!stat.isFile()) continue;
-        const target = path.join(stageDir, exchange, pair, name);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.copyFileSync(source, target);
-        fsyncFile(target);
-        for (let dir = path.dirname(target); dir !== stageDir; dir = path.dirname(dir)) snapshotDirs.add(dir);
-        copied.push(name);
-        files++;
-      }
-      if (copied.length > 0) funds.push({ exchange, pair, files: copied });
-    }
-
-    // An import that began while the files were being copied.
-    const pendingAfter = fundsWithPendingDcaImport(paths.dataDir, identities);
-    if (pendingAfter.length > 0) {
-      fs.rmSync(stageDir, { recursive: true, force: true });
-      return snapshotRefusal(pendingAfter);
-    }
-
-    if (files === 0) {
-      fs.rmSync(stageDir, { recursive: true, force: true });
-      return { success: true, createdAt, funds: [], files: 0, pruned: 0 };
-    }
-
-    fs.writeFileSync(path.join(stageDir, FUND_STATE_MANIFEST_FILENAME), JSON.stringify({
-      manifestVersion: FUND_STATE_MANIFEST_VERSION,
-      snapshotId,
-      createdAt,
-      placementIntentsCaptured: true,
-      funds,
-    }, null, 2), { mode: 0o600 });
-    fsyncFile(path.join(stageDir, FUND_STATE_MANIFEST_FILENAME));
-    // Persist the whole staged tree, children before parents, before exposing it.
-    for (const dir of [...snapshotDirs].sort((a, b) => b.length - a.length)) fsyncDir(dir);
-    const validated = validateFundStateSnapshot(stageDir, snapshotId);
-    if (!validated.ok) throw new Error(validated.error);
-    // Never publish (and so never prune older points in favour of) a snapshot
-    // whose accounting the readers would refuse (#1811).
-    const compatible = checkPersistedPayloads(stageDir, funds.flatMap(({ exchange, pair, files: names }) => names.map((name) => `${exchange}/${pair}/${name}`)));
-    if (!compatible.ok) throw new Error(compatible.error);
-    fs.mkdirSync(paths.fundStateBackupsDir, { recursive: true });
-    fs.renameSync(stageDir, publishedPath);
-    published = true;
-    // Rename crosses directories; persist both parents and any new ancestors.
-    fsyncDir(paths.fundStateBackupsDir);
-    fsyncDir(paths.backupsDir);
-    fsyncDir(paths.dataDir);
-  } catch (error) {
-    fs.rmSync(published ? publishedPath : stageDir, { recursive: true, force: true });
-    return { success: false, error: `Fund-state snapshot failed: ${error.message}` };
-  }
-
-  const pruned = pruneFundStateBackups(maxBackups, { paths: pathOverrides });
-  return {
-    success: true,
-    snapshotId,
-    createdAt,
-    funds,
-    files,
-    sizeBytes: directorySizeBytes(path.join(paths.fundStateBackupsDir, snapshotId)),
-    pruned: pruned.pruned,
-    remaining: pruned.remaining,
   };
 };
 
@@ -1215,13 +963,9 @@ module.exports = {
   archivedDcaImportRefusal,
   checkPersistedPayloads,
   listStagedPayloadPaths,
-  listFundStateBackups,
   listFundStateBackupsAsync,
-  getNewestFundStateBackupTime,
   getNewestFundStateBackupTimeAsync,
-  pruneFundStateBackups,
   pruneFundStateBackupsAsync,
-  createFundStateBackup,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
   checkFundStateRestorePreconditions,

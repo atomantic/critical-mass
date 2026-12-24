@@ -9,8 +9,6 @@ const { atomicWriteSync } = require('./durable-write');
 const { quarantineFile } = require('./state-file-quarantine');
 
 /** @typedef {import('../types').BotState} BotState */
-/** @typedef {import('../types').RegimePositionState} RegimePositionState */
-/** @typedef {import('../types').RegimeState} RegimeState */
 
 /** Read an existing state file without silently resetting damaged accounting.
  * @param {string} file
@@ -162,16 +160,13 @@ const loadRegimeState = (exchange, pair, {
 };
 
 /**
- * Save regime state to file
- * @param {RegimePositionState} position - Position state
- * @param {RegimeState} regime - Regime state
+ * Save the named state bundle for one explicitly identified fund.
  * @param {string} exchange - Exchange name
- * @param {Object} [tpOptimizer] - Optional TP optimizer state
- * @param {Object} [sizeOptimizer] - Optional Size optimizer state
- * @param {string} [pair] - Pair name; defaults to the exchange's default pair
- * @deprecated Use saveFundRegimeState(exchange, pair, state) for fund-scoped writes.
+ * @param {string} pair - Required pair name
+ * @param {{position: Record<string, any>, regime: Object|null, tpOptimizer?: Object|null, sizeOptimizer?: Object|null}} state - Fund state bundle
  */
-const saveRegimeState = (position, regime, exchange = 'coinbase', tpOptimizer = null, sizeOptimizer = null, pair) => {
+const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = null, sizeOptimizer = null }) => {
+  if (!pair) throw new Error('saveFundRegimeState requires an explicit pair');
   const stateFile = getRegimeStateFile(exchange, pair);
   const dir = path.dirname(stateFile);
   const logger = createContextLogger({ exchange, pair });
@@ -303,6 +298,6 @@ const evictReadOnlyRegimeState = (exchange, pair) =>
 const readOnlyRegimeCacheSize = () => readOnlyRegimeCache.size;
 
 module.exports = {
-  getStateFile, loadState, saveState, getRegimeStateFile, loadRegimeState, saveRegimeState,
+  getStateFile, loadState, saveState, getRegimeStateFile, loadRegimeState, saveFundRegimeState,
   loadRegimeStateReadOnly, evictReadOnlyRegimeState, readOnlyRegimeCacheSize,
 };
