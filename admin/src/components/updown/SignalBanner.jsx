@@ -1,5 +1,5 @@
 import { formatUsd, formatDuration } from '../../utils/format.mjs'
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, CircleDot, Clock } from '../icons'
 import { resolveDisplayAction } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
@@ -34,7 +34,7 @@ const getHorizonArrow = (score) => {
   return { icon: Minus, label: 'text-gray-400' }
 }
 
-export default function SignalBanner({ signal, indicators, timeRemaining, position }) {
+function SignalBanner({ signal, indicators, timeRemaining, position }) {
   // Show loading state until live indicators arrive to avoid displaying stale signals
   const liveReady = !!indicators?.type || !!indicators?.timeframes
   const type = liveReady ? (indicators?.type || signal?.type || 'NEUTRAL') : null
@@ -230,3 +230,5 @@ export default function SignalBanner({ signal, indicators, timeRemaining, positi
     </div>
   )
 }
+
+export default memo(SignalBanner)
