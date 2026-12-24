@@ -14,6 +14,11 @@ const SERVICE_INDICATORS = {
     dot: 'bg-amber-500 motion-safe:animate-pulse',
     badge: 'bg-amber-900/40 border-amber-700/60 text-amber-300',
   },
+  loading: {
+    label: 'Loading',
+    dot: 'bg-amber-400 motion-safe:animate-pulse',
+    badge: 'bg-amber-900/40 border-amber-700/60 text-amber-300',
+  },
 }
 
 const CONNECTION_INDICATORS = {
