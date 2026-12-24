@@ -26,7 +26,7 @@ single multi-platform manifest assembled from the two image digests.
 
 ### Container publication gates
 
-Docker Build builds the amd64 and arm64 candidates on native runners with `fail-fast: false` and pushes each candidate by digest. Each architecture job pulls its own digest and runs the seed-config, boot, storage, and stop-order smoke tests against it in parallel, then Docker Build calls **Image Security** to scan the amd64 and arm64 digests with Trivy. Each scan reports fixable HIGH and CRITICAL findings in its job summary. Both architectures' smoke tests and both scans must pass before Docker Build assigns the `vX.Y.Z` or `latest` image tags. A gate failure can leave the GitHub Release and digest-addressable candidates in place. Inspect the failed job and use the recovery procedure below when appropriate. Weekly scheduled and manual **Image Security** runs scan both platforms of `latest`.
+Docker Build builds the amd64 and arm64 candidates on native runners with `fail-fast: false` and pushes each candidate by digest. Each architecture job pulls its own digest and runs the seed-config, boot, storage, and stop-order smoke tests against it in parallel, then Docker Build calls **Image Security** to scan the amd64 and arm64 digests with Trivy. Each scan reports fixable HIGH and CRITICAL findings in its job summary. Both architectures' smoke tests and both scans must pass before Docker Build assigns the `vX.Y.Z` or `latest` image tags. After verifying that the published multi-arch manifest lists both `linux/amd64` and `linux/arm64`, `publish-manifest` attaches a signed GitHub SLSA build provenance attestation to the manifest index digest in GHCR (on both release and manual recovery runs). A gate failure can leave the GitHub Release and digest-addressable candidates in place. Inspect the failed job and use the recovery procedure below when appropriate. Weekly scheduled and manual **Image Security** runs scan both platforms of `latest`.
 
 ## Automation compatibility
 
@@ -38,9 +38,13 @@ If publication was interrupted, inspect the existing tag and release before retr
 
 The Umbrel manifests (`umbrel/docker-compose.yml`, `umbrel/umbrel-app.yml`) have their own version history and are not bumped by the Release workflow. They must select a published, immutable release image, not `latest` or an unversioned build. Update them only after step 8 above has verified that release's image.
 
-1. Read the index digest from the **Umbrel image pin** section of the release run's summary (written by the **Publish release image** job after the multi-arch check).
-2. Run `node scripts/pin-umbrel.js vX.Y.Z sha256:<digest>`. It rewrites the `image:` pin in `umbrel/docker-compose.yml` and the `version:` in `umbrel/umbrel-app.yml`. Then write user-facing `releaseNotes` for the Umbrel update by hand.
-3. Run `npm test`. `tests/umbrel-packaging-contract.test.js` checks, offline and without credentials, that the image is digest-pinned, that both manifests record the same version, that the selected release is not older than the gateway port migration, and that `APP_PORT`, `umbrel-app.yml` `port`, the Dockerfile `EXPOSE` and `ecosystem.config.cjs` `PORTS.API` all agree.
-4. Start the pinned image with a fresh disposable data directory bound to `/app/data`. Read `data/operator-bootstrap-secret` from the mounted directory and complete operator enrollment. Restart the container against the same data directory and confirm the enrolled operator and configuration survive the upgrade path.
+1. Read the index digest from the **Umbrel image pin** section of the release run's summary (written by the **Publish release image** job after the multi-arch check and provenance attestation).
+2. Verify the published build provenance attestation for that index digest before pinning it:
+   ```bash
+   gh attestation verify oci://ghcr.io/atomantic/critical-mass@sha256:<digest> --repo atomantic/critical-mass
+   ```
+3. Run `node scripts/pin-umbrel.js vX.Y.Z sha256:<digest>`. It rewrites the `image:` pin in `umbrel/docker-compose.yml` and the `version:` in `umbrel/umbrel-app.yml`. Then write user-facing `releaseNotes` for the Umbrel update by hand.
+4. Run `npm test`. `tests/umbrel-packaging-contract.test.js` checks, offline and without credentials, that the image is digest-pinned, that both manifests record the same version, that the selected release is not older than the gateway port migration, and that `APP_PORT`, `umbrel-app.yml` `port`, the Dockerfile `EXPOSE` and `ecosystem.config.cjs` `PORTS.API` all agree.
+5. Start the pinned image with a fresh disposable data directory bound to `/app/data`. Read `data/operator-bootstrap-secret` from the mounted directory and complete operator enrollment. Restart the container against the same data directory and confirm the enrolled operator and configuration survive the upgrade path.
 
 The Umbrel store copies these manifests verbatim, so a mismatch between the pinned version and the proxy port ships an installation that cannot reach its own dashboard.
