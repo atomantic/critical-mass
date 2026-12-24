@@ -18,6 +18,7 @@ const getEngineStatus = (exchange) => getEngineStatusBadge(
 
 function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, onRefresh, onAddFund }) {
   const [isOpen, setIsOpen] = useState(false)
+  const containerRef = useRef(null)
   const triggerRef = useRef(null)
   const [popupStyle, setPopupStyle] = useState({})
 
@@ -106,8 +107,15 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
   const currentStatus = getEngineStatus(currentExchangeConfig)
   const displayPair = currentPair || currentExchangeConfig?.pair || currentExchangeConfig?.productId || 'Not configured'
 
+  const handleContainerBlur = (event) => {
+    if (!isOpen) return
+    if (event.relatedTarget && !containerRef.current?.contains(event.relatedTarget)) {
+      setIsOpen(false)
+    }
+  }
+
   return (
-    <div className="exchange-selector relative">
+    <div ref={containerRef} onBlur={handleContainerBlur} className="exchange-selector relative">
       {/* eslint-disable-next-line no-restricted-syntax -- listbox trigger */}
       <button
         ref={triggerRef}

@@ -16,6 +16,9 @@ it('Button applies variant colours, touch targets and defaults to type=button', 
   expect(b.className).not.toContain('md:pointer-fine:min-w-0')
   expect(b.className).not.toContain('md:min-h-0')
   expect(b.className).not.toContain('md:min-w-0')
+  expect(b.className).toContain('focus-visible:outline-2')
+  expect(b.className).toContain('focus-visible:outline-offset-2')
+  expect(b.className).toContain('focus-visible:outline-blue-400')
 })
 
 it('Button supports the secondary variant and extra classes', () => {
