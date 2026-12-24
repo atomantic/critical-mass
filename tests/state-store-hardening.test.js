@@ -8,7 +8,7 @@ const os = require('os');
 // issue #108 — DCA / regime state hardening (formerly state-tracker):
 //  - unguarded JSON.parse on state files (raw SyntaxError at boot / 500s)
 //  - loadState writing from a read path (races the engine save)
-//  - saveRegimeState stamping a lower _saveVersion than disk (version regression)
+//  - saveFundRegimeState stamping a lower _saveVersion than disk (version regression)
 
 const dcaStatePath = require.resolve('../src/dca-legacy/dca-legacy-state');
 const regimeStateStorePath = require.resolve('../src/regime/regime-state-store');
@@ -204,9 +204,6 @@ describe('state store hardening (issue #108)', () => {
     assert.deepEqual(st.loadFundRegimeState('cb', 'ETH-USD').sizeOptimizer, ethState.sizeOptimizer);
 
     assert.equal(typeof st.loadRegimeState, 'function');
-    assert.equal(typeof st.saveRegimeState, 'function');
-    st.saveRegimeState({ ...st.createInitialRegimePositionState(), activeCycleId: 'legacy-cycle' }, st.createInitialRegimeState(), 'cb', null, null, 'DOGE-USD');
-    assert.equal(st.loadRegimeState('cb', 'DOGE-USD').position.activeCycleId, 'legacy-cycle');
   });
 
   it('saves the fresh position over a higher-versioned file without a prior load', () => {
@@ -232,7 +229,7 @@ describe('state store hardening (issue #108)', () => {
     assert.deepEqual(position, expected);
   });
 
-  it('saveRegimeState preserves unreadable bytes when quarantine fails, then recovers on retry', (t) => {
+  it('saveFundRegimeState preserves unreadable bytes when quarantine fails, then recovers on retry', (t) => {
     const st = freshModule();
     const file = st.getRegimeStateFile('cb', 'BTC-USD');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -246,31 +243,31 @@ describe('state store hardening (issue #108)', () => {
       return rename(source, dest);
     });
 
-    assert.throws(() => st.saveRegimeState(position, regime, 'cb', null, null, 'BTC-USD'),
+    assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }),
       /Cannot save regime state.*quarantine.*Repair.*retry/i);
     assert.equal(fs.readFileSync(file, 'utf8'), original, 'the only recovery copy must survive');
     assert.equal(position._saveVersion, undefined, 'a failed save must not acknowledge a version');
 
     failure.mock.restore();
-    st.saveRegimeState(position, regime, 'cb', null, null, 'BTC-USD');
+    st.saveFundRegimeState('cb', 'BTC-USD', { position, regime });
     const quarantined = fs.readdirSync(path.dirname(file)).filter(name => name.includes('.corrupt-'));
     assert.equal(quarantined.length, 1);
     assert.equal(fs.readFileSync(path.join(path.dirname(file), quarantined[0]), 'utf8'), original);
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).position._saveVersion, 1);
   });
 
-  it('saveRegimeState retries a failed write with the current position and the next committed version', (t) => {
+  it('saveFundRegimeState retries a failed write with the current position and the next committed version', (t) => {
     const st = freshModule();
     const file = st.getRegimeStateFile('cb', 'BTC-USD');
     const position = { ...st.createInitialRegimePositionState(), realizedPnL: 10 };
     const regime = st.createInitialRegimeState();
-    st.saveRegimeState(position, regime, 'cb', null, null, 'BTC-USD');
+    st.saveFundRegimeState('cb', 'BTC-USD', { position, regime });
     const rename = fs.renameSync;
     const failure = t.mock.method(fs, 'renameSync', (source, dest) => {
       if (dest === file) throw Object.assign(new Error('disk write failed'), { code: 'EIO' });
       return rename(source, dest);
     });
-    assert.throws(() => st.saveRegimeState(position, regime, 'cb', null, null, 'BTC-USD'), /disk write failed/);
+    assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }), /disk write failed/);
     failure.mock.restore();
     assert.equal(position._saveVersion, 1, 'failed write must leave the acknowledged version unchanged');
 
@@ -279,7 +276,7 @@ describe('state store hardening (issue #108)', () => {
     disk.position._saveVersion = 2;
     disk.position.realizedPnL = 42;
     fs.writeFileSync(file, JSON.stringify(disk));
-    st.saveRegimeState(position, regime, 'cb', null, null, 'BTC-USD');
+    st.saveFundRegimeState('cb', 'BTC-USD', { position, regime });
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(after.position.realizedPnL, 10);
     assert.equal(after.position._saveVersion, 3);

@@ -85,7 +85,7 @@ it('keeps the confirmed default when a provider selection is rejected', async ()
   fireEvent.click(await screen.findByRole('button', { name: 'Set Default' }))
   expect((await screen.findByRole('alert')).textContent).toMatch(/temporarily unavailable/)
   expect(screen.getAllByText('DEFAULT')).toHaveLength(1)
-  const card = screen.getByRole('heading', { name: 'First' }).closest('.rounded-xl')
+  const card = screen.getByRole('heading', { name: 'First' }).closest('.rounded-lg')
   expect(within(card).getByText('DEFAULT')).toBeTruthy()
 })
 

@@ -9,18 +9,15 @@ const os = require('os');
 const path = require('path');
 
 const {
-  createFundStateBackup,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
-  listFundStateBackups,
   listFundStateBackupsAsync,
-  pruneFundStateBackups,
   pruneFundStateBackupsAsync,
-  getNewestFundStateBackupTime,
   getNewestFundStateBackupTimeAsync,
   checkFundStateRestorePreconditions,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-fund-state-backup-test-'));
 const dataDir = path.join(root, 'data');
@@ -51,9 +48,9 @@ describe('hourly fund-state snapshots', () => {
     writeJson(path.join(fundDir, 'closed-trades.json'), [{ id: 'trade-1' }]);
     writeJson(path.join(fundDir, 'chart-data-buffer.json'), { candles: ['rebuildable'] });
 
-    const first = createFundStateBackup({ paths, now: new Date('2026-09-20T00:00:00.000Z'), maxBackups: 2 });
-    const second = createFundStateBackup({ paths, now: new Date('2026-09-20T01:00:00.000Z'), maxBackups: 2 });
-    const third = createFundStateBackup({ paths, now: new Date('2026-09-20T02:00:00.000Z'), maxBackups: 2 });
+    const first = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T00:00:00.000Z'), maxBackups: 2 });
+    const second = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T01:00:00.000Z'), maxBackups: 2 });
+    const third = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T02:00:00.000Z'), maxBackups: 2 });
 
     assert.equal(first.success, true);
     assert.equal(second.success, true);
@@ -62,26 +59,28 @@ describe('hourly fund-state snapshots', () => {
     assert.equal(third.funds[0].files.includes('chart-data-buffer.json'), false);
     assert.equal(third.funds[0].files.includes('closed-trades.json'), false, 'the retired closed-trades.json is not captured (#2777)');
 
-    const snapshots = listFundStateBackups({ paths });
+    const snapshots = await listFundStateBackupsAsync({ paths });
     assert.deepEqual(snapshots.map(({ snapshotId }) => snapshotId), [third.snapshotId, second.snapshotId]);
     assert.equal(fs.existsSync(path.join(dataDir, 'backups', 'fund-state', first.snapshotId)), false);
   });
 
-  it('cached listing reuses validation of unchanged snapshots (#2530)', async () => {
-    const snapshot = listFundStateBackups({ paths })[0];
+  it('cached listing reuses validation of unchanged snapshots (#2530)', async (t) => {
+    const snapshot = (await listFundStateBackupsAsync({ paths }))[0];
     assert.ok(snapshot);
-    const first = listFundStateBackups({ paths, cached: true });
+    const first = await listFundStateBackupsAsync({ paths, cached: true });
     const reads = [];
-    const original = fs.readFileSync;
-    Object.defineProperty(fs, 'readFileSync', { value: (...args) => { reads.push(String(args[0])); return Reflect.apply(original, fs, args); } });
-    let second;
-    try { second = listFundStateBackups({ paths, cached: true }); } finally { fs.readFileSync = original; }
+    const original = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      reads.push(String(file));
+      return original.call(fs.promises, file, ...args);
+    });
+    const second = await listFundStateBackupsAsync({ paths, cached: true });
     assert.deepEqual(second, first);
     assert.equal(reads.length, 0, 'unchanged snapshots are not re-read');
   });
 
   it('restores a fund after its live directory is destroyed', async () => {
-    const snapshots = listFundStateBackups({ paths });
+    const snapshots = await listFundStateBackupsAsync({ paths });
     const snapshot = snapshots[0];
     assert.ok(snapshot);
 
@@ -97,7 +96,7 @@ describe('hourly fund-state snapshots', () => {
   });
 
   it('restores a snapshot taken before closed-trades.json was retired (#2777)', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     // A pre-#2777 snapshot captured closed-trades.json and lists it.
     writeJson(path.join(fixture.snapshotDir, 'coinbase', 'BTC-USDC', 'closed-trades.json'), [{ sellOrderId: 'old-sell' }]);
     fixture.manifest.funds[0].files.push('closed-trades.json');
@@ -130,7 +129,7 @@ describe('hourly fund-state snapshots', () => {
     writeJson(path.join(fundDir, 'dry-run-state.json'), dryRunState);
 
     // Create snapshot
-    const backup = createFundStateBackup({ paths, now: new Date('2026-09-20T03:00:00.000Z') });
+    const backup = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T03:00:00.000Z') });
     assert.equal(backup.success, true, JSON.stringify(backup));
     assert.ok(backup.funds[0].files.includes('dry-run-state.json'), 'Snapshot should include dry-run-state.json');
 
@@ -156,7 +155,7 @@ describe('hourly fund-state snapshots', () => {
     writeJson(path.join(fundDir, 'manual-trades.json'), manualTrades);
     writeJson(path.join(fundDir, 'pending-corrective-buys.json'), correctiveBuys);
 
-    const backup = createFundStateBackup({ paths, now: new Date('2026-09-20T04:00:00.000Z') });
+    const backup = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T04:00:00.000Z') });
     assert.equal(backup.success, true, JSON.stringify(backup));
 
     fs.rmSync(fundDir, { recursive: true, force: true });
@@ -182,7 +181,7 @@ it('hourly restore resets newer accounting and leaves closed-trades.json alone (
 
 // Each damaged recovery point has an older, complete sibling. Invalid entries
 // must remain available for diagnosis without spending the retention budget.
-const makeRecoveryFixture = (t) => {
+const makeRecoveryFixture = async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-snapshot-validation-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const paths = { dataDir: path.join(root, 'data'), baseConfigFile: path.join(root, 'config.json') };
@@ -190,8 +189,8 @@ const makeRecoveryFixture = (t) => {
   const liveDir = path.join(paths.dataDir, 'coinbase', 'BTC-USDC');
   writeJson(path.join(liveDir, 'fill-ledger.json'), ledgerOf('saved'));
   writeJson(path.join(liveDir, 'regime-state.json'), { generation: 'saved' });
-  const older = createFundStateBackup({ paths, now: new Date('2026-10-01'), maxBackups: 10 });
-  const newer = createFundStateBackup({ paths, now: new Date('2026-10-02'), maxBackups: 10 });
+  const older = await createFundStateBackupAsync({ paths, now: new Date('2026-10-01'), maxBackups: 10 });
+  const newer = await createFundStateBackupAsync({ paths, now: new Date('2026-10-02'), maxBackups: 10 });
   assert.equal(older.success, true, older.error);
   assert.equal(newer.success, true, newer.error);
   const snapshotDir = path.join(paths.dataDir, 'backups', 'fund-state', newer.snapshotId);
@@ -211,6 +210,11 @@ const damagedSnapshots = {
     t.mock.method(fs, 'openSync', (file, flags, mode) => {
       if (file === ledger) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
       return openSync(file, flags, mode);
+    });
+    const openAsync = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, flags, mode) => {
+      if (file === ledger) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+      return openAsync.call(fs.promises, file, flags, mode);
     });
   },
   'nonregular child': ({ ledger }) => { fs.unlinkSync(ledger); fs.mkdirSync(ledger); },
@@ -254,45 +258,45 @@ const damagedSnapshots = {
 };
 
 describe('newest snapshot lookup (#3005)', () => {
-  it('stops at the newest valid snapshot without sizing or reading older ones', (t) => {
-    const fixture = makeRecoveryFixture(t);
+  it('stops at the newest valid snapshot without sizing or reading older ones', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
     const olderDir = path.join(path.dirname(fixture.snapshotDir), fixture.older.snapshotId);
-    const statSync = t.mock.method(fs, 'statSync');
-    const lstatSync = t.mock.method(fs, 'lstatSync');
-    assert.equal(getNewestFundStateBackupTime({ paths: fixture.paths }), Date.parse(fixture.newer.createdAt));
+    const stat = t.mock.method(fs.promises, 'stat');
+    const lstat = t.mock.method(fs.promises, 'lstat');
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixture.paths }), Date.parse(fixture.newer.createdAt));
     const under = (spy, dir) => spy.mock.calls.filter((call) => String(call.arguments[0]).startsWith(dir + path.sep));
-    assert.equal(under(statSync, path.dirname(fixture.snapshotDir)).length, 0, 'no size walk');
-    assert.deepEqual(under(lstatSync, olderDir).map((call) => path.basename(String(call.arguments[0]))), ['fund-state-manifest.json']);
+    assert.equal(under(stat, path.dirname(fixture.snapshotDir)).length, 0, 'no size walk');
+    assert.deepEqual(under(lstat, olderDir).map((call) => path.basename(String(call.arguments[0]))), ['fund-state-manifest.json']);
   });
 
-  it('falls back past an invalid newer snapshot', (t) => {
-    const fixture = makeRecoveryFixture(t);
+  it('falls back past an invalid newer snapshot', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
     fs.rmSync(path.join(fixture.snapshotDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'));
-    assert.equal(getNewestFundStateBackupTime({ paths: fixture.paths }), Date.parse(fixture.older.createdAt));
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixture.paths }), Date.parse(fixture.older.createdAt));
   });
 });
 
 describe('complete snapshot validation (#1703)', () => {
   for (const [name, damage] of Object.entries(damagedSnapshots)) {
-    it(`excludes ${name} from listing, preflight and retention without deleting it`, (t) => {
-      const fixture = makeRecoveryFixture(t);
+    it(`excludes ${name} from listing, preflight and retention without deleting it`, async (t) => {
+      const fixture = await makeRecoveryFixture(t);
       damage(fixture, t);
       // A symlinked manifest must stay untouched, rather than being rewritten.
       if (name !== 'symlinked manifest') writeJson(fixture.manifestFile, fixture.manifest);
       const before = fs.readdirSync(fixture.paths.dataDir).sort();
-      assert.deepEqual(listFundStateBackups({ paths: fixture.paths }).map((entry) => entry.snapshotId), [fixture.older.snapshotId]);
+      assert.deepEqual((await listFundStateBackupsAsync({ paths: fixture.paths })).map((entry) => entry.snapshotId), [fixture.older.snapshotId]);
       const preflight = checkFundStateRestorePreconditions(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
       assert.equal(preflight.ok, false);
       assert.match(preflight.error, /snapshot|manifest/i);
       assert.deepEqual(fs.readdirSync(fixture.paths.dataDir).sort(), before, 'validation is read-only');
-      assert.deepEqual(pruneFundStateBackups(1, { paths: fixture.paths }), { pruned: 0, remaining: 1 });
+      assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixture.paths }), { pruned: 0, remaining: 1 });
       assert.ok(fs.existsSync(fixture.snapshotDir), 'invalid recovery directory is preserved');
       assert.ok(fs.existsSync(path.join(path.dirname(fixture.snapshotDir), fixture.older.snapshotId)), 'healthy older recovery point survives');
     });
   }
 
   it('rechecks a source lost after preflight and preserves every live destination', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'fill-ledger.json'), ledgerOf('live'));
     writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
@@ -306,7 +310,7 @@ describe('complete snapshot validation (#1703)', () => {
   });
 
   it('refuses a file lost during staging before any live replacement or removal', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
     const copy = fs.copyFileSync;
@@ -324,7 +328,7 @@ describe('complete snapshot validation (#1703)', () => {
   });
 
   it('validates the staged restore before planning absent-sidecar changes', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
     const copy = fs.copyFileSync;
@@ -344,7 +348,7 @@ describe('complete snapshot validation (#1703)', () => {
 describe('pending DCA imports block fund-state snapshots and restores (#1809)', () => {
   const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
 
-  const makeFixture = (t) => {
+  const makeFixture = async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-dca-pending-snapshot-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const paths = { dataDir: path.join(root, 'data'), baseConfigFile: path.join(root, 'config.json') };
@@ -355,7 +359,7 @@ describe('pending DCA imports block fund-state snapshots and restores (#1809)', 
       writeJson(path.join(live(pair), 'regime-state.json'), { position: { totalAsset: 0 } });
       writeJson(path.join(live(pair), 'state.json'), { orders: [{ status: 'pending' }] });
     }
-    const older = createFundStateBackup({ paths, now: new Date('2026-10-01'), maxBackups: 1 });
+    const older = await createFundStateBackupAsync({ paths, now: new Date('2026-10-01'), maxBackups: 1 });
     assert.equal(older.success, true, older.error);
     /** Every file under the data directory, by relative path. */
     const tree = () => {
@@ -379,35 +383,35 @@ describe('pending DCA imports block fund-state snapshots and restores (#1809)', 
   };
 
   it('refuses a snapshot without publishing or pruning a recovery point', async (t) => {
-    const { paths, older, tree, pendImport } = makeFixture(t);
+    const { paths, older, tree, pendImport } = await makeFixture(t);
     pendImport('ETH-USDC');
     const before = tree();
-    const result = createFundStateBackup({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
+    const result = await createFundStateBackupAsync({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
     assert.equal(result.success, false);
     assert.equal(result.code, 'dca-import-pending');
     assert.match(result.error, /coinbase\/ETH-USDC has an interrupted DCA import/);
     assert.match(result.error, /No fund-state snapshot was published or pruned/);
     assert.deepEqual(tree(), before, 'no snapshot, stage directory or pruning');
-    assert.deepEqual(listFundStateBackups({ paths }).map((s) => s.snapshotId), [older.snapshotId]);
+    assert.deepEqual((await listFundStateBackupsAsync({ paths })).map((s) => s.snapshotId), [older.snapshotId]);
   });
 
   it('refuses an import that starts while files are being copied', async (t) => {
-    const { paths, older, live } = makeFixture(t);
-    const copy = fs.copyFileSync;
-    t.mock.method(fs, 'copyFileSync', (source, target) => {
-      copy(source, target);
+    const { paths, older, live } = await makeFixture(t);
+    const copy = fs.promises.copyFile;
+    t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      await copy.call(fs.promises, source, target, ...args);
       if (source === path.join(live('BTC-USDC'), 'fill-ledger.json')) {
         writeJson(path.join(live('BTC-USDC'), JOURNAL_FILENAME), { version: 1, status: 'staging', entries: [] });
       }
     });
-    const result = createFundStateBackup({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
+    const result = await createFundStateBackupAsync({ paths, now: new Date('2026-10-02'), maxBackups: 1 });
     assert.equal(result.code, 'dca-import-pending');
-    assert.deepEqual(listFundStateBackups({ paths }).map((s) => s.snapshotId), [older.snapshotId]);
+    assert.deepEqual((await listFundStateBackupsAsync({ paths })).map((s) => s.snapshotId), [older.snapshotId]);
     assert.equal(fs.readdirSync(path.join(paths.dataDir, 'backups')).some((n) => n.startsWith('.fund-state-stage-')), false);
   });
 
   it('refuses the affected fund\'s restore in preflight and apply, byte-identically', async (t) => {
-    const { paths, older, tree, pendImport } = makeFixture(t);
+    const { paths, older, tree, pendImport } = await makeFixture(t);
     pendImport('BTC-USDC');
     const before = tree();
     const preflight = checkFundStateRestorePreconditions(older.snapshotId, 'coinbase', 'BTC-USDC', { paths });
@@ -421,7 +425,7 @@ describe('pending DCA imports block fund-state snapshots and restores (#1809)', 
   });
 
   it('does not let an unrelated fund\'s pending import block a restore elsewhere', async (t) => {
-    const { paths, older, live, pendImport } = makeFixture(t);
+    const { paths, older, live, pendImport } = await makeFixture(t);
     pendImport('ETH-USDC');
     const journal = fs.readFileSync(path.join(live('ETH-USDC'), JOURNAL_FILENAME), 'utf8');
     writeJson(path.join(live('BTC-USDC'), 'fill-ledger.json'), ledgerOf('newer'));
@@ -435,7 +439,7 @@ describe('pending DCA imports block fund-state snapshots and restores (#1809)', 
 
 describe('hourly snapshot publication validates accounting payloads (#1811)', () => {
   it('does not publish an incompatible snapshot or prune usable recovery points', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     const snapshotsDir = path.dirname(fixture.snapshotDir);
     const before = fs.readdirSync(snapshotsDir).sort();
     const liveLedger = path.join(fixture.liveDir, 'fill-ledger.json');
@@ -447,21 +451,21 @@ describe('hourly snapshot publication validates accounting payloads (#1811)', ()
     ];
     for (const [name, payload, reason] of cases) {
       writeJson(liveLedger, payload);
-      const result = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 });
+      const result = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 });
       assert.equal(result.success, false, name);
       assert.match(result.error, reason);
       assert.deepEqual(fs.readdirSync(snapshotsDir).sort(), before, `${name}: nothing published, nothing pruned`);
     }
     fs.writeFileSync(liveLedger, '{not json');
-    assert.equal(createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 }).success, false);
+    assert.equal((await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 })).success, false);
     assert.deepEqual(fs.readdirSync(snapshotsDir).sort(), before);
   });
 
   it('accepts an unversioned fee-only legacy ledger and restores it unchanged', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     const legacy = [{ tradeId: 'old-1', side: 'buy', size: 1, price: 10, quoteAmount: 10, fee: 0.01, timestamp: 1 }];
     writeJson(path.join(fixture.liveDir, 'fill-ledger.json'), legacy);
-    const created = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
     assert.equal(created.success, true, created.error);
     writeJson(path.join(fixture.liveDir, 'fill-ledger.json'), ledgerOf('after'));
     const restored = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
@@ -470,7 +474,7 @@ describe('hourly snapshot publication validates accounting payloads (#1811)', ()
   });
 
   it('rechecks the staged generation when the snapshot changes after preflight', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     const liveLedger = path.join(fixture.liveDir, 'fill-ledger.json');
     writeJson(liveLedger, ledgerOf('live'));
     const before = fs.readFileSync(liveLedger, 'utf8');
@@ -484,7 +488,7 @@ describe('hourly snapshot publication validates accounting payloads (#1811)', ()
   });
 
   it('leaves the snapshot bytes untouched when refusing (no quarantine, no normalization)', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     writeJson(fixture.ledger, { fills: [] });
     const bytes = fs.readFileSync(fixture.ledger);
     assert.equal(checkFundStateRestorePreconditions(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths }).ok, false);
@@ -503,22 +507,22 @@ describe('recovery-buy sidecar validation (#1893)', () => {
   };
 
   for (const [name, [file, bytes]] of Object.entries(invalidSidecars)) {
-    it(`does not publish or prune for ${name}`, (t) => {
-      const fixture = makeRecoveryFixture(t);
+    it(`does not publish or prune for ${name}`, async (t) => {
+      const fixture = await makeRecoveryFixture(t);
       const snapshotsDir = path.dirname(fixture.snapshotDir);
       const before = fs.readdirSync(snapshotsDir).sort();
       fs.writeFileSync(path.join(fixture.liveDir, file), bytes);
-      const result = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 });
+      const result = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 2 });
       assert.equal(result.success, false);
       assert.match(result.error, new RegExp(file.replace('.', '\\.')));
       assert.deepEqual(fs.readdirSync(snapshotsDir).sort(), before);
     });
 
     it(`refuses restore preflight and apply for ${name}, preserving the destination`, async (t) => {
-      const fixture = makeRecoveryFixture(t);
+      const fixture = await makeRecoveryFixture(t);
       const valid = { trades: [{ id: 'mt-1', buyOrderId: 'buy-open', status: 'buy_pending' }] };
       writeJson(path.join(fixture.liveDir, file), file === 'manual-trades.json' ? valid : []);
-      const created = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+      const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
       assert.equal(created.success, true, created.error);
       const snapshotFile = path.join(path.dirname(fixture.snapshotDir), created.snapshotId, 'coinbase', 'BTC-USDC', file);
       fs.writeFileSync(snapshotFile, bytes);
@@ -535,10 +539,10 @@ describe('recovery-buy sidecar validation (#1893)', () => {
   }
 
   it('keeps absent-sidecar and legacy-empty restore semantics', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'manual-trades.json'), {});
     writeJson(path.join(fixture.liveDir, 'pending-corrective-buys.json'), []);
-    const created = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
     assert.equal(created.success, true, created.error);
     assert.equal((await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths })).success, true);
     assert.equal((await restoreFundStateBackupAsync(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths })).success, true);
@@ -547,7 +551,7 @@ describe('recovery-buy sidecar validation (#1893)', () => {
 
 describe('async fund-state snapshot capture, finalization, listing, newest lookup, and pruning', () => {
   it('captures, finalizes, seeds listing cache, and prunes without deleting damaged directories', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     const snapped = await snapshotFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03') });
     assert.equal(snapped.success, true);
     assert.ok(snapped.snapshot);
@@ -577,10 +581,17 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
   });
 
   it('deduplicates concurrent cold-cache validations and validates candidates sequentially in listFundStateBackupsAsync', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     // Ensure a third snapshot exists so sequential ordering is exercised across multiple candidates.
-    const third = createFundStateBackup({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    const third = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
     assert.equal(third.success, true, third.error);
+    // Bump manifest mtimes so snapshotListingCache misses for all three snapshots,
+    // exercising the cold-cache deduplication and sequential validation path.
+    const bumped = new Date(Date.now() + 2000);
+    for (const id of [fixture.older.snapshotId, fixture.newer.snapshotId, third.snapshotId]) {
+      const manifestPath = path.join(path.dirname(fixture.snapshotDir), id, 'fund-state-manifest.json');
+      fs.utimesSync(manifestPath, bumped, bumped);
+    }
 
     const manifestReads = new Map();
     let activeManifestReads = 0;
@@ -619,7 +630,7 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
   });
 
   it('getNewestFundStateBackupTimeAsync skips damaged newer snapshots and avoids sizing', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     const stat = t.mock.method(fs.promises, 'stat');
     assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixture.paths }), Date.parse(fixture.newer.createdAt));
     const under = stat.mock.calls.filter((call) => String(call.arguments[0]).startsWith(path.dirname(fixture.snapshotDir) + path.sep));
@@ -630,7 +641,7 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
   });
 
   it('refuses snapshotFundStateBackupAsync when a pending DCA import journal exists', async (t) => {
-    const fixture = makeRecoveryFixture(t);
+    const fixture = await makeRecoveryFixture(t);
     fs.writeFileSync(path.join(fixture.liveDir, '.dca-import-journal.json'), JSON.stringify({ version: 1, status: 'publishing', entries: [] }));
     const refused = await snapshotFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-04') });
     assert.equal(refused.success, false);

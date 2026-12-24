@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const backup = require('../../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./fund-state-backup');
 const { restoreBackup } = require('./restore-backup');
 const fundPaths = require('../../src/config/fund-paths');
 const dryRun = require('../../src/engine/dry-run-state');
@@ -30,7 +31,7 @@ const exerciseFundRestoreGeneration = async (t, format) => {
   write(path.join(fund, 'fill-ledger.json'), []);
   write(path.join(fund, 'regime-state.json'), { position: {} });
   write(path.join(fund, 'closed-trades.json'), []);
-  const saved = format === 'hourly' ? backup.createFundStateBackup({ paths }) : await backup.createBackup({ paths });
+  const saved = format === 'hourly' ? await createFundStateBackupAsync({ paths }) : await backup.createBackup({ paths });
   assert.equal(saved.success, true, JSON.stringify(saved));
 
   t.mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(dataDir, exchange));

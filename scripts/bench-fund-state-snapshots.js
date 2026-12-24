@@ -1,7 +1,7 @@
 // @ts-check
 /**
- * Benchmark comparing synchronous vs split-async fund-state snapshots and
- * cold-cache listing across a multi-fund fixture with 24 retained snapshots.
+ * Benchmark measuring split-async fund-state snapshots and cold-cache listing
+ * across a multi-fund fixture with 24 retained snapshots.
  *
  * Run: node scripts/bench-fund-state-snapshots.js
  */
@@ -10,11 +10,9 @@ const os = require('os');
 const path = require('path');
 const { performance, monitorEventLoopDelay } = require('perf_hooks');
 const {
-  createFundStateBackup,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
   pruneFundStateBackupsAsync,
-  listFundStateBackups,
   listFundStateBackupsAsync,
 } = require('../src/backup/backup-service');
 
@@ -37,7 +35,7 @@ const makeLedger = (fillCount) => Array.from({ length: fillCount }, (_, i) => ({
   timestamp: Date.UTC(2026, 9, 1, 0, i),
 }));
 
-const seedFixture = (root) => {
+const seedFixture = async (root) => {
   const dataDir = path.join(root, 'data');
   const baseConfigFile = path.join(root, 'config.json');
   const exchanges = {};
@@ -57,10 +55,23 @@ const seedFixture = (root) => {
   const paths = { dataDir, baseConfigFile };
   const baseMs = Date.UTC(2026, 9, 1, 0, 0, 0);
   for (let i = 0; i < RETAINED_SNAPSHOTS; i++) {
-    const res = createFundStateBackup({ paths, now: new Date(baseMs + i * 3600_000), maxBackups: RETAINED_SNAPSHOTS + 5 });
-    if (!res.success) throw new Error(`Seed failed: ${res.error}`);
+    const snapped = await snapshotFundStateBackupAsync({ paths, now: new Date(baseMs + i * 3600_000) });
+    if (snapped.success === false) throw new Error(`Seed failed: ${snapped.error}`);
+    if (!snapped.snapshot) throw new Error('Seed produced empty snapshot');
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    if (!finalized.success) throw new Error(`Seed finalize failed: ${finalized.error}`);
   }
   return { paths, nextTime: new Date(baseMs + RETAINED_SNAPSHOTS * 3600_000) };
+};
+
+const bumpManifestMtimes = (dataDir) => {
+  const fundStateDir = path.join(dataDir, 'backups', 'fund-state');
+  const bumped = new Date(Date.now() + 2000);
+  for (const entry of fs.readdirSync(fundStateDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifest = path.join(fundStateDir, entry.name, 'fund-state-manifest.json');
+    if (fs.existsSync(manifest)) fs.utimesSync(manifest, bumped, bumped);
+  }
 };
 
 const measureLoopDelay = async (fn) => {
@@ -90,19 +101,9 @@ const measureLoopDelay = async (fn) => {
 };
 
 const main = async () => {
-  const syncRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-bench-sync-'));
   const asyncRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-bench-async-'));
   try {
-    const syncFix = seedFixture(syncRoot);
-    const asyncFix = seedFixture(asyncRoot);
-
-    const syncSnap = await measureLoopDelay(async () => {
-      const pauseStart = performance.now();
-      const res = createFundStateBackup({ paths: syncFix.paths, now: syncFix.nextTime, maxBackups: RETAINED_SNAPSHOTS });
-      const pauseMs = performance.now() - pauseStart;
-      if (!res.success) throw new Error(res.error);
-      return { pauseMs };
-    });
+    const asyncFix = await seedFixture(asyncRoot);
 
     const asyncSnap = await measureLoopDelay(async () => {
       const pauseStart = performance.now();
@@ -116,30 +117,22 @@ const main = async () => {
       return { pauseMs };
     });
 
-    const syncList = await measureLoopDelay(async () => listFundStateBackups({ paths: syncFix.paths, cached: true }));
+    // Invalidate the in-process listing cache seeded during fixture setup so
+    // coldCacheListing measures full async validation from disk.
+    bumpManifestMtimes(asyncFix.paths.dataDir);
     const asyncList = await measureLoopDelay(async () => listFundStateBackupsAsync({ paths: asyncFix.paths, cached: true }));
 
     console.log(JSON.stringify({
       fixture: { funds: FUNDS.length, retainedSnapshots: RETAINED_SNAPSHOTS },
       snapshot: {
-        beforeSync: {
-          enginePauseMs: Number(syncSnap.value.pauseMs.toFixed(2)),
-          totalWallMs: Number(syncSnap.wallMs.toFixed(2)),
-          maxEventLoopLagMs: Number(syncSnap.maxLagMs.toFixed(2)),
-        },
-        afterSplitAsync: {
+        splitAsync: {
           enginePauseMs: Number(asyncSnap.value.pauseMs.toFixed(2)),
           totalWallMs: Number(asyncSnap.wallMs.toFixed(2)),
           maxEventLoopLagMs: Number(asyncSnap.maxLagMs.toFixed(2)),
         },
       },
       coldCacheListing: {
-        beforeSync: {
-          snapshots: syncList.value.length,
-          wallMs: Number(syncList.wallMs.toFixed(2)),
-          maxEventLoopLagMs: Number(syncList.maxLagMs.toFixed(2)),
-        },
-        afterAsync: {
+        async: {
           snapshots: asyncList.value.length,
           wallMs: Number(asyncList.wallMs.toFixed(2)),
           maxEventLoopLagMs: Number(asyncList.maxLagMs.toFixed(2)),
@@ -147,7 +140,6 @@ const main = async () => {
       },
     }, null, 2));
   } finally {
-    fs.rmSync(syncRoot, { recursive: true, force: true });
     fs.rmSync(asyncRoot, { recursive: true, force: true });
   }
 };

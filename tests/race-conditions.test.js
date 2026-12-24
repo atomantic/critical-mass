@@ -257,12 +257,13 @@ describe('Race 2: Atomic writes and version locking', () => {
     assert.deepEqual(fs.readdirSync(tmpDir).filter(name => name.endsWith('.tmp')), []);
   });
 
-  it('saveRegimeState increments _saveVersion on each save', () => {
-    const { saveRegimeState, loadRegimeState, getRegimeStateFile } = require('../src/regime/regime-state-store');
+  it('saveFundRegimeState increments _saveVersion on each save', () => {
+    const { saveFundRegimeState, getRegimeStateFile } = require('../src/regime/regime-state-store');
 
     // Use a test exchange to avoid touching real state
     const testExchange = 'test-race2-version';
-    const stateFile = getRegimeStateFile(testExchange);
+    const testPair = 'BTC-USD';
+    const stateFile = getRegimeStateFile(testExchange, testPair);
     const dir = path.dirname(stateFile);
 
     // Ensure directory exists
@@ -275,11 +276,11 @@ describe('Race 2: Atomic writes and version locking', () => {
     const regime = require('../src/regime/regime-state-store').createInitialRegimeState();
 
     try {
-      saveRegimeState(position, regime, testExchange);
+      saveFundRegimeState(testExchange, testPair, { position, regime });
       const data1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       const v1 = data1.position._saveVersion;
 
-      saveRegimeState(position, regime, testExchange);
+      saveFundRegimeState(testExchange, testPair, { position, regime });
       const data2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       const v2 = data2.position._saveVersion;
 

@@ -1,5 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
+import Card from '../ui/Card'
+import CollapsibleSection from '../ui/CollapsibleSection'
 import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
 import { TrendingUp } from '../icons'
@@ -246,17 +248,16 @@ function UpDipPanel({ data, error, load }) {
 
   return (
     <>
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card>
       {error && (
         <RetryBanner variant="inline" className="justify-between mb-2 text-xs" message={error} onRetry={load} size="xs" />
       )}
       {!data && !error && <LoadingState message="Loading Up Dip…" className="text-xs py-2" />}
       {data?.quotes && <Costs quotes={data.quotes} />}
       {data?.quotes && <AppQuoteForm last={data.quotes.lastRecorded} onRecorded={load} />}
-    </div>
-    <details className="bg-gray-800 rounded-lg border border-gray-700">
-    <summary className="min-h-11 px-4 py-3 cursor-pointer text-sm font-semibold">Up Dip paper books</summary>
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    </Card>
+    <CollapsibleSection title="Up Dip paper books" contentClassName="px-4 pb-4 space-y-3">
+      <div>
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <TrendingUp size={16} className="text-green-400" />
@@ -352,7 +353,7 @@ function UpDipPanel({ data, error, load }) {
     </div>
     {data?.shadow && <SideBook book={data.shadow} bookKey="shadow" onReset={load} />}
     {data?.swing && <SideBook book={data.swing} bookKey="swing" onReset={load} />}
-    </details>
+    </CollapsibleSection>
     </>
   )
 }

@@ -1,6 +1,8 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PageHeader from './ui/PageHeader'
+import Card from './ui/Card'
+import CollapsibleSection from './ui/CollapsibleSection'
 import { SectionCard } from './ui/SectionCard'
 import RegimeField from './config/RegimeField'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
@@ -51,7 +53,7 @@ export default function AggressivenessPresets() {
   return (
     <div className="space-y-4">
       <PageHeader title="Aggressiveness Presets" />
-      <section aria-label="Global presets" className="bg-gray-800 rounded-lg p-4">
+      <Card as="section" aria-label="Global presets">
         {presetsLoading && !editingPresets && <LoadingState message="Loading presets..." />}
         {presetsError && (
           <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
@@ -68,38 +70,39 @@ export default function AggressivenessPresets() {
                 const isExpanded = expandedPresets.has(id)
                 const params = editingPresets[id] || {}
                 return (
-                  <div key={id} className="bg-gray-800/60 rounded-lg overflow-hidden">
-                    {/* eslint-disable-next-line no-restricted-syntax -- preset disclosure toggle */}
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() => togglePresetExpanded(id)}
-                      className="min-h-10 w-full flex items-center justify-between px-3 py-2 hover:bg-gray-700/50 transition-colors"
-                    >
-                      <span className={`text-sm font-medium ${color}`}>{label}</span>
-                      {/* eslint-disable-next-line no-restricted-syntax -- decorative disclosure chevron */}
-                      <span className="text-gray-500 text-xs">{isExpanded ? '▼' : '▶'}</span>
-                    </button>
-                    {isExpanded && (
-                      <div className="px-3 pb-3">
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                          {PRESET_FIELDS.map(field => (
-                            <RegimeField key={field.key} field={field} preset value={params[field.key]}
-                              onChange={value => handlePresetParamChange(id, field.key, value)} />
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <CollapsibleSection
+                    key={id}
+                    as="button"
+                    open={isExpanded}
+                    onToggle={() => togglePresetExpanded(id)}
+                    className="bg-gray-800/60 border border-gray-700/80 rounded-lg overflow-hidden"
+                    summaryClassName="min-h-10 px-3 py-2 hover:bg-gray-700/50"
+                    contentClassName="px-3 pb-3"
+                    title={<span className={`text-sm font-medium ${color}`}>{label}</span>}
+                  >
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      {PRESET_FIELDS.map(field => (
+                        <RegimeField key={field.key} field={field} preset value={params[field.key]}
+                          onChange={value => handlePresetParamChange(id, field.key, value)} />
+                      ))}
+                    </div>
+                  </CollapsibleSection>
                 )
               })}
             </div>
-            <SaveBar className="mt-3" dirty={presetsDirty} saving={savingPresets} showDiscard={presetsDirty}
-              onSave={submitPresets} onDiscard={resetPresets} saveLabel="Save Presets" variant="purple" size="compact" />
+            <SaveBar
+              className="mt-4 pt-4 border-t border-gray-700 justify-end"
+              dirty={presetsDirty}
+              saving={savingPresets}
+              showDiscard={presetsDirty}
+              onSave={submitPresets}
+              onDiscard={resetPresets}
+              saveLabel="Save Presets"
+            />
           </fieldset>
           </SectionCard>
         )}
-      </section>
+      </Card>
     </div>
   )
 }

@@ -79,7 +79,7 @@ export function BrowserRouter({ children }) {
 
   const value = useMemo(() => ({ location, navigate, registerUnsavedChanges }), [location, navigate, registerUnsavedChanges])
   return (
-    <RouterContext.Provider value={value}>
+    <RouterContext value={value}>
       {children}
       {pendingNavigation && (
         <ConfirmDialog
@@ -94,7 +94,7 @@ export function BrowserRouter({ children }) {
           }}
         />
       )}
-    </RouterContext.Provider>
+    </RouterContext>
   )
 }
 

@@ -128,7 +128,6 @@ function NotificationsConfig() {
           >
             {testing ? 'Sending...' : 'Send Test'}
           </Button>
-          <SaveBar dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveWhenClean />
         </>}
       />
 
@@ -319,6 +318,13 @@ function NotificationsConfig() {
           </div>
         </Card>
       </fieldset>
+      <SaveBar
+        className="pt-4 border-t border-gray-700 justify-end"
+        dirty={dirty}
+        saving={saving}
+        onSave={submit}
+        onDiscard={reset}
+      />
     </div>
   )
 }
