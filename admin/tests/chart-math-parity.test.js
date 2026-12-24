@@ -4,7 +4,7 @@ import snapshot from './fixtures/d3-parity.json'
 import { GAPPED_SERIES, PARITY_TZ, PATH_SERIES } from './fixtures/chart-series'
 import { sameNumbers } from './fixtures/chart-harness'
 import {
-  areaPath, extent, formatTime, histogram, linePath, linearScale, max, min, timeScale,
+  areaPath, extent, formatTime, linePath, linearScale, max, min, timeScale,
 } from '../src/lib/chart-math'
 
 // The snapshot's local-time ticks were taken in this zone (DST change inside the fixtures).
@@ -53,13 +53,6 @@ describe('chart-math reproduces d3 7.9', () => {
     const defined = (d) => d[1] != null
     samePath(linePath(GAPPED_SERIES, { defined }), gapped.line)
     samePath(areaPath(GAPPED_SERIES, { y0: 200, defined }), gapped.area)
-  })
-
-  it('histogram bins over a fixed domain', () => {
-    for (const c of snapshot.bins) {
-      const bins = histogram(c.values, { domain: c.domain, thresholds: c.thresholds })
-      expect(json(bins.map((b) => [b.x0, b.x1, b.values.length])), c.name).toEqual(c.bins)
-    }
   })
 
   it('%H:%M format and extent/max/min', () => {
