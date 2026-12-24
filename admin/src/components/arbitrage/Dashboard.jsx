@@ -11,6 +11,7 @@ import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
+import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
@@ -167,10 +168,19 @@ function VenueCard({ venue, status, alertBps }) {
                 {analysis.pairs.map(p => {
                   const indicative = p.priceBasis !== 'executable'
                   return (
-                    <tr key={p.symbol} className={`border-b border-gray-800 ${indicative ? 'opacity-60' : ''}`}>
+                    <tr key={p.symbol} className={`border-b border-gray-800 ${indicative ? DARK_SURFACE_TOKENS.mutedRowSurface : ''}`}>
                       <td className="py-1 pr-3 text-white whitespace-nowrap">
                         {p.pair}
-                        {indicative && <span className="ml-1 text-xs px-1 py-0.5 rounded-sm bg-gray-700 text-gray-300" title="No on-venue conversion back to the home currency, so this pair cannot complete a round trip here.">no round trip</span>}
+                        {indicative && (
+                          <StatusBadge
+                            tone="muted"
+                            size="compact"
+                            className="ml-1.5"
+                            title="No on-venue conversion back to the home currency, so this pair cannot complete a round trip here."
+                          >
+                            no round trip
+                          </StatusBadge>
+                        )}
                       </td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.bid)}</td>

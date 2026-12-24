@@ -3,6 +3,9 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import StatusBadge from '../ui/StatusBadge'
+import ToggleSwitch from '../ui/ToggleSwitch'
+import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
@@ -24,8 +27,6 @@ import {
   SENTINEL_POLL_INTERVAL_BOUNDS,
   SENTINEL_MAX_ALERTS_BOUNDS,
 } from '../../../../shared/settings-sections.mjs'
-
-const TOUCH_BTN = 'min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center'
 
 const SEVERITY_COLORS = {
   critical: 'bg-red-900/50 border-red-700 text-red-200',
@@ -484,20 +485,14 @@ export default function SentinelDashboard() {
         <div className="space-y-2 mb-4">
           {(status?.config?.feeds || []).map((feed, i) => (
             <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-              {/* eslint-disable-next-line no-restricted-syntax -- feed switch */}
-              <button
-                role="switch"
-                aria-checked={feed.enabled}
-                aria-label={`Enable ${feed.name} feed`}
-                onClick={() => handleToggleFeed(i)}
+              <ToggleSwitch
+                label={`Enable ${feed.name} feed`}
+                hideLabel
+                checked={feed.enabled}
+                onChange={() => handleToggleFeed(i)}
                 disabled={configWriteBlocked}
-                className={`${TOUCH_BTN}`}
-              >
-                {/* eslint-disable-next-line no-restricted-syntax -- toggle knob with no text */}
-                <span className={`block w-8 h-5 rounded-full relative transition-colors ${feed.enabled ? 'bg-green-600' : 'bg-gray-600'}`}>
-                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${feed.enabled ? 'left-3.5' : 'left-0.5'}`} />
-                </span>
-              </button>
+                colorOn="bg-green-700"
+              />
               <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
               {failedFeeds.get(feed.name) && (
                 <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
@@ -585,7 +580,7 @@ export default function SentinelDashboard() {
             {alerts.map(alert => (
               <div
                 key={alert.id}
-                className={`rounded-lg p-4 border ${SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info} ${alert.dismissed ? 'opacity-50' : ''}`}
+                className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
@@ -593,6 +588,9 @@ export default function SentinelDashboard() {
                       <span className={`px-2 py-0.5 rounded-sm text-xs font-bold ${SEVERITY_BADGES[alert.severity] || SEVERITY_BADGES.info}`}>
                         {alert.severity?.toUpperCase()}
                       </span>
+                      {alert.dismissed && (
+                        <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
+                      )}
                       {alert.category && alert.category !== 'unknown' && (
                         <span className="px-2 py-0.5 rounded-sm text-xs bg-gray-700 text-gray-300">
                           {alert.category.replace(/_/g, ' ')}
@@ -608,7 +606,7 @@ export default function SentinelDashboard() {
                         </a>
                       ) : alert.title}
                     </h3>
-                    {alert.summary && <p className="text-sm opacity-80 mb-1">{alert.summary}</p>}
+                    {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
                     {alert.suggestedAction && (
                       <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
                     )}

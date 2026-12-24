@@ -1,8 +1,15 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { ESLint } from 'eslint'
 import StatusBadge from '../src/components/ui/StatusBadge'
+import ToggleSwitch from '../src/components/ui/ToggleSwitch'
 import { STATUS_BADGE_TONES, getEngineStatusBadge } from '../src/components/ui/statusBadgeTones.mjs'
+import { DARK_BOUNDARY_TOKENS, DARK_SURFACE_TOKENS, DARK_TEXT_TOKENS } from '../src/components/ui/contrastTokens.mjs'
+import { pnlColorClass } from '../src/utils/pnlFormat.mjs'
 import { TIERS, TIER_COLORS, TIER_TEXT_COLORS } from '../../shared/celestial-tiers.mjs'
 
 afterEach(() => cleanup())
@@ -17,6 +24,8 @@ const REQUIRED_TONES = [
   'opportunity',
   'dislocation',
   'muted',
+  'info',
+  'indigo',
 ]
 
 // Exact sRGB WCAG 2.2 relative luminance and contrast helpers.
@@ -27,6 +36,48 @@ function hexToSrgb(hex) {
     parseInt(clean.slice(2, 4), 16) / 255,
     parseInt(clean.slice(4, 6), 16) / 255,
   ]
+}
+
+function oklchToSrgb(L, C, Hdeg) {
+  const H = (Hdeg * Math.PI) / 180
+  const a = C * Math.cos(H)
+  const b = C * Math.sin(H)
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+  const l = l_ ** 3
+  const m = m_ ** 3
+  const s = s_ ** 3
+  const rLin = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+  const gLin = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+  const bLin = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  const toSrgb = (c) => {
+    const cl = Math.max(0, Math.min(1, c))
+    return cl <= 0.0031308 ? 12.92 * cl : 1.055 * (cl ** (1 / 2.4)) - 0.055
+  }
+  return [toSrgb(rLin), toSrgb(gLin), toSrgb(bLin)]
+}
+
+const ADMIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TAILWIND_THEME_CSS = fs.readFileSync(
+  path.join(ADMIN_DIR, 'node_modules/tailwindcss/theme.css'),
+  'utf8',
+)
+const TW_COLORS = Object.fromEntries(
+  Array.from(
+    TAILWIND_THEME_CSS.matchAll(/--color-([a-z]+-[0-9]+):\s*oklch\(([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)\);/g),
+    (m) => [m[1], oklchToSrgb(parseFloat(m[2]) / 100, parseFloat(m[3]), parseFloat(m[4]))],
+  ),
+)
+
+function parseColorUtility(classString, prefix) {
+  const re = new RegExp(`(?:^|\\s)(?:hover:)?${prefix}-([a-z]+-[0-9]+)(?:/([0-9]+))?(?=\\s|$)`)
+  const match = classString.match(re)
+  if (!match) return null
+  const color = TW_COLORS[match[1]]
+  if (!color) throw new Error(`Unknown Tailwind color token: ${match[1]}`)
+  const alpha = match[2] ? parseInt(match[2], 10) / 100 : 1
+  return { name: match[1], color, alpha }
 }
 
 function composite(fg, bg, alpha) {
@@ -48,9 +99,8 @@ function contrastRatio(c1, c2) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
-// Tailwind v4 bg-gray-800 (#1e2939) and bg-gray-900 (#101828) sRGB approximations.
-const BG_GRAY_800 = hexToSrgb('#1e2939')
-const BG_GRAY_900 = hexToSrgb('#101828')
+const BG_GRAY_800 = TW_COLORS['gray-800']
+const BG_GRAY_900 = TW_COLORS['gray-900']
 
 describe('StatusBadge', () => {
   it('renders every required semantic tone with paired background, foreground, and border classes', () => {
@@ -140,5 +190,120 @@ describe('Celestial tier 2D pill contrast and 3D palette preservation', () => {
       expect(ratioOnGray800, `${tier.name} pill contrast on bg-gray-800`).toBeGreaterThanOrEqual(4.5)
       expect(ratioOnGray900, `${tier.name} pill contrast on bg-gray-900`).toBeGreaterThanOrEqual(4.5)
     }
+  })
+})
+
+describe('STATUS_BADGE_TONES WCAG 2.2 AA contrast', () => {
+  it('meets at least 4.5:1 contrast for every tone and appearance on dark cards', () => {
+    for (const [tone, palette] of Object.entries(STATUS_BADGE_TONES)) {
+      for (const appearance of ['solid', 'soft']) {
+        const classes = palette[appearance]
+        const bg = parseColorUtility(classes, 'bg')
+        const fg = parseColorUtility(classes, 'text')
+        expect(bg, `${tone}.${appearance} missing bg utility`).toBeTruthy()
+        expect(fg, `${tone}.${appearance} missing text utility`).toBeTruthy()
+
+        const bgOnGray800 = composite(bg.color, BG_GRAY_800, bg.alpha)
+        const bgOnGray900 = composite(bg.color, BG_GRAY_900, bg.alpha)
+        const fgOnGray800 = composite(fg.color, bgOnGray800, fg.alpha)
+        const fgOnGray900 = composite(fg.color, bgOnGray900, fg.alpha)
+
+        expect(contrastRatio(fgOnGray800, bgOnGray800), `${tone}.${appearance} on bg-gray-800`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatio(fgOnGray900, bgOnGray900), `${tone}.${appearance} on bg-gray-900`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+})
+
+describe('Shared contrast tokens and primitives', () => {
+  it('meets at least 4.5:1 contrast for every DARK_TEXT_TOKENS entry on dark and tinted surfaces', () => {
+    const tintedSurfaces = {
+      cyanAccent: composite(TW_COLORS['cyan-900'], BG_GRAY_800, 0.2),
+      greenAccent: composite(TW_COLORS['green-900'], BG_GRAY_800, 0.2),
+      amberAccent: composite(TW_COLORS['gray-700'], BG_GRAY_800, 0.3),
+      yellowNote: composite(TW_COLORS['gray-700'], BG_GRAY_800, 0.2),
+      purpleAccent: composite(TW_COLORS['purple-900'], BG_GRAY_800, 0.2),
+      redDetail: composite(TW_COLORS['red-900'], BG_GRAY_800, 0.4),
+    }
+
+    for (const [name, token] of Object.entries(DARK_TEXT_TOKENS)) {
+      const fg = parseColorUtility(token, 'text')
+      expect(fg, `DARK_TEXT_TOKENS.${name} missing text utility`).toBeTruthy()
+      expect(fg.alpha, `DARK_TEXT_TOKENS.${name} must not alpha-dim text`).toBe(1)
+
+      expect(contrastRatio(fg.color, BG_GRAY_800), `${name} on bg-gray-800`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(fg.color, BG_GRAY_900), `${name} on bg-gray-900`).toBeGreaterThanOrEqual(4.5)
+      if (tintedSurfaces[name]) {
+        expect(contrastRatio(fg.color, tintedSurfaces[name]), `${name} on tinted surface`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it('meets at least 3.0:1 non-text contrast for every DARK_BOUNDARY_TOKENS entry on dark surfaces', () => {
+    for (const [name, token] of Object.entries(DARK_BOUNDARY_TOKENS)) {
+      const border = parseColorUtility(token, 'border')
+      expect(border, `DARK_BOUNDARY_TOKENS.${name} missing border utility`).toBeTruthy()
+
+      expect(contrastRatio(border.color, BG_GRAY_800), `${name} on bg-gray-800`).toBeGreaterThanOrEqual(3.0)
+      expect(contrastRatio(border.color, BG_GRAY_900), `${name} on bg-gray-900`).toBeGreaterThanOrEqual(3.0)
+    }
+  })
+
+  it('keeps DARK_SURFACE_TOKENS muted surfaces at >= 4.5:1 for secondary dark-theme text', () => {
+    for (const [name, token] of Object.entries(DARK_SURFACE_TOKENS)) {
+      expect(token, `${name} must not use container opacity dimming`).not.toMatch(/\bopacity-/)
+      const bg = parseColorUtility(token, 'bg')
+      expect(bg, `${name} missing bg utility`).toBeTruthy()
+      const surfaceOnGray800 = composite(bg.color, BG_GRAY_800, bg.alpha)
+      expect(contrastRatio(TW_COLORS['gray-300'], surfaceOnGray800), `text-gray-300 on ${name}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(TW_COLORS['gray-400'], surfaceOnGray800), `text-gray-400 on ${name}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('meets at least 4.5:1 contrast for every pnlColorClass output on dark cards', () => {
+    for (const sample of [10, 0, -10, Number.NaN]) {
+      const fg = parseColorUtility(pnlColorClass(sample), 'text')
+      expect(fg).toBeTruthy()
+      expect(contrastRatio(fg.color, BG_GRAY_800), `pnlColorClass(${sample}) on bg-gray-800`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(fg.color, BG_GRAY_900), `pnlColorClass(${sample}) on bg-gray-900`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('supports visually hidden labels and >= 3.0:1 OFF border on ToggleSwitch', () => {
+    render(<ToggleSwitch label="Enable feed" hideLabel checked={false} onChange={() => {}} />)
+    const toggle = screen.getByRole('switch', { name: 'Enable feed' })
+    expect(toggle.className).toContain('min-h-11')
+    expect(toggle.className).toContain('min-w-11')
+    const labelEl = screen.getByText('Enable feed')
+    expect(labelEl.className).toContain('sr-only')
+    const track = toggle.querySelector('span')
+    expect(track.className).toContain(DARK_BOUNDARY_TOKENS.inactiveControl)
+  })
+})
+
+describe('ESLint contrast guardrails', () => {
+  it('rejects text-red-500 and alpha-dimmed accent text classes while allowing compliant tokens', async () => {
+    const eslint = new ESLint({
+      cwd: ADMIN_DIR,
+      overrideConfigFile: path.join(ADMIN_DIR, 'eslint.config.js'),
+    })
+    const virtualFile = path.join(ADMIN_DIR, 'src/components/__contrast_guardrail_check__.jsx')
+
+    const badSamples = [
+      'export function A() { return <span className="text-red-500">-1.2%</span> }',
+      'export function B() { return <span className="text-cyan-400/70">Annual</span> }',
+      'export function C() { return <span className="text-yellow-600/70">(orphan)</span> }',
+      'export function D() { return <span className="text-purple-400/70">Stats</span> }',
+      'export function E() { return <span className="text-red-400/80">Denied</span> }',
+    ]
+    for (const code of badSamples) {
+      const [result] = await eslint.lintText(code, { filePath: virtualFile })
+      const contrastErrors = result.messages.filter((m) => m.ruleId === 'no-restricted-syntax' && m.message.includes('4.5:1'))
+      expect(contrastErrors.length, `expected ESLint contrast error for: ${code}`).toBeGreaterThan(0)
+    }
+
+    const goodCode = 'export function Ok() { return <span className="text-red-400 text-cyan-300 text-purple-300">OK</span> }'
+    const [okResult] = await eslint.lintText(goodCode, { filePath: virtualFile })
+    expect(okResult.errorCount).toBe(0)
   })
 })

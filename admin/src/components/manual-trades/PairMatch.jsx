@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -60,7 +61,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
                         }`}
                       >
                         <span aria-hidden="true" className={`w-3 h-3 rounded-full border inline-block ${
-                          isSelected ? 'bg-purple-400 border-purple-400' : 'border-gray-600'
+                          isSelected ? 'bg-purple-400 border-purple-400' : DARK_BOUNDARY_TOKENS.inactiveControl
                         }`} />
                       </Button>
                     </td>

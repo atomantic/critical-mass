@@ -1,4 +1,5 @@
 import LoadingState from '../ui/LoadingState'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import IconButton from '../ui/IconButton'
@@ -303,7 +304,7 @@ function OpenOrdersTable({
                   <tr key={`${order.orderId}-buy-${buy.orderId}-${idx}`} className="border-b border-gray-700/30 bg-gray-700/20">
                     <td className="py-1 pr-1"></td>
                     <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-4">
-                      <span className="text-green-400/70 mr-1">BUY</span>
+                      <span className={`${DARK_TEXT_TOKENS.greenAccent} mr-1`}>BUY</span>
                       {buy.orderId}
                     </td>
                     <td className="py-1 pr-2"></td>

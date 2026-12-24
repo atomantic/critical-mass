@@ -69,7 +69,7 @@ describe('ToggleSwitch', () => {
     const track = button.firstElementChild
     const thumb = track.firstElementChild
     expect(tokens(track.className)).toContain('bg-gray-700')
-    expect(tokens(track.className)).toContain('border-gray-500')
+    expect(tokens(track.className)).toContain('border-gray-400')
     expect(tokens(thumb.className)).toContain('bg-white')
 
     rerender(<ToggleSwitch label="Auto mode" checked={true} onChange={() => {}} />)

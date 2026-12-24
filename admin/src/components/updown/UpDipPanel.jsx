@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Card from '../ui/Card'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
@@ -160,7 +161,7 @@ function SideBook({ book, bookKey, onReset }) {
         <h2 className="text-sm font-semibold">{copy.title}</h2>
         <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">{copy.badge}</span>
       </div>
-      <div className="text-2xs text-amber-300/80 mb-2">{copy.note}</div>
+      <div className={`text-2xs ${DARK_TEXT_TOKENS.amberAccent} mb-2`}>{copy.note}</div>
       {book.needsReset && <NeedsReset book={bookKey} bookKey={bookKey} pnl={book.summary?.pnl} onReset={onReset} />}
 
       {f && (
@@ -344,12 +345,12 @@ function UpDipPanel({ data, error, load }) {
           <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>
           <BacktestLine label={`Train to ${data.backtest.split?.slice(0, 10)}`} s={data.backtest.train} />
           <BacktestLine label="Held out after" s={data.backtest.test} />
-          <div className="text-amber-300/80">High win rate, rare full-cost floor knock-outs.</div>
+          <div className={DARK_TEXT_TOKENS.amberAccent}>High win rate, rare full-cost floor knock-outs.</div>
         </div>
       )}
-      {data && <div className="text-2xs text-amber-300/80 mt-1">This rule lost money out of sample after costs. Watch, don&apos;t trade it.</div>}
+      {data && <div className={`text-2xs ${DARK_TEXT_TOKENS.amberAccent} mt-1`}>This rule lost money out of sample after costs. Watch, don&apos;t trade it.</div>}
       <ArchivedBook archived={data?.archived} />
-      {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className="text-amber-300/80"> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
+      {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className={DARK_TEXT_TOKENS.amberAccent}> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
     </div>
     {data?.shadow && <SideBook book={data.shadow} bookKey="shadow" onReset={load} />}
     {data?.swing && <SideBook book={data.swing} bookKey="swing" onReset={load} />}

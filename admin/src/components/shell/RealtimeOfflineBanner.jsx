@@ -69,7 +69,7 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
         message={
           <>
             <span className="font-semibold text-amber-200">Live updates paused — connection to the gateway dropped.</span>{' '}
-            <span className="text-amber-100/90">Displayed prices and statuses may be stale while reconnecting.</span>
+            <span className="text-amber-100">Displayed prices and statuses may be stale while reconnecting.</span>
           </>
         }
         onRetry={handleReconnect}
