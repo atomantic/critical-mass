@@ -8,6 +8,7 @@ import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
+import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
@@ -120,6 +121,47 @@ function ObserveFundStatus({ fund, report, forget }) {
     report(key, { status, loading, error, stale, priceStale, reload }, fromSocket)
   }, [report, key, status, loading, error, stale, priceStale, reload, socketStatus])
   return null
+}
+
+function SummaryBarSkeleton() {
+  return (
+    <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      {Array.from({ length: 4 }, (_, index) => (
+        <div key={index} className="bg-gray-800 border border-gray-700 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
+          <div className="h-3 w-20 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+          <div className="h-5 w-28 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+          <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function FundCardSkeletonBody({ className = '' }) {
+  return (
+    <div aria-hidden="true" className={`space-y-4 flex-1 flex flex-col justify-between ${className}`}>
+      <div className="flex gap-2">
+        <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+        <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+      <div className="space-y-1.5">
+        <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {Array.from({ length: 4 }, (_, cell) => (
+          <div key={cell} className="space-y-1.5">
+            <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
+        <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+    </div>
+  )
 }
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
@@ -366,19 +408,30 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const { quoteLabel } = quoteFormatters(card.quoteCurrency)
     return groups.set(quoteLabel, [...(groups.get(quoteLabel) ?? []), card])
   }, new Map())
-  // With nothing loaded the tiles still show zeroes.
-  if (!cardsByQuote.size) cardsByQuote.set('USD', [])
   const quoteGroups = [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
   const mixed = quoteGroups.length > 1
 
   if (!fundsLoaded && !fundsError) {
     return (
-      <>
-        <PageHeader title="Funds" />
-        <div className="flex items-center justify-center h-64">
-          <LoadingState />
+      <div>
+        <PageHeader title="Funds" className="mb-4" />
+        <span role="status" className="sr-only">Loading funds...</span>
+        <SummaryBarSkeleton />
+        <div aria-hidden="true" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {Array.from({ length: 3 }, (_, index) => (
+            <Card key={index} className="min-h-80 flex flex-col justify-between space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="size-7 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-4 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                </div>
+                <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+              </div>
+              <FundCardSkeletonBody />
+            </Card>
+          ))}
         </div>
-      </>
+      </div>
     )
   }
 
@@ -406,97 +459,135 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <RetryBanner message={`Unable to load exchanges: ${fundsError}`} onRetry={load} size="compact" />
       )}
 
-      {/* Aggregate summary bar */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
-          <div className="text-xs text-gray-400 mb-1">Capital</div>
-          {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
-              <div className="text-base sm:text-lg font-bold text-white truncate">{formatMoney(totals.deployed)}</div>
-              <div className="text-xs text-gray-400">deployed</div>
-              <div className="text-sm text-cyan-400 truncate">{formatMoney(totals.available)}</div>
-              <div className="text-xs text-gray-400">available</div>
-            </QuoteSection>
-          ))}
-        </Card>
-        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
-          <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
-          {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
-              <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
-                {formatMoney(totals.unrealized, { signed: true })}
-              </div>
-              <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
-              {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
-              {totals.expectedCycleGain !== 0 && (
-                <div className="mt-1">
-                  <div className="text-xs text-cyan-400 font-mono truncate">{formatMoney(totals.expectedCycleGain, { signed: true })}</div>
-                  <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
+      {/* Aggregate summary bar: skeleton while initial statuses load, hidden when zero funds are available */}
+      {availableCards.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
+            <div className="text-xs text-gray-400 mb-1">Capital</div>
+            {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
+              <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
+                <div className="text-base sm:text-lg font-bold text-white truncate">{formatMoney(totals.deployed)}</div>
+                <div className="text-xs text-gray-400">deployed</div>
+                <div className="text-sm text-cyan-400 truncate">{formatMoney(totals.available)}</div>
+                <div className="text-xs text-gray-400">available</div>
+              </QuoteSection>
+            ))}
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
+            <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
+            {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
+              <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
+                <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
+                  {formatMoney(totals.unrealized, { signed: true })}
                 </div>
-              )}
-            </QuoteSection>
-          ))}
-        </Card>
-        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
-          <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
-          {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
-              <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
-                {totals.reservesPriceUnknown ? 'Price unavailable' : formatMoney(totals.realized, { signed: true })}
-              </div>
-              {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-                <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.realized, quote, { includeUnit: true })}</div>
-              ))}
-              {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
-                <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})</div>
-              ))}
-              <div className="text-xs text-gray-400 mt-1">Total Return</div>
-              <div className={`text-sm font-mono ${totals.priceUnknown ? 'text-amber-400' : pnlColorClass(totals.totalReturn)}`}>
-                {totals.priceUnknown ? 'Price unavailable' : formatMoney(totals.totalReturn, { signed: true })}
-              </div>
-            </QuoteSection>
-          ))}
-        </Card>
-        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
-          <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
-          {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
-            <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
-              <div className={`text-base sm:text-lg font-bold ${pnlColorClass(weightedApy)}`}>
-                {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
-              </div>
-              {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
-              {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
-              {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
-                <div className="mt-1">
-                  <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
-                    Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatMoney(totalAnnualLiquid)}/yr`}
+                <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
+                {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
+                {totals.expectedCycleGain !== 0 && (
+                  <div className="mt-1">
+                    <div className="text-xs text-cyan-400 font-mono truncate">{formatMoney(totals.expectedCycleGain, { signed: true })}</div>
+                    <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
                   </div>
-                  {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
-                    <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
-                  ))}
-                  {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
-                    <div key={asset} className="text-xs text-orange-400 font-mono truncate">
-                      {signedPrefix(qty)}{formatAsset(qty)} {asset} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})
-                    </div>
-                  ))}
+                )}
+              </QuoteSection>
+            ))}
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
+            <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
+            {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
+              <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+                <div className={`text-base sm:text-lg font-bold ${totals.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(totals.realized)}`}>
+                  {totals.reservesPriceUnknown ? 'Price unavailable' : formatMoney(totals.realized, { signed: true })}
                 </div>
-              )}
-            </QuoteSection>
-          ))}
-        </Card>
-      </div>
-      {unavailableCount > 0 && (
+                {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
+                  <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.realized, quote, { includeUnit: true })}</div>
+                ))}
+                {Object.entries(assetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
+                  <div key={asset} className="text-xs text-orange-400 font-mono">{signedPrefix(qty)}{formatAsset(qty, asset)} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})</div>
+                ))}
+                <div className="text-xs text-gray-400 mt-1">Total Return</div>
+                <div className={`text-sm font-mono ${totals.priceUnknown ? 'text-amber-400' : pnlColorClass(totals.totalReturn)}`}>
+                  {totals.priceUnknown ? 'Price unavailable' : formatMoney(totals.totalReturn, { signed: true })}
+                </div>
+              </QuoteSection>
+            ))}
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
+            <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
+            {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
+              <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
+                <div className={`text-base sm:text-lg font-bold ${pnlColorClass(weightedApy)}`}>
+                  {weightedApy == null ? '—' : `${weightedApy.toFixed(1)}%`}
+                </div>
+                {projectedCards.some(c => c.isApyClamped) && <div className="text-xs text-amber-300">Includes capped APY</div>}
+                {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
+                {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
+                  <div className="mt-1">
+                    <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
+                      Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatMoney(totalAnnualLiquid)}/yr`}
+                    </div>
+                    {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
+                      <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
+                    ))}
+                    {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
+                      <div key={asset} className="text-xs text-orange-400 font-mono truncate">
+                        {signedPrefix(qty)}{formatAsset(qty)} {asset} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </QuoteSection>
+            ))}
+          </Card>
+        </div>
+      ) : pendingCount > 0 ? (
+        <SummaryBarSkeleton />
+      ) : null}
+
+      {unavailableCount > 0 && availableCards.length === 0 && (
+        <section
+          aria-label="Unavailable funds notice"
+          className="mb-6 bg-gray-800 border border-gray-700 border-l-4 border-l-amber-500 rounded-lg px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
+        >
+          <div>
+            <h2 role="status" className="text-sm font-semibold text-amber-300">
+              {plural(unavailableCount, 'fund')} unavailable — totals hidden until live status loads
+            </h2>
+            <p className="mt-1 text-xs text-gray-300">
+              Could not reach the exchange engine or gateway for these funds. Verify the processes are running, then retry.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Button variant="primary" size="compact" className="font-medium" onClick={load}>
+              Retry All
+            </Button>
+            <Link
+              to="/gateway/logs"
+              className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-sm font-medium px-3 py-1.5 transition-colors`}
+            >
+              Gateway logs
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {unavailableCount > 0 && availableCards.length > 0 && (
         <div className="text-sm text-amber-300 mb-4" role="status">{plural(unavailableCount, 'fund')} unavailable; excluded from totals.</div>
       )}
 
       {pendingCount > 0 && (
-        <div className="text-sm text-gray-400 mb-4" role="status">Waiting for {plural(pendingCount, 'fund')} to report status. Totals reflect loaded funds.</div>
+        <div className="text-sm text-gray-400 mb-4" role="status">
+          Waiting for {plural(pendingCount, 'fund')} to report status.{availableCards.length > 0 ? ' Totals reflect loaded funds.' : ''}
+        </div>
       )}
 
       {/* Active fund cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <Card key={key} border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}>
+          <Card
+            key={key}
+            border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
+            className={card.statusUnavailable ? '' : 'min-h-80 flex flex-col justify-between'}
+          >
             <div className="flex items-center justify-between gap-3">
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
                 {card.exchange} / {card.pair}
@@ -504,8 +595,18 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               {card.statusUnavailable ? <span className="text-xs text-gray-300" role="status">Status unavailable</span>
                 : <LoadingState as="span" message="Loading status…" className="text-xs" />}
             </div>
+            {card.statusPending && !card.statusUnavailable && (
+              <FundCardSkeletonBody className="mt-4" />
+            )}
             {card.statusUnavailable && (
-              <RetryBanner role="group" variant="inline" className="mt-4" onRetry={load} buttonVariant="primary" size="compact" />
+              <RetryBanner
+                role="group"
+                variant="inline"
+                className="mt-4"
+                onRetry={load}
+                buttonVariant="secondary"
+                size="compact"
+              />
             )}
           </Card>
         ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
@@ -529,9 +630,34 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       )}
 
       {cards.length === 0 && !fundsError && (
-        <div className="text-center text-gray-400 py-12">
-          No exchanges configured. Add an exchange to get started.
-        </div>
+        <section
+          aria-label="Get started"
+          className="bg-gray-800 border border-gray-700 rounded-lg p-6 sm:p-8 max-w-2xl mx-auto mt-4"
+        >
+          <h2 className="text-lg font-semibold text-white">Get started with your first fund</h2>
+          <p className="text-sm text-gray-400 mt-1">
+            Add a trading pair to configure exchange credentials, review strategy settings, and launch the regime engine.
+          </p>
+          <ol className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <li className="bg-gray-900/60 border border-gray-700/80 rounded-md p-3">
+              <div className="text-xs font-medium text-blue-400">1. Add a fund</div>
+              <div className="text-xs text-gray-300 mt-1">Pick an exchange, trading pair, and dry-run or live mode.</div>
+            </li>
+            <li className="bg-gray-900/60 border border-gray-700/80 rounded-md p-3">
+              <div className="text-xs font-medium text-blue-400">2. Connect keys &amp; config</div>
+              <div className="text-xs text-gray-300 mt-1">Add exchange API keys and review your allocation limits.</div>
+            </li>
+            <li className="bg-gray-900/60 border border-gray-700/80 rounded-md p-3">
+              <div className="text-xs font-medium text-blue-400">3. Start the engine</div>
+              <div className="text-xs text-gray-300 mt-1">Launch adaptive trading from the fund dashboard.</div>
+            </li>
+          </ol>
+          <div className="mt-6">
+            <Button variant="primary" size="md" className="font-medium" onClick={onAddFund}>
+              Add Fund
+            </Button>
+          </div>
+        </section>
       )}
     </div>
   )

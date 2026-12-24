@@ -158,7 +158,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     <ModalDialog onClose={onClose} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting}>
       <h2 id="add-fund-title" className="text-lg font-bold text-white mb-4">Add Fund</h2>
       <p id="add-fund-description" className="text-sm text-gray-400 mb-4">
-        Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start in the fund header, so review its config first.
+        Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-4">

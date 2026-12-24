@@ -1,5 +1,5 @@
 import LoadingState from './components/ui/LoadingState'
-import { Component, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
+import { Component, Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
@@ -7,8 +7,10 @@ import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
+import RealtimeOfflineBanner from './components/shell/RealtimeOfflineBanner'
 import EngineConnectivityBanner from './components/shell/EngineConnectivityBanner'
 import { FundConnectivityContext } from './components/shell/FundConnectivityContext'
+import Button from './components/ui/Button'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
@@ -49,14 +51,24 @@ const globalRoutes = [
 ]
 
 class RouteErrorBoundary extends Component {
-  state = { hasError: false }
+  state = { hasError: false, resetKey: 0 }
 
   static getDerivedStateFromError() {
     return { hasError: true }
   }
 
+  componentDidCatch(error, errorInfo) {
+    console.error('[RouteErrorBoundary] Route failed:', error, errorInfo)
+  }
+
+  handleRetry = () => {
+    this.setState((prev) => ({ hasError: false, resetKey: prev.resetKey + 1 }))
+  }
+
   render() {
-    if (!this.state.hasError) return this.props.children
+    if (!this.state.hasError) {
+      return <Fragment key={this.state.resetKey}>{this.props.children}</Fragment>
+    }
 
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
@@ -65,9 +77,57 @@ class RouteErrorBoundary extends Component {
           variant="page"
           role="none"
           message={this.props.hasPageHeader ? 'This page could not be loaded.' : undefined}
-          onRetry={() => window.location.reload()}
-          retryLabel="Reload page"
+          onRetry={this.handleRetry}
+          retryLabel="Try again"
           size="md"
+          actions={
+            <Button variant="secondary" size="md" onClick={() => window.location.reload()}>
+              Reload page
+            </Button>
+          }
+        />
+      </div>
+    )
+  }
+}
+
+class ShellErrorBoundary extends Component {
+  state = { hasError: false, resetKey: 0 }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error, errorInfo) {
+    console.error('[ShellErrorBoundary] Application shell failed:', error, errorInfo)
+  }
+
+  handleRetry = () => {
+    this.setState((prev) => ({ hasError: false, resetKey: prev.resetKey + 1 }))
+  }
+
+  render() {
+    if (!this.state.hasError) {
+      return <Fragment key={this.state.resetKey}>{this.props.children}</Fragment>
+    }
+
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 text-center" role="alert">
+        <PageHeader title="Critical Mass hit an unexpected error." />
+        <p className="text-sm text-gray-300 max-w-md">
+          The application shell could not render. Try recovering in place or reload the page.
+        </p>
+        <RetryBanner
+          variant="page"
+          role="none"
+          onRetry={this.handleRetry}
+          retryLabel="Try again"
+          size="md"
+          actions={
+            <Button variant="secondary" size="md" onClick={() => window.location.reload()}>
+              Reload page
+            </Button>
+          }
         />
       </div>
     )
@@ -159,8 +219,8 @@ function AppContent() {
   }, [])
   const shellBannerActive = Boolean(pollRegime && (unreachable || statusError))
   const connectivityValue = useMemo(
-    () => ({ shellBannerActive, registerRetry }),
-    [shellBannerActive, registerRetry],
+    () => ({ shellBannerActive, statusError, registerRetry }),
+    [shellBannerActive, statusError, registerRetry],
   )
   const [retryingConnection, setRetryingConnection] = useState(false)
   const retryingConnectionRef = useRef(false)
@@ -230,6 +290,9 @@ function AppContent() {
           />
         )}
 
+        {/* Global Offline Banner */}
+        <RealtimeOfflineBanner wsConnected={wsConnected} />
+
         {/* Global Alert Banner */}
         <AlertBanner />
 
@@ -278,7 +341,15 @@ function AppContent() {
               />
             </>
           ) : isFundRoute && fundsUnavailable ? (
-            !fundTitle && <PageHeader title="Fund unavailable" />
+            <>
+              {!fundTitle && <PageHeader title="Fund unavailable" className="mb-4" />}
+              <RetryBanner
+                message={exchangesError || 'The fund list is temporarily unavailable.'}
+                onRetry={retryExchanges}
+                retryLabel="Retry fund list"
+                actions={<Link to="/" className="text-blue-300 hover:text-blue-200 underline text-sm">Back to Overview</Link>}
+              />
+            </>
           ) : (
             <RouteErrorBoundary key={location.pathname} hasPageHeader={Boolean(fundTitle)}>
               <Suspense fallback={<RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />}>
@@ -305,7 +376,13 @@ function AppContent() {
                       previous fund. */}
                   {isFundRoute && (<>
                     <Route path={routePaths.fund} element={
-                      <RegimeDashboard key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
+                      <RegimeDashboard
+                        key={`${currentExchange}-${currentPair}`}
+                        exchange={currentExchange}
+                        pair={currentPair}
+                        onStart={fundActions.start}
+                        starting={fundActions.pendingAction === 'start' || fundActions.pendingAction === 'stop'}
+                      />
                     } />
                     <Route path={routePaths.transactions} element={
                       <TransactionsRegime productId={productId} key={`${currentExchange}-${currentPair}`} exchange={currentExchange} pair={currentPair} />
@@ -351,9 +428,11 @@ function AppContent() {
 function App() {
   return (
     <ToastProvider>
-      <TradeEventListener />
-      <RegimeHealthListener />
-      <AppContent />
+      <ShellErrorBoundary>
+        <TradeEventListener />
+        <RegimeHealthListener />
+        <AppContent />
+      </ShellErrorBoundary>
     </ToastProvider>
   )
 }

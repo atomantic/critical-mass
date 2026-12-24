@@ -111,6 +111,8 @@ describe('RegimeDashboard panel errors', () => {
 
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByRole('heading', { name: `${panel} unavailable` })).toBeTruthy()
+    expect(within(alert).queryByText(message)).toBeNull()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Technical details' }))
     expect(within(alert).getByText(message)).toBeTruthy()
     expect(await screen.findByText(healthyPanel)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
@@ -698,6 +700,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
 describe('RegimeDashboard candle backfill', () => {
   const candlesRoute = 'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60'
   const serveCandles = (candles) => mockApi([
+    'GET /api/coinbase/keys',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     candlesRoute,
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
@@ -785,5 +788,58 @@ describe('RegimeDashboard LivePriceTicker initial load', () => {
       })
     })
     expect(await screen.findByText('▲')).toBeTruthy()
+  })
+})
+
+describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
+  const serveEmptyFund = ({ isDryRun = false, keysReply = () => Response.json({ configured: false }) } = {}) => {
+    fixture.status = { isRunning: false, isDryRun, lifecycle: { lifecycle: 'active' }, market: {}, position: {} }
+    mockApi([
+      'GET /api/coinbase/keys',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url === '/api/coinbase/keys') return keysReply()
+      if (url.includes('/regime/config')) return Response.json({ config })
+      if (url.includes('/regime/status')) return Response.json({ status: fixture.status })
+      if (url.includes('/regime/fills')) return Response.json({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      if (url.includes('/presets/')) return Response.json({ presets })
+      return Response.json({})
+    })
+  }
+
+  it('shows key status, API Keys and Config links, and an inline Start button for dry-run funds', async () => {
+    const onStart = vi.fn()
+    serveEmptyFund({ isDryRun: true, keysReply: () => Response.json({ configured: true }) })
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
+
+    const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
+    expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
+    expect(within(checklist).getByText(/Dry-run mode is enabled.*Press Start below/)).toBeTruthy()
+    expect(await within(checklist).findByText('Configured')).toBeTruthy()
+    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+
+    fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('degrades gracefully when GET /api/:exchange/keys fails and still shows API Keys and Start', async () => {
+    const onStart = vi.fn()
+    serveEmptyFund({ isDryRun: false, keysReply: () => Response.json({ error: 'boom' }, { status: 500 }) })
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
+
+    const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
+    expect(await within(checklist).findByText('Status unavailable')).toBeTruthy()
+    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+
+    fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
+    expect(onStart).toHaveBeenCalledTimes(1)
   })
 })

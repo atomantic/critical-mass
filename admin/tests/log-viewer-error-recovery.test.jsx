@@ -1,0 +1,122 @@
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import LogViewer from '../src/components/LogViewer'
+import { ToastProvider } from '../src/components/ui/Toast'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+
+const renderViewer = (props = {}) => render(
+  <ToastProvider>
+    <LogViewer processName="critical-mass" {...props} />
+  </ToastProvider>,
+)
+
+describe('LogViewer error recovery and flush confirmation', () => {
+  let consoleErrorSpy
+
+  beforeEach(() => {
+    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore()
+    vi.restoreAllMocks()
+  })
+
+  it('displays the logs:error reason with an active Retry button and recovers when retried', () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
+    renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
+
+    const subscribeFrames = () => socket.frames.filter(f => f.t === 'event' && f.e === 'logs:subscribe')
+    expect(subscribeFrames()).toHaveLength(1)
+
+    act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass-coinbase' }))
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('Error: Invalid process: critical-mass-coinbase')
+    const retryButton = within(alert).getByRole('button', { name: 'Retry' })
+    expect(retryButton.disabled).toBe(false)
+
+    fireEvent.click(retryButton)
+    expect(subscribeFrames()).toHaveLength(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    act(() => socket.emit('logs:subscribed', { processName: 'critical-mass-coinbase' }))
+    expect(screen.getByText('Streaming')).toBeTruthy()
+  })
+
+  it('settles an in-flight flush as failed if logs:error arrives', () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
+    renderViewer({ processName: 'critical-mass' })
+
+    act(() => socket.emit('logs:subscribed', { processName: 'critical-mass' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flush' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Flush logs' }))
+
+    expect(screen.getByRole('button', { name: 'Flushing...' }).disabled).toBe(true)
+
+    act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass' }))
+
+    expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
+    expect(screen.getByText(/Failed to flush logs for critical-mass: Invalid process: critical-mass/)).toBeTruthy()
+  })
+
+  it('opens ConfirmDialog naming the process on Flush, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
+    renderViewer({ processName: 'critical-mass' })
+
+    act(() => socket.emit('logs:subscribed', { processName: 'critical-mass' }))
+
+    const flushFrames = () => socket.frames.filter(f => f.t === 'event' && f.e === 'logs:flush')
+    const flushButton = screen.getByRole('button', { name: 'Flush' })
+    expect(flushButton.disabled).toBe(false)
+
+    // Clicking Flush opens ConfirmDialog instead of flushing immediately.
+    fireEvent.click(flushButton)
+    expect(flushFrames()).toHaveLength(0)
+
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('critical-mass')
+    expect(dialog.textContent).toMatch(/permanently truncates/i)
+
+    // Cancelling leaves logs untouched.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(flushFrames()).toHaveLength(0)
+
+    // Confirming closes the dialog and emits logs:flush.
+    fireEvent.click(flushButton)
+    const reopened = screen.getByRole('dialog')
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Flush logs' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(flushFrames()).toHaveLength(1)
+    expect(flushFrames()[0].p).toEqual({ processName: 'critical-mass' })
+  })
+
+  it('disables Flush with a tooltip while disconnected and blocks confirm if socket drops mid-dialog', () => {
+    const socket = fakeRealtime({ shared: true, startConnected: false, autoConnect: false })
+    renderViewer({ processName: 'critical-mass' })
+
+    const flushButton = screen.getByRole('button', { name: 'Flush' })
+    expect(flushButton.disabled).toBe(true)
+    expect(flushButton.getAttribute('title')).toMatch(/reconnect to the gateway/i)
+
+    fireEvent.click(flushButton)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(socket.frames.filter(f => f.t === 'event' && f.e === 'logs:flush')).toHaveLength(0)
+
+    // Connect, open ConfirmDialog, then drop the socket while the dialog is open.
+    act(() => socket.latest().accept())
+    expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flush' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Flush logs' }).disabled).toBe(false)
+
+    act(() => socket.latest().fail())
+    expect(within(dialog).getByRole('button', { name: 'Flush logs' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/disconnected from the gateway/i)
+  })
+})

@@ -4,6 +4,7 @@ const NOOP_REGISTER = () => () => {}
 
 export const FundConnectivityContext = createContext({
   shellBannerActive: false,
+  statusError: null,
   registerRetry: NOOP_REGISTER,
 })
 

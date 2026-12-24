@@ -25,10 +25,10 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   variant="purple"
                   size="responsive-xs"
                   onClick={requestReset}
-                  disabled={pendingAction === 'reset'}
+                  loading={pendingAction === 'reset'}
                   title="Reset dry-run state"
                 >
-                  {pendingAction === 'reset' ? '...' : 'Reset'}
+                  Reset
                 </Button>
               )}
               {regimeLifecycle === 'active' && (
@@ -37,10 +37,10 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   size="responsive"
                   className="font-medium"
                   onClick={requestClose}
-                  disabled={pendingAction === 'close'}
+                  loading={pendingAction === 'close'}
                   title="Block new entries; auto-close after current cycle's TP fills"
                 >
-                  {pendingAction === 'close' ? '...' : 'Close Fund'}
+                  Close Fund
                 </Button>
               )}
               {regimeLifecycle === 'draining' && (
@@ -49,10 +49,10 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   size="responsive"
                   className="font-medium"
                   onClick={reactivate}
-                  disabled={reactivating}
+                  loading={reactivating}
                   title="Allow new entries again. Open take-profit orders stay in place."
                 >
-                  {reactivating ? '...' : 'Reactivate'}
+                  Reactivate
                 </Button>
               )}
               <Button
@@ -60,9 +60,9 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                 size="responsive"
                 className="font-medium"
                 onClick={stop}
-                disabled={serviceBusy}
+                loading={serviceBusy}
               >
-                {serviceBusy ? '...' : 'Stop'}
+                Stop
               </Button>
             </>
           ) : regimeLifecycle === 'closed' ? (
@@ -70,10 +70,11 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               size="responsive"
               className="font-medium"
               onClick={reopen}
-              disabled={pendingAction === 'reopen' || pendingAction === 'remove'}
+              loading={pendingAction === 'reopen'}
+              disabled={pendingAction === 'remove'}
               title="Restore the fund so it can be started"
             >
-              {pendingAction === 'reopen' ? '...' : 'Reopen'}
+              Reopen
             </Button>
           ) : (
             <>
@@ -83,10 +84,10 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   size="responsive"
                   className="font-medium"
                   onClick={reactivate}
-                  disabled={reactivating}
+                  loading={reactivating}
                   title="Allow new entries again. Press Start afterwards to resume trading."
                 >
-                  {reactivating ? '...' : 'Reactivate'}
+                  Reactivate
                 </Button>
               )}
               <Button
@@ -94,10 +95,10 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                 size="responsive"
                 className="font-medium"
                 onClick={start}
-                disabled={serviceBusy}
+                loading={serviceBusy}
                 title={regimeLifecycle === 'draining' ? 'Start the engine. The fund keeps draining until you reactivate it.' : undefined}
               >
-                {serviceBusy ? '...' : 'Start'}
+                Start
               </Button>
             </>
           )}
@@ -107,6 +108,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               size="responsive"
               className="font-medium"
               onClick={requestRemove}
+              loading={pendingAction === 'remove'}
               disabled={pendingAction !== null}
             >
               Remove fund

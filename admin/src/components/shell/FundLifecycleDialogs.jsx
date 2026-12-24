@@ -59,11 +59,11 @@ export default function FundLifecycleDialogs({
         onCreated={async ({ exchange, pair }) => {
           const funds = await fetchExchanges()
           const fundAvailable = funds && findFund(funds, exchange, pair)
-          if (fundAvailable) navigate(`/${exchange}/${pair}/config`)
+          if (fundAvailable) navigate(`/${exchange}/${pair}`)
           addToast({
             type: 'success',
             title: `Fund created: ${exchange}/${pair}`,
-            message: 'Review the config, then press Start in the fund header to begin trading.',
+            message: 'Check API keys and config, then press Start to begin trading.',
           })
           if (!fundAvailable) {
             addToast({

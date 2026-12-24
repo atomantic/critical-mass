@@ -77,6 +77,33 @@ describe('Sentinel dashboard failed writes', () => {
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
   })
 
+  it('disables only the pending alert Dismiss button with aria-busy and re-enables it when dismissal fails', async () => {
+    const pendingDismiss = Promise.withResolvers()
+    const secondAlert = { ...sentinelAlert, id: 'alert-2', title: 'Second alert' }
+    replyToApi.mockImplementation(async (url) => {
+      if (url === '/api/sentinel/dismiss/alert-1') return pendingDismiss.promise
+      if (url === '/api/sentinel/status') return success(sentinelStatus)
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert, secondAlert] })
+      return success()
+    })
+
+    await renderDashboard()
+    const dismissButtons = screen.getAllByRole('button', { name: 'Dismiss' })
+    expect(dismissButtons).toHaveLength(2)
+
+    fireEvent.click(dismissButtons[0])
+    expect(dismissButtons[0].disabled).toBe(true)
+    expect(dismissButtons[0].getAttribute('aria-busy')).toBe('true')
+    expect(dismissButtons[1].disabled).toBe(false)
+
+    await act(async () => pendingDismiss.resolve(failure(503, { error: 'Dismiss unavailable' })))
+    expect((await screen.findByRole('alert')).textContent).toContain('Dismiss unavailable')
+    await waitFor(() => {
+      expect(dismissButtons[0].disabled).toBe(false)
+      expect(dismissButtons[0].getAttribute('aria-busy')).toBeNull()
+    })
+  })
+
   it('keeps alerts visible when the confirmed clear fails', async () => {
     await renderDashboard()
     replyToApi.mockImplementation(async (url, options) => {

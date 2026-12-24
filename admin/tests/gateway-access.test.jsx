@@ -41,6 +41,28 @@ describe('GatewayAccess', () => {
     expect(screen.queryByRole('button', { name: 'Reset password' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
   })
+
+  it('disables Sign out with aria-busy while DELETE /api/auth/session is pending and re-enables on failure', async () => {
+    const pendingSignOut = Promise.withResolvers()
+    const fetch = vi.fn(() => pendingSignOut.promise)
+    mockApi(['DELETE /api/auth/session'], fetch)
+
+    render(<GatewayAccess />)
+    const signOut = screen.getByRole('button', { name: 'Sign out' })
+    fireEvent.click(signOut)
+
+    expect(signOut.disabled).toBe(true)
+    expect(signOut.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(signOut)
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    pendingSignOut.resolve(Response.json({ error: 'Session store unavailable' }, { status: 503 }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Session store unavailable')
+    await waitFor(() => {
+      expect(signOut.disabled).toBe(false)
+      expect(signOut.getAttribute('aria-busy')).toBeNull()
+    })
+  })
 })
 
 describe('gateway restart confirmation', () => {
