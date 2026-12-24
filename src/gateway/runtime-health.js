@@ -18,6 +18,7 @@
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 
 const DEFAULT_PROBE_TIMEOUT_MS = 3000;
+const DEFAULT_MAX_CONCURRENT_PROBES = 4;
 
 const FAILURE_STATUSES = new Set(['safe', 'auth_denied', 'error', 'timeout', 'unreachable']);
 
@@ -92,6 +93,17 @@ const probeFund = async (ipc, exchange, pair, timeoutMs) => {
 };
 
 /**
+ * Build a transport-level failure probe result (unreachable or timeout).
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {'unreachable'|'timeout'} status
+ * @param {string|null} reason
+ */
+const makeTransportFailure = (exchange, pair, status, reason) => ({
+  exchange, pair, status, mode: null, reason, isRunning: false, uptime: null, startup: null,
+});
+
+/**
  * Summarise an exchange from its fund probes (worst/most-notable first).
  */
 const summarizeExchange = (fundResults) => {
@@ -111,13 +123,18 @@ const summarizeExchange = (fundResults) => {
  * @param {() => Array<{exchange: string, pair: string}>} deps.getRequiredFunds
  * @param {() => Record<string, import('./gateway-features').FeatureHealth>} deps.getFeatureHealth
  * @param {number} [deps.timeoutMs]
+ * @param {number} [deps.maxConcurrentProbes]
  */
 const buildRuntimeHealth = async ({
   exchangeIPCMap, getConfiguredFunds, getRequiredFunds, getFeatureHealth,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
+  maxConcurrentProbes = DEFAULT_MAX_CONCURRENT_PROBES,
 }) => {
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
   const requiredKeys = new Set(getRequiredFunds().map((f) => `${f.exchange}/${f.pair}`));
+  const probeLimit = Number.isFinite(maxConcurrentProbes) && maxConcurrentProbes >= 1
+    ? Math.floor(maxConcurrentProbes)
+    : DEFAULT_MAX_CONCURRENT_PROBES;
   const engines = {};
   /** @type {Record<string, Record<string, ReturnType<typeof interpretFundReply> & {exchange: string, pair: string, required: boolean}>>} */
   const funds = {};
@@ -133,19 +150,41 @@ const buildRuntimeHealth = async ({
       return;
     }
     const required = exchangeFunds.some((f) => requiredKeys.has(`${name}/${f.pair}`));
-    const connected = ipc.isConnected();
+    let connected = ipc.isConnected();
     let results;
     if (!connected) {
-      results = exchangeFunds.map(({ pair }) => ({
-        exchange: name, pair, status: 'unreachable', mode: null, reason: 'engine IPC not connected', isRunning: false, uptime: null,
-      }));
+      results = exchangeFunds.map(({ pair }) => makeTransportFailure(name, pair, 'unreachable', 'engine IPC not connected'));
     } else {
-      // One probe at a time per engine, so a slow engine is not handed a burst
-      // of status reads.
-      results = [];
-      for (const { pair } of exchangeFunds) {
-        results.push(await probeFund(ipc, name, pair, timeoutMs));
-      }
+      results = new Array(exchangeFunds.length);
+      /** @type {{ status: 'timeout' | 'unreachable' | null, reason: string | null }} */
+      const abortState = { status: null, reason: null };
+      let nextIndex = 0;
+      const workerCount = Math.min(exchangeFunds.length, probeLimit);
+      const workerResults = await Promise.allSettled(Array.from({ length: workerCount }, async () => {
+        while (nextIndex < exchangeFunds.length) {
+          const index = nextIndex++;
+          const { pair } = exchangeFunds[index];
+          if (!ipc.isConnected()) {
+            connected = false;
+            abortState.status = 'unreachable';
+            abortState.reason = 'engine IPC not connected';
+            results[index] = makeTransportFailure(name, pair, 'unreachable', 'engine IPC not connected');
+            continue;
+          }
+          if (abortState.status) {
+            results[index] = makeTransportFailure(name, pair, abortState.status, abortState.reason);
+            continue;
+          }
+          const result = await probeFund(ipc, name, pair, timeoutMs);
+          results[index] = result;
+          if (result.status === 'timeout' && !abortState.status) {
+            abortState.status = 'timeout';
+            abortState.reason = result.reason;
+          }
+        }
+      }));
+      const failedWorker = workerResults.find((result) => result.status === 'rejected');
+      if (failedWorker) throw failedWorker.reason;
     }
 
     funds[name] = {};
@@ -218,6 +257,7 @@ const createRuntimeHealthMonitor = (deps) => {
 
 module.exports = {
   DEFAULT_PROBE_TIMEOUT_MS,
+  DEFAULT_MAX_CONCURRENT_PROBES,
   interpretFundReply,
   probeFund,
   buildRuntimeHealth,
