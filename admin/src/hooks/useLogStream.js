@@ -11,6 +11,8 @@ const FLUSH_INTERVAL_MS = 100
 export function useLogStream(processName, { lines = 500 } = {}) {
   const [logs, setLogs] = useState([])
   const [subscribed, setSubscribed] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [error, setError] = useState(null)
   const [flushing, setFlushing] = useState(false)
   // Latest completed flush outcome — { success, reason? } — one new object
   // per completion, consumed by LogViewer to fire exactly one toast (#451).
@@ -70,12 +72,22 @@ export function useLogStream(processName, { lines = 500 } = {}) {
 
     const handleSubscribed = () => {
       setSubscribed(true)
+      setError(null)
       setTerminal(null)
     }
     const handleUnsubscribed = () => setSubscribed(false)
     const handleError = (data) => {
-      console.error('Log stream error:', data.error)
+      const message = typeof data?.error === 'string' && data.error.trim()
+        ? data.error.trim()
+        : 'Log stream request failed'
+      console.error('Log stream error:', message)
       setSubscribed(false)
+      setError({ message })
+      if (pendingFlushRef.current) {
+        pendingFlushRef.current = null
+        setFlushing(false)
+        setFlushResult({ success: false, reason: message })
+      }
     }
     // The PM2 log child for the currently-selected process stopped on its
     // own — the socket is still connected, so stop claiming "Streaming" and
@@ -83,6 +95,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     const handleTerminal = (data) => {
       if (data.processName !== processName) return
       setSubscribed(false)
+      setError(null)
       setTerminal({ reason: data.reason, message: data.message, code: data.code, signal: data.signal })
     }
     const handleFlushed = (data) => {
@@ -96,12 +109,16 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     // whenever the client (re)connects, and stop claiming "Streaming" the
     // instant it disconnects.
     const handleConnect = () => {
+      setConnected(true)
+      setError(null)
       setTerminal(null)
       resetLogs()
       socket.emit('logs:subscribe', { processName, lines })
     }
     const handleDisconnect = () => {
+      setConnected(false)
       setSubscribed(false)
+      setError(null)
       setTerminal(null)
       // A flush in flight when the socket drops never gets its 'logs:flushed'
       // response — settle it as a failure instead of leaving the button
@@ -122,6 +139,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     socket.on('connect', handleConnect)
     socket.on('disconnect', handleDisconnect)
 
+    setConnected(socket.connected)
     if (socket.connected) {
       resetLogs()
       socket.emit('logs:subscribe', { processName, lines })
@@ -142,7 +160,9 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       socket.off('logs:flushed', handleFlushed)
       socket.off('connect', handleConnect)
       socket.off('disconnect', handleDisconnect)
+      setConnected(false)
       setSubscribed(false)
+      setError(null)
       setTerminal(null)
       // Switching processes (or unmounting) mid-flush: drop the pending
       // request silently — no completion event means no toast — rather than
@@ -176,11 +196,12 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   // which the server treats like any other resubscribe.
   const retry = useCallback(() => {
     if (!processName) return
+    setError(null)
     setTerminal(null)
     const socket = getRealtimeClient()
     resetLogs()
     socket.emit('logs:subscribe', { processName, lines })
   }, [processName, lines, resetLogs])
 
-  return { logs, subscribed, clear, flush, flushing, flushResult, terminal, retry }
+  return { logs, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
 }
