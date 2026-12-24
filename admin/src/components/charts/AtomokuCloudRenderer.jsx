@@ -1,10 +1,16 @@
 import usePriceChartCoordinates from './usePriceChartCoordinates'
+import { ChartPatterns } from './primitives/ChartPatterns'
+import { useChartPatternIds } from './primitives/chartPatterns'
+
+const CLOUD_PATTERN_NAMES = ['bearishCloud', 'bearishCloudInner']
 
 /**
  * Render atomoku cloud fills as raw SVG polygons.
  * Uses the chart's coordinate scales for the indexed price axis.
+ * Bullish clouds use solid fills and solid edges; bearish clouds use diagonal hatch fills and dashed edges.
  */
 const AtomokuCloudRenderer = ({ data }) => {
+  const patternIds = useChartPatternIds()
   const { points, yScale } = usePriceChartCoordinates(data)
   if (!yScale || points.length < 2) return null
 
@@ -12,7 +18,7 @@ const AtomokuCloudRenderer = ({ data }) => {
   const polygons = []
   let polyKey = 0
 
-  const buildCloud = (key1, key2, bullColor, bearColor) => {
+  const buildCloud = (key1, key2, { bullFill, bearFill, bullStroke, bearStroke }) => {
     let segStart = -1
     let segBull = null
 
@@ -34,8 +40,15 @@ const AtomokuCloudRenderer = ({ data }) => {
       }
       if (top.length < 2) return
       polygons.push(
-        <polygon key={`cloud-${polyKey++}`} points={[...top, ...bot].join(' ')}
-          fill={segBull ? bullColor : bearColor} strokeWidth={0} />
+        <polygon
+          key={`cloud-${polyKey++}`}
+          className={segBull ? 'cloud-bullish' : 'cloud-bearish'}
+          points={[...top, ...bot].join(' ')}
+          fill={segBull ? bullFill : bearFill}
+          stroke={segBull ? bullStroke : bearStroke}
+          strokeWidth={1}
+          strokeDasharray={segBull ? undefined : '4,2'}
+        />
       )
     }
 
@@ -57,10 +70,25 @@ const AtomokuCloudRenderer = ({ data }) => {
     flush(n - 1)
   }
 
-  buildCloud('atomokuLead1', 'atomokuLead2', 'rgba(0,128,0,0.4)', 'rgba(255,0,0,0.4)')
-  buildCloud('atomokuConv', 'atomokuBase', 'rgba(0,51,51,0.3)', 'rgba(128,0,0,0.3)')
+  buildCloud('atomokuLead1', 'atomokuLead2', {
+    bullFill: 'rgba(0,128,0,0.4)',
+    bearFill: `url(#${patternIds.bearishCloud})`,
+    bullStroke: 'rgba(16,185,129,0.75)',
+    bearStroke: 'rgba(239,68,68,0.8)',
+  })
+  buildCloud('atomokuConv', 'atomokuBase', {
+    bullFill: 'rgba(0,51,51,0.3)',
+    bearFill: `url(#${patternIds.bearishCloudInner})`,
+    bullStroke: 'rgba(20,184,166,0.55)',
+    bearStroke: 'rgba(185,28,28,0.65)',
+  })
 
-  return <g>{polygons}</g>
+  return (
+    <g>
+      <ChartPatterns ids={patternIds} names={CLOUD_PATTERN_NAMES} />
+      {polygons}
+    </g>
+  )
 }
 
 export default AtomokuCloudRenderer

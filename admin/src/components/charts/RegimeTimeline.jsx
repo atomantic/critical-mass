@@ -1,6 +1,8 @@
 import { memo, useId, useMemo } from 'react'
 import { formatTime, timeScale } from '../../lib/chart-math'
 import ChartDataAlternative from './ChartDataAlternative'
+import { ChartPatterns } from './primitives/ChartPatterns'
+import { useChartPatternIds } from './primitives/chartPatterns'
 import { useElementSize } from './primitives/chartMeasurement'
 import {
   REGIME_INTERVAL_COLUMNS,
@@ -10,18 +12,27 @@ import {
   regimeIntervalRows,
 } from './chartDataText'
 
-// Regime colors
+// Regime colors, compact codes, and pattern keys
 const REGIME_COLORS = {
   HARVEST: '#22c55e',
   CAUTION: '#eab308',
   TREND: '#ef4444',
 }
 
-const REGIME_BG_COLORS = {
-  HARVEST: 'rgba(34, 197, 94, 0.3)',
-  CAUTION: 'rgba(234, 179, 8, 0.3)',
-  TREND: 'rgba(239, 68, 68, 0.3)',
+const REGIME_CODES = {
+  HARVEST: 'H',
+  CAUTION: 'C',
+  TREND: 'T',
 }
+
+const REGIME_PATTERN_KEYS = {
+  HARVEST: 'regimeHarvest',
+  CAUTION: 'regimeCaution',
+  TREND: 'regimeTrend',
+}
+
+const REGIME_PATTERN_NAMES = ['regimeHarvest', 'regimeCaution', 'regimeTrend']
+const REGIME_LEGEND_MODES = ['HARVEST', 'CAUTION', 'TREND']
 
 const formatHourMinute = formatTime('%H:%M')
 
@@ -39,6 +50,7 @@ function RegimeTimeline({
   const [containerRef, { width: containerWidth }] = useElementSize()
   const headingId = useId()
   const summaryId = useId()
+  const patternIds = useChartPatternIds()
 
   // Sort and prepare regime data
   const { regimeData, timeWindow } = useMemo(() => {
@@ -105,36 +117,47 @@ function RegimeTimeline({
         height={chart ? height : undefined}
         style={{ height }}
       >
+        <ChartPatterns ids={patternIds} names={REGIME_PATTERN_NAMES} />
         {chart && (
           <g transform={`translate(${chart.margin.left},${chart.margin.top})`}>
             <rect x={0} y={(chart.innerHeight - chart.barHeight) / 2} width={chart.innerWidth} height={chart.barHeight} fill="#374151" rx={4} />
-            {regimeData.length > 0 ? chart.segments.map((segment, i) => (
-              <g key={i}>
-                <rect
-                  x={segment.left}
-                  y={(chart.innerHeight - chart.barHeight) / 2}
-                  width={segment.width}
-                  height={chart.barHeight}
-                  fill={REGIME_BG_COLORS[segment.mode] || REGIME_BG_COLORS.HARVEST}
-                  stroke={REGIME_COLORS[segment.mode] || REGIME_COLORS.HARVEST}
-                  strokeWidth={1}
-                  rx={segment.first ? 4 : 0}
-                />
-                {/* Label only segments wide enough to hold it */}
-                {segment.segmentWidth > 50 && (
-                  <text
-                    x={segment.left + segment.width / 2}
-                    y={chart.innerHeight / 2 + 4}
-                    textAnchor="middle"
-                    fill={REGIME_COLORS[segment.mode] || '#fff'}
-                    fontSize="10px"
-                    fontWeight="500"
-                  >
-                    {segment.mode}
-                  </text>
-                )}
-              </g>
-            )) : (
+            {regimeData.length > 0 ? chart.segments.map((segment, i) => {
+              const patternKey = REGIME_PATTERN_KEYS[segment.mode] || REGIME_PATTERN_KEYS.HARVEST
+              const label = segment.width > 50
+                ? segment.mode
+                : segment.width >= 16
+                  ? (REGIME_CODES[segment.mode] || segment.mode.slice(0, 1))
+                  : null
+              return (
+                <g key={i}>
+                  <rect
+                    className="regime-segment"
+                    data-regime={segment.mode}
+                    x={segment.left}
+                    y={(chart.innerHeight - chart.barHeight) / 2}
+                    width={segment.width}
+                    height={chart.barHeight}
+                    fill={`url(#${patternIds[patternKey]})`}
+                    stroke={REGIME_COLORS[segment.mode] || REGIME_COLORS.HARVEST}
+                    strokeWidth={1}
+                    rx={segment.first ? 4 : 0}
+                  />
+                  {/* Full name for wide segments (> 50px), compact single-letter code for narrow segments (16-50px) */}
+                  {label && (
+                    <text
+                      x={segment.left + segment.width / 2}
+                      y={chart.innerHeight / 2 + 4}
+                      textAnchor="middle"
+                      fill={REGIME_COLORS[segment.mode] || '#fff'}
+                      fontSize="10px"
+                      fontWeight="600"
+                    >
+                      {label}
+                    </text>
+                  )}
+                </g>
+              )
+            }) : (
               <text x={chart.innerWidth / 2} y={chart.innerHeight / 2 + 4} textAnchor="middle" fill="#6b7280" fontSize="10px">
                 No regime history
               </text>
@@ -154,6 +177,25 @@ function RegimeTimeline({
           </g>
         )}
       </svg>
+      <div className="flex flex-wrap items-center gap-3 mt-1.5 text-2xs text-gray-300" aria-label="Regime legend">
+        {REGIME_LEGEND_MODES.map((mode) => (
+          <span key={mode} className="inline-flex items-center gap-1.5">
+            <svg width={14} height={10} aria-hidden="true" className="shrink-0">
+              <rect
+                x={0.5}
+                y={0.5}
+                width={13}
+                height={9}
+                rx={1.5}
+                fill={`url(#${patternIds[REGIME_PATTERN_KEYS[mode]]})`}
+                stroke={REGIME_COLORS[mode]}
+                strokeWidth={1}
+              />
+            </svg>
+            <span>{REGIME_CODES[mode]} · {mode}</span>
+          </span>
+        ))}
+      </div>
       <ChartDataAlternative summaryId={summaryId} summary={textAlternative.summary} getTables={textAlternative.getTables} />
     </div>
   )
