@@ -1033,11 +1033,12 @@ describe('dca-converter fund routing (issue #414)', () => {
     // next fund start roll the superseded import forward over the restore.
     it('a publishing journal blocks snapshots and restores until recovery; then the older snapshot stays restored (#1809)', async () => {
       const backup = require('../src/backup/backup-service');
+      const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
       seedIssueFund();
       const baseConfigFile = path.join(tmpDir, 'base-config.json');
       fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: { [EXCHANGE]: { pairs: { [DEFAULT_PAIR]: {} } } } }));
       const paths = { dataDir: tmpDir, baseConfigFile };
-      const preImport = backup.createFundStateBackup({ paths, now: new Date('2026-10-01T00:00:00.000Z'), maxBackups: 1 });
+      const preImport = await createFundStateBackupAsync({ paths, now: new Date('2026-10-01T00:00:00.000Z'), maxBackups: 1 });
       assert.equal(preImport.success, true, preImport.error);
       const original = snapshot();
 
@@ -1054,10 +1055,10 @@ describe('dca-converter fund routing (issue #414)', () => {
       assert.notEqual(mixed['regime-state.json'], original['regime-state.json'], 'the position was published');
       assert.equal(mixed['state.json'], original['state.json'], 'the source consumption was not');
 
-      const refused = backup.createFundStateBackup({ paths, now: new Date('2026-10-02T00:00:00.000Z'), maxBackups: 1 });
+      const refused = await createFundStateBackupAsync({ paths, now: new Date('2026-10-02T00:00:00.000Z'), maxBackups: 1 });
       assert.equal(refused.success, false);
       assert.equal(refused.code, 'dca-import-pending');
-      assert.deepEqual(backup.listFundStateBackups({ paths }).map((s) => s.snapshotId), [preImport.snapshotId], 'nothing published or pruned');
+      assert.deepEqual((await backup.listFundStateBackupsAsync({ paths })).map((s) => s.snapshotId), [preImport.snapshotId], 'nothing published or pruned');
 
       const preflight = backup.checkFundStateRestorePreconditions(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
       assert.equal(preflight.ok, false);
