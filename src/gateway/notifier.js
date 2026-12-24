@@ -9,7 +9,8 @@
 const { tradeEvents } = require('../trade-events');
 const { getNotificationConfig } = require('../config/config-utils');
 const {
-  buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown, readNotifierState, updateNotifierState,
+  buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown,
+  readNotifierState, updateNotifierState, flushNotifierState,
 } = require('./daily-summary');
 const { createContextLogger } = require('../logger');
 const { NOTIFIER_REQUEST_TIMEOUT_MS } = require('../timing-constants');
@@ -438,12 +439,16 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
 
   /** Held messages outlive a gateway restart, so none is lost or sent early. */
   const persistHeld = () => {
-    try {
-      updateNotifierState({ held, heldDropped });
-    } catch (err) {
+    /** @param {Error} err */
+    const onError = (err) => {
       notifierLogger.warn(`⚠️ 📨 Could not save held notifications: ${err.message}`, {
         action: 'quiet-hours', error: err.message,
       });
+    };
+    try {
+      updateNotifierState({ held, heldDropped }, { onError });
+    } catch (err) {
+      onError(err instanceof Error ? err : new Error(String(err)));
     }
   };
 
@@ -648,7 +653,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     const saved = readNotifierState();
     // A digest still in flight from before a stop already owns the list.
     if (!digestInFlight) {
-      held = Array.isArray(saved.held) ? saved.held : [];
+      held = Array.isArray(saved.held) ? [...saved.held] : [];
       heldDropped = Number(saved.heldDropped) || 0;
     }
     retryAt = 0;
@@ -702,7 +707,20 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       }, STOP_DRAIN_DEADLINE_MS);
       deadlineTimer.unref?.();
     });
-    const drain = Promise.race([drainQueue({ urgent: false }), deadline]).finally(() => clearTimeout(deadlineTimer)).catch((err) => {
+    const drainAndFlushState = async () => {
+      const sent = await drainQueue({ urgent: false });
+      try {
+        await flushNotifierState();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        notifierLogger.warn(`⚠️ 📨 Could not flush notifier state on stop: ${message}`, {
+          action: 'stop',
+          error: message,
+        });
+      }
+      return sent;
+    };
+    const drain = Promise.race([drainAndFlushState(), deadline]).finally(() => clearTimeout(deadlineTimer)).catch((err) => {
       notifierLogger.error(`❌ 📨 Flush on stop failed: ${err.message}`, { action: 'stop', error: err.message });
       return false;
     }).then((sent) => {
