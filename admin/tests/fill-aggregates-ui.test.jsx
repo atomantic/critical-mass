@@ -78,9 +78,9 @@ it('explains the part of the fund total that no single sale accounts for', () =>
     fillCycleCount: 1,
   }
   const section = returns => (
-    <FundReturnsContext.Provider value={{ reservesValue: 0, priceUnknown: false, lastPrice: 100, ...returns }}>
+    <FundReturnsContext value={{ reservesValue: 0, priceUnknown: false, lastPrice: 100, ...returns }}>
       <FilledOrdersSection liveFills={[]} fillAggregates={aggregates} isDryRun={false} dryRunFilled={[]} pendingOrdersList={[]} asset="BTC" />
-    </FundReturnsContext.Provider>
+    </FundReturnsContext>
   )
   const { unmount } = render(section({ realizedReturn: 5, unattributedReturn: -3 }))
   const note = screen.getByText(/older sales lost their buy links/)

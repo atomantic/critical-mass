@@ -98,12 +98,24 @@ test('images publish only for a newly created tag, and recovery cannot move late
 test('write permissions stay on the publication jobs', () => {
   assert.match(release, /^permissions:\n  contents: read$/m);
   assert.match(docker, /^permissions: \{\}$/m);
-  assert.equal(release.match(/: write/g).length, 2);
-  assert.match(job(release, 'release'), /^      contents: write$/m);
-  assert.match(job(release, 'publish-image'), /^      packages: write$/m);
-  assert.equal(docker.match(/: write/g).length, 2);
-  assert.match(job(docker, 'build'), /^      packages: write$/m);
-  assert.match(job(docker, 'publish-manifest'), /^      packages: write$/m);
+  assert.equal(release.match(/: write/g).length, 4);
+  const releaseJob = job(release, 'release');
+  const publishImage = job(release, 'publish-image');
+  assert.match(releaseJob, /^      contents: write$/m);
+  assert.doesNotMatch(releaseJob, /^      (?:id-token|attestations): write$/m);
+  assert.match(publishImage, /^      packages: write$/m);
+  assert.match(publishImage, /^      id-token: write$/m);
+  assert.match(publishImage, /^      attestations: write$/m);
+  assert.equal(docker.match(/: write/g).length, 4);
+  const buildJob = job(docker, 'build');
+  const scanJob = job(docker, 'scan-candidates');
+  const manifestJob = job(docker, 'publish-manifest');
+  assert.match(buildJob, /^      packages: write$/m);
+  assert.doesNotMatch(buildJob, /^      (?:id-token|attestations): write$/m);
+  assert.doesNotMatch(scanJob, /^      (?:id-token|attestations): write$/m);
+  assert.match(manifestJob, /^      packages: write$/m);
+  assert.match(manifestJob, /^      id-token: write$/m);
+  assert.match(manifestJob, /^      attestations: write$/m);
 });
 
 test('the required CI jobs keep their check names and run on every PR to main', () => {
@@ -116,15 +128,26 @@ test('the required CI jobs keep their check names and run on every PR to main', 
 
 test('release tags need smoke tests, then both candidate scans, then the manifest', () => {
   const build = job(docker, 'build');
+  assert.match(build, /^    strategy:\n      fail-fast: false$/m);
+  const pull = build.indexOf('- name: Pull candidate for smoke tests');
   const smoke = build.indexOf('- name: Run Docker smoke tests in parallel');
-  assert.ok(smoke >= 0 && smoke < build.indexOf('- name: Record image digest and revision'));
-  const step = build.slice(smoke, build.indexOf('- name: Record image digest and revision'));
-  assert.match(step, /if: matrix\.arch == 'amd64'\n[\s\S]*bash scripts\/docker-smoke-all\.sh/);
-  assert.equal(step.match(/IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}$/gm).length, 3);
+  const record = build.indexOf('- name: Record image digest and revision');
+  assert.ok(pull >= 0 && pull < smoke && smoke < record);
+  const pullStep = build.slice(pull, smoke);
+  assert.doesNotMatch(pullStep, /^\s+if:/m);
+  assert.match(pullStep, /^          PLATFORM: linux\/\$\{\{ matrix\.arch \}\}$/m);
+  assert.match(pullStep, /docker pull --platform "\$PLATFORM" "\$IMAGE"/);
+  const smokeStep = build.slice(smoke, record);
+  assert.doesNotMatch(smokeStep, /^\s+if:/m);
+  assert.match(smokeStep, /bash scripts\/docker-smoke-all\.sh/);
+  assert.equal(smokeStep.match(/IMAGE: ghcr\.io\/\$\{\{ github\.repository \}\}@\$\{\{ steps\.image\.outputs\.digest \}\}$/gm).length, 3);
   assert.match(job(docker, 'scan-candidates'), /^    needs: build$/m);
   assert.match(job(docker, 'scan-candidates'), /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
   assert.match(job(docker, 'scan-candidates'), /^      candidate_artifacts: true$/m);
   assert.match(job(docker, 'publish-manifest'), /^    needs: scan-candidates$/m);
+  assert.match(security, /^  schedule:\n    - cron: '17 6 \* \* 1'$/m);
+  assert.match(security, /^  workflow_dispatch:$/m);
+  assert.match(security, /^  workflow_call:$/m);
   const scan = job(security, 'scan');
   assert.match(scan, /arch: \[amd64, arm64\]/);
   assert.match(scan, /name: image-digest-\$\{\{ matrix\.arch \}\}/);
@@ -137,10 +160,11 @@ test('release tags need smoke tests, then both candidate scans, then the manifes
 
 test('candidate scans and the manifest use exactly the built digests', () => {
   const [amd64, arm64] = ['a', 'b'].map((c) => `sha256:${c.repeat(64)}`);
-  const select = (files) => runStep(security, 'Select image reference', {
-    env: { IMAGE: 'ghcr.io/o/r', CANDIDATE_ARTIFACTS: 'true' }, files,
+  const select = (files, candidateArtifacts = 'true') => runStep(security, 'Select image reference', {
+    env: { IMAGE: 'ghcr.io/o/r', CANDIDATE_ARTIFACTS: candidateArtifacts }, files,
   }).output;
   assert.equal(select({ 'image.txt': `${amd64} sha\n` }), `ref=ghcr.io/o/r@${amd64}`);
+  assert.equal(select({}, ''), 'ref=ghcr.io/o/r:latest');
   assert.throws(() => select({}));
   assert.throws(() => select({ 'image.txt': 'latest sha\n' }));
 
@@ -160,4 +184,46 @@ test('candidate scans and the manifest use exactly the built digests', () => {
     ]);
   }
   assert.throws(() => publish('true', 'different-sha'));
+});
+
+test('publish-manifest exports the verified index digest and attests provenance with a SHA-pinned action', () => {
+  const manifest = job(docker, 'publish-manifest');
+  const verifyIdx = manifest.indexOf('- name: Verify multi-arch manifest');
+  const attestIdx = manifest.indexOf('uses: actions/attest-build-provenance@');
+  assert.ok(verifyIdx >= 0, 'Verify multi-arch manifest step must exist');
+  assert.ok(attestIdx > verifyIdx, 'actions/attest-build-provenance must run after Verify multi-arch manifest');
+
+  const attestStep = manifest.slice(manifest.lastIndexOf('- name:', attestIdx), manifest.indexOf('\n      - name:', attestIdx));
+  assert.match(attestStep, /uses: actions\/attest-build-provenance@[0-9a-f]{40}\s+# v\d+/);
+  assert.match(attestStep, /^          subject-name: ghcr\.io\/\$\{\{ github\.repository \}\}$/m);
+  assert.match(attestStep, /^          subject-digest: \$\{\{ steps\.manifest\.outputs\.digest \}\}$/m);
+  assert.match(attestStep, /^          push-to-registry: true$/m);
+
+  const indexDigest = `sha256:${'c'.repeat(64)}`;
+  const validManifest = JSON.stringify({
+    manifests: [
+      { platform: { os: 'linux', architecture: 'amd64' } },
+      { platform: { os: 'linux', architecture: 'arm64' } },
+    ],
+  });
+  const missingArm64 = JSON.stringify({
+    manifests: [{ platform: { os: 'linux', architecture: 'amd64' } }],
+  });
+  const verify = (rawJson, digestOut) => runStep(docker, 'Verify multi-arch manifest', {
+    prelude: [
+      'docker() {',
+      '  if [[ "$*" == *"--raw"* ]]; then',
+      `    printf '%s\\n' '${rawJson}'`,
+      '  else',
+      `    printf '%s\\n' '${digestOut}'`,
+      '  fi',
+      '}',
+      '',
+    ].join('\n'),
+    env: { IMAGE_REF: 'ghcr.io/o/r:v1.2.3' },
+  }).output;
+
+  assert.equal(verify(validManifest, indexDigest), `digest=${indexDigest}`);
+  assert.throws(() => verify(missingArm64, indexDigest));
+  assert.throws(() => verify(validManifest, 'not-a-digest'));
 });

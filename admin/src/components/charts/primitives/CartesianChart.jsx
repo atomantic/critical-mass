@@ -454,7 +454,7 @@ function Plot({
   )
 
   return (
-    <ChartContext.Provider value={context}>
+    <ChartContext value={context}>
       <InteractiveSvg width={width} svgHeight={svgHeight} ariaLabel={ariaLabel} decorative={decorative} summaryId={summaryId}
         tooltip={tooltip} geometry={geometry} sampleCount={data.length} data={data} axesLayer={axesLayer}>
         <ClipRect id={clipId} x={plot.x} y={plot.y} width={plot.width} height={plot.height} />
@@ -477,7 +477,7 @@ function Plot({
           />
         </div>
       )}
-    </ChartContext.Provider>
+    </ChartContext>
   )
 }
 

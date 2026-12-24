@@ -48,7 +48,7 @@ async function mount(Page, initialRoutes = {}) {
   return { routes, calls: api.calls }
 }
 
-for (const [Page, writeRoute, label, save, before, after, edited] of [
+for (const [Page, writeRoute, label, save, _before, after, edited] of [
   [NotificationsConfig, writeNotifications, 'Batch Window', 'Save', '5', '5.5', '6'],
   [BackupRestore, writeBackups, 'Max Backups', 'Save Settings', '7', '8', '9'],
 ]) describe(`${Page.name} owned settings transaction (#948)`, () => {
@@ -56,12 +56,14 @@ for (const [Page, writeRoute, label, save, before, after, edited] of [
     const { routes, calls } = await mount(Page)
     const write = Promise.withResolvers()
     routes[writeRoute] = () => write.promise
+    change(label, edited)
+    fireEvent.blur(input(label))
     const submit = button(save)
     fireEvent.click(submit)
     fireEvent.click(submit)
     expect(calls.filter(request => request.method === 'PUT')).toHaveLength(1)
     expect(locked(label)).toBe(true)
-    expect(input(label).value).toBe(before)
+    expect(input(label).value).toBe(edited)
     if (Page === NotificationsConfig) {
       const reads = configReads(calls)
       await act(async () => { write.resolve({ success: true, config: { ...notificationConfig, rateLimitMs: 5500 } }) })
@@ -80,7 +82,7 @@ for (const [Page, writeRoute, label, save, before, after, edited] of [
     expect(locked(label)).toBe(false)
     expect(input(label).value).toBe(after)
     expect((await calls.find(request => request.method === 'PUT').json())[Page === NotificationsConfig ? 'rateLimitMs' : 'maxBackups'])
-      .toBe(Page === NotificationsConfig ? Number(before) * 1000 : Number(before))
+      .toBe(Page === NotificationsConfig ? Number(edited) * 1000 : Number(edited))
   })
 
   for (const failure of ['http', 'network']) it(`preserves unsaved settings on ${failure} failure and releases the save gate`, async () => {

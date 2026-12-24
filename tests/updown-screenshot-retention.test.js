@@ -85,7 +85,12 @@ describe('POST /api/updown/screenshot transient storage (issue #286)', () => {
     const failures = [
       async () => { throw new Error('provider unavailable'); },
       async (_url, options) => new Promise((resolve, reject) => {
-        options.signal.addEventListener('abort', () => reject(new Error('request timed out')), { once: true });
+        // Mirror an open socket: AbortSignal.timeout() uses an unref'd timer.
+        const keepAlive = setInterval(() => {}, 1000);
+        options.signal.addEventListener('abort', () => {
+          clearInterval(keepAlive);
+          reject(new Error('request timed out'));
+        }, { once: true });
       }),
     ];
 

@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
+import Card from '../ui/Card'
 import Button from '../ui/Button'
 import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import { useState, useEffect, useRef, useId } from 'react'
@@ -198,7 +199,7 @@ export default function AIProviders() {
 
       {/* Sample Providers */}
       {showSamples && sampleProviders.length > 0 && (
-        <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-4">
+        <Card className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">Available Sample Providers</h2>
             <div className="flex gap-2">
@@ -243,13 +244,13 @@ export default function AIProviders() {
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
       {showSamples && samplesError && !loadingSamples && (
         <RetryBanner
           variant="page"
-          className="bg-gray-800 border border-gray-700 rounded-xl p-4"
+          className="bg-gray-800 border border-gray-700 rounded-lg p-4"
           message={samplesError}
           onRetry={handleLoadSamples}
           size="compact"
@@ -258,10 +259,10 @@ export default function AIProviders() {
       )}
 
       {showSamples && !samplesError && sampleProviders.length === 0 && !loadingSamples && (
-        <div className="bg-gray-800 border border-gray-700 rounded-xl p-4 text-center">
+        <Card className="text-center">
           <p className="text-gray-400">No supported API sample providers are available.</p>
           <Button variant="link" size="compact" className="mt-2" onClick={() => setShowSamples(false)}>Close</Button>
-        </div>
+        </Card>
       )}
 
       {providersError && (
@@ -277,11 +278,9 @@ export default function AIProviders() {
       {/* Provider List */}
       <div className="grid gap-4">
         {providers.map(provider => (
-          <div
+          <Card
             key={provider.id}
-            className={`bg-gray-800 border rounded-xl p-4 ${
-              provider.id === activeProviderId ? 'border-indigo-500' : 'border-gray-700'
-            }`}
+            border={provider.id === activeProviderId ? 'border-indigo-500' : 'border-gray-700'}
           >
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
@@ -398,7 +397,7 @@ export default function AIProviders() {
                 </Button>
               </div>
             </div>
-          </div>
+          </Card>
         ))}
 
         {providersLoaded && providers.length === 0 && (
