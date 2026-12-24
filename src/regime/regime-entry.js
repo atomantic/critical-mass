@@ -228,6 +228,10 @@ const createEntryEvaluator = ({
     // A flash-cancel sweep is pulling reactive bids (#1028): placing one now
     // would race it. The next tick after the sweep settles re-evaluates.
     if (ctx.flashCancelSweep) return;
+    // A filled order stops being pending before its position and cost are
+    // recorded. A buy placed in between is checked against neither, so it can
+    // land inside entryMinGapPct. The next tick after the booking re-evaluates.
+    if (engineLocks.getFlags().fillInProgress > 0) return;
     const isAdmitted = captureReactiveEntryAdmission();
 
     // Don't place a new reactive entry if there's already a pending entry OR a
