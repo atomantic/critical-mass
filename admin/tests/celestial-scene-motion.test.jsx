@@ -12,7 +12,7 @@ vi.mock('@react-three/fiber', () => ({
   useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate: fiber.invalidate }),
 }))
 vi.mock('../src/components/celestial/OrbitControlsLite', () => ({
-  default: React.forwardRef((props, _ref) => { fiber.controls.push(props.autoRotate); return null }),
+  default: (props) => { fiber.controls.push(props.autoRotate); return null },
 }))
 vi.mock('../src/components/celestial/BloomEffect', () => ({ default: () => null }))
 vi.mock('../src/components/celestial/HierarchicalOrbit', () => ({ default: () => null }))

@@ -129,7 +129,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const priceDecimals = getPriceDecimals(market.lastPrice)
 
   return (
-    <FundReturnsContext.Provider value={fundReturns}>
+    <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
       {/* Error display */}
       {error && (
@@ -473,7 +473,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onConfirm={handleExecuteConvert}
       />
     </div>
-    </FundReturnsContext.Provider>
+    </FundReturnsContext>
   )
 }
 
