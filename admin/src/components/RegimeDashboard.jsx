@@ -4,6 +4,7 @@ import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import CollapsibleSection from './ui/CollapsibleSection'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
+import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
 import React, { useState, useMemo, useCallback, lazy, Suspense } from 'react'
@@ -14,6 +15,7 @@ import EmptyRegimeState from './regime/EmptyRegimeState'
 import AuthDeniedBanner from './regime/AuthDeniedBanner'
 import StoppedBanner from './regime/StoppedBanner'
 import { useToast } from './useToast'
+import { useQueryTab } from '../hooks/useQueryTab'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import RegimePriceChart from './charts/RegimePriceChart'
@@ -43,6 +45,7 @@ import MacroRegimePanel from './regime/MacroRegimePanel'
 import ConfigurationSummary from './regime/ConfigurationSummary'
 import PlacementIntentsPanel from './regime/PlacementIntentsPanel'
 import LongTermBiasPanel from './regime/LongTermBiasPanel'
+import { useAggressivenessAdvisoryToast } from './regime/useAggressivenessAdvisoryToast'
 import LiveStatusBar from './regime/LiveStatusBar'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
@@ -54,6 +57,7 @@ import { formatOperatorErrorText, isTransportError } from '../utils/formatOperat
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
 const EMPTY_FILLS = []
+const DASHBOARD_TAB_IDS = ['overview', 'orders', 'analytics']
 
 function ChartPlaceholder({ height, label }) {
   return (
@@ -64,8 +68,9 @@ function ChartPlaceholder({ height, label }) {
 function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = false }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
+  const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
   const {
-    status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
+    status, config, loading, fillsLoading, chartLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const { shellBannerActive, statusError } = useFundConnectivity()
@@ -113,6 +118,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const closeRollUp = useCallback(() => setRollUpConfirm(null), [setRollUpConfirm])
   const closeSplitTp = useCallback(() => setSplitTp(null), [setSplitTp])
   const closeConvertConfirm = useCallback(() => setShowConvertConfirm(false), [setShowConvertConfirm])
+  useAggressivenessAdvisoryToast({
+    aggressiveness: status?.aggressiveness,
+    config,
+    presets,
+    exchange,
+    pairQuery,
+    addToast,
+  })
 
   const hasStatus = Boolean(status)
   const statusSilent = Boolean(status?.statusSilent)
@@ -140,6 +153,121 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const asset = getBaseCurrency(config?.productId || pair)
   const quoteCurrency = getQuoteCurrency(config?.productId || pair)
   const priceDecimals = getPriceDecimals(market.lastPrice)
+  const isEmptyState = Boolean(status && !error && !isRunning && !market.lastPrice && !position.totalAsset)
+  const unresolvedCount = !isDryRun ? placementIntents.length : 0
+
+  const dashboardTabs = [
+    { id: 'overview', label: 'Overview' },
+    {
+      id: 'orders',
+      label: 'Orders & Execution',
+      badge: unresolvedCount > 0 ? {
+        count: unresolvedCount,
+        tone: 'warning',
+        ariaLabel: `${unresolvedCount} unresolved ${unresolvedCount === 1 ? 'placement' : 'placements'}`,
+      } : null,
+    },
+    {
+      id: 'analytics',
+      label: 'Analytics & Risk',
+      badge: risk?.isDrawdownPaused ? {
+        count: 1,
+        tone: 'warning',
+        ariaLabel: 'Drawdown pause active',
+      } : null,
+    },
+  ]
+
+  const openOrdersCard = (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
+        <h2 className="text-sm font-medium text-gray-400">Open Orders</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
+          {status?.isRunning && (status.position?.ladderActive || (status.entryMode ?? status.config?.entryMode) === 'ladder') && (
+            <Button
+              onClick={handleCancelLadder}
+              disabled={cancellingLadder}
+              variant="destructive" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
+            >
+              {cancellingLadder ? 'Cancelling…' : 'Cancel Ladder → Single Orders'}
+            </Button>
+          )}
+          {status?.isRunning && (status?.celestial?.bodies?.length || 0) >= 2 && (
+            <Button
+              onClick={() => setCollapseAllConfirm(true)}
+              disabled={collapsingAll}
+              title="Cancel all body TP orders, combine into one body, place a single TP"
+              variant="caution" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
+            >
+              {collapsingAll ? 'Collapsing…' : `Collapse All (${status.celestial.bodies.length})`}
+            </Button>
+          )}
+          {pendingOrdersList.length > 0 && (
+            <input
+              aria-label="Filter open orders by ID"
+              type="text"
+              value={openSearchId}
+              onChange={e => setOpenSearchId(e.target.value)}
+              placeholder="Filter by ID…"
+              className={`${inputClassName('compact')} w-36`}
+            />
+          )}
+        </div>
+      </div>
+      {/* Rebuild Ladder toggle + settings/preview panel — kept out of the
+          buttons row above so opening it never shifts Cancel Ladder /
+          Collapse All / the order filter input. */}
+      <LadderPanel
+        quoteCurrency={quoteCurrency}
+        config={config}
+        running={Boolean(isRunning)}
+        entryMode={status?.entryMode}
+        entryModeOverride={status?.entryModeOverride}
+        statusConfig={status?.config}
+        exchange={exchange}
+        pairQuery={pairQuery}
+        addToast={addToast}
+        fetchConfig={fetchConfig}
+        fetchStatus={fetchStatus}
+        onSingleOrders={handleCancelLadder}
+      />
+      <OpenOrdersTable
+        quoteCurrency={quoteCurrency}
+        fillsLoading={fillsLoading}
+        pendingOrdersList={pendingOrdersList}
+        liveFills={fillAggregates?.openFillsTruncated ? EMPTY_FILLS : fillAggregates?.openFills || liveFills}
+        openFillsTruncated={fillAggregates?.openFillsTruncated}
+        dryRunFilled={dryRunState?.filledOrders}
+        isDryRun={isDryRun}
+        celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
+        asset={asset}
+        isRunning={isRunning}
+        openSearchId={openSearchId}
+        setTpEditModal={setTpEditModal}
+        setRollUpConfirm={setRollUpConfirm}
+        setSplitTp={setSplitTp}
+      />
+    </Card>
+  )
+
+  const filledOrdersPanel = (
+    <PanelErrorBoundary title="Filled orders">
+      <FilledOrdersSection
+        quoteCurrency={quoteCurrency}
+        fillsLoading={fillsLoading}
+        fillsUnavailable={fillsUnavailable}
+        engineOffline={shellHandlesOffline}
+        retry={retry}
+        liveFills={liveFills}
+        fillAggregates={fillAggregates}
+        isDryRun={isDryRun}
+        dryRunFilled={dryRunState?.filledOrders}
+        pendingOrdersList={pendingOrdersList}
+        asset={asset}
+      />
+    </PanelErrorBoundary>
+  )
 
   return (
     <FundReturnsContext value={fundReturns}>
@@ -180,7 +308,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
       </PanelErrorBoundary>
 
-      {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
+      {isEmptyState ? (
         <>
           <EmptyRegimeState
             exchange={exchange}
@@ -197,10 +325,11 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               <RegimePriceChart quoteCurrency={quoteCurrency} priceData={priceHistory} regimeData={regimeHistory} anchorPrice={position.anchorPrice} kFactor={config?.kFactor} height={280} />
             </PanelErrorBoundary>
           )}
+          {filledOrdersPanel}
         </>
       ) : status ? (
         <>
-          {/* Live Status Bar */}
+          {/* Live Status Bar pinned above workspace tabs */}
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
@@ -208,251 +337,201 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               entryBlock={deriveEntryBlock(status, config)} maxIntervalMs={status?.entryGate?.maxIntervalMs} />
           </PanelErrorBoundary>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
-          {/* Left Column: Volatility, Risk & Timeline */}
-          <div className="space-y-4">
-            {/* Volatility Metrics - Compact */}
-            <PanelErrorBoundary title="Volatility metrics">
-              <VolatilityMetrics market={market} quoteCurrency={quoteCurrency} />
-            </PanelErrorBoundary>
+          {/* Task-based dashboard workspace tabs */}
+          <WorkspaceTabs
+            label="Dashboard sections"
+            idPrefix="dashboard-tab"
+            tabs={dashboardTabs}
+            activeTab={activeTab}
+            onChange={setActiveTab}
+          />
 
-            {/* Volatility Chart */}
-            <PanelErrorBoundary title="Volatility chart">
-              {chartLoading ? <ChartPlaceholder height={200} label="Loading volatility history..." /> : (
-                <VolatilityChart
-                  quoteCurrency={quoteCurrency}
-                  atrData={atrHistory}
-                  regimeData={regimeHistory}
-                  height={200}
-                />
-              )}
-            </PanelErrorBoundary>
+          {/* Overview Tab: Live position, celestial scene, price chart, regime timeline, config summary, and open orders */}
+          {activeTab === 'overview' && (
+            <div
+              id="dashboard-tab-panel-overview"
+              role="tabpanel"
+              aria-labelledby="dashboard-tab-overview"
+              className="space-y-6"
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6">
+                <div className="lg:col-span-5 space-y-4">
+                  {/* 3D Celestial Visualization kept above the fold over Position */}
+                  {status?.celestial && (
+                    <PanelErrorBoundary title="Celestial visualization">
+                      <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
+                        <CelestialVisualization
+                          celestial={status.celestial}
+                          pendingOrders={pendingOrdersList}
+                          maxUsdcDeployed={config?.maxUsdcDeployed}
+                          baseCurrency={asset}
+                          quoteCurrency={quoteCurrency}
+                          livePrice={celestialPrice}
+                          onBodySelect={selectCelestialBody}
+                          selectedTpOrderId={openSearchId}
+                        />
+                      </Suspense>
+                    </PanelErrorBoundary>
+                  )}
 
-            {/* TP Auto-Management Panel */}
-            <PanelErrorBoundary title="TP auto-management">
-              <TpOptimizerPanel tpOptimizer={tpOptimizer} />
-            </PanelErrorBoundary>
+                  <PanelErrorBoundary title="Position">
+                    <PositionCard
+                      quoteCurrency={quoteCurrency}
+                      position={position}
+                      apy={apy}
+                      market={market}
+                      celestial={status?.celestial}
+                      config={config}
+                      asset={asset}
+                      isDryRun={isDryRun}
+                      dryRunState={dryRunState}
+                      exchange={exchange}
+                      pairQuery={pairQuery}
+                      fetchConfig={fetchConfig}
+                      fetchStatus={fetchStatus}
+                      addToast={addToast}
+                    />
+                  </PanelErrorBoundary>
+                </div>
 
-            {/* Size Auto-Management Panel */}
-            <PanelErrorBoundary title="Size auto-management">
-              <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} quoteCurrency={quoteCurrency} />
-            </PanelErrorBoundary>
+                <div className="lg:col-span-7 space-y-4">
+                  <PanelErrorBoundary title="Regime timeline">
+                    {chartLoading ? <ChartPlaceholder height={60} label="Loading regime timeline..." /> : <RegimeTimeline data={regimeHistory} currentRegime={regime} height={60} />}
+                  </PanelErrorBoundary>
 
-            {/* Fill Time Stats */}
-            <PanelErrorBoundary title="Fill time stats">
-              <FillTimeStats fillTimeStats={status?.fillTimeStats} effectiveStaleMs={status?.effectiveStaleMs} pendingEntryStaleMs={status?.pendingEntryStaleMs} orderStaleMs={config?.orderStaleMs} />
-            </PanelErrorBoundary>
+                  <PanelErrorBoundary title="Price chart">
+                    {chartLoading ? <ChartPlaceholder height={280} label="Loading price history..." /> : <RegimePriceChart
+                      quoteCurrency={quoteCurrency}
+                      priceData={priceHistory}
+                      regimeData={regimeHistory}
+                      currentPrice={priceHistory.length ? undefined : market.lastPrice}
+                      anchorPrice={position.anchorPrice}
+                      atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
+                      kFactor={config?.kFactor}
+                      height={280}
+                    />}
+                  </PanelErrorBoundary>
 
-            {/* Risk Limits */}
-            <PanelErrorBoundary title="Risk limits">
-              <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
-            </PanelErrorBoundary>
-          </div>
-
-          {/* Middle Column: Celestial System, Position & Cumulative P&L */}
-          <div className="space-y-4">
-            {/* 3D Celestial Visualization */}
-            {status?.celestial && (
-              <PanelErrorBoundary title="Celestial visualization">
-                <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
-                  <CelestialVisualization
-                    celestial={status.celestial}
-                    pendingOrders={pendingOrdersList}
-                    maxUsdcDeployed={config?.maxUsdcDeployed}
-                    baseCurrency={asset}
-                    quoteCurrency={quoteCurrency}
-                    livePrice={celestialPrice}
-                    onBodySelect={selectCelestialBody}
-                    selectedTpOrderId={openSearchId}
-                  />
-                </Suspense>
-              </PanelErrorBoundary>
-            )}
-
-            {/* Position */}
-            <PanelErrorBoundary title="Position">
-              <PositionCard
-                quoteCurrency={quoteCurrency}
-                position={position}
-                apy={apy}
-                market={market}
-                celestial={status?.celestial}
-                config={config}
-                asset={asset}
-                isDryRun={isDryRun}
-                dryRunState={dryRunState}
-                exchange={exchange}
-                pairQuery={pairQuery}
-                fetchConfig={fetchConfig}
-                fetchStatus={fetchStatus}
-                addToast={addToast}
-              />
-            </PanelErrorBoundary>
-
-            <PanelErrorBoundary title="Cumulative P&L">
-              <CumulativePnlCard
-                quoteCurrency={quoteCurrency}
-                isDryRun={Boolean(isDryRun)}
-                dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
-                fillAggregates={fillAggregates}
-                fillsLoading={fillsLoading}
-                fillsUnavailable={fillsUnavailable}
-              />
-            </PanelErrorBoundary>
-          </div>
-
-          {/* Right Column: Regime, Price Chart & Configuration */}
-          <div className="space-y-4">
-            {/* Macro Regime Panel */}
-            <PanelErrorBoundary title="Macro regime">
-              <MacroRegimePanel config={macroConfig} macro={status?.macro} quoteCurrency={quoteCurrency} />
-            </PanelErrorBoundary>
-
-            {status && (
-              <PanelErrorBoundary title="Recommended aggressiveness">
-                <LongTermBiasPanel
-                  bias={status.macro?.longTermBias}
-                  aggressiveness={status.aggressiveness}
-                  isRunning={isRunning}
-                  config={config}
-                  presets={presets}
-                  exchange={exchange}
-                  pairQuery={pairQuery}
-                  onConfigUpdate={fetchConfig}
-                  addToast={addToast}
-                />
-              </PanelErrorBoundary>
-            )}
-
-            {/* Regime Timeline */}
-            <PanelErrorBoundary title="Regime timeline">
-              {chartLoading ? <ChartPlaceholder height={60} label="Loading regime timeline..." /> : <RegimeTimeline data={regimeHistory} currentRegime={regime} height={60} />}
-            </PanelErrorBoundary>
-
-            <PanelErrorBoundary title="Price chart">
-              {chartLoading ? <ChartPlaceholder height={280} label="Loading price history..." /> : <RegimePriceChart
-                quoteCurrency={quoteCurrency}
-                priceData={priceHistory}
-                regimeData={regimeHistory}
-                currentPrice={priceHistory.length ? undefined : market.lastPrice}
-                anchorPrice={position.anchorPrice}
-                atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
-                kFactor={config?.kFactor}
-                height={280}
-              />}
-            </PanelErrorBoundary>
-
-            {/* Configuration Summary */}
-            <PanelErrorBoundary title="Configuration summary">
-              <ConfigurationSummary config={config} quoteCurrency={quoteCurrency} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} presets={presets} presetsLoading={presetsLoading} presetsError={presetsError} retryPresets={retryPresets} addToast={addToast} />
-            </PanelErrorBoundary>
-          </div>
-        </div>
-
-        {/* Orders Section - Stacked vertically */}
-        <div className="space-y-4">
-          {/* Open Orders */}
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3">
-              <h2 className="text-sm font-medium text-gray-400">Open Orders</h2>
-              <div className="flex flex-wrap items-center gap-2">
-                {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
-                {status?.isRunning && (status.position?.ladderActive || (status.entryMode ?? status.config?.entryMode) === 'ladder') && (
-                  <Button
-                    onClick={handleCancelLadder}
-                    disabled={cancellingLadder}
-                    variant="destructive" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
-                  >
-                    {cancellingLadder ? 'Cancelling…' : 'Cancel Ladder → Single Orders'}
-                  </Button>
-                )}
-                {status?.isRunning && (status?.celestial?.bodies?.length || 0) >= 2 && (
-                  <Button
-                    onClick={() => setCollapseAllConfirm(true)}
-                    disabled={collapsingAll}
-                    title="Cancel all body TP orders, combine into one body, place a single TP"
-                    variant="caution" size="xs" touchTarget="always" className={REGIME_ORDER_TOUCH_TARGET}
-                  >
-                    {collapsingAll ? 'Collapsing…' : `Collapse All (${status.celestial.bodies.length})`}
-                  </Button>
-                )}
-                {pendingOrdersList.length > 0 && (
-                  <input
-                    aria-label="Filter open orders by ID"
-                    type="text"
-                    value={openSearchId}
-                    onChange={e => setOpenSearchId(e.target.value)}
-                    placeholder="Filter by ID…"
-                    className={`${inputClassName('compact')} w-36`}
-                  />
-                )}
+                  <PanelErrorBoundary title="Configuration summary">
+                    <ConfigurationSummary
+                      config={config}
+                      quoteCurrency={quoteCurrency}
+                      exchange={exchange}
+                      pair={pair || config?.productId}
+                      presets={presets}
+                    />
+                  </PanelErrorBoundary>
+                </div>
               </div>
+
+              {openOrdersCard}
             </div>
-            {/* Rebuild Ladder toggle + settings/preview panel — kept out of the
-                buttons row above so opening it never shifts Cancel Ladder /
-                Collapse All / the order filter input. */}
-            <LadderPanel
-              quoteCurrency={quoteCurrency}
-              config={config}
-              running={Boolean(isRunning)}
-              entryMode={status?.entryMode}
-              entryModeOverride={status?.entryModeOverride}
-              statusConfig={status?.config}
-              exchange={exchange}
-              pairQuery={pairQuery}
-              addToast={addToast}
-              fetchConfig={fetchConfig}
-              fetchStatus={fetchStatus}
-              onSingleOrders={handleCancelLadder}
-            />
-            <OpenOrdersTable
-              quoteCurrency={quoteCurrency}
-              fillsLoading={fillsLoading}
-              pendingOrdersList={pendingOrdersList}
-              liveFills={fillAggregates?.openFillsTruncated ? EMPTY_FILLS : fillAggregates?.openFills || liveFills}
-              openFillsTruncated={fillAggregates?.openFillsTruncated}
-              dryRunFilled={dryRunState?.filledOrders}
-              isDryRun={isDryRun}
-              celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
-              asset={asset}
-              isRunning={isRunning}
-              openSearchId={openSearchId}
-              setTpEditModal={setTpEditModal}
-              setRollUpConfirm={setRollUpConfirm}
-              setSplitTp={setSplitTp}
-            />
-          </Card>
-
-          <PanelErrorBoundary title="Placement intents">
-            <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
-          </PanelErrorBoundary>
-
-          {!isDryRun && (
-            <CollapsibleSection title="Maintenance">
-              <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
-                fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
-            </CollapsibleSection>
           )}
 
-        </div>
-        </>
-      ) : null}
+          {/* Orders & Execution Tab: Open orders, placement intents, filled order history, and maintenance */}
+          {activeTab === 'orders' && (
+            <div
+              id="dashboard-tab-panel-orders"
+              role="tabpanel"
+              aria-labelledby="dashboard-tab-orders"
+              className="space-y-4"
+            >
+              {openOrdersCard}
 
-      <PanelErrorBoundary title="Filled orders">
-        <FilledOrdersSection
-          quoteCurrency={quoteCurrency}
-          fillsLoading={fillsLoading}
-          fillsUnavailable={fillsUnavailable}
-          engineOffline={shellHandlesOffline}
-          retry={retry}
-          liveFills={liveFills}
-          fillAggregates={fillAggregates}
-          isDryRun={isDryRun}
-          dryRunFilled={dryRunState?.filledOrders}
-          pendingOrdersList={pendingOrdersList}
-          asset={asset}
-        />
-      </PanelErrorBoundary>
+              <PanelErrorBoundary title="Placement intents">
+                <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+              </PanelErrorBoundary>
+
+              {filledOrdersPanel}
+
+              {!isDryRun && (
+                <CollapsibleSection title="Maintenance">
+                  <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
+                    fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
+                </CollapsibleSection>
+              )}
+            </div>
+          )}
+
+          {/* Analytics & Risk Tab: Volatility, optimizers, fill stats, risk limits, P&L, macro regime, and long-term bias */}
+          {activeTab === 'analytics' && (
+            <div
+              id="dashboard-tab-panel-analytics"
+              role="tabpanel"
+              aria-labelledby="dashboard-tab-analytics"
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6"
+            >
+              <div className="space-y-4">
+                <PanelErrorBoundary title="Volatility metrics">
+                  <VolatilityMetrics market={market} quoteCurrency={quoteCurrency} />
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="Volatility chart">
+                  {chartLoading ? <ChartPlaceholder height={200} label="Loading volatility history..." /> : (
+                    <VolatilityChart
+                      quoteCurrency={quoteCurrency}
+                      atrData={atrHistory}
+                      regimeData={regimeHistory}
+                      height={200}
+                    />
+                  )}
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="Fill time stats">
+                  <FillTimeStats fillTimeStats={status?.fillTimeStats} effectiveStaleMs={status?.effectiveStaleMs} pendingEntryStaleMs={status?.pendingEntryStaleMs} orderStaleMs={config?.orderStaleMs} />
+                </PanelErrorBoundary>
+              </div>
+
+              <div className="space-y-4">
+                <PanelErrorBoundary title="Cumulative P&L">
+                  <CumulativePnlCard
+                    quoteCurrency={quoteCurrency}
+                    isDryRun={Boolean(isDryRun)}
+                    dryRunFilled={isDryRun ? dryRunState.filledOrders : undefined}
+                    fillAggregates={fillAggregates}
+                    fillsLoading={fillsLoading}
+                    fillsUnavailable={fillsUnavailable}
+                  />
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="Risk limits">
+                  <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="TP auto-management">
+                  <TpOptimizerPanel tpOptimizer={tpOptimizer} />
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="Size auto-management">
+                  <SizeOptimizerPanel sizeOptimizer={sizeOptimizer} quoteCurrency={quoteCurrency} />
+                </PanelErrorBoundary>
+              </div>
+
+              <div className="space-y-4">
+                <PanelErrorBoundary title="Macro regime">
+                  <MacroRegimePanel config={macroConfig} macro={status?.macro} quoteCurrency={quoteCurrency} />
+                </PanelErrorBoundary>
+
+                <PanelErrorBoundary title="Recommended aggressiveness">
+                  <LongTermBiasPanel
+                    bias={status.macro?.longTermBias}
+                    aggressiveness={status.aggressiveness}
+                    isRunning={isRunning}
+                    config={config}
+                    presets={presets}
+                    exchange={exchange}
+                    pairQuery={pairQuery}
+                    onConfigUpdate={fetchConfig}
+                    addToast={addToast}
+                  />
+                </PanelErrorBoundary>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        filledOrdersPanel
+      )}
 
       {/* Operational confirmations: each reads only its own state from the action hooks */}
       <CancelLadderConfirmation

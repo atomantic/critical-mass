@@ -1,19 +1,34 @@
 import RetryBanner from './ui/RetryBanner'
 import Card from './ui/Card'
 import LoadingState from './ui/LoadingState'
-import { VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard, RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard, SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard } from './config/RegimeConfigCards'
+import WorkspaceTabs from './ui/WorkspaceTabs'
+import SafeLink from './ui/SafeLink'
+import { SectionCard } from './ui/SectionCard'
+import { FormInput, inputClassName } from './ui/FormControls'
+import {
+  VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard,
+  RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard,
+  SizeAutoManagementCard, RiskCapsCard, OrderExecutionCard, SafetyTailEventsCard, SystemHealthCard,
+} from './config/RegimeConfigCards'
+import RegimeField from './config/RegimeField'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
-import { errorFieldMap } from '../utils/regimeCardState.mjs'
+import {
+  CONFIG_TABS, CONFIG_TAB_IDS, errorFieldMap, firstTabWithError, getConfigTabState, searchRegimeFields,
+} from '../utils/regimeCardState.mjs'
+import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
-import { useState, useRef } from 'react'
+import { useState, useRef, useMemo } from 'react'
 import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
+import { useQueryTab } from '../hooks/useQueryTab'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
-import { useNotify } from './useToast'
+import { useNotify, useToast } from './useToast'
 import Button from './ui/Button'
+import AggressivenessControl from './regime/AggressivenessControl'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
+import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/aggressiveness'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 
 // The fields whose manual change turns Auto-follow off.
@@ -30,11 +45,29 @@ function editableFund(config) {
   return { ...fund, regime: regime && editableRegime }
 }
 
+function formatPresetName(regimeConfig, presets) {
+  const detected = detectAggressivenessLevel(regimeConfig, presets)
+  const raw = detected ?? fieldValue(regimeConfig, 'aggressiveness')
+  if (raw === 'custom') return 'Custom'
+  return AGGRESSIVENESS_LEVEL_META[raw]?.label ?? raw
+}
+
+function searchFieldForDisplay(field) {
+  if (field.card === 'macro' && field.errorLabel && field.errorLabel !== field.label) {
+    return { ...field, label: field.errorLabel }
+  }
+  return field
+}
+
 function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
+  const { addToast } = useToast()
   const [fieldErrors, setFieldErrors] = useState({})
-  const errorKeys = Object.keys(fieldErrors)
+  const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showEngineHelp, setShowEngineHelp] = useState(false)
+  const errorKeys = useMemo(() => Object.keys(fieldErrors), [fieldErrors])
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   // Per config URL, the payload written to disk that the live engine did not
@@ -46,6 +79,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     data: savedConfig, error: configError, loading: configLoading,
     reload: loadConfig, setData: setSavedConfig,
   } = useOwnedResource(configUrl, { errorMessage: 'Configuration is unavailable' })
+  const {
+    data: presetsResponse, error: presetsError, loading: presetsLoading, reload: retryPresets,
+  } = useOwnedResource('/api/presets/aggressiveness', { errorMessage: 'Presets unavailable' })
+  const presets = presetsResponse?.presets ?? null
   const loadError = configError || (!configLoading && !savedConfig ? 'Configuration is unavailable' : null)
 
   const { draft, baseline, dirty: isDirty, saving, setField, reset, adopt, submit, getDraftState } = useDraftConfig({
@@ -67,7 +104,42 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     onRefresh: refreshConfig,
   })
 
-  const config = draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }
+  const config = useMemo(
+    () => (draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }),
+    [draft, optimisticDryRun, savedConfig?.dryRun],
+  )
+  const quoteCurrency = getQuoteCurrency(config?.productId)
+  const baseCurrency = getBaseCurrency(config?.productId)
+
+  const trimmedSearch = searchQuery.trim()
+  const searchGroups = useMemo(
+    () => (trimmedSearch ? searchRegimeFields(trimmedSearch, { baseCurrency, quoteCurrency }) : []),
+    [trimmedSearch, baseCurrency, quoteCurrency],
+  )
+  const productIdMatchesSearch = Boolean(trimmedSearch) && (
+    'product id'.includes(trimmedSearch.toLowerCase()) || 'productid'.includes(trimmedSearch.toLowerCase())
+  )
+  const totalSearchMatches = searchGroups.reduce((sum, group) => sum + group.fields.length, 0) + (productIdMatchesSearch ? 1 : 0)
+
+  const tabItems = useMemo(() => CONFIG_TABS.map(tab => {
+    const { unsavedCount, hasUnsaved, errorCount } = getConfigTabState(tab.id, config, baseline, errorKeys)
+    let badge = null
+    if (errorCount > 0) {
+      badge = {
+        count: errorCount,
+        tone: 'error',
+        ariaLabel: `${errorCount} validation ${errorCount === 1 ? 'error' : 'errors'}`,
+      }
+    } else if (hasUnsaved) {
+      badge = {
+        count: unsavedCount,
+        tone: 'warning',
+        ariaLabel: `${unsavedCount} unsaved ${unsavedCount === 1 ? 'edit' : 'edits'}`,
+      }
+    }
+    return { id: tab.id, label: tab.label, badge }
+  }), [config, baseline, errorKeys])
+
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
   const dryRunLocked = engineRunning === true
@@ -111,6 +183,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
 
   const regimeConfig = config.regime || {}
   const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
+  const productIdLocked = Boolean(savedConfig?.productId)
+  const autoFollowOn = savedConfig.regime?.aggressivenessAutoFollow === true
+  const presetLabel = formatPresetName(regimeConfig, presets)
 
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline, unapplied.current.get(configUrl))
@@ -127,7 +202,13 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         onSave?.()
         throw new Error(NOT_APPLIED_WARNING)
       } else if (kind !== 'applied') {
-        setFieldErrors(errorFieldMap([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message]))
+        const nextErrors = errorFieldMap([...(Array.isArray(result.errors) ? result.errors : []), result.error, result.message])
+        setFieldErrors(nextErrors)
+        const errorTab = firstTabWithError(Object.keys(nextErrors))
+        if (errorTab) {
+          setSearchQuery('')
+          setActiveTab(errorTab)
+        }
         throw new Error(message)
       }
       unapplied.current.delete(configUrl)
@@ -187,26 +268,23 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     }
   }
 
-  const quoteCurrency = getQuoteCurrency(config.productId)
-  const baseCurrency = getBaseCurrency(config.productId)
-
   return (
     <div>
       {configRetry}
-      {/* Sticky action bar for fund configuration save/reset */}
-      <div className="sticky top-0 z-10 bg-gray-800 border-b border-gray-700 p-4 mb-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <SaveBar dirty={isDirty} saving={saving} disabled={locked} showDiscard={isDirty}
-            onSave={handleSave} onDiscard={handleReset} saveLabel="Save Configuration"
-            variant={isDirty ? 'primary' : 'primary-muted'} />
-        </div>
-      </div>
-
-      <Card>
-        <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
-        <fieldset className="rounded-lg border border-gray-700 p-3 mb-4">
-          <legend className="px-1 text-sm font-medium text-gray-300">Instant-apply controls</legend>
-          <div className="flex flex-wrap items-start gap-3 w-full min-w-0 md:max-w-lg">
+      {/* Sticky action bar: Save/Discard, instant Dry Run toggle, and cross-tab setting filter */}
+      <div className="sticky top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+            <SaveBar
+              dirty={isDirty}
+              saving={saving}
+              disabled={locked}
+              showDiscard={isDirty}
+              onSave={handleSave}
+              onDiscard={handleReset}
+              saveLabel="Save Configuration"
+              variant={isDirty ? 'primary' : 'primary-muted'}
+            />
             <ToggleSwitch
               label="Dry Run"
               checked={Boolean(config.dryRun)}
@@ -216,11 +294,98 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
             />
           </div>
-        </fieldset>
+          <div className="flex items-center gap-2 w-full sm:w-64">
+            <input
+              type="search"
+              aria-label="Filter settings"
+              value={searchQuery}
+              onChange={event => setSearchQuery(event.target.value)}
+              placeholder="Filter settings..."
+              className={`${inputClassName('compact')} w-full placeholder-gray-400`}
+            />
+            {trimmedSearch && (
+              <Button variant="quiet" size="xs" onClick={() => setSearchQuery('')}>
+                Clear
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
 
-        {/* Strategy Header */}
-        <div className="border-b border-gray-700 pb-3 mb-4">
-          <div className="bg-purple-900/30 border border-purple-700/50 rounded-sm p-3 text-xs">
+      <Card>
+        <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
+
+        {/* Compact Preset selector and Auto-follow bar */}
+        <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-3 mb-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium text-gray-200">
+                Preset: <span className="text-blue-400">{presetLabel}</span>
+              </span>
+              <span className="text-gray-400" aria-hidden="true">|</span>
+              <span className="text-gray-300">
+                Auto-follow: <span className={autoFollowOn ? 'text-blue-400 font-medium' : 'text-gray-400'}>{autoFollowOn ? 'On' : 'Off'}</span>
+              </span>
+              {autoFollowOn && (
+                <>
+                  <span className="text-gray-400 hidden sm:inline" aria-hidden="true">|</span>
+                  <span className="text-yellow-400">Changing a preset setting turns Auto-follow off.</span>
+                </>
+              )}
+            </div>
+            <SafeLink
+              to="/presets"
+              className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
+            >
+              Manage presets
+            </SafeLink>
+          </div>
+          <fieldset disabled={locked} className="min-w-0">
+            <AggressivenessControl
+              config={regimeConfig}
+              exchange={exchange}
+              pairQuery={pairQuery}
+              onConfigUpdate={() => {
+                loadConfig()
+                onSave?.()
+              }}
+              presets={presets}
+              presetsLoading={presetsLoading}
+              presetsError={presetsError}
+              retryPresets={retryPresets}
+              addToast={addToast}
+            />
+          </fieldset>
+        </div>
+
+        {/* Horizontal four-tab bar + collapsed engine help toggle */}
+        <WorkspaceTabs
+          label="Configuration sections"
+          idPrefix="config-tab"
+          tabs={tabItems}
+          activeTab={activeTab}
+          panelsMounted={!trimmedSearch}
+          onChange={tabId => {
+            if (trimmedSearch) setSearchQuery('')
+            setActiveTab(tabId)
+          }}
+          className="mb-4"
+          trailing={(
+            <Button
+              variant="quiet"
+              size="xs"
+              aria-expanded={showEngineHelp}
+              aria-controls="engine-overview-help"
+              onClick={() => setShowEngineHelp(open => !open)}
+            >
+              About this engine
+            </Button>
+          )}
+        />
+
+        {/* Collapsed engine overview help panel */}
+        {showEngineHelp && (
+          <div id="engine-overview-help" className="bg-purple-900/30 border border-purple-700/50 rounded-sm p-3 mb-4 text-xs">
             <div className="flex items-center justify-between mb-2">
               <span className="text-purple-400 font-medium">Regime-Aware Volatility Engine Configuration</span>
             </div>
@@ -246,26 +411,105 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               </div>
             </div>
           </div>
-        </div>
-
-        {/* Regime Engine Settings - 2-column card grid */}
-        {savedConfig.regime?.aggressivenessAutoFollow === true && (
-          <p className="mb-3 text-xs text-yellow-400">Changing a preset setting turns Auto-follow off.</p>
         )}
-        <fieldset disabled={locked} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} productIdLocked={Boolean(savedConfig?.productId)} />
-          <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-          <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-          <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-          <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-          <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-          <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+
+        {/* Settings content: cross-tab search results OR four task-based tab panels */}
+        <fieldset disabled={locked} className="min-w-0">
+          {trimmedSearch ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
+                <span role="status">
+                  {totalSearchMatches > 0
+                    ? `Showing ${totalSearchMatches} matching ${totalSearchMatches === 1 ? 'setting' : 'settings'} across all tabs.`
+                    : `No settings match "${trimmedSearch}".`}
+                </span>
+                <Button variant="link" size="xs" onClick={() => setSearchQuery('')}>
+                  Clear filter
+                </Button>
+              </div>
+              {productIdMatchesSearch && (
+                <SectionCard title="Core Strategy · Volatility Clock">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormInput
+                      label="Product ID"
+                      hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'}
+                      value={config.productId}
+                      onChange={v => handleChange('productId', v)}
+                      readOnly={productIdLocked}
+                    />
+                  </div>
+                </SectionCard>
+              )}
+              {searchGroups.map(group => (
+                <SectionCard key={`${group.tabId}-${group.cardId}`} title={`${group.tabLabel} · ${group.cardTitle}`}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {group.fields.map(field => (
+                      <RegimeField
+                        key={field.key}
+                        field={searchFieldForDisplay(field)}
+                        value={fieldValue(regimeConfig, field.key)}
+                        onChange={value => handleRegimeChange(field.key, value)}
+                        baseCurrency={baseCurrency}
+                        quoteCurrency={quoteCurrency}
+                        error={fieldErrors?.[field.key]}
+                      />
+                    ))}
+                  </div>
+                </SectionCard>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div
+                id="config-tab-panel-core"
+                role="tabpanel"
+                aria-labelledby="config-tab-core"
+                hidden={activeTab !== 'core'}
+                className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+              >
+                <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} productIdLocked={productIdLocked} />
+                <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+              </div>
+
+              <div
+                id="config-tab-panel-automation"
+                role="tabpanel"
+                aria-labelledby="config-tab-automation"
+                hidden={activeTab !== 'automation'}
+                className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+              >
+                <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+              </div>
+
+              <div
+                id="config-tab-panel-risk"
+                role="tabpanel"
+                aria-labelledby="config-tab-risk"
+                hidden={activeTab !== 'risk'}
+                className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+              >
+                <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+              </div>
+
+              <div
+                id="config-tab-panel-engine"
+                role="tabpanel"
+                aria-labelledby="config-tab-engine"
+                hidden={activeTab !== 'engine'}
+                className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+              >
+                <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+                <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+                <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+              </div>
+            </>
+          )}
         </fieldset>
       </Card>
 

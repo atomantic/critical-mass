@@ -201,7 +201,10 @@ describe('regime status snapshot rules', () => {
 
 describe('RegimeDashboard status freshness', () => {
   it('drops running-only panels when a stopped regime:status follows a running one', async () => {
+    window.history.replaceState(null, '', '/')
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+    fireEvent.click(screen.getByRole('tab', { name: /Analytics & Risk/ }))
     await screen.findByRole('heading', { name: 'Risk Limits' })
     emitStatus(runningStatus())
     expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
@@ -214,8 +217,9 @@ describe('RegimeDashboard status freshness', () => {
   })
 
   it('does not claim live market data when the stopped price comes from the last fill', async () => {
+    window.history.replaceState(null, '', '/')
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     emitStatus(stoppedStatus(60100, { market: { lastPrice: 60100, stale: true } }))
     expect(screen.getByText('Engine Stopped')).toBeTruthy()
     expect(screen.queryByText(/Live market data streaming/)).toBeNull()
@@ -254,8 +258,11 @@ describe('RegimeDashboard status freshness', () => {
   })
 
   it('flags the engine unreachable after the stale window with no status, until a fresh one arrives', async () => {
+    window.history.replaceState(null, '', '/')
     vi.useFakeTimers({ shouldAdvanceTime: true })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+    fireEvent.click(screen.getByRole('tab', { name: /Analytics & Risk/ }))
     await screen.findByRole('heading', { name: 'Risk Limits' })
     emitStatus(runningStatus())
     const statusReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/status')).length
@@ -359,15 +366,17 @@ describe('mutation/socket status ordering', () => {
   })
 
   it.each(['rebuild ladder', 'reconcile placement'])('orders the rendered %s panel refresh after a late reply', async action => {
+    window.history.replaceState(null, '', '/')
     httpStatus = { ...runningStatus(), config: { entryMode: 'ladder' }, placementIntents: [{ id: 'intent-1', clientOrderId: 'client-1', status: 'unresolved', needsAttention: true, action: 'entry', side: 'buy' }] }
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     let respond
     mutationResponse = () => new Promise(resolve => { respond = resolve })
     if (action === 'rebuild ladder') {
       fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Place 1 Order' }))
     } else {
+      fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
       fireEvent.click(screen.getByRole('button', { name: 'Adopt', exact: true }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Look up & adopt' }))
     }
@@ -591,20 +600,22 @@ describe('status shared by mounted regime tabs', () => {
   })
 
   it('issues one status request while Dashboard and Transactions mount in parallel', async () => {
+    window.history.replaceState(null, '', '/')
     let releaseStatus
     statusResponse = () => new Promise(resolve => { releaseStatus = resolve })
     render(<><RegimeDashboard {...fundProps} /><TransactionsRegime {...fundProps} /></>)
     expect(statusReads()).toBe(1)
     expect(releaseStatus).toBeTypeOf('function')
     await act(async () => releaseStatus(reply({ status: runningStatus() })))
-    expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Position' })).toBeTruthy()
     expect(await screen.findAllByRole('heading', { name: 'Open Orders' })).toHaveLength(1)
     expect(statusReads()).toBe(1)
   })
 
   it('reuses the fresh snapshot while switching across the regime tabs that read status', async () => {
+    window.history.replaceState(null, '', '/')
     const view = render(<RegimeDashboard {...fundProps} />)
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     expect(statusReads()).toBe(1)
     view.rerender(<TransactionsRegime {...fundProps} />)
     await screen.findByRole('button', { name: /Manual Trades/ })

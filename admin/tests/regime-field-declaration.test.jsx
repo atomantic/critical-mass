@@ -24,6 +24,7 @@ it('renders, validates and saves a new card field from its declaration alone', a
   const fetchMock = vi.fn(async (url, options) => Response.json(options.method === 'PUT' ? { success: true, applied: true } : { presets: {} }))
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], fetchMock)
   await renderFundConfig(render, { productId: 'BTC-USD', regime: {} })
+  fireEvent.click(screen.getByRole('tab', { name: /Risk & Safety/ }))
   const card = screen.getByText('Safety & Tail Events').closest('details')
   fireEvent.click(card.querySelector('summary'))
   const control = within(card).getByRole('textbox', { name: 'Spread limit', description: /1 to 10/ })

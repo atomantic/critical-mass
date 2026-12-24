@@ -58,7 +58,7 @@ export function BrowserRouter({ children }) {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
-  const navigate = useCallback((to, { replace = false, onNavigate } = {}) => {
+  const navigate = useCallback((to, { replace = false, onNavigate, skipBlocker = false } = {}) => {
     if (typeof to === 'number') {
       window.history.go(to)
       return
@@ -73,7 +73,7 @@ export function BrowserRouter({ children }) {
       setLocation(readLocation())
       onNavigate?.()
     }
-    if (changesUrl && blockers.current.size > 0) setPendingNavigation(() => commit)
+    if (!skipBlocker && changesUrl && blockers.current.size > 0) setPendingNavigation(() => commit)
     else commit()
   }, [])
 

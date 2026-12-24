@@ -107,6 +107,7 @@ let api
 const snapshot = () => ({ ...renders })
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
   store.socket = fakeRealtime({ shared: true, startConnected: true })
   Object.assign(renders, initialRenders())
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
@@ -143,7 +144,7 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     // The first status arrives over the socket, like every later 1s push (it also
     // outranks the HTTP read, whose parsed objects jsdom keeps in another realm).
     await push(statusAt(60000))
-    await screen.findByText(/1 sell across 1 cycle/)
+    await screen.findByRole('heading', { name: 'Position' })
     // Every setup read must have been issued (none for legacy state: the fund is
     // running), then let their commits flush.
     await vi.waitFor(() => expect(api.calls).toHaveLength(6), { timeout: 10000 })
@@ -177,7 +178,6 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
   it('a price-only push re-renders neither the fills table, nor the other charts, orders or config, yet price still updates', async () => {
     await settle()
     const before = snapshot()
-    const totalsBefore = screen.getByText(/1 sell across 1 cycle/).parentElement.textContent
     expect(renders.lastPrice).toBe(60000)
 
     await push(statusAt(61000))
@@ -188,11 +188,17 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(after.timeline).toBe(before.timeline)
     expect(after.openOrders).toBe(before.openOrders)
     expect(after.config).toBe(before.config)
-    // Live price still flows: the price chart gets it, the header shows it, and the
-    // mark-to-market grand total (a context consumer) updates without the table rendering.
+    // Live price still flows: the price chart gets it and the header shows it.
     expect(after.priceChart).toBe(before.priceChart + 1)
     expect(renders.lastPrice).toBe(61000)
     expect(document.body.textContent).toContain('61,000')
+
+    // On Orders & Execution, a price-only push still skips re-rendering the fills table while mark-to-market totals update.
+    fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
+    const totalsBefore = screen.getByText(/1 sell across 1 cycle/).parentElement.textContent
+    const beforeOrders = snapshot()
+    await push(statusAt(62000))
+    expect(snapshot().filled).toBe(beforeOrders.filled)
     expect(screen.getByText(/1 sell across 1 cycle/).parentElement.textContent).not.toBe(totalsBefore)
   })
 
@@ -260,6 +266,7 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
 
   it('mutating a panel slice or opening a dialog still re-renders that target and updates the DOM', async () => {
     await settle()
+    fireEvent.click(screen.getByRole('tab', { name: /Analytics & Risk/ }))
     const before = snapshot()
 
     // Mutate tpOptimizer slice
@@ -280,7 +287,8 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(renders.tpOptimizer).toBe(beforeMacro.tpOptimizer)
     expect(renders.ladderPanel).toBe(beforeMacro.ladderPanel)
 
-    // Mutate config slice (affects LadderPanel)
+    // Switch back to Overview to verify LadderPanel + CancelLadderConfirmation dialog
+    fireEvent.click(screen.getByRole('tab', { name: /Overview/ }))
     const beforeConfig = snapshot()
     const withNewConfig = { ...withNewMacro, config: { ...withNewMacro.config, maxCycleBuys: 5 } }
     await push(withNewConfig)

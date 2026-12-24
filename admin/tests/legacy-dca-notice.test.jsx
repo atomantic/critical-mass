@@ -94,7 +94,7 @@ describe('fund dashboard Convert DCA panel (engine stopped)', () => {
 
   it('does not render once every order is converted or consolidated', async () => {
     serveDashboard({ status: stoppedWithPosition(), dcaState: { orders: [{ status: 'migrated_to_regime' }, { status: 'consolidated' }, { status: 'pending', consolidatedInto: 'x' }] } })
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/api/coinbase/state'))).toBe(true))
     await act(async () => {})
     expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()

@@ -394,7 +394,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
 
 describe('Aggressiveness preview and apply (#951)', () => {
   it('selecting a preset previews its parameters without any write', async () => {
-    const { calls } = await mount()
+    const { calls } = await mount({ Component: AggressivenessWithToasts })
     const conservative = button(/Conservative/)
     expect(queryButton('Apply Conservative')).toBeNull()
     fireEvent.mouseEnter(conservative)

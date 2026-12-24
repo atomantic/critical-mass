@@ -144,6 +144,10 @@ describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
     ))
     await renderFundConfig(renderWithToasts, { productId: 'BTC-USD', regime: { macroEnabled: true } })
 
+    fireEvent.click(screen.getByRole('tab', { name: /Automation/ }))
+    const macroCard = screen.getByText('Macro Regime (Multi-Timeframe)').closest('details')
+    if (!macroCard.open) fireEvent.click(macroCard.querySelector('summary'))
+
     for (const legend of [
       'Accumulation (buying dips harder)',
       'Markup (uptrend — reduce exposure)',
@@ -157,6 +161,7 @@ describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
       expect(within(group).getByLabelText('Offset')).toBeTruthy()
     }
 
+    fireEvent.click(screen.getByRole('tab', { name: /Core Strategy/ }))
     fireEvent.change(screen.getByLabelText('Base Size (USD)'), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
 
@@ -168,11 +173,13 @@ describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
     expect(baseSize.getAttribute('aria-describedby')).toContain(baseErrorId)
     expect(document.getElementById(baseErrorId)?.textContent).toBe('Base Size must be greater than 0')
 
+    fireEvent.click(screen.getByRole('tab', { name: /Engine & Health/ }))
     const momentum = screen.getByLabelText('Momentum Mult')
     expect(momentum.getAttribute('aria-invalid')).toBe('true')
     expect(document.getElementById(`${momentum.id}-error`)?.textContent).toBe('Momentum Mult must be between 0.1 and 5')
 
     // Editing a field clears its server error.
+    fireEvent.click(screen.getByRole('tab', { name: /Core Strategy/ }))
     fireEvent.change(baseSize, { target: { value: '100' } })
     expect(baseSize.getAttribute('aria-invalid')).toBeNull()
     expect(document.getElementById(baseErrorId)).toBeNull()

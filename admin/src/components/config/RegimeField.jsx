@@ -15,12 +15,18 @@ function boundsHint(field) {
   return `Use ${field.allowZero ? '0 or ' : ''}${range}${unit}.`
 }
 
+function punctuateHint(text) {
+  const trimmed = text?.trim()
+  if (!trimmed) return ''
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
 export default function RegimeField({ field, value, onChange, quoteCurrency, baseCurrency, preset = false, error }) {
   const tokens = { baseCurrency, quoteCurrency, default: field.default, min: field.min, max: field.max,
     minMinutes: field.min / 60000, maxMinutes: field.max / 60000, minSeconds: field.min / 1000 }
   const format = text => text?.replace(/\{(\w+)\}/g, (_, key) => String(tokens[key]))
   const label = format(field.label) + (field.labelDetail && !preset ? ` (${field.labelDetail})` : '')
-  const hint = [format(field.hint), boundsHint(field)].filter(Boolean).join(' ')
+  const hint = [punctuateHint(format(field.hint)), boundsHint(field)].filter(Boolean).join(' ')
   const props = { name: field.key, label, hint, error, value, onChange }
 
   if (field.input === 'duration') return <DurationInput {...props} />

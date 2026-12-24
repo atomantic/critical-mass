@@ -1,0 +1,291 @@
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { renderWithToasts } from './renderWithToasts'
+import { renderFundConfig } from './fixtures/renderFundConfig'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import RegimeDashboard from '../src/components/RegimeDashboard'
+import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
+import { searchRegimeFields, CONFIG_TAB_FIELDS, CONFIG_TABS } from '../src/utils/regimeCardState.mjs'
+
+const fixture = vi.hoisted(() => ({ status: null }))
+vi.mock('../src/hooks/useChartDataBuffer', () => ({
+  useChartDataBuffer: () => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: vi.fn() }),
+}))
+vi.mock('../src/lib/router', async (importOriginal) => ({
+  ...(await importOriginal()),
+  Link: ({ children, to, ...props }) => <a href={to} {...props}>{children}</a>,
+}))
+vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
+vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
+vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => <div>Celestial visualization</div> }))
+
+function runningStatus() {
+  return {
+    isRunning: true,
+    entryMode: 'ladder',
+    lifecycle: { lifecycle: 'active' },
+    market: { lastPrice: 60000, atr1m: 123, atr5m: 234, vwap: 59900, vwapDistance: 0.5, realizedVol: 1, volBaseline: 0.5 },
+    position: { cycleBuys: 3, totalAsset: 0.1, totalCostBasis: 5000, avgCostBasis: 50000, ladderActive: true, lastEntryTime: Date.now() - 5000 },
+    regime: { mode: 'HARVEST', since: Date.now() },
+    health: { mode: 'ACTIVE' },
+    risk: { currentDrawdownPercent: 2, isDrawdownPaused: false },
+    celestial: { bodiesActive: 2, bodies: [{ id: 'body-1' }] },
+    ladder: { active: true, pendingOrders: 1, committedUsdc: 250 },
+    pendingOrders: [{ orderId: 'ladder-1', type: 'ladder', side: 'buy', size: 0.01, price: 59000, timestamp: Date.now() }],
+    placementIntents: [{ id: 'intent-1', needsAttention: true, status: 'unresolved', action: 'entry', side: 'buy', size: 0.01, price: 59000, clientOrderId: 'client-1', createdAt: Date.now(), recoveryHint: 'Check exchange order' }],
+    macro: { mode: 'ACCUMULATION', score: 70, emas: { h21: 61000, h50: 62000, h200: 63000, d20: 64000 } },
+    fillTimeStats: { count: 5, avgMs: 1200, p50Ms: 1000, p90Ms: 2000, minMs: 500, maxMs: 2500, staleRate: 5 },
+    effectiveStaleMs: 10000,
+    tpOptimizer: { enabled: true, currentConfig: { tpMinPercent: 1, tpMaxPercent: 2, holdbackRatio: 0.5 } },
+    sizeOptimizer: { enabled: true, currentConfig: {} },
+  }
+}
+
+describe('ConfigEditor workspace tabs and UX improvements', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  async function setupConfig(regime = {}, putHandler) {
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => {
+      if (options.method === 'PUT') {
+        if (putHandler) return putHandler(url, options)
+        return Response.json({ success: true, applied: true })
+      }
+      return Response.json({ presets: { moderate: { label: 'Moderate' } } })
+    })
+    return renderFundConfig(renderWithToasts, { productId: 'BTC-USDC', regime })
+  }
+
+  it('groups all 13 cards across 4 tabs and defaults to Core Strategy', async () => {
+    await setupConfig()
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(t => t.textContent)).toEqual([
+      'Core Strategy',
+      'Automation',
+      'Risk & Safety',
+      'Engine & Health',
+    ])
+    expect(screen.getByRole('tab', { name: 'Core Strategy' }).getAttribute('aria-selected')).toBe('true')
+
+    const corePanel = document.getElementById('config-tab-panel-core')
+    const automationPanel = document.getElementById('config-tab-panel-automation')
+    const riskPanel = document.getElementById('config-tab-panel-risk')
+    const enginePanel = document.getElementById('config-tab-panel-engine')
+    expect(corePanel.hidden).toBe(false)
+    expect(automationPanel.hidden).toBe(true)
+    expect(riskPanel.hidden).toBe(true)
+    expect(enginePanel.hidden).toBe(true)
+
+    expect(within(corePanel).getByText('Volatility Clock')).toBeTruthy()
+    expect(within(corePanel).getByText('Regime Scaling')).toBeTruthy()
+    expect(within(corePanel).getByText('Entry Mode & Ladder')).toBeTruthy()
+    expect(within(corePanel).getByText('Take-Profit')).toBeTruthy()
+
+    const totalAssignedFields = Object.values(CONFIG_TAB_FIELDS).reduce((sum, list) => sum + list.length, 0)
+    const editableRegimeFields = REGIME_FIELDS.filter(f => f.editable !== false && f.card !== 'aggressiveness')
+    expect(totalAssignedFields).toBe(editableRegimeFields.length)
+    expect(CONFIG_TABS.reduce((sum, tab) => sum + tab.cards.length, 0)).toBe(13)
+  })
+
+  it('keeps engine description collapsed by default and toggles via About this engine', async () => {
+    await setupConfig()
+    expect(screen.queryByText('Regime & drawdown-scaled sizing')).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'About this engine' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Regime & drawdown-scaled sizing')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Regime & drawdown-scaled sizing')).toBeNull()
+  })
+
+  it('renders Preset & Auto-follow bar with AggressivenessControl, /presets link, and conditional warning', async () => {
+    await setupConfig({ aggressiveness: 'moderate', aggressivenessAutoFollow: true })
+    expect(screen.getByText('Preset:').textContent).toContain('Moderate')
+    expect(screen.getByRole('button', { name: 'Conservative' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Moderate' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Aggressive' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Maximum' })).toBeTruthy()
+    expect(screen.getByText('Auto-follow:').textContent).toContain('On')
+    expect(screen.getByText('Changing a preset setting turns Auto-follow off.')).toBeTruthy()
+    const presetsLink = screen.getByRole('link', { name: /Manage presets/i })
+    expect(presetsLink.getAttribute('href')).toBe('/presets')
+  })
+
+  it('omits Auto-follow warning when Auto-follow is off', async () => {
+    await setupConfig({ aggressiveness: 'conservative', aggressivenessAutoFollow: false })
+    expect(screen.getByText('Auto-follow:').textContent).toContain('Off')
+    expect(screen.queryByText('Changing a preset setting turns Auto-follow off.')).toBeNull()
+  })
+
+  it('filters all 104 fields across tabs by label or key and clears cleanly', async () => {
+    expect(searchRegimeFields('maxOpenOrders').length).toBeGreaterThan(0)
+    await setupConfig()
+
+    const filterInput = screen.getByRole('searchbox', { name: 'Filter settings' })
+    fireEvent.change(filterInput, { target: { value: 'maxOpenOrders' } })
+
+    expect(screen.getByText('Engine & Health · Order Execution')).toBeTruthy()
+    const matchingInput = screen.getByRole('textbox', { name: 'Max Open Orders' })
+    fireEvent.change(matchingInput, { target: { value: '12' } })
+    expect(matchingInput.value).toBe('12')
+    // While search replaces tab panels, tabs must not reference unmounted panels.
+    expect(screen.getByRole('tab', { name: /Core Strategy/ }).getAttribute('aria-controls')).toBeNull()
+
+    // Macro search disambiguates Accumulation / Markup / Decline size fields.
+    fireEvent.change(filterInput, { target: { value: 'Accumulation' } })
+    expect(screen.getByRole('textbox', { name: 'Accumulation Size' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(filterInput.value).toBe('')
+    expect(document.getElementById('config-tab-panel-core').hidden).toBe(false)
+    expect(screen.getByRole('tab', { name: /Engine & Health/ }).textContent).toContain('1')
+  })
+
+  it('shows unsaved-edit and validation-error badges and switches to first tab with an error on save failure', async () => {
+    await setupConfig({}, () => Response.json({
+      error: 'Validation failed',
+      errors: ['regime.maxOpenOrders: Must be at most 20'],
+    }, { status: 400 }))
+
+    // Edit a field on Engine & Health, then switch back to Core Strategy
+    fireEvent.click(screen.getByRole('tab', { name: 'Engine & Health' }))
+    expect(window.location.search).toBe('?tab=engine')
+    const maxOrders = screen.getByRole('textbox', { name: 'Max Open Orders' })
+    fireEvent.change(maxOrders, { target: { value: '99' } })
+    expect(screen.getByRole('tab', { name: /Engine & Health/ }).textContent).toContain('1')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Core Strategy' }))
+    expect(screen.getByRole('tab', { name: 'Core Strategy' }).getAttribute('aria-selected')).toBe('true')
+
+    // Sticky SaveBar and Dry Run remain visible on Core Strategy
+    expect(screen.getByRole('switch', { name: 'Dry Run' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Engine & Health/ }).getAttribute('aria-selected')).toBe('true')
+    })
+    expect(document.getElementById('config-tab-panel-engine').hidden).toBe(false)
+    expect(screen.getByText(/Must be at most 20/)).toBeTruthy()
+  })
+
+  it('restores active config tab from URL ?tab= query parameter', async () => {
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC/config?tab=risk')
+    await setupConfig()
+    expect(screen.getByRole('tab', { name: 'Risk & Safety' }).getAttribute('aria-selected')).toBe('true')
+    expect(document.getElementById('config-tab-panel-risk').hidden).toBe(false)
+    expect(document.getElementById('config-tab-panel-core').hidden).toBe(true)
+  })
+
+  it('collapses TakeProfit holdback example and Celestial 9-tier grid into inline details, removes depth stub, and punctuates helper text', async () => {
+    await setupConfig()
+
+    // Punctuated helper text on baseSizeUsdc
+    const baseSize = screen.getByRole('textbox', { name: 'Base Size (USDC)' })
+    const descId = baseSize.getAttribute('aria-describedby')
+    const descEl = document.getElementById(descId)
+    expect(descEl.textContent).toBe('Quote-currency amount per entry order. Use more than 0.')
+
+    // Holdback example is inside a collapsed <details>
+    const holdbackSummary = screen.getByText('Show holdback example')
+    expect(holdbackSummary.closest('details').open).toBe(false)
+
+    // Safety & Tail Events no longer renders the depth protection stub notice
+    fireEvent.click(screen.getByRole('tab', { name: 'Risk & Safety' }))
+    expect(screen.queryByText(/Depth-based entry protection is unavailable in this build/i)).toBeNull()
+
+    // Celestial 9-tier grid is inside a collapsed <details>
+    fireEvent.click(screen.getByRole('tab', { name: 'Engine & Health' }))
+    const celestialSummary = screen.getByText('Show celestial tiers (9)')
+    expect(celestialSummary.closest('details').open).toBe(false)
+  })
+})
+
+describe('RegimeDashboard workspace tabs', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/')
+    fakeRealtime({ shared: true, startConnected: true })
+    fixture.status = runningStatus()
+    const config = {
+      productId: 'BTC-USDC',
+      maxCycleBuys: 3,
+      macroEnabled: true,
+      baseSizeUsdc: 100,
+      kFactor: 0.6,
+      minIntervalMs: 60000,
+      maxIntervalMs: 3600000,
+      tpMinPercent: 1,
+      tpMaxPercent: 2,
+      cautionScale: 0.5,
+      trendScale: 0,
+      aggressiveness: 'moderate',
+      aggressivenessAutoFollow: true,
+    }
+    mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/config')) return { config }
+      if (url.includes('/regime/status')) return { status: fixture.status }
+      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/presets/')) return { presets: { moderate: { label: 'Moderate' } } }
+      return {}
+    })
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('pins LiveStatusBar above Overview, Orders & Execution, and Analytics & Risk tabs with read-only ConfigurationSummary', async () => {
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+
+    // Overview is active by default
+    expect(screen.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByText('Celestial visualization')).toBeTruthy()
+    expect(screen.getByText('Price chart')).toBeTruthy()
+    expect(screen.getByText('Regime timeline')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Open Orders' })).toBeTruthy()
+
+    // ConfigurationSummary is read-only and links to fund config
+    const configLink = screen.getByRole('link', { name: /Edit configuration/i })
+    expect(configLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(screen.queryByRole('button', { name: 'Conservative' })).toBeNull()
+
+    // Secondary panels are not mounted on Overview
+    expect(screen.queryByRole('heading', { name: 'Risk Limits' })).toBeNull()
+
+    // Switch to Orders & Execution
+    fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
+    expect(window.location.search).toBe('?tab=orders')
+    expect(screen.getByText(/Unresolved Placements/)).toBeTruthy()
+
+    // Switch to Analytics & Risk
+    fireEvent.click(screen.getByRole('tab', { name: 'Analytics & Risk' }))
+    expect(window.location.search).toBe('?tab=analytics')
+    expect(screen.getByRole('heading', { name: 'Risk Limits' })).toBeTruthy()
+    expect(screen.getByText('Volatility chart')).toBeTruthy()
+  })
+
+  it('restores active dashboard tab from URL ?tab= query parameter', async () => {
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC?tab=analytics')
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Risk Limits' })
+    expect(screen.getByRole('tab', { name: 'Analytics & Risk' }).getAttribute('aria-selected')).toBe('true')
+  })
+})
