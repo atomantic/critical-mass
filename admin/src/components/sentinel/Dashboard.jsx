@@ -10,7 +10,7 @@ import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
-import { DurationInput, FormInput, inputClassName } from '../ui/FormControls'
+import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -59,7 +59,7 @@ function settingsDraft(config) {
 }
 
 function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErrorAt, aiLastSuccessAt }) {
-  const [error, setError] = useState('')
+  const [pollIntervalError, setPollIntervalError] = useState('')
   const saved = settingsDraft(config)
 
   const save = async (draft, baseline) => {
@@ -84,7 +84,7 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
 
   const { draft, setField, dirty, saving, reset, submit } = useDraftConfig({ saved, save })
   const edit = (key, value) => {
-    setError('')
+    if (key === 'pollIntervalMs') setPollIntervalError('')
     setField(key, value)
   }
 
@@ -95,10 +95,10 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
     if (interval !== saved.pollIntervalMs && (
       !Number.isInteger(interval) || interval < pollBounds.min || interval > pollBounds.max
     )) {
-      setError('Poll Interval must be between 1 minute and 24 hours.')
+      setPollIntervalError('Poll Interval must be between 1 minute and 24 hours.')
       return
     }
-    setError('')
+    setPollIntervalError('')
     return submit()
   }
 
@@ -115,11 +115,18 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
       )}
     >
       <form onSubmit={handleSubmit} className="pt-1">
-        <fieldset disabled={blocked || saving} className="min-w-0 space-y-4 disabled:opacity-70">
+        <FormFieldset
+          legend="Sentinel settings"
+          legendClassName="sr-only"
+          disabled={blocked || saving}
+          className="space-y-4 disabled:opacity-70"
+        >
           <div className="grid gap-3 sm:grid-cols-2">
             <DurationInput
               label="Poll Interval"
               hint="1 minute to 24 hours"
+              error={pollIntervalError}
+              errorRole="alert"
               value={draft.pollIntervalMs}
               onChange={value => edit('pollIntervalMs', value)}
             />
@@ -175,12 +182,11 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
             saving={saving}
             disabled={blocked}
             saveLabel="Save Settings"
-            onDiscard={() => { reset(); setError('') }}
+            onDiscard={() => { reset(); setPollIntervalError('') }}
             size="compact"
             touchTarget="always"
           />
-        </fieldset>
-        {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
+        </FormFieldset>
       </form>
     </CollapsibleSection>
   )
@@ -508,24 +514,24 @@ export default function SentinelDashboard() {
           ))}
         </div>
         <form
-          className="flex flex-col sm:flex-row gap-2"
+          className="flex flex-col sm:flex-row sm:items-end gap-2"
           onSubmit={e => { e.preventDefault(); handleAddFeed() }}
         >
-          <input
-            aria-label="Feed name"
+          <FormInput
+            label="Feed name"
             type="text"
             value={newFeedName}
-            onChange={e => setNewFeedName(e.target.value)}
+            onChange={setNewFeedName}
             placeholder="Feed name"
-            className={`${inputClassName('compact')} w-full min-w-0 sm:w-40`}
+            className="w-full min-w-0 sm:w-40"
           />
-          <input
-            aria-label="RSS feed URL"
+          <FormInput
+            label="RSS feed URL"
             type="text"
             value={newFeedUrl}
-            onChange={e => setNewFeedUrl(e.target.value)}
+            onChange={setNewFeedUrl}
             placeholder="RSS feed URL"
-            className={`${inputClassName('compact')} w-full min-w-0 sm:flex-1`}
+            className="w-full min-w-0 sm:flex-1"
           />
           <Button
             type="submit"
@@ -545,17 +551,18 @@ export default function SentinelDashboard() {
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-semibold text-white">Alerts</h2>
           <div className="flex items-center gap-2">
-            <select
-              aria-label="Alert filter"
+            <FormSelect
+              label="Alert filter"
+              layout="inline"
               value={filter}
-              onChange={e => setFilter(e.target.value)}
-              className={inputClassName('compact')}
-            >
-              <option value="all">All</option>
-              <option value="critical">Critical</option>
-              <option value="warning">Warning</option>
-              <option value="info">Info</option>
-            </select>
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'critical', label: 'Critical' },
+                { value: 'warning', label: 'Warning' },
+                { value: 'info', label: 'Info' },
+              ]}
+            />
             {allAlerts?.length > 0 && (
               <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
                 {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}

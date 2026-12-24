@@ -11,6 +11,13 @@ import NotificationsConfig from '../src/components/NotificationsConfig'
 import BackupRestore from '../src/components/BackupRestore'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import ArbitrageDashboard from '../src/components/arbitrage/Dashboard'
+import OperatorLogin from '../src/components/OperatorLogin'
+import GatewayAccess from '../src/components/GatewayAccess'
+import SentinelDashboard from '../src/components/sentinel/Dashboard'
+import ContractScreenshot from '../src/components/updown/ContractScreenshot'
+import PositionTracker from '../src/components/updown/PositionTracker'
+import LadderPanel from '../src/components/regime/LadderPanel'
+import { BrowserRouter } from '../src/lib/router'
 import { errorFieldKeys, errorFieldMap } from '../src/utils/regimeCardState.mjs'
 import { renderWithToasts } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
@@ -376,5 +383,194 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
       expect(banner).toBeTruthy()
       expect(within(banner).getByRole('button', { name: 'Refresh' })).toBeTruthy()
     })
+  })
+})
+
+describe('Standardized form labels, inline errors, and fieldsets', () => {
+  it('binds OperatorLogin mismatch and 401 errors to FormInput controls and clears on edit', async () => {
+    fakeRealtime({ shared: true, startConnected: true })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ required: true, authenticated: false, bootstrapRequired: true }))
+    mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetchMock)
+    const { unmount } = render(<OperatorLogin><p>App</p></OperatorLogin>)
+
+    const newPwd = await screen.findByLabelText('New password')
+    const confirmPwd = screen.getByLabelText('Confirm password')
+    fireEvent.change(newPwd, { target: { value: 'password123' } })
+    fireEvent.change(confirmPwd, { target: { value: 'different123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create operator password' }))
+
+    expect(confirmPwd.getAttribute('aria-invalid')).toBe('true')
+    expect(confirmPwd.getAttribute('aria-describedby')).toBe('operator-password-confirm-error')
+    expect(screen.getByRole('alert').textContent).toBe('Password and confirmation do not match.')
+
+    fireEvent.change(confirmPwd, { target: { value: 'password123' } })
+    expect(confirmPwd.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    unmount()
+
+    const loginFetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ required: true, authenticated: false }))
+      .mockResolvedValueOnce(Response.json({ error: 'Wrong password' }, { status: 401 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], loginFetch)
+    render(<OperatorLogin><p>App</p></OperatorLogin>)
+
+    const pwd = await screen.findByLabelText('Password')
+    fireEvent.change(pwd, { target: { value: 'bad-secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Wrong password')
+    expect(pwd.getAttribute('aria-invalid')).toBe('true')
+    expect(pwd.getAttribute('aria-describedby')).toBe('operator-password-error')
+
+    fireEvent.change(pwd, { target: { value: 'new-attempt' } })
+    expect(pwd.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('binds GatewayAccess password mismatch and 401 rejection to FormInput controls and clears on edit', async () => {
+    mockApi({
+      'PUT /api/auth/password': Response.json({ error: 'Current password is incorrect' }, { status: 401 }),
+    })
+    renderWithToasts(<BrowserRouter><GatewayAccess /></BrowserRouter>)
+
+    const current = screen.getByLabelText('Current password')
+    const next = screen.getByLabelText('New password (min 8 characters)')
+    const confirm = screen.getByLabelText('Confirm')
+
+    fireEvent.change(current, { target: { value: 'old-secret' } })
+    fireEvent.change(next, { target: { value: 'new-secret' } })
+    fireEvent.change(confirm, { target: { value: 'mismatch-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+
+    expect(confirm.getAttribute('aria-invalid')).toBe('true')
+    expect(confirm.getAttribute('aria-describedby')).toBe('confirm-password-error')
+    expect(screen.getByRole('alert').textContent).toBe('Password and confirmation do not match')
+
+    fireEvent.change(confirm, { target: { value: 'new-secret' } })
+    expect(confirm.getAttribute('aria-invalid')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Current password is incorrect')
+    expect(current.getAttribute('aria-invalid')).toBe('true')
+    expect(current.getAttribute('aria-describedby')).toBe('current-password-error')
+
+    fireEvent.change(current, { target: { value: 'fixed-secret' } })
+    expect(current.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('binds PositionTracker validation errors to entry-price and contracts FormInputs and clears on edit', () => {
+    render(<PositionTracker initialPosition={null} currentPrice={100000} priceFresh />)
+    const entry = screen.getByLabelText('Entry Price ($)')
+    const contracts = screen.getByLabelText('Contracts (0.01 BTC each)')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(entry.getAttribute('aria-invalid')).toBe('true')
+    expect(entry.getAttribute('aria-describedby')).toBe('entry-price-error')
+    expect(document.getElementById('entry-price-error')?.getAttribute('role')).toBe('alert')
+
+    fireEvent.change(entry, { target: { value: '97500' } })
+    expect(entry.getAttribute('aria-invalid')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(contracts.getAttribute('aria-invalid')).toBe('true')
+    expect(contracts.getAttribute('aria-describedby')).toBe('contracts-error')
+    expect(document.getElementById('contracts-error')?.getAttribute('role')).toBe('alert')
+
+    fireEvent.change(contracts, { target: { value: '2' } })
+    expect(contracts.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('renders visible htmlFor labels on Sentinel feed and filter controls and inline Poll Interval error', async () => {
+    mockApi({
+      'GET /api/sentinel/status': {
+        running: true,
+        config: {
+          enabled: true,
+          feeds: [],
+          pollIntervalMs: 300_000,
+          maxAlerts: 200,
+          aiClassification: { enabled: true, maxPerHour: 10 },
+          keywords: { critical: [], warning: [], info: [] },
+        },
+      },
+      'GET /api/sentinel/alerts': { items: [] },
+    })
+    renderWithToasts(<SentinelDashboard />)
+    fireEvent.click(await screen.findByText('Sentinel Settings'))
+
+    for (const labelText of ['Feed name', 'RSS feed URL', 'Alert filter']) {
+      const control = screen.getByLabelText(labelText)
+      expect(control.id).toBeTruthy()
+      const label = document.querySelector(`label[for="${control.id}"]`)
+      expect(label?.textContent).toBe(labelText)
+    }
+
+    const pollInput = screen.getByLabelText('Poll Interval')
+    fireEvent.change(pollInput, { target: { value: '0.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+
+    expect(pollInput.getAttribute('aria-invalid')).toBe('true')
+    expect(pollInput.getAttribute('aria-describedby')).toContain(`${pollInput.id}-error`)
+    expect(document.getElementById(`${pollInput.id}-error`)?.getAttribute('role')).toBe('alert')
+
+    fireEvent.change(pollInput, { target: { value: '5' } })
+    expect(pollInput.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('renders persistent visible labels on ContractScreenshot AI Provider and AI Model selects', async () => {
+    mockApi({
+      'GET /api/updown/providers': {
+        providers: [{ id: 'p1', name: 'OpenAI', models: ['gpt-4o'], defaultModel: 'gpt-4o' }],
+      },
+    })
+    const rootRef = { current: null }
+    render(<ContractScreenshot rootRef={rootRef} saving={false} onApply={vi.fn()} />)
+    await screen.findByRole('option', { name: 'OpenAI' })
+
+    for (const labelText of ['AI Provider', 'AI Model']) {
+      const select = screen.getByLabelText(labelText)
+      expect(select.tagName).toBe('SELECT')
+      expect(select.id).toBeTruthy()
+      const label = document.querySelector(`label[for="${select.id}"]`)
+      expect(label?.textContent).toBe(labelText)
+    }
+  })
+
+  it('wraps LadderPanel and ConfigEditor settings in FormFieldset with legends and inline LadderPanel errors', async () => {
+    mockApi({
+      'GET /api/coinbase/regime/preview-ladder?pair=BTC-USD': { success: true, preview: { levels: [], levelCount: 0 } },
+    })
+    const { unmount } = render(
+      <LadderPanel
+        quoteCurrency="USD"
+        config={{ ladderMaxAthDropPct: 80, ladderSpacingMode: 'sqrt', ladderSizeMode: 'fibonacci', ladderMinSpacingPct: 0.5, maxCycleBuys: 10 }}
+        status={{ isRunning: true, entryMode: 'ladder', config: { entryMode: 'ladder' } }}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USD"
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
+    const ladderGroup = screen.getByRole('group', { name: 'Ladder Settings' })
+    expect(ladderGroup.tagName).toBe('FIELDSET')
+    expect(ladderGroup.querySelector('legend')?.textContent).toBe('Ladder Settings')
+    expect(ladderGroup.className).not.toContain('grid')
+
+    const athDrop = within(ladderGroup).getByLabelText('ATH Drop %')
+    fireEvent.change(athDrop, { target: { value: '0' } })
+    expect(athDrop.getAttribute('aria-invalid')).toBe('true')
+    expect(athDrop.getAttribute('aria-describedby')).toContain(`${athDrop.id}-error`)
+    expect(document.getElementById(`${athDrop.id}-error`)?.getAttribute('role')).toBe('alert')
+
+    fireEvent.change(athDrop, { target: { value: '75' } })
+    expect(athDrop.getAttribute('aria-invalid')).toBeNull()
+    unmount()
+
+    mockApi({ 'GET /api/presets/aggressiveness': { presets: {} } })
+    await renderFundConfig(renderWithToasts, { productId: 'BTC-USD', regime: {} })
+    const regimeGroup = screen.getByRole('group', { name: 'Regime engine settings' })
+    expect(regimeGroup.tagName).toBe('FIELDSET')
+    expect(regimeGroup.querySelector('legend')?.textContent).toBe('Regime engine settings')
+    expect(regimeGroup.className).not.toContain('grid')
   })
 })

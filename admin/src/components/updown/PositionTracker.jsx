@@ -15,6 +15,7 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
   const [clearing, setClearing] = useState(false)
   const [hasPosition, setHasPosition] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [confirmation, setConfirmation] = useState('')
 
   // Only update form when the server-side position actually changes
@@ -38,25 +39,38 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
     prevPositionRef.current = key
     setEntryPrice(initialPosition.entryPrice.toString())
     setAmount(initialPosition.contracts?.toString() || '')
+    setFieldErrors({})
     const dir = initialPosition.direction || 'up'
     setDirection(dir.charAt(0).toUpperCase() + dir.slice(1))
     setHasPosition(true)
   }, [initialPosition])
 
+  const clearFieldError = (key) => {
+    setFieldErrors(prev => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
   const handleSave = async () => {
     const parsedEntry = Number(entryPrice)
     const parsedContracts = Number(amount)
     if (!String(entryPrice).trim() || !Number.isFinite(parsedEntry) || parsedEntry <= 0) {
-      setError('Enter a valid positive entry price.')
+      setFieldErrors({ entryPrice: 'Enter a valid positive entry price.' })
+      setError('')
       setConfirmation('')
       return
     }
     if (!String(amount).trim() || !Number.isFinite(parsedContracts) || parsedContracts <= 0) {
-      setError('Enter a valid positive number of contracts.')
+      setFieldErrors({ contracts: 'Enter a valid positive number of contracts.' })
+      setError('')
       setConfirmation('')
       return
     }
     setSaving(true)
+    setFieldErrors({})
     setError('')
     setConfirmation('')
     try {
@@ -77,6 +91,7 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
 
   const handleClear = async () => {
     setClearing(true)
+    setFieldErrors({})
     setError('')
     setConfirmation('')
     try {
@@ -116,8 +131,34 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
       <div className="space-y-3">
         {error && <div className="text-xs text-red-400" role="alert">{error}</div>}
         <div role="status" className={confirmation ? 'text-xs text-green-400' : 'sr-only'}>{confirmation}</div>
-        <FormInput id="entry-price" label="Entry Price ($)" type="number" rawNumber value={entryPrice} onChange={setEntryPrice} placeholder="97500" />
-        <FormInput id="contracts" label="Contracts (0.01 BTC each)" type="number" rawNumber value={amount} onChange={setAmount} placeholder="1" />
+        <FormInput
+          id="entry-price"
+          label="Entry Price ($)"
+          type="number"
+          rawNumber
+          value={entryPrice}
+          onChange={value => {
+            setEntryPrice(value)
+            clearFieldError('entryPrice')
+          }}
+          error={fieldErrors.entryPrice}
+          errorRole="alert"
+          placeholder="97500"
+        />
+        <FormInput
+          id="contracts"
+          label="Contracts (0.01 BTC each)"
+          type="number"
+          rawNumber
+          value={amount}
+          onChange={value => {
+            setAmount(value)
+            clearFieldError('contracts')
+          }}
+          error={fieldErrors.contracts}
+          errorRole="alert"
+          placeholder="1"
+        />
 
         {/* Computed P&L */}
         {savedPnl?.pnl != null && (

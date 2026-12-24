@@ -14,8 +14,8 @@ export default function GatewayAccess() {
   const [confirm, setConfirm] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [saving, setSaving] = useState(false)
-  // Form validation stays inline next to the form; request results are toasts.
-  const [validationError, setValidationError] = useState(null)
+  // Field validation and credential rejections stay inline; transport/server failures use toasts.
+  const [fieldErrors, setFieldErrors] = useState({})
   const notify = useNotify()
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -28,11 +28,20 @@ export default function GatewayAccess() {
     notify('info', 'Gateway restart requested — reconnecting shortly.')
   }
 
+  const clearFieldErrors = (...keys) => {
+    setFieldErrors(prev => {
+      if (!keys.some(key => prev[key])) return prev
+      const next = { ...prev }
+      for (const key of keys) delete next[key]
+      return next
+    })
+  }
+
   const handleSet = async (event) => {
     event.preventDefault()
-    setValidationError(null)
+    setFieldErrors({})
     if (password !== confirm) {
-      setValidationError('Password and confirmation do not match')
+      setFieldErrors({ confirm: 'Password and confirmation do not match' })
       return
     }
     setSaving(true)
@@ -42,7 +51,12 @@ export default function GatewayAccess() {
         setPassword('')
         setConfirm('')
         setCurrentPassword('')
+        setFieldErrors({})
         notify('success', 'Password changed.')
+      } else if (result.status === 401 || result.status === 403) {
+        setFieldErrors({ currentPassword: result.error || 'Current password was not accepted.' })
+      } else if (result.status === 400) {
+        setFieldErrors({ password: result.error || 'Could not save password.' })
       } else {
         notify('error', result.error || 'Could not save password')
       }
@@ -81,12 +95,6 @@ export default function GatewayAccess() {
           <span className="text-xs font-mono text-green-400">Password set</span>
         </div>
 
-        {validationError && (
-          <div role="alert" className="mb-3 text-sm rounded px-3 py-2 bg-red-900/30 text-red-300">
-            {validationError}
-          </div>
-        )}
-
         <form onSubmit={handleSet} className="space-y-3">
           <FormInput
             id="current-password"
@@ -94,7 +102,12 @@ export default function GatewayAccess() {
             type="password"
             label="Current password"
             value={currentPassword}
-            onChange={setCurrentPassword}
+            onChange={value => {
+              setCurrentPassword(value)
+              clearFieldErrors('currentPassword')
+            }}
+            error={fieldErrors.currentPassword}
+            errorRole="alert"
             autoComplete="current-password"
             required
           />
@@ -104,7 +117,12 @@ export default function GatewayAccess() {
             type="password"
             label="New password (min 8 characters)"
             value={password}
-            onChange={setPassword}
+            onChange={value => {
+              setPassword(value)
+              clearFieldErrors('password', 'confirm')
+            }}
+            error={fieldErrors.password}
+            errorRole="alert"
             autoComplete="new-password"
             required
             minLength={8}
@@ -115,7 +133,12 @@ export default function GatewayAccess() {
             type="password"
             label="Confirm"
             value={confirm}
-            onChange={setConfirm}
+            onChange={value => {
+              setConfirm(value)
+              clearFieldErrors('confirm')
+            }}
+            error={fieldErrors.confirm}
+            errorRole="alert"
             autoComplete="new-password"
             required
             minLength={8}
