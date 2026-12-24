@@ -27,29 +27,44 @@ beforeEach(() => {
 })
 
 describe('formatOperatorError', () => {
-  it('translates IPC transport errors into plain operator copy while keeping raw details', () => {
+  it('translates IPC transport errors (including gateway Engine unavailable prefix) into plain operator copy while keeping raw details', () => {
     expect(isTransportError('IPC not connected (coinbase)')).toBe(true)
+    expect(isTransportError('Engine unavailable: IPC not connected (coinbase)')).toBe(true)
     expect(isTransportError('IPC WebSocket not open (gemini)')).toBe(true)
+    expect(isTransportError('Engine unavailable: IPC connection closed (gemini)')).toBe(true)
+    expect(isTransportError('Engine unavailable: IPC client disconnected (coinbase)')).toBe(true)
     expect(isTransportError('IPC request timeout: regime:status (cryptocom)')).toBe(true)
+    expect(isTransportError('Engine unavailable: IPC request timeout: regime:status (cryptocom)')).toBe(true)
     expect(isTransportError('API key denied')).toBe(false)
 
-    const notConnected = formatOperatorError('IPC not connected (coinbase)')
+    const notConnected = formatOperatorError('Engine unavailable: IPC not connected (coinbase)')
     expect(notConnected.headline).toBe('Coinbase engine is offline')
     expect(notConnected.summary).not.toMatch(/IPC/i)
-    expect(notConnected.technicalDetail).toBe('IPC not connected (coinbase)')
+    expect(notConnected.technicalDetail).toBe('Engine unavailable: IPC not connected (coinbase)')
+    expect(notConnected.isTransport).toBe(true)
 
     const wsClosed = formatOperatorError('IPC WebSocket not open (gemini)')
     expect(wsClosed.headline).toBe('Gemini engine is offline')
     expect(wsClosed.summary).not.toMatch(/IPC|WebSocket/i)
     expect(wsClosed.technicalDetail).toBe('IPC WebSocket not open (gemini)')
 
-    const timeout = formatOperatorError('IPC request timeout: regime:fills (cryptocom)')
+    const timeout = formatOperatorError('Engine unavailable: IPC request timeout: regime:fills (cryptocom)')
     expect(timeout.headline).toBe('Crypto.com engine did not respond in time')
     expect(timeout.summary).not.toMatch(/IPC/i)
-    expect(timeout.technicalDetail).toBe('IPC request timeout: regime:fills (cryptocom)')
+    expect(timeout.technicalDetail).toBe('Engine unavailable: IPC request timeout: regime:fills (cryptocom)')
 
-    expect(formatOperatorErrorText('IPC not connected (coinbase)')).toContain('Coinbase engine is offline')
-    expect(formatOperatorErrorText('IPC not connected (coinbase)')).not.toContain('IPC not connected')
+    const engineErr = formatOperatorError('Engine error: ledger read failed', { exchange: 'coinbase' })
+    expect(engineErr.headline).toBe('Coinbase engine error')
+    expect(engineErr.summary).toBe('ledger read failed')
+    expect(engineErr.technicalDetail).toBeNull()
+
+    const synthetic = formatOperatorError('Engine unreachable', { exchange: 'coinbase' })
+    expect(synthetic.headline).toBe('Coinbase engine is offline')
+    expect(synthetic.technicalDetail).toBeNull()
+
+    expect(formatOperatorErrorText('Engine unavailable: IPC not connected (coinbase)')).toContain('Coinbase engine is offline')
+    expect(formatOperatorErrorText('Engine unavailable: IPC not connected (coinbase)')).not.toContain('IPC not connected')
+    expect(formatOperatorErrorText('Engine unavailable: IPC not connected (coinbase). Config unavailable')).toBe('Coinbase engine is offline. Config unavailable')
   })
 })
 
@@ -78,7 +93,7 @@ describe('unified offline connectivity banner on fund routes', () => {
       if (url.includes('/regime/status')) {
         calls.status += 1
         return offline
-          ? jsonReply({ error: 'IPC not connected (coinbase)' }, 503)
+          ? jsonReply({ error: 'Engine unavailable: IPC not connected (coinbase)' }, 503)
           : jsonReply({
             status: {
               isRunning: true,
@@ -141,7 +156,7 @@ describe('unified offline connectivity banner on fund routes', () => {
 
     // Raw diagnostic text is revealed only on demand via Show details.
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    expect(screen.getByText('IPC not connected (coinbase)')).toBeTruthy()
+    expect(screen.getByText('Engine unavailable: IPC not connected (coinbase)')).toBeTruthy()
 
     // One Retry connection button refreshes both engine status and fills.
     const statusBefore = api.calls.status
@@ -162,6 +177,7 @@ describe('unified offline connectivity banner on fund routes', () => {
     render(<BrowserRouter><App /></BrowserRouter>)
 
     await screen.findByText('Coinbase engine is offline')
+    await screen.findByText('No cached transactions available while the engine is offline.')
     expect(within(screen.getByRole('main')).getAllByRole('alert')).toHaveLength(1)
     expect(screen.queryByText('Engine Unreachable')).toBeNull()
     expect(screen.queryByText(/IPC not connected/)).toBeNull()

@@ -15,7 +15,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
             Regime<ConfigTooltip tip={REGIME_TOOLTIPS.micro} align="left" width="w-80" />
           </span>
           <span className={`${healthStyle.bg} ${healthStyle.text} px-1 py-0.5 rounded-sm text-2xs`}>
-            {healthStyle.label || healthMode || HEALTH_COLORS.ACTIVE.label}
+            {HEALTH_COLORS[healthMode]?.label || healthMode || HEALTH_COLORS.ACTIVE.label}
           </span>
         </div>
         <div className={`text-xl font-bold ${regimeStyle.text}`}>

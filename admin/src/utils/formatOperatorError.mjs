@@ -11,9 +11,11 @@ export function formatExchangeName(exchange) {
   return EXCHANGE_LABELS[key] || `${key[0].toUpperCase()}${key.slice(1)}`
 }
 
-const IPC_NOT_CONNECTED_RE = /^IPC not connected(?:\s*\(([^)]+)\))?$/i
-const IPC_WS_CLOSED_RE = /^IPC WebSocket not open(?:\s*\(([^)]+)\))?$/i
-const IPC_TIMEOUT_RE = /^IPC request timeout(?::\s*[^\s(]+)?(?:\s*\(([^)]+)\))?$/i
+const ENGINE_UNAVAILABLE_PREFIX_RE = /^Engine unavailable:\s*/i
+const ENGINE_ERROR_PREFIX_RE = /^Engine error:\s*/i
+const IPC_NOT_CONNECTED_RE = /^(?:Engine unavailable:\s*)?IPC not connected(?:\s*\(([^)]+)\))?$/i
+const IPC_WS_CLOSED_RE = /^(?:Engine unavailable:\s*)?IPC (?:WebSocket not open|connection closed|client disconnected)(?:\s*\(([^)]+)\))?$/i
+const IPC_TIMEOUT_RE = /^(?:Engine unavailable:\s*)?IPC request timeout(?::\s*[^\s(]+)?(?:\s*\(([^)]+)\))?$/i
 
 export function isTransportError(rawError) {
   if (typeof rawError !== 'string') return false
@@ -55,7 +57,8 @@ export function formatOperatorError(rawError, {
     }
   }
 
-  if (notConnectedMatch || wsClosedMatch || /^Engine unreachable$/i.test(trimmed)) {
+  const syntheticUnreachable = /^Engine unreachable$/i.test(trimmed)
+  if (notConnectedMatch || wsClosedMatch || syntheticUnreachable) {
     return {
       headline: `${exchangeName} engine is offline`,
       summary: statusSilent
@@ -63,7 +66,7 @@ export function formatOperatorError(rawError, {
         : hasStatus
           ? `Showing last known data${marketStale ? ' (prices may be stale)' : ''} until the engine reconnects.`
           : 'Live status and order fills are paused until the engine reconnects.',
-      technicalDetail: trimmed || null,
+      technicalDetail: syntheticUnreachable ? null : (trimmed || null),
       isTransport: Boolean(notConnectedMatch || wsClosedMatch),
     }
   }
@@ -77,13 +80,24 @@ export function formatOperatorError(rawError, {
     }
   }
 
+  if (ENGINE_ERROR_PREFIX_RE.test(trimmed)) {
+    const detail = trimmed.replace(ENGINE_ERROR_PREFIX_RE, '').trim()
+    return {
+      headline: `${exchangeName} engine error`,
+      summary: detail || 'The exchange engine reported an internal error.',
+      technicalDetail: null,
+      isTransport: false,
+    }
+  }
+
   if (trimmed) {
+    const withoutPrefix = trimmed.replace(ENGINE_UNAVAILABLE_PREFIX_RE, '').trim()
     return {
       headline: `${exchangeName} engine connection issue`,
       summary: hasStatus
         ? 'Showing last known data while reconnecting to the engine.'
         : 'Live status and order fills are temporarily unavailable.',
-      technicalDetail: trimmed,
+      technicalDetail: withoutPrefix || trimmed,
       isTransport: false,
     }
   }
@@ -97,8 +111,9 @@ export function formatOperatorError(rawError, {
 }
 
 /**
- * Translate a single inline/toast error string so raw IPC transport messages
- * never surface directly in default operator views.
+ * Translate a single inline/toast error string (including composite `. `-joined
+ * dashboard errors) so raw IPC transport messages never surface directly in
+ * default operator views.
  *
  * @param {string | null | undefined} rawError
  * @param {{ exchange?: string }} [options]
@@ -107,7 +122,17 @@ export function formatOperatorError(rawError, {
 export function formatOperatorErrorText(rawError, { exchange } = {}) {
   const trimmed = typeof rawError === 'string' ? rawError.trim() : ''
   if (!trimmed) return ''
-  if (!isTransportError(trimmed)) return trimmed
-  const { headline, summary } = formatOperatorError(trimmed, { exchange })
-  return `${headline}. ${summary}`
+  if (isTransportError(trimmed)) {
+    const { headline, summary } = formatOperatorError(trimmed, { exchange })
+    return `${headline}. ${summary}`
+  }
+  const parts = trimmed.split(/\.\s+/)
+  if (parts.length > 1 && parts.some(part => isTransportError(part))) {
+    return parts.map(part => {
+      if (!isTransportError(part)) return part
+      const { headline } = formatOperatorError(part, { exchange })
+      return headline
+    }).join('. ')
+  }
+  return trimmed
 }

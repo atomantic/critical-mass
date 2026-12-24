@@ -49,7 +49,7 @@ import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
-import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
 
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
@@ -70,7 +70,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const { shellBannerActive } = useFundConnectivity()
   useRegisterFundRetry(retry)
-  const shellHandlesOffline = shellBannerActive && (unreachable || Boolean(error))
+  const shellHandlesOffline = shellBannerActive && unreachable
+  const shellCoversError = shellBannerActive && (unreachable || isTransportError(error))
   const {
     dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm,
     handlePreviewConvert, handleExecuteConvert,
@@ -140,7 +141,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
     <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
       {/* Error display (suppressed when the shell connectivity banner already covers the outage) */}
-      {error && !shellHandlesOffline && (
+      {error && !shellCoversError && (
         <RetryBanner
           className=""
           message={<>{formatOperatorErrorText(error, { exchange })}. {stale && 'Showing last good data (stale). '}</>}

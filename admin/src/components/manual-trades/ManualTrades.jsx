@@ -120,8 +120,9 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   const autoExpandedFor = useRef(null)
   useEffect(() => {
     if (tracked.loading || autoExpandedFor.current === tradesUrl) return
+    if (!tracked.data && shellBannerActive) return
     autoExpandedFor.current = tradesUrl
-    if ((!tracked.data && !shellBannerActive) || tracked.data?.trades.some(needsAttention)) setExpanded(true)
+    if (!tracked.data || tracked.data?.trades.some(needsAttention)) setExpanded(true)
   }, [tradesUrl, tracked.loading, tracked.data, shellBannerActive])
 
   const handleExpand = () => {

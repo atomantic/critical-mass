@@ -162,10 +162,20 @@ function AppContent() {
     () => ({ shellBannerActive, registerRetry }),
     [shellBannerActive, registerRetry],
   )
-  const handleRetryConnection = useCallback(() => {
-    const tasks = [fetchRegimeStatus({ replace: true })]
-    for (const handler of retryHandlersRef.current) tasks.push(handler())
-    return Promise.all(tasks)
+  const [retryingConnection, setRetryingConnection] = useState(false)
+  const retryingConnectionRef = useRef(false)
+  const handleRetryConnection = useCallback(async () => {
+    if (retryingConnectionRef.current) return
+    retryingConnectionRef.current = true
+    setRetryingConnection(true)
+    try {
+      const tasks = [fetchRegimeStatus({ replace: true })]
+      for (const handler of retryHandlersRef.current) tasks.push(handler())
+      await Promise.allSettled(tasks)
+    } finally {
+      retryingConnectionRef.current = false
+      setRetryingConnection(false)
+    }
   }, [fetchRegimeStatus])
 
   const handleMobileSection = (to) => {
@@ -250,6 +260,7 @@ function AppContent() {
               hasStatus={hasStatus}
               marketStale={marketStale}
               onRetry={handleRetryConnection}
+              retrying={retryingConnection}
             />
           )}
           <FundConnectivityContext value={connectivityValue}>
