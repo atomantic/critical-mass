@@ -230,3 +230,26 @@ it('header shows source and gap', async () => {
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getByText('Crypto.com index +$10.00')).toBeTruthy()
 })
+
+it('preserves Start and Stop labels with aria-busy while service actions are pending', async () => {
+  const pendingStart = Promise.withResolvers()
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    'POST /api/updown/start',
+  ], async (url, options) => {
+    if (url === '/api/updown/start' && options?.method === 'POST') return pendingStart.promise
+    return Response.json({ running: false, priceSource: 'coinbase' })
+  })
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+  const startButton = await screen.findByRole('button', { name: 'Start' })
+  fireEvent.click(startButton)
+
+  expect(startButton.disabled).toBe(true)
+  expect(startButton.getAttribute('aria-busy')).toBe('true')
+  expect(screen.queryByRole('button', { name: '...' })).toBeNull()
+
+  pendingStart.resolve(Response.json({ running: true }))
+  await waitFor(() => expect(startButton.disabled).toBe(false))
+})

@@ -315,3 +315,61 @@ it('discards a slow monitor snapshot when a newer realtime refresh finishes firs
     clock.mockRestore()
   }
 })
+
+it('renders Loading status and section skeletons before initial data resolves', async () => {
+  const pendingStatus = Promise.withResolvers()
+  const pendingSnapshot = Promise.withResolvers()
+  const pendingAlerts = Promise.withResolvers()
+  replyToApi.mockImplementation((url) => {
+    if (url === '/api/arbitrage/status') return pendingStatus.promise
+    if (url === '/api/arbitrage/snapshot') return pendingSnapshot.promise
+    return pendingAlerts.promise
+  })
+  render(<ArbitrageDashboard />)
+  expect(screen.getByText('Loading')).toBeTruthy()
+  expect(screen.getByText('Loading open opportunities...')).toBeTruthy()
+  expect(screen.getByText('Loading venues...')).toBeTruthy()
+  expect(screen.getByText('Loading alert settings...')).toBeTruthy()
+  expect(screen.getByText('Loading alert history...')).toBeTruthy()
+
+  await act(async () => {
+    pendingStatus.resolve(ok(status))
+    pendingSnapshot.resolve(ok(snapshot))
+    pendingAlerts.resolve(ok({ success: true, items: [opportunity] }))
+  })
+  expect(await screen.findByText('Opportunity')).toBeTruthy()
+  expect(screen.queryByText('Loading open opportunities...')).toBeNull()
+  expect(screen.queryByText('Loading venues...')).toBeNull()
+  expect(screen.queryByText('Loading alert settings...')).toBeNull()
+  expect(screen.queryByText('Loading alert history...')).toBeNull()
+})
+
+it('disables Dismiss with aria-busy while pending and re-enables it on failure', async () => {
+  const pendingDismiss = Promise.withResolvers()
+  const secondOpp = { ...opportunity, id: 'opp-2', pair: 'BTC/EUR' }
+  mockApi([
+    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/status',
+    'POST /api/arbitrage/dismiss/opp-1',
+  ], async (url, options) => {
+    if (url === '/api/arbitrage/dismiss/opp-1' && options?.method === 'POST') return pendingDismiss.promise
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    return ok({ success: true, items: [opportunity, secondOpp] })
+  })
+  render(<ArbitrageDashboard />)
+  const dismissButtons = await screen.findAllByRole('button', { name: 'Dismiss' })
+  expect(dismissButtons).toHaveLength(2)
+
+  fireEvent.click(dismissButtons[0])
+  expect(dismissButtons[0].disabled).toBe(true)
+  expect(dismissButtons[0].getAttribute('aria-busy')).toBe('true')
+  expect(dismissButtons[1].disabled).toBe(false)
+
+  await act(async () => pendingDismiss.resolve(Response.json({ error: 'Dismiss failed' }, { status: 503 })))
+  await waitFor(() => {
+    expect(dismissButtons[0].disabled).toBe(false)
+    expect(dismissButtons[0].getAttribute('aria-busy')).toBeNull()
+  })
+})

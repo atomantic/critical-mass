@@ -863,3 +863,29 @@ it('shows Price unavailable for Unrealized P&L on a held position with no price'
     apy={{ priceUnknown: true }} market={{ lastPrice: 0 }} config={{}} asset="BTC" exchange="coinbase" />)
   expect(within(container).getByText('Unrealized P&L').nextElementSibling.textContent).toBe('Price unavailable')
 })
+
+it('renders summary and card skeletons during initial load', () => {
+  const { container } = render(<Overview funds={[]} fundsLoaded={false} />)
+  expect(screen.getByRole('status').textContent).toContain('Loading funds...')
+  expect(container.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThan(0)
+})
+
+it('hides the zeroed aggregate summary bar when no funds are configured and offers a guided Add Fund CTA', () => {
+  const onAddFund = vi.fn()
+  render(<Overview funds={[]} fundsLoaded onAddFund={onAddFund} />)
+  expect(screen.queryByText('Capital')).toBeNull()
+  expect(screen.queryByText('Unrealized P&L')).toBeNull()
+  const emptyCard = screen.getByRole('region', { name: 'Get started' })
+  expect(within(emptyCard).getByText('Get started with your first fund')).toBeTruthy()
+  fireEvent.click(within(emptyCard).getByRole('button', { name: 'Add Fund' }))
+  expect(onAddFund).toHaveBeenCalledTimes(1)
+})
+
+it('reserves FundCard skeleton geometry while a fund status read is pending', async () => {
+  replyToApi.mockImplementation(() => new Promise(() => {}))
+  render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
+  const loadingText = screen.getByText('Loading status…')
+  const card = loadingText.closest('.min-h-80')
+  expect(card).toBeTruthy()
+  expect(card.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThan(0)
+})

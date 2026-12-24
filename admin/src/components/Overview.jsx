@@ -123,6 +123,47 @@ function ObserveFundStatus({ fund, report, forget }) {
   return null
 }
 
+function SummaryBarSkeleton() {
+  return (
+    <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      {Array.from({ length: 4 }, (_, index) => (
+        <div key={index} className="bg-gray-800 border border-gray-700 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
+          <div className="h-3 w-20 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+          <div className="h-5 w-28 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+          <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function FundCardSkeletonBody({ className = '' }) {
+  return (
+    <div aria-hidden="true" className={`space-y-4 flex-1 flex flex-col justify-between ${className}`}>
+      <div className="flex gap-2">
+        <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+        <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+      <div className="space-y-1.5">
+        <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {Array.from({ length: 4 }, (_, cell) => (
+          <div key={cell} className="space-y-1.5">
+            <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
+        <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+    </div>
+  )
+}
+
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [snapshotMap, setSnapshotMap] = useState({})
   const lastStatusRefresh = useRef(-Infinity)
@@ -372,12 +413,25 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
   if (!fundsLoaded && !fundsError) {
     return (
-      <>
-        <PageHeader title="Funds" />
-        <div className="flex items-center justify-center h-64">
-          <LoadingState />
+      <div>
+        <PageHeader title="Funds" className="mb-4" />
+        <span role="status" className="sr-only">Loading funds...</span>
+        <SummaryBarSkeleton />
+        <div aria-hidden="true" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {Array.from({ length: 3 }, (_, index) => (
+            <Card key={index} className="min-h-80 flex flex-col justify-between space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="size-7 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-4 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                </div>
+                <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+              </div>
+              <FundCardSkeletonBody />
+            </Card>
+          ))}
         </div>
-      </>
+      </div>
     )
   }
 
@@ -405,8 +459,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <RetryBanner message={`Unable to load exchanges: ${fundsError}`} onRetry={load} size="compact" />
       )}
 
-      {/* Aggregate summary bar: hidden until at least one fund reports live status */}
-      {availableCards.length > 0 && (
+      {/* Aggregate summary bar: skeleton while initial statuses load, hidden when zero funds are available */}
+      {availableCards.length > 0 ? (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
             <div className="text-xs text-gray-400 mb-1">Capital</div>
@@ -485,7 +539,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             ))}
           </Card>
         </div>
-      )}
+      ) : pendingCount > 0 ? (
+        <SummaryBarSkeleton />
+      ) : null}
 
       {unavailableCount > 0 && availableCards.length === 0 && (
         <section
@@ -527,7 +583,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Active fund cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <Card key={key} border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}>
+          <Card
+            key={key}
+            border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
+            className={card.statusUnavailable ? '' : 'min-h-80 flex flex-col justify-between'}
+          >
             <div className="flex items-center justify-between gap-3">
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
                 {card.exchange} / {card.pair}
@@ -535,6 +595,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               {card.statusUnavailable ? <span className="text-xs text-gray-300" role="status">Status unavailable</span>
                 : <LoadingState as="span" message="Loading status…" className="text-xs" />}
             </div>
+            {card.statusPending && !card.statusUnavailable && (
+              <FundCardSkeletonBody className="mt-4" />
+            )}
             {card.statusUnavailable && (
               <RetryBanner
                 role="group"

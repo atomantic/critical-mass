@@ -324,20 +324,20 @@ export default function UpDownDashboard() {
               {isRunning ? (
                 <Button
                   onClick={() => runServiceAction('stop')}
-                  disabled={serviceBusy}
+                  loading={serviceBusy}
                   variant="destructive" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
                 >
                   <Square size={14} />
-                  {serviceBusy ? '...' : 'Stop'}
+                  Stop
                 </Button>
               ) : (
                 <Button
                   onClick={() => runServiceAction('start')}
-                  disabled={serviceBusy}
+                  loading={serviceBusy}
                   variant="success" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
                 >
                   <Play size={14} />
-                  {serviceBusy ? '...' : 'Start'}
+                  Start
                 </Button>
               )}
             </>}
