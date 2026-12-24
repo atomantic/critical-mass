@@ -1,6 +1,7 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import { useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { signalBadgeColors, getSignalIcon, resolveDisplayAction, compactHistoryActions } from '../../constants/signals'
 
 function ConfidenceBar({ value }) {
@@ -104,7 +105,7 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
       {labeledHistory.length > 0 && (
         <div>
           <div className="text-xs text-gray-400 mb-1 font-medium">History</div>
-          <div className="max-h-48 overflow-y-auto space-y-1">
+          <ScrollableTableRegion overflow="y" aria-label="Signal history" className="max-h-48 space-y-1">
             {labeledHistory.map((h, i) => {
               const hAction = h.action || 'HOLD'
               const hColors = signalBadgeColors[hAction] || signalBadgeColors.HOLD
@@ -120,7 +121,7 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
                 </div>
               )
             })}
-          </div>
+          </ScrollableTableRegion>
         </div>
       )}
     </div>

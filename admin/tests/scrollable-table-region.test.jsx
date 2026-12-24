@@ -1,12 +1,31 @@
 import React from 'react'
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import ScrollableTableRegion from '../src/components/ui/ScrollableTableRegion'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import TradeHistory from '../src/components/updown/TradeHistory'
+import SignalPanel from '../src/components/updown/SignalPanel'
+import UpDipPanel from '../src/components/updown/UpDipPanel'
+import FillRecalculation from '../src/components/regime/FillRecalculation'
+import TpSplitDialog from '../src/components/regime/TpSplitDialog'
+import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'
+import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
+import PairMatch from '../src/components/manual-trades/PairMatch'
+import TrackedTradesTable from '../src/components/manual-trades/TrackedTradesTable'
 import { BrowserRouter } from '../src/lib/router'
 import { renderWithToasts } from './renderWithToasts'
 import { mockApi } from './fixtures/vitestApi'
+
+function setBoxMetrics(el, { clientWidth = 0, scrollWidth = 0, clientHeight = 0, scrollHeight = 0 }) {
+  Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth })
+  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth })
+  Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight })
+  Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('ScrollableTableRegion', () => {
   it('renders a focusable named region with overflow-x-auto and focus-visible outline', () => {
@@ -163,5 +182,326 @@ describe('UpDown tables adopt ScrollableTableRegion', () => {
     const editButton = screen.getByRole('button', { name: /Edit trade from/ })
     expect(fireEvent.keyDown(editButton, { key: 'ArrowLeft' })).toBe(true)
     expect(region.scrollLeft).toBe(80)
+  })
+})
+
+describe('ScrollableTableRegion two-axis keyboard scrolling and overflow detection', () => {
+  it('supports vertical scrolling with ArrowUp, ArrowDown, PageUp, PageDown, Home, and End when overflow="y"', () => {
+    render(
+      <ScrollableTableRegion overflow="y" aria-label="History log" className="max-h-48">
+        <div>Row 1</div>
+      </ScrollableTableRegion>
+    )
+    const region = screen.getByRole('region', { name: 'History log' })
+    expect(region.className).toContain('overflow-y-auto')
+    expect(region.className).not.toContain('overflow-x-auto')
+
+    setBoxMetrics(region, { clientWidth: 300, scrollWidth: 300, clientHeight: 200, scrollHeight: 800 })
+    region.scrollTop = 100
+
+    expect(fireEvent.keyDown(region, { key: 'ArrowDown' })).toBe(false)
+    expect(region.scrollTop).toBe(140)
+
+    expect(fireEvent.keyDown(region, { key: 'ArrowUp' })).toBe(false)
+    expect(region.scrollTop).toBe(100)
+
+    // 90% of clientHeight (200) = 180
+    expect(fireEvent.keyDown(region, { key: 'PageDown' })).toBe(false)
+    expect(region.scrollTop).toBe(280)
+
+    expect(fireEvent.keyDown(region, { key: 'PageUp' })).toBe(false)
+    expect(region.scrollTop).toBe(100)
+
+    expect(fireEvent.keyDown(region, { key: 'End' })).toBe(false)
+    expect(region.scrollTop).toBe(600)
+
+    expect(fireEvent.keyDown(region, { key: 'Home' })).toBe(false)
+    expect(region.scrollTop).toBe(0)
+
+    // Horizontal keys are ignored when overflow="y"
+    region.scrollLeft = 20
+    expect(fireEvent.keyDown(region, { key: 'ArrowRight' })).toBe(true)
+    expect(region.scrollLeft).toBe(20)
+  })
+
+  it('supports both horizontal and vertical scrolling when overflow="both" and leaves interactive child controls untouched', () => {
+    render(
+      <ScrollableTableRegion overflow="both" aria-label="Two-axis table" className="max-h-48">
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <select aria-label="Filter">
+                  <option value="a">A</option>
+                  <option value="b">B</option>
+                </select>
+                <input aria-label="Price" defaultValue="100" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </ScrollableTableRegion>
+    )
+    const region = screen.getByRole('region', { name: 'Two-axis table' })
+    expect(region.className).toContain('overflow-x-auto')
+    expect(region.className).toContain('overflow-y-auto')
+
+    setBoxMetrics(region, { clientWidth: 300, scrollWidth: 700, clientHeight: 200, scrollHeight: 600 })
+    region.scrollLeft = 50
+    region.scrollTop = 50
+
+    expect(fireEvent.keyDown(region, { key: 'ArrowRight' })).toBe(false)
+    expect(region.scrollLeft).toBe(90)
+    expect(fireEvent.keyDown(region, { key: 'ArrowDown' })).toBe(false)
+    expect(region.scrollTop).toBe(90)
+
+    // Child interactive controls keep native arrow/page/home/end behavior.
+    const select = screen.getByLabelText('Filter')
+    expect(fireEvent.keyDown(select, { key: 'ArrowDown' })).toBe(true)
+    expect(fireEvent.keyDown(select, { key: 'PageDown' })).toBe(true)
+    expect(region.scrollTop).toBe(90)
+
+    const input = screen.getByLabelText('Price')
+    expect(fireEvent.keyDown(input, { key: 'Home' })).toBe(true)
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft' })).toBe(true)
+    expect(region.scrollLeft).toBe(90)
+    expect(region.scrollTop).toBe(90)
+  })
+
+  it('toggles tabIndex and role="region" via ResizeObserver only when content overflows, preserving focus until blur', () => {
+    let resizeCallback = null
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      constructor(cb) {
+        resizeCallback = cb
+      }
+      observe(...args) { observe(...args) }
+      disconnect() { disconnect() }
+    })
+
+    const { container, unmount } = render(
+      <ScrollableTableRegion aria-label="Responsive table">
+        <table><tbody><tr><td>Cell</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+    expect(observe).toHaveBeenCalled()
+
+    // No overflow: wide viewport fits table -> omit tabIndex and role="region"
+    setBoxMetrics(wrapper, { clientWidth: 800, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 })
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+
+    // Narrow viewport -> horizontal overflow -> add tabIndex={0} and role="region"
+    setBoxMetrics(wrapper, { clientWidth: 400, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 })
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+    expect(screen.getByRole('region', { name: 'Responsive table' })).toBe(wrapper)
+
+    // Focus the region and widen viewport again -> preserve focus while focused
+    wrapper.focus()
+    expect(document.activeElement).toBe(wrapper)
+    setBoxMetrics(wrapper, { clientWidth: 900, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 })
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+
+    // Blur drops the now-unnecessary tab stop
+    fireEvent.blur(wrapper)
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+
+    unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Retrofitted table views and semantic table markup', () => {
+  it('renders FillRecalculation preview as a semantic table with caption, scope="col", and scope="row"', async () => {
+    mockApi({
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC': {
+        success: true,
+        orphansFixed: 1,
+        changes: {
+          cyclesCompleted: { before: 2, after: 3 },
+          realizedPnL: { before: 100, after: 150 },
+          realizedAssetPnL: { before: 0.001, after: 0.002 },
+          cycleBuys: { before: 4, after: 5 },
+        },
+        cycleDetails: [],
+      },
+    })
+
+    render(
+      <FillRecalculation
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+        quoteCurrency="USD"
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+
+    const table = await screen.findByRole('table', { name: 'Recalculate preview comparison' })
+    expect(table.querySelector('caption')?.textContent).toBe('Recalculate preview comparison')
+    const colHeaders = [...table.querySelectorAll('thead th')]
+    expect(colHeaders.map((th) => th.textContent)).toEqual(['Field', 'Before', 'After'])
+    for (const th of colHeaders) {
+      expect(th.getAttribute('scope')).toBe('col')
+    }
+    const rowHeaders = [...table.querySelectorAll('tbody th')]
+    expect(rowHeaders.map((th) => th.textContent)).toEqual(['Cycles', 'P&L', 'BTC Reserves', 'Cycle Buys'])
+    for (const th of rowHeaders) {
+      expect(th.getAttribute('scope')).toBe('row')
+    }
+  })
+
+  it('renders TpSplitDialog buys table inside ScrollableTableRegion with thead and scope="col" headers', async () => {
+    mockApi({
+      'GET /api/coinbase/regime/split-body-preview?pair=BTC-USDC&bodyId=body-1': {
+        success: true,
+        units: [
+          { orderId: 'b1', price: 90000, assetQty: 0.01, costBasis: 900 },
+          { orderId: 'b2', price: 95000, assetQty: 0.01, costBasis: 950 },
+        ],
+        suggestions: { count: 1, value: 1, price: 1 },
+        cuts: [
+          {
+            cut: 1,
+            error: null,
+            moved: { buyCount: 1, assetQty: 0.01, costBasis: 900, avgPrice: 90000, tp: { tpPrice: 92000, tpPct: 2.22 } },
+            kept: { buyCount: 1, assetQty: 0.01, costBasis: 950, avgPrice: 95000, tp: { tpPrice: 97000, tpPct: 2.11 } },
+          },
+        ],
+      },
+    })
+
+    render(
+      <TpSplitDialog
+        split={{ bodyId: 'body-1', bodyLabel: '1' }}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USD"
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    )
+
+    const region = await screen.findByRole('region', { name: 'Buys in split preview' })
+    expect(region.className).toContain('overflow-y-auto')
+    const table = within(region).getByRole('table', { name: 'Buys in split preview' })
+    const headers = [...table.querySelectorAll('thead th')]
+    expect(headers.map((th) => th.textContent)).toEqual(['Price', 'Size (BTC)', 'Cost'])
+    for (const th of headers) {
+      expect(th.getAttribute('scope')).toBe('col')
+    }
+  })
+
+  it('adds scope="col" and Details label to FilledOrdersSection headers and wraps dry-run table', () => {
+    const dryRunFilled = [
+      { orderId: 'buy-1', type: 'entry', size: 0.01, price: 50000, filledAt: 1000, cycleId: 'c1' },
+      { orderId: 'sell-1', type: 'body_tp', size: 0.01, price: 52000, filledAt: 2000, pnl: 20, cycleId: 'c1' },
+    ]
+    render(
+      <FilledOrdersSection
+        liveFills={[]}
+        fillAggregates={null}
+        isDryRun
+        dryRunFilled={dryRunFilled}
+        pendingOrdersList={[]}
+        asset="BTC"
+      />
+    )
+    const region = screen.getByRole('region', { name: 'Filled orders' })
+    const table = within(region).getByRole('table', { name: 'Filled orders' })
+    const headers = [...table.querySelectorAll('thead th')]
+    expect(headers[0].textContent).toBe('Details')
+    for (const th of headers) {
+      expect(th.getAttribute('scope')).toBe('col')
+    }
+  })
+
+  it('wraps SignalPanel history log, UpDipPanel cycles, OpenOrdersTable, PairMatch, and TrackedTradesTable in ScrollableTableRegion', () => {
+    render(
+      <>
+        <SignalPanel
+          signal={{ action: 'HOLD', type: 'NEUTRAL', confidence: 0.6, timestamp: 1700000000000 }}
+          signalHistory={[{ action: 'OPEN_LONG', confidence: 0.8, timestamp: 1699999000000 }]}
+          indicators={{ type: 'NEUTRAL', score: 0.2, confidence: 0.6 }}
+          position={null}
+        />
+        <UpDipPanel
+          data={{
+            cycles: [{ openedAt: 1000, closedAt: 2000, entryBtc: 50000, exitBtc: 51000, reason: 'exit', pnl: 100 }],
+          }}
+          error={null}
+          load={vi.fn()}
+        />
+        <OpenOrdersTable
+          pendingOrdersList={[
+            { orderId: 'sell-1', type: 'take_profit', status: 'open', size: 0.01, price: 52000, placedAt: 1000 },
+            { orderId: 'buy-1', type: 'entry', status: 'open', size: 0.02, price: 49000, placedAt: 1000 },
+          ]}
+          liveFills={[]}
+          openFillsTruncated={false}
+          dryRunFilled={[]}
+          isDryRun={false}
+          celestialBodies={[]}
+          asset="BTC"
+          isRunning
+          openSearchId=""
+          setTpEditModal={vi.fn()}
+          setRollUpConfirm={vi.fn()}
+        />
+        <PairMatch
+          order={{ orderId: 'o-buy', side: 'buy', totalBtc: 0.01, avgPrice: 50000 }}
+          suggestions={[{ orderId: 'o-sell', totalBtc: 0.01, avgPrice: 51000, totalUsdc: 510, score: 0.9, time: 1700000000000 }]}
+          selectedMatch={null}
+          onToggle={vi.fn()}
+          remainderAsReserves={false}
+          onRemainderAsReservesChange={vi.fn()}
+          baseCurrency="BTC"
+          quoteCurrency="USD"
+        />
+        <TrackedTradesTable
+          baseCurrency="BTC"
+          quoteCurrency="USD"
+          trades={[{ id: 't1', tradeType: 'paired', status: 'completed', buyOrderId: 'b1', sellOrderId: 's1', buySize: 0.01, sellSize: 0.01, buyPrice: 50000, sellPrice: 51000 }]}
+          loaded
+          loading={false}
+          error={null}
+          onRefresh={vi.fn()}
+          actions={{
+            checking: {},
+            rowNotices: {},
+            recoveryForm: null,
+            setRecoveryForm: vi.fn(),
+            recovering: {},
+            resumingImport: null,
+            handleResumeImport: vi.fn(),
+            handleCheckStatus: vi.fn(),
+            openRecoveryForm: vi.fn(),
+            handleContinueRecovery: vi.fn(),
+            confirmingDelete: null,
+            setConfirmingDelete: vi.fn(),
+            deleting: null,
+            handleDelete: vi.fn(),
+          }}
+        />
+      </>
+    )
+
+    expect(screen.getByRole('region', { name: 'Signal history' }).className).toContain('overflow-y-auto')
+    expect(screen.getByRole('region', { name: 'Open sell orders' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Open entry orders' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Matching orders' }).className).toContain('overflow-y-auto')
+    expect(screen.getByRole('region', { name: 'Tracked manual trades' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Open sell orders' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Open entry orders' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Matching orders' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Tracked manual trades' })).toBeTruthy()
   })
 })
