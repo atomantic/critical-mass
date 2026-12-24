@@ -4,6 +4,7 @@ import { Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
 import useMotionPaused from '../hooks/useMotionPaused'
+import useWebGLContextRecovery from '../hooks/useWebGLContextRecovery'
 import BloomEffect from './celestial/BloomEffect'
 import OrbitControlsLite from './celestial/OrbitControlsLite'
 import CelestialScene from './celestial/CelestialScene'
@@ -14,6 +15,7 @@ import NebulaBody from './celestial/NebulaBody'
 import MotionPauseButton from './celestial/MotionPauseButton'
 import CelestialCameraToolbar from './celestial/CelestialCameraToolbar'
 import CelestialDataTable from './celestial/CelestialDataTable'
+import WebGLContextFallback from './celestial/WebGLContextFallback'
 import { handleCameraKeyDown } from './celestial/cameraControls'
 import { TIERS as CELESTIAL_TIERS, formatTierPctRange } from '../../../shared/celestial-tiers.mjs'
 import { TIER_COLORS, TIER_TEXT_COLORS, TIER_EMOJIS, TIER_DESCRIPTIONS, TIER_ORDER } from './celestial/celestialConstants'
@@ -117,22 +119,33 @@ const TierPreview = ({ tier, body }) => {
   const { active, nearView } = useCanvasActive(boxRef)
   const [motionPaused] = useMotionPaused()
   const paused = motionPaused || !active
+  const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery(nearView)
 
   return (
-    <div ref={boxRef} role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-48" style={{ background: CANVAS_BG }}>
-      {nearView && (
-        <Canvas
-          dpr={TIER_CARD_DPR}
-          camera={TIER_CARD_CAMERA}
-          frameloop={paused ? 'demand' : 'always'}
-          gl={TIER_CARD_GL}
-          onCreated={({ gl }) => gl.setClearColor(CANVAS_BG)}
-        >
-          <Suspense fallback={null}>
-            <SingleBodyScene body={body} paused={paused} />
-          </Suspense>
-        </Canvas>
-      )}
+    <div ref={boxRef} className="relative h-48" style={{ background: CANVAS_BG }}>
+      <div role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-full w-full">
+        {nearView && (
+          <Canvas
+            key={canvasKey}
+            dpr={TIER_CARD_DPR}
+            camera={TIER_CARD_CAMERA}
+            frameloop={paused ? 'demand' : 'always'}
+            gl={TIER_CARD_GL}
+            onCreated={({ gl, invalidate }) => {
+              gl.setClearColor(CANVAS_BG)
+              attachCanvas(gl.domElement, () => {
+                gl.setClearColor(CANVAS_BG)
+                invalidate()
+              })
+            }}
+          >
+            <Suspense fallback={null}>
+              <SingleBodyScene body={body} paused={paused} />
+            </Suspense>
+          </Canvas>
+        )}
+      </div>
+      {contextLost && <WebGLContextFallback compact onReload={reloadCanvas} />}
     </div>
   )
 }
@@ -146,6 +159,12 @@ const Systems = () => {
   const { active, nearView } = useCanvasActive(showcaseRef)
   const [motionPaused] = useMotionPaused()
   const paused = motionPaused || !active
+  const {
+    contextLost: showcaseContextLost,
+    canvasKey: showcaseCanvasKey,
+    attachCanvas: attachShowcaseCanvas,
+    reloadCanvas: reloadShowcaseCanvas,
+  } = useWebGLContextRecovery(nearView)
   const selectedBody = TIER_BODIES[view]
 
   const selectView = (nextView) => setSelection(previous => ({ view: nextView, revision: previous.revision + 1 }))
@@ -200,18 +219,23 @@ const Systems = () => {
         aria-label={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial system preview'}
         aria-describedby={summaryId}
         onKeyDown={(event) => handleCameraKeyDown(event, controlsRef, { allowZoom: !selectedBody, onReset: () => selectView(view) })}
-        className="rounded-lg overflow-hidden border border-gray-700 bg-gray-900 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
+        className="relative rounded-lg overflow-hidden border border-gray-700 bg-gray-900 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
         style={{ aspectRatio: '16/9' }}
       >
         {nearView && (
           <Canvas
+            key={showcaseCanvasKey}
             dpr={[1, 1.5]}
             camera={SHOWCASE_CAMERA}
             frameloop={paused ? 'demand' : 'always'}
             gl={{ antialias: false, alpha: false }}
-            onCreated={({ gl }) => {
+            onCreated={({ gl, invalidate }) => {
               gl.setClearColor(CANVAS_BG)
               gl.domElement?.setAttribute?.('aria-describedby', summaryId)
+              attachShowcaseCanvas(gl.domElement, () => {
+                gl.setClearColor(CANVAS_BG)
+                invalidate()
+              })
             }}
           >
             <Suspense fallback={null}>
@@ -232,6 +256,7 @@ const Systems = () => {
             </Suspense>
           </Canvas>
         )}
+        {showcaseContextLost && <WebGLContextFallback onReload={reloadShowcaseCanvas} />}
       </div>
 
       <CelestialDataTable

@@ -13,9 +13,18 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
 vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
-vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => {
+  if (mocks.alertBanner.mode === 'throw') throw new Error('alert banner crashed')
+  return null
+} }))
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
-const mocks = vi.hoisted(() => ({ overview: { mode: 'ok' }, mounts: [], loadLogViewer: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  overview: { mode: 'ok' },
+  alertBanner: { mode: 'ok' },
+  mounts: [],
+  loadLogViewer: vi.fn(),
+  exchangesFail: false,
+}))
 vi.mock('../src/components/LogViewer', () => {
   mocks.loadLogViewer()
   return { default: () => <div>Private gateway logs</div> }
@@ -41,13 +50,18 @@ const fund = (name, pair) => ({ name, pair, productId: pair })
 
 beforeEach(() => {
   mocks.overview.mode = 'ok'
+  mocks.alertBanner.mode = 'ok'
+  mocks.exchangesFail = false
   mocks.mounts.length = 0
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/exchanges',
   ], (url) => {
-    if (url === '/api/exchanges') return Promise.resolve(response({ exchanges: [fund('coinbase', 'BTC-USDC'), fund('coinbase', 'ETH-USDC')] }))
+    if (url === '/api/exchanges') {
+      if (mocks.exchangesFail) return Promise.resolve(Response.json({}, { status: 503 }))
+      return Promise.resolve(response({ exchanges: [fund('coinbase', 'BTC-USDC'), fund('coinbase', 'ETH-USDC')] }))
+    }
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
     return Promise.resolve(response({}))
   })
@@ -86,8 +100,8 @@ it('starts fetching a known route while the session check gates its UI and data'
   expect(await screen.findByRole('heading', { name: 'Operator sign-in' })).toBeTruthy()
 })
 
-it('recovers from a failed route with an alert and a Reload page button', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+it('recovers from a failed route with Try again in-place reset, logging, and a Reload page button', async () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   mocks.overview.mode = 'throw'
   const reload = vi.fn()
   const original = window.location
@@ -96,11 +110,54 @@ it('recovers from a failed route with an alert and a Reload page button', async 
     mount('/')
     await screen.findByText('This page could not be loaded.')
     expect(screen.getByRole('alert')).toBeTruthy()
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining('[RouteErrorBoundary] Route failed:'),
+      expect.any(Error),
+      expect.objectContaining({ componentStack: expect.any(String) }),
+    )
+
+    // Secondary Reload page button still triggers a full reload.
     fireEvent.click(screen.getByRole('button', { name: 'Reload page' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    // Primary Try again resets the boundary in place without reloading.
+    mocks.overview.mode = 'ok'
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Overview page')).toBeTruthy()
     expect(reload).toHaveBeenCalledTimes(1)
   } finally {
     Object.defineProperty(window, 'location', { configurable: true, value: original })
   }
+})
+
+it('catches shell component crashes in ShellErrorBoundary and recovers via Try again', async () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  mocks.alertBanner.mode = 'throw'
+  mount('/')
+  expect(await screen.findByText('Critical Mass hit an unexpected error.')).toBeTruthy()
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(consoleError).toHaveBeenCalledWith(
+    expect.stringContaining('[ShellErrorBoundary] Application shell failed:'),
+    expect.any(Error),
+    expect.objectContaining({ componentStack: expect.any(String) }),
+  )
+
+  mocks.alertBanner.mode = 'ok'
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('Overview page')).toBeTruthy()
+})
+
+it('renders a RetryBanner inside main when funds fail to load on a fund route and recovers on Retry fund list', async () => {
+  mocks.exchangesFail = true
+  mount('/coinbase/BTC-USDC')
+  const main = screen.getByRole('main')
+  const retryButton = await screen.findByRole('button', { name: 'Retry fund list' })
+  expect(main.contains(retryButton)).toBe(true)
+  expect(main.textContent).toContain('Gateway returned 503')
+
+  mocks.exchangesFail = false
+  fireEvent.click(retryButton)
+  expect(await screen.findByText('Regime dashboard coinbase/BTC-USDC')).toBeTruthy()
 })
 
 it('remounts the fund page when the fund changes', async () => {

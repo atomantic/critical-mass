@@ -111,6 +111,8 @@ describe('RegimeDashboard panel errors', () => {
 
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByRole('heading', { name: `${panel} unavailable` })).toBeTruthy()
+    expect(within(alert).queryByText(message)).toBeNull()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Technical details' }))
     expect(within(alert).getByText(message)).toBeTruthy()
     expect(await screen.findByText(healthyPanel)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
