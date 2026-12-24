@@ -125,7 +125,7 @@ test('release tags need smoke tests, then both candidate scans, then the manifes
   assert.match(job(docker, 'scan-candidates'), /^    uses: \.\/\.github\/workflows\/image-security\.yml$/m);
   assert.match(job(docker, 'scan-candidates'), /^      candidate_artifacts: true$/m);
   assert.match(job(docker, 'publish-manifest'), /^    needs: scan-candidates$/m);
-  assert.match(security, /^  schedule:\n    - cron: '[^']+'$/m);
+  assert.match(security, /^  schedule:\n    - cron: '17 6 \* \* 1'$/m);
   assert.match(security, /^  workflow_dispatch:$/m);
   assert.match(security, /^  workflow_call:$/m);
   const scan = job(security, 'scan');
