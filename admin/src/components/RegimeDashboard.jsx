@@ -59,7 +59,7 @@ function ChartPlaceholder({ height, label }) {
   )
 }
 
-function RegimeDashboard({ exchange = 'coinbase', pair }) {
+function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = false }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
   const {
@@ -170,7 +170,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
 
       {(status && !error && !isRunning && !market.lastPrice && !position.totalAsset) ? (
         <>
-          <EmptyRegimeState isDryRun={isDryRun} />
+          <EmptyRegimeState
+            exchange={exchange}
+            pair={pair}
+            isDryRun={isDryRun}
+            lifecycle={status?.lifecycle?.lifecycle}
+            unreachable={unreachable}
+            onStart={onStart}
+            starting={starting}
+          />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
             <PanelErrorBoundary title="Price chart">

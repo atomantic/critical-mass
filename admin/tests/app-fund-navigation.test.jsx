@@ -110,7 +110,7 @@ it('sends unmatched routes to Overview without selecting a fallback fund', async
   expect(screen.queryByRole('navigation', { name: 'Fund views' })).toBeNull()
 })
 
-it('creates a fund from Overview and waits for the shell list before opening Config', async () => {
+it('creates a fund from Overview and waits for the shell list before opening the fund dashboard', async () => {
   let created = false
   let release
   const pending = new Promise(resolve => { release = resolve })
@@ -135,7 +135,7 @@ it('creates a fund from Overview and waits for the shell list before opening Con
   await waitFor(() => expect(created).toBe(true))
   expect(window.location.pathname).toBe('/')
   await act(async () => release(response({ exchanges: [geminiFund, { ...geminiFund, pair: 'ETHUSD', productId: 'ETHUSD' }] })))
-  await screen.findByRole('heading', { name: 'Config for gemini/ETHUSD' }, { timeout: 5000 })
-  expect(window.location.pathname).toBe('/gemini/ETHUSD/config')
+  await screen.findByRole('heading', { name: 'Regime dashboard' }, { timeout: 5000 })
+  expect(window.location.pathname).toBe('/gemini/ETHUSD')
   expect(screen.queryByText(/No configured fund matches/)).toBeNull()
 }, 12000)
