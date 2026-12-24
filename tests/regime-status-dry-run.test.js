@@ -58,9 +58,10 @@ describe('buildStoppedRegimeStatus — dry-run fund (#2648)', () => {
     tmpDir = null;
   });
 
-  const saveLiveState = (overrides = {}) => regimeStateStore.saveRegimeState(
-    { ...regimeStateStore.createInitialRegimePositionState(), totalAsset: 7, realizedPnL: 555, ...overrides },
-    regimeStateStore.createInitialRegimeState(), 'coinbase', null, null, 'BTC-USD');
+  const saveLiveState = (overrides = {}) => regimeStateStore.saveFundRegimeState('coinbase', 'BTC-USD', {
+    position: { ...regimeStateStore.createInitialRegimePositionState(), totalAsset: 7, realizedPnL: 555, ...overrides },
+    regime: regimeStateStore.createInitialRegimeState(),
+  });
 
   const assertLiveNeverRead = () => {
     assert.deepEqual(calls, { liveState: 0, cachedLedger: 0, freshLedger: 0 });

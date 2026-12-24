@@ -917,7 +917,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       // — the new cycle the pending buy landed in, since the filled order's
       // own cycle-1 closed it) -- not only the last one -- so a crash right
       // after it still leaves regime-state.json consistent with the ledger.
-      assert.equal(calls[0], 'cycle-2', 'the first saveRegimeState call must already carry the corrected boundary');
+      assert.equal(calls[0], 'cycle-2', 'the first saveFundRegimeState call must already carry the corrected boundary');
     });
   });
 
