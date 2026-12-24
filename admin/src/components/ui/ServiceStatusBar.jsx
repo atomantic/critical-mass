@@ -2,6 +2,7 @@ const INDICATORS = {
   running: { label: 'Running', dot: 'bg-green-500 motion-safe:animate-pulse', text: 'text-green-400' },
   stopped: { label: 'Stopped', dot: 'bg-gray-500', text: 'text-gray-400' },
   starting: { label: 'Starting', dot: 'bg-amber-500 motion-safe:animate-pulse', text: 'text-amber-400' },
+  loading: { label: 'Loading', dot: 'bg-amber-400 motion-safe:animate-pulse', text: 'text-amber-400' },
   live: { label: 'Live', dot: 'bg-blue-500', text: 'text-blue-400' },
   offline: { label: 'Offline', dot: 'bg-red-500', text: 'text-red-400' },
 }

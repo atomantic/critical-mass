@@ -19,6 +19,7 @@ export default function GatewayAccess() {
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [restartError, setRestartError] = useState('')
+  const [signingOut, setSigningOut] = useState(false)
 
   const handleRestart = async () => {
     setRestartError('')
@@ -62,10 +63,15 @@ export default function GatewayAccess() {
   }
 
   const handleSignOut = async () => {
-    // The server answers 204, so an empty reply is the success case.
-    const result = await apiDelete('/api/auth/session', { allowEmpty: true })
-    if (result.ok) window.location.reload()
-    else notify('error', `Sign out failed: ${result.error}`)
+    setSigningOut(true)
+    try {
+      // The server answers 204, so an empty reply is the success case.
+      const result = await apiDelete('/api/auth/session', { allowEmpty: true })
+      if (result.ok) window.location.reload()
+      else notify('error', `Sign out failed: ${result.error}`)
+    } finally {
+      setSigningOut(false)
+    }
   }
 
   return (
@@ -138,6 +144,7 @@ export default function GatewayAccess() {
             <Button
               type="button"
               onClick={handleSignOut}
+              loading={signingOut}
               variant="secondary" size="compact" className="ml-auto"
             >
               Sign out

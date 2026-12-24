@@ -372,12 +372,52 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
   if (!fundsLoaded && !fundsError) {
     return (
-      <>
-        <PageHeader title="Funds" />
-        <div className="flex items-center justify-center h-64">
-          <LoadingState />
+      <div>
+        <PageHeader title="Funds" className="mb-4" />
+        <LoadingState message="Loading funds..." className="sr-only" />
+        <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="bg-gray-800 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
+              <div className="h-3 w-20 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+              <div className="h-5 w-28 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+              <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            </div>
+          ))}
         </div>
-      </>
+        <div aria-hidden="true" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="bg-gray-800 rounded-lg border border-gray-700 p-4 min-h-80 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="size-7 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-4 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                </div>
+                <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+              </div>
+              <div className="flex gap-2">
+                <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+                <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {Array.from({ length: 4 }, (_, cell) => (
+                  <div key={cell} className="space-y-1.5">
+                    <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                    <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
+                <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     )
   }
 
@@ -406,6 +446,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       )}
 
       {/* Aggregate summary bar */}
+      {(cards.length > 0 || fundsError) && (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
         <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Capital</div>
@@ -484,6 +525,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           ))}
         </div>
       </div>
+      )}
       {unavailableCount > 0 && (
         <div className="text-sm text-amber-300 mb-4" role="status">{plural(unavailableCount, 'fund')} unavailable; excluded from totals.</div>
       )}
@@ -495,7 +537,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Active fund cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <div key={key} className={`bg-gray-800 rounded-lg border ${card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'} p-4`}>
+          <div
+            key={key}
+            className={`bg-gray-800 rounded-lg border ${card.statusUnavailable ? 'border-amber-700' : 'border-gray-700 min-h-80 flex flex-col justify-between'} p-4`}
+          >
             <div className="flex items-center justify-between gap-3">
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
                 {card.exchange} / {card.pair}
@@ -503,6 +548,30 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               {card.statusUnavailable ? <span className="text-xs text-gray-300" role="status">Status unavailable</span>
                 : <LoadingState as="span" message="Loading status…" className="text-xs" />}
             </div>
+            {card.statusPending && !card.statusUnavailable && (
+              <div aria-hidden="true" className="mt-4 space-y-4 flex-1 flex flex-col justify-between">
+                <div className="flex gap-2">
+                  <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+                  <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                  <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  {Array.from({ length: 4 }, (_, cell) => (
+                    <div key={cell} className="space-y-1.5">
+                      <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                      <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+                <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
+                  <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                  <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                </div>
+              </div>
+            )}
             {card.statusUnavailable && (
               <RetryBanner role="group" variant="inline" className="mt-4" onRetry={load} buttonVariant="primary" size="compact" />
             )}
@@ -529,7 +598,16 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
       {cards.length === 0 && !fundsError && (
         <div className="text-center text-gray-400 py-12">
-          No exchanges configured. Add an exchange to get started.
+          <p>No exchanges configured. Add an exchange to get started.</p>
+          <Button
+            onClick={onAddFund}
+            variant="primary"
+            size="compact"
+            className="mt-4 font-medium"
+            title="Create a new trading fund on a supported exchange"
+          >
+            + Add Fund
+          </Button>
         </div>
       )}
     </div>

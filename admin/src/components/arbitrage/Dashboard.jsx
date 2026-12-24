@@ -1,4 +1,5 @@
 import RetryBanner from '../ui/RetryBanner'
+import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -72,7 +73,7 @@ async function readMonitor(options) {
   }
 }
 
-function OpportunityCard({ alert, onDismiss }) {
+function OpportunityCard({ alert, onDismiss, dismissing = false }) {
   const m = alert.current || {}
   const isOpportunity = alert.type === 'opportunity'
   const open = alert.status === 'open'
@@ -103,7 +104,7 @@ function OpportunityCard({ alert, onDismiss }) {
           )}
         </div>
         {!alert.dismissed && (
-          <Button onClick={() => onDismiss(alert.id)} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
+          <Button onClick={() => onDismiss(alert.id)} loading={dismissing} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
         )}
       </div>
       <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-sm">
@@ -230,6 +231,7 @@ export default function ArbitrageDashboard() {
   const confirmedConfig = useRef(null)
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
+  const [dismissingIds, setDismissingIds] = useState(() => new Set())
 
   const { data, error: loadError, reload: refresh, setData } = useOwnedResource(readMonitor, {
     events: EVENTS,
@@ -281,9 +283,23 @@ export default function ArbitrageDashboard() {
   }
 
   const handleDismiss = async (id) => {
-    const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
-    if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
-    await refresh()
+    setDismissingIds(prev => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+    try {
+      const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
+      if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
+      await refresh()
+    } finally {
+      setDismissingIds(prev => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
   }
 
   const handleClearHistory = async () => {
@@ -359,95 +375,135 @@ export default function ArbitrageDashboard() {
 
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <ServiceStatusBar
-          serviceState={status?.running ? 'running' : 'stopped'}
-          serviceLabel={!status ? 'Loading...' : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
+          serviceState={!status ? (loadError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}
+          serviceLabel={!status ? (loadError ? 'Unavailable' : 'Loading') : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
           connectionState={connected ? 'live' : 'offline'}
           actionsClassName="ml-auto"
           actions={<>
-            <Button onClick={handlePoll} disabled={!enabled || polling} variant="primary" size="compact" touchTarget="always">
-              {polling ? 'Polling...' : 'Poll now'}
+            <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
+              Poll now
             </Button>
-            <Button onClick={toggleEnabled} disabled={!config || configWriting || saving || toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+            <Button onClick={toggleEnabled} disabled={!config || configWriting || saving} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
               {enabled ? 'Disable monitor' : 'Enable monitor'}
             </Button>
           </>}
         >
-          {status && (
+          {status ? (
             <div className="text-sm text-gray-400 flex flex-wrap gap-x-4">
               <span>Polls: {status.pollCount}</span>
               <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
               {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
-          )}
+          ) : !loadError ? (
+            <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
+              <div className="h-4 w-16 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+              <div className="h-4 w-20 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+              <div className="h-4 w-28 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+              <div className="h-4 w-24 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+            </div>
+          ) : null}
         </ServiceStatusBar>
       </div>
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
+        {!alerts && !loadError && <LoadingState variant="card" message="Loading open opportunities..." />}
         {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
-        {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+        {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
       </section>
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white">Venues</h2>
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {(status?.venues || []).map(v => (
-            <VenueCard key={v.id} status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
-          ))}
-        </div>
+        {!status && !loadError ? (
+          <div role="status" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <span className="sr-only">Loading venues...</span>
+            {Array.from({ length: 4 }, (_, index) => (
+              <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                </div>
+                <div className="space-y-2.5">
+                  <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                  <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {(status?.venues || []).map(v => (
+              <VenueCard key={v.id} status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+            ))}
+          </div>
+        )}
       </section>
 
       {openDislocations.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
           <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-          {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+          {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
         </section>
       )}
 
-      {draft && (
+      {(draft || !loadError) && (
         <section className="bg-gray-800 rounded-lg p-4 border border-gray-700">
           <h2 className="text-lg font-semibold text-white mb-4">Alert settings</h2>
-          <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {SETTINGS_FIELDS.map(({ key, label, step }) => (
-                <FormInput key={key} label={label} type="number" rawNumber step={step} value={draft[key]}
-                  onChange={value => setField(key, value)} />
+          {draft ? (
+            <>
+              <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {SETTINGS_FIELDS.map(({ key, label, step }) => (
+                    <FormInput key={key} label={label} type="number" rawNumber step={step} value={draft[key]}
+                      onChange={value => setField(key, value)} />
+                  ))}
+                  <DurationInput
+                    label="Poll every"
+                    value={draft.pollIntervalMs}
+                    onChange={value => setField('pollIntervalMs', value)}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {Object.entries(draft.venues || {}).map(([id, v]) => {
+                    const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
+                    return (
+                      <FormFieldset
+                        key={id}
+                        variant="card"
+                        padding="p-2"
+                        legend={venueLabel}
+                        className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
+                        legendClassName="text-white"
+                      >
+                        <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
+                          <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
+                          <span className="text-white">Enabled</span>
+                        </label>
+                        <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
+                          onChange={value => editVenue(id, 'takerFeeBps', value)}
+                          className="grid grid-cols-[auto_5rem] items-center gap-2" />
+                      </FormFieldset>
+                    )
+                  })}
+                </div>
+                <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
+              </fieldset>
+              <SaveBar className="mt-4" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
+                onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
+            </>
+          ) : (
+            <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <span className="sr-only">Loading alert settings...</span>
+              {Array.from({ length: 8 }, (_, index) => (
+                <div key={index} aria-hidden="true" className="space-y-2">
+                  <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                </div>
               ))}
-              <DurationInput
-                label="Poll every"
-                value={draft.pollIntervalMs}
-                onChange={value => setField('pollIntervalMs', value)}
-              />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {Object.entries(draft.venues || {}).map(([id, v]) => {
-                const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
-                return (
-                  <FormFieldset
-                    key={id}
-                    variant="card"
-                    padding="p-2"
-                    legend={venueLabel}
-                    className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
-                    legendClassName="text-white"
-                  >
-                    <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
-                      <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
-                      <span className="text-white">Enabled</span>
-                    </label>
-                    <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
-                      onChange={value => editVenue(id, 'takerFeeBps', value)}
-                      className="grid grid-cols-[auto_5rem] items-center gap-2" />
-                  </FormFieldset>
-                )
-              })}
-            </div>
-            <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
-          </fieldset>
-          <SaveBar className="mt-4" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
-            onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
+          )}
         </section>
       )}
 
@@ -469,8 +525,9 @@ export default function ArbitrageDashboard() {
           <h2 className="text-lg font-semibold text-white">History</h2>
           {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
         </div>
+        {!alerts && !loadError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
         {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-        {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+        {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
       </section>
 
       {dismissed.length > 0 && (

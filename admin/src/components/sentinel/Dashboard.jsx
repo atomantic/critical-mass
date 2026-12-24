@@ -195,6 +195,7 @@ export default function SentinelDashboard() {
   // New feed form
   const [newFeedName, setNewFeedName] = useState('')
   const [newFeedUrl, setNewFeedUrl] = useState('')
+  const [dismissingIds, setDismissingIds] = useState(() => new Set())
 
   const { data: status, error: statusError, reload: fetchStatus, setData: setStatus, invalidate: invalidateStatus } = useOwnedResource(async options => {
     const result = await apiGet('/api/sentinel/status', options)
@@ -255,9 +256,23 @@ export default function SentinelDashboard() {
   }
 
   const handleDismiss = async (alertId) => {
-    if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
-      setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
-      fetchStatus()
+    setDismissingIds(prev => {
+      const next = new Set(prev)
+      next.add(alertId)
+      return next
+    })
+    try {
+      if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
+        setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
+        fetchStatus()
+      }
+    } finally {
+      setDismissingIds(prev => {
+        if (!prev.has(alertId)) return prev
+        const next = new Set(prev)
+        next.delete(alertId)
+        return next
+      })
     }
   }
 
@@ -596,6 +611,7 @@ export default function SentinelDashboard() {
                   {!alert.dismissed && (
                     <Button
                       onClick={() => handleDismiss(alert.id)}
+                      loading={dismissingIds.has(alert.id)}
                       variant="quiet" size="xs" touchTarget="always" className="shrink-0"
                       title="Dismiss"
                     >
