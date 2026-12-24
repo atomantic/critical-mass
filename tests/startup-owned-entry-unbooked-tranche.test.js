@@ -37,7 +37,7 @@ websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
-const { saveRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
+const { saveFundRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 const fs = require('fs');
 const path = require('path');
@@ -104,23 +104,26 @@ const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
   seed.persist();
   const totalAsset = bodies.reduce((sum, b) => sum + b.assetQty, 0);
   const totalCostBasis = bodies.reduce((sum, b) => sum + b.costBasis, 0);
-  saveRegimeState({
-    ...require('../src/regime/regime-state-store').createInitialRegimePositionState(),
-    totalAsset,
-    totalCostBasis,
-    avgCostBasis: totalAsset > 0 ? totalCostBasis / totalAsset : 0,
-    assetOnOrder: bodies.reduce((sum, b) => sum + b.assetOnOrder, 0),
-    cycleBuys: 1,
-    cyclesCompleted: 0,
-    realizedPnL: 0,
-    realizedAssetPnL: 0,
-    lastEntryPrice: PRICE,
-    lastEntryTime: Date.now() - 45000,
-    activeCycleId: seed.getCurrentCycleId(),
-    celestialBodies: bodies,
-    pendingEntryOrders: entry ? [entry] : [],
-    ...(rung && { ladderActive: true, pendingLadderOrders: [rung] }),
-  }, null, EXCHANGE, null, null, pair);
+  saveFundRegimeState(EXCHANGE, pair, {
+    position: {
+      ...require('../src/regime/regime-state-store').createInitialRegimePositionState(),
+      totalAsset,
+      totalCostBasis,
+      avgCostBasis: totalAsset > 0 ? totalCostBasis / totalAsset : 0,
+      assetOnOrder: bodies.reduce((sum, b) => sum + b.assetOnOrder, 0),
+      cycleBuys: 1,
+      cyclesCompleted: 0,
+      realizedPnL: 0,
+      realizedAssetPnL: 0,
+      lastEntryPrice: PRICE,
+      lastEntryTime: Date.now() - 45000,
+      activeCycleId: seed.getCurrentCycleId(),
+      celestialBodies: bodies,
+      pendingEntryOrders: entry ? [entry] : [],
+      ...(rung && { ladderActive: true, pendingLadderOrders: [rung] }),
+    },
+    regime: null,
+  });
 };
 
 /**

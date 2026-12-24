@@ -324,7 +324,7 @@ describe('buildStoppedRegimeStatus — disk-backed (requireExistingState + real 
       realizedPnL: -1, // stale — the real fill ledger below says otherwise
       realizedAssetPnL: -1,
     };
-    regimeStateStore.saveRegimeState(position, regimeStateStore.createInitialRegimeState(), 'coinbase', null, null, 'BTC-USD');
+    regimeStateStore.saveFundRegimeState('coinbase', 'BTC-USD', { position, regime: regimeStateStore.createInitialRegimeState() });
 
     const { createFillLedger } = fillLedgerModule;
     const ledger = createFillLedger('coinbase', 'BTC-USD', 'BTC-USD');

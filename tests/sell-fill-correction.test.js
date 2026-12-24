@@ -55,9 +55,12 @@ const seedBookedSell = () => {
   ledger.claimCapitalCredit('sell', 0.02);
   ledger.persist();
 
-  regimeStateStore.saveRegimeState({ ...regimeStateStore.createInitialRegimePositionState(),
-    activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
-    celestialBodies: [], appliedSellCorrections: [] }, regimeStateStore.createInitialRegimeState(), EXCHANGE, null, null, PAIR);
+  regimeStateStore.saveFundRegimeState(EXCHANGE, PAIR, {
+    position: { ...regimeStateStore.createInitialRegimePositionState(),
+      activeCycleId: cycleId, realizedPnL: 5, realizedAssetPnL: 0,
+      celestialBodies: [], appliedSellCorrections: [] },
+    regime: regimeStateStore.createInitialRegimeState(),
+  });
   return ledger;
 };
 
