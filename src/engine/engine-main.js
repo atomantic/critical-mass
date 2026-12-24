@@ -259,10 +259,10 @@ const runEngine = ({ proc = process } = {}) => {
       regimeEngines.delete(key);
       invalidateStandaloneLedger(exchange, pair);
       manualTradeStores.delete(fundKey(exchange, pair));
-      // Free the chart buffer (with its setInterval) and the market data
+      // Free the chart buffer (with its periodic timers) and the market data
       // service so we don't leak memory for dead funds. Operator can reopen
       // and start the fund again later — both will be re-created on demand.
-      removeChartDataBuffer(exchange, pair);
+      await removeChartDataBuffer(exchange, pair);
       stopMarketDataService(exchange, pair);
       saveRegimeRunningFlag(exchange, pair, false);
       ioProxy.emit('regime:closed', { exchange, pair, isDryRun: engine.isDryRun });
@@ -325,7 +325,7 @@ const runEngine = ({ proc = process } = {}) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_STOP_ALL, createEngineStopAllHandler({
     regimeEngines, cancelStarts, drainPendingWrites,
     stopMarketServices: stopAllMarketDataServices, drainMarketStarts: drainMarketDataStarts,
-    clearCaches: () => { removeAllChartDataBuffers(); standaloneLedgers.clear(); manualTradeStores.clear(); },
+    clearCaches: async () => { await removeAllChartDataBuffers(); standaloneLedgers.clear(); manualTradeStores.clear(); },
     getMaintenance: getEngineMaintenance, setQuiescing: setEngineRestoreQuiescing,
     logger: engineLogger, label: fundLabel, setRunningFlag: saveRegimeRunningFlag,
   }));

@@ -745,7 +745,12 @@ describe('long-term bias hot-reload', () => {
     const regime = createMacroRegime('test', config, exchangeAdapterFixture(adapter), 'HOT-RELOAD-USDC');
     t.after(() => regime.stop());
     regime.start();
-    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const { drainPendingWrites } = require('../src/storage/pending-writes');
+    const settle = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      await drainPendingWrites(5_000);
+      await new Promise(resolve => setImmediate(resolve));
+    };
     // Days of history requested from call `from` on (the store fetches in 300-day pages).
     const requestedDays = (from) => {
       const calls = history.mock.calls.slice(from);

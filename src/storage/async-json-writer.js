@@ -26,11 +26,12 @@ const { trackPendingWrite } = require('./pending-writes');
  * Default durable async JSON payload writer.
  * @param {string} filepath
  * @param {string} payload
+ * @param {{ mode?: number }} [options]
  * @returns {Promise<void>}
  */
-const defaultWritePayload = async (filepath, payload) => {
+const defaultWritePayload = async (filepath, payload, options) => {
   await fs.promises.mkdir(path.dirname(filepath), { recursive: true });
-  await atomicWrite(filepath, payload);
+  await atomicWrite(filepath, payload, options);
 };
 
 /**
@@ -39,13 +40,20 @@ const defaultWritePayload = async (filepath, payload) => {
  *   writePayload?: (filepath: string, payload: string) => Promise<void>,
  *   labelPrefix?: string,
  *   onError?: (err: Error, filepath: string) => void,
+ *   space?: number | string | null,
+ *   mode?: number,
  * }} [options]
  */
 const createAsyncJsonWriter = ({
-  writePayload = defaultWritePayload,
+  writePayload,
   labelPrefix = 'json-write',
   onError,
+  space = 2,
+  mode,
 } = {}) => {
+  const writeOptions = mode !== undefined ? { mode } : undefined;
+  const persistPayload = writePayload
+    ?? ((filepath, payload) => defaultWritePayload(filepath, payload, writeOptions));
   /** @type {Map<string, FileQueue>} */
   const queues = new Map();
 
@@ -64,7 +72,7 @@ const createAsyncJsonWriter = ({
           entry.pendingPayload = null;
           entry.pendingOnError = null;
           try {
-            await writePayload(filepath, payload);
+            await persistPayload(filepath, payload);
             entry.lastError = null;
           } catch (err) {
             entry.lastError = err;
@@ -93,7 +101,7 @@ const createAsyncJsonWriter = ({
    * @param {{ onError?: (err: Error, filepath: string) => void }} [options]
    */
   const enqueue = (filepath, data, options) => {
-    const payload = JSON.stringify(data, null, 2);
+    const payload = space ? JSON.stringify(data, null, space) : JSON.stringify(data);
     let entry = queues.get(filepath);
     if (!entry) {
       entry = {
