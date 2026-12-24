@@ -272,7 +272,7 @@ function AppContent() {
                         exchange={currentExchange}
                         pair={currentPair}
                         onStart={fundActions.start}
-                        starting={fundActions.pendingAction === 'start'}
+                        starting={fundActions.pendingAction === 'start' || fundActions.pendingAction === 'stop'}
                       />
                     } />
                     <Route path={routePaths.transactions} element={

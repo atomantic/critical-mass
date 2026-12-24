@@ -8,6 +8,7 @@ import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
+import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
@@ -368,7 +369,6 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, new Map())
   const quoteGroups = [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
   const mixed = quoteGroups.length > 1
-  const firstUnavailable = cards.find(c => c.statusUnavailable || c.stale)
 
   if (!fundsLoaded && !fundsError) {
     return (
@@ -490,40 +490,26 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {unavailableCount > 0 && availableCards.length === 0 && (
         <section
           aria-label="Unavailable funds notice"
-          role="status"
           className="mb-6 bg-gray-800 border border-gray-700 border-l-4 border-l-amber-500 rounded-lg px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
         >
           <div>
-            <h2 className="text-sm font-semibold text-amber-300">
+            <h2 role="status" className="text-sm font-semibold text-amber-300">
               {plural(unavailableCount, 'fund')} unavailable — totals hidden until live status loads
             </h2>
-            <ol className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-gray-300">
-              <li className="flex items-center gap-1.5">
-                <span className="text-amber-400 font-medium">1.</span>
-                <span>Connect exchange API keys</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="text-amber-400 font-medium">2.</span>
-                <span>Review fund config</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="text-amber-400 font-medium">3.</span>
-                <span>Start engine (dry-run or live)</span>
-              </li>
-            </ol>
+            <p className="mt-1 text-xs text-gray-300">
+              Could not reach the exchange engine or gateway for these funds. Verify the processes are running, then retry.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Button variant="primary" size="compact" className="font-medium" onClick={load}>
               Retry All
             </Button>
-            {firstUnavailable && (
-              <Link
-                to={`/${firstUnavailable.exchange}/${firstUnavailable.pair}/keys`}
-                className="inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-sm font-medium px-3 py-1.5 transition-colors"
-              >
-                Check API Keys
-              </Link>
-            )}
+            <Link
+              to="/gateway/logs"
+              className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-sm font-medium px-3 py-1.5 transition-colors`}
+            >
+              Gateway logs
+            </Link>
           </div>
         </section>
       )}
@@ -557,14 +543,6 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 onRetry={load}
                 buttonVariant="secondary"
                 size="compact"
-                actions={
-                  <Link
-                    to={`/${card.exchange}/${card.pair}`}
-                    className="text-xs text-gray-400 hover:text-gray-200 transition-colors px-2 py-1"
-                  >
-                    Open setup
-                  </Link>
-                }
               />
             )}
           </Card>

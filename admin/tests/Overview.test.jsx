@@ -331,16 +331,15 @@ describe('Overview read failures', () => {
   it('hides zeroed KPI tiles and shows a single primary Retry All banner when all funds are unavailable', async () => {
     replyToApi.mockImplementation(async () => Response.json({}, { status: 503 }))
     renderOverview()
-    const notice = await screen.findByRole('status', { name: 'Unavailable funds notice' })
-    expect(within(notice).getByText(/2 funds unavailable — totals hidden until live status loads/)).toBeTruthy()
-    expect(within(notice).getAllByRole('listitem')).toHaveLength(3)
+    const notice = await screen.findByRole('region', { name: 'Unavailable funds notice' })
+    expect(within(notice).getByRole('status').textContent).toContain('2 funds unavailable — totals hidden until live status loads')
     expect(screen.queryByText('Capital')).toBeNull()
     expect(screen.queryByText('Unrealized P&L')).toBeNull()
     expect(screen.queryByText('$0.00')).toBeNull()
 
     const retryAll = within(notice).getByRole('button', { name: 'Retry All' })
     expect(retryAll.className).toContain('bg-blue-600')
-    expect(within(notice).getByRole('link', { name: 'Check API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
+    expect(within(notice).getByRole('link', { name: 'Gateway logs' }).getAttribute('href')).toBe('/gateway/logs')
 
     const cardRetries = screen.getAllByRole('button', { name: 'Retry' })
     expect(cardRetries).toHaveLength(2)
@@ -348,8 +347,6 @@ describe('Overview read failures', () => {
       expect(button.className).toContain('bg-gray-700')
       expect(button.className).not.toContain('bg-blue-600')
     }
-    const setupLinks = screen.getAllByRole('link', { name: 'Open setup' })
-    expect(setupLinks.map(link => link.getAttribute('href'))).toEqual(['/coinbase/BTC-USDC', '/gemini/ETH-USDC'])
   })
 
   it('marks a failed fund unavailable, excludes it from totals, and retries the status read', async () => {

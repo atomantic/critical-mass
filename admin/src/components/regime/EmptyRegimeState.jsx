@@ -3,8 +3,9 @@ import { Link } from '../../lib/router'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiGet } from '../../utils/apiClient'
 import Button from '../ui/Button'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 
-export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, onStart, starting = false }) {
+export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, unreachable = false, onStart, starting = false }) {
   const keysUrl = exchange ? `/api/${exchange}/keys` : null
   const { data: storedKeys, loading: keysLoading, error: keysError } = useOwnedResource(async options => {
     const result = await apiGet(keysUrl, { ...options, allowEmpty: true })
@@ -14,7 +15,8 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
 
   const keysConfigured = Boolean(storedKeys?.configured)
   const basePath = exchange && pair ? `/${exchange}/${pair}` : null
-  const canStart = Boolean(onStart) && lifecycle !== 'closed'
+  const isClosed = lifecycle === 'closed'
+  const canStart = Boolean(onStart) && !unreachable && !isClosed
 
   const keyBadge = keysLoading
     ? { label: 'Checking…', className: 'bg-gray-700 text-gray-300' }
@@ -45,7 +47,11 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
           <p className="text-lg font-medium text-white">Regime Engine is not running</p>
           <p className="text-sm text-gray-400 mt-2">
             The regime engine uses volatility-driven entries instead of fixed intervals.
-            {isDryRun ? (
+            {isClosed ? (
+              ' This fund is closed — reopen it from the fund header when you are ready to trade again.'
+            ) : unreachable ? (
+              ' The exchange engine process is currently unreachable — check Gateway logs or wait for it to reconnect.'
+            ) : isDryRun ? (
               <span className="block mt-1 text-purple-300">
                 Dry-run mode is enabled — trades will be simulated against live data. Press Start below or in the header to begin.
               </span>
@@ -72,7 +78,7 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
             {basePath && (
               <Link
                 to={`${basePath}/keys`}
-                className="shrink-0 inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors"
+                className={`shrink-0 min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors`}
               >
                 API Keys
               </Link>
@@ -92,7 +98,7 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
             {basePath && (
               <Link
                 to={`${basePath}/config`}
-                className="shrink-0 inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors"
+                className={`shrink-0 min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors`}
               >
                 Config
               </Link>
@@ -106,9 +112,13 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
                 <span className="text-sm font-medium text-white">Start Engine</span>
               </div>
               <p className="text-xs text-gray-400 mt-1">
-                {isDryRun
-                  ? 'Start simulated trading against live market data.'
-                  : 'Start the regime engine to begin placing adaptive orders.'}
+                {isClosed
+                  ? 'Reopen this fund from the header before starting the engine.'
+                  : unreachable
+                    ? 'Engine process is unreachable right now. Wait for it to reconnect or check Gateway logs.'
+                    : isDryRun
+                      ? 'Start simulated trading against live market data.'
+                      : 'Start the regime engine to begin placing adaptive orders.'}
               </p>
             </div>
             {canStart && (

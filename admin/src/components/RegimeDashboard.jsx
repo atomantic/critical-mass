@@ -16,7 +16,6 @@ import StoppedBanner from './regime/StoppedBanner'
 import { useToast } from './useToast'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
-import { apiPost, describeMutationFailure } from '../utils/apiClient'
 import RegimePriceChart from './charts/RegimePriceChart'
 import VolatilityChart from './charts/VolatilityChart'
 import RegimeTimeline from './charts/RegimeTimeline'
@@ -63,7 +62,6 @@ function ChartPlaceholder({ height, label }) {
 function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = false }) {
   const pairQuery = buildPairQuery(pair)
   const { addToast } = useToast()
-  const [localStarting, setLocalStarting] = useState(false)
   const {
     status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
@@ -105,20 +103,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const closeRollUp = useCallback(() => setRollUpConfirm(null), [setRollUpConfirm])
   const closeSplitTp = useCallback(() => setSplitTp(null), [setSplitTp])
   const closeConvertConfirm = useCallback(() => setShowConvertConfirm(false), [setShowConvertConfirm])
-  const handleFallbackStart = useCallback(async () => {
-    if (localStarting) return
-    setLocalStarting(true)
-    try {
-      const result = await apiPost(`/api/${exchange}/regime/start${pairQuery}`, undefined, { allowEmpty: true })
-      if (result.ok) {
-        await fetchStatus()
-      } else {
-        addToast({ type: 'error', title: 'Failed to start regime engine', message: describeMutationFailure(result) })
-      }
-    } finally {
-      setLocalStarting(false)
-    }
-  }, [localStarting, exchange, pairQuery, fetchStatus, addToast])
 
   const hasStatus = Boolean(status)
   const statusSilent = Boolean(status?.statusSilent)
@@ -191,8 +175,9 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             pair={pair}
             isDryRun={isDryRun}
             lifecycle={status?.lifecycle?.lifecycle}
-            onStart={onStart ?? handleFallbackStart}
-            starting={onStart ? starting : localStarting}
+            unreachable={unreachable}
+            onStart={onStart}
+            starting={starting}
           />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
