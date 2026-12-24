@@ -482,3 +482,80 @@ describe('owned AI provider routes', () => {
     }
   });
 });
+
+describe('providerStore.chat() timeout and abort composition', () => {
+  const provider = {
+    id: 'fixture',
+    type: 'api',
+    endpoint: 'https://api.example.invalid/v1',
+    apiKey: 'sk-chat-secret-key',
+    enabled: true,
+  };
+
+  /** Wait until `init.signal` aborts, then reject with its reason. */
+  const stalledFetch = () => {
+    /** @type {AbortSignal[]} */
+    const signals = [];
+    let markEntered;
+    const entered = new Promise((resolve) => { markEntered = resolve; });
+    /** @type {typeof fetch} */
+    const fetchImpl = async (_input, init) => {
+      const signal = init?.signal;
+      if (signal) signals.push(signal);
+      markEntered();
+      return new Promise((_resolve, reject) => {
+        if (!signal) return;
+        if (signal.aborted) return reject(signal.reason);
+        // Mirror an open socket: AbortSignal.timeout() uses an unref'd timer.
+        const keepAlive = setInterval(() => {}, 1000);
+        signal.addEventListener('abort', () => {
+          clearInterval(keepAlive);
+          reject(signal.reason);
+        }, { once: true });
+      });
+    };
+    return { fetchImpl, signals, entered };
+  };
+
+  it('aborts a stalled chat request with TimeoutError when timeoutMs elapses', async () => {
+    const { fetchImpl, signals } = stalledFetch();
+    const store = createProviderStore({ dataDir: os.tmpdir(), fetchImpl });
+    const result = await store.chat({
+      provider,
+      model: 'm1',
+      messages: [{ role: 'user', content: 'ping' }],
+      timeoutMs: 25,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, null);
+    assert.equal(result.content, null);
+    assert.equal(result.kind, 'request');
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true);
+    assert.equal(signals[0].reason?.name, 'TimeoutError');
+    assert.match(result.error, /aborted due to timeout/i);
+  });
+
+  it('composes a caller AbortSignal with the timeout signal and scrubs secrets on abort', async () => {
+    const { fetchImpl, signals, entered } = stalledFetch();
+    const store = createProviderStore({ dataDir: os.tmpdir(), fetchImpl });
+    const caller = new AbortController();
+    const pending = store.chat({
+      provider,
+      model: 'm1',
+      messages: [{ role: 'user', content: 'ping' }],
+      timeoutMs: 60_000,
+      signal: caller.signal,
+    });
+    await entered;
+    caller.abort(new Error(`cancelled with ${provider.apiKey}`));
+    const result = await pending;
+    assert.equal(result.ok, false);
+    assert.equal(result.status, null);
+    assert.equal(result.content, null);
+    assert.equal(result.kind, 'request');
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true);
+    assert.equal(result.error, 'cancelled with [REDACTED]');
+  });
+});

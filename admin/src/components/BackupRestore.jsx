@@ -12,6 +12,7 @@ import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import ConfirmDialog from './ui/ConfirmDialog'
+import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
@@ -212,15 +213,13 @@ function BackupRestore() {
     setDeleting(filename)
     try {
       const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
-      if (result.ok) {
-        notify('success', `Deleted ${filename}`)
-        reload()
-      } else {
-        notify('error', `Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
+      if (!result.ok) {
+        throw new Error(`Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
       }
+      notify('success', `Deleted ${filename}`)
+      reload()
     } finally {
       setDeleting(null)
-      setDeleteConfirm(null)
     }
   }
 
@@ -316,20 +315,19 @@ function BackupRestore() {
       <PageHeader title="Backups" />
       {/* Delete backup confirmation dialog */}
       {deleteConfirm && (
-        <ConfirmDialog
+        <DestructiveConfirmation
           id="delete-backup"
           title="Delete Backup"
-          description={<>Permanently delete backup <span className="font-mono text-yellow-400">{deleteConfirm.filename}</span>?</>}
           confirmLabel="Delete Backup"
           busyLabel="Deleting…"
-          busy={deleting}
           onClose={() => setDeleteConfirm(null)}
           onConfirm={handleExecuteDelete}
         >
-          <p className="text-gray-400 text-xs mb-4">
+          <p>Permanently delete backup <span className="font-mono text-yellow-400">{deleteConfirm.filename}</span>?</p>
+          <p className="mt-2 text-xs text-gray-400">
             Size: <span className="font-mono">{formatBytes(deleteConfirm.sizeBytes || 0)}</span>. This action cannot be undone.
           </p>
-        </ConfirmDialog>
+        </DestructiveConfirmation>
       )}
 
       {fundStateRestoreConfirm && (
@@ -439,7 +437,14 @@ function BackupRestore() {
           </div>
 
         </fieldset>
-        <SaveBar className="mt-6" dirty={dirty} saving={saving} onSave={submit} onDiscard={reset} saveLabel="Save Settings" saveWhenClean />
+        <SaveBar
+          className="mt-6 pt-4 border-t border-gray-700 justify-end"
+          dirty={dirty}
+          saving={saving}
+          onSave={submit}
+          onDiscard={reset}
+          saveLabel="Save Settings"
+        />
       </Card>
 
       {/* Manual Backup */}

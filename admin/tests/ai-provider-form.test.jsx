@@ -72,7 +72,7 @@ it('marks legacy CLI providers unavailable and permits explicit API conversion o
     activeProvider: 'legacy',
   })
   render(<Providers />)
-  const legacy = within((await screen.findByRole('heading', { name: 'Old CLI' })).closest('.rounded-xl'))
+  const legacy = within((await screen.findByRole('heading', { name: 'Old CLI' })).closest('.rounded-lg'))
   expect(legacy.getByRole('status').textContent).toMatch(/CLI providers are unsupported/)
   expect(legacy.queryByRole('button', { name: /^(Test|Enable|Disable|Set Default)$/ })).toBeNull()
   expect(legacy.getByRole('button', { name: 'Delete' })).toBeTruthy()

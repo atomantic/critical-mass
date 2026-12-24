@@ -300,7 +300,7 @@ describe('startup recovery step boundaries (#1006)', () => {
 // phases reprice or place orders. A failed price read stops at that public
 // dependency boundary and must leave the durable saved position untouched.
 describe('startup recovered position reconciliation', () => {
-  const { saveRegimeState } = require('../src/regime/regime-state-store');
+  const { saveFundRegimeState } = require('../src/regime/regime-state-store');
 
   it('starts successfully and warns once when stored settings disabled celestial bodies', async (t) => {
     const warnings = t.mock.method(console, 'warn', () => {});
@@ -355,7 +355,7 @@ describe('startup recovered position reconciliation', () => {
         activeTpOrderId: 'saved-tp', lastTpPrice: 2050,
         lastEntryPrice: 1900, lastEntryTime: 1234, anchorPrice: 1800,
         originalCapital: 1000 };
-      saveRegimeState(saved, null, 'coinbase', null, null, pair);
+      saveFundRegimeState('coinbase', pair, { position: saved, regime: null });
       const statePath = path.join(isolatedData.fundDir('coinbase', pair), 'regime-state.json');
       const durableBefore = fs.readFileSync(statePath, 'utf8');
       // The startup position is the ledger's current-cycle rebuild. Pin the

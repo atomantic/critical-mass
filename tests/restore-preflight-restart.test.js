@@ -27,7 +27,6 @@ const { ledgerOf } = require('./helpers/ledger-fixture');
 const { buildConfigSnapshot } = require('../src/config/config-snapshot');
 const {
   createBackup,
-  createFundStateBackup,
   inspectBackup,
   stageRestore,
   applyStagedAsync,
@@ -35,6 +34,7 @@ const {
   restoreFundStateBackupAsync,
   MANIFEST_FILENAME,
 } = require('../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 
 
 const silentLogger = { info: () => {}, warn: () => {}, error: () => {} };
@@ -311,7 +311,7 @@ describe('restoring one fund', () => {
     fs.writeFileSync(baseConfigFile, JSON.stringify(config));
     const ledger = path.join(fundDir, 'fill-ledger.json');
     fs.writeFileSync(ledger, JSON.stringify(ledgerOf('snapshot')));
-    const snapshot = createFundStateBackup({ paths: { dataDir: DATA_DIR, baseConfigFile } });
+    const snapshot = await createFundStateBackupAsync({ paths: { dataDir: DATA_DIR, baseConfigFile } });
     assert.equal(snapshot.success, true, snapshot.error);
     fs.writeFileSync(ledger, JSON.stringify(ledgerOf('later')));
 
@@ -625,7 +625,7 @@ describe('full restore stages and validates before quiescence', () => {
     it('refuses hourly and full restores onto a fund with a publishing import journal', async () => {
       const install = makeInstall('dest', BASE);
       seedAccounting(install);
-      const snapshot = createFundStateBackup({ paths: install.paths });
+      const snapshot = await createFundStateBackupAsync({ paths: install.paths });
       assert.equal(snapshot.success, true, snapshot.error);
       const archive = await createBackup({ paths: install.paths });
       assert.equal(archive.success, true, archive.error);
@@ -1320,7 +1320,7 @@ describe('full restore stages and validates before quiescence', () => {
     const install = makeInstall('dest', BASE);
     const liveLedger = path.join(install.dataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json');
     writeJson(liveLedger, ledgerOf('working'));
-    const created = createFundStateBackup({ paths: install.paths });
+    const created = await createFundStateBackupAsync({ paths: install.paths });
     assert.equal(created.success, true, created.error);
     writeJson(path.join(install.dataDir, 'backups', 'fund-state', created.snapshotId, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), { fills: [] });
     const before = fs.readFileSync(liveLedger, 'utf8');
@@ -1352,7 +1352,7 @@ describe('full restore stages and validates before quiescence', () => {
   it('refuses an incomplete hourly snapshot before maintenance or stop-all (#1703)', async () => {
     const install = makeInstall('dest', BASE);
     writeJson(path.join(install.dataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), ledgerOf('synthetic'));
-    const created = createFundStateBackup({ paths: install.paths });
+    const created = await createFundStateBackupAsync({ paths: install.paths });
     assert.equal(created.success, true, created.error);
     fs.unlinkSync(path.join(install.dataDir, 'backups', 'fund-state', created.snapshotId, 'coinbase', 'ETH-USDC', 'fill-ledger.json'));
     const calls = [];

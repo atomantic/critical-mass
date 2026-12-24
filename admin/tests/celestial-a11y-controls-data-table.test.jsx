@@ -43,7 +43,7 @@ vi.mock('../src/components/celestial/BlackHole', () => ({ default: () => null })
 vi.mock('../src/components/celestial/GalaxyBody', () => ({ default: () => null }))
 vi.mock('../src/components/celestial/NebulaBody', () => ({ default: () => null }))
 vi.mock('../src/components/celestial/BloomEffect', () => ({ default: () => null }))
-vi.mock('../src/components/celestial/OrbitControlsLite', () => ({ default: React.forwardRef(() => null) }))
+vi.mock('../src/components/celestial/OrbitControlsLite', () => ({ default: () => null }))
 
 vi.mock('../src/hooks/useCanvasActive', () => ({
   default: () => ({ active: true, nearView: true }),
