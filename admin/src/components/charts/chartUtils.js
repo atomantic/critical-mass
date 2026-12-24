@@ -1,7 +1,10 @@
 import { isUsdQuote } from '../../utils/format.mjs'
+import { CHART_CONTRAST } from './chartStyles'
+
+export const AXIS_STROKE = CHART_CONTRAST.axisStroke
 
 // One colour for the domain bar, tick lines and outlined labels.
-export const solidAxis = (color) => ({ stroke: color, domainFill: color, textFill: color, textStroke: color })
+export const solidAxis = (color = AXIS_STROKE) => ({ stroke: color, domainFill: color, textFill: color, textStroke: color })
 
 // Compact price format for axes/charts
 export function formatPriceCompact(value) {
@@ -25,5 +28,5 @@ export const priceTickFormatter = (quoteCurrency) => isUsdQuote(quoteCurrency)
     : formatPriceCompact(value).replace('$', '')
 
 // Shared recharts axis tick + grid styles (dark theme)
-export const AXIS_TICK = { fontSize: 10, fill: '#9ca3af' }
+export const AXIS_TICK = { fontSize: 10, fill: CHART_CONTRAST.axisText }
 export const GRID = { stroke: '#374151', strokeDasharray: '3 3' }

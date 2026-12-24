@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, pointScale } from '../../../lib/chart-math'
 import ChartDataAlternative from '../ChartDataAlternative'
+import { AXIS_STROKE } from '../chartUtils'
 import { Axis } from './Axis'
 import { ChartContext } from './chartContext'
 import { ClipRect, Grid } from './Grid'
@@ -15,7 +16,7 @@ const X_AXIS_HEIGHT = 30
 const Y_AXIS_WIDTH = 60
 // Legend height assumed until the wrapped legend has been measured.
 const LEGEND_HEIGHT = 24
-const AXIS_STROKE = '#666'
+const TOOLTIP_CLOSE_DELAY_MS = 200
 const DEFAULT_COLOR = '#3182bd'
 const TICK_COUNT = 5
 const TICK_GAP = 5
@@ -206,6 +207,8 @@ function resolveSeries(series, data) {
 // Plot and retain their identity through cursor updates.
 function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, tooltip, geometry, sampleCount, data, axesLayer, children }) {
   const [active, setActive] = useState(null)
+  const closeTimerRef = useRef(null)
+  const tooltipHoveredRef = useRef(false)
   const { plot, x, layers, categoryOf } = geometry
   // sampleCount can shrink while a keyboard-focused tooltip holds an old index.
   const index = active?.index == null || sampleCount === 0
@@ -213,18 +216,43 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     : Math.min(active.index, sampleCount - 1)
   const hasActiveTooltip = Boolean(tooltip && index != null)
 
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current != null) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  const dismissTooltip = useCallback(() => {
+    clearCloseTimer()
+    tooltipHoveredRef.current = false
+    setActive(null)
+  }, [clearCloseTimer])
+
+  const scheduleTooltipClose = useCallback(() => {
+    clearCloseTimer()
+    if (tooltipHoveredRef.current) return
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      if (!tooltipHoveredRef.current) setActive(null)
+    }, TOOLTIP_CLOSE_DELAY_MS)
+  }, [clearCloseTimer])
+
+  useEffect(() => clearCloseTimer, [clearCloseTimer])
+
   // WCAG 2.2 SC 1.4.13 (SCR39): allow Escape to dismiss hover-triggered tooltips
   // without moving the pointer or changing keyboard focus.
   useEffect(() => {
     if (!hasActiveTooltip) return undefined
     const onWindowKeyDown = (event) => {
-      if (event.key === 'Escape') setActive(null)
+      if (event.key === 'Escape') dismissTooltip()
     }
     window.addEventListener('keydown', onWindowKeyDown)
     return () => window.removeEventListener('keydown', onWindowKeyDown)
-  }, [hasActiveTooltip])
+  }, [hasActiveTooltip, dismissTooltip])
 
   const onMouseMove = (event) => {
+    clearCloseTimer()
     if (!sampleCount) return
     const [px, py] = localPoint(event)
     const step = x.step()
@@ -232,18 +260,29 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     setActive({ index: Math.max(0, Math.min(sampleCount - 1, i)), y: plot.y + py })
   }
 
+  const onTooltipMouseEnter = () => {
+    tooltipHoveredRef.current = true
+    clearCloseTimer()
+  }
+
+  const onTooltipMouseLeave = () => {
+    tooltipHoveredRef.current = false
+    scheduleTooltipClose()
+  }
+
   // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples, Escape dismisses.
   const onKeyDown = (event) => {
     if (event.key === 'Escape') {
       if (index != null) {
         event.preventDefault()
-        setActive(null)
+        dismissTooltip()
       }
       return
     }
     const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!delta || !sampleCount) return
     event.preventDefault()
+    clearCloseTimer()
     setActive((prev) => {
       const from = prev?.index ?? (delta > 0 ? -1 : sampleCount)
       return { index: Math.max(0, Math.min(sampleCount - 1, from + delta)), y: plot.y + plot.height / 2 }
@@ -257,7 +296,10 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples and Escape to dismiss`,
     'aria-describedby': summaryId,
     onKeyDown,
-    onBlur: () => setActive(null),
+    onBlur: () => {
+      clearCloseTimer()
+      if (!tooltipHoveredRef.current) setActive(null)
+    },
   } : {
     role: 'img',
     'aria-label': ariaLabel || 'Chart',
@@ -288,16 +330,20 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
             height={plot.height}
             fill="none"
             pointerEvents="all"
+            onMouseEnter={clearCloseTimer}
             onMouseMove={onMouseMove}
-            onMouseLeave={() => setActive(null)}
+            onMouseLeave={scheduleTooltipClose}
           />
         )}
       </svg>
       {tooltip && (
         // Always mounted so the live region announces each newly inspected sample.
+        // WCAG 2.2 SC 1.4.13: hoverable when visible so pointer users can move onto the tooltip.
         <div
-          className="pointer-events-none absolute left-0 top-0 z-10"
+          className={`${index == null ? 'pointer-events-none ' : ''}absolute left-0 top-0 z-10`}
           aria-live="polite"
+          onMouseEnter={onTooltipMouseEnter}
+          onMouseLeave={onTooltipMouseLeave}
           style={index == null ? undefined : {
             transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
           }}
