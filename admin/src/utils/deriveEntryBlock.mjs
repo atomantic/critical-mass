@@ -1,4 +1,5 @@
 import { formatDuration, formatPrice } from './format.mjs'
+import { HEALTH_COLORS, REGIME_COLORS } from '../components/regime/regimeStyles.js'
 
 /**
  * Why the engine is not buying right now, from a regime status payload.
@@ -35,9 +36,9 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (entryGate?.capitalCapReached) return 'capital cap'
   if (stuckPlacement) return stuckPlacement
   const mode = health?.mode
-  if (mode && mode !== 'ACTIVE') return `health ${mode}`
+  if (mode && mode !== 'ACTIVE') return HEALTH_COLORS[mode]?.label || mode
   const trendScale = config?.trendScale ?? status.config?.trendScale
-  if (regime?.mode === 'TREND' && trendScale != null && !(Number(trendScale) > 0)) return 'TREND regime'
+  if (regime?.mode === 'TREND' && trendScale != null && !(Number(trendScale) > 0)) return `${REGIME_COLORS.TREND.label} regime`
   if (entryGate?.insufficientFundsUntil > now) {
     return `insufficient funds (${Math.ceil((entryGate.insufficientFundsUntil - now) / 1000)}s)`
   }

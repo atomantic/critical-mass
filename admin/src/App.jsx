@@ -1,5 +1,5 @@
 import LoadingState from './components/ui/LoadingState'
-import { Component, useState, useEffect, useLayoutEffect, useCallback, useRef, Suspense } from 'react'
+import { Component, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
@@ -7,6 +7,8 @@ import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
+import EngineConnectivityBanner from './components/shell/EngineConnectivityBanner'
+import { FundConnectivityContext } from './components/shell/FundConnectivityContext'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
 
@@ -129,6 +131,7 @@ function AppContent() {
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
+    unreachable, statusSilent, hasStatus, marketStale,
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     fundActions,
@@ -149,6 +152,21 @@ function AppContent() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const mainContentRef = useRef(null)
   const mobileDestinationRef = useRef(null)
+  const retryHandlersRef = useRef(new Set())
+  const registerRetry = useCallback((handler) => {
+    retryHandlersRef.current.add(handler)
+    return () => { retryHandlersRef.current.delete(handler) }
+  }, [])
+  const shellBannerActive = Boolean(pollRegime && (unreachable || statusError))
+  const connectivityValue = useMemo(
+    () => ({ shellBannerActive, registerRetry }),
+    [shellBannerActive, registerRetry],
+  )
+  const handleRetryConnection = useCallback(() => {
+    const tasks = [fetchRegimeStatus({ replace: true })]
+    for (const handler of retryHandlersRef.current) tasks.push(handler())
+    return Promise.all(tasks)
+  }, [fetchRegimeStatus])
 
   const handleMobileSection = (to) => {
     mobileDestinationRef.current = to
@@ -223,9 +241,18 @@ function AppContent() {
         {/* Main Content */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-6 focus:outline-hidden">
           {fundTitle && <PageHeader title={fundTitle} documentTitle={fundDocumentTitle} className="mb-4" />}
-          {pollRegime && statusError && (
-            <RetryBanner message={statusError} onRetry={fetchRegimeStatus} retryLabel="Retry engine status" />
+          {shellBannerActive && (
+            <EngineConnectivityBanner
+              key={`${currentExchange}:${currentPair}`}
+              exchange={currentExchange}
+              error={statusError}
+              statusSilent={statusSilent}
+              hasStatus={hasStatus}
+              marketStale={marketStale}
+              onRetry={handleRetryConnection}
+            />
           )}
+          <FundConnectivityContext.Provider value={connectivityValue}>
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
@@ -304,6 +331,7 @@ function AppContent() {
               </Suspense>
             </RouteErrorBoundary>
           )}
+          </FundConnectivityContext.Provider>
         </main>
       </div>
   )

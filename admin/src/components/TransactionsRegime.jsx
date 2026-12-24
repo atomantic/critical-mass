@@ -15,6 +15,8 @@ import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
+import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
@@ -25,6 +27,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const [fillsError, setFillsError] = useState(null)
   const { header, reload } = useFundHeaderStatus(exchange, pair, { watch: true })
   const unreachable = header.engineDown || header.statusSilent || (!header.hasStatus && Boolean(header.error))
+  const { shellBannerActive } = useFundConnectivity()
+  const shellHandlesOffline = shellBannerActive && unreachable
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
@@ -87,6 +91,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     fetchData()
     return () => reader.invalidate()
   }, [fetchData, reader])
+  useRegisterFundRetry(fetchData)
   useRealtimeRefresh({
     events: ['regime:changed', 'regime:state'],
     filter: (event) => event?.exchange === exchange && (!pair || !event.pair || event.pair === pair),
@@ -105,7 +110,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   }
 
   const status = header.hasStatus ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } } : null
-  const statusBanner = <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
+  const statusBanner = shellHandlesOffline ? null : <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (loading) {
     return (
       <>
@@ -119,7 +124,15 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
   return (
     <div className="space-y-4">
-      {fillsError && <RetryBanner variant="inline" tone="warning" message={fillsError} onRetry={() => fetchData()} size="xs" />}
+      {fillsError && !shellHandlesOffline && (
+        <RetryBanner
+          variant="inline"
+          tone="warning"
+          message={formatOperatorErrorText(fillsError, { exchange })}
+          onRetry={() => fetchData()}
+          size="xs"
+        />
+      )}
       {statusBanner}
       {header.isDryRun && (
         <div className="bg-purple-900/30 border border-purple-700/50 rounded-lg p-3 text-sm text-purple-400">

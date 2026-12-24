@@ -383,7 +383,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     resolveCoinbaseHttp()
 
     // Stopped socket event survives the delayed HTTP response
-    expect(await screen.findByText('Stopped')).toBeTruthy()
+    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
     expect(screen.queryByText('Running')).toBeNull()
   })
 
@@ -419,7 +419,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
       socket.reconnect()
       socket.reconnect()
     })
-    expect(screen.getByText('Stopped')).toBeTruthy()
+    expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(screen.getByText('$102.00 cost')).toBeTruthy()
     expect(screen.queryByText('$101.00 cost')).toBeNull()
@@ -455,7 +455,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
           apy: { deployedInPosition: 100, estimatedApy: 0, availableCapital: 5 },
         }))
 
-    expect(await screen.findByText('Stopped')).toBeTruthy()
+    expect((await screen.findAllByText('Stopped')).length).toBeGreaterThan(0)
     expect(screen.queryByText('Running')).toBeNull()
   })
 
@@ -536,7 +536,7 @@ describe('Overview status freshness and silent engine expiration', () => {
 
     await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
     await waitFor(() => expect(screen.getAllByText('Running').length).toBe(1))
-    expect(screen.getByText('Stopped')).toBeTruthy()
+    expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
     expect(screen.queryByText('Status probe failed')).toBeNull()
   })
 
@@ -692,7 +692,7 @@ it('shows the same server-valued Unrealized P&L as the position card for a stopp
   }
   replyToApi.mockImplementation(async () => Response.json({ status: stopped }))
   render(<Overview funds={[exchangeList[0]]} fundsLoaded />)
-  await screen.findByText('Stopped')
+  await screen.findAllByText('Stopped')
   // The last label is the fund card's (the first is the page summary).
   const overviewLabel = screen.getAllByText('Unrealized P&L').at(-1)
   expect(overviewLabel.nextElementSibling.textContent).toBe('+$47.25')
@@ -757,7 +757,7 @@ it('shows unpriced reserves and total return while keeping realized quote income
   }
   replyToApi.mockImplementation(async () => Response.json({ status: snapshot }))
   renderOverview([exchangeList[0]])
-  await screen.findByText('Stopped')
+  await screen.findAllByText('Stopped')
   for (const label of screen.getAllByText('Total Return')) {
     expect(label.nextElementSibling.textContent).toBe('Price unavailable')
   }
@@ -784,7 +784,7 @@ describe('Overview funds priced from their last fill', () => {
   it('keeps a stopped fund in the totals without a stale pill', async () => {
     replyToApi.mockImplementation(async () => Response.json({ status: lastFill() }))
     renderOverview([exchangeList[0]])
-    await screen.findByText('Stopped')
+    await screen.findAllByText('Stopped')
     expect(within(screen.getByText('Capital').parentElement).getByText('$160.00')).toBeTruthy()
     expect(screen.queryByText('Status stale')).toBeNull()
     expect(screen.queryByText(/unavailable; excluded from totals/)).toBeNull()
@@ -807,7 +807,7 @@ describe('Overview funds priced from their last fill', () => {
       status: lastFill({ market: { lastPrice: 0 }, position: { totalAsset: 3, totalCostBasis: 160, unrealizedPnL: 0 }, apy: { priceUnknown: true } }),
     }))
     renderOverview([exchangeList[0]])
-    await screen.findByText('Stopped')
+    await screen.findAllByText('Stopped')
     expect(screen.getByText('excludes unpriced funds')).toBeTruthy()
   })
 })

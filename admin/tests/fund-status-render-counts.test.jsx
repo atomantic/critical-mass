@@ -88,7 +88,7 @@ describe('the shell follows compact state, not the full status stream', () => {
     expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
     expect(screen.queryByText('Dry-Run')).toBeNull()
     await pushState({ isRunning: false, engineDown: true })
-    expect(await screen.findByRole('button', { name: 'Retry engine status' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Retry connection' })).toBeTruthy()
   })
 
   it('the Stop button updates the header and still reloads status', async () => {
