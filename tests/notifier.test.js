@@ -669,6 +669,36 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       assert.equal(stats.errors, 0);
     });
 
+    it('passes an AbortSignal and retries when Telegram fetch rejects with TimeoutError', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      setupFsMocks(RUNNING_CONFIG);
+      const sleeps = [];
+      const signals = [];
+      let attempt = 0;
+      originalFetch = global.fetch;
+      global.fetch = fetchFixture(async (_url, options) => {
+        signals.push(options.signal);
+        if (attempt++ === 0) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        return response(200);
+      });
+      notifier = createNotifier({ sleep: async (ms) => { sleeps.push(ms); } });
+      notifier.start();
+
+      emit('buy_filled', 'timed out once');
+      t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+      assert.equal(await notifier.flush(), true);
+
+      assert.equal(signals.length, 2);
+      for (const signal of signals) {
+        assert.ok(signal instanceof AbortSignal);
+        assert.equal(signal.aborted, false);
+      }
+      assert.deepEqual(sleeps, [1000]);
+      const stats = notifier.getStats();
+      assert.equal(stats.sent, 1);
+      assert.equal(stats.errors, 0);
+    });
+
     it('honors Telegram retry_after on a 429, capped at 30s', async (t) => {
       const { calls, sleeps } = setup(t, [
         response(429, { description: 'Too Many Requests', parameters: { retry_after: 7 } }),

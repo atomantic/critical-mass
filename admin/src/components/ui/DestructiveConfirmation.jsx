@@ -4,7 +4,16 @@ import ConfirmDialog from './ConfirmDialog'
 // ConfirmDialog plus the pending / error state of a single async confirm:
 // runs onConfirm, closes on success, and keeps the dialog open with the
 // failure message otherwise.
-export default function DestructiveConfirmation({ title, children, confirmLabel, onConfirm, onClose }) {
+export default function DestructiveConfirmation({
+  id,
+  title,
+  children,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  busyLabel = 'Working...',
+  onConfirm,
+  onClose,
+}) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -25,10 +34,12 @@ export default function DestructiveConfirmation({ title, children, confirmLabel,
   }
   return (
     <ConfirmDialog
+      id={id}
       title={title}
       description={children}
       confirmLabel={confirmLabel}
-      busyLabel="Working..."
+      cancelLabel={cancelLabel}
+      busyLabel={busyLabel}
       onConfirm={confirm}
       onClose={onClose}
       busy={busy}
@@ -37,7 +48,7 @@ export default function DestructiveConfirmation({ title, children, confirmLabel,
       touchTarget="always"
       titleAs="h2"
       titleClassName="text-lg font-semibold text-white"
-      descriptionClassName="mt-3 text-gray-300"
+      descriptionClassName="mt-3 text-sm text-gray-300"
       actionsClassName="mt-5 flex justify-end gap-3"
     />
   )

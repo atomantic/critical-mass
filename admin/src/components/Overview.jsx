@@ -2,6 +2,7 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
+import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
@@ -407,7 +408,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Aggregate summary bar: hidden until at least one fund reports live status */}
       {availableCards.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-          <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
             <div className="text-xs text-gray-400 mb-1">Capital</div>
             {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
               <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
@@ -417,8 +418,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 <div className="text-xs text-gray-400">available</div>
               </QuoteSection>
             ))}
-          </div>
-          <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
             <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
             {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
               <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
@@ -435,8 +436,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 )}
               </QuoteSection>
             ))}
-          </div>
-          <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
             <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
             {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
               <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
@@ -455,8 +456,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 </div>
               </QuoteSection>
             ))}
-          </div>
-          <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+          </Card>
+          <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
             <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
             {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
               <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
@@ -482,7 +483,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 )}
               </QuoteSection>
             ))}
-          </div>
+          </Card>
         </div>
       )}
 
@@ -540,7 +541,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Active fund cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <div key={key} className={`bg-gray-800 rounded-lg border ${card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'} p-4`}>
+          <Card key={key} border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}>
             <div className="flex items-center justify-between gap-3">
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
                 {card.exchange} / {card.pair}
@@ -566,7 +567,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 }
               />
             )}
-          </div>
+          </Card>
         ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
       </div>
 
@@ -633,7 +634,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const celestialPrice = useLivePrice(card.lastPrice)
 
   return (
-    <div className={`bg-gray-800 rounded-lg border ${card.stale ? 'border-amber-700/80' : 'border-gray-700'} transition-colors p-4 block`}>
+    <Card border={card.stale ? 'border-amber-700/80' : 'border-gray-700'} className="transition-colors block">
       {/* Header: icon + name + pair + badges */}
       <Link to={`/${card.exchange}/${card.pair}`} className="flex items-center justify-between mb-3 hover:opacity-80 transition-opacity">
         <div className="flex items-center gap-2">
@@ -817,7 +818,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           <span>{card.bodiesActive} active {card.tierSummary ? `(${card.tierSummary})` : ''}</span>
         )}
       </div>
-    </div>
+    </Card>
   )
 })
 

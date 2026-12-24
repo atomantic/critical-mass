@@ -67,6 +67,7 @@ it('hides the unreachable notification toggle and excludes it from ordinary save
   expect(screen.queryByText(/Depth Pause/)).toBeNull()
   expect(screen.getByText('Spread Pause')).toBeTruthy()
   expect(screen.getByText('Flash Moves')).toBeTruthy()
+  change('Batch Window', '6')
   await act(async () => { fireEvent.click(button('Save')) })
   const { events } = await calls.find(call => call.method === 'PUT').json()
   expect(events).not.toHaveProperty('depth_pause')

@@ -50,7 +50,7 @@ export default function ConfirmDialog({
   return (
     <ModalDialog labelledBy={titleId} describedBy={descriptionId} dismissible={!busy} onClose={onClose}>
       <Title id={titleId} className={titleClassName}>{title}</Title>
-      <p id={descriptionId} className={descriptionClassName}>{description}</p>
+      <div id={descriptionId} className={descriptionClassName}>{description}</div>
       {children}
       {error && <p role="alert" className={errorClassName}>{error}</p>}
       <div className={actionsClassName}>

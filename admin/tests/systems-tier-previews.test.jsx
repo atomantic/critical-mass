@@ -27,7 +27,7 @@ vi.mock('../src/components/celestial/BlackHole', empty)
 vi.mock('../src/components/celestial/GalaxyBody', empty)
 vi.mock('../src/components/celestial/NebulaBody', empty)
 vi.mock('../src/components/celestial/BloomEffect', empty)
-vi.mock('../src/components/celestial/OrbitControlsLite', () => ({ default: React.forwardRef(() => null) }))
+vi.mock('../src/components/celestial/OrbitControlsLite', empty)
 
 import Systems from '../src/components/Systems'
 import { TIER_ORDER } from '../src/components/celestial/celestialConstants'

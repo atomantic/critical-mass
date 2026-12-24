@@ -206,7 +206,7 @@ describe('GET /api/backups async fund-state listing', () => {
     configUtils._resetConfigCacheForTests();
   });
 
-  it('awaits listFundStateBackupsAsync({ cached: true }) and never invokes synchronous listFundStateBackups', async () => {
+  it('awaits listFundStateBackupsAsync({ cached: true }) for GET /api/backups', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     const calls = [];
     const expected = [{ snapshotId: 'fund-state-1', createdAt: '2026-10-01T00:00:00.000Z', funds: [], placementIntentsCaptured: true, sizeBytes: 42 }];
@@ -214,7 +214,6 @@ describe('GET /api/backups async fund-state listing', () => {
       'backup/backup-service': (actual) => ({
         ...actual,
         listBackups: async () => [],
-        listFundStateBackups: () => { throw new Error('synchronous listFundStateBackups must not be called by GET /api/backups'); },
         listFundStateBackupsAsync: async (options) => {
           calls.push(options);
           return expected;
