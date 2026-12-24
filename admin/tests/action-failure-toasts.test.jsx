@@ -122,3 +122,144 @@ it('handleResumeDrawdown guards double-submit, keeps modal open with inline erro
   expect(result.current.drawdownResumeConfirm).toBe(false)
   expect(result.current.drawdownResumeError).toBe('')
 })
+
+it('handleRollUp toggles busy state, refreshes status/fills without a success toast, and clears confirmation', async () => {
+  const addToast = vi.fn()
+  const fetchStatus = vi.fn()
+  const fetchFills = vi.fn()
+  let resolvePost
+  mockApi(['POST /api/coinbase/regime/rollup-body'], () => new Promise(resolve => { resolvePost = resolve }))
+  const { result } = renderHook(() => useRegimeDashboardActions({
+    exchange: 'coinbase', pairQuery: '', addToast,
+    fetchStatus, fetchConfig: vi.fn(), fetchFills,
+  }))
+  act(() => result.current.setRollUpConfirm('body-1'))
+
+  let pending
+  act(() => { pending = result.current.handleRollUp('body-1') })
+  expect(result.current.rollingUp).toBe(true)
+  expect(result.current.rollUpConfirm).toBe('body-1')
+
+  await act(async () => {
+    resolvePost(reply(200, { success: true }))
+    await pending
+  })
+  expect(result.current.rollingUp).toBe(false)
+  expect(result.current.rollUpConfirm).toBeNull()
+  expect(fetchStatus).toHaveBeenCalledTimes(1)
+  expect(fetchFills).toHaveBeenCalledTimes(1)
+  expect(addToast).not.toHaveBeenCalled()
+
+  act(() => result.current.setRollUpConfirm('body-1'))
+  act(() => { pending = result.current.handleRollUp('body-1') })
+  expect(result.current.rollingUp).toBe(true)
+
+  await act(async () => {
+    resolvePost(reply(400, { success: false, error: 'Merge blocked', status: { running: true } }))
+    await pending
+  })
+  expect(result.current.rollingUp).toBe(false)
+  expect(result.current.rollUpConfirm).toBeNull()
+  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Roll-up failed', message: 'Merge blocked' })
+  expect(fetchStatus).toHaveBeenCalledTimes(2)
+  expect(fetchFills).toHaveBeenCalledTimes(1)
+})
+
+it('handleCollapseAll toggles busy state, emits success/error toasts, and clears confirmation on both outcomes', async () => {
+  const addToast = vi.fn()
+  const fetchStatus = vi.fn()
+  const fetchFills = vi.fn()
+  let resolvePost
+  mockApi(['POST /api/coinbase/regime/rollup-all'], () => new Promise(resolve => { resolvePost = resolve }))
+  const { result } = renderHook(() => useRegimeDashboardActions({
+    exchange: 'coinbase', pairQuery: '', addToast,
+    fetchStatus, fetchConfig: vi.fn(), fetchFills,
+  }))
+  act(() => result.current.setCollapseAllConfirm(true))
+
+  let pending
+  act(() => { pending = result.current.handleCollapseAll() })
+  expect(result.current.collapsingAll).toBe(true)
+  expect(result.current.collapseAllConfirm).toBe(true)
+
+  await act(async () => {
+    resolvePost(reply(200, { success: true, message: 'Merged 3 bodies' }))
+    await pending
+  })
+  expect(result.current.collapsingAll).toBe(false)
+  expect(result.current.collapseAllConfirm).toBe(false)
+  expect(addToast).toHaveBeenCalledWith({ type: 'success', title: 'Collapse complete', message: 'Merged 3 bodies' })
+  expect(fetchStatus).toHaveBeenCalledTimes(1)
+  expect(fetchFills).toHaveBeenCalledTimes(1)
+
+  act(() => result.current.setCollapseAllConfirm(true))
+  act(() => { pending = result.current.handleCollapseAll() })
+  expect(result.current.collapsingAll).toBe(true)
+
+  await act(async () => {
+    resolvePost(reply(500, { success: false, error: 'Exchange timeout' }))
+    await pending
+  })
+  expect(result.current.collapsingAll).toBe(false)
+  expect(result.current.collapseAllConfirm).toBe(false)
+  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Collapse failed', message: 'Exchange timeout' })
+  expect(fetchStatus).toHaveBeenCalledTimes(1)
+})
+
+it('handleSplitTp guards re-entry, keeps modal open with inline error on failure, and closes with toast on success', async () => {
+  const addToast = vi.fn()
+  const fetchStatus = vi.fn()
+  const fetchFills = vi.fn()
+  let resolvePost
+  let postCount = 0
+  mockApi(['POST /api/coinbase/regime/split-body'], () => {
+    postCount++
+    return new Promise(resolve => { resolvePost = resolve })
+  })
+  const { result } = renderHook(() => useRegimeDashboardActions({
+    exchange: 'coinbase', pairQuery: '', addToast,
+    fetchStatus, fetchConfig: vi.fn(), fetchFills,
+  }))
+
+  // No-op when dialog is closed
+  await act(() => result.current.handleSplitTp(['o1']))
+  expect(postCount).toBe(0)
+
+  act(() => result.current.setSplitTp({ bodyId: 'body-1', bodyLabel: 'Planet 1' }))
+
+  let pending
+  act(() => { pending = result.current.handleSplitTp(['o1']) })
+  expect(postCount).toBe(1)
+  expect(result.current.splittingTp).toBe(true)
+  expect(result.current.splitTp).toEqual({ bodyId: 'body-1', bodyLabel: 'Planet 1' })
+
+  // Re-entry guard blocks duplicate submit while splittingTp is true
+  await act(() => result.current.handleSplitTp(['o1']))
+  expect(postCount).toBe(1)
+
+  await act(async () => {
+    resolvePost(reply(400, { success: false, error: 'Order already filled', status: { running: true } }))
+    await pending
+  })
+  expect(result.current.splittingTp).toBe(false)
+  expect(result.current.splitTp).toEqual({ bodyId: 'body-1', bodyLabel: 'Planet 1' })
+  expect(result.current.splitTpError).toBe('Order already filled')
+  expect(addToast).not.toHaveBeenCalled()
+  expect(fetchStatus).toHaveBeenCalledTimes(1)
+  expect(fetchFills).toHaveBeenCalledTimes(0)
+
+  act(() => { pending = result.current.handleSplitTp(['o1']) })
+  expect(result.current.splittingTp).toBe(true)
+  expect(result.current.splitTpError).toBe('')
+
+  await act(async () => {
+    resolvePost(reply(200, { success: true, message: 'Split saved' }))
+    await pending
+  })
+  expect(result.current.splittingTp).toBe(false)
+  expect(result.current.splitTp).toBeNull()
+  expect(result.current.splitTpError).toBe('')
+  expect(addToast).toHaveBeenCalledWith({ type: 'success', title: 'TP split', message: 'Split saved' })
+  expect(fetchStatus).toHaveBeenCalledTimes(2)
+  expect(fetchFills).toHaveBeenCalledTimes(1)
+})
