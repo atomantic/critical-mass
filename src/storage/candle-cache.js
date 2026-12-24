@@ -66,17 +66,13 @@ const fetchCoinbaseCandles = async (tf, hours, granularity) => {
       Date.now() - hours * 3_600_000,
     );
     const url = `${COINBASE_EXCHANGE_URL}/products/BTC-USD/candles?granularity=${granularity}&start=${new Date(pageStartMs).toISOString()}&end=${new Date(pageEndMs).toISOString()}`;
-    const controller = new AbortController();
-    const fetchTimeout = setTimeout(() => controller.abort(), CANDLE_FETCH_TIMEOUT_MS);
     let res, raw;
     try {
-      res = await fetch(url, { signal: controller.signal });
+      res = await fetch(url, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
       raw = await res.json().catch(() => null);
     } catch {
       res = null;
       raw = null;
-    } finally {
-      clearTimeout(fetchTimeout);
     }
     if (!res?.ok) {
       cacheLogger('coinbase').warn(`⚠️ 🕯️ candle-cache: coinbase ${tf} fetch failed status=${res?.status}`, {

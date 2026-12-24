@@ -62,30 +62,12 @@ export default function LoadingState({
     )
   }
 
-  if (variant === 'section') {
-    return (
-      <Element
-        role="status"
-        className={`bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-4 ${className}`}
-        {...props}
-      >
-        <span className="sr-only">{message}</span>
-        <div aria-hidden="true" className="space-y-4">
-          <div className="h-4 w-40 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-          <div className="space-y-2.5">
-            <div className="h-3.5 w-full rounded bg-gray-700/60 motion-safe:animate-pulse" />
-            <div className="h-3.5 w-5/6 rounded bg-gray-700/50 motion-safe:animate-pulse" />
-            <div className="h-3.5 w-2/3 rounded bg-gray-700/40 motion-safe:animate-pulse" />
-          </div>
-        </div>
-      </Element>
-    )
-  }
-
   return (
-    <Element role="status" className={`inline-flex items-center gap-2 text-gray-400 ${className}`} {...props}>
-      <Spinner />
-      <span>{message}</span>
+    <Element role="status" className={`text-gray-400 ${className}`} {...props}>
+      <span className="inline-flex items-center gap-2">
+        <Spinner />
+        <span>{message}</span>
+      </span>
     </Element>
   )
 }

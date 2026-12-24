@@ -31,11 +31,12 @@ it('keeps facade, validator and snapshot contracts intact in either import order
       const facade = require('./src/config/config-utils');
       const validator = require('./src/config/config-validator');
       const snapshot = require('./src/config/config-snapshot');
+      const sections = require('./shared/settings-sections.mjs');
       assert.equal(facade.NOTIFICATION_DEFAULTS, require('./src/config/settings/notification').NOTIFICATION_DEFAULTS);
-      assert.equal(facade.BACKUP_INTERVAL_BOUNDS, require('./src/config/settings/backup').BACKUP_INTERVAL_BOUNDS);
+      assert.equal(require('./src/config/settings/backup').BACKUP_INTERVAL_BOUNDS, sections.BACKUP_INTERVAL_BOUNDS);
       assert.equal(facade.SENTINEL_DEFAULTS, require('./src/config/settings/sentinel').SENTINEL_DEFAULTS);
-      assert.equal(facade.SENTINEL_POLL_INTERVAL_BOUNDS, require('./src/config/settings/sentinel').SENTINEL_POLL_INTERVAL_BOUNDS);
-      assert.equal(facade.SENTINEL_MAX_ALERTS_BOUNDS, require('./src/config/settings/sentinel').SENTINEL_MAX_ALERTS_BOUNDS);
+      assert.equal(require('./src/config/settings/sentinel').SENTINEL_POLL_INTERVAL_BOUNDS, sections.SENTINEL_POLL_INTERVAL_BOUNDS);
+      assert.equal(require('./src/config/settings/sentinel').SENTINEL_MAX_ALERTS_BOUNDS, sections.SENTINEL_MAX_ALERTS_BOUNDS);
       for (const name of ['getNotificationConfig', 'updateNotificationConfigAsync', 'getAggressivenessPresets', 'updateAggressivenessPresetsAsync', 'getBackupConfig', 'updateBackupConfigAsync', 'getSentinelConfig', 'updateSentinelConfigAsync']) {
         assert.equal(typeof facade[name], 'function', name);
       }

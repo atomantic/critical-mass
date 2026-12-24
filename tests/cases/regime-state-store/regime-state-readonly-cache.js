@@ -145,7 +145,7 @@ describe('read-only regime-state cache (issue #1976)', () => {
     writeState({ _saveVersion: 5, celestialBodies: [{ id: 'disk-body', tier: 'MOON' }] });
     const prior = store.loadFundRegimeStateReadOnly(EX, PAIR);
     const position = { ...prior.position, celestialBodies: [{ id: 'mem-body', tier: 'MOON' }] };
-    storage.saveRegimeState(position, prior.regime, EX, null, null, PAIR);
+    storage.saveFundRegimeState(EX, PAIR, { position, regime: prior.regime });
     const saved = store.loadFundRegimeStateReadOnly(EX, PAIR);
     assert.equal(saved.position._saveVersion, 6);
     assert.equal(saved.position.celestialBodies[0].id, 'mem-body');

@@ -2696,7 +2696,7 @@ describe('Manual Trade Import', () => {
     });
 
     // Codex review: a crash between extendPersistedBody's own
-    // saveRegimeState() and this file's ledger-linkage write must not let a
+    // saveFundRegimeState() and this file's ledger-linkage write must not let a
     // retry double-count the same delta. Simulates that exact crash window
     // by hand-editing regime-state.json to already reflect the extension
     // (as extendPersistedBody would have left it) while the ledger still
@@ -2714,7 +2714,7 @@ describe('Manual Trade Import', () => {
       // Simulate the crash: apply the SAME growth extendPersistedBody would
       // (mergeIntoBody's exact bookkeeping) directly to regime-state.json,
       // but leave the fill-ledger row for buy-fill-2 unlinked — exactly as
-      // if the process died right after saveRegimeState() but before
+      // if the process died right after saveFundRegimeState() but before
       // fillLedger.persist() ran.
       const preCrash = readRegimeStateFile();
       const body = preCrash.position.celestialBodies.find((b) => b.id === bodyId);

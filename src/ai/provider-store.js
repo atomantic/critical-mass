@@ -209,9 +209,8 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       const configError = provider ? validateProvider(provider) : 'No enabled API provider is configured';
       if (configError) return { ok: false, status: null, content: null, error: configError, kind: 'config' };
 
-      const controller = new AbortController();
-      const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
       let status = null;
       try {
         const response = await requestChat({ provider, model, messages, signal: requestSignal });
@@ -232,8 +231,6 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
           error: scrubSecretText(error?.message, [provider.apiKey]),
           kind: error instanceof AiEndpointError ? 'endpoint' : 'request',
         };
-      } finally {
-        clearTimeout(timer);
       }
     },
 

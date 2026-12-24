@@ -27,6 +27,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -91,14 +92,13 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
 
-      - name: Pull amd64 candidate for smoke tests
-        if: matrix.arch == 'amd64'
+      - name: Pull candidate for smoke tests
         env:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
-        run: docker pull --platform linux/amd64 "$IMAGE"
+          PLATFORM: linux/${{ matrix.arch }}
+        run: docker pull --platform "$PLATFORM" "$IMAGE"
 
       - name: Run Docker smoke tests in parallel
-        if: matrix.arch == 'amd64'
         shell: bash
         env:
           IMAGE: ghcr.io/${{ github.repository }}@${{ steps.image.outputs.digest }}
@@ -144,6 +144,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout latest promotion guard
         if: inputs.publish_latest
@@ -201,6 +203,7 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "${IMAGE}@${AMD64_DIGEST}" "${IMAGE}@${ARM64_DIGEST}"
 
       - name: Verify multi-arch manifest
+        id: manifest
         env:
           IMAGE_REF: ghcr.io/${{ github.repository }}:${{ inputs.release_tag }}
         run: |
@@ -213,14 +216,27 @@ jobs:
               exit 1
             fi
           done
+          DIGEST="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_REF")"
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not read the index digest for ${IMAGE_REF}"
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest multi-arch manifest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
 
       - name: Summarize Umbrel image pin
         env:
           IMAGE_REF: ghcr.io/${{ github.repository }}:${{ inputs.release_tag }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           set -euo pipefail
-          DIGEST="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_REF")"
           if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::Could not read the index digest for ${IMAGE_REF}"
             exit 1

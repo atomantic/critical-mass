@@ -5,6 +5,8 @@ import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
+import Card from '../ui/Card'
+import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef } from 'react'
@@ -101,9 +103,18 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
   }
 
   return (
-    <details className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-      <summary className="cursor-pointer text-lg font-semibold text-white">Sentinel Settings</summary>
-      <form onSubmit={handleSubmit} className="mt-3">
+    <CollapsibleSection
+      className={`bg-gray-800 border rounded-lg ${dirty ? 'border-amber-500/60' : 'border-gray-700'}`}
+      summaryClassName="min-h-11 px-4 py-3 text-lg font-semibold text-white"
+      contentClassName="px-4 pb-4"
+      title="Sentinel Settings"
+      badge={dirty && (
+        <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+          Modified
+        </span>
+      )}
+    >
+      <form onSubmit={handleSubmit} className="pt-1">
         <fieldset disabled={blocked || saving} className="min-w-0 space-y-4 disabled:opacity-70">
           <div className="grid gap-3 sm:grid-cols-2">
             <DurationInput
@@ -159,6 +170,7 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
             </div>
           </fieldset>
           <SaveBar
+            className="pt-4 border-t border-gray-700 justify-end"
             dirty={dirty}
             saving={saving}
             disabled={blocked}
@@ -170,7 +182,7 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
         </fieldset>
         {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
       </form>
-    </details>
+    </CollapsibleSection>
   )
 }
 
@@ -393,7 +405,7 @@ export default function SentinelDashboard() {
       <PageHeader title="News Sentinel" />
 
       {/* Status + Controls */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <ServiceStatusBar
           serviceState={status?.running ? 'running' : 'stopped'}
           serviceLabel={stateLabel}
@@ -446,7 +458,7 @@ export default function SentinelDashboard() {
         <p className="mt-3 text-xs text-gray-400">
           Enabling starts polling and saves that choice; disabling stops it.
         </p>
-      </div>
+      </Card>
 
       {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
       {configUncertain && (
@@ -467,7 +479,7 @@ export default function SentinelDashboard() {
       )}
 
       {/* Feed Configuration */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
         <div className="space-y-2 mb-4">
           {(status?.config?.feeds || []).map((feed, i) => (
@@ -523,13 +535,13 @@ export default function SentinelDashboard() {
             Add Feed
           </Button>
         </form>
-      </div>
+      </Card>
 
       {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
       {confirmationError && <p role="alert" className="text-red-300">{confirmationError}</p>}
 
       {/* Alerts */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-semibold text-white">Alerts</h2>
           <div className="flex items-center gap-2">
@@ -623,7 +635,7 @@ export default function SentinelDashboard() {
             ))}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

@@ -11,7 +11,7 @@
 const { createInitialCelestialState, migrateFromLegacy } = require('./celestial-hierarchy');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
 const fundStateStorage = require('../storage/fund-state-storage');
-const { getRegimeStateFile, saveRegimeState } = fundStateStorage;
+const { getRegimeStateFile, saveFundRegimeState } = fundStateStorage;
 
 
 /**
@@ -365,17 +365,6 @@ const loadRegimeStateSafe = (exchange, pair) => {
   }
 };
 
-/**
- * Save the named state bundle for one explicitly identified fund.
- * @param {string} exchange - Exchange name
- * @param {string} pair - Required pair name
- * @param {{position: Object, regime: Object, tpOptimizer?: Object|null, sizeOptimizer?: Object|null}} state - Fund state bundle
- */
-const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = null, sizeOptimizer = null }) => {
-  if (!pair) throw new Error('saveFundRegimeState requires an explicit pair');
-  return saveRegimeState(position, regime, exchange, tpOptimizer, sizeOptimizer, pair);
-};
-
 module.exports = {
   LIFECYCLE,
   returnPositionToActive,
@@ -389,6 +378,5 @@ module.exports = {
   loadFundRegimeStateReadOnlySafe,
   evictFundRegimeStateReadOnly,
   loadRegimeStateSafe,
-  saveRegimeState,
   saveFundRegimeState,
 };

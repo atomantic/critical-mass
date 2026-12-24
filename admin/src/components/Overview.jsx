@@ -2,6 +2,7 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
+import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { plural } from '../utils/plural.mjs'
@@ -119,6 +120,33 @@ function ObserveFundStatus({ fund, report, forget }) {
     report(key, { status, loading, error, stale, priceStale, reload }, fromSocket)
   }, [report, key, status, loading, error, stale, priceStale, reload, socketStatus])
   return null
+}
+
+function FundCardSkeletonBody({ className = '' }) {
+  return (
+    <div aria-hidden="true" className={`space-y-4 flex-1 flex flex-col justify-between ${className}`}>
+      <div className="flex gap-2">
+        <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+        <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+      <div className="space-y-1.5">
+        <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {Array.from({ length: 4 }, (_, cell) => (
+          <div key={cell} className="space-y-1.5">
+            <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
+        <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+      </div>
+    </div>
+  )
 }
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
@@ -374,10 +402,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     return (
       <div>
         <PageHeader title="Funds" className="mb-4" />
-        <LoadingState message="Loading funds..." className="sr-only" />
+        <span role="status" className="sr-only">Loading funds...</span>
         <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className="bg-gray-800 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
+            <div key={index} className="bg-gray-800 border border-gray-700 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
               <div className="h-3 w-20 rounded bg-gray-700/80 motion-safe:animate-pulse" />
               <div className="h-5 w-28 rounded bg-gray-700/70 motion-safe:animate-pulse" />
               <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
@@ -386,7 +414,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </div>
         <div aria-hidden="true" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 3 }, (_, index) => (
-            <div key={index} className="bg-gray-800 rounded-lg border border-gray-700 p-4 min-h-80 space-y-4">
+            <Card key={index} className="min-h-80 flex flex-col justify-between space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <div className="size-7 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
@@ -394,27 +422,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 </div>
                 <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
               </div>
-              <div className="flex gap-2">
-                <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
-                <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {Array.from({ length: 4 }, (_, cell) => (
-                  <div key={cell} className="space-y-1.5">
-                    <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                    <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                  </div>
-                ))}
-              </div>
-              <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
-                <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-              </div>
-            </div>
+              <FundCardSkeletonBody />
+            </Card>
           ))}
         </div>
       </div>
@@ -448,7 +457,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Aggregate summary bar */}
       {(cards.length > 0 || fundsError) && (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Capital</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
             <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
@@ -458,8 +467,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               <div className="text-xs text-gray-400">available</div>
             </QuoteSection>
           ))}
-        </div>
-        <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+        </Card>
+        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Unrealized P&L</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals }) => (
             <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed} truncates>
@@ -476,8 +485,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               )}
             </QuoteSection>
           ))}
-        </div>
-        <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+        </Card>
+        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">{`Total Realized (${quoteGroups.map(g => g.quoteLabel).join(' / ')} + Reserves)`}</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, totals, quoteBreakdown, assetBreakdown }) => (
             <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
@@ -496,8 +505,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               </div>
             </QuoteSection>
           ))}
-        </div>
-        <div className="bg-gray-800 rounded-lg p-3 sm:p-4 min-w-0 overflow-hidden">
+        </Card>
+        <Card padding="p-3 sm:p-4" className="min-w-0 overflow-hidden">
           <div className="text-xs text-gray-400 mb-1">Deposit-weighted total-return APY</div>
           {quoteGroups.map(({ quoteLabel, formatMoney, quoteBreakdown, projectedCards, weightedApy, annualAssetBreakdown, annualPriceUnknown, totalAnnualLiquid }) => (
             <QuoteSection key={quoteLabel} label={quoteLabel} mixed={mixed}>
@@ -523,7 +532,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               )}
             </QuoteSection>
           ))}
-        </div>
+        </Card>
       </div>
       )}
       {unavailableCount > 0 && (
@@ -537,9 +546,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Active fund cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <div
+          <Card
             key={key}
-            className={`bg-gray-800 rounded-lg border ${card.statusUnavailable ? 'border-amber-700' : 'border-gray-700 min-h-80 flex flex-col justify-between'} p-4`}
+            border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
+            className={card.statusUnavailable ? '' : 'min-h-80 flex flex-col justify-between'}
           >
             <div className="flex items-center justify-between gap-3">
               <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
@@ -549,33 +559,12 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 : <LoadingState as="span" message="Loading status…" className="text-xs" />}
             </div>
             {card.statusPending && !card.statusUnavailable && (
-              <div aria-hidden="true" className="mt-4 space-y-4 flex-1 flex flex-col justify-between">
-                <div className="flex gap-2">
-                  <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
-                  <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                  <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  {Array.from({ length: 4 }, (_, cell) => (
-                    <div key={cell} className="space-y-1.5">
-                      <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                      <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                    </div>
-                  ))}
-                </div>
-                <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
-                  <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                  <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                </div>
-              </div>
+              <FundCardSkeletonBody className="mt-4" />
             )}
             {card.statusUnavailable && (
               <RetryBanner role="group" variant="inline" className="mt-4" onRetry={load} buttonVariant="primary" size="compact" />
             )}
-          </div>
+          </Card>
         ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
       </div>
 
@@ -626,7 +615,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const celestialPrice = useLivePrice(card.lastPrice)
 
   return (
-    <div className={`bg-gray-800 rounded-lg border ${card.stale ? 'border-amber-700/80' : 'border-gray-700'} transition-colors p-4 block`}>
+    <Card border={card.stale ? 'border-amber-700/80' : 'border-gray-700'} className="transition-colors block">
       {/* Header: icon + name + pair + badges */}
       <Link to={`/${card.exchange}/${card.pair}`} className="flex items-center justify-between mb-3 hover:opacity-80 transition-opacity">
         <div className="flex items-center gap-2">
@@ -810,7 +799,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           <span>{card.bodiesActive} active {card.tierSummary ? `(${card.tierSummary})` : ''}</span>
         )}
       </div>
-    </div>
+    </Card>
   )
 })
 
