@@ -1,19 +1,29 @@
 import React from 'react'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Each Body Types card on /systems animates its own body again, but only once
 // seen, only while visible, and never under reduced motion.
-const state = vi.hoisted(() => ({ canvas: { active: true, nearView: true }, reducedMotion: false }))
+const state = vi.hoisted(() => ({ canvas: { active: true, nearView: true }, reducedMotion: false, canvases: [] }))
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
   useThree: (selector) => selector({ camera: { position: { set() {} }, lookAt() {} }, invalidate() {} }),
-  Canvas: ({ children, frameloop, dpr, gl }) => (
-    <div data-testid="canvas-host" data-frameloop={frameloop} data-dpr={JSON.stringify(dpr)} data-power={gl?.powerPreference ?? ''}>
-      {children}
-    </div>
-  ),
+  Canvas: ({ children, frameloop, dpr, gl, onCreated }) => {
+    const hostRef = React.useRef(null)
+    React.useEffect(() => {
+      const domElement = document.createElement('canvas')
+      hostRef.current?.appendChild(domElement)
+      state.canvases.push(domElement)
+      onCreated?.({ gl: { setClearColor() {}, domElement } })
+      return () => { domElement.remove() }
+    }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    return (
+      <div ref={hostRef} data-testid="canvas-host" data-frameloop={frameloop} data-dpr={JSON.stringify(dpr)} data-power={gl?.powerPreference ?? ''}>
+        {children}
+      </div>
+    )
+  },
 }))
 vi.mock('../src/hooks/useCanvasActive', () => ({
   default: () => state.canvas,
@@ -30,6 +40,7 @@ vi.mock('../src/components/celestial/BloomEffect', empty)
 vi.mock('../src/components/celestial/OrbitControlsLite', () => ({ default: React.forwardRef(() => null) }))
 
 import Systems from '../src/components/Systems'
+import CelestialCanvas from '../src/components/celestial/CelestialCanvas'
 import { TIER_ORDER } from '../src/components/celestial/celestialConstants'
 
 const tierPreviews = () => TIER_ORDER.map((tier) => screen.getByRole('img', { name: `${tier.replace('_', ' ')} body preview` }))
@@ -37,6 +48,7 @@ const tierPreviews = () => TIER_ORDER.map((tier) => screen.getByRole('img', { na
 beforeEach(() => {
   state.canvas = { active: true, nearView: true }
   state.reducedMotion = false
+  state.canvases.length = 0
 })
 afterEach(() => cleanup())
 
@@ -86,4 +98,83 @@ it('follows the shared Pause motion choice, which wins over the OS setting', () 
 it('keeps the Preview button that shows the body in the showcase', () => {
   render(<Systems />)
   for (const tier of TIER_ORDER) expect(screen.getByRole('button', { name: `Preview ${tier.replace('_', ' ')}` })).toBeTruthy()
+})
+
+it('handles WebGL context loss and restoration on the showcase canvas while keeping CelestialDataTable accessible', () => {
+  const { container } = render(<Systems />)
+  const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })
+  const showcaseCanvas = showcaseRegion.querySelector('canvas')
+  expect(showcaseCanvas).toBeTruthy()
+
+  const lostEvent = new Event('webglcontextlost', { cancelable: true })
+  act(() => { showcaseCanvas.dispatchEvent(lostEvent) })
+  expect(lostEvent.defaultPrevented).toBe(true)
+  expect(within(showcaseRegion).getByRole('alert').textContent).toContain('3D graphics context was interrupted.')
+  expect(within(showcaseRegion).getByRole('button', { name: 'Reload 3D view' })).toBeTruthy()
+
+  // CelestialDataTable remains accessible while WebGL context is lost.
+  const details = container.querySelector('details')
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+  expect(screen.getByRole('table', { name: 'Celestial bodies (10)' })).toBeTruthy()
+
+  // Automatic restoration clears the fallback notice.
+  act(() => { showcaseCanvas.dispatchEvent(new Event('webglcontextrestored')) })
+  expect(within(showcaseRegion).queryByRole('alert')).toBeNull()
+
+  // Clicking Reload 3D view remounts the canvas with a fresh DOM element.
+  act(() => { showcaseCanvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })) })
+  fireEvent.click(within(showcaseRegion).getByRole('button', { name: 'Reload 3D view' }))
+  expect(within(showcaseRegion).queryByRole('alert')).toBeNull()
+  const remountedCanvas = showcaseRegion.querySelector('canvas')
+  expect(remountedCanvas).toBeTruthy()
+  expect(remountedCanvas).not.toBe(showcaseCanvas)
+})
+
+it('cleans up WebGL listeners when nearView unmounts off-screen TierPreview canvases', () => {
+  const { rerender } = render(<Systems />)
+  const firstPreview = tierPreviews()[0]
+  const previewCanvas = firstPreview.querySelector('canvas')
+  expect(previewCanvas).toBeTruthy()
+  const removeSpy = vi.spyOn(previewCanvas, 'removeEventListener')
+
+  state.canvas = { active: false, nearView: false }
+  rerender(<Systems />)
+
+  expect(within(firstPreview).queryByTestId('canvas-host')).toBeNull()
+  expect(removeSpy).toHaveBeenCalledWith('webglcontextlost', expect.any(Function), false)
+  expect(removeSpy).toHaveBeenCalledWith('webglcontextrestored', expect.any(Function), false)
+})
+
+it('handles WebGL context loss, Reload 3D view remount, and unmount cleanup in CelestialCanvas', () => {
+  const { unmount } = render(
+    <CelestialCanvas
+      label="Celestial system: 1 sun"
+      frameloop="always"
+      canvasActive
+      bodies={[]}
+      buyOrders={[]}
+      maxUsdcDeployed={1000}
+      baseCurrency="BTC"
+      quoteCurrency="USDC"
+      motionPaused={false}
+    />,
+  )
+  const firstCanvas = state.canvases[0]
+  expect(firstCanvas).toBeTruthy()
+
+  const lostEvent = new Event('webglcontextlost', { cancelable: true })
+  act(() => { firstCanvas.dispatchEvent(lostEvent) })
+  expect(lostEvent.defaultPrevented).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('3D graphics context was interrupted.')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reload 3D view' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(state.canvases.length).toBe(2)
+  const secondCanvas = state.canvases[1]
+  const removeSpy = vi.spyOn(secondCanvas, 'removeEventListener')
+
+  unmount()
+  expect(removeSpy).toHaveBeenCalledWith('webglcontextlost', expect.any(Function), false)
+  expect(removeSpy).toHaveBeenCalledWith('webglcontextrestored', expect.any(Function), false)
 })
