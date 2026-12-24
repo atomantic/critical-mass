@@ -2,6 +2,7 @@ import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
+import CollapsibleSection from './ui/CollapsibleSection'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -136,7 +137,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
   const priceDecimals = getPriceDecimals(market.lastPrice)
 
   return (
-    <FundReturnsContext.Provider value={fundReturns}>
+    <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
       {/* Error display (suppressed when the shell connectivity banner already covers the outage) */}
       {error && !shellHandlesOffline && (
@@ -414,13 +415,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
           </PanelErrorBoundary>
 
           {!isDryRun && (
-            <details className="rounded-lg border border-gray-700 bg-gray-800">
-              <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold">Maintenance</summary>
-              <div className="px-4 pb-4">
-                <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
-                  fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
-              </div>
-            </details>
+            <CollapsibleSection title="Maintenance">
+              <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
+                fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
+            </CollapsibleSection>
           )}
 
         </div>
@@ -481,7 +479,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair }) {
         onConfirm={handleExecuteConvert}
       />
     </div>
-    </FundReturnsContext.Provider>
+    </FundReturnsContext>
   )
 }
 

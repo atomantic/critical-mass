@@ -10,7 +10,8 @@ const { loadWithFakes } = require('./helpers/module-fakes');
 const { trackPendingWrite, drainPendingWrites, parkPendingWrites, isParkedWrite } = require('../src/storage/pending-writes');
 const maintenance = require('../src/backup/restore-maintenance');
 const { getEngineMaintenance, setEngineMaintenance, setEngineBackupPaused, refuseDuringMaintenance } = require('../src/engine/engine-maintenance');
-const { createBackup, createFundStateBackup, restoreFundStateBackupAsync } = require('../src/backup/backup-service');
+const { createBackup, restoreFundStateBackupAsync } = require('../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { fixturePayload } = require('./helpers/ledger-fixture');
 const logger = { info() {}, warn() {}, error() {} };
@@ -53,7 +54,7 @@ describe('scheduled backup maintenance windows', () => {
         let admitted = false;
         maintenance.maintenanceGuard({ method: 'POST', path: '/funds/write' }, { status: () => ({ json() {} }) }, () => { admitted = true; });
         assert.equal(admitted, false, 'new gateway mutation cannot enter during copy');
-        return kind === 'archive' ? createBackup({ paths }) : createFundStateBackup({ paths });
+        return kind === 'archive' ? createBackup({ paths }) : createFundStateBackupAsync({ paths });
       } });
       await new Promise((r) => setImmediate(r));
       assert.equal(copies, 0, 'the copy waits while files span two generations');

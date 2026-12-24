@@ -99,7 +99,7 @@ export function ToastProvider({ children }) {
   const value = useMemo(() => ({ addToast, removeToast }), [addToast, removeToast])
 
   return (
-    <ToastContext.Provider value={value}>
+    <ToastContext value={value}>
       {children}
       <div
         data-testid="toast-stack"
@@ -110,7 +110,7 @@ export function ToastProvider({ children }) {
           <Toast key={toast.id} {...toast} onClose={removeToast} />
         ))}
       </div>
-    </ToastContext.Provider>
+    </ToastContext>
   )
 }
 

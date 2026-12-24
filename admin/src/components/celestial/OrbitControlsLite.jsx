@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo } from 'react'
+import { useEffect, useImperativeHandle, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { stepOrbitCamera, stepZoomCamera } from './cameraControls'
@@ -9,7 +9,7 @@ import { stepOrbitCamera, stepZoomCamera } from './cameraControls'
  * instance is exposed through the forwarded ref (e.g. `ref.current.target`)
  * alongside imperative camera-step helpers (`orbitBy`, `zoomBy`, `resetView`).
  */
-const OrbitControlsLite = forwardRef((props, ref) => {
+function OrbitControlsLite({ ref, ...props }) {
   const camera = useThree(s => s.camera)
   const domElement = useThree(s => s.gl.domElement)
   const invalidate = useThree(s => s.invalidate)
@@ -46,6 +46,6 @@ const OrbitControlsLite = forwardRef((props, ref) => {
   useFrame(() => controls.update(), -1)
 
   return null
-})
+}
 
 export default OrbitControlsLite

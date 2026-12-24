@@ -1,4 +1,4 @@
-// Owned chart math for the admin SVG charts: scales, ticks, shapes and binning.
+// Owned chart math for the admin SVG charts: scales, ticks and shapes.
 // Each function ports the d3 7.9 algorithm it replaced (d3-array 3.2, d3-scale 4.0,
 // d3-shape 3.2, d3-path 3.1, d3-time 3.1) so the charts draw exactly what they drew
 // before. tests/fixtures/d3-parity.json is the frozen d3 output this module must match.
@@ -41,15 +41,6 @@ export function min(values, valueof) {
     if (value != null && (result > value || (result === undefined && value >= value))) result = value
   }
   return result
-}
-
-function bisectRight(array, x, lo, hi) {
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (array[mid] > x) hi = mid
-    else lo = mid + 1
-  }
-  return lo
 }
 
 // ---------------------------------------------------------------- ticks
@@ -521,46 +512,6 @@ export function areaPath(data, { x = (d) => d[0], y0 = 0, y1 = (d) => d[1], defi
     }
   }
   return String(path) || null
-}
-
-// ---------------------------------------------------------------- histogram
-
-// Uniform bins over a fixed [x0, x1] domain at nice thresholds (d3.bin().domain().thresholds(n)).
-export function histogram(values, { domain: [x0, x1], thresholds: count }) {
-  let tz = ticks(x0, x1, count)
-  let step
-  if (tz[0] <= x0) step = tickIncrement(x0, x1, count)
-  // A threshold on the upper bound would leave a zero-width last bin.
-  if (tz[tz.length - 1] >= x1) tz.pop()
-
-  let m = tz.length
-  let a = 0
-  let b = m
-  while (tz[a] <= x0) ++a
-  while (tz[b - 1] > x1) --b
-  if (a || b < m) tz = tz.slice(a, b), m = b - a
-
-  const bins = Array.from({ length: m + 1 }, (_, i) => ({
-    x0: i > 0 ? tz[i - 1] : x0,
-    x1: i < m ? tz[i] : x1,
-    values: [],
-  }))
-  for (const x of values) {
-    if (x == null || !(x0 <= x && x <= x1)) continue
-    let i
-    if (!Number.isFinite(step)) {
-      i = bisectRight(tz, x, 0, m)
-    } else if (step > 0) {
-      i = Math.min(m, Math.floor((x - x0) / step))
-    } else if (step < 0) {
-      const j = Math.floor((x0 - x) * step)
-      i = Math.min(m, j + (tz[j] <= x))
-    } else {
-      continue
-    }
-    bins[i].values.push(x)
-  }
-  return bins
 }
 
 // ---------------------------------------------------------------- time format

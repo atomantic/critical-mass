@@ -4,6 +4,26 @@ import { apiPost } from '../../utils/apiClient'
 
 const failureMessage = (result, data) => result.error || describeActionFailure(result.status, data)
 
+async function runRegimeAction({ request, setBusy, fetchStatus, onSuccess, onError, clearError, onFinally }) {
+  setBusy(true)
+  clearError?.()
+  try {
+    const result = await request()
+    const data = result.data ?? {}
+    if (result.ok && data.success) {
+      onSuccess(data)
+    } else {
+      onError(failureMessage(result, data))
+      if (data.status) fetchStatus()
+    }
+  } catch (err) {
+    onError(err.message)
+  } finally {
+    setBusy(false)
+    onFinally?.()
+  }
+}
+
 export default function useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills }) {
   const [rollUpConfirm, setRollUpConfirm] = useState(null)
   const [rollingUp, setRollingUp] = useState(false)
@@ -93,96 +113,72 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
 
   // Manual body roll-up merge
   const handleRollUp = useCallback(async (bodyId) => {
-    setRollingUp(true)
-    try {
-      const result = await post('rollup-body', { bodyId })
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post('rollup-body', { bodyId }),
+      setBusy: setRollingUp,
+      fetchStatus,
+      onSuccess: () => {
         // Mutation snapshots can arrive after a newer socket event. Read the
         // current status through the shared HTTP/socket ordering fence instead.
         fetchStatus()
         // Re-fetch fills so buy order annotations (bodyId, sellOrderId) reflect the merge
         fetchFills()
-      } else {
-        addToast({ type: 'error', title: 'Roll-up failed', message: failureMessage(result, data) })
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      addToast({ type: 'error', title: 'Roll-up failed', message: err.message })
-    } finally {
-      setRollingUp(false)
-      setRollUpConfirm(null)
-    }
+      },
+      onError: (message) => addToast({ type: 'error', title: 'Roll-up failed', message }),
+      onFinally: () => setRollUpConfirm(null),
+    })
   }, [post, fetchStatus, fetchFills, addToast])
 
   // Collapse every celestial body into one (cancels all TPs, places one combined TP)
   const handleCollapseAll = useCallback(async () => {
-    setCollapsingAll(true)
-    try {
-      const result = await post('rollup-all')
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post('rollup-all'),
+      setBusy: setCollapsingAll,
+      fetchStatus,
+      onSuccess: (data) => {
         addToast({ type: 'success', title: 'Collapse complete', message: data.message || 'Bodies merged' })
         fetchStatus()
         fetchFills()
-      } else {
-        addToast({ type: 'error', title: 'Collapse failed', message: failureMessage(result, data) })
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      addToast({ type: 'error', title: 'Collapse failed', message: err.message })
-    } finally {
-      setCollapsingAll(false)
-      setCollapseAllConfirm(false)
-    }
+      },
+      onError: (message) => addToast({ type: 'error', title: 'Collapse failed', message }),
+      onFinally: () => setCollapseAllConfirm(false),
+    })
   }, [post, addToast, fetchStatus, fetchFills])
 
   // Operator: reset the accumulation cycle to resume buying after the cycle
   // buy-limit paused new entries. Open positions and their TPs are preserved.
   const handleResetCycle = useCallback(async () => {
-    setResettingCycle(true)
-    try {
-      const result = await post('reset-cycle')
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post('reset-cycle'),
+      setBusy: setResettingCycle,
+      fetchStatus,
+      onSuccess: (data) => {
         addToast({ type: 'success', title: 'Cycle reset', message: data.message || 'Buying re-enabled' })
         fetchStatus()
         fetchFills()
-      } else {
-        addToast({ type: 'error', title: 'Cycle reset failed', message: failureMessage(result, data) })
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      addToast({ type: 'error', title: 'Cycle reset failed', message: err.message })
-    } finally {
-      setResettingCycle(false)
-    }
+      },
+      onError: (message) => addToast({ type: 'error', title: 'Cycle reset failed', message }),
+    })
   }, [post, addToast, fetchStatus, fetchFills])
   // Shared post / busy flag / inline error / refresh handling for the TP edit modal's actions.
   const postBodyTpChange = useCallback(async (endpoint, payload) => {
-    setSettingTp(true)
-    setTpError('')
-    try {
-      const result = await post(endpoint, payload)
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post(endpoint, payload),
+      setBusy: setSettingTp,
+      clearError: () => setTpError(''),
+      fetchStatus,
+      onSuccess: (data) => {
         fetchStatus()
         fetchFills()
         setTpEditModal(null)
         // The market had already passed the target, so the sell rests above it: say where.
         if (data.rested) addToast({ type: 'info', title: 'Take-profit placed above the market', message: data.message })
-      } else {
-        // Keep the modal open on failure so the operator can retry — the old TP
-        // is still resting on the exchange, so silently closing misled them.
-        // Surface the failure inline inside the dialog (toasts sit behind <dialog>).
-        setTpError(failureMessage(result, data))
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      setTpError(err.message)
-    } finally {
-      setSettingTp(false)
-    }
+      },
+      // Keep the modal open on failure so the operator can retry — the old TP
+      // is still resting on the exchange, so silently closing misled them.
+      // Surface the failure inline inside the dialog (toasts sit behind <dialog>).
+      onError: setTpError,
+    })
   }, [post, fetchStatus, fetchFills, setTpEditModal, addToast])
   // Manually set TP target (by % or limit price) for a celestial body
   const handleSetTp = useCallback(async (mode) => {
@@ -208,12 +204,12 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   // Split one TP into two at the chosen line: the cheaper buys get their own TP.
   const handleSplitTp = useCallback(async (movedOrderIds) => {
     if (splittingTp || !splitTp) return
-    setSplittingTp(true)
-    setSplitTpError('')
-    try {
-      const result = await post('split-body', { bodyId: splitTp.bodyId, movedOrderIds })
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post('split-body', { bodyId: splitTp.bodyId, movedOrderIds }),
+      setBusy: setSplittingTp,
+      clearError: () => setSplitTpError(''),
+      fetchStatus,
+      onSuccess: (data) => {
         // A saved split can still have a half whose sell failed to place.
         addToast(data.tpPending
           ? { type: 'warning', title: 'TP split, a sell is pending', message: data.message || 'Split saved; a sell order is pending reconciliation' }
@@ -221,15 +217,9 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
         fetchStatus()
         fetchFills()
         setSplitTp(null)
-      } else {
-        setSplitTpError(failureMessage(result, data))
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      setSplitTpError(err.message)
-    } finally {
-      setSplittingTp(false)
-    }
+      },
+      onError: setSplitTpError,
+    })
   }, [splittingTp, splitTp, post, addToast, fetchStatus, fetchFills, setSplitTp])
 
   const handleCancelLadder = useCallback(() => {
@@ -237,24 +227,18 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   }, [])
 
   const handleExecuteCancelLadder = useCallback(async () => {
-    setCancellingLadder(true)
-    try {
-      const result = await post('cancel-ladder')
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
+    await runRegimeAction({
+      request: () => post('cancel-ladder'),
+      setBusy: setCancellingLadder,
+      fetchStatus,
+      onSuccess: (data) => {
         addToast({ type: 'success', title: 'Ladder Cancelled', message: data.message })
         fetchStatus()
         fetchConfig()
-      } else {
-        addToast({ type: 'error', title: 'Cancel ladder failed', message: failureMessage(result, data) })
-        if (data.status) fetchStatus()
-      }
-    } catch (err) {
-      addToast({ type: 'error', title: 'Cancel ladder failed', message: err.message })
-    } finally {
-      setCancellingLadder(false)
-      setCancelLadderConfirm(false)
-    }
+      },
+      onError: (message) => addToast({ type: 'error', title: 'Cancel ladder failed', message }),
+      onFinally: () => setCancelLadderConfirm(false),
+    })
   }, [post, addToast, fetchStatus, fetchConfig])
 
   return {

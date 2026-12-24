@@ -252,7 +252,7 @@ function AppContent() {
               onRetry={handleRetryConnection}
             />
           )}
-          <FundConnectivityContext.Provider value={connectivityValue}>
+          <FundConnectivityContext value={connectivityValue}>
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
@@ -331,7 +331,7 @@ function AppContent() {
               </Suspense>
             </RouteErrorBoundary>
           )}
-          </FundConnectivityContext.Provider>
+          </FundConnectivityContext>
         </main>
       </div>
   )

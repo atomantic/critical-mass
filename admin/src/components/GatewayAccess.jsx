@@ -1,6 +1,7 @@
 import PageHeader from './ui/PageHeader'
+import Card from './ui/Card'
 import Button from './ui/Button'
-import ConfirmDialog from './ui/ConfirmDialog'
+import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { FormInput } from './ui/FormControls'
 import { useState } from 'react'
 import { Link } from '../lib/router'
@@ -17,25 +18,13 @@ export default function GatewayAccess() {
   const [validationError, setValidationError] = useState(null)
   const notify = useNotify()
   const [confirmRestart, setConfirmRestart] = useState(false)
-  const [restarting, setRestarting] = useState(false)
-  const [restartError, setRestartError] = useState('')
 
   const handleRestart = async () => {
-    setRestartError('')
-    setRestarting(true)
-    try {
-      const res = await apiPost('/api/gateway/restart')
-      if (!res.ok || res.data?.success !== true) {
-        setRestartError(describeMutationFailure(res, 'Restart request failed'))
-        return
-      }
-      setConfirmRestart(false)
-      notify('info', 'Gateway restart requested — reconnecting shortly.')
-    } catch (err) {
-      setRestartError(err.message || 'Restart request failed')
-    } finally {
-      setRestarting(false)
+    const res = await apiPost('/api/gateway/restart')
+    if (!res.ok || res.data?.success !== true) {
+      throw new Error(describeMutationFailure(res, 'Restart request failed'))
     }
+    notify('info', 'Gateway restart requested — reconnecting shortly.')
   }
 
   const handleSet = async (event) => {
@@ -70,16 +59,13 @@ export default function GatewayAccess() {
 
   return (
     <div className="space-y-4">
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-        <PageHeader
-          className="mb-1"
-          title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
-          documentTitle="Gateway access"
-          description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
-        />
-      </div>
+      <PageHeader
+        title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
+        documentTitle="Gateway access"
+        description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
+      />
 
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold">Operator password</h2>
           <span className="text-xs font-mono text-green-400">Password set</span>
@@ -141,44 +127,42 @@ export default function GatewayAccess() {
             </Button>
           </div>
         </form>
-      </div>
+      </Card>
 
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700 flex items-center justify-between gap-3">
+      <Card className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">Restart gateway</h2>
           <p className="text-xs text-gray-400">Restarts the gateway server. Open dashboards briefly disconnect.</p>
         </div>
         <Button
-          onClick={() => { setRestartError(''); setConfirmRestart(true) }}
+          onClick={() => setConfirmRestart(true)}
           variant="secondary" size="compact" touchTarget="always" className="shrink-0 gap-1.5"
         >
           <RotateCcw size={14} aria-hidden="true" />
           Restart gateway
         </Button>
-      </div>
+      </Card>
 
       {confirmRestart && (
-        <ConfirmDialog
+        <DestructiveConfirmation
           title="Restart the gateway?"
-          description="This restarts the Critical Mass gateway server. Active dashboards will briefly disconnect and reconnect automatically."
-          variant="danger"
           confirmLabel="Restart gateway"
           busyLabel="Restarting..."
-          touchTarget="always"
-          busy={restarting}
-          error={restartError}
           onConfirm={handleRestart}
           onClose={() => setConfirmRestart(false)}
-        />
+        >
+          This restarts the Critical Mass gateway server. Active dashboards will briefly disconnect and reconnect automatically.
+        </DestructiveConfirmation>
       )}
 
-      <Link
+      <Card
+        as={Link}
         to="/gateway/logs"
-        className="flex items-center gap-2 bg-gray-800 hover:bg-gray-700 rounded-lg p-4 border border-gray-700 text-sm text-gray-300"
+        className="flex items-center gap-2 hover:bg-gray-700 text-sm text-gray-300"
       >
         <ScrollText size={16} className="text-gray-400" />
         Gateway logs
-      </Link>
+      </Card>
     </div>
   )
 }
