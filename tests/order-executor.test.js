@@ -2332,3 +2332,140 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
     }
   });
 });
+
+describe('checkPendingOrderFills bounded concurrency', () => {
+  it('batches getOrder lookups up to 8 concurrent calls and bounds peak concurrency', async () => {
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const gates = new Map();
+    const started = [];
+    let inFlight = 0;
+    let peakInFlight = 0;
+
+    const adapter = {
+      getOrder: async (orderId) => {
+        started.push(orderId);
+        inFlight++;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        const gate = deferred();
+        gates.set(orderId, gate);
+        try {
+          return await gate.promise;
+        } finally {
+          inFlight--;
+        }
+      },
+      cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+      placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+      placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+      getOrderFills: async () => [],
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
+    for (let i = 0; i < 12; i++) {
+      exec.restorePendingOrder(`batch-${i}`, { type: 'entry', placedAt: Date.now() });
+    }
+
+    try {
+      const pollPromise = exec.checkPendingOrderFills();
+      await Promise.resolve();
+      assert.equal(started.length, 8, 'first batch must launch 8 concurrent getOrder lookups (fails if sequential)');
+      assert.equal(inFlight, 8, 'all 8 lookups in batch 1 must be in flight simultaneously');
+
+      // Resolve batch 1 in reverse order.
+      for (let i = 7; i >= 0; i--) {
+        gates.get(`batch-${i}`).resolve({ status: 'OPEN', side: 'BUY', filledSize: 0 });
+      }
+      await new Promise(setImmediate);
+
+      assert.equal(started.length, 12, 'second batch must launch the remaining 4 lookups after batch 1 completes');
+      assert.equal(inFlight, 4);
+      assert.equal(peakInFlight, 8, 'peak concurrency must remain bounded at 8');
+
+      for (let i = 11; i >= 8; i--) {
+        gates.get(`batch-${i}`).resolve({ status: 'OPEN', side: 'BUY', filledSize: 0 });
+      }
+
+      const result = await pollPromise;
+      assert.equal(result.polled, 12);
+      assert.equal(result.statuses.size, 12);
+      assert.equal(peakInFlight, 8);
+    } finally {
+      exec.clearTimers();
+    }
+  });
+
+  it('preserves deterministic fill booking order, lookupError statuses, polled counts, and body_tp partial watermarks under failures and out-of-order completion', async () => {
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const gates = new Map();
+    const bookedOrderIds = [];
+    const cancelledOrderIds = [];
+    let pollRound = 1;
+
+    const adapter = {
+      getOrder: async (orderId) => {
+        if (pollRound === 2) {
+          if (orderId === 'ord-tp') return { status: 'OPEN', side: 'SELL', filledSize: 0.002 };
+          return { status: 'OPEN', side: 'BUY', filledSize: 0 };
+        }
+        const gate = deferred();
+        gates.set(orderId, gate);
+        return gate.promise;
+      },
+      cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+      placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+      placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+      getOrderFills: async () => [],
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
+      isAttachedBodyTp: (id) => id === 'ord-tp',
+      onFillDetected: (orderId) => { bookedOrderIds.push(orderId); },
+      onEntryCancelled: (orderId) => { cancelledOrderIds.push(orderId); },
+    });
+
+    const snapshotOrder = ['ord-fill-1', 'ord-err', 'ord-tp', 'ord-fill-2', 'ord-cancel', 'ord-open'];
+    exec.restorePendingOrder('ord-fill-1', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('ord-err', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('ord-tp', { type: 'body_tp', placedAt: Date.now() });
+    exec.restorePendingOrder('ord-fill-2', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('ord-cancel', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('ord-open', { type: 'entry', placedAt: Date.now() });
+
+    try {
+      const pollPromise = exec.checkPendingOrderFills();
+      await Promise.resolve();
+      assert.equal(gates.size, 6, 'all 6 lookups must be in flight together');
+
+      // Complete lookups out of snapshot order, with an error completing first and ord-fill-1 completing last.
+      const lookupErr = new Error('exchange timeout');
+      gates.get('ord-err').reject(lookupErr);
+      gates.get('ord-fill-2').resolve({ status: 'FILLED', side: 'BUY', filledSize: 0.02, averageFilledPrice: 90000 });
+      gates.get('ord-cancel').resolve({ status: 'CANCELLED', side: 'BUY', filledSize: 0 });
+      gates.get('ord-open').resolve({ status: 'OPEN', side: 'BUY', filledSize: 0 });
+      gates.get('ord-tp').resolve({ status: 'OPEN', side: 'SELL', filledSize: 0.005 });
+      gates.get('ord-fill-1').resolve({ status: 'FILLED', side: 'BUY', filledSize: 0.01, averageFilledPrice: 91000 });
+
+      const first = await pollPromise;
+      assert.equal(first.filled, 2);
+      assert.equal(first.cancelled, 1);
+      assert.equal(first.polled, 5, 'failed lookup must not increment polled liveness count');
+      assert.deepEqual(bookedOrderIds, ['ord-fill-1', 'ord-fill-2'], 'fills must book in deterministic snapshot order');
+      assert.deepEqual(cancelledOrderIds, ['ord-cancel']);
+      assert.deepEqual([...first.statuses.keys()], snapshotOrder, 'statuses map must preserve snapshot order');
+      assert.deepEqual(first.statuses.get('ord-err'), { lookupError: lookupErr });
+      const firstTp = first.statuses.get('ord-tp');
+      assert.ok(firstTp && 'filledSize' in firstTp);
+      assert.equal(firstTp.filledSize, 0.005);
+
+      // Second poll under-reports ord-tp filledSize: high-water mark must be preserved.
+      pollRound = 2;
+      const second = await exec.checkPendingOrderFills();
+      const secondTp = second.statuses.get('ord-tp');
+      assert.ok(secondTp && 'filledSize' in secondTp);
+      assert.equal(secondTp.filledSize, 0.005, 'body_tp partial high-water mark must survive under-reporting');
+    } finally {
+      exec.clearTimers();
+    }
+  });
+});
+
