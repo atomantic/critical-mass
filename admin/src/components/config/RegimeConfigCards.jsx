@@ -21,7 +21,7 @@ export function VolatilityClockCard(props) {
   return (
     <SectionCard title="Volatility Clock">
       <div className="grid grid-cols-2 gap-3">
-        <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair' : 'Trading pair (e.g. BTC-USDC)'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
+        <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
         {fields()}
       </div>
     </SectionCard>
@@ -91,8 +91,15 @@ export function TakeProfitCard(props) {
       <div className="mt-2 text-xs text-gray-400">
         Base allocation: <span className="text-white font-medium">{((fv('holdbackRatio')) * 100).toFixed(0)}%</span> of gross TP profit to retained {baseCurrency}, valued at the target price.
         {' '}The body tier multiplies this ratio; the effective profit share is capped at 95%.
-        {' '}Example: 0.01 BTC at $100,000/BTC targeting $110,000/BTC, with ratio 0.5 and tier scale 1, has $100 gross profit. Allocating $50 to retained BTC leaves about 0.00045455 BTC (4.55% of the position), with about 0.00954545 BTC to sell.
-        {' '}This example excludes fees and rounds quantities to eight decimals. Actual placement also applies quantity rounding, a minimum holdback, fee floors and exchange minimums; net returns are not guaranteed.
+        <details className="mt-1.5">
+          <summary className="cursor-pointer select-none text-blue-400 hover:text-blue-300 font-medium focus-visible:outline-2 focus-visible:outline-blue-500 rounded-sm">
+            Show holdback example
+          </summary>
+          <p className="mt-1.5 leading-relaxed text-gray-400">
+            Example: 0.01 BTC at $100,000/BTC targeting $110,000/BTC, with ratio 0.5 and tier scale 1, has $100 gross profit. Allocating $50 to retained BTC leaves about 0.00045455 BTC (4.55% of the position), with about 0.00954545 BTC to sell.
+            {' '}This example excludes fees and rounds quantities to eight decimals. Actual placement also applies quantity rounding, a minimum holdback, fee floors and exchange minimums; net returns are not guaranteed.
+          </p>
+        </details>
       </div>
       <div className="mt-3 border-t border-gray-700 pt-3">
         {fields('recovery')}
@@ -132,15 +139,20 @@ export function CelestialHierarchyCard(props) {
         Tiers: {CELESTIAL_TIERS.map(t => `${t.emoji} ${t.label.toLowerCase()}`).join(' → ')}.
         Higher tiers have wider TP targets and hold more {baseCurrency}.
       </div>
-      <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-9 gap-1 text-xs text-center">
-        {CELESTIAL_TIERS.map(tier => (
-          <div key={tier.name} className="bg-gray-800/50 rounded-sm p-1">
-            <div>{tier.emoji}</div>
-            <div className="text-gray-400">{tier.label}</div>
-            <div className="text-gray-400">{formatTierCapitalRange(tier, fv('maxUsdcDeployed'))}</div>
-          </div>
-        ))}
-      </div>
+      <details className="mt-2">
+        <summary className="cursor-pointer select-none text-xs text-blue-400 hover:text-blue-300 font-medium focus-visible:outline-2 focus-visible:outline-blue-500 rounded-sm">
+          Show celestial tiers ({CELESTIAL_TIERS.length})
+        </summary>
+        <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-9 gap-1 text-xs text-center">
+          {CELESTIAL_TIERS.map(tier => (
+            <div key={tier.name} className="bg-gray-800/50 rounded-sm p-1">
+              <div>{tier.emoji}</div>
+              <div className="text-gray-400">{tier.label}</div>
+              <div className="text-gray-400">{formatTierCapitalRange(tier, fv('maxUsdcDeployed'))}</div>
+            </div>
+          ))}
+        </div>
+      </details>
     </SectionCard>
   )
 }
@@ -301,9 +313,6 @@ export function SafetyTailEventsCard(props) {
   const fields = fieldsFor('safetyTail', props)
   return (
     <DisclosureCard cardId="safetyTail" title="Safety & Tail Events" disclosure={disclosure}>
-      <p className="text-xs text-gray-400 mb-3">
-        Depth-based entry protection is unavailable in this build.
-      </p>
       {regimeConfig.entryMode === 'ladder' ? (
         <div className="text-xs text-gray-400 italic">
           These settings apply to Reactive mode only. Ladder mode bypasses tail event checks — the ladder IS the flash event strategy.

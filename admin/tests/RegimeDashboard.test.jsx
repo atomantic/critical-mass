@@ -59,6 +59,7 @@ const presets = { conservative: { kFactor: 0.6 }, moderate: { kFactor: 0.8 }, ag
 
 let socket
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
   socket = fakeRealtime({ shared: true, startConnected: true })
   fixture.status = runningStatus()
   mockApi([
@@ -90,8 +91,9 @@ afterEach(() => {
 
 async function renderDashboard() {
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
-  await screen.findByRole('heading', { name: 'Risk Limits' })
+  await screen.findByRole('heading', { name: 'Position' })
 }
+const openTab = name => fireEvent.click(screen.getByRole('tab', { name }))
 
 describe('RegimeDashboard panel errors', () => {
   it.each([
@@ -114,7 +116,6 @@ describe('RegimeDashboard panel errors', () => {
     expect(within(alert).getByText(message)).toBeTruthy()
     expect(await screen.findByText(healthyPanel)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
-    expect(screen.getByText('Maintenance').closest('details').open).toBe(false)
     expect(screen.getByRole('heading', { name: 'Open Orders' })).toBe(openOrders)
     expect(screen.getByRole('textbox', { name: 'Filter open orders by ID' })).toBe(filter)
     expect(filter.value).toBe('ladder-1')
@@ -149,34 +150,37 @@ describe('RegimeDashboard progressive paint', () => {
   it('hides the size optimizer panel when the engine reports it disabled', async () => {
     fixture.status.sizeOptimizer.enabled = false
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.queryByRole('heading', { name: 'Size Auto-Management' })).toBeNull()
   })
 
   it('paints status and config before fills, chart history and presets resolve', async () => {
     const gates = deferredFetch(['fills/cycles', 'chart-data', 'presets'])
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     expect(screen.queryByText('Loading regime engine status...')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Position' })).toBeTruthy()
     // Pending reads show placeholders, never "no fills" or a total.
-    expect(screen.getByText('Loading fills…')).toBeTruthy()
     expect(screen.getByText('Loading open orders…')).toBeTruthy()
     expect(screen.getByText('Loading price history...')).toBeTruthy()
-    expect(screen.getByText('Loading presets…')).toBeTruthy()
-    expect(screen.queryByText('No filled orders yet')).toBeNull()
     expect(screen.queryByText('No open orders')).toBeNull()
     expect(screen.queryByText(/across \d+ cycles?/)).toBeNull()
+
+    openTab(/Orders & Execution/)
+    expect(screen.getByText('Loading fills…')).toBeTruthy()
+    expect(screen.queryByText('No filled orders yet')).toBeNull()
 
     await act(async () => { gates['fills/cycles']() })
     await waitFor(() => expect(screen.queryByText('Loading fills…')).toBeNull())
     expect(screen.getByText('No filled orders yet')).toBeTruthy()
     expect(screen.queryByText('Loading open orders…')).toBeNull()
+
+    openTab(/Overview/)
     expect(screen.getByText('Loading price history...')).toBeTruthy()
 
     await act(async () => { gates['chart-data'](); gates.presets() })
     await waitFor(() => expect(screen.queryByText('Loading price history...')).toBeNull())
     expect(screen.getByText('Price chart')).toBeTruthy()
-    await waitFor(() => expect(screen.queryByText('Loading presets…')).toBeNull())
   })
 
   it('keeps the loading screen until status and config settle', async () => {
@@ -187,7 +191,7 @@ describe('RegimeDashboard progressive paint', () => {
     await act(async () => { gates.config() })
     expect(screen.getByText('Loading regime engine status...')).toBeTruthy()
     await act(async () => { gates.status() })
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
     view.unmount()
   })
 
@@ -195,7 +199,8 @@ describe('RegimeDashboard progressive paint', () => {
     const gates = deferredFetch(['status', 'fills/cycles'])
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     act(() => socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: fixture.status }))
-    await screen.findByRole('heading', { name: 'Risk Limits' })
+    await screen.findByRole('heading', { name: 'Position' })
+    openTab(/Orders & Execution/)
     expect(screen.getByText('Loading fills…')).toBeTruthy()
     await act(async () => { gates.status(); gates['fills/cycles']() })
   })
@@ -213,6 +218,8 @@ describe('RegimeDashboard progressive paint', () => {
       ? Response.json({}, { status: 500 })
       : Response.json(url.includes('/regime/config') ? { config } : url.includes('/regime/status') ? { status: fixture.status } : url.includes('/presets/') ? { presets } : {}))
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+    openTab(/Orders & Execution/)
     await screen.findByText(/Fills unavailable/)
     expect(screen.queryByText('Loading fills…')).toBeNull()
   })
@@ -300,12 +307,15 @@ describe('RegimeDashboard position ledger coverage', () => {
 describe('RegimeDashboard behavior pin', () => {
   it('shows the resting entry timeout and falls back to the effective global timeout', async () => {
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.getByText(/Timeout: 10\.0s/)).toBeTruthy()
 
     unmountRendered()
+    window.history.replaceState(null, '', '/')
     await act(async () => {}) // let the unmounted fund's status entry go before reading anew
     fixture.status = { ...fixture.status, pendingEntryStaleMs: 600000 }
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.getByText(/Timeout: 600\.0s/)).toBeTruthy()
     expect(screen.getByText('(resting entry)')).toBeTruthy()
   })
@@ -316,18 +326,30 @@ describe('RegimeDashboard behavior pin', () => {
     expect(screen.getByRole('button', { name: /Cancel Ladder/ })).toBeTruthy()
   })
 
-  it('renders the running fund sections, bodies, open ladder and blocking placement', async () => {
+  it('renders the running fund sections across Overview, Orders & Execution, and Analytics & Risk tabs', async () => {
     await renderDashboard()
-    for (const heading of ['Volatility', 'TP Auto-Management', 'Size Auto-Management', 'Fill Time Stats (7d)', 'Risk Limits', 'Position', 'Macro Regime', 'Configuration Summary', 'Open Orders', 'Unresolved Placements (1)']) {
+    for (const heading of ['Position', 'Configuration Summary', 'Open Orders']) {
       expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
     }
-    for (const value of ['Entry Status', 'HARVEST', 'LADDER', '1 order ($250.00)', 'Check exchange order', 'New buys paused — cycle buy-limit reached (3/3)', '$123.00', '1.2s', '2 active / 0 completed']) {
+    for (const value of ['Entry Status', 'HARVEST', 'LADDER', '1 order ($250.00)', 'New buys paused — cycle buy-limit reached (3/3)', '2 active / 0 completed']) {
       expect(screen.getAllByText(value, { exact: false }).length).toBeGreaterThan(0)
     }
     const collapseAll = screen.getByRole('button', { name: 'Collapse All (2)' })
     expect(collapseAll.className).toContain('min-h-11')
     expect(collapseAll.parentElement.className).toContain('flex-wrap')
     expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
+
+    openTab(/Orders & Execution/)
+    expect(screen.getByRole('heading', { name: 'Unresolved Placements (1)' })).toBeTruthy()
+    expect(screen.getByText('Check exchange order', { exact: false })).toBeTruthy()
+
+    openTab(/Analytics & Risk/)
+    for (const heading of ['Volatility', 'TP Auto-Management', 'Size Auto-Management', 'Fill Time Stats (7d)', 'Risk Limits', 'Macro Regime']) {
+      expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
+    }
+    for (const value of ['$123.00', '1.2s']) {
+      expect(screen.getAllByText(value, { exact: false }).length).toBeGreaterThan(0)
+    }
   })
 
   // Issue #3080: clicking a celestial body filters Open Orders to its take-profit.
@@ -360,6 +382,7 @@ describe('RegimeDashboard behavior pin', () => {
 
   it('confirms a placement adoption before dispatch and preserves its fund payload', async () => {
     await renderDashboard()
+    openTab(/Orders & Execution/)
     fireEvent.click(screen.getByRole('button', { name: 'Adopt', exact: true }))
     const dialog = screen.getByRole('dialog')
     expect(fetch.mock.calls.some(([url]) => url.includes('reconcile-placement-intent'))).toBe(false)
@@ -370,14 +393,11 @@ describe('RegimeDashboard behavior pin', () => {
     expect(JSON.parse(options.body)).toEqual({ intentId: 'intent-1', action: 'adopt' })
   })
 
-  it('previews aggressiveness without writing until Apply', async () => {
+  it('renders ConfigurationSummary as a read-only summary linking to the fund config route', async () => {
     await renderDashboard()
-    fireEvent.click(screen.getByRole('button', { name: /Moderate/ }))
-    expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: /Apply Moderate/ }))
-    await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true))
-    const [, options] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
-    expect(JSON.parse(options.body)).toEqual({ regime: { aggressiveness: 'moderate', kFactor: 0.8 } })
+    expect(screen.getByRole('heading', { name: 'Configuration Summary' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Edit configuration' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(screen.queryByRole('button', { name: /Apply Moderate/ })).toBeNull()
   })
 
   it('resumes buying from the buys-paused banner with one POST and no confirmation dialog', async () => {
@@ -408,6 +428,7 @@ describe('RegimeDashboard behavior pin', () => {
       components: { percentile: { weight: 0.6, score: 0.8 }, drawdown: { weight: 0.3, score: 0.5, drawdownPct: 10 }, zscore: { weight: 0.1, score: 0.4, zscore: -1 } },
     }
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.getByRole('heading', { name: /Recommended Aggressiveness/ })).toBeTruthy()
     expect(screen.getByText('Percentile of range (60%)')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Moderate)' }))
@@ -419,6 +440,7 @@ describe('RegimeDashboard behavior pin', () => {
   it('renders a dry-run dashboard without live placement intents', async () => {
     fixture.status.isDryRun = true
     await renderDashboard()
+    openTab(/Orders & Execution/)
     expect(screen.queryByRole('heading', { name: 'Optimal TP Analysis' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Unresolved Placements (1)' })).toBeNull()
   })
@@ -456,6 +478,7 @@ describe('RegimeDashboard failed reads', () => {
       '/api/coinbase/regime/status?pair=BTC-USDC',
       '/api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     ])
+    openTab(/Orders & Execution/)
     expect(screen.getByText('No filled orders yet')).toBeTruthy()
   })
 
@@ -580,6 +603,7 @@ describe('RegimeDashboard recalculate apply', () => {
       return {}
     })
     await renderDashboard()
+    openTab(/Orders & Execution/)
     const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
 
     fireEvent.click(screen.getByText('Maintenance'))
@@ -617,6 +641,7 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
       return {}
     })
     await renderDashboard()
+    openTab(/Orders & Execution/)
 
     fireEvent.click(screen.getByText('Maintenance'))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
@@ -650,6 +675,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
       pnlPoints: [{ timestamp: 1_700_000_000_000, pnl: 12.5, cumulative: 12.5 }, { timestamp: 1_700_000_600_000, pnl: 30, cumulative: 42.5 }],
     })
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     await waitFor(() => expect(within(card()).getByText('7 entries · 2 TPs filled')).toBeTruthy())
     expect(within(card()).getByText('Chart samples historical sells; cumulative total includes every sell.')).toBeTruthy()
     expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
@@ -670,6 +696,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
     }
     serve({ detailFills: [], fillCount: 0, fillCycleGroups: [], buyOrderCount: 99, sellOrderCount: 99, pnlPoints: [], pnlPointsTruncated: true })
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(within(card()).getByText('3 entries · 2 TPs filled')).toBeTruthy()
     expect(within(card()).getByRole('img', { name: /Cumulative P&L line chart, 2 points/ })).toBeTruthy()
     expect(within(card()).getByText('Total: $2.50')).toBeTruthy()
@@ -680,6 +707,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
     let fail
     serve(() => new Promise(resolve => { fail = () => resolve(Response.json({}, { status: 500 })) }))
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.getByText('Loading cumulative P&L...')).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Cumulative P&L' })).toBeNull()
     await act(async () => { fail() })
@@ -691,6 +719,7 @@ describe('RegimeDashboard cumulative P&L card', () => {
   it('renders the ATR for a sub-dollar pair with its magnitude precision', async () => {
     fixture.status.market = { ...fixture.status.market, lastPrice: 0.0859, atr1m: 0.00234 }
     await renderDashboard()
+    openTab(/Analytics & Risk/)
     expect(screen.getAllByText('$0.00234').length).toBeGreaterThan(0)
   })
 })

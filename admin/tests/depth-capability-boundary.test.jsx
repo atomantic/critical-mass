@@ -19,11 +19,12 @@ async function renderConfig(config, routes = {}) {
 }
 
 for (const entryMode of ['reactive', 'ladder']) {
-  it(`explains the unavailable depth guard for ${entryMode} without writing depth keys`, async () => {
+  it(`omits the unavailable depth notice and depth fields for ${entryMode} without writing depth keys`, async () => {
     const config = { productId: 'BTC-USDC', regime: { enabled: true, entryMode, minDepthUsdc: 4321, depthPauseMs: 12345,
       maxSpreadBps: 40, spreadPauseMs: 7000, flashMoveMult: 2, flashCooldownMs: 8000, cancelEntriesOnFlash: false } }
     const calls = await renderConfig(config, entryMode === 'reactive' ? { [saveRoute]: { success: true, applied: true } } : {})
-    expect(screen.getByText(/Depth-based entry protection is unavailable in this build/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /Risk & Safety/ }))
+    expect(screen.queryByText(/Depth-based entry protection is unavailable in this build/)).toBeNull()
     expect(screen.queryByLabelText(/Min Depth \(USDC\)|Depth Pause \(ms\)/)).toBeNull()
     const save = button('Save Configuration')
     if (entryMode === 'ladder') {

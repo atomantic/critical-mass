@@ -9,10 +9,92 @@ const disclosureCards = ['orderExecution', 'systemHealth', 'safetyTail', 'regime
 export const DISCLOSURE_CARD_FIELDS = Object.fromEntries(disclosureCards.map(card => [
   card, REGIME_FIELDS.filter(field => field.editable && field.card === card).map(field => field.key),
 ]))
-const EDITABLE_REGIME_KEYS = REGIME_FIELDS.filter(field => field.editable).map(field => field.key)
+
+export const CONFIG_TABS = [
+  { id: 'core', label: 'Core Strategy', cards: ['volatilityClock', 'regimeScaling', 'entryModeLadder', 'takeProfit'] },
+  { id: 'automation', label: 'Automation', cards: ['tpAutoManagement', 'sizeAutoManagement', 'macro'] },
+  { id: 'risk', label: 'Risk & Safety', cards: ['riskCaps', 'safetyTail'] },
+  { id: 'engine', label: 'Engine & Health', cards: ['regimeDetection', 'celestialHierarchy', 'orderExecution', 'systemHealth'] },
+]
+
+export const CONFIG_TAB_IDS = CONFIG_TABS.map(tab => tab.id)
+
+export const CARD_TITLES = {
+  volatilityClock: 'Volatility Clock',
+  regimeScaling: 'Regime Scaling',
+  entryModeLadder: 'Entry Mode & Ladder',
+  takeProfit: 'Take-Profit',
+  tpAutoManagement: 'TP Auto-Management',
+  sizeAutoManagement: 'Size Auto-Management',
+  macro: 'Macro Regime (Multi-Timeframe)',
+  riskCaps: 'Risk Caps',
+  safetyTail: 'Safety & Tail Events',
+  regimeDetection: 'Regime Detection',
+  celestialHierarchy: 'Celestial Hierarchy',
+  orderExecution: 'Order Execution',
+  systemHealth: 'System Health',
+}
+
+export const CONFIG_TAB_FIELDS = Object.fromEntries(CONFIG_TABS.map(tab => {
+  const cardSet = new Set(tab.cards)
+  return [tab.id, REGIME_FIELDS.filter(field => field.editable && cardSet.has(field.card)).map(field => field.key)]
+}))
+
+const EDITABLE_REGIME_FIELDS = REGIME_FIELDS.filter(field => field.editable)
+const EDITABLE_REGIME_KEYS = EDITABLE_REGIME_FIELDS.map(field => field.key)
 const KEY_PATTERNS = EDITABLE_REGIME_KEYS.map(key => [key, new RegExp(`(^|[^A-Za-z0-9_])${key}([^A-Za-z0-9_]|$)`)])
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// Count unsaved edits and validation errors for a configuration workspace tab.
+export function getConfigTabState(tabId, config, baseline, errorKeys = []) {
+  const keys = CONFIG_TAB_FIELDS[tabId] ?? []
+  const regimeConfig = config?.regime
+  const baselineRegime = baseline?.regime
+  let unsavedCount = keys.filter(key => !same(regimeConfig?.[key], baselineRegime?.[key])).length
+  if (tabId === 'core' && !same(config?.productId, baseline?.productId)) {
+    unsavedCount += 1
+  }
+  const errorSet = new Set(errorKeys)
+  const errorCount = keys.filter(key => errorSet.has(key)).length
+  return { unsavedCount, hasUnsaved: unsavedCount > 0, errorCount }
+}
+
+// First tab in display order that owns at least one field in errorKeys.
+export function firstTabWithError(errorKeys = []) {
+  if (!errorKeys.length) return null
+  const errorSet = new Set(errorKeys)
+  for (const tab of CONFIG_TABS) {
+    const keys = CONFIG_TAB_FIELDS[tab.id] ?? []
+    if (keys.some(key => errorSet.has(key))) return tab.id
+  }
+  return null
+}
+
+// Search all editable REGIME_FIELDS across tabs by key, formatted label, or card title.
+export function searchRegimeFields(query, { baseCurrency = 'BTC', quoteCurrency = 'USD' } = {}) {
+  const normalized = query?.trim().toLowerCase()
+  if (!normalized) return []
+  const tokens = { baseCurrency, quoteCurrency }
+  const format = text => text?.replace(/\{(\w+)\}/g, (_, key) => (key in tokens ? String(tokens[key]) : `{${key}}`)) ?? ''
+  const groups = []
+  for (const tab of CONFIG_TABS) {
+    for (const cardId of tab.cards) {
+      const cardTitle = CARD_TITLES[cardId] ?? cardId
+      const fields = EDITABLE_REGIME_FIELDS.filter(field => {
+        if (field.card !== cardId) return false
+        const label = `${format(field.label)}${field.labelDetail ? ` (${field.labelDetail})` : ''}`.toLowerCase()
+        return field.key.toLowerCase().includes(normalized)
+          || label.includes(normalized)
+          || cardTitle.toLowerCase().includes(normalized)
+      })
+      if (fields.length) {
+        groups.push({ tabId: tab.id, tabLabel: tab.label, cardId, cardTitle, fields })
+      }
+    }
+  }
+  return groups
+}
 
 // Fields the fund has saved a value for that differs from the server default.
 // A field with no saved value shows the default (so it is not "changed"), and a

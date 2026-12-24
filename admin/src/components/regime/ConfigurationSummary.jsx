@@ -1,97 +1,115 @@
 import Card from '../ui/Card'
+import SafeLink from '../ui/SafeLink'
 import React from 'react'
 import { isUsdQuote } from '../../utils/format.mjs'
-import AggressivenessControl from './AggressivenessControl'
+import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './aggressiveness'
 import { ConfigTooltip } from './RegimeHelp'
 import { CONFIG_TOOLTIPS } from './regimeTooltips'
 
-function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pairQuery, fetchConfig, presets, presetsLoading, presetsError, retryPresets, addToast }) {
+function formatPresetLabel(config, presets) {
+  const detected = detectAggressivenessLevel(config, presets)
+  const raw = detected ?? config?.aggressiveness
+  if (!raw) return null
+  if (raw === 'custom') return 'Custom'
+  return AGGRESSIVENESS_LEVEL_META[raw]?.label ?? raw
+}
+
+function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, presets }) {
+  if (!config) return null
+  const presetLabel = formatPresetLabel(config, presets)
+  const configHref = exchange && pair ? `/${exchange}/${encodeURIComponent(pair)}/config` : null
+
   return (
-    <>
-      {config && (
-        <Card>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-medium text-gray-400">Configuration Summary</h3>
-            {config.dryRun && (
-              <span className="px-2 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">
-                Dry-Run Enabled
-              </span>
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-medium text-gray-400">Configuration Summary</h3>
+          {config.dryRun && (
+            <span className="px-2 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">
+              Dry-Run Enabled
+            </span>
+          )}
+        </div>
+        {configHref && (
+          <SafeLink
+            to={configHref}
+            className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
+          >
+            Edit configuration
+          </SafeLink>
+        )}
+      </div>
+
+      {presetLabel && (
+        <div className="flex flex-wrap items-center gap-2 mb-3 text-xs text-gray-400">
+          <span>
+            Preset: <span className="text-white font-medium">{presetLabel}</span>
+          </span>
+          {config.aggressivenessAutoFollow === true && (
+            <span className="px-1.5 py-0.5 bg-blue-900/40 text-blue-300 rounded-sm text-2xs">
+              Auto-follow
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-4 text-xs">
+        <div>
+          <span className="text-gray-400">Base Size<ConfigTooltip tip={CONFIG_TOOLTIPS.baseSize} align="left" /></span>
+          <div className="flex items-center gap-1">
+            <span className="text-white">
+              {Number.isFinite(config.baseSizeUsdc)
+                ? (isUsdQuote(quoteCurrency) ? `$${config.baseSizeUsdc}` : `${config.baseSizeUsdc} ${quoteCurrency}`)
+                : '—'}
+            </span>
+            {config.sizeAutoManaged && (
+              <span className="px-1 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">Auto</span>
             )}
           </div>
-
-          {/* Aggressiveness Control */}
-          <AggressivenessControl
-            key={`${exchange}${pairQuery}`}
-            config={config}
-            exchange={exchange}
-            pairQuery={pairQuery}
-            onConfigUpdate={fetchConfig}
-            presets={presets}
-            presetsLoading={presetsLoading}
-            presetsError={presetsError}
-            retryPresets={retryPresets}
-            addToast={addToast}
-          />
-
-          <div className="grid grid-cols-3 gap-4 text-xs">
-            <div>
-              <span className="text-gray-400">Base Size<ConfigTooltip tip={CONFIG_TOOLTIPS.baseSize} align="left" /></span>
-              <div className="flex items-center gap-1">
-                <span className="text-white">
-                  {Number.isFinite(config.baseSizeUsdc)
-                    ? (isUsdQuote(quoteCurrency) ? `$${config.baseSizeUsdc}` : `${config.baseSizeUsdc} ${quoteCurrency}`)
-                    : '—'}
-                </span>
-                {config.sizeAutoManaged && (
-                  <span className="px-1 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">Auto</span>
-                )}
-              </div>
-            </div>
-            <div>
-              <span className="text-gray-400">k Factor<ConfigTooltip tip={CONFIG_TOOLTIPS.kFactor} /></span>
-              <div className="text-white">{config.kFactor}</div>
-            </div>
-            <div>
-              <span className="text-gray-400">Entry Offset<ConfigTooltip tip={CONFIG_TOOLTIPS.entryOffset} align="right" /></span>
-              <div className="text-white">{config.entryOffsetBps}bps</div>
-            </div>
-            <div>
-              <span className="text-gray-400">Min Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.minInterval} align="left" /></span>
-              <div className="text-white">{Number.isFinite(config.minIntervalMs) ? `${config.minIntervalMs / 1000}s` : '—'}</div>
-            </div>
-            <div>
-              <span className="text-gray-400">Max Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.maxInterval} /></span>
-              <div className="text-white">{Number.isFinite(config.maxIntervalMs) ? `${config.maxIntervalMs / 60000}m` : '—'}</div>
-            </div>
-            <div>
-              <span className="text-gray-400">TP Range<ConfigTooltip tip={CONFIG_TOOLTIPS.tpRange} align="right" /></span>
-              <div className="flex items-center gap-1">
-                <span className="text-white">
-                  {Number.isFinite(config.tpMinPercent) && Number.isFinite(config.tpMaxPercent)
-                    ? `${config.tpMinPercent.toFixed(4)}% - ${config.tpMaxPercent.toFixed(4)}%`
-                    : '—'}
-                </span>
-                {config.tpAutoManaged && (
-                  <span className="px-1 py-0.5 bg-cyan-900/50 text-cyan-400 text-xs rounded-sm">Auto</span>
-                )}
-              </div>
-            </div>
-            <div>
-              <span className="text-gray-400">Caution Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.cautionScale} align="left" /></span>
-              <div className="text-white">{config.cautionScale}</div>
-            </div>
-            <div>
-              <span className="text-gray-400">Trend Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.trendScale} /></span>
-              <div className="text-white">{config.trendScale}</div>
-            </div>
-            <div>
-              <span className="text-gray-400">Max Cycle Buys<ConfigTooltip tip={CONFIG_TOOLTIPS.maxCycleBuys} align="right" /></span>
-              <div className="text-white">{config.maxCycleBuys}</div>
-            </div>
+        </div>
+        <div>
+          <span className="text-gray-400">k Factor<ConfigTooltip tip={CONFIG_TOOLTIPS.kFactor} /></span>
+          <div className="text-white">{config.kFactor}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Entry Offset<ConfigTooltip tip={CONFIG_TOOLTIPS.entryOffset} align="right" /></span>
+          <div className="text-white">{config.entryOffsetBps}bps</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Min Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.minInterval} align="left" /></span>
+          <div className="text-white">{Number.isFinite(config.minIntervalMs) ? `${config.minIntervalMs / 1000}s` : '—'}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Max Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.maxInterval} /></span>
+          <div className="text-white">{Number.isFinite(config.maxIntervalMs) ? `${config.maxIntervalMs / 60000}m` : '—'}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">TP Range<ConfigTooltip tip={CONFIG_TOOLTIPS.tpRange} align="right" /></span>
+          <div className="flex items-center gap-1">
+            <span className="text-white">
+              {Number.isFinite(config.tpMinPercent) && Number.isFinite(config.tpMaxPercent)
+                ? `${config.tpMinPercent.toFixed(4)}% - ${config.tpMaxPercent.toFixed(4)}%`
+                : '—'}
+            </span>
+            {config.tpAutoManaged && (
+              <span className="px-1 py-0.5 bg-cyan-900/50 text-cyan-400 text-xs rounded-sm">Auto</span>
+            )}
           </div>
-        </Card>
-      )}
-    </>
+        </div>
+        <div>
+          <span className="text-gray-400">Caution Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.cautionScale} align="left" /></span>
+          <div className="text-white">{config.cautionScale}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Trend Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.trendScale} /></span>
+          <div className="text-white">{config.trendScale}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Max Cycle Buys<ConfigTooltip tip={CONFIG_TOOLTIPS.maxCycleBuys} align="right" /></span>
+          <div className="text-white">{config.maxCycleBuys}</div>
+        </div>
+      </div>
+    </Card>
   )
 }
 

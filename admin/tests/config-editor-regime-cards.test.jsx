@@ -10,7 +10,9 @@ const require = createRequire(import.meta.url)
 const { REGIME_DEFAULTS } = require('../../src/config/config-utils')
 const { validateAndSanitizeRegimeConfig } = require('../../src/config/config-validator')
 
+const openTab = name => fireEvent.click(screen.getByRole('tab', { name }))
 const setup = regime => {
+  window.history.replaceState(null, '', '/')
   mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => Response.json(options.method ? { success: true, applied: true } : { presets: {} }))
   return renderFundConfig(render, { productId: 'BTC-USD', regime })
 }
@@ -30,43 +32,56 @@ it('describes the ladder spacing, budget and rebuild behavior', async () => {
   expect(banner.textContent).toContain('Ladder orders stay in place during flash events.')
   expect(banner.textContent).toContain('The ladder rebuilds automatically after a cycle reset')
   expect(screen.getByText('Rebuild Ladder')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'About this engine' }))
   expect(screen.getByText('Regime & drawdown-scaled sizing')).toBeTruthy()
 })
 
 it('describes how regime risk, execution, health and take-profit settings are applied', async () => {
   await setup({ tpAutoManaged: true })
-  const hints = [
-    ['Max Deployed (USD)', /open positions and pending buys/],
-    ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis.*orderbook depth is unavailable/],
-    ['Max Open Orders', /total open orders \(entries, ladder rungs, and take-profit sells\)/],
-    ['Entry Max Retries', /post-only rejections and immediate post-only cancellations/],
-    ['Stale Orders', /Enter SAFE mode if no order updates arrive for this long while orders are open/],
-    ['Max REST Errors', /SAFE mode.*API errors exceed this count in a rolling 5-minute window/],
-    ['Max Rate Limits', /SAFE mode.*rate-limit responses exceed this count in a rolling 5-minute window/],
-    ['Eval Max Hours', /TP re-evaluation on the next completed cycle/],
-    ['Min Sample Size', /Minimum completed cycles before cycle-based auto-adjust/],
+  const hintsByTab = [
+    ['Risk & Safety', [
+      ['Max Deployed (USD)', /open positions and pending buys/],
+      ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis.*orderbook depth is unavailable/],
+    ]],
+    ['Engine & Health', [
+      ['Max Open Orders', /total open orders \(entries, ladder rungs, and take-profit sells\)/],
+      ['Entry Max Retries', /post-only rejections and immediate post-only cancellations/],
+      ['Stale Orders', /Enter SAFE mode if no order updates arrive for this long while orders are open/],
+      ['Max REST Errors', /SAFE mode.*API errors exceed this count in a rolling 5-minute window/],
+      ['Max Rate Limits', /SAFE mode.*rate-limit responses exceed this count in a rolling 5-minute window/],
+    ]],
+    ['Automation', [
+      ['Eval Max Hours', /TP re-evaluation on the next completed cycle/],
+      ['Min Sample Size', /Minimum completed cycles before cycle-based auto-adjust/],
+    ]],
   ]
-  for (const [name, description] of hints) {
-    expect(screen.getByRole('textbox', { name, description })).toBeTruthy()
+  for (const [tabName, hints] of hintsByTab) {
+    openTab(tabName)
+    for (const [name, description] of hints) {
+      expect(screen.getByRole('textbox', { name, description })).toBeTruthy()
+    }
   }
 })
 
 it('describes candle-based sizing, flash cooldowns and both TP evaluation paths', async () => {
   await setup({ tpAutoManaged: true })
-  for (const title of ['Regime Detection', 'Safety & Tail Events', 'Order Execution']) {
+  expect(screen.getByRole('textbox', { name: 'TP Multiplier', description: /swing range of the last three 5-minute candles/ })).toBeTruthy()
+
+  openTab('Engine & Health')
+  for (const title of ['Regime Detection', 'Order Execution']) {
     const heading = screen.getByText(title)
     if (!heading.closest('details').open) fireEvent.click(heading)
   }
-  const hints = [
-    ['TP Multiplier', /swing range of the last three 5-minute candles/],
-    ['Momentum Mult', /Candle momentum threshold.*amplified by trade imbalance/],
-    ['Flash Move Mult', /sharp price moves in either direction/],
-    ['Flash Cooldown', /pauses additional buys in an active cycle.*first buy of a new cycle can still proceed/],
-    ['Entry Offset (bps)', /below the current best bid/],
-  ]
-  for (const [name, description] of hints) {
-    expect(screen.getByRole('textbox', { name, description })).toBeTruthy()
-  }
+  expect(screen.getByRole('textbox', { name: 'Momentum Mult', description: /Candle momentum threshold.*amplified by trade imbalance/ })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: 'Entry Offset (bps)', description: /below the current best bid/ })).toBeTruthy()
+
+  openTab('Risk & Safety')
+  const safety = screen.getByText('Safety & Tail Events')
+  if (!safety.closest('details').open) fireEvent.click(safety)
+  expect(screen.getByRole('textbox', { name: 'Flash Move Mult', description: /sharp price moves in either direction/ })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: 'Flash Cooldown', description: /pauses additional buys in an active cycle.*first buy of a new cycle can still proceed/ })).toBeTruthy()
+
+  openTab('Automation')
   expect(screen.getByText(/After at least .* completed cycles, evaluates the TP range every .* cycles or on the next completed cycle/)).toBeTruthy()
   expect(screen.getByText(/Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate/)).toBeTruthy()
 })
@@ -112,9 +127,13 @@ it('always shows celestial settings and keeps macro and TP auto-management condi
   await setup({ macroEnabled: false, celestialEnabled: false, tpAutoManaged: false })
   expect(screen.queryByLabelText('Update Interval')).toBeNull()
   expect(screen.queryByLabelText('Evaluation Cycles')).toBeNull()
+  openTab('Engine & Health')
   expect(screen.queryByRole('switch', { name: 'Enable Celestial Bodies' })).toBeNull()
   expect(screen.getByLabelText('Max Celestial Bodies')).toBeTruthy()
   expect(screen.getByText(/Higher tiers have wider TP targets/)).toBeTruthy()
+  openTab('Automation')
+  const macro = screen.getByText('Macro Regime (Multi-Timeframe)')
+  if (!macro.closest('details').open) fireEvent.click(macro)
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Macro Regime' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Auto-Management' }))
   expect(screen.getByLabelText('Update Interval')).toBeTruthy()
@@ -124,6 +143,7 @@ it('always shows celestial settings and keeps macro and TP auto-management condi
 
 it('saves size auto-management changes as validated regime diffs', async () => {
   await setup({ baseSizeUsdc: 75 })
+  openTab('Automation')
   const heading = screen.getByRole('heading', { name: 'Size Auto-Management' })
   expect(heading.parentElement.previousElementSibling).toBe(screen.getByRole('heading', { name: 'TP Auto-Management' }).parentElement)
   const card = within(heading.parentElement)
@@ -183,6 +203,7 @@ it('saves size auto-management changes as validated regime diffs', async () => {
 
 it('saves Long-Term Bias and Cash Pacing edits from the shared defaults', async () => {
   await setup({ macroEnabled: true })
+  openTab('Automation')
   const heading = screen.getByText('Macro Regime (Multi-Timeframe)')
   const card = heading.closest('details')
   if (!card.open) fireEvent.click(heading)

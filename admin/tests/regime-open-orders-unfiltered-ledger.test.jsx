@@ -38,6 +38,7 @@ it('keeps an older cycle\'s buy linked to its open TP when Filled Orders is narr
     : {}))
   render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
 
+  fireEvent.click(await screen.findByRole('tab', { name: /Orders & Execution/ }))
   const toggle = await screen.findByRole('button', { name: 'All Cycles' })
   const openRow = async () => (await screen.findByText('tp-old', { exact: false })).closest('tr')
   expect(within(await openRow()).getByText('(1 buy)')).toBeTruthy()
