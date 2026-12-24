@@ -48,6 +48,8 @@ import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
+import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
+import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
 
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
@@ -66,6 +68,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
+  const { shellBannerActive, statusError } = useFundConnectivity()
+  useRegisterFundRetry(retry)
+  const shellHandlesOffline = shellBannerActive && unreachable
+  const shellCoversError = shellBannerActive && (
+    unreachable
+    || (Boolean(statusError) && error === statusError)
+    || isTransportError(error)
+  )
   const {
     dcaState, dcaStateError, retryDcaState, convertPreview, converting, showConvertConfirm, setShowConvertConfirm,
     handlePreviewConvert, handleExecuteConvert,
@@ -112,12 +122,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   if (loading) {
     return (
       <>
-        <StoppedBanner
-          hasStatus={hasStatus}
-          statusSilent={statusSilent}
-          marketStale={marketStale}
-          unreachable={unreachable}
-        />
+        {!shellHandlesOffline && (
+          <StoppedBanner
+            hasStatus={hasStatus}
+            statusSilent={statusSilent}
+            marketStale={marketStale}
+            unreachable={unreachable}
+          />
+        )}
         <div className="flex items-center justify-center h-64">
           <LoadingState message="Loading regime engine status..." />
         </div>
@@ -132,11 +144,11 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   return (
     <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
-      {/* Error display */}
-      {error && (
+      {/* Error display (suppressed when the shell connectivity banner already covers the outage) */}
+      {error && !shellCoversError && (
         <RetryBanner
           className=""
-          message={<>{error}. {stale && 'Showing last good data (stale). '}</>}
+          message={<>{formatOperatorErrorText(error, { exchange })}. {stale && 'Showing last good data (stale). '}</>}
           onRetry={retry}
           size="inline"
           buttonVariant="link"
@@ -149,7 +161,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         statusSilent={statusSilent}
         marketStale={marketStale}
         hasPriceOrPosition={hasPriceOrPosition}
-        unreachable={unreachable}
+        unreachable={shellHandlesOffline ? false : unreachable}
         showStopped
       />
 
@@ -431,6 +443,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
           quoteCurrency={quoteCurrency}
           fillsLoading={fillsLoading}
           fillsUnavailable={fillsUnavailable}
+          engineOffline={shellHandlesOffline}
           retry={retry}
           liveFills={liveFills}
           fillAggregates={fillAggregates}

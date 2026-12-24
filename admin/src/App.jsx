@@ -1,5 +1,5 @@
 import LoadingState from './components/ui/LoadingState'
-import { Component, Fragment, useState, useEffect, useLayoutEffect, useCallback, useRef, Suspense } from 'react'
+import { Component, Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
 import { useLocation, useNavigate } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
@@ -8,6 +8,8 @@ import AppHeader from './components/shell/AppHeader'
 import FundSubNav from './components/shell/FundSubNav'
 import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
 import RealtimeOfflineBanner from './components/shell/RealtimeOfflineBanner'
+import EngineConnectivityBanner from './components/shell/EngineConnectivityBanner'
+import { FundConnectivityContext } from './components/shell/FundConnectivityContext'
 import Button from './components/ui/Button'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
@@ -189,6 +191,7 @@ function AppContent() {
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
+    unreachable, statusSilent, hasStatus, marketStale,
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     fundActions,
@@ -209,6 +212,31 @@ function AppContent() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const mainContentRef = useRef(null)
   const mobileDestinationRef = useRef(null)
+  const retryHandlersRef = useRef(new Set())
+  const registerRetry = useCallback((handler) => {
+    retryHandlersRef.current.add(handler)
+    return () => { retryHandlersRef.current.delete(handler) }
+  }, [])
+  const shellBannerActive = Boolean(pollRegime && (unreachable || statusError))
+  const connectivityValue = useMemo(
+    () => ({ shellBannerActive, statusError, registerRetry }),
+    [shellBannerActive, statusError, registerRetry],
+  )
+  const [retryingConnection, setRetryingConnection] = useState(false)
+  const retryingConnectionRef = useRef(false)
+  const handleRetryConnection = useCallback(async () => {
+    if (retryingConnectionRef.current) return
+    retryingConnectionRef.current = true
+    setRetryingConnection(true)
+    try {
+      const tasks = [fetchRegimeStatus({ replace: true })]
+      for (const handler of retryHandlersRef.current) tasks.push(handler())
+      await Promise.allSettled(tasks)
+    } finally {
+      retryingConnectionRef.current = false
+      setRetryingConnection(false)
+    }
+  }, [fetchRegimeStatus])
 
   const handleMobileSection = (to) => {
     mobileDestinationRef.current = to
@@ -286,9 +314,19 @@ function AppContent() {
         {/* Main Content */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-6 focus:outline-hidden">
           {fundTitle && <PageHeader title={fundTitle} documentTitle={fundDocumentTitle} className="mb-4" />}
-          {pollRegime && statusError && (
-            <RetryBanner message={statusError} onRetry={fetchRegimeStatus} retryLabel="Retry engine status" />
+          {shellBannerActive && (
+            <EngineConnectivityBanner
+              key={`${currentExchange}:${currentPair}`}
+              exchange={currentExchange}
+              error={statusError}
+              statusSilent={statusSilent}
+              hasStatus={hasStatus}
+              marketStale={marketStale}
+              onRetry={handleRetryConnection}
+              retrying={retryingConnection}
+            />
           )}
+          <FundConnectivityContext value={connectivityValue}>
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
@@ -381,6 +419,7 @@ function AppContent() {
               </Suspense>
             </RouteErrorBoundary>
           )}
+          </FundConnectivityContext>
         </main>
       </div>
   )

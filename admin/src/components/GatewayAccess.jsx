@@ -72,10 +72,7 @@ export default function GatewayAccess() {
       <PageHeader
         title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
         documentTitle="Gateway access"
-        description={<>
-          Gateway APIs always require operator authentication. The password is stored as a hash in <code className="text-gray-300">data/operator-auth.json</code>, not as an environment variable.
-          {' '}Authenticated browsers stay signed in for 30 days after each visit.
-        </>}
+        description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
       />
 
       <Card>
@@ -165,7 +162,7 @@ export default function GatewayAccess() {
           onConfirm={handleRestart}
           onClose={() => setConfirmRestart(false)}
         >
-          This restarts the Critical Mass gateway server (critical-mass) via PM2. Active dashboards will briefly disconnect.
+          This restarts the Critical Mass gateway server. Active dashboards will briefly disconnect and reconnect automatically.
         </DestructiveConfirmation>
       )}
 

@@ -60,7 +60,7 @@ beforeAll(async () => {
     await switchFund('gemini')
     // Also warm the failed-load render path (Retry actions) the failure tests hit.
     await screen.findByRole('button', { name: 'Retry configuration' })
-    await screen.findByRole('button', { name: 'Retry engine status' })
+    await screen.findByRole('button', { name: 'Retry connection' })
     warmupApi.assertComplete()
   } finally {
     unmountRendered()
@@ -240,7 +240,7 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   })
   await switchFund('gemini')
   await screen.findByRole('button', { name: 'Retry configuration' })
-  await screen.findByRole('button', { name: 'Retry engine status' })
+  await screen.findByRole('button', { name: 'Retry connection' })
   expect(screen.getByText(/Failed to load configuration/)).toBeTruthy()
   expect(screen.queryByDisplayValue('111')).toBeNull()
   expect(saveButton().disabled).toBe(true)
@@ -249,7 +249,7 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   const configB = deferred(), statusB = deferred()
   read.mockImplementation(url => url.includes('/config?') ? configB.promise : statusB.promise)
   fireEvent.click(screen.getByRole('button', { name: 'Retry configuration' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
   expect(screen.getByText('Loading configuration...')).toBeTruthy()
   expect(saveButton().disabled).toBe(true)
   await act(async () => configB.resolve(response(config(222))))
@@ -257,7 +257,7 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   expectUnknownStatus()
   await act(async () => statusB.resolve(response(status(false))))
   expect(await screen.findByRole('button', { name: 'Start', exact: true })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Retry engine status' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry connection' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry configuration' })).toBeNull()
 })
 
@@ -362,11 +362,11 @@ it('keeps known status on a failed reconnect read for the same fund and recovers
   await screen.findByRole('button', { name: 'Stop', exact: true })
   read.mockImplementation(url => url.includes('/regime/status') ? response({}, false) : response({}))
   await act(async () => socket.reconnect())
-  await screen.findByRole('button', { name: 'Retry engine status' })
+  await screen.findByRole('button', { name: 'Retry connection' })
   expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
   expect(within(selectorTrigger()).getByText('Dry-Run')).toBeTruthy()
   read.mockImplementation(() => response(status(false)))
-  fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
   await screen.findByRole('button', { name: 'Start', exact: true })
 })
 
@@ -739,7 +739,7 @@ it('refreshes the exchange list and starts fresh Overview status reads on Retry 
   expect(oldGeminiSignal.aborted).toBe(false)
 
   await act(async () => retryList.resolve(response({ exchanges: [...overviewFunds].reverse() })))
-  expect(overviewFundCard('coinbase').getByText('Stopped')).toBeTruthy()
+  expect(overviewFundCard('coinbase').getAllByText('Stopped').length).toBeGreaterThan(0)
   expect(overviewFundCard('gemini').getByText('Running')).toBeTruthy()
   expect(oldGeminiSignal.aborted).toBe(true)
   await act(async () => oldGemini.resolve(response(status(false))))
@@ -820,19 +820,19 @@ it('hides fund controls while the engine is unreachable and restores them on rec
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false,
     lifecycle: 'active', engineDown: true,
   }))
-  await screen.findByText('Engine unreachable')
+  await screen.findByText('Coinbase engine is offline')
   expectUnknownStatus()
   read.mockImplementation(url => url.includes('/regime/status')
     ? response({ ...status(false), engineDown: true })
     : response(config(111, true)))
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry engine status' })) })
-  await waitFor(() => expect(screen.getByText('Engine unreachable')).toBeTruthy())
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry connection' })) })
+  await waitFor(() => expect(screen.getByText('Coinbase engine is offline')).toBeTruthy())
   expectUnknownStatus()
   await act(async () => socket.emit('regime:state', {
     exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'active',
   }))
   await screen.findByRole('button', { name: 'Start', exact: true })
-  expect(screen.queryByText('Engine unreachable')).toBeNull()
+  expect(screen.queryByText('Coinbase engine is offline')).toBeNull()
   expect(within(selectorTrigger()).getByText('Off')).toBeTruthy()
 })
 
@@ -841,7 +841,7 @@ it('treats an offline status payload as unreachable on the initial read', async 
     ? response({ status: { isRunning: false, engineDown: true } })
     : response(config(111, true)))
   mount()
-  await screen.findByText('Engine unreachable')
+  await screen.findByText('Coinbase engine is offline')
   expect(within(selectorTrigger()).getByText('Unreachable')).toBeTruthy()
   expectUnknownStatus()
 })

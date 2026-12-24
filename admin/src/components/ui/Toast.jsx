@@ -101,7 +101,11 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext value={value}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto">
+      <div
+        data-testid="toast-stack"
+        className="fixed right-4 z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto"
+        style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
+      >
         {toasts.map((toast) => (
           <Toast key={toast.id} {...toast} onClose={removeToast} />
         ))}

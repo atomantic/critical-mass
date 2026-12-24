@@ -1,6 +1,7 @@
 import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
+import { HEALTH_COLORS } from './regimeStyles'
 
 export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock }) {
   const isTrend = regimeMode === 'TREND'
@@ -25,7 +26,7 @@ export default function EntryStatusCard({ healthMode, regimeMode, celestial, mac
             <div className="flex items-center gap-1">
               <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${entryBlock ? 'bg-amber-400' : healthMode === 'ACTIVE' ? 'bg-green-400' : 'bg-yellow-400'}`} />
               <span className={`text-xs ${entryBlock ? 'text-amber-300' : ''}`}>
-                {entryBlock ? `Buys blocked: ${entryBlock}` : healthMode === 'ACTIVE' ? 'Ready' : healthMode}
+                {entryBlock ? `Buys blocked: ${entryBlock}` : healthMode === 'ACTIVE' ? 'Ready' : (HEALTH_COLORS[healthMode]?.label || healthMode)}
               </span>
             </div>
             <div className="flex items-center gap-1">

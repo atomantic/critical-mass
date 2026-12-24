@@ -669,7 +669,10 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
     { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
   )
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
-  const healthColor = HEALTH_COLORS[card.healthMode]?.text || 'text-gray-400'
+  const healthStyle = HEALTH_COLORS[card.healthMode] || {}
+  const healthColor = healthStyle.text || 'text-gray-400'
+  const healthLabel = healthStyle.label || card.healthMode
+  const regimeLabel = regimeColor.label || card.regimeMode
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
@@ -721,11 +724,11 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
       {/* Status pills */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <span className={`text-xs px-2 py-0.5 rounded-sm bg-gray-700 ${healthColor}`}>
-          {card.healthMode}
+          {healthLabel}
         </span>
         {card.regimeMode && (
           <span className={`text-xs px-2 py-0.5 rounded-sm ${regimeColor.bg || 'bg-gray-700'} ${regimeColor.text || 'text-gray-400'}`}>
-            {card.regimeMode}
+            {regimeLabel}
           </span>
         )}
         {card.entryBlock && <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">Buys blocked: {card.entryBlock}</span>}

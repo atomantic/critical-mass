@@ -6,11 +6,11 @@ export const REGIME_COLORS = {
 
 // Health mode colors
 export const HEALTH_COLORS = {
-  ACTIVE: { bg: 'bg-green-900/50', text: 'text-green-400', icon: '●' },
-  SAFE: { bg: 'bg-yellow-900/50', text: 'text-yellow-400', icon: '◐' },
-  AUTH_DENIED: { bg: 'bg-red-900/50', text: 'text-red-300', icon: '🔑' },
-  STOPPED: { bg: 'bg-red-900/30', text: 'text-red-400', icon: '■' },
-  ENGINE_DOWN: { bg: 'bg-orange-900/40', text: 'text-orange-400', icon: '⚠' },
+  ACTIVE: { bg: 'bg-green-900/50', text: 'text-green-400', icon: '●', label: 'Active' },
+  SAFE: { bg: 'bg-yellow-900/50', text: 'text-yellow-400', icon: '◐', label: 'Safe mode' },
+  AUTH_DENIED: { bg: 'bg-red-900/50', text: 'text-red-300', icon: '🔑', label: 'API access denied' },
+  STOPPED: { bg: 'bg-red-900/30', text: 'text-red-400', icon: '■', label: 'Stopped' },
+  ENGINE_DOWN: { bg: 'bg-orange-900/40', text: 'text-orange-400', icon: '⚠', label: 'Engine offline' },
 }
 
 // Macro regime mode colors
