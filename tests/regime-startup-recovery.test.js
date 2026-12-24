@@ -12,7 +12,8 @@ const fs = require('fs');
 const path = require('path');
 
 const os = require('os');
-const { createFundStateBackup, restoreFundStateBackupAsync } = require('../src/backup/backup-service');
+const { restoreFundStateBackupAsync } = require('../src/backup/backup-service');
+const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { createInitialRegimePositionState } = require('../src/regime/regime-state-store');
@@ -333,10 +334,10 @@ describe('restore-to-startup recovery-buy ownership (#1893)', () => {
     write(path.join(fund, 'regime-state.json'), {});
     write(path.join(fund, 'manual-trades.json'), 'null');
     // Hourly publication of the invalid sidecar is refused.
-    assert.equal(createFundStateBackup({ paths, now: new Date('2026-10-03') }).success, false);
+    assert.equal((await createFundStateBackupAsync({ paths, now: new Date('2026-10-03') })).success, false);
     // A transferred point whose sidecar became unreadable after publication.
     write(path.join(fund, 'manual-trades.json'), { trades: [] });
-    const created = createFundStateBackup({ paths, now: new Date('2026-10-04') });
+    const created = await createFundStateBackupAsync({ paths, now: new Date('2026-10-04') });
     assert.equal(created.success, true, created.error);
     write(path.join(paths.dataDir, 'backups', 'fund-state', created.snapshotId, 'coinbase', TEST_PAIR, 'manual-trades.json'), 'null');
     const validRecord = { trades: [{ id: 'mt-1', buyOrderId: OPEN_BUY, status: 'buy_pending' }] };

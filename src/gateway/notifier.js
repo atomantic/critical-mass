@@ -239,8 +239,6 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
    */
   const attemptTelegramSend = async (text, markdown, telegram = config.telegram) => {
     const url = `${TELEGRAM_API}${encodeURIComponent(telegram.botToken).replace('%3A', ':')}/sendMessage`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), NOTIFIER_REQUEST_TIMEOUT_MS);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -251,10 +249,9 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
           ...(markdown && { parse_mode: 'Markdown' }),
           disable_web_page_preview: true,
         }),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(NOTIFIER_REQUEST_TIMEOUT_MS),
       });
       const data = await resp.json().catch(() => ({}));
-      clearTimeout(timeout);
       if (resp.ok) return { ok: true };
       const desc = data.description || resp.statusText;
       const retryAfterSec = Number(data.parameters?.retry_after);
@@ -269,7 +266,6 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
         plainTextRetry: markdown && resp.status === 400 && /can't parse entities/i.test(String(desc)),
       };
     } catch (err) {
-      clearTimeout(timeout);
       return { ok: false, status: err.status || 'unknown', desc: err.message || String(err), retryable: true, retryAfterMs: 0 };
     }
   };

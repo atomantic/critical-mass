@@ -724,5 +724,3 @@ export default function useCandleData(exchange, options) {
     bucketMs,
   }
 }
-
-export { formatBucketLabel } from '../utils/candleLabels.mjs'

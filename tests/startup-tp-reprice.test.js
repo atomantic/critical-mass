@@ -52,7 +52,7 @@ const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
-const { saveRegimeState } = require('../src/regime/regime-state-store');
+const { saveFundRegimeState } = require('../src/regime/regime-state-store');
 const { createPositionSizer } = require('../src/regime/position-sizer');
 const { getTierConfig } = require('../src/regime/celestial-hierarchy');
 
@@ -195,11 +195,13 @@ describe('startup TP reprice for a manual-TP body flagged needsTpReprice (issue 
     });
     // A state saved by the release before #2576, with the body's TP also
     // recorded as the legacy single take-profit.
-    saveRegimeState({ ...eng._getPositionState(), activeTpOrderId: TP_ORDER_ID, lastTpPrice: 92700, assetOnOrder: 0.004,
-      celestialBodies: [makeBody(), { ...makeBody(), id: 'body-sibling',
-        tpOrderId: 'sibling-tp', needsTpReprice: false, sourceOrderIds: ['sibling-buy'],
-        buyOrders: [{ orderId: 'sibling-buy', price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }] }] },
-    null, 'coinbase', null, null, pair);
+    saveFundRegimeState('coinbase', pair, {
+      position: { ...eng._getPositionState(), activeTpOrderId: TP_ORDER_ID, lastTpPrice: 92700, assetOnOrder: 0.004,
+        celestialBodies: [makeBody(), { ...makeBody(), id: 'body-sibling',
+          tpOrderId: 'sibling-tp', needsTpReprice: false, sourceOrderIds: ['sibling-buy'],
+          buyOrders: [{ orderId: 'sibling-buy', price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }] }] },
+      regime: null,
+    });
 
     assert.equal((await eng.start()).success, true);
     assert.deepEqual(calls, [`restore:${TP_ORDER_ID}`, 'restore:sibling-tp', `cancel:${TP_ORDER_ID}`, 'place']);
@@ -298,7 +300,7 @@ describe('startup TP reprice with Recovery Targets', () => {
     const stranded = { ...makeBody(), id: 'body-stranded-off', needsTpReprice: false, tpPrice, recovery };
     delete stranded.manualTpPct;
     // hasSavedState reads disk only: the state must be saved before start().
-    saveRegimeState({ ...eng._getPositionState(), celestialBodies: [stranded] }, null, 'coinbase', null, null, pair);
+    saveFundRegimeState('coinbase', pair, { position: { ...eng._getPositionState(), celestialBodies: [stranded] }, regime: null });
 
     const result = await eng.start();
     assert.equal(result.success, true, `start() must succeed: ${result.error}`);
@@ -321,7 +323,7 @@ describe('startup TP reprice with Recovery Targets', () => {
     const stranded = { ...makeBody(), id: 'body-stranded-reprice', needsTpReprice: true, tpPrice, recovery };
     delete stranded.manualTpPct;
     // hasSavedState reads disk only: the state must be saved before start().
-    saveRegimeState({ ...eng._getPositionState(), celestialBodies: [stranded] }, null, 'coinbase', null, null, pair);
+    saveFundRegimeState('coinbase', pair, { position: { ...eng._getPositionState(), celestialBodies: [stranded] }, regime: null });
 
     const result = await eng.start();
     assert.equal(result.success, true, `start() must succeed: ${result.error}`);
