@@ -16,7 +16,7 @@ function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, retryDcaState, han
 
   return (
     <section aria-labelledby="legacy-dca-panel-heading" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3">
-      <h3 id="legacy-dca-panel-heading" className="text-yellow-300 font-medium text-sm">Simple DCA records need converting</h3>
+      <h2 id="legacy-dca-panel-heading" className="text-yellow-300 font-medium text-sm">Simple DCA records need converting</h2>
       {hasRecords && (
         <>
           <p className="text-gray-300 text-xs mt-0.5">

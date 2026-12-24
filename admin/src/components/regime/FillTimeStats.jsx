@@ -10,7 +10,7 @@ function FillTimeStats({ fillTimeStats, effectiveStaleMs, pendingEntryStaleMs, o
       {fillTimeStats?.count > 0 && (
         <Card padding="p-3">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs font-medium text-gray-400">Fill Time Stats (7d)</h3>
+            <h2 className="text-xs font-medium text-gray-400">Fill Time Stats (7d)</h2>
             <span className="text-2xs text-gray-400">
               {plural(fillTimeStats.count, "fill")}
             </span>

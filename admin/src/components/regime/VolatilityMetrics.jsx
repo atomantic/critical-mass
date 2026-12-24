@@ -7,7 +7,7 @@ function VolatilityMetrics({ market, quoteCurrency }) {
   return (
     <>
       <Card padding="p-3">
-        <h3 className="text-xs font-medium text-gray-400 mb-2">Volatility</h3>
+        <h2 className="text-xs font-medium text-gray-400 mb-2">Volatility</h2>
         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <div className="flex justify-between">
             <span className="text-gray-400">ATR 1m</span>

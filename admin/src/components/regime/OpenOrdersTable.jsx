@@ -199,7 +199,13 @@ function OpenOrdersTable({
                         const s = tierStyles[tier];
                         const tierDef = CELESTIAL_TIERS.find(t => t.name === tier);
                         const emoji = order.tierEmoji || bodyInfo?.emoji || '🛰️';
-                        return <span className={`px-1.5 py-0.5 rounded-sm text-xs ${s.bg} ${s.text}`} title={formatTierTooltip(tierDef)}>{emoji}</span>;
+                        const tierName = tierDef?.label || tier.replace('_', ' ');
+                        return (
+                          <span className={`px-1.5 py-0.5 rounded-sm text-xs ${s.bg} ${s.text}`} title={formatTierTooltip(tierDef)}>
+                            <span aria-hidden="true">{emoji}</span>
+                            <span className="sr-only">{tierName}</span>
+                          </span>
+                        );
                       }
                       return <span className="px-1.5 py-0.5 rounded-sm text-xs bg-cyan-900/50 text-cyan-400" title="Take-profit sell order">TP</span>;
                     })()}

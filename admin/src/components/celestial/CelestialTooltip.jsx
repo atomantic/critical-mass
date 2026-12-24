@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import Button from '../ui/Button'
+import IconButton from '../ui/IconButton'
 import { X } from '../icons'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -63,12 +63,11 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
             <span className="text-cyan-400 ml-1">{capitalPct}%</span>
           </div>
           {onClose && (
-            <Button
-              type="button"
+            <IconButton
+              label="Close body tooltip"
               variant="quiet-muted"
-              size="inline"
-              className="inline-flex items-center justify-center p-0.5 rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
-              aria-label="Close body tooltip"
+              size="icon"
+              className="focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400"
               title="Close (Escape)"
               onClick={(event) => {
                 event.stopPropagation()
@@ -76,7 +75,7 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
               }}
             >
               <X size={12} />
-            </Button>
+            </IconButton>
           )}
         </div>
         <div className="space-y-0.5 text-gray-300">

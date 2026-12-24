@@ -7,7 +7,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
       {health.mode === 'AUTH_DENIED' && (
         <div className="bg-red-900/40 border border-red-600/60 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="text-red-400 text-xl">🔑</span>
+            <span className="text-red-400 text-xl" aria-hidden="true">🔑</span>
             <div>
               <div className="text-red-300 font-medium text-sm">
                 API key denied — trading paused

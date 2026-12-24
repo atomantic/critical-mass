@@ -451,7 +451,7 @@ function BackupRestore() {
       <Card padding="p-6">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-semibold">Manual Backup</h3>
+            <h2 className="text-lg font-semibold">Manual Backup</h2>
             <p className="text-sm text-gray-400 mt-1">Create a backup of all trading data right now</p>
           </div>
           <Button variant="success" className="font-medium" onClick={handleCreateBackup} disabled={creating}>
@@ -462,7 +462,7 @@ function BackupRestore() {
 
       {/* Hourly Fund-State Recovery */}
       <Card padding="p-6">
-        <h3 className="text-lg font-semibold mb-1">Fund-State Recovery Points ({fundStateBackups.length})</h3>
+        <h2 className="text-lg font-semibold mb-1">Fund-State Recovery Points ({fundStateBackups.length})</h2>
         <p className="text-sm text-gray-400 mb-4">Small rolling snapshots protect fills and position state even when a fund directory is lost.</p>
         {fundStateBackups.length === 0 ? (
           <p className="text-gray-400 text-sm">No fund-state snapshots yet. The first one is created on the next scheduled interval.</p>
@@ -540,7 +540,7 @@ function BackupRestore() {
 
       {/* Backups List */}
       <Card padding="p-6">
-        <h3 className="text-lg font-semibold mb-4">Backups ({backups.length})</h3>
+        <h2 className="text-lg font-semibold mb-4">Backups ({backups.length})</h2>
         {backups.length === 0 ? (
           <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
         ) : (

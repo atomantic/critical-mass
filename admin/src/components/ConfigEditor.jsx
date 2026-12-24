@@ -428,7 +428,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 </Button>
               </div>
               {productIdMatchesSearch && (
-                <SectionCard title="Core Strategy · Volatility Clock">
+                <SectionCard as="h3" title="Core Strategy · Volatility Clock">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <FormInput
                       label="Product ID"
@@ -441,7 +441,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 </SectionCard>
               )}
               {searchGroups.map(group => (
-                <SectionCard key={`${group.tabId}-${group.cardId}`} title={`${group.tabLabel} · ${group.cardTitle}`}>
+                <SectionCard as="h3" key={`${group.tabId}-${group.cardId}`} title={`${group.tabLabel} · ${group.cardTitle}`}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {group.fields.map(field => (
                       <RegimeField

@@ -52,7 +52,7 @@ function CumulativePnlCard({ isDryRun, dryRunFilled = EMPTY_ORDERS, fillAggregat
   return (
     <Card>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-3">
-        <h3 className="text-sm font-medium text-gray-400">Cumulative P&L</h3>
+        <h2 className="text-sm font-medium text-gray-400">Cumulative P&L</h2>
         {(isDryRun || fillAggregates) && <span className="text-xs text-gray-400">{entries} entries · {tpsFilled} TPs filled</span>}
       </div>
       {body}

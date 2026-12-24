@@ -285,7 +285,7 @@ export default function AIProviders() {
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-lg font-semibold text-white">{provider.name}</h3>
+                  <h2 className="text-lg font-semibold text-white">{provider.name}</h2>
                   <span className={`text-xs px-2 py-0.5 rounded ${
                     provider.type === 'cli' ? 'bg-blue-500/20 text-blue-400' : 'bg-purple-500/20 text-purple-400'
                   }`}>

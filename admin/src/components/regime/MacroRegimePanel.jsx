@@ -26,9 +26,9 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
         return (
           <div className={`bg-gray-800 rounded-lg p-3 border ${macroStyle.border}`}>
             <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-medium text-gray-400">
-                Macro Regime<ConfigTooltip tip={REGIME_TOOLTIPS.macro} align="left" width="w-80" />
-              </h3>
+              <h2 className="text-xs font-medium text-gray-400">
+                Macro Regime<ConfigTooltip topic="Macro Regime" tip={REGIME_TOOLTIPS.macro} align="left" width="w-80" />
+              </h2>
               <span className={`px-1.5 py-0.5 rounded-sm text-2xs font-medium ${macroStyle.bg} ${macroStyle.text}`}>
                 {macroStyle.label} ({m.score?.toFixed(0)})
               </span>
@@ -54,7 +54,7 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
             </div>
             {config.recoveryTargetsEnabled === true && (
               <div className="mt-2 pt-2 border-t border-gray-700">
-                <h4 className="text-2xs font-medium text-gray-400 mb-1">Recovery levels</h4>
+                <h3 className="text-2xs font-medium text-gray-400 mb-1">Recovery levels</h3>
                 <div className="grid grid-cols-3 gap-x-3 text-xs">
                   {RECOVERY_LEVEL_ROWS.map(([key, label]) => (
                     <div key={key} className="flex justify-between">

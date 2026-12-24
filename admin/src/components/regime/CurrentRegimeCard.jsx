@@ -12,7 +12,7 @@ export default function CurrentRegimeCard({ regime, healthMode, macroEnabled, ma
       <div className={`col-span-1 ${regimeStyle.bg} border ${regimeStyle.border} rounded-sm p-1.5`}>
         <div className="flex items-center justify-between">
           <span className="text-2xs text-gray-400">
-            Regime<ConfigTooltip tip={REGIME_TOOLTIPS.micro} align="left" width="w-80" />
+            Regime<ConfigTooltip topic="Regime" tip={REGIME_TOOLTIPS.micro} align="left" width="w-80" />
           </span>
           <span className={`${healthStyle.bg} ${healthStyle.text} px-1 py-0.5 rounded-sm text-2xs`}>
             {HEALTH_COLORS[healthMode]?.label || healthMode || HEALTH_COLORS.ACTIVE.label}

@@ -145,9 +145,9 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
   return (
     <div className={`bg-gray-800 rounded-lg p-3 border ${recommended ? style.border : 'border-gray-700'}`}>
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-xs font-medium text-gray-400">
-          Recommended Aggressiveness<ConfigTooltip tip={RECOMMENDED_AGGRESSIVENESS_TOOLTIP} align="left" width="w-80" />
-        </h3>
+        <h2 className="text-xs font-medium text-gray-400">
+          Recommended Aggressiveness<ConfigTooltip topic="Recommended Aggressiveness" tip={RECOMMENDED_AGGRESSIVENESS_TOOLTIP} align="left" width="w-80" />
+        </h2>
         {bias && (
           <span className={`px-1.5 py-0.5 rounded-sm text-2xs ${healthStyle.bg} ${healthStyle.text}`}>
             {healthStyle.label}

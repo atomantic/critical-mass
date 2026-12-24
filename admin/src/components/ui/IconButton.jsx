@@ -19,6 +19,9 @@ export default function IconButton({
   if (!accessibleLabel) {
     throw new Error('IconButton requires a non-empty label prop')
   }
+  if (size === 'inline') {
+    throw new Error('IconButton does not support size="inline"; icon buttons must preserve minimum touch-target sizing')
+  }
 
   return (
     <Button
