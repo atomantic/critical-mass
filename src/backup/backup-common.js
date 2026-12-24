@@ -293,7 +293,7 @@ const readEffectiveConfig = (paths) => {
 
 // unzip treats a member argument as a glob, even when passed as a separate
 // argument. Escape metacharacters so a read cannot concatenate other members.
-const unzipMember = (name) => name.replace(/[\\*?\[\]]/g, '\\$&');
+const unzipMember = (name) => name.replace(/[\\*?[\]]/g, '\\$&');
 
 module.exports = {
   buildZipExcludeArgs,

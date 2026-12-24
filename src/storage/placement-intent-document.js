@@ -21,7 +21,7 @@ const parsePlacementIntentsDocument = (raw, file) => {
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`placement intent file at ${file} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`);
+    throw new Error(`placement intent file at ${file} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`, { cause: err });
   }
   if (!Array.isArray(parsed?.intents)) {
     throw new Error(`placement intent file at ${file} did not parse to {intents: []}. Repair or move the file aside before starting.`);

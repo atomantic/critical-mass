@@ -443,7 +443,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
     clientOrderId,
     error: err.message,
   });
-  let found = null;
+  let found;
   let lookupError = null;
   for (let attempt = 0; ; attempt++) {
     // A lookup that THROWS means "we could not check" — per the adapter

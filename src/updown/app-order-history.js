@@ -170,7 +170,7 @@ const deriveCycles = (orders) => {
 
 /** Parse JSONL text into app orders (blank lines ignored). */
 const parseOrderHistory = (text) => text.split('\n').filter(l => l.trim()).map((l, i) => {
-  try { return JSON.parse(l); } catch (err) { throw new Error(`order-history line ${i + 1}: ${err.message}`); }
+  try { return JSON.parse(l); } catch (err) { throw new Error(`order-history line ${i + 1}: ${err.message}`, { cause: err }); }
 });
 
 module.exports = {

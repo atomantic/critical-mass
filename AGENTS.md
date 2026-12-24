@@ -62,10 +62,13 @@ Node major is pinned in `.nvmrc` (`26`). Always run tests through the repo wrapp
 - `npm test -- tests/<file>.test.js` — run one test file (supports `--test-name-pattern="..."`)
 - `npm run test:admin -- tests/<file>.test.jsx` — run one admin test file
 - `npm run test:admin` — Vitest admin UI suite (`admin/tests/`; splits tests across `vmThreads` and `forks` in `admin/vitest.config.js`)
+- `npm run lint:backend` — ESLint 10 on backend and script sources (`--max-warnings 0`; configured in `eslint.config.mjs`)
+- `npm run lint:shell` — ShellCheck across `docker-entrypoint.sh`, `scripts/*.sh`, and `umbrel/exports.sh`
 - `npm run lint:admin` — ESLint on `admin/` (`--max-warnings 0`; enforces custom AST rules in `admin/eslint.config.js` banning `setInterval` network reads, raw `<button>`, literal regime fallbacks, `toFixed(8)`, etc.)
+- `npm run lint` — runs `lint:backend`, `lint:shell`, and `lint:admin`
 - `npm run typecheck` — runs TypeScript on application and script sources, then runs `strictNullChecks` on financial modules, shared modules and their imports via `tsconfig.strict.json`. `tsconfig.tests.json` covers backend test files and helpers that opt in with `// @ts-check`. All checks must exit 0 without adding diagnostic suppression comments.
 - `npm run build` — build production admin UI to `admin/dist`
-- `npm run check` — full gate (`test:all` + `lint:admin` + `typecheck` + `build`; its build writes to a temp directory, not `admin/dist`)
+- `npm run check` — full gate (`test:all` + `lint:backend` + `lint:shell` + `lint:admin` + `typecheck` + `build`; its build writes to a temp directory, not `admin/dist`)
 - **CI required checks:** `main` ruleset requires `backend-tests` and `admin` from `.github/workflows/ci.yml`. `.github/workflows/docker-check.yml` is packaging-path-filtered and optional.
 - **Linked worktrees** (`git worktree add ../<name>`): the recommended setup is a fresh install in the new worktree — `npm run install:all` (`npm ci && npm ci --prefix admin`, about 2 s with a warm npm cache). To save disk instead, link the main checkout's installs — `ln -s "$REPO_ROOT/node_modules" node_modules && ln -s "$REPO_ROOT/admin/node_modules" admin/node_modules`, with `REPO_ROOT` the main checkout. If the branch changes `package.json`, `admin/package.json` or a lockfile, remove that link and run `npm ci` in that directory of the worktree instead. Never run `npm install`, `npm ci` or `npm prune` through a link: other worktrees share it. The links are git-ignored, but stage files by path rather than `git add -A`.
 

@@ -83,4 +83,4 @@ PM2_STATUS=0
 while kill -0 "$PM2_PID" 2>/dev/null; do
   wait "$PM2_PID" && PM2_STATUS=0 || PM2_STATUS=$?
 done
-exit "$PM2_STATUS"
+(exit "$PM2_STATUS")

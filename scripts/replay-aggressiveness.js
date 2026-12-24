@@ -94,7 +94,7 @@ const fetchDailyCandles = async ({ exchange, productId, days, now = Date.now(), 
       if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
       rows = source.parse(await response.json());
     } catch (err) {
-      throw new Error(`Could not fetch daily candles from ${exchange}: ${err.message}`);
+      throw new Error(`Could not fetch daily candles from ${exchange}: ${err.message}`, { cause: err });
     }
     for (const c of rows) byTs.set(c.timestamp, c);
   }
@@ -267,7 +267,7 @@ const readCandleFile = (file) => {
   try {
     body = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err) {
-    throw new Error(`Could not read candles from ${file}: ${err.message}`);
+    throw new Error(`Could not read candles from ${file}: ${err.message}`, { cause: err });
   }
   const rows = Array.isArray(body) ? body : body?.candles;
   if (!Array.isArray(rows)) throw new Error(`${file} holds no candle array`);

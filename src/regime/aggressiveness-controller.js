@@ -377,7 +377,7 @@ const createAggressivenessController = ({
       return;
     }
     /** @type {number|null} */
-    let reading = null;
+    let reading;
     try {
       reading = await readSpendable();
     } catch {

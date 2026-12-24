@@ -93,7 +93,7 @@ const validateStagedFile = (file, bytes) => {
   try {
     doc = JSON.parse(bytes);
   } catch (err) {
-    throw new Error(`Staged ${file} is not valid JSON: ${err.message}`);
+    throw new Error(`Staged ${file} is not valid JSON: ${err.message}`, { cause: err });
   }
   if (file === 'fill-ledger.json') {
     if (!Array.isArray(doc)) throw new Error('Staged fill-ledger.json is not an array');
@@ -135,7 +135,7 @@ const readJournal = (journalFile) => {
   try {
     journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
   } catch (err) {
-    throw new Error(`DCA import journal is unreadable (${err.message}); preserve it and restore from the .backup-dca-convert-* files`);
+    throw new Error(`DCA import journal is unreadable (${err.message}); preserve it and restore from the .backup-dca-convert-* files`, { cause: err });
   }
   if (!journal || journal.version !== 1 || typeof journal.id !== 'string' || !UUID_RE.test(journal.id)
     || !JOURNAL_STATUSES.has(journal.status) || !Array.isArray(journal.entries)) {

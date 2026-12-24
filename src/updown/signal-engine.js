@@ -251,7 +251,7 @@ const scoreOBV = (obv, priceDirection, trendBias = 'neutral') => {
   const confirms = obv.direction === priceDirection;
   const slopeStrength = Math.abs(obv.slope);
 
-  let score = 0;
+  let score;
   if (confirms) {
     // Confirmation: OBV and price agree
     score = obv.direction === 'up' ? 50 : -50;

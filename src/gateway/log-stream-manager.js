@@ -5,7 +5,10 @@
 // binary, a real child_process, or a real realtime bus (see #448).
 
 // CSI (ESC/[ or 0x9B) + OSC (ESC]…BEL/ST). Own the helper — no strip-ansi dep.
-const ANSI_RE = /(?:\u001B|\u009B)(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const ESC = String.fromCharCode(0x1b);
+const CSI = String.fromCharCode(0x9b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_RE = new RegExp(`(?:${ESC}|${CSI})(?:\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)?|\\[[0-?]*[ -/]*[@-~]|[@-Z\\\\-_])`, 'g');
 const stripAnsi = (text) => text.replace(ANSI_RE, '');
 
 // A wedged PM2 daemon would otherwise leave `pm2 flush` running forever.

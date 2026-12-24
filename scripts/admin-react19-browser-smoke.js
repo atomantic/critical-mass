@@ -13,6 +13,7 @@ const { startChrome } = require('./lib/perf-cdp');
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-react19-smoke-'));
   let browser, server;
+  let cleanupFailed;
   const errors = [];
   try {
     const admin = path.resolve(__dirname, '../admin');
@@ -101,7 +102,8 @@ async function main() {
   } finally {
     const results = await Promise.allSettled([browser?.stop(), server && new Promise(resolve => server.close(resolve))]);
     fs.rmSync(dir, { recursive: true, force: true });
-    if (results.some(result => result.status === 'rejected')) throw new Error('Smoke fixture cleanup failed');
+    cleanupFailed = results.some(result => result.status === 'rejected');
   }
+  if (cleanupFailed) throw new Error('Smoke fixture cleanup failed');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

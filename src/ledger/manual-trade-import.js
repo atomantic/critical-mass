@@ -401,7 +401,7 @@ const createManualTradeImporter = ({
     };
 
     /** @type {import('../types').OrderDetails|null} */
-    let found = null;
+    let found;
     for (let attempt = 0; ; attempt++) {
       try {
         found = await adapter.findOrderByClientOrderId(intent.clientOrderId, intent.productId, { placedAt: intent.createdAt });

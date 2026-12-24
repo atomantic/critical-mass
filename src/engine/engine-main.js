@@ -165,7 +165,7 @@ const runEngine = ({ proc = process } = {}) => {
     } catch (err) {
       if (err.code !== 'ENOENT') {
         engineLogger(exchange, resolvedPair).error(`❌ [${exchange}/${resolvedPair}] Fill ledger stat failed: ${err.message}`, { error: err.message });
-        throw new Error(`Fill ledger read failed for ${exchange}/${resolvedPair} — see engine logs for details`);
+        throw new Error(`Fill ledger read failed for ${exchange}/${resolvedPair} — see engine logs for details`, { cause: err });
       }
     }
     const cached = standaloneLedgers.get(key);
@@ -180,7 +180,7 @@ const runEngine = ({ proc = process } = {}) => {
       ledger = createFillLedger(exchange, fundConfig?.productId, resolvedPair);
     } catch (err) {
       engineLogger(exchange, resolvedPair).error(`❌ [${exchange}/${resolvedPair}] Fill ledger init failed: ${err.message}`, { error: err.message });
-      throw new Error(`Fill ledger init failed for ${exchange}/${resolvedPair} — see engine logs for details`);
+      throw new Error(`Fill ledger init failed for ${exchange}/${resolvedPair} — see engine logs for details`, { cause: err });
     }
     standaloneLedgers.set(key, { ledger, mtimeMs, size });
     return ledger;

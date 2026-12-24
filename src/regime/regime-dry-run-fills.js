@@ -40,7 +40,7 @@
 /** @param {DryRunFillHandlerDeps} deps */
 const createDryRunFillHandlers = ({
   ctx: {
-    exchange, pair, baseCurrency, config, logger, positionState, getOrderExecutor, getPriceIncrement, placeBodyTp,
+    exchange, baseCurrency, config, logger, positionState, getOrderExecutor, getPriceIncrement, placeBodyTp,
   },
   celestialHierarchy, tradeEvents,
   resetCycle, recordBodyFillForOptimizer, recordCycleForSizeOptimizer,

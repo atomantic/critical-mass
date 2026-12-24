@@ -96,7 +96,7 @@ const inventoryLegacyDca = ({
   const read = readDcaState(file);
   if ('unreadable' in read) return [{ exchange, pair, label, unreadable: /** @type {const} */ (true) }];
   const counts = 'state' in read ? countLegacyDcaRecords(read.state) : { orders: 0, sells: 0, pendingBuy: 0 };
-  let placements = 0;
+  let placements;
   try {
     placements = describeIntents(exchange, pair).filter(isDcaPlacementIntent).length;
   } catch {

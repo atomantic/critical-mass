@@ -44,7 +44,7 @@ const toEs256Key = (pemOrKey) => {
     try {
       key = crypto.createPrivateKey(pemOrKey);
     } catch (err) {
-      throw new Error(`ES256 requires a PEM EC private key: ${err.message}`);
+      throw new Error(`ES256 requires a PEM EC private key: ${err.message}`, { cause: err });
     }
   }
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== P256_CURVE) {

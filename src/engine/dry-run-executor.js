@@ -128,14 +128,14 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    * @param {number} sizeUsdc - Order size in USDC
    * @param {number} currentBid - Current best bid
    * @param {number} currentAsk - Current best ask
-   * @param {number} [retryCount=0] - Current retry attempt (unused in dry-run, for API compatibility)
+   * @param {number} [_retryCount=0] - Current retry attempt (unused in dry-run, for API compatibility)
    * @param {number|null} [effectiveOffsetBps] - Optional dynamic offset (defaults to config.entryOffsetBps)
    * @param {number|null} [staleMs] - Optional per-order adaptive stale timeout (matches live executor)
    * @param {Object} [options]
    * @param {() => boolean} [options.isAdmitted] - Entry admission (matches live executor, #1009)
    * @returns {Promise<{success: boolean, notAdmitted?: boolean, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>}
    */
-  const placeEntryBid = async (sizeUsdc, currentBid, currentAsk, retryCount = 0, effectiveOffsetBps = null, staleMs = null, options = {}) => {
+  const placeEntryBid = async (sizeUsdc, currentBid, currentAsk, _retryCount = 0, effectiveOffsetBps = null, staleMs = null, options = {}) => {
     if (options.isAdmitted && !options.isAdmitted()) {
       return { success: false, notAdmitted: true, errorMessage: ENTRY_NOT_ADMITTED };
     }
@@ -559,10 +559,10 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
 
   /**
    * Restore pending order (for recovery - no-op in dry-run)
-   * @param {string} orderId - Order ID
-   * @param {PendingOrder} order - Order details
+   * @param {string} _orderId - Order ID
+   * @param {PendingOrder} _order - Order details
    */
-  const restorePendingOrder = (orderId, order) => {
+  const restorePendingOrder = (_orderId, _order) => {
     // No-op in dry-run mode - we don't recover simulated orders
   };
 

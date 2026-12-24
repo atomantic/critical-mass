@@ -173,7 +173,7 @@ const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, w
  * @returns {Object | null}
  */
 const readLastArchive = (DATA_DIR) => {
-  let names = []
+  let names
   try {
     names = fs.readdirSync(archiveRoot(DATA_DIR)).filter(name => name.startsWith(ARCHIVE_PREFIX))
   } catch {

@@ -62,7 +62,7 @@ const createFillHandler = ({
     orphanGate = { blocks: () => false },
   },
   FillValidationError,
-  isBodyTpSellOrder, fencedWrite,
+  fencedWrite,
   handleBuyOrderFill, handleSellOrderFill, completeMergeSnapshot,
   getManualTradeStore = () => null,
 }) => {

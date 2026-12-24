@@ -10,7 +10,11 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE="${IMAGE:-critical-mass-seed-smoke-$$}"
 BUILT_HERE=0
 
-cleanup() { [[ "$BUILT_HERE" = 1 ]] && docker image rm "$IMAGE" >/dev/null 2>&1 || true; }
+cleanup() {
+  if [[ "$BUILT_HERE" = 1 ]]; then
+    docker image rm "$IMAGE" >/dev/null 2>&1 || true
+  fi
+}
 trap cleanup EXIT
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }

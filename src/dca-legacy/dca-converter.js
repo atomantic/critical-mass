@@ -588,7 +588,7 @@ const recoverBeforeImport = (exchange, pair) => {
     recoverDcaImport(exchange, pair);
   } catch (err) {
     log('ERROR', `❌ [${fundLabel(exchange, pair)}] Interrupted DCA import could not be recovered: ${err.message}`);
-    throw new Error(`An interrupted DCA import for ${fundLabel(exchange, pair)} could not be recovered — see engine logs for details`);
+    throw new Error(`An interrupted DCA import for ${fundLabel(exchange, pair)} could not be recovered — see engine logs for details`, { cause: err });
   }
 };
 
@@ -716,7 +716,7 @@ const stageConversion = (exchange, pair, importId) => {
     // absolute ledger path / parser internals out of the API surface
     // mirrors the regime:start sanitization. Full detail stays in the
     // ERROR log above for the operator to investigate.
-    throw new Error(`Fill ledger init failed for ${fundLabel(exchange, pair)} during DCA conversion — see engine logs for details`);
+    throw new Error(`Fill ledger init failed for ${fundLabel(exchange, pair)} during DCA conversion — see engine logs for details`, { cause: err });
   }
 
   // Ingest filled (completed) DCA orders as completed cycles, then start a
@@ -915,7 +915,7 @@ const stageMerge = (exchange, pair, importId) => {
   } catch (err) {
     log('ERROR', `❌ [${fundLabel(exchange, pair)}] Fill ledger init failed during DCA merge: ${err.message}`);
     // Sanitized message — see stageConversion's catch above for rationale.
-    throw new Error(`Fill ledger init failed for ${fundLabel(exchange, pair)} during DCA merge — see engine logs for details`);
+    throw new Error(`Fill ledger init failed for ${fundLabel(exchange, pair)} during DCA merge — see engine logs for details`, { cause: err });
   }
 
   // Buys already backing a body (an earlier import) — computed before this

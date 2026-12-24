@@ -93,7 +93,7 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
     try {
       pending = JSON.parse(readFileSync(pendingFile, 'utf8'));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw new Error(`Could not read ${pendingFile}: ${error.message}`);
+      if (error.code !== 'ENOENT') throw new Error(`Could not read ${pendingFile}: ${error.message}`, { cause: error });
     }
     if (head === upstream && !pending) {
       log('Already up to date.');
@@ -122,7 +122,7 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
           build();
         }
       } catch (error) {
-        throw new Error(`${error.message} ${runningRecovery}`);
+        throw new Error(`${error.message} ${runningRecovery}`, { cause: error });
       }
       finish();
       log('Upgraded without stopping the stack: no engine or gateway code changed.');
@@ -133,7 +133,7 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
     try {
       await runStack('stop', { run });
     } catch (error) {
-      throw new Error(`Could not stop the Critical Mass stack: ${error.message}`);
+      throw new Error(`Could not stop the Critical Mass stack: ${error.message}`, { cause: error });
     }
 
     let version;
@@ -146,7 +146,7 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
       build();
       ({ version } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')));
     } catch (error) {
-      throw new Error(`${error.message} ${stoppedRecovery}`);
+      throw new Error(`${error.message} ${stoppedRecovery}`, { cause: error });
     }
 
     try {
@@ -156,9 +156,9 @@ async function upgrade({ run = spawnSync, probe, backup = backupData, log = cons
       try {
         await runStack('stop', { run });
       } catch (stopError) {
-        throw new Error(`${failure} Could not confirm shutdown: ${stopError.message} Check PM2 status before retrying with npm start.`);
+        throw new Error(`${failure} Could not confirm shutdown: ${stopError.message} Check PM2 status before retrying with npm start.`, { cause: stopError });
       }
-      throw new Error(`${failure} ${stoppedRecovery}`);
+      throw new Error(`${failure} ${stoppedRecovery}`, { cause: error });
     }
     log(`The stack was stopped for ${Math.round((Date.now() - stoppedAt) / 1000)}s.`);
     finish();

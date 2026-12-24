@@ -59,8 +59,8 @@ const atomicWriteSync = (file, data, { mode = 0o600, preserveMode = false, exclu
     ownsTemporary = false;
     fsyncDir(path.dirname(file));
   } catch (error) {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
-    if (ownsTemporary) { try { fs.rmSync(temporary, { force: true }); } catch {} }
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* best-effort cleanup */ } }
+    if (ownsTemporary) { try { fs.rmSync(temporary, { force: true }); } catch { /* best-effort cleanup */ } }
     throw error;
   }
 };
@@ -101,8 +101,8 @@ const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exc
     ownsTemporary = false;
     await fsyncDirAsync(path.dirname(file));
   } catch (error) {
-    if (handle !== undefined) { try { await handle.close(); } catch {} }
-    if (ownsTemporary) { try { await fs.promises.rm(temporary, { force: true }); } catch {} }
+    if (handle !== undefined) { try { await handle.close(); } catch { /* best-effort cleanup */ } }
+    if (ownsTemporary) { try { await fs.promises.rm(temporary, { force: true }); } catch { /* best-effort cleanup */ } }
     throw error;
   }
 };

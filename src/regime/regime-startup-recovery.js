@@ -623,7 +623,6 @@ const createStartupRecovery = ({
     const savedLadderOrders = positionState.pendingLadderOrders || [];
     if (positionState.ladderActive && savedLadderSnapshot.length > 0) {
       let restoredLadder = 0;
-      let cancelledLadder = 0;
 
       for (const order of openEntries) {
         if (savedLadderIds.has(order.orderId)) {
@@ -647,7 +646,7 @@ const createStartupRecovery = ({
         o => openOrderIds.has(o.orderId) || failedLadderCatchUpIds.has(o.orderId)
       );
 
-      cancelledLadder = savedLadderOrders.length - positionState.pendingLadderOrders.length;
+      const cancelledLadder = savedLadderOrders.length - positionState.pendingLadderOrders.length;
 
       if (positionState.pendingLadderOrders.length === 0) {
         positionState.ladderActive = false;

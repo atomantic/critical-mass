@@ -11,20 +11,23 @@ const fs = require('fs');
  */
 const fsyncDir = (dir, { ignoreAllErrors = false } = {}) => {
   let fd;
+  let syncError;
   try {
     fd = fs.openSync(dir, 'r');
     fs.fsyncSync(fd);
   } catch (err) {
-    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch (err) {
-        if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
-      }
+    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') syncError = err;
+  }
+  let closeError;
+  if (fd !== undefined) {
+    try {
+      fs.closeSync(fd);
+    } catch (err) {
+      if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') closeError = err;
     }
   }
+  if (syncError) throw syncError;
+  if (closeError) throw closeError;
 };
 
 /**
@@ -36,20 +39,23 @@ const fsyncDir = (dir, { ignoreAllErrors = false } = {}) => {
  */
 const fsyncDirAsync = async (dir, { ignoreAllErrors = false } = {}) => {
   let handle;
+  let syncError;
   try {
     handle = await fs.promises.open(dir, 'r');
     await handle.sync();
   } catch (err) {
-    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
-  } finally {
-    if (handle !== undefined) {
-      try {
-        await handle.close();
-      } catch (err) {
-        if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') throw err;
-      }
+    if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') syncError = err;
+  }
+  let closeError;
+  if (handle !== undefined) {
+    try {
+      await handle.close();
+    } catch (err) {
+      if (!ignoreAllErrors && err.code !== 'EINVAL' && err.code !== 'EPERM') closeError = err;
     }
   }
+  if (syncError) throw syncError;
+  if (closeError) throw closeError;
 };
 
 module.exports = { fsyncDir, fsyncDirAsync };

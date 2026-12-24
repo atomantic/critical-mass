@@ -1036,7 +1036,7 @@ const createUpDownService = (io, deps) => {
       } catch (err) {
         updownLogger.error(`❌ 📊 UpDown switched to ${to} but its state could not be saved err=${err.message}`, { action: 'switch-source', from, to, error: err.message });
         if (wasRunning) await restart();
-        throw new Error(`UpDown now prices from ${to}, but its state could not be saved: ${err.message}`);
+        throw new Error(`UpDown now prices from ${to}, but its state could not be saved: ${err.message}`, { cause: err });
       }
       updownLogger.info(`ℹ️ 📊 UpDown price source switched from=${from} to=${to} archive=${archived.archiveDir ?? 'none'}`, {
         action: 'switch-source', from, to, archiveDir: archived.archiveDir,

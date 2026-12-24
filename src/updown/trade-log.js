@@ -48,7 +48,8 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
         throw new Error(
           `Trades file is corrupted or incomplete: ${err.message}. ` +
           `Please restore from backup or repair ${tradesPath}.` +
-          (tmpExists ? ` A recovery file may exist at ${tmpPath}.` : '')
+          (tmpExists ? ` A recovery file may exist at ${tmpPath}.` : ''),
+          { cause: err }
         );
       }
     }

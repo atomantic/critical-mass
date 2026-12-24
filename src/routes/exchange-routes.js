@@ -210,7 +210,7 @@ module.exports = (app, deps) => {
     let adapter;
     try {
       adapter = getAdapter(exchange);
-    } catch (err) {
+    } catch {
       return res.status(400).json({ success: false, error: `Unknown exchange: ${exchange}` });
     }
 

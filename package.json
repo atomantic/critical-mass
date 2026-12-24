@@ -27,7 +27,10 @@
     "test": "node scripts/test.js",
     "test:browser-smoke": "node scripts/admin-react19-browser-smoke.js",
     "test:admin": "node scripts/check-install.js admin && npm test --prefix admin",
+    "lint:backend": "node scripts/check-install.js && eslint --max-warnings 0 src engines shared scripts server.js index.js ecosystem.config.cjs",
+    "lint:shell": "shellcheck docker-entrypoint.sh scripts/*.sh umbrel/exports.sh",
     "lint:admin": "node scripts/check-install.js admin && npm run lint --prefix admin",
+    "lint": "npm run lint:backend && npm run lint:shell && npm run lint:admin",
     "test:all": "npm test && npm run test:admin",
     "typecheck": "node scripts/typecheck.js",
     "check": "node scripts/check.js"
@@ -48,8 +51,11 @@
     "express": "5.3.0"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/express": "5.0.6",
     "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
     "typescript": "7.0.2"
   }
 }

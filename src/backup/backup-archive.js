@@ -47,6 +47,15 @@ const archiveCorrupt = (detail) => ({
   error: `Archive failed its integrity check: ${detail}. No files were changed.`,
 });
 
+/** @param {string} value */
+const hasUnsafePathChar = (value) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+};
+
 /**
  * Validate member paths. unzip collapses dot and repeated-slash components, so
  * two differently-spelled names can overwrite the same staged file. Retain the
@@ -63,7 +72,7 @@ const parseArchivePaths = (names, { listed = false } = {}) => {
   const members = new Map();
   for (const name of names) {
     const directory = name.endsWith('/');
-    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\\\x00-\x1f\x7f]/.test(name) || (!listed && name.includes('\ufffd'))) {
+    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || hasUnsafePathChar(name) || (!listed && name.includes('\ufffd'))) {
       return unsafePaths(`unsafe member ${JSON.stringify(name)}`);
     }
     const parts = name.split('/');

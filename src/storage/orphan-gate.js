@@ -216,7 +216,7 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         continue;
       }
       /** @type {OrphanOrderEvidence|null} */
-      let status = null;
+      let status;
       try {
         status = await getOrder(orderId);
       } catch (err) {

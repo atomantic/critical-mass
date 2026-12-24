@@ -10,9 +10,9 @@ function loadRuntimeEnv() {
     return true;
   } catch (error) {
     if (error.code === 'ENOENT') return false;
-    // Do not include the original error/cause: it may contain sensitive values.
-    throw new Error('Unable to load the repository-root .env file. Check that it is a readable file and restart.');
   }
+  // Do not include the original error/cause: it may contain sensitive values.
+  throw new Error('Unable to load the repository-root .env file. Check that it is a readable file and restart.');
 }
 
 module.exports = { loadRuntimeEnv };

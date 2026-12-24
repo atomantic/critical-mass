@@ -55,7 +55,13 @@ chmod 755 "$TMP_ROOT/bin/pm2-runtime"
 # A fresh preparation creates both directories with the numeric runtime owner
 # and private permissions, without requiring host user-name lookups.
 run_alpine 0:0 "$STORAGE_VOLUME" 'DATA_DIR=/workspace/data LOGS_DIR=/workspace/logs /bin/sh /prepare'
-run_alpine 0:0 "$STORAGE_VOLUME" 'test "$(stat -c "%u:%g" /workspace/data)" = 1000:1000; test "$(stat -c "%u:%g" /workspace/logs)" = 1000:1000; test "$(stat -c "%a" /workspace/data)" = 700; test "$(stat -c "%a" /workspace/logs)" = 700'
+run_alpine 0:0 "$STORAGE_VOLUME" "$(cat <<'EOF'
+test "$(stat -c "%u:%g" /workspace/data)" = 1000:1000
+test "$(stat -c "%u:%g" /workspace/logs)" = 1000:1000
+test "$(stat -c "%a" /workspace/data)" = 700
+test "$(stat -c "%a" /workspace/logs)" = 700
+EOF
+)"
 
 # Keep test volumes isolated from the runtime image's pre-created storage.
 run_entrypoint() {
@@ -75,7 +81,11 @@ run_entrypoint() {
 # Prepared paths reach the normal bootstrap path and keep its generated secret
 # owner-only. The PM2 stub lets this test stop immediately after the entrypoint.
 run_entrypoint "$TMP_ROOT/prepared.log" "$STORAGE_VOLUME"
-run_alpine 0:0 "$STORAGE_VOLUME" 'test -f /workspace/data/operator-bootstrap-secret; test "$(stat -c "%a" /workspace/data/operator-bootstrap-secret)" = 600'
+run_alpine 0:0 "$STORAGE_VOLUME" "$(cat <<'EOF'
+test -f /workspace/data/operator-bootstrap-secret
+test "$(stat -c "%a" /workspace/data/operator-bootstrap-secret)" = 600
+EOF
+)"
 [[ ! -s "$TMP_ROOT/prepared.log" ]]
 
 # The Compose long syntax must reject a missing host bind source instead of
@@ -124,6 +134,10 @@ if run_alpine 0:0 "$INCOMPATIBLE_VOLUME" 'DATA_DIR=/workspace/data LOGS_DIR=/wor
   fail "preparation unexpectedly changed an incompatible existing directory"
 fi
 grep -q 'expected 1000:1000' "$TMP_ROOT/incompatible.log"
-run_alpine 0:0 "$INCOMPATIBLE_VOLUME" 'grep -qx preserve-me /workspace/data/marker; test "$(stat -c "%u:%g" /workspace/data)" = 0:0'
+run_alpine 0:0 "$INCOMPATIBLE_VOLUME" "$(cat <<'EOF'
+grep -qx preserve-me /workspace/data/marker
+test "$(stat -c "%u:%g" /workspace/data)" = 0:0
+EOF
+)"
 
 printf 'Docker storage smoke test passed: prepared, absent, unwritable, and incompatible existing paths\n'

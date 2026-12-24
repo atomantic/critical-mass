@@ -15,13 +15,15 @@ const ROOT = path.join(__dirname, '..');
 
 /**
  * Each gate runs its tool directly (installs are validated once, below).
- * `node` gates run a script with Node; `npm` gates run an admin/ package script.
+ * `node` gates run a script with Node; `npm` gates run a package script.
  * @param {string} buildDir where the verification build writes, so a gateway
  *   serving admin/dist is never touched by a check
  * @returns {{name: string, node?: string[], npm?: string[], cwd?: string, ownsTestGroup?: boolean}[]}
  */
 const gates = (buildDir) => [
   { name: 'backend tests', node: ['scripts/test.js'], ownsTestGroup: true },
+  { name: 'backend lint', npm: ['run', 'lint:backend'] },
+  { name: 'shell lint', npm: ['run', 'lint:shell'] },
   { name: 'admin tests', npm: ['test', '--prefix', 'admin'] },
   { name: 'admin lint', npm: ['run', 'lint', '--prefix', 'admin'] },
   { name: 'typecheck', node: ['scripts/typecheck.js'] },
@@ -43,7 +45,7 @@ const KILL_GRACE_MS = 5000;
 async function runGate(gate, children) {
   const startedAt = Date.now();
   let output = '';
-  let code = 1;
+  let code;
   try {
     // The test runner owns a second, detached group and cleans it and its temp
     // directory on signal. Call it directly so an npm wrapper cannot hide its
