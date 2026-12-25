@@ -322,6 +322,16 @@ describe('RegimeDashboard behavior pin', () => {
     expect(screen.getByText('(resting entry)')).toBeTruthy()
   })
 
+  it('shows the minimum buy and daily buy lines from the status entry gate', async () => {
+    fixture.status.entryGate = {
+      minimumBuy: { dueAt: Date.now() - 1, shortfallUsdc: 58, hold: null },
+      dailyBuy: { boughtUsdc: 1900, limitUsdc: 5000, reached: false },
+    }
+    await renderDashboard()
+    expect(screen.getByText('Minimum buy: $58 due now')).toBeTruthy()
+    expect(screen.getByText('Bought in 24h: $1,900 of $5,000')).toBeTruthy()
+  })
+
   it('keeps cancellation available for live rungs when entry mode returns to reactive', async () => {
     fixture.status.entryMode = 'reactive'
     await renderDashboard()

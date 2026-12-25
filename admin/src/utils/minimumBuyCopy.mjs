@@ -16,6 +16,13 @@ const HOLD_TEXT = {
 const money = (value, quoteCurrency) =>
   quoteFormatters(quoteCurrency).formatMoney(value, { decimals: Number.isInteger(value) ? 0 : 2 })
 
+// "hour", "5min", "5hr"; an interval those would print as a fraction reads "1h 40m".
+function intervalLabel(ms) {
+  if (ms === 3_600_000) return 'hour'
+  const whole = ms % 3_600_000 === 0 || (ms < 3_600_000 && ms % 60_000 === 0)
+  return formatDuration(ms, whole ? 'interval' : 'roundedMinutes')
+}
+
 /**
  * The most Minimum Buy spends in a day with these settings, which may be the
  * unsaved text of a form being edited. `text` is null while the amount or the
@@ -28,11 +35,12 @@ export function minimumBuyCostNote(regimeConfig, quoteCurrency) {
   const intervalMs = Number(fieldValue(regimeConfig, 'minBuyIntervalMs'))
   if (!(amount > 0) || !(intervalMs > 0)) return { text: null, warning: null }
 
-  const perDay = Math.round(amount * (DAY_MS / intervalMs) * 100) / 100
-  const every = intervalMs === 3_600_000 ? 'hour' : formatDuration(intervalMs, 'interval')
+  // Every buy that can start within 24 hours, not the average: a weekly buy still
+  // spends its whole amount on the day it goes out.
+  const perDay = Math.round(amount * Math.ceil(DAY_MS / intervalMs) * 100) / 100
   const limit = Number(fieldValue(regimeConfig, 'dailyBuyLimitUsdc'))
   return {
-    text: `${money(amount, quoteCurrency)} every ${every} is up to ${money(perDay, quoteCurrency)} a day.`,
+    text: `${money(amount, quoteCurrency)} every ${intervalLabel(intervalMs)} is up to ${money(perDay, quoteCurrency)} a day.`,
     warning: limit > 0 && limit < perDay
       ? `The Daily Buy Limit of ${money(limit, quoteCurrency)} is lower, so buying stops there each day.`
       : null,

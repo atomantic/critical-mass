@@ -24,6 +24,23 @@ describe('minimumBuyCostNote', () => {
     expect(note({ minBuyIntervalMs: 300_000 }).text).toBe('$100 every 5min is up to $28,800 a day.')
   })
 
+  it.each([
+    ['5 hours', 18_000_000, 490, '$100 every 5hr is up to $500 a day.', '$490'],
+    ['a week', 604_800_000, 50, '$100 every 168hr is up to $100 a day.', '$50'],
+  ])('counts every buy that 24 hours can hold at %s', (_, minBuyIntervalMs, dailyBuyLimitUsdc, text, limit) => {
+    expect(note({ minBuyIntervalMs, dailyBuyLimitUsdc })).toEqual({
+      text, warning: `The Daily Buy Limit of ${limit} is lower, so buying stops there each day.`,
+    })
+  })
+
+  it.each([
+    [6_000_000, '1h 40m'],
+    [5_400_000, '1h 30m'],
+    [400_000, '7m'],
+  ])('reads an uneven interval of %i ms as %s', (minBuyIntervalMs, every) => {
+    expect(note({ minBuyIntervalMs }).text).toContain(`$100 every ${every} is up to`)
+  })
+
   it('reads the text a field holds while it is edited', () => {
     expect(note({ minBuyUsdc: '12.5', dailyBuyLimitUsdc: '' }))
       .toEqual({ text: '$12.50 every hour is up to $300 a day.', warning: null })
