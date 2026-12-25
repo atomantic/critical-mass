@@ -373,7 +373,12 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     it('rejects a target that is not a positive number', async () => {
       await openPanel()
       change(TARGET, '0')
-      expect(screen.getByText('Enter values within the indicated ranges.')).toBeTruthy()
+      const input = screen.getByLabelText(TARGET)
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      const errorEl = document.getElementById(`${input.id}-error`)
+      expect(errorEl?.textContent).toBe('Must be a positive number.')
+      expect(errorEl?.getAttribute('role')).toBe('alert')
+      expect(input.getAttribute('aria-describedby')).toContain(errorEl.id)
       expect(button('Refresh Preview').disabled).toBe(true)
     })
   })

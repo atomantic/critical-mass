@@ -148,7 +148,7 @@ export function FormInput({
 
 export function FormSelect({
   id, name, label, hint, error, errorRole, value, onChange, options, className = '', controlClassName = '',
-  density = 'compact', 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
+  density = 'compact', layout = 'stacked', 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
 }) {
   const generatedId = useId()
   const selectId = id ?? generatedId
@@ -156,23 +156,39 @@ export function FormSelect({
   const errorId = `${selectId}-error`
   const styles = fieldStyles[density]
   const describedBy = joinIds(ariaDescribedBy, hint && hintId, error && errorId)
+  const inline = layout === 'inline'
+  const inlineLabelClass = density === 'standard'
+    ? 'text-sm font-medium text-gray-300 shrink-0'
+    : 'text-xs text-gray-400 shrink-0'
+  const selectElement = (
+    <select
+      id={selectId}
+      name={name}
+      aria-describedby={describedBy}
+      aria-invalid={error ? true : ariaInvalid}
+      value={value ?? options[0]?.value}
+      onChange={event => onChange(event.target.value)}
+      className={joinClasses(!inline && 'w-full', inputClassName(density), controlClassName)}
+      {...inputProps}
+    >
+      {options.map(opt => (
+        <option key={opt.value} value={opt.value}>{opt.label}</option>
+      ))}
+    </select>
+  )
   return (
     <div className={className}>
-      <label htmlFor={selectId} className={styles.label}>{label}</label>
-      <select
-        id={selectId}
-        name={name}
-        aria-describedby={describedBy}
-        aria-invalid={error ? true : ariaInvalid}
-        value={value ?? options[0]?.value}
-        onChange={event => onChange(event.target.value)}
-        className={joinClasses('w-full', inputClassName(density), controlClassName)}
-        {...inputProps}
-      >
-        {options.map(opt => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
+      {inline ? (
+        <div className="flex items-center gap-2">
+          <label htmlFor={selectId} className={inlineLabelClass}>{label}</label>
+          {selectElement}
+        </div>
+      ) : (
+        <>
+          <label htmlFor={selectId} className={styles.label}>{label}</label>
+          {selectElement}
+        </>
+      )}
       {error && <div id={errorId} role={errorRole} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>

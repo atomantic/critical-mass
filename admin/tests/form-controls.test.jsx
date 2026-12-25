@@ -100,6 +100,29 @@ describe('FormInput and FormSelect', () => {
     const select = tokens(screen.getByLabelText('Pick').className)
     for (const c of ['w-full', 'min-h-11', ...tokens(inputClassName('compact'))]) expect(select).toContain(c)
   })
+
+  it('supports layout="inline" for compact toolbar headers without forcing w-full', () => {
+    render(
+      <FormSelect
+        id="inline-filter"
+        label="Alert filter"
+        layout="inline"
+        value="all"
+        onChange={() => {}}
+        error="Invalid filter."
+        errorRole="alert"
+        options={[{ value: 'all', label: 'All' }, { value: 'critical', label: 'Critical' }]}
+      />,
+    )
+    const select = screen.getByLabelText('Alert filter')
+    const label = document.querySelector('label[for="inline-filter"]')
+    expect(label?.textContent).toBe('Alert filter')
+    expect(label?.parentElement?.className).toContain('flex')
+    expect(tokens(select.className)).not.toContain('w-full')
+    expect(select.getAttribute('aria-invalid')).toBe('true')
+    expect(select.getAttribute('aria-describedby')).toBe('inline-filter-error')
+    expect(screen.getByRole('alert').textContent).toBe('Invalid filter.')
+  })
 })
 
 describe('DurationInput', () => {

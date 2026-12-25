@@ -15,6 +15,7 @@ export default function OperatorLogin({ children }) {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const sessionProbeRef = useRef(null)
@@ -30,6 +31,7 @@ export default function OperatorLogin({ children }) {
     realtimePausedRef.current = true
     pauseRealtimeClient()
     setError('')
+    setFieldErrors({})
     checkSession()
   }), [])
 
@@ -37,6 +39,7 @@ export default function OperatorLogin({ children }) {
     if (sessionProbeRef.current) return sessionProbeRef.current
     setStatus('loading')
     setError('')
+    setFieldErrors({})
     const probeRequest = (async () => { try {
       const probe = await apiGet('/api/auth/session')
       if (!probe.ok) throw new Error(`Session probe failed (HTTP ${probe.status})`)
@@ -71,12 +74,22 @@ export default function OperatorLogin({ children }) {
     checkSession()
   }, [])
 
+  const clearFieldErrors = (...keys) => {
+    setFieldErrors(prev => {
+      if (!keys.some(key => prev[key])) return prev
+      const next = { ...prev }
+      for (const key of keys) delete next[key]
+      return next
+    })
+  }
+
   const login = async (event) => {
     event.preventDefault()
     if (submittingRef.current) return
     setError('')
+    setFieldErrors({})
     if (bootstrapRequired && password !== confirm) {
-      setError('Password and confirmation do not match.')
+      setFieldErrors({ confirm: 'Password and confirmation do not match.' })
       return
     }
     submittingRef.current = true
@@ -101,12 +114,22 @@ export default function OperatorLogin({ children }) {
         : result.status === 401
           ? 'That password was not accepted.'
           : `Sign-in failed (HTTP ${result.status}).`
-      setError(result.data?.error || fallback)
+      const message = result.data?.error || fallback
+      if (!bootstrapRequired && result.status === 401) {
+        setFieldErrors({ password: message })
+      } else if (bootstrapRequired && bootstrapSecretRequired && (result.status === 401 || result.status === 403)) {
+        setFieldErrors({ bootstrapSecret: message })
+      } else if (bootstrapRequired && result.status === 400) {
+        setFieldErrors({ password: message })
+      } else {
+        setError(message)
+      }
       return
     }
     setPassword('')
     setConfirm('')
     setBootstrapSecret('')
+    setFieldErrors({})
     setRequired(true)
     setBootstrapRequired(false)
     realtimePausedRef.current = false
@@ -183,7 +206,12 @@ export default function OperatorLogin({ children }) {
             type="password"
             autoComplete="off"
             value={bootstrapSecret}
-            onChange={setBootstrapSecret}
+            onChange={value => {
+              setBootstrapSecret(value)
+              clearFieldErrors('bootstrapSecret')
+            }}
+            error={fieldErrors.bootstrapSecret}
+            errorRole="alert"
             required
             autoFocus
             disabled={submitting}
@@ -197,7 +225,12 @@ export default function OperatorLogin({ children }) {
           type="password"
           autoComplete={bootstrapRequired ? 'new-password' : 'current-password'}
           value={password}
-          onChange={setPassword}
+          onChange={value => {
+            setPassword(value)
+            clearFieldErrors('password', 'confirm')
+          }}
+          error={fieldErrors.password}
+          errorRole="alert"
           minLength={bootstrapRequired ? 8 : undefined}
           required
           autoFocus={!bootstrapSecretRequired}
@@ -212,7 +245,12 @@ export default function OperatorLogin({ children }) {
             type="password"
             autoComplete="new-password"
             value={confirm}
-            onChange={setConfirm}
+            onChange={value => {
+              setConfirm(value)
+              clearFieldErrors('confirm')
+            }}
+            error={fieldErrors.confirm}
+            errorRole="alert"
             minLength={8}
             required
             disabled={submitting}

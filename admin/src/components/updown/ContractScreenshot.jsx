@@ -2,10 +2,10 @@ import RetryBanner from '../ui/RetryBanner'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
-import { inputClassName } from '../ui/FormControls'
+import { FormSelect } from '../ui/FormControls'
 import { ScreenshotQuote } from './AppQuoteForm'
 import { recordAppQuote } from './app-quote-api'
-import { useState, useEffect, useRef, useCallback, useId } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
@@ -48,8 +48,6 @@ async function prepareScreenshot(file) {
 }
 
 export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApply }) {
-  const providerSelectId = useId()
-  const modelSelectId = useId()
   // Screenshot AI state
   const { data: providers, error: providersError, reload: loadProviders } = useOwnedResource(readProviders) // null = not loaded
   const [selectedProvider, setSelectedProvider] = useState(() => localStorage.getItem(LS_PROVIDER_KEY) || '')
@@ -227,32 +225,28 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
 
         {/* Provider / Model selectors */}
         <div className="grid grid-cols-2 gap-2">
-          <select
-            id={providerSelectId}
-            aria-label="AI Provider"
+          <FormSelect
+            label="AI Provider"
             value={selectedProvider}
-            onChange={e => setSelectedProvider(e.target.value)}
+            onChange={setSelectedProvider}
             disabled={recordingQuote}
-            className={`${inputClassName('compact')} disabled:opacity-50`}
-          >
-            <option value="">Provider...</option>
-            {(providers || []).map(p => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <select
-            id={modelSelectId}
-            aria-label="AI Model"
+            controlClassName="disabled:opacity-50"
+            options={[
+              { value: '', label: 'Provider...' },
+              ...(providers || []).map(p => ({ value: p.id, label: p.name })),
+            ]}
+          />
+          <FormSelect
+            label="AI Model"
             value={selectedModel}
-            onChange={e => setSelectedModel(e.target.value)}
+            onChange={setSelectedModel}
             disabled={recordingQuote || !currentProviderModels.length}
-            className={`${inputClassName('compact')} disabled:opacity-50`}
-          >
-            <option value="">Model...</option>
-            {currentProviderModels.map(m => (
-              <option key={m} value={m}>{m}</option>
-            ))}
-          </select>
+            controlClassName="disabled:opacity-50"
+            options={[
+              { value: '', label: 'Model...' },
+              ...currentProviderModels.map(m => ({ value: m, label: m })),
+            ]}
+          />
         </div>
         {providersError ? (
           <RetryBanner

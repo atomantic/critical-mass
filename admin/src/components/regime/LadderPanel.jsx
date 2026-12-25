@@ -5,7 +5,7 @@ import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import { FormInput, FormSelect } from '../ui/FormControls'
+import { FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -30,6 +30,28 @@ function trimMessage({ builtCount, reason, cycleBuys, maxCycleBuys }, keptCount)
 function rangeHint({ min, max, exclusiveMin }) {
   const floor = exclusiveMin ? `above ${min}` : `${min} or more`
   return max === Number.MAX_VALUE ? `Range: ${floor}` : `Range: ${floor}, up to ${max}`
+}
+
+function rangeError({ min, max, exclusiveMin }) {
+  const floor = exclusiveMin ? `above ${min}` : `${min} or more`
+  return max === Number.MAX_VALUE ? `Must be ${floor}.` : `Must be ${floor}, up to ${max}.`
+}
+
+function validateSettings(draft) {
+  const errors = {}
+  for (const { key } of LADDER_FIELDS) {
+    const rule = REGIME_FIELD_RULES[key]
+    const value = draft[key]
+    if (rule.type === 'number') {
+      const number = value.trim() ? Number(value) : NaN
+      if (!Number.isFinite(number) || (rule.exclusiveMin ? number <= rule.min : number < rule.min) || number > rule.max) {
+        errors[key] = rangeError(rule)
+      }
+    } else if (!rule.enum.includes(value)) {
+      errors[key] = 'Select a valid option.'
+    }
+  }
+  return errors
 }
 
 function parseSettings(draft) {
@@ -162,7 +184,9 @@ function LadderPanel({
   })
   const draftKey = previewKey(draft, target)
   const settings = parseSettings(draft)
+  const fieldErrors = validateSettings(draft)
   const floorPrice = parseTarget(target)
+  const targetError = Number.isNaN(floorPrice) ? 'Must be a positive number.' : undefined
   const inputsValid = Boolean(settings) && !Number.isNaN(floorPrice)
   const ladderPreview = preview?.key === draftKey ? preview.data : null
   const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
@@ -292,33 +316,50 @@ function LadderPanel({
       )}
       {open && (
         <div className="mb-4 p-3 bg-indigo-900/20 border border-indigo-700/50 rounded-lg space-y-3">
-          <div className="text-xs font-medium text-indigo-300">Ladder Settings</div>
-          <fieldset disabled={saving || placingLadder} className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {LADDER_FIELDS.map(({ key }) => {
-              const labels = {
-                ladderMaxAthDropPct: 'ATH Drop %', ladderMinSpacingPct: 'Min Spacing %',
-                ladderSpacingMode: 'Spacing Mode', ladderSizeMode: 'Size Mode',
-                maxCycleBuys: 'Max Cycle Buys',
-              }
-              const rule = REGIME_FIELD_RULES[key]
-              const props = { label: labels[key], value: draft[key], onChange: value => edit(key, value) }
-              const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : rangeHint(rule)
-              return rule.type === 'number'
-                ? <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
-                : <FormSelect key={key} {...props} options={rule.enum.map(value => ({
-                  value, label: value.charAt(0).toUpperCase() + value.slice(1),
-                }))} />
-            })}
-            <FormInput label="Target price (this ladder only)" value={target} onChange={editTarget}
-              inputMode="decimal" hint="Optional lowest rung, instead of the ATH floor. Not saved." />
-          </fieldset>
+          <FormFieldset
+            legend="Ladder Settings"
+            legendClassName="text-xs font-medium text-indigo-300 mb-3"
+            disabled={saving || placingLadder}
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {LADDER_FIELDS.map(({ key }) => {
+                const labels = {
+                  ladderMaxAthDropPct: 'ATH Drop %', ladderMinSpacingPct: 'Min Spacing %',
+                  ladderSpacingMode: 'Spacing Mode', ladderSizeMode: 'Size Mode',
+                  maxCycleBuys: 'Max Cycle Buys',
+                }
+                const rule = REGIME_FIELD_RULES[key]
+                const props = {
+                  label: labels[key],
+                  value: draft[key],
+                  onChange: value => edit(key, value),
+                  error: fieldErrors[key],
+                  errorRole: 'alert',
+                }
+                const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : rangeHint(rule)
+                return rule.type === 'number'
+                  ? <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
+                  : <FormSelect key={key} {...props} options={rule.enum.map(value => ({
+                    value, label: value.charAt(0).toUpperCase() + value.slice(1),
+                  }))} />
+              })}
+              <FormInput
+                label="Target price (this ladder only)"
+                value={target}
+                onChange={editTarget}
+                error={targetError}
+                errorRole="alert"
+                inputMode="decimal"
+                hint="Optional lowest rung, instead of the ATH floor. Not saved."
+              />
+            </div>
+          </FormFieldset>
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={refreshPreview} disabled={!running || !inputsValid || previewLoading || saving || placingLadder}
               variant="secondary" size="compact-xs">{dirty ? 'Preview Draft' : 'Refresh Preview'}</Button>
             <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />
           </div>
-          {!inputsValid && <p role="status" className="text-xs text-amber-300">Enter values within the indicated ranges.</p>}
           {saveError && <p role="alert" className="text-xs text-red-400">{saveError}</p>}
           {/* Preview */}
           {ladderPreview ? (
