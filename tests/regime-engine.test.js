@@ -18,7 +18,7 @@ after(() => {
 const { shouldSkipOwnedBuyRecommit } = require('../src/regime/regime-pure-helpers');
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { cancelPartialFillOrder } = require('../src/regime/regime-fill-handler');
-const { resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, shouldSkipBuyRecommit, isStrandedDustBody } = require('../src/regime/regime-pure-helpers');
+const { resolveEntryBudget, makeFillDedupKey, isBuyAlreadyCommitted, isStrandedDustBody } = require('../src/regime/regime-pure-helpers');
 const { instrumentAdapterForHealth, isRateLimitError, isAuthDeniedError } = require('../src/engine/health-monitor');
 const { getRegimeStateFile } = require('../src/regime/regime-state-store');
 
@@ -158,7 +158,6 @@ describe('shouldSkipOwnedBuyRecommit (bookable-row guard)', () => {
   });
 
   it('books recovered unsettled rows even when no new rows were ingested', () => {
-    assert.equal(shouldSkipBuyRecommit(0, bodies, 'buy-x'), true);
     assert.equal(shouldSkipOwnedBuyRecommit({ hasBookableRows: true, bodies, orderId: 'buy-x' }), false);
   });
 
@@ -168,40 +167,15 @@ describe('shouldSkipOwnedBuyRecommit (bookable-row guard)', () => {
       assert.equal(shouldSkipOwnedBuyRecommit({ hasBookableRows, bodies: [], orderId: 'buy-new' }), false);
     }
   });
-});
-
-describe('shouldSkipBuyRecommit (issue #131 — advancing-partial guard, codex P1)', () => {
-  const committed = [{ sourceOrderIds: ['buy-x'], buyOrders: [{ orderId: 'buy-x' }] }];
-
-  it('SKIPS a retry: body already owns the orderId AND no new fills ingested', () => {
-    assert.equal(shouldSkipBuyRecommit(0, committed, 'buy-x'), true);
-  });
-
-  it('preserves strict numeric-zero semantics in the compatibility wrapper', () => {
-    for (const count of [-1, 1, 2, NaN, undefined, null, false, '0']) {
-      assert.equal(Reflect.apply(shouldSkipBuyRecommit, undefined, [count, committed, 'buy-x']), false);
-    }
-  });
-
-  it('does NOT skip an advancing partial: body owns the orderId but NEW fills were ingested', () => {
-    // This is the codex P1 regression: an advancing partial buy fill brings new
-    // trade rows and must process even though the first partial created a body.
-    assert.equal(shouldSkipBuyRecommit(2, committed, 'buy-x'), false);
-  });
-
-  it('does NOT skip the first fill of a brand-new order (no body owns it yet)', () => {
-    assert.equal(shouldSkipBuyRecommit(0, committed, 'buy-new'), false);
-    assert.equal(shouldSkipBuyRecommit(1, [], 'buy-new'), false);
-  });
 
   // cycleBuys-counts-once contract (codex P2): the handler increments cycleBuys
   // only when the order is NOT already owned. isBuyAlreadyCommitted is the gate.
   it('an advancing partial is recognized as already-owned (so cycleBuys is not re-counted)', () => {
     // First partial created the body → order is owned. The advancing partial
-    // still processes (shouldSkipBuyRecommit false because new fills arrived),
+    // still processes (shouldSkipOwnedBuyRecommit false because bookable rows remain),
     // but isBuyAlreadyCommitted is true so the inline guard suppresses cycleBuys++.
-    assert.equal(isBuyAlreadyCommitted(committed, 'buy-x'), true);
-    assert.equal(shouldSkipBuyRecommit(3, committed, 'buy-x'), false);
+    assert.equal(isBuyAlreadyCommitted(bodies, 'buy-x'), true);
+    assert.equal(shouldSkipOwnedBuyRecommit({ hasBookableRows: true, bodies, orderId: 'buy-x' }), false);
   });
 });
 
