@@ -53,7 +53,7 @@ const isPersistedCycleId = (cycleId) => typeof cycleId === 'string' && /^cycle-\
 const translateActiveCycleId = (persistedCycleId, recalc) => {
   const idMap = recalc?.idMap || {};
   if (typeof persistedCycleId === 'string') {
-    return Object.prototype.hasOwnProperty.call(idMap, persistedCycleId) ? idMap[persistedCycleId] : null;
+    return Object.hasOwn(idMap, persistedCycleId) ? idMap[persistedCycleId] : null;
   }
   return Object.keys(idMap).length > 0 && recalc.activeCycleId ? recalc.activeCycleId : null;
 };

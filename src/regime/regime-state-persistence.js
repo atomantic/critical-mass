@@ -271,7 +271,7 @@ const createEngineStatePersistence = ({
     const previous = positionState.activeCycleId;
     let next;
     if (typeof previous === 'string') {
-      next = Object.prototype.hasOwnProperty.call(idMap, previous) ? idMap[previous] : previous;
+      next = Object.hasOwn(idMap, previous) ? idMap[previous] : previous;
     } else if (Object.keys(idMap).length > 0) {
       next = fillLedger.getCurrentCycleId();
     }

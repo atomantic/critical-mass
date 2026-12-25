@@ -65,7 +65,7 @@ const clearCycleBuysBaseline = (positionState) => {
 const remapCycleBuysBaseline = (positionState, idMap) => {
   const baseline = positionState.cycleBuysBaseline;
   if (!baseline || typeof baseline.cycleId !== 'string' || !idMap) return false;
-  if (!Object.prototype.hasOwnProperty.call(idMap, baseline.cycleId)) return false;
+  if (!Object.hasOwn(idMap, baseline.cycleId)) return false;
   const next = idMap[baseline.cycleId];
   if (next === baseline.cycleId) return false;
   positionState.cycleBuysBaseline = { ...baseline, cycleId: next };

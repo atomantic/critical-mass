@@ -535,7 +535,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     // A client-id lookup is used to decide whether an ambiguous placement is
     // safe to retry. Missing or malformed execution evidence cannot mean zero:
     // that would release the durable intent for a possibly partial fill.
-    const quantityField = Object.prototype.hasOwnProperty.call(order, 'cumulative_quantity')
+    const quantityField = Object.hasOwn(order, 'cumulative_quantity')
       ? 'cumulative_quantity'
       : 'filled_quantity';
     let filledQuantity;

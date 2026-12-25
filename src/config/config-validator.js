@@ -134,7 +134,7 @@ const validateAndSanitizeRegimeConfig = (rawUpdate, currentConfig = {}) => {
 
   // Partners are validation context, not requested updates.
   for (const key of Object.keys(result.value)) {
-    if (!Object.prototype.hasOwnProperty.call(value, key)) delete result.value[key];
+    if (!Object.hasOwn(value, key)) delete result.value[key];
   }
   return { ...result, droppedKeys };
 };

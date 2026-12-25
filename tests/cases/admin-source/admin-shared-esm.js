@@ -117,7 +117,7 @@ describe('shared modules imported by admin/src are ESM', () => {
       assert.ok(mod && typeof mod === 'object', `${rel} did not load as an ES module`)
       for (const name of names) {
         assert.ok(
-          Object.prototype.hasOwnProperty.call(mod, name),
+          Object.hasOwn(mod, name),
           `${rel} is missing named export ${name} (imported from ${importers.join(', ')})`,
         )
       }
