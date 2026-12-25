@@ -9,16 +9,18 @@ const {
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
-const { createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
-const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
+const {
+  createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester,
+  createRestThrottle, readRetryDelay, isCancelOrderStateRefusal, withErrorPrefix,
+} = require('../http');
+const { createStandardKeyFileLoader } = require('../key-validation');
 const { finiteFloat, parseFiniteNumber } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
-const { isAuthDeniedError } = require('../../engine/health-monitor');
 const { tradeEvents } = require('../../trade-events');
 
 const INCOMPLETE_TRADE_HISTORY = 'Gemini trade history ended before completeness could be verified';
@@ -141,13 +143,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   // Serializes all private REST calls to ~5 req/s (issue #193).
   const acquireRestSlot = createRestThrottle({ minIntervalMs: REST_MIN_INTERVAL_MS });
 
-  const keyLoader = createKeyFileLoader({
-    keysPath: resolvedKeysPath,
-    label: 'Gemini',
-    validate: validateStandardExchangeKeys,
-    pick: (keys) => ({ apiKey: keys.apiKey || keys.key, apiSecret: keys.apiSecret || keys.secret }),
-    requiredMessage: 'Invalid API keys. Both API key and secret are required.',
-  });
+  const keyLoader = createStandardKeyFileLoader({ keysPath: resolvedKeysPath, label: 'Gemini' });
   adapter.hasValidKeys = keyLoader.hasValidKeys;
   adapter.loadCredentials = keyLoader.loadCredentials;
 
@@ -381,15 +377,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const prepared = prepareLimitOrder(product, baseAmount, price);
     const { roundedAmount, roundedPrice } = prepared;
     if (prepared.rejected) {
-      return {
-        orderId: '',
-        status: ORDER_STATUS.REJECTED,
-        clientOrderId,
-        success: false,
-        errorMessage: prepared.rejected,
-        baseSize: roundedAmount,
-        limitPrice: roundedPrice,
-      };
+      return buildRejectedLimitOrderResult(prepared, clientOrderId);
     }
 
     const orderPayload = {
@@ -593,21 +581,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       });
   };
 
-  /**
-   * Non-auth order-state refusals from `/v1/order/cancel` (order not found,
-   * already filled/cancelled, or no longer live). Resolve `{ success: false }`
-   * per the CancelResult contract; auth denials, rate limits, maintenance,
-   * server errors, and transport errors still reject.
-   * @param {any} err
-   * @returns {boolean}
-   */
-  const isCancelOrderStateRefusal = (err) => {
-    if (!err || isAuthDeniedError(err) || err.status === 429 || err.status === 'network') return false;
-    if (err.orderNotFound) return true;
-    const reason = String(err.responseData?.reason || '');
-    const message = String(err.responseData?.message || err.message || '');
-    return /order[_\s-]*(?:not[_\s-]*(?:found|live|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed))/i.test(`${reason} ${message}`);
-  };
+  const GEMINI_CANCEL_REFUSAL_PATTERN = /order[_\s-]*(?:not[_\s-]*(?:found|live|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed))/i;
 
   /**
    * Cancel an order
@@ -619,7 +593,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     try {
       result = await makeRestRequest('/v1/order/cancel', { order_id: orderId });
     } catch (err) {
-      if (isCancelOrderStateRefusal(err)) return { success: false };
+      if (isCancelOrderStateRefusal(err, GEMINI_CANCEL_REFUSAL_PATTERN)) return { success: false };
       throw err;
     }
 
@@ -743,19 +717,10 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     // verified against Gemini's own executed_amount. A lookup failure means
     // we can do neither — rethrow instead of degrading to a fixed 1h/
     // all-symbol scan that would silently under-report a fully-filled sell.
-    let order;
-    try {
-      order = await fetchOrderStatus(orderId);
-    } catch (err) {
-      // Prefix the message on the SAME error object rather than throwing a
-      // fresh plain Error — makeRestRequest attaches `status`/`responseData`
-      // that health-monitor's isAuthDeniedError relies on to route an auth
-      // rejection into non-self-healing AUTH_DENIED instead of treating it
-      // as a retryable REST error; a new Error() would silently discard
-      // that metadata.
-      err.message = `[gemini] getOrderFills: order-status lookup failed for ${orderId}: ${err.message}`;
-      throw err;
-    }
+    const order = await withErrorPrefix(
+      `[gemini] getOrderFills: order-status lookup failed for ${orderId}`,
+      () => fetchOrderStatus(orderId),
+    );
     const symbol = typeof order.symbol === 'string' ? order.symbol.toLowerCase() : null;
     const createdMs = getTimestampMs(order);
     const sinceMs = createdMs > 0 ? createdMs - 60000 : Date.now() - 60 * 60 * 1000; // 60s pad, or last hour when order carries no timestamp

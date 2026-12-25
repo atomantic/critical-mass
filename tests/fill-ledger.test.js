@@ -2150,7 +2150,7 @@ describe('Fill Ledger', () => {
       assert.deepStrictEqual(currentTradeIds(ledger), ['c2-b1', 'c2-b2']);
       assert.equal(ledger.getCurrentCycleAllBuysCount(), 2);
       // The live cycle was renamed; the map carries the persisted ID to it.
-      assert.ok(Object.prototype.hasOwnProperty.call(result.idMap, persistedActiveCycleId),
+      assert.ok(Object.hasOwn(result.idMap, persistedActiveCycleId),
         'idMap must include the renamed live cycle');
       assert.equal(result.idMap[persistedActiveCycleId], ledger.getCurrentCycleId());
       assert.equal(result.activeCycleId, ledger.getCurrentCycleId());

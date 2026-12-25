@@ -175,29 +175,6 @@ const archivedDcaImportRefusal = (journals) => ({
  * @param {string} root
  * @param {Array<string>} relPaths - forward-slash relative paths
  * @param {Map<string, string>} [targets] - Translated destinations of legacy root artifacts
- * @returns {{ok: true, error?: undefined} | {ok: false, error: string}}
- */
-const checkPersistedPayloads = (root, relPaths, targets) => {
-  for (const rel of relPaths) {
-    const target = targets?.get(rel) ?? rel;
-    if (!classifyPayloadPath(target)) continue;
-    let content;
-    try {
-      content = fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
-    } catch (error) {
-      return { ok: false, error: `${rel} is not readable: ${error.message}` };
-    }
-    const checked = validatePersistedPayload(target, content);
-    if (!checked.ok) return checked;
-  }
-  return { ok: true };
-};
-
-/**
- * Async variant of checkPersistedPayloads.
- * @param {string} root
- * @param {Array<string>} relPaths - forward-slash relative paths
- * @param {Map<string, string>} [targets] - Translated destinations of legacy root artifacts
  * @returns {Promise<{ok: true, error?: undefined} | {ok: false, error: string}>}
  */
 const checkPersistedPayloadsAsync = async (root, relPaths, targets) => {
@@ -238,87 +215,8 @@ const listStagedPayloadPaths = (root) => {
 /**
  * Validate a complete recovery point without mutating it. Restore stages use
  * the selected fund's manifest in memory so it is never applied as live state.
- * @param {string} snapshotDir
- * @param {string} snapshotId
- * @param {Object} [stagedManifest]
- * @returns {{ok: true, manifest: Object, error?: undefined} | {ok: false, manifest?: undefined, error: string}}
- */
-const validateFundStateSnapshot = (snapshotDir, snapshotId, stagedManifest) => {
-  // lstat every component: checking only the leaf permits an exchange or pair
-  // symlink to make an otherwise supported filename escape the recovery tree.
-  const checkPath = (segments, directory = false, readContents = false) => {
-    let current = snapshotDir;
-    for (let i = -1; i < segments.length; i++) {
-      if (i >= 0) current = path.join(current, segments[i]);
-      const stat = fs.lstatSync(current);
-      const expectDirectory = i < segments.length - 1 || directory;
-      if (expectDirectory ? !stat.isDirectory() : !stat.isFile()) {
-        throw new Error(`${segments.join('/') || 'snapshot directory'} must be a regular ${expectDirectory ? 'directory' : 'file'} (symlinks are not supported)`);
-      }
-    }
-    if (!directory) {
-      // Opening with no-follow also refuses a leaf replaced after lstat. An
-      // actual read detects unreadable storage, rather than trusting mode bits.
-      const fd = fs.openSync(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-      try {
-        if (!fs.fstatSync(fd).isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
-        if (readContents) return fs.readFileSync(fd, 'utf8');
-        fs.readSync(fd, Buffer.alloc(1), 0, 1, 0);
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-  };
-  try {
-    checkPath([], true);
-    let manifest = stagedManifest;
-    if (!manifest) {
-      manifest = JSON.parse(checkPath([FUND_STATE_MANIFEST_FILENAME], false, true));
-    }
-    if (!manifest || Array.isArray(manifest) || manifest.manifestVersion !== FUND_STATE_MANIFEST_VERSION
-      || !isSafeFundStateSegment(manifest.snapshotId) || manifest.snapshotId !== snapshotId
-      || typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt))
-      || !Array.isArray(manifest.funds) || manifest.funds.length === 0
-      || (manifest.placementIntentsCaptured !== undefined && manifest.placementIntentsCaptured !== true)) {
-      throw new Error(`${FUND_STATE_MANIFEST_FILENAME} is malformed or unsupported (check identity, creation time and funds)`);
-    }
-    const identities = new Set();
-    for (const fund of manifest.funds) {
-      if (!fund || !isSafeFundStateSegment(fund.exchange) || !isSafeFundStateSegment(fund.pair)
-        || !Array.isArray(fund.files) || fund.files.length === 0) {
-        throw new Error('Snapshot contains a malformed fund identity or empty state file list');
-      }
-      const identity = `${fund.exchange}/${fund.pair}`;
-      if (identities.has(identity)) throw new Error(`Snapshot contains duplicate fund identity: ${identity}`);
-      identities.add(identity);
-      const filenames = new Set();
-      for (const name of fund.files) {
-        // A snapshot taken before #2777 may list a retired file; it restores as-is.
-        if (!(FUND_STATE_CAPTURED_FILENAMES.includes(name) || RETIRED_FUND_STATE_FILENAMES.includes(name)) || filenames.has(name)) {
-          throw new Error(`Snapshot contains an unsupported or duplicate state file for ${identity}`);
-        }
-        filenames.add(name);
-        const file = `${identity}/${name}`;
-        // Snapshot manifests identify their own funds, including names that the
-        // archive-wide path classifier reserves for non-fund data.
-        const kind = classifyPayloadPath(file) ?? (name === PLACEMENT_INTENTS_FILENAME ? 'placement-intents' : null);
-        if (kind === 'placement-intents' || kind === 'manual-trades' || kind === 'corrective-buys') {
-          const checked = validatePersistedPayload(file, checkPath([fund.exchange, fund.pair, name], false, true), kind);
-          if (!checked.ok) throw new Error(checked.error);
-        } else {
-          checkPath([fund.exchange, fund.pair, name]);
-        }
-      }
-    }
-    return { ok: true, manifest };
-  } catch (error) {
-    return { ok: false, error: `Fund-state snapshot is incomplete or invalid: ${error.message}` };
-  }
-};
-
-/**
- * Async variant of validateFundStateSnapshot. Preserves per-component lstat
- * and O_NOFOLLOW/O_NONBLOCK file checks without blocking the event loop.
+ * Preserves per-component lstat and O_NOFOLLOW/O_NONBLOCK file checks without
+ * blocking the event loop.
  * @param {string} snapshotDir
  * @param {string} snapshotId
  * @param {Object} [stagedManifest]
@@ -763,28 +661,28 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
  * @param {string} exchange
  * @param {string} pair
  * @param {{fundStateBackupsDir: string}} paths - Resolved paths
- * @returns {{ok: true, snapshotDir: string, files: Array<string>, manifest: Object} | {ok: false, error: string}}
+ * @returns {Promise<{ok: true, snapshotDir: string, files: Array<string>, manifest: Object} | {ok: false, error: string}>}
  */
-const resolveFundStateSnapshot = (snapshotId, exchange, pair, paths) => {
+const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths) => {
   if (!isSafeFundStateSegment(snapshotId) || !isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
     return { ok: false, error: 'Invalid fund-state snapshot or fund identity' };
   }
   const snapshotDir = path.join(paths.fundStateBackupsDir, snapshotId);
   let stat;
   try {
-    stat = fs.lstatSync(snapshotDir);
+    stat = await fs.promises.lstat(snapshotDir);
   } catch (error) {
     return { ok: false, error: error?.code === 'ENOENT' ? 'Fund-state snapshot not found' : error.message };
   }
   if (!stat.isDirectory()) return { ok: false, error: 'Fund-state snapshot is invalid' };
 
-  const parsed = validateFundStateSnapshot(snapshotDir, snapshotId);
+  const parsed = await validateFundStateSnapshotAsync(snapshotDir, snapshotId);
   if (!parsed.ok) return { ok: false, error: parsed.error };
   const fund = parsed.manifest.funds.find((entry) => entry.exchange === exchange && entry.pair === pair);
   if (!fund) {
     return { ok: false, error: `Snapshot does not contain state for ${exchange}/${pair}` };
   }
-  const compatible = checkPersistedPayloads(snapshotDir, fund.files.map((name) => `${exchange}/${pair}/${name}`));
+  const compatible = await checkPersistedPayloadsAsync(snapshotDir, fund.files.map((name) => `${exchange}/${pair}/${name}`));
   if (!compatible.ok) return { ok: false, error: `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.` };
   return { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
 };
@@ -815,15 +713,15 @@ const checkPlacementIntentEvidence = (manifest, acceptMissingPlacementIntents) =
  * @param {string} exchange
  * @param {string} pair
  * @param {FundStateRestoreOptions} [options]
- * @returns {{ok: true, paths: ReturnType<typeof resolvePaths>, resolved: Extract<ReturnType<typeof resolveFundStateSnapshot>, {ok: true}>, error?: undefined, code?: undefined} | {ok: false, error: string, code?: string}}
+ * @returns {Promise<{ok: true, paths: ReturnType<typeof resolvePaths>, resolved: Extract<Awaited<ReturnType<typeof resolveFundStateSnapshotAsync>>, {ok: true}>, error?: undefined, code?: undefined} | {ok: false, error: string, code?: string}>}
  */
-const prepareFundStateRestore = (snapshotId, exchange, pair, { paths: pathOverrides, acceptMissingPlacementIntents = false } = {}) => {
+const prepareFundStateRestoreAsync = async (snapshotId, exchange, pair, { paths: pathOverrides, acceptMissingPlacementIntents = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
-  const resolved = resolveFundStateSnapshot(snapshotId, exchange, pair, paths);
+  const resolved = await resolveFundStateSnapshotAsync(snapshotId, exchange, pair, paths);
   if (resolved.ok === false) return resolved;
   // The destination journal would otherwise roll its import forward over the
   // restored generation (#1809).
-  const pending = fundsWithPendingDcaImport(paths.dataDir, [{ exchange, pair }]);
+  const pending = await fundsWithPendingDcaImportAsync(paths.dataDir, [{ exchange, pair }]);
   if (pending.length > 0) return { ok: false, ...pendingDcaImportRefusal(pending, 'No files were changed.') };
   const evidence = checkPlacementIntentEvidence(resolved.manifest, acceptMissingPlacementIntents);
   if (evidence.ok === false) return evidence;
@@ -836,10 +734,10 @@ const prepareFundStateRestore = (snapshotId, exchange, pair, { paths: pathOverri
  * @param {string} exchange
  * @param {string} pair
  * @param {FundStateRestoreOptions} [options]
- * @returns {{ok: true} | {ok: false, error: string, code?: string}}
+ * @returns {Promise<{ok: true} | {ok: false, error: string, code?: string}>}
  */
-const checkFundStateRestorePreconditions = (snapshotId, exchange, pair, options) => {
-  const prepared = prepareFundStateRestore(snapshotId, exchange, pair, options);
+const checkFundStateRestorePreconditionsAsync = async (snapshotId, exchange, pair, options) => {
+  const prepared = await prepareFundStateRestoreAsync(snapshotId, exchange, pair, options);
   return prepared.ok ? { ok: true } : prepared;
 };
 
@@ -886,8 +784,8 @@ const stageMergedPlacementIntents = (stageDir, dataDir) => {
  * @param {string} pair
  * @param {FundStateRestoreOptions} options
  */
-const stageFundStateRestore = (snapshotId, exchange, pair, options) => {
-  const prepared = prepareFundStateRestore(snapshotId, exchange, pair, options);
+const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) => {
+  const prepared = await prepareFundStateRestoreAsync(snapshotId, exchange, pair, options);
   if (!prepared.ok) {
     const { error, code } = prepared;
     return { ok: /** @type {const} */ (false), response: code === undefined ? { success: false, error } : { success: false, error, code } };
@@ -910,13 +808,13 @@ const stageFundStateRestore = (snapshotId, exchange, pair, options) => {
         fs.copyFileSync(source, target);
       }
     }
-    const validated = validateFundStateSnapshot(stageDir, snapshotId, {
+    const validated = await validateFundStateSnapshotAsync(stageDir, snapshotId, {
       ...resolved.manifest,
       funds: [{ exchange, pair, files: resolved.files }],
     });
     if (!validated.ok) throw new Error(validated.error);
     // The source may have changed since preflight: re-check what will be applied.
-    const compatible = checkPersistedPayloads(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
+    const compatible = await checkPersistedPayloadsAsync(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
     if (!compatible.ok) throw new Error(compatible.error);
     const absent = planAbsentFundState(stageDir, [{ exchange, pair }]);
     return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
@@ -944,7 +842,7 @@ const finalizeFundStateRestore = (applied, { snapshotId, exchange, pair, stageDi
  * @returns {Promise<{success: boolean, filesRestored?: number, error?: string, code?: string, rolledBack?: boolean, recovery?: Object, warnings?: Array<string>}>}
  */
 const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger = SILENT_LOGGER, ...options } = {}) => {
-  const staged = stageFundStateRestore(snapshotId, exchange, pair, options);
+  const staged = await stageFundStateRestoreAsync(snapshotId, exchange, pair, options);
   if (!staged.ok) return staged.response;
   const { paths, resolved, stageDir, absent } = staged;
   const applied = await applyStagedFilesAsync({
@@ -961,14 +859,14 @@ module.exports = {
   pendingDcaImportRefusal,
   dcaImportJournalPaths,
   archivedDcaImportRefusal,
-  checkPersistedPayloads,
+  checkPersistedPayloadsAsync,
   listStagedPayloadPaths,
   listFundStateBackupsAsync,
   getNewestFundStateBackupTimeAsync,
   pruneFundStateBackupsAsync,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   stageMergedPlacementIntents,
   restoreFundStateBackupAsync,
 };

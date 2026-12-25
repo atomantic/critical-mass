@@ -385,7 +385,7 @@ describe('synthetic fallback accounts for the GAP, not the stale ledger total (c
     // 2. A later TERMINAL poll reports 0.03 total filled, but getOrderFills
     //    now fails (both the initial call and its 2s-delayed retry) — the
     //    old fallback reduced to the stale ledger-only total (0.01),
-    //    shouldSkipBuyRecommit saw "already owned, nothing new ingested",
+    //    the old recommit guard saw "already owned, nothing new ingested",
     //    and retired the order without ever booking the remaining 0.02.
     const orderId = 'gap-order-1';
     let getOrderFillsCalls = 0;

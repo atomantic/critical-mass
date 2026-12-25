@@ -9,16 +9,18 @@ const {
   collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
-const { createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle, readRetryDelay } = require('../http');
-const { validateStandardExchangeKeys, createKeyFileLoader } = require('../key-validation');
+const {
+  createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle,
+  readRetryDelay, isCancelOrderStateRefusal, withErrorPrefix,
+} = require('../http');
+const { createStandardKeyFileLoader } = require('../key-validation');
 const { finiteFloat } = require('../../shared-utils');
 const { createContextLogger } = require('../../logger');
 const { DATA_DIR } = require('../../config/paths');
 const { createIncrementsCache } = require('../increments-cache');
-const { isAuthDeniedError } = require('../../engine/health-monitor');
 
 /**
  * @typedef {import('../../types').AccountBalance} AccountBalance
@@ -143,13 +145,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
   const logger = createContextLogger({ exchange: 'cryptocom' });
   const acquireTradeSlot = createRestThrottle({ minIntervalMs: TRADE_SCAN_INTERVAL_MS });
 
-  const keyLoader = createKeyFileLoader({
-    keysPath: resolvedKeysPath,
-    label: 'Crypto.com',
-    validate: validateStandardExchangeKeys,
-    pick: (keys) => ({ apiKey: keys.apiKey || keys.key, apiSecret: keys.apiSecret || keys.secret }),
-    requiredMessage: 'Invalid API keys. Both API key and secret are required.',
-  });
+  const keyLoader = createStandardKeyFileLoader({ keysPath: resolvedKeysPath, label: 'Crypto.com' });
   adapter.hasValidKeys = keyLoader.hasValidKeys;
   adapter.loadCredentials = keyLoader.loadCredentials;
 
@@ -411,15 +407,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
         minimumAmount: minQty,
         baseIncrement,
       });
-      return {
-        orderId: '',
-        status: ORDER_STATUS.REJECTED,
-        clientOrderId,
-        success: false,
-        errorMessage: prepared.rejected,
-        baseSize: roundedAmount,
-        limitPrice: roundedPrice,
-      };
+      return buildRejectedLimitOrderResult(prepared, clientOrderId);
     }
 
     const orderParams = {
@@ -535,7 +523,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     // A client-id lookup is used to decide whether an ambiguous placement is
     // safe to retry. Missing or malformed execution evidence cannot mean zero:
     // that would release the durable intent for a possibly partial fill.
-    const quantityField = Object.prototype.hasOwnProperty.call(order, 'cumulative_quantity')
+    const quantityField = Object.hasOwn(order, 'cumulative_quantity')
       ? 'cumulative_quantity'
       : 'filled_quantity';
     let filledQuantity;
@@ -651,21 +639,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     });
   };
 
-  /**
-   * Non-auth order-state refusals from `private/cancel-order` (already filled,
-   * already cancelled, inactive, or not found). Resolve `{ success: false }`
-   * per the CancelResult contract so callers inspect `getOrder()` without
-   * tripping health-monitor REST error counters; auth denials, rate limits,
-   * transport errors, and generic server errors still reject.
-   * @param {any} err
-   * @returns {boolean}
-   */
-  const isCancelOrderStateRefusal = (err) => {
-    if (!err || isAuthDeniedError(err) || err.status === 429 || err.status === 'network') return false;
-    if (err.orderNotFound) return true;
-    const text = `${err.responseData?.message || ''} ${err.message || ''}`;
-    return /no[_\s-]*active[_\s-]*order|order[_\s-]*(?:not[_\s-]*(?:found|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed|inactive)|inactive)|invalid[_\s-]*order[_\s-]*status/i.test(text);
-  };
+  const CRYPTOCOM_CANCEL_REFUSAL_PATTERN = /no[_\s-]*active[_\s-]*order|order[_\s-]*(?:not[_\s-]*(?:found|active|open)|already[_\s-]*(?:filled|cancell?ed|closed)|is[_\s-]*(?:filled|cancell?ed|closed|inactive)|inactive)|invalid[_\s-]*order[_\s-]*status/i;
 
   /**
    * Cancel an order
@@ -678,7 +652,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
         order_id: orderId,
       });
     } catch (err) {
-      if (isCancelOrderStateRefusal(err)) return { success: false };
+      if (isCancelOrderStateRefusal(err, CRYPTOCOM_CANCEL_REFUSAL_PATTERN)) return { success: false };
       throw err;
     }
 
@@ -848,19 +822,10 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     // completeness. A lookup failure means we can do neither — rethrow
     // instead of degrading to a short, instrument-agnostic fallback scan
     // that would silently under-report a fully-filled sell.
-    let detail;
-    try {
-      detail = await makePrivateRequest('private/get-order-detail', { order_id: orderId });
-    } catch (err) {
-      // Prefix the message on the SAME error object rather than throwing a
-      // fresh plain Error — makePrivateRequest attaches `status`/`code`/
-      // `responseData` that health-monitor's isAuthDeniedError relies on to
-      // route an auth rejection into non-self-healing AUTH_DENIED instead of
-      // treating it as a retryable REST error; a new Error() would silently
-      // discard that metadata.
-      err.message = `Crypto.com getOrderFills: order-detail lookup failed for ${orderId}: ${err.message}`;
-      throw err;
-    }
+    const detail = await withErrorPrefix(
+      `Crypto.com getOrderFills: order-detail lookup failed for ${orderId}`,
+      () => makePrivateRequest('private/get-order-detail', { order_id: orderId }),
+    );
     const orderInfo = detail?.order_info || detail || {};
     const instrument = orderInfo.instrument_name;
     const createTime = Number(orderInfo.create_time || 0);

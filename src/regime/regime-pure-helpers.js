@@ -525,17 +525,6 @@ const shouldSkipOwnedBuyRecommit = ({ hasBookableRows, bodies, orderId }) =>
   !hasBookableRows && isBuyAlreadyCommitted(bodies, orderId);
 
 /**
- * Legacy numeric compatibility wrapper. Only an exactly zero count allows an
- * already-owned order to be skipped; live booking uses row availability instead.
- * @param {number} ingestedCount - number of new fills ingested this pass
- * @param {Array} bodies - positionState.celestialBodies
- * @param {string} orderId
- * @returns {boolean}
- */
-const shouldSkipBuyRecommit = (ingestedCount, bodies, orderId) =>
-  shouldSkipOwnedBuyRecommit({ hasBookableRows: ingestedCount !== 0, bodies, orderId });
-
-/**
  * End a one-off ladder once none of its rungs is left: the fund goes back to
  * single orders. A configured ladder stays active so the engine places the next one.
  * @param {Pick<import('../types').RegimePositionState, 'entryModeOverride'|'ladderActive'|'ladderPlacedAt'|'ladderLowerBound'|'pendingLadderOrders'>} positionState
@@ -576,5 +565,4 @@ module.exports = {
   isStrandedDustBody,
   snapshotBody,
   shouldSkipOwnedBuyRecommit,
-  shouldSkipBuyRecommit,
 };

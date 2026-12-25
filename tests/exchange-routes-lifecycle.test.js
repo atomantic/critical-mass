@@ -189,7 +189,7 @@ describe('fund lifecycle routes', () => {
       assert.deepEqual(Object.keys(res.body).sort(), ['exchanges']);
       assert.ok(res.body.exchanges.length > 0);
       for (const fund of res.body.exchanges) {
-        assert.equal(Object.prototype.hasOwnProperty.call(fund, 'enabled'), false);
+        assert.equal(Object.hasOwn(fund, 'enabled'), false);
       }
     });
   });

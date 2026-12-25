@@ -136,3 +136,17 @@ export function regimeIntervalRows(intervals, endLabel = 'Now') {
     duration: formatSpan(i.end - i.start),
   }))
 }
+
+export function buildRegimeIntervalTable(
+  intervals,
+  {
+    caption = 'Regime intervals in the plotted window',
+    endLabel = 'Latest sample',
+  } = {},
+) {
+  return {
+    caption,
+    columns: REGIME_INTERVAL_COLUMNS,
+    rows: regimeIntervalRows(intervals, endLabel),
+  }
+}

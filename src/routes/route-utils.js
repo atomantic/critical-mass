@@ -35,7 +35,7 @@ const sendValidationErrors = (res, errors) =>
  * @returns {Object}
  */
 const getIPC = (exchangeIPCMap, exchange) => {
-  const ipc = Object.prototype.hasOwnProperty.call(exchangeIPCMap, exchange)
+  const ipc = Object.hasOwn(exchangeIPCMap, exchange)
     ? exchangeIPCMap[exchange]
     : null;
   if (!ipc || typeof ipc.request !== 'function') {

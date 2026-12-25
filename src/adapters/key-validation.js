@@ -114,4 +114,21 @@ const createKeyFileLoader = ({ keysPath, label, validate, pick, requiredMessage 
   return { hasValidKeys, loadCredentials };
 };
 
-module.exports = { validateCoinbaseKeys, validateStandardExchangeKeys, createKeyFileLoader };
+/**
+ * Build a key-file loader for exchanges that store `apiKey`/`key` and `apiSecret`/`secret`.
+ * @param {{keysPath: string, label: string}} opts
+ */
+const createStandardKeyFileLoader = ({ keysPath, label }) => createKeyFileLoader({
+  keysPath,
+  label,
+  validate: validateStandardExchangeKeys,
+  pick: (keys) => ({ apiKey: keys.apiKey || keys.key, apiSecret: keys.apiSecret || keys.secret }),
+  requiredMessage: 'Invalid API keys. Both API key and secret are required.',
+});
+
+module.exports = {
+  validateCoinbaseKeys,
+  validateStandardExchangeKeys,
+  createKeyFileLoader,
+  createStandardKeyFileLoader,
+};

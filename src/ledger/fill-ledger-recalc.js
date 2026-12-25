@@ -357,7 +357,7 @@ const deriveAttributedAnnotations = (attributed, cycleMap) => {
     const linkedBuys = cycleFills.map(view).filter(f => f.side === 'buy' && (
       f.sellOrderId === fill.orderId
       || (f.consumedBy && typeof f.consumedBy === 'object'
-        && Object.prototype.hasOwnProperty.call(f.consumedBy, fill.orderId))
+        && Object.hasOwn(f.consumedBy, fill.orderId))
     ));
     if (linkedBuys.length === 0 || !linkedBuys.every(isBodyOwnedFill)) continue;
     const bodyIds = new Set(linkedBuys.map(f => f.bodyId || null));
@@ -775,13 +775,7 @@ const planCycleRecalculation = ({ fills, liveCycleId, liveCycleStartedAt, cycleC
 module.exports = {
   LEGACY_CONSUMPTION_KEY,
   ORDER_LEVEL_FIELDS,
-  CYCLE_COMPLETE_SELL_RATIO,
   isCompletedCycle,
-  groupFillsByCycle,
-  splitOrphansIntoCycles,
-  attributeOrphanFills,
-  buildCycleRenumberingMap,
-  collectCycleTimestamps,
   planCycleRecalculation,
   planLegacyCycleLinks,
 };

@@ -103,7 +103,7 @@ const createIPCServer = (port, name, options = {}) => {
         // ('null') origins. Check presence so an empty header is rejected too.
         // Then require the shared secret: loopback alone is not a credential.
         verifyClient: (req) => {
-          if (shuttingDown || Object.prototype.hasOwnProperty.call(req.headers, 'origin')) return false;
+          if (shuttingDown || Object.hasOwn(req.headers, 'origin')) return false;
           if (ipcSecretMatches(req.headers[IPC_SECRET_HEADER], secret)) return true;
           logger.warn(`⚠️ 🔗 [${name}] IPC connection refused: missing or invalid secret`, { event: 'refused', port });
           return false;

@@ -173,7 +173,7 @@ describe('fill-ledger-realized (issue #1613)', () => {
     const ledgerModule = require('../src/ledger/fill-ledger');
     for (const name of ['CYCLE_COMPLETE_SELL_RATIO', 'isCompletedCycle', 'splitOrphansIntoCycles', 'attributeOrphanFills',
       'groupFillsByCycle', 'collectCycleTimestamps', 'buildCycleRenumberingMap']) {
-      assert.equal(name in ledgerModule, false, `${name} should be imported from fill-ledger-recalc`);
+      assert.equal(name in ledgerModule, false, `${name} should not be re-exported by fill-ledger`);
     }
     assert.ok(ledgerModule.LEGACY_CONSUMPTION_KEY, 'LEGACY_CONSUMPTION_KEY stays exported for its production callers');
   });

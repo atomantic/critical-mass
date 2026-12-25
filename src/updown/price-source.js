@@ -54,4 +54,4 @@ const createPriceSources = ({ candleCache, cryptocomCandles }) => {
   };
 };
 
-module.exports = { createPriceSources, PRICE_SOURCE_NAMES };
+module.exports = { createPriceSources };

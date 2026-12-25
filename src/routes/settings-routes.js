@@ -15,7 +15,7 @@ const {
   applyStagedAsync,
   restoreFundStateBackupAsync,
   stageRestore,
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   inspectBackup,
 } = require('../backup/backup-service');
 const { createContextLogger } = require('../logger');
@@ -245,7 +245,7 @@ module.exports = (app, deps) => {
       configuredExchanges: exchangeIPCMap[exchange] ? [exchange] : [],
       restoredFund: { exchange, pair },
       // Refuse a missing or malformed snapshot before any engine is stopped (#1384).
-      preflight: () => checkFundStateRestorePreconditions(snapshotId, exchange, pair, { acceptMissingPlacementIntents }),
+      preflight: () => checkFundStateRestorePreconditionsAsync(snapshotId, exchange, pair, { acceptMissingPlacementIntents }),
       restore: () => restoreFundStateBackupAsync(snapshotId, exchange, pair, { logger, acceptMissingPlacementIntents }),
       gatewayWriters: getGatewayWriters(),
       drainPendingWrites,

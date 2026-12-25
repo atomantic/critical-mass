@@ -499,7 +499,7 @@ const createRiskManager = (exchange, config, productId) => {
       if (isEquityDepleted) {
         // Depleted pauses never auto-reset via drawdownResetHours.
         drawdownPausedAt = null;
-      } else if (Object.prototype.hasOwnProperty.call(saved, 'drawdownPausedAt')) {
+      } else if (Object.hasOwn(saved, 'drawdownPausedAt')) {
         // Preserve explicit null (e.g. a post-depleted pause whose equity later
         // ticked above $0 without recovering or being manually resumed).
         drawdownPausedAt = saved.drawdownPausedAt === null ? null : (num(saved.drawdownPausedAt) ?? Date.now());

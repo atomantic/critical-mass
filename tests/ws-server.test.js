@@ -191,7 +191,7 @@ describe('ws-server opening handshake', () => {
 
   it('rejects with 401 when verifyClient refuses (an Origin header) and never emits connection', async () => {
     const { port, connections } = await serverWithRecorder({
-      verifyClient: (req) => !Object.prototype.hasOwnProperty.call(req.headers, 'origin'),
+      verifyClient: (req) => !Object.hasOwn(req.headers, 'origin'),
     });
     for (const origin of ['https://untrusted.example', 'null', '']) {
       const { status, closed } = await rawHandshake(port, { headers: { Origin: origin } });
