@@ -1,5 +1,5 @@
 import { memo, useMemo, useState, useSyncExternalStore } from 'react'
-import Button from '../ui/Button'
+import SegmentedControl from '../ui/SegmentedControl'
 import { AlertTriangle } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
@@ -12,6 +12,7 @@ import { formatUsd, formatBTCPrice, formatDateTime } from '../../utils/format.mj
 import { INTERVALS, MOVE_SECONDS, RANGES, buildSlots, contractBounds, freshness, isAllowed, priceMoves } from '../../utils/btcSeconds.mjs'
 
 const RANGE_LABELS = { 300: '5m', 900: '15m', 3600: '1h' }
+const INTERVAL_OPTIONS = INTERVALS.map(i => ({ value: i, label: `${i}s` }))
 const OHLC = { open: 'open', high: 'high', low: 'low', close: 'close' }
 const FRESHNESS_COLOR = { live: 'text-green-400', amber: 'text-amber-400', stale: 'text-red-400' }
 const SERIES = [
@@ -225,19 +226,38 @@ function SecondChart({ contract, held }) {
   )
   const { floor, ceiling } = bounds ?? {}
 
+  const rangeOptions = useMemo(
+    () => RANGES.map(r => ({ value: r, label: RANGE_LABELS[r], disabled: !isAllowed(interval, r) })),
+    [interval],
+  )
+
   return (
     <section aria-label="BTC 1-second chart" className="bg-gray-800 rounded-lg p-4 border border-gray-700">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mb-2">
         <h2 className="text-sm font-semibold">BTC {interval}s</h2>
-        <div role="group" aria-label="Chart interval" className="flex gap-1">
-          {INTERVALS.map(i => (
-            <Button key={i} onClick={() => chooseInterval(i)} aria-pressed={interval === i} variant={interval === i ? 'primary' : 'secondary'} size="xs">{i}s</Button>
-          ))}
+        <div className="flex items-center gap-1.5">
+          <span aria-hidden="true" className="text-xs font-medium text-gray-400">Bar</span>
+          <SegmentedControl
+            label="Bar"
+            options={INTERVAL_OPTIONS}
+            value={interval}
+            onChange={chooseInterval}
+            size="xs"
+            className="flex gap-1"
+          />
         </div>
-        <div role="group" aria-label="Chart time range" className="flex gap-1">
-          {RANGES.map(r => (
-            <Button key={r} onClick={() => setRange(r)} disabled={!isAllowed(interval, r)} aria-pressed={range === r} variant={range === r ? 'soft-info' : 'secondary'} size="xs">{RANGE_LABELS[r]}</Button>
-          ))}
+        <span aria-hidden="true" className="h-4 w-px bg-gray-700" />
+        <div className="flex items-center gap-1.5">
+          <span aria-hidden="true" className="text-xs font-medium text-gray-400">Window</span>
+          <SegmentedControl
+            label="Window"
+            options={rangeOptions}
+            value={range}
+            onChange={setRange}
+            activeVariant="soft-info"
+            size="xs"
+            className="flex gap-1"
+          />
         </div>
         <FreshnessBadge age={ages.coinbase} clock={clock} />
       </div>

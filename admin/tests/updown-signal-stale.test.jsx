@@ -8,33 +8,28 @@ import { getTfDirection, tfScoreToSignal } from '../src/utils/timeframes.mjs'
 const signal = { type: 'SELL', action: 'HOLD', score: -14.8, confidence: 0.25, timestamp: 1 }
 
 it('shows no score or strength from an old signal while there is no live one', async () => {
-  render(<SignalPanel signal={signal} signalHistory={[]} indicators={null} />)
-  expect(screen.getByText('CALCULATING...')).toBeTruthy()
-  expect(screen.queryByText(/composite score/i)).toBeNull()
-  unmountRendered()
   render(<SignalBanner signal={signal} indicators={null} />)
   expect(screen.getByText('CALCULATING...')).toBeTruthy()
   expect(screen.queryByText(/strength/i)).toBeNull()
+  expect(screen.queryByText(/composite score/i)).toBeNull()
+  unmountRendered()
+  render(<SignalPanel signal={signal} signalHistory={[]} />)
+  expect(screen.getByText('Signal History')).toBeTruthy()
+  expect(screen.queryByText('CALCULATING...')).toBeNull()
+  expect(screen.queryByText(/composite score/i)).toBeNull()
 })
 
 it('shows them once indicators are live', async () => {
   const indicators = { ...signal, timeframes: {} }
-  render(<SignalPanel signal={signal} signalHistory={[]} indicators={indicators} />)
-  expect(screen.getByText('-14.8')).toBeTruthy()
-  unmountRendered()
   render(<SignalBanner signal={signal} indicators={indicators} />)
   expect(screen.getByText('Strength 25%')).toBeTruthy()
+  expect(screen.getByText('-14.8')).toBeTruthy()
 })
 
-it('reflects manual PositionTracker in SignalBanner and SignalPanel even when paper perpBook is flat', () => {
+it('reflects manual PositionTracker in SignalBanner even when paper perpBook is flat', () => {
   const manualLong = { entryPrice: 97000, contracts: 1, direction: 'up' }
   const sellWhenPaperFlat = { type: 'SELL', action: 'HOLD', perp: { contracts: 0 }, score: -32, confidence: 0.7, timeframes: {} }
   render(<SignalBanner signal={null} indicators={sellWhenPaperFlat} position={manualLong} />)
-  expect(screen.getByText('CLOSE')).toBeTruthy()
-  expect(screen.getByText('Tracker')).toBeTruthy()
-  unmountRendered()
-
-  render(<SignalPanel signal={null} signalHistory={[]} indicators={sellWhenPaperFlat} position={manualLong} />)
   expect(screen.getByText('CLOSE')).toBeTruthy()
   expect(screen.getByText('Tracker')).toBeTruthy()
   unmountRendered()
