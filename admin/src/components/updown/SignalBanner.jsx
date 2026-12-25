@@ -52,6 +52,7 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
   const liveReady = !!indicators?.type || !!indicators?.timeframes
   const type = liveReady ? (indicators?.type || signal?.type || 'NEUTRAL') : null
   const score = indicators?.score ?? signal?.score ?? 0
+  const liveScore = liveReady ? (indicators?.score ?? signal?.score ?? null) : null
   const confidence = indicators?.confidence ?? signal?.confidence ?? 0
   const { action, fromManualPosition } = resolveDisplayAction({ liveReady, type, indicators, signal, position })
   const Icon = action ? (SIGNAL_ICONS[action] || Minus) : Clock
@@ -112,6 +113,14 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
               </div>
               <span className="text-xs font-mono text-gray-300 whitespace-nowrap">Strength {confPct.toFixed(0)}%</span>
             </div>
+          )}
+          {liveScore != null && (
+            <>
+              <span aria-hidden="true" className="hidden sm:inline-block h-3.5 w-px bg-gray-700" />
+              <div className="text-xs text-gray-400 whitespace-nowrap">
+                Composite score: <span className="font-mono font-semibold text-white">{liveScore.toFixed(1)}</span>
+              </div>
+            </>
           )}
         </div>
 

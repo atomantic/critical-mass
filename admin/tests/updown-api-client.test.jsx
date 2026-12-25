@@ -34,8 +34,8 @@ it('says the save may have reached the server when the reply never arrived', asy
 
 it('renders signal history from status without making a second request', () => {
   const api = mockApi([], async () => new Response('Unexpected request'))
-  render(<SignalPanel signal={null} signalHistory={[{ timestamp: 1, action: 'OPEN', confidence: 0.8 }]} indicators={null} position={null} />)
-  expect(screen.getByText('History')).toBeTruthy()
+  render(<SignalPanel signal={null} signalHistory={[{ timestamp: 1, action: 'OPEN', confidence: 0.8 }]} />)
+  expect(screen.getByText('Signal History')).toBeTruthy()
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(api.calls).toHaveLength(0)
 })

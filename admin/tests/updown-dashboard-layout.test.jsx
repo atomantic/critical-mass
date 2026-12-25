@@ -46,14 +46,16 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
   expect(screen.getByRole('note').textContent).toContain('has not yet proven as good as human intuition')
   const order = screen.getAllByTestId('panel').map(el => el.textContent)
-  expect(order).toEqual(['TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'SignalBanner', 'ContractSetup', 'PositionTracker', 'UpDipPanel'])
-  const details = screen.getByText('Scorecard & perp paper book').closest('details')
-  expect(details.open).toBe(false)
+  expect(order).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker', 'UpDipPanel'])
+  const scorecardToggle = screen.getByRole('button', { name: 'Scorecard & perp paper book' })
+  expect(scorecardToggle.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByText('ScorecardPanel')).toBeNull()
-  details.open = true
-  fireEvent(details, new Event('toggle'))
+  fireEvent.click(scorecardToggle)
+  expect(scorecardToggle.getAttribute('aria-expanded')).toBe('true')
   await screen.findByText('ScorecardPanel')
-  expect(screen.getByRole('link', { name: /Analysis/ }).getAttribute('href')).toBe('/updown/analysis')
+  const analysisLink = screen.getByRole('link', { name: /Analysis/ })
+  expect(analysisLink.getAttribute('href')).toBe('/updown/analysis')
+  expect(screen.getByText('Analysis').className).not.toContain('sr-only')
 })
 
 it('announces only new fills, including successive same-action fills, with audio disabled', async () => {
@@ -92,11 +94,12 @@ it('announces only new fills, including successive same-action fills, with audio
   expect(region.textContent).toBe('UpDown paper fill: OPEN')
 })
 
-it('SignalBanner shows the action and strength label for a live signal', async () => {
+it('SignalBanner shows the action, strength label, and composite score for a live signal', async () => {
   const { default: SignalBanner } = await vi.importActual('../src/components/updown/SignalBanner.jsx')
   render(<SignalBanner signal={null} indicators={{ type: 'BUY', action: 'OPEN', score: 42, confidence: 0.64, horizonPrediction: { bestHorizon: '5m' } }} />)
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(screen.getByText('Strength 64%')).toBeTruthy()
+  expect(screen.getByText('42.0')).toBeTruthy()
   expect(screen.getByTitle(/Heuristic signal strength: 64%/)).toBeTruthy()
   // The best-horizon chip is gone, even for an older payload that still carries it.
   expect(screen.queryByText(/^Best:/)).toBeNull()

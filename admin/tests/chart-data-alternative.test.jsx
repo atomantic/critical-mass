@@ -10,7 +10,10 @@ it('formats just the open page and retains pagination across a collapsed update'
   const formatRow = vi.fn(value => ({ value }))
   const makeTables = rows => vi.fn(() => [{ caption: 'Samples', columns: [{ key: 'value', label: 'Value' }], rows, formatRow }])
   const tables = makeTables(['One', 'Two', 'Three'])
-  const { container, rerender } = render(<ChartDataAlternative getTables={tables} pageSize={1} />)
+  const { container, rerender } = render(<ChartDataAlternative summaryId="chart-summary-1" summary={['3 samples']} getTables={tables} pageSize={1} />)
+  const summaryEl = container.querySelector('[data-chart-summary]')
+  expect(summaryEl.id).toBe('chart-summary-1')
+  expect(summaryEl.className).toContain('sr-only')
   const details = container.querySelector('details')
   const toggle = open => {
     details.open = open

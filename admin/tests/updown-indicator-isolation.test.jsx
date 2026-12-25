@@ -206,9 +206,7 @@ describe('UpDownDashboard indicator subscription isolation', () => {
     await screen.findByRole('link', { name: 'Analysis' })
 
     // Open scorecard disclosure
-    const details = screen.getByText('Scorecard & perp paper book').closest('details')
-    details.open = true
-    fireEvent(details, new Event('toggle'))
+    fireEvent.click(screen.getByRole('button', { name: 'Scorecard & perp paper book' }))
 
     // Emit pre-reset indicator packet with legacy PnL ($120.00)
     act(() => { realtime.emit('updown:indicators', makeIndicators(now)) })
