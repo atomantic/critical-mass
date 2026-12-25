@@ -39,10 +39,8 @@ function LadderWithToasts({ config, status, onSingleOrders }) {
     exchange="coinbase" pairQuery={pair} addToast={addToast} onSingleOrders={onSingleOrders} />
 }
 
-function AggressivenessWithToasts({ config }) {
-  const { addToast } = useToast()
-  return <AggressivenessControl config={config} exchange="coinbase" pairQuery={pair}
-    presets={presets} onConfigUpdate={() => {}} addToast={addToast} />
+function AggressivenessWithToasts({ config, onStagePreset }) {
+  return <AggressivenessControl config={config} presets={presets} onStagePreset={onStagePreset} />
 }
 
 async function mount({ apy = {}, Component, entryMode = 'ladder', statusPatch = {}, props = {} } = {}) {
@@ -397,44 +395,30 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
   })
 })
 
-describe('Aggressiveness preview and apply (#951)', () => {
+describe('Aggressiveness preview and stage (#951)', () => {
   it('selecting a preset previews its parameters without any write', async () => {
-    const { calls } = await mount({ Component: AggressivenessWithToasts })
+    const onStagePreset = vi.fn()
+    const { calls } = await mount({ Component: AggressivenessWithToasts, props: { onStagePreset } })
     const conservative = button(/Conservative/)
-    expect(queryButton('Apply Conservative')).toBeNull()
+    expect(queryButton('Stage Conservative')).toBeNull()
     fireEvent.mouseEnter(conservative)
-    expect(queryButton('Apply Conservative')).toBeNull()
+    expect(queryButton('Stage Conservative')).toBeNull()
     fireEvent.click(conservative)
     expect(await payloads(calls)).toHaveLength(0)
-    expect(button('Apply Conservative')).toBeTruthy()
-    expect(within(button('Apply Conservative').parentElement.parentElement).getByText('k Factor')).toBeTruthy()
-    expect(within(button('Apply Conservative').parentElement.parentElement).queryByText('Max Cycle Buys')).toBeNull()
+    expect(onStagePreset).not.toHaveBeenCalled()
+    expect(button('Stage Conservative')).toBeTruthy()
+    expect(within(button('Stage Conservative').parentElement).getByText('k Factor')).toBeTruthy()
+    expect(within(button('Stage Conservative').parentElement).queryByText('Max Cycle Buys')).toBeNull()
     expect(conservative.getAttribute('aria-pressed')).toBe('true')
     expect(conservative.className).toMatch(/min-h-11/)
   })
 
-  it('Apply sends the selected preset payload once and blocks duplicates while pending', async () => {
-    const { routes, calls } = await mount({ Component: AggressivenessWithToasts })
-    const save = Promise.withResolvers()
-    routes[putConfig] = () => save.promise
+  it('Stage invokes onStagePreset with the selected preset fields without writing directly', async () => {
+    const onStagePreset = vi.fn()
+    const { calls } = await mount({ Component: AggressivenessWithToasts, props: { onStagePreset } })
     click(/Conservative/)
-    const submit = button('Apply Conservative')
-    fireEvent.click(submit)
-    fireEvent.click(submit)
-    expect(button('Applying...').disabled).toBe(true)
-    expect(button(/Conservative/).disabled).toBe(true)
-    expect(await payloads(calls)).toEqual([{ regime: { aggressiveness: 'conservative', ...presets.conservative } }])
-    await act(async () => { save.resolve({ success: true, applied: true }) })
-  })
-
-  it('keeps the preview and applied indicator after a failed Apply', async () => {
-    const { routes, calls } = await mount({ Component: AggressivenessWithToasts })
-    routes[putConfig] = Response.json({ error: 'conflict' }, { status: 409 })
-    click(/Conservative/)
-    await act(async () => { click('Apply Conservative') })
-    expect(await payloads(calls)).toHaveLength(1)
-    expect(findToast('Could not update aggressiveness').textContent).toContain('conflict')
-    expect(button('Apply Conservative')).toBeTruthy()
-    expect(button(/Conservative/, { pressed: true }).getAttribute('aria-pressed')).toBe('true')
+    click('Stage Conservative')
+    expect(await payloads(calls)).toHaveLength(0)
+    expect(onStagePreset).toHaveBeenCalledExactlyOnceWith({ aggressiveness: 'conservative', ...presets.conservative })
   })
 })

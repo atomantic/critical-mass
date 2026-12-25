@@ -13,7 +13,7 @@ import {
 import RegimeField from './config/RegimeField'
 import { saveFundConfig } from '../utils/fundConfigSave.mjs'
 import {
-  CONFIG_TABS, CONFIG_TAB_IDS, errorFieldMap, firstTabWithError, getConfigTabState, searchRegimeFields,
+  CONFIG_TABS, CONFIG_TAB_IDS, errorFieldMap, firstTabWithError, getConfigTabState, hasUnsavedEdit, searchRegimeFields,
 } from '../utils/regimeCardState.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
@@ -24,7 +24,7 @@ import { useQueryTab } from '../hooks/useQueryTab'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import SaveBar from './ui/SaveBar'
 import ToggleSwitch from './ui/ToggleSwitch'
-import { useNotify, useToast } from './useToast'
+import { useNotify } from './useToast'
 import Button from './ui/Button'
 import AggressivenessControl from './regime/AggressivenessControl'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
@@ -33,6 +33,7 @@ import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 
 // The fields whose manual change turns Auto-follow off.
 const LEVEL_KEYS = new Set(['aggressiveness', ...PRESET_FIELDS.map(field => field.key)])
+const LEVEL_KEY_LIST = [...LEVEL_KEYS]
 const NOT_APPLIED_WARNING = 'Configuration saved, but the live engine is still using the previous settings. Save again to retry.'
 
 function editableFund(config) {
@@ -62,7 +63,6 @@ function searchFieldForDisplay(field) {
 function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
-  const { addToast } = useToast()
   const [fieldErrors, setFieldErrors] = useState({})
   const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
   const [searchQuery, setSearchQuery] = useState('')
@@ -181,11 +181,23 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     })
   }
 
+  const handleStagePreset = (updates) => {
+    setField('regime', prev => ({ ...prev, ...updates }))
+    const updatedKeys = Object.keys(updates)
+    setFieldErrors(prev => {
+      if (!updatedKeys.some(key => prev[key])) return prev
+      const next = { ...prev }
+      for (const key of updatedKeys) delete next[key]
+      return next
+    })
+  }
+
   const regimeConfig = config.regime || {}
   const disclosure = { regimeConfig, baseline: baseline?.regime, errorKeys }
   const productIdLocked = Boolean(savedConfig?.productId)
-  const autoFollowOn = savedConfig.regime?.aggressivenessAutoFollow === true
+  const autoFollowOn = regimeConfig.aggressivenessAutoFollow === true
   const presetLabel = formatPresetName(regimeConfig, presets)
+  const presetStaged = presetLabel !== 'Custom' && hasUnsavedEdit(LEVEL_KEY_LIST, regimeConfig, baseline?.regime)
 
   async function saveFund(draft, baseline) {
     const savePayload = buildSavePayload(draft, baseline, unapplied.current.get(configUrl))
@@ -320,7 +332,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-medium text-gray-200">
-                Preset: <span className="text-blue-400">{presetLabel}</span>
+                Preset: <span className="text-blue-400">{presetLabel}{presetStaged ? ' (staged)' : ''}</span>
               </span>
               <span className="text-gray-400" aria-hidden="true">|</span>
               <span className="text-gray-300">
@@ -343,17 +355,12 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
           <FormFieldset legend="Aggressiveness presets" legendClassName="sr-only" disabled={locked}>
             <AggressivenessControl
               config={regimeConfig}
-              exchange={exchange}
-              pairQuery={pairQuery}
-              onConfigUpdate={() => {
-                loadConfig()
-                onSave?.()
-              }}
+              baseline={baseline?.regime}
+              onStagePreset={handleStagePreset}
               presets={presets}
               presetsLoading={presetsLoading}
               presetsError={presetsError}
               retryPresets={retryPresets}
-              addToast={addToast}
             />
           </FormFieldset>
         </div>

@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import KeysConfig from '../src/components/KeysConfig'
+import { BrowserRouter, Link, Route, Routes } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
 
 
@@ -66,4 +67,42 @@ it('App keys the route so a failed load on a new exchange shows no stale configu
   await screen.findByText(/Failed to load keys/)
   expect(screen.queryByText(/Stored on/)).toBeNull()
   expect(screen.queryByText('Configured')).toBeNull()
+})
+
+it('guards unsaved key edits against route navigation and page unload until discarded or saved', async () => {
+  window.history.replaceState({}, '', '/gemini/BTCUSD/keys')
+  mockApi(['GET /api/gemini/keys', 'PUT /api/gemini/keys'], async (url, options) => {
+    if (options?.method === 'PUT') return Response.json({ success: true })
+    return Response.json({ configured: false, fields: {} })
+  })
+
+  render(
+    <BrowserRouter>
+      <Link to="/gateway">Leave page</Link>
+      <Routes>
+        <Route path="/gemini/BTCUSD/keys" element={<KeysConfig exchange="gemini" funds={[]} />} />
+        <Route path="/gateway" element={<div>Gateway destination</div>} />
+      </Routes>
+    </BrowserRouter>,
+  )
+
+  const apiKeyInput = await screen.findByLabelText(/API Key/)
+  fireEvent.change(apiKeyInput, { target: { value: 'account-unsaved' } })
+
+  // beforeunload is prevented while keys are typed
+  const unload = new Event('beforeunload', { cancelable: true })
+  expect(window.dispatchEvent(unload)).toBe(false)
+
+  // Navigating away opens Discard Unsaved Changes?
+  fireEvent.click(screen.getByRole('link', { name: 'Leave page' }))
+  expect(await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(screen.queryByText('Gateway destination')).toBeNull()
+  expect(apiKeyInput.value).toBe('account-unsaved')
+
+  // Discarding clears the unsaved-changes guard so navigation succeeds immediately
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Leave page' }))
+  expect(await screen.findByText('Gateway destination')).toBeTruthy()
+  window.history.replaceState({}, '', '/')
 })

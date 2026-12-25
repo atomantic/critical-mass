@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import Button from './Button'
 
 /**
  * ModalDialog — shared native <dialog> wrapper for fund-operation confirmations.
@@ -19,16 +20,28 @@ import { useEffect, useRef } from 'react'
  * `dismissible` gates both Escape and backdrop-click dismissal so pending
  * in-flight actions (e.g. `disabled={closing}` on the existing buttons) can
  * keep the dialog open the same way they already disable Cancel/Confirm.
+ *
+ * `dirty` intercepts Escape and backdrop clicks when `dismissible` is true and
+ * shows a discard confirmation (`Keep Editing` / `Discard Changes`) before
+ * calling `onClose`.
  */
-function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, fullscreen = false, maxWidthClassName = 'max-w-md', className = '', children }) {
+function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, dirty = false, fullscreen = false, maxWidthClassName = 'max-w-md', className = '', children }) {
   const dialogRef = useRef(null)
   const previouslyFocusedRef = useRef(null)
   const dismissibleRef = useRef(dismissible)
+  const dirtyRef = useRef(dirty)
+  const discardApprovedRef = useRef(false)
   const onCloseRef = useRef(onClose)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const discardId = useId()
 
   useEffect(() => {
     dismissibleRef.current = dismissible
   }, [dismissible])
+
+  useEffect(() => {
+    dirtyRef.current = dirty
+  }, [dirty])
 
   useEffect(() => {
     onCloseRef.current = onClose
@@ -55,7 +68,14 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     const handleCancel = (event) => {
       // Escape fires 'cancel' before closing — block it while a pending
       // action guard is active, mirroring the disabled Cancel/Confirm buttons.
-      if (!dismissibleRef.current) event.preventDefault()
+      if (!dismissibleRef.current) {
+        event.preventDefault()
+        return
+      }
+      if (dirtyRef.current && !discardApprovedRef.current) {
+        event.preventDefault()
+        setConfirmingDiscard(true)
+      }
     }
     const handleClose = () => {
       // Chrome only honors preventDefault() on 'cancel' once per user
@@ -64,6 +84,11 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
       // letting the trigger become clickable again (double submit).
       if (!dismissibleRef.current) {
         dialog.showModal()
+        return
+      }
+      if (dirtyRef.current && !discardApprovedRef.current) {
+        dialog.showModal()
+        setConfirmingDiscard(true)
         return
       }
       previouslyFocusedRef.current?.focus?.()
@@ -78,7 +103,9 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
       // Restore focus even if the parent unmounted us directly (e.g. its
       // "open" state flipped to null/false without going through the
       // dialog's own close()).
-      previouslyFocusedRef.current?.focus?.()
+      if (previouslyFocusedRef.current?.isConnected !== false) {
+        previouslyFocusedRef.current?.focus?.()
+      }
     }
   }, [])
 
@@ -88,23 +115,63 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     // rather than the wrapper or anything inside it — landed on the
     // ::backdrop area outside the visible card, i.e. a real backdrop click.
     if (event.target === dialogRef.current && dismissibleRef.current) {
-      dialogRef.current?.close()
+      if (dirtyRef.current) {
+        setConfirmingDiscard(true)
+      } else {
+        dialogRef.current?.close()
+      }
     }
   }
 
+  const handleConfirmDiscard = () => {
+    discardApprovedRef.current = true
+    setConfirmingDiscard(false)
+    previouslyFocusedRef.current?.focus?.()
+    onCloseRef.current?.()
+  }
+
+  const showDiscardConfirm = confirmingDiscard && dirty && dismissible
+  const discardTitleId = `${discardId}-discard-title`
+  const discardDescId = `${discardId}-discard-description`
+
   return (
-    <dialog
-      ref={dialogRef}
-      aria-label={ariaLabel}
-      aria-labelledby={labelledBy}
-      aria-describedby={describedBy}
-      onClick={handleBackdropClick}
-      className={fullscreen
-        ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
-        : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`}
-    >
-      <div className={fullscreen ? 'h-full flex flex-col' : 'p-6'}>{children}</div>
-    </dialog>
+    <>
+      <dialog
+        ref={dialogRef}
+        aria-label={ariaLabel}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        onClick={handleBackdropClick}
+        className={fullscreen
+          ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
+          : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`}
+      >
+        <div className={fullscreen ? 'h-full flex flex-col' : 'p-6'}>{children}</div>
+      </dialog>
+      {showDiscardConfirm && (
+        <ModalDialog
+          labelledBy={discardTitleId}
+          describedBy={discardDescId}
+          maxWidthClassName="max-w-sm"
+          onClose={() => setConfirmingDiscard(false)}
+        >
+          <h3 id={discardTitleId} className="text-white text-lg font-medium mb-3">
+            Discard Unsaved Changes?
+          </h3>
+          <p id={discardDescId} className="text-gray-300 text-sm mb-4">
+            Your unsaved changes will be lost if you close this dialog.
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button variant="cancel" onClick={() => setConfirmingDiscard(false)} data-dialog-initial-focus>
+              Keep Editing
+            </Button>
+            <Button variant="destructive" onClick={handleConfirmDiscard}>
+              Discard Changes
+            </Button>
+          </div>
+        </ModalDialog>
+      )}
+    </>
   )
 }
 
