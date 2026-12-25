@@ -85,7 +85,7 @@ const renderBody = (bodyProps) => {
   return <CelestialBody {...bodyProps} />
 }
 
-const SingleBodyScene = ({ body, controlsRef, paused }) => {
+const SingleBodyScene = ({ body, controlsRef, paused, bloomSamples = 4 }) => {
   const bodyProps = { body, showTooltip: false, onHover: NOOP, maxUsdcDeployed: MAX_USDC, baseCurrency: 'BTC' }
 
   return (
@@ -98,7 +98,7 @@ const SingleBodyScene = ({ body, controlsRef, paused }) => {
 
       {renderBody(bodyProps)}
 
-      <BloomEffect threshold={0.78} strength={0.22} radius={0.4} smoothWidth={0.18} />
+      <BloomEffect threshold={0.78} strength={0.22} radius={0.4} smoothWidth={0.18} samples={bloomSamples} />
     </>
   )
 }
@@ -140,7 +140,7 @@ const TierPreview = ({ tier, body }) => {
             }}
           >
             <Suspense fallback={null}>
-              <SingleBodyScene body={body} paused={paused} />
+              <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
             </Suspense>
           </Canvas>
         )}

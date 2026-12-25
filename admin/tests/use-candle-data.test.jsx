@@ -982,3 +982,213 @@ describe('timeframe and overlay query filtering', () => {
     }
   })
 })
+
+describe('linear live pruning and aggregation parity', () => {
+  const INTERVAL_CASES = [
+    { interval: '1m', bucketMs: 60_000, baseTs: Date.UTC(2026, 0, 5, 0, 0, 0) },
+    { interval: '1h', bucketMs: 3_600_000, baseTs: Date.UTC(2026, 0, 5, 0, 0, 0) },
+    { interval: '1d', bucketMs: 86_400_000, baseTs: Date.UTC(2026, 0, 5, 0, 0, 0) },
+    // 2026-01-05 is Monday 00:00 UTC
+    { interval: '1w', bucketMs: 604_800_000, baseTs: Date.UTC(2026, 0, 5, 0, 0, 0) },
+  ]
+
+  it.each(INTERVAL_CASES)(
+    'preserves exact OHLC, volume, and hasLiveTicks parity for $interval with mixed completed and open live observations',
+    async ({ interval, bucketMs, baseTs }) => {
+      const t0 = baseTs
+      const t1 = baseTs + bucketMs
+      const t2 = baseTs + 2 * bucketMs
+
+      let fetchCount = 0
+      mockApi([`GET /api/updown/candles?tf=${interval}`], async () => {
+        fetchCount++
+        if (fetchCount === 1) {
+          return Response.json({
+            success: true,
+            candles: {
+              [interval]: [
+                { timestamp: t0, open: 100, high: 106, low: 94, close: 102, volume: 12 },
+              ],
+            },
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
+        }
+        return Response.json({
+          success: true,
+          candles: {
+            [interval]: [
+              { timestamp: t0, open: 100, high: 106, low: 94, close: 102, volume: 12 },
+              // Finalized candle for t1: higher close (119), wider low (98), historical open (103)
+              { timestamp: t1, open: 103, high: 120, low: 98, close: 119, volume: 45 },
+              // Stale snapshot for still-open candle t2
+              { timestamp: t2, open: 119, high: 124, low: 115, close: 121, volume: 8 },
+            ],
+          },
+        }, { headers: new Headers({ 'content-type': 'application/json' }) })
+      })
+
+      let props = {
+        tickPrice: null,
+        tickTimestamp: null,
+        options: { defaultInterval: interval, maxBucketsOverride: 10 },
+      }
+      const { result, rerender } = renderHook(() =>
+        useCandleDataWithTicks('coinbase', props.tickPrice, props.tickTimestamp, props.options)
+      )
+
+      await vi.waitFor(() => expect(result.current.chartData.length).toBe(1))
+
+      // Live ticks in t1 (including near the end of the bucket — Sunday 23:59:59 UTC for 1w)
+      props = { ...props, tickPrice: 110, tickTimestamp: t1 + 1_000 }; rerender()
+      props = { ...props, tickPrice: 126, tickTimestamp: t1 + 2_000 }; rerender() // live high 126 > hist high 120
+      props = { ...props, tickPrice: 114, tickTimestamp: t1 + bucketMs - 1_000 }; rerender()
+
+      // Live ticks in open bucket t2, delivered out of timestamp order to verify minTs/maxTs tracking
+      props = { ...props, tickPrice: 132, tickTimestamp: t2 + 3_000 }; rerender() // latest ts -> close 132
+      props = { ...props, tickPrice: 112, tickTimestamp: t2 + 1_000 }; rerender() // earliest ts -> open 112, low 112
+      props = { ...props, tickPrice: 140, tickTimestamp: t2 + 2_000 }; rerender() // middle ts -> high 140
+
+      // Trigger authoritative history refresh after t1 has completed while t2 remains open
+      props = { ...props, tickPrice: null, tickTimestamp: null }; rerender()
+      act(() => {
+        result.current.retry()
+      })
+      await vi.waitFor(() => {
+        expect(fetchCount).toBe(2)
+        expect(result.current.isLoading).toBe(false)
+      })
+
+      // Re-project via maxBucketsOverride change to prove completed t1 live observations were pruned
+      props = { ...props, options: { ...props.options, maxBucketsOverride: 20 } }; rerender()
+
+      const b0 = result.current.chartData.find(c => c.time === t0)
+      const b1 = result.current.chartData.find(c => c.time === t1)
+      const b2 = result.current.chartData.find(c => c.time === t2)
+
+      expect(b0).toMatchObject({
+        open: 100, high: 106, low: 94, price: 102, volume: 12, hasLiveTicks: false,
+      })
+      expect(b1).toMatchObject({
+        open: 103, high: 126, low: 98, price: 119, volume: 45, hasLiveTicks: false,
+      })
+      expect(b2).toMatchObject({
+        open: 119, high: 140, low: 112, price: 132, volume: 8, hasLiveTicks: true,
+      })
+    }
+  )
+
+  it('prunes completed live observations in O(C + L) without sorting live observations', async () => {
+    const bucketMs = 3_600_000 // 1h
+    const completedCount = 100
+    const baseTs = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const openBucketTs = baseTs + completedCount * bucketMs
+
+    const historicalBatch = Array.from({ length: completedCount }, (_, i) => ({
+      timestamp: baseTs + i * bucketMs,
+      open: 100 + i,
+      high: 105 + i,
+      low: 95 + i,
+      close: 102 + i,
+      volume: 10 + i,
+    }))
+
+    let fetchCount = 0
+    mockApi(['GET /api/updown/candles?tf=1h'], async () => {
+      fetchCount++
+      if (fetchCount === 1) {
+        return Response.json({
+          success: true,
+          candles: { '1h': historicalBatch },
+        }, { headers: new Headers({ 'content-type': 'application/json' }) })
+      }
+      // Refresh returns all 100 completed candles with updated close (+0.5)
+      return Response.json({
+        success: true,
+        candles: {
+          '1h': historicalBatch.map(c => ({ ...c, close: c.close + 0.5 })),
+        },
+      }, { headers: new Headers({ 'content-type': 'application/json' }) })
+    })
+
+    const onTickRef = { current: null }
+    const { result } = renderHook(() => {
+      const subscribeTicks = useCallback(listener => {
+        onTickRef.current = listener
+        return () => { onTickRef.current = null }
+      }, [])
+      return useCandleData('coinbase', {
+        historyUrl: HISTORY_URL,
+        defaultInterval: '1h',
+        maxBucketsOverride: 150,
+        subscribeTicks,
+      })
+    })
+
+    await vi.waitFor(() => expect(result.current.chartData.length).toBe(completedCount))
+
+    // Seed 1,000 fine-grained (1s) live observations:
+    // 500 spread across the last completed bucket + 500 in the current open bucket.
+    const liveCount = 1000
+    const lastCompletedTs = baseTs + (completedCount - 1) * bucketMs
+    act(() => {
+      for (let i = 0; i < 500; i++) {
+        onTickRef.current({ price: 200 + (i % 10), timestamp: lastCompletedTs + i * 1_000 })
+      }
+      for (let i = 0; i < 500; i++) {
+        onTickRef.current({ price: 300 + (i % 15), timestamp: openBucketTs + i * 1_000 })
+      }
+    })
+
+    // Instrument Map.prototype.keys and Array.prototype.sort during the history refresh
+    let largeMapKeyReads = 0
+    let maxSortedArrayLength = 0
+    const origKeys = Map.prototype.keys
+    const origSort = Array.prototype.sort
+
+    const keysSpy = vi.spyOn(Map.prototype, 'keys').mockImplementation(function () {
+      if (this.size >= 500) {
+        const iter = origKeys.call(this)
+        return {
+          [Symbol.iterator]() { return this },
+          next() {
+            const res = iter.next()
+            if (!res.done) largeMapKeyReads++
+            return res
+          },
+        }
+      }
+      return origKeys.call(this)
+    })
+    const sortSpy = vi.spyOn(Array.prototype, 'sort').mockImplementation(function (...args) {
+      if (this.length > maxSortedArrayLength) maxSortedArrayLength = this.length
+      return origSort.apply(this, args)
+    })
+
+    try {
+      act(() => {
+        result.current.retry()
+      })
+      await vi.waitFor(() => {
+        expect(fetchCount).toBe(2)
+        expect(result.current.isLoading).toBe(false)
+      })
+    } finally {
+      keysSpy.mockRestore()
+      sortSpy.mockRestore()
+    }
+
+    // O(C + L) pruning scans liveObservationsMapRef at most once (<= liveCount key reads).
+    // An O(C x L) nested loop would read ~50,000+ keys across 100 completed candles.
+    expect(largeMapKeyReads).toBe(liveCount)
+    // Live observations (1,000 entries -> 500 remaining) must never be sorted.
+    expect(maxSortedArrayLength).toBeLessThan(200)
+
+    const lastCompleted = result.current.chartData.find(c => c.time === lastCompletedTs)
+    const openBucket = result.current.chartData.find(c => c.time === openBucketTs)
+    expect(lastCompleted.hasLiveTicks).toBe(false)
+    expect(lastCompleted.price).toBe(102 + (completedCount - 1) + 0.5)
+    expect(openBucket.hasLiveTicks).toBe(true)
+    expect(openBucket.high).toBe(314)
+    expect(openBucket.low).toBe(300)
+    expect(openBucket.price).toBe(300 + (499 % 15))
+  })
+})

@@ -10,6 +10,9 @@ const stripAnsi = (text) => text.replace(ANSI_RE, '');
 
 // A wedged PM2 daemon would otherwise leave `pm2 flush` running forever.
 const FLUSH_TIMEOUT_MS = 10_000;
+// Cap each `logs:batch` frame so a single huge pipe chunk stays bounded while
+// avoiding per-line RFC 6455 framing overhead during tail replay and bursts.
+const MAX_BATCH_LINES = 500;
 
 /**
  * Registry of active PM2 children: log tails keyed by socket id, and one-shot
@@ -147,24 +150,37 @@ const registerLogStreamHandlers = ({ socket, registry, spawnFn, log, allowedProc
     let stdoutBuf = '';
     let stderrBuf = '';
 
-    logProcess.stdout.on('data', (chunk) => {
-      stdoutBuf += chunk.toString();
-      const parts = stdoutBuf.split('\n');
-      stdoutBuf = parts.pop();
+    const emitChunk = (buf, chunk, type) => {
+      const parts = (buf + chunk.toString()).split('\n');
+      const remainder = parts.pop() ?? '';
+      const batch = [];
       for (const raw of parts) {
         const line = stripAnsi(raw);
-        if (line.trim()) socket.emit('logs:line', { processName, line, type: 'stdout', timestamp: Date.now() });
+        if (line.trim()) batch.push(line);
       }
+      if (batch.length === 0) return remainder;
+      const timestamp = Date.now();
+      if (batch.length <= MAX_BATCH_LINES) {
+        socket.emit('logs:batch', { processName, type, timestamp, lines: batch });
+      } else {
+        for (let i = 0; i < batch.length; i += MAX_BATCH_LINES) {
+          socket.emit('logs:batch', {
+            processName,
+            type,
+            timestamp,
+            lines: batch.slice(i, i + MAX_BATCH_LINES),
+          });
+        }
+      }
+      return remainder;
+    };
+
+    logProcess.stdout.on('data', (chunk) => {
+      stdoutBuf = emitChunk(stdoutBuf, chunk, 'stdout');
     });
 
     logProcess.stderr.on('data', (chunk) => {
-      stderrBuf += chunk.toString();
-      const parts = stderrBuf.split('\n');
-      stderrBuf = parts.pop();
-      for (const raw of parts) {
-        const line = stripAnsi(raw);
-        if (line.trim()) socket.emit('logs:line', { processName, line, type: 'stderr', timestamp: Date.now() });
-      }
+      stderrBuf = emitChunk(stderrBuf, chunk, 'stderr');
     });
 
     // Emits at most one `logs:terminal` for this child, whether it fails to
@@ -217,4 +233,9 @@ const disconnectLogStream = ({ socket, registry, log }) => {
   }
 };
 
-module.exports = { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream };
+module.exports = {
+  MAX_BATCH_LINES,
+  createLogStreamRegistry,
+  registerLogStreamHandlers,
+  disconnectLogStream,
+};

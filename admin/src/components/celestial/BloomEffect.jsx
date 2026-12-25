@@ -11,7 +11,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
  * (replaces @react-three/postprocessing). Rendering at useFrame priority 1
  * takes over fiber's default render, so it works with frameloop="demand" too.
  */
-const BloomEffect = ({ threshold = 0.7, strength = 0.35, radius = 0.5, smoothWidth = 0.2 }) => {
+const BloomEffect = ({ threshold = 0.7, strength = 0.35, radius = 0.5, smoothWidth = 0.2, samples = 4 }) => {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const camera = useThree((s) => s.camera)
@@ -22,9 +22,10 @@ const BloomEffect = ({ threshold = 0.7, strength = 0.35, radius = 0.5, smoothWid
 
   useEffect(() => {
     // The composer's default targets have no samples, so the scene would be
-    // drawn aliased. Multisample them here; the canvases need no `antialias`.
-    // Both sizes are placeholders until the size effect below runs.
-    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 })
+    // drawn aliased. Multisample them here (or opt into 0 samples on compact
+    // preview cards); the canvases need no `antialias`. Both sizes are
+    // placeholders until the size effect below runs.
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples })
     const composer = new EffectComposer(gl, target)
     const bloom = new UnrealBloomPass(new Vector2(1, 1))
     composer.addPass(new RenderPass(scene, camera))
@@ -36,7 +37,7 @@ const BloomEffect = ({ threshold = 0.7, strength = 0.35, radius = 0.5, smoothWid
       composer.dispose()
       setParts(null)
     }
-  }, [gl, scene, camera])
+  }, [gl, scene, camera, samples])
 
   useEffect(() => {
     if (!parts) return
