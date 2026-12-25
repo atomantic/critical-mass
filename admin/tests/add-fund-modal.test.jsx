@@ -6,12 +6,16 @@ import { mockApi } from './fixtures/vitestApi'
 
 
 
-it('offers every supported exchange and selects the first exchange on a fresh install', () => {
+it('offers every supported exchange with human-readable labels and selects the first exchange on a fresh install', () => {
   render(<AddFundModal open exchanges={[]} />)
 
-  expect(screen.getAllByRole('option').map(option => option.value)).toEqual(['coinbase', 'gemini', 'cryptocom'])
+  const options = screen.getAllByRole('option')
+  expect(options.map(option => option.value)).toEqual(['coinbase', 'gemini', 'cryptocom'])
+  expect(options.map(option => option.textContent)).toEqual(['Coinbase', 'Gemini', 'Crypto.com'])
   expect(screen.getByLabelText('Exchange').value).toBe('coinbase')
   expect(screen.getByLabelText('Pair').value).toBe('BTC-USDC')
+  const capitalHint = screen.getByText(/Seeds deposited capital and max deployed for this fund/)
+  expect(capitalHint.querySelector('.font-mono')).toBeNull()
 })
 
 it.each([

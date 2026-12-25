@@ -8,13 +8,13 @@ import { memo, useState, useEffect, useRef, useId, useMemo, useCallback } from '
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
-import { formatExchangeName } from '../utils/formatOperatorError.mjs'
 import {
   buildLogDownloadFilename,
   formatLogEntriesForExport,
   formatLogServiceLabel,
 } from '../utils/logService.mjs'
 import { plural } from '../utils/plural.mjs'
+import { formatExchangeName } from './exchangeStyles'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
 const TAIL_SELECT_OPTIONS = TAIL_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))
@@ -92,11 +92,18 @@ export default function LogViewer({ processName, exchange }) {
     addToast(flushResultToast(flushResult, processName, exchange))
   }, [flushResult, processName, exchange, addToast])
 
-  // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up)
+  // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
+  // If filtering, changing tail length, or toggling fullscreen shrinks the list so the
+  // viewport is back within 50px of the bottom, resume auto-scroll so the paused pill never
+  // stays stuck over a non-scrollable viewport.
   useEffect(() => {
     const el = containerRef.current
-    if (el && autoScrollRef.current) {
+    if (!el) return
+    if (autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
+    } else if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
+      autoScrollRef.current = true
+      setScrollPaused(false)
     }
   }, [visibleLogs, fullscreen])
 
@@ -193,7 +200,7 @@ export default function LogViewer({ processName, exchange }) {
     document.body.appendChild(link)
     link.click()
     link.remove()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 0)
   }, [visibleLogs, processName, exchange])
 
   const logContent = (
@@ -215,7 +222,6 @@ export default function LogViewer({ processName, exchange }) {
             value={String(tailLines)}
             onChange={(value) => setTailLines(Number(value))}
             options={TAIL_SELECT_OPTIONS}
-            controlClassName="text-xs py-1"
           />
 
           <div className="relative flex items-center">
@@ -244,7 +250,7 @@ export default function LogViewer({ processName, exchange }) {
                 size="inline"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-2 p-0.5"
+                className="absolute right-2"
               >
                 <svg aria-hidden="true" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                   <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
@@ -363,8 +369,8 @@ export default function LogViewer({ processName, exchange }) {
           <Button
             onClick={jumpToLatest}
             variant="secondary"
-            size="xs"
-            className="absolute bottom-3 right-4 z-10 rounded-full! border border-gray-600 bg-gray-800/95 hover:bg-gray-700 text-gray-100 shadow-lg gap-1.5 px-3 py-1.5"
+            size="compact-xs"
+            className="absolute bottom-3 right-4 z-10 rounded-full! border border-gray-600 shadow-lg gap-1.5"
           >
             <span>Paused · Jump to latest</span>
             <svg aria-hidden="true" className="w-3.5 h-3.5 text-gray-300" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">

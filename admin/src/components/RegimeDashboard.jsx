@@ -7,6 +7,7 @@ import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
 import Button from './ui/Button'
+import IconButton from './ui/IconButton'
 import React, { useState, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useLivePrice } from './celestial/livePrice'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
@@ -97,6 +98,11 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     splitTp, setSplitTp, splittingTp, splitTpError, handleSplitTp,
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
+  const clearOpenSearch = useCallback(() => setOpenSearchId(''), [])
+  const handleTabChange = useCallback((nextTab) => {
+    setActiveTab(nextTab)
+    setOpenSearchId('')
+  }, [setActiveTab])
   const {
     isDryRun, market, position, regime, health, dryRunState, pendingOrdersList, placementIntents,
     buysPaused, isDrainingOrClosed, apy, tpOptimizer, sizeOptimizer, risk, riskPosition, riskConfig, macroConfig,
@@ -204,14 +210,28 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             </Button>
           )}
           {pendingOrdersList.length > 0 && (
-            <input
-              aria-label="Filter open orders by ID"
-              type="text"
-              value={openSearchId}
-              onChange={e => setOpenSearchId(e.target.value)}
-              placeholder="Filter by ID…"
-              className={`${inputClassName('compact')} w-36`}
-            />
+            <div className="relative flex items-center">
+              <input
+                aria-label="Filter open orders by ID"
+                type="text"
+                value={openSearchId}
+                onChange={e => setOpenSearchId(e.target.value)}
+                placeholder="Filter by ID…"
+                className={`${inputClassName('compact')} w-36 ${openSearchId ? 'pr-8' : ''}`}
+              />
+              {openSearchId && (
+                <IconButton
+                  label="Clear order ID filter"
+                  title="Clear filter"
+                  variant="quiet"
+                  size="xs"
+                  onClick={clearOpenSearch}
+                  className="absolute right-0.5 text-gray-400 hover:text-white"
+                >
+                  ✕
+                </IconButton>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -244,6 +264,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         asset={asset}
         isRunning={isRunning}
         openSearchId={openSearchId}
+        onClearSearch={clearOpenSearch}
         setTpEditModal={setTpEditModal}
         setRollUpConfirm={setRollUpConfirm}
         setSplitTp={setSplitTp}
@@ -343,7 +364,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             idPrefix="dashboard-tab"
             tabs={dashboardTabs}
             activeTab={activeTab}
-            onChange={setActiveTab}
+            onChange={handleTabChange}
           />
 
           {/* Overview Tab: Live position, celestial scene, price chart, regime timeline, config summary, and open orders */}

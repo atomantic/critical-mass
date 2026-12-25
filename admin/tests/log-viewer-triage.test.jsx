@@ -185,7 +185,7 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(screen.getByText('Copied 2 lines from Coinbase exchange engine')).toBeTruthy()
   })
 
-  it('downloads visible lines as a .log file named with service slug and timestamp', () => {
+  it('downloads visible lines as a .log file named with service slug and timestamp and defers object URL revocation', async () => {
     const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:log-export')
     const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
@@ -203,9 +203,11 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
 
     expect(createObjectURL).toHaveBeenCalledTimes(1)
     expect(clickSpy).toHaveBeenCalledTimes(1)
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:log-export')
+    expect(revokeObjectURL).not.toHaveBeenCalled()
     expect(createdLink).not.toBeNull()
     expect(createdLink.download).toMatch(/^coinbase-engine-\d{4}-\d{2}-\d{2}-\d{6}\.log$/)
+
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:log-export'))
   })
 
   it('shows Paused · Jump to latest pill when scrolled >50px above bottom and resumes on click', () => {
@@ -225,6 +227,31 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     fireEvent.click(pill)
     expect(region.scrollTop).toBe(1000)
     expect(screen.queryByRole('button', { name: /Paused · Jump to latest/ })).toBeNull()
+  })
+
+  it('unsets Paused · Jump to latest and resumes auto-scroll when filtering shrinks the list below the viewport', () => {
+    renderViewer()
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+
+    let scrollHeight = 1000
+    Object.defineProperty(region, 'scrollHeight', { get: () => scrollHeight, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 300, configurable: true })
+    region.scrollTop = 500 // 200px above bottom (> 50px)
+
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+
+    // Filtering shrinks content below viewport height (non-scrollable)
+    scrollHeight = 120
+    region.scrollTop = 0
+    fireEvent.click(screen.getByRole('button', { name: 'Errors only (2)' }))
+
+    expect(screen.queryByRole('button', { name: /Paused · Jump to latest/ })).toBeNull()
+
+    // Clearing the filter restores a tall list and auto-scrolls to the bottom because auto-scroll resumed
+    scrollHeight = 1000
+    fireEvent.click(screen.getByRole('button', { name: 'Errors only (2)' }))
+    expect(region.scrollTop).toBe(1000)
   })
 
   it('uses plain service labels with no raw process names or PM2 jargon in tooltip and ConfirmDialog', () => {

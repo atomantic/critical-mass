@@ -3,6 +3,7 @@ import { Link } from '../lib/router'
 import { plural } from '../utils/plural.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import StatusBadge from './ui/StatusBadge'
+import { formatExchangeName } from './exchangeStyles'
 
 // Closed fund summary link. Flex-wrap + min-w-0/break-words keep identity and
 // result summary inside the card at any container width.
@@ -18,7 +19,7 @@ function ClosedFundCard({ card, icon, iconClass }) {
           {icon}
         </span>
         <div className="min-w-0 wrap-break-word wrap-anywhere">
-          <span className="font-medium capitalize text-gray-400 text-sm">{card.exchange}</span>
+          <span className="font-medium text-gray-400 text-sm">{formatExchangeName(card.exchange)}</span>
           <span className="text-gray-400 mx-1">/</span>
           <span className="text-sm text-gray-400">{card.pair}</span>
         </div>

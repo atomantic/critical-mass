@@ -889,3 +889,18 @@ it('reserves FundCard skeleton geometry while a fund status read is pending', as
   expect(card).toBeTruthy()
   expect(card.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThan(0)
 })
+
+it('renders offline fund cards with formatted exchange names, icon badges, guidance copy, and Retry/Config/Logs footer', async () => {
+  mockApi(['GET /api/cryptocom/regime/status?pair=CRO_USD'], async () => Response.json({}, { status: 503 }))
+  render(<Overview funds={[{ name: 'cryptocom', pair: 'CRO_USD' }]} fundsLoaded />)
+
+  const statusPill = await screen.findByText('Status unavailable')
+  const card = statusPill.closest('.bg-gray-800')
+  expect(within(card).getByText('Crypto.com')).toBeTruthy()
+  expect(within(card).getByText('CRO_USD')).toBeTruthy()
+  expect(within(card).getByText('Engine offline. Check configuration or logs, then retry.')).toBeTruthy()
+  expect(within(card).getByRole('link', { name: /Crypto\.com.*CRO_USD/ }).getAttribute('href')).toBe('/cryptocom/CRO_USD')
+  expect(within(card).getByRole('button', { name: 'Retry' })).toBeTruthy()
+  expect(within(card).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/config')
+  expect(within(card).getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/logs')
+})
