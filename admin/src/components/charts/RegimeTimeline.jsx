@@ -1,25 +1,19 @@
 import { memo, useId, useMemo } from 'react'
-import { formatTime, timeScale } from '../../lib/chart-math'
+import { timeScale } from '../../lib/chart-math'
 import ChartDataAlternative from './ChartDataAlternative'
 import { ChartPatterns } from './primitives/ChartPatterns'
 import { useChartPatternIds } from './primitives/chartPatternIds'
-import { CHART_CONTRAST } from './chartStyles'
+import { CHART_CONTRAST, REGIME_COLORS } from './chartStyles'
+import { formatHourMinute } from './chartUtils'
 import { useElementSize } from './primitives/chartMeasurement'
 import {
-  REGIME_INTERVAL_COLUMNS,
   buildRegimeIntervals,
+  buildRegimeIntervalTable,
   describeRegimeIntervals,
   formatClock,
-  regimeIntervalRows,
 } from './chartDataText'
 
-// Regime colors, compact codes, and pattern keys
-const REGIME_COLORS = {
-  HARVEST: '#22c55e',
-  CAUTION: '#eab308',
-  TREND: '#ef4444',
-}
-
+// Regime compact codes and pattern keys
 const REGIME_CODES = {
   HARVEST: 'H',
   CAUTION: 'C',
@@ -34,8 +28,6 @@ const REGIME_PATTERN_KEYS = {
 
 const REGIME_PATTERN_NAMES = ['regimeHarvest', 'regimeCaution', 'regimeTrend']
 const REGIME_LEGEND_MODES = ['HARVEST', 'CAUTION', 'TREND']
-
-const formatHourMinute = formatTime('%H:%M')
 
 /**
  * Horizontal bar showing regime history
@@ -75,11 +67,12 @@ function RegimeTimeline({
         `Window: ${formatClock(timeStart)} to now (${formatClock(now)}).`,
         describeRegimeIntervals(intervals),
       ],
-      getTables: () => [{
-        caption: `Regime intervals from ${formatClock(timeStart)} to now`,
-        columns: REGIME_INTERVAL_COLUMNS,
-        rows: regimeIntervalRows(intervals),
-      }],
+      getTables: () => [
+        buildRegimeIntervalTable(intervals, {
+          caption: `Regime intervals from ${formatClock(timeStart)} to now`,
+          endLabel: 'Now',
+        }),
+      ],
     }
   }, [regimeData, timeWindow])
 

@@ -1,7 +1,9 @@
+import { formatTime } from '../../lib/chart-math'
 import { isUsdQuote } from '../../utils/format.mjs'
 import { CHART_CONTRAST } from './chartStyles'
 
 export const AXIS_STROKE = CHART_CONTRAST.axisStroke
+export const formatHourMinute = formatTime('%H:%M')
 
 // One colour for the domain bar, tick lines and outlined labels.
 export const solidAxis = (color = AXIS_STROKE) => ({ stroke: color, domainFill: color, textFill: color, textStroke: color })

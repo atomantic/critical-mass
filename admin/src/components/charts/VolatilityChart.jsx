@@ -1,34 +1,25 @@
-import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
-import { memo, useId, useMemo } from 'react'
-import { areaPath, extent, formatTime, linePath, linearScale, max, timeScale } from '../../lib/chart-math'
-import { AXIS_STROKE, priceTickFormatter, solidAxis } from './chartUtils'
+import { memo, useMemo } from 'react'
+import { areaPath, linePath, linearScale, max } from '../../lib/chart-math'
+import { solidAxis } from './chartUtils'
 import { CHART_CONTRAST } from './chartStyles'
-import { regimeZones } from './chartSeries'
-import ChartDataAlternative from './ChartDataAlternative'
+import RegimeChartFrame from './RegimeChartFrame'
+import { useRegimeSeriesData } from './useRegimeSeriesData'
 import { Axis } from './primitives/Axis'
-import { useElementSize } from './primitives/chartMeasurement'
 import {
-  REGIME_INTERVAL_COLUMNS,
   buildRegimeIntervals,
+  buildRegimeIntervalTable,
   describeRegimeIntervals,
   describeSeries,
   describeWindow,
   formatClock,
   formatPct,
   formatStamp,
-  regimeIntervalRows,
   summarizeSeries,
 } from './chartDataText'
 
-// Regime colors for background zones
-const REGIME_COLORS = {
-  HARVEST: 'rgba(34, 197, 94, 0.1)',
-  CAUTION: 'rgba(234, 179, 8, 0.1)',
-  TREND: 'rgba(239, 68, 68, 0.1)',
-}
-
 const VOL_AMBER = '#f59e0b'
-const formatHourMinute = formatTime('%H:%M')
+const WINDOW_MS = 15 * 60 * 1000
+const MARGIN = { top: 20, right: 60, bottom: 30, left: 50 }
 const LEGEND_ITEMS = [
   { label: 'ATR 1m', color: '#3b82f6', dashArray: undefined },
   { label: 'ATR 5m', color: '#8b5cf6', dashArray: '8,3' },
@@ -46,20 +37,26 @@ function VolatilityChart({
   className = '',
   quoteCurrency,
 }) {
-  const { formatPrice, quoteLabel } = useMemo(() => quoteFormatters(quoteCurrency), [quoteCurrency])
-  const formatTick = useMemo(() => priceTickFormatter(quoteCurrency), [quoteCurrency])
-  const [containerRef, { width: containerWidth }] = useElementSize()
-  const headingId = useId()
-  const summaryId = useId()
-
-  // Filter to last 15 minutes and sort by timestamp so the plotted lines (drawn in array order)
-  // and the text equivalent below always share one chronological series.
-  const chartData = useMemo(() => {
-    const cutoff = Date.now() - 15 * 60 * 1000
-    return atrData.filter(d => d.timestamp > cutoff).sort((a, b) => a.timestamp - b.timestamp)
-  }, [atrData])
-
-  const sortedRegimes = useMemo(() => [...regimeData].sort((a, b) => a.timestamp - b.timestamp), [regimeData])
+  const {
+    formatPrice,
+    quoteLabel,
+    formatTick,
+    isUsd,
+    containerRef,
+    containerWidth,
+    headingId,
+    summaryId,
+    chartData,
+    sortedRegimes,
+    plot,
+  } = useRegimeSeriesData({
+    data: atrData,
+    regimeData,
+    windowMs: WINDOW_MS,
+    quoteCurrency,
+    height,
+    margin: MARGIN,
+  })
 
   // Text equivalent derived from the exact samples and regime boundaries plotted.
   const textAlternative = useMemo(() => {
@@ -96,23 +93,14 @@ function VolatilityChart({
             volBaseline: formatPct(d.volBaseline),
           }),
         },
-        {
-          caption: 'Regime intervals in the plotted window',
-          columns: REGIME_INTERVAL_COLUMNS,
-          rows: regimeIntervalRows(intervals, 'Latest sample'),
-        },
+        buildRegimeIntervalTable(intervals),
       ],
     }
   }, [chartData, sortedRegimes, formatPrice, quoteLabel])
 
   const chart = useMemo(() => {
-    if (chartData.length < 2 || containerWidth === 0) return null
-    const margin = { top: 20, right: 60, bottom: 30, left: 50 }
-    const innerWidth = Math.max(0, containerWidth - margin.left - margin.right)
-    const innerHeight = height - margin.top - margin.bottom
-
-    const xExtent = extent(chartData, d => d.timestamp)
-    const xScale = timeScale(xExtent, [0, innerWidth])
+    if (!plot) return null
+    const { innerHeight, xScale } = plot
     // ATR in the quote currency on the left axis, volatility % on the right.
     const atrMax = max(chartData, d => Math.max(d.atr1m, d.atr5m)) || 100
     const yAtr = linearScale([0, atrMax * 1.1], [innerHeight, 0])
@@ -123,8 +111,7 @@ function VolatilityChart({
     const atrArea = key => areaPath(chartData, { x: atX, y0: innerHeight, y1: d => yAtr(d[key]) })
     const atrLine = key => linePath(chartData, { x: atX, y: d => yAtr(d[key]) })
     return {
-      margin, innerWidth, innerHeight, xScale, yAtr, yVol,
-      zones: regimeZones(sortedRegimes, xScale, xExtent[0], innerWidth),
+      yAtr, yVol,
       atr5mArea: atrArea('atr5m'),
       atr1mArea: atrArea('atr1m'),
       atr1mLine: atrLine('atr1m'),
@@ -132,88 +119,71 @@ function VolatilityChart({
       volLine: linePath(chartData, { x: atX, y: d => yVol(d.realizedVol) }),
       baseline: chartData[chartData.length - 1]?.volBaseline,
     }
-  }, [chartData, sortedRegimes, height, containerWidth])
-
-  if (chartData.length < 2) {
-    return (
-      <div
-        ref={containerRef}
-        className={`flex items-center justify-center bg-gray-800 rounded-lg ${className}`}
-        style={{ height }}
-      >
-        <span className="text-sm text-gray-400">Collecting volatility data...</span>
-      </div>
-    )
-  }
+  }, [chartData, plot])
 
   return (
-    <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
-      <h2 id={headingId} className="text-sm font-medium text-gray-400 mb-2">Volatility</h2>
-      <svg
-        role="img"
-        aria-labelledby={headingId}
-        aria-describedby={summaryId}
-        className="w-full"
-        width={chart ? containerWidth : undefined}
-        height={chart ? height : undefined}
-        style={{ height }}
-      >
-        {chart && (
-          <g transform={`translate(${chart.margin.left},${chart.margin.top})`}>
-            {chart.zones.map(({ mode, x, width }, i) => (
-              <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
+    <RegimeChartFrame
+      containerRef={containerRef}
+      containerWidth={containerWidth}
+      height={height}
+      className={className}
+      hasData={chartData.length >= 2}
+      emptyMessage="Collecting volatility data..."
+      headingId={headingId}
+      summaryId={summaryId}
+      heading="Volatility"
+      plot={plot}
+      zoneAlpha={0.1}
+      axisUnitLabel={!isUsd ? `ATR (${quoteLabel})` : null}
+      yScale={chart?.yAtr}
+      leftAxisTicks={5}
+      formatTick={formatTick}
+      textAlternative={textAlternative}
+      afterAxes={chart && (
+        <>
+          <Axis
+            orient="right"
+            transform={`translate(${plot.innerWidth},0)`}
+            scale={chart.yVol}
+            ticks={chart.yVol.ticks(5)}
+            format={d => `${d.toFixed(1)}%`}
+            {...solidAxis(VOL_AMBER)}
+          />
+          {/* Legend at bottom-left over a translucent backing */}
+          <g transform={`translate(5, ${plot.innerHeight - 50})`}>
+            <rect x={-4} y={-8} width={75} height={50} fill="rgba(31, 41, 55, 0.9)" rx={4} />
+            {LEGEND_ITEMS.map((item, i) => (
+              <g key={item.label} transform={`translate(0, ${i * 14})`}>
+                <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashArray ?? 'none'} />
+                <text x={20} y={4} fill={CHART_CONTRAST.axisText} fontSize="10px">{item.label}</text>
+              </g>
             ))}
-            {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
-            {!isUsdQuote(quoteCurrency) && <text x={-chart.margin.left} y={-8} fill={CHART_CONTRAST.axisText} fontSize="10px">ATR ({quoteLabel})</text>}
-            <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
-            <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
-            <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
-            <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="8,3" />
-            <path d={chart.volLine} fill="none" stroke={VOL_AMBER} strokeWidth={1.5} strokeDasharray="4,2" />
-            {Boolean(chart.baseline) && (
-              <line
-                x1={0}
-                x2={chart.innerWidth}
-                y1={chart.yVol(chart.baseline)}
-                y2={chart.yVol(chart.baseline)}
-                stroke={VOL_AMBER}
-                strokeWidth={1}
-                strokeDasharray="2,4"
-                opacity={0.5}
-              />
-            )}
-            <Axis
-              orient="bottom"
-              transform={`translate(0,${chart.innerHeight})`}
-              scale={chart.xScale}
-              ticks={chart.xScale.ticks(6)}
-              format={formatHourMinute}
-              {...solidAxis(AXIS_STROKE)}
-            />
-            <Axis orient="left" scale={chart.yAtr} ticks={chart.yAtr.ticks(5)} format={formatTick} {...solidAxis(AXIS_STROKE)} />
-            <Axis
-              orient="right"
-              transform={`translate(${chart.innerWidth},0)`}
-              scale={chart.yVol}
-              ticks={chart.yVol.ticks(5)}
-              format={d => `${d.toFixed(1)}%`}
-              {...solidAxis(VOL_AMBER)}
-            />
-            {/* Legend at bottom-left over a translucent backing */}
-            <g transform={`translate(5, ${chart.innerHeight - 50})`}>
-              <rect x={-4} y={-8} width={75} height={50} fill="rgba(31, 41, 55, 0.9)" rx={4} />
-              {LEGEND_ITEMS.map((item, i) => (
-                <g key={item.label} transform={`translate(0, ${i * 14})`}>
-                  <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashArray ?? 'none'} />
-                  <text x={20} y={4} fill={CHART_CONTRAST.axisText} fontSize="10px">{item.label}</text>
-                </g>
-              ))}
-            </g>
           </g>
-        )}
-      </svg>
-      <ChartDataAlternative summaryId={summaryId} summary={textAlternative.summary} getTables={textAlternative.getTables} />
-    </div>
+        </>
+      )}
+    >
+      {chart && (
+        <>
+          <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
+          <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
+          <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
+          <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="8,3" />
+          <path d={chart.volLine} fill="none" stroke={VOL_AMBER} strokeWidth={1.5} strokeDasharray="4,2" />
+          {Boolean(chart.baseline) && (
+            <line
+              x1={0}
+              x2={plot.innerWidth}
+              y1={chart.yVol(chart.baseline)}
+              y2={chart.yVol(chart.baseline)}
+              stroke={VOL_AMBER}
+              strokeWidth={1}
+              strokeDasharray="2,4"
+              opacity={0.5}
+            />
+          )}
+        </>
+      )}
+    </RegimeChartFrame>
   )
 }
 
