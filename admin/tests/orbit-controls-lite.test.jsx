@@ -19,7 +19,7 @@ vi.mock('@react-three/fiber', () => ({
   }),
 }))
 
-vi.mock('three/examples/jsm/controls/OrbitControls.js', () => ({
+vi.mock('three/addons/controls/OrbitControls.js', () => ({
   OrbitControls: class MockOrbitControls {
     constructor(camera, domElement) {
       this.camera = camera

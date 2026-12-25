@@ -1,7 +1,7 @@
 import React from 'react'
 import * as THREE from 'three'
 import { act, createRoot, extend, flushSync } from '@react-three/fiber'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import BloomEffect from '../src/components/celestial/BloomEffect'
 

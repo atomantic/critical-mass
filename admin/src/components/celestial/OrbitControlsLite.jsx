@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { stepOrbitCamera, stepZoomCamera } from './cameraControls'
 
 /**
