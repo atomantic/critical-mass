@@ -17,10 +17,16 @@
  */
 
 const fs = require('fs');
-const { atomicWriteSync } = require('./durable-write');
+const { createAsyncJsonWriter } = require('./async-json-writer');
 const path = require('path');
 const { DATA_DIR } = require('../config/paths');
 const { createContextLogger } = require('../logger');
+
+const candleCacheWriter = createAsyncJsonWriter({
+  labelPrefix: 'long-term-candles',
+  space: 0,
+  mode: 0o666,
+});
 
 /**
  * Merge `incoming` candles into `existing`, keyed by timestamp, last-write-wins.
@@ -90,29 +96,40 @@ const loadCache = (exchange, productId) => {
 };
 
 /**
- * Save candles to disk atomically (write tmp + rename).
+ * Save candles to disk atomically via the coalescing async writer (write tmp + rename).
+ * Non-fatal: logs and resolves on write failure so stale cache remains usable.
  * @param {string} exchange
  * @param {string} productId
  * @param {Candle[]} candles
+ * @returns {Promise<void>}
  */
-const saveCache = (exchange, productId, candles) => {
+const saveCache = async (exchange, productId, candles) => {
   const file = cachePath(exchange, productId);
-  const dir = path.dirname(file);
-  try {
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const payload = JSON.stringify({
-      productId,
-      lastUpdate: Date.now(),
-      count: candles.length,
-      candles,
-    });
-    atomicWriteSync(file, payload, { mode: 0o666 });
-  } catch (err) {
+  let logged = false;
+  /** @param {Error} err */
+  const logSaveError = (err) => {
+    if (logged) return;
+    logged = true;
     storeLogger(exchange, productId).warn(`⚠️ 🗓️ [${exchange}] long-term cache save failed for ${productId}: ${err.message}`, {
       action: 'cache-save',
       file,
       error: err.message,
     });
+  };
+  try {
+    candleCacheWriter.enqueue(
+      file,
+      {
+        productId,
+        lastUpdate: Date.now(),
+        count: candles.length,
+        candles,
+      },
+      { onError: logSaveError }
+    );
+    await candleCacheWriter.flush(file);
+  } catch (err) {
+    logSaveError(err instanceof Error ? err : new Error(String(err)));
   }
 };
 
@@ -328,7 +345,7 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
       const beforeCount = candles.length;
       candles = dedupeAndSort([...candles, ...fetched]);
       trim();
-      saveCache(exchange, productId, candles);
+      await saveCache(exchange, productId, candles);
       const added = candles.length - beforeCount;
       lastRefresh = Date.now();
       logger.info(`ℹ️ 🗓️ [${exchange}] long-term refresh ${productId}: +${added} candles (total=${candles.length}, ${lookbackDays}d window)`, {
