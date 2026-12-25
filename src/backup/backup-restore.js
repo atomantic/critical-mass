@@ -42,7 +42,7 @@ const {
   planLayoutTranslation,
 } = require('./backup-layout-translation');
 const {
-  checkPersistedPayloads,
+  checkPersistedPayloadsAsync,
   fundsWithPendingDcaImport,
   pendingDcaImportRefusal,
   planAbsentFundState,
@@ -475,7 +475,7 @@ const stageRestore = async (filename, options = {}) => {
     // Check the original files, including a legacy file its translated copy
     // would shadow. Root accounting uses the same fund paths as its reader.
     const targets = new Map((layout.rootTranslation?.files || []).map(({ name, target }) => [name, target]));
-    const compatible = checkPersistedPayloads(tempDir, entries, targets);
+    const compatible = await checkPersistedPayloadsAsync(tempDir, entries, targets);
     const refusal = translateStagedLegacyLayout({ tempDir, layout, entries, filename, logger });
     if (refusal) return { ok: false, ...refusal };
 
