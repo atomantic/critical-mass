@@ -55,7 +55,7 @@ export function formatLogServiceSlug(processName, exchange) {
  */
 export function formatLogEntriesForExport(entries) {
   return entries
-    .map((entry) => `${formatDateTime(entry.timestamp, 'logTime')} ${entry.line ?? ''}`)
+    .map((entry) => `${entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')} ${entry.line ?? ''}`)
     .join('\n')
 }
 

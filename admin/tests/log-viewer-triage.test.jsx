@@ -64,12 +64,15 @@ describe('logService and flushResult helpers', () => {
     expect(buildLogDownloadFilename('critical-mass-coinbase', 'coinbase', fixedDate)).toBe('coinbase-engine-2026-12-24-090503.log')
   })
 
-  it('formats log entries with timestamps for export', () => {
-    const exported = formatLogEntriesForExport([SAMPLE_LOGS[0], SAMPLE_LOGS[1]])
+  it('formats log entries with timestamps for export and reuses precomputed formattedTime', () => {
+    const exported = formatLogEntriesForExport([
+      SAMPLE_LOGS[0],
+      { ...SAMPLE_LOGS[1], formattedTime: '12:34:56.789' },
+    ])
     const lines = exported.split('\n')
     expect(lines).toHaveLength(2)
     expect(lines[0]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \[INFO\] WebSocket heartbeat acknowledged$/)
-    expect(lines[1]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \[ERROR\] Coinbase REST request timeout after 5000ms$/)
+    expect(lines[1]).toBe('12:34:56.789 [ERROR] Coinbase REST request timeout after 5000ms')
   })
 
   it('uses plain service names and saved service logs copy in flushResultToast', () => {
@@ -94,6 +97,7 @@ describe('logService and flushResult helpers', () => {
 describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels', () => {
   beforeEach(() => {
     stream.logs = SAMPLE_LOGS
+    stream.errorCount = undefined
     stream.subscribed = true
     stream.connected = true
     stream.error = null
@@ -266,5 +270,134 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(within(dialog).getByText('Flush logs for Coinbase exchange engine?')).toBeTruthy()
     expect(dialog.textContent).toContain('saved service logs for Coinbase exchange engine')
     expect(dialog.textContent).not.toMatch(/critical-mass|PM2/i)
+  })
+
+  it('virtualizes 2,000 buffered rows into a bounded DOM window while Copy and Download export all matching lines', async () => {
+    const twoThousandLogs = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: i % 10 === 0 ? 'stderr' : 'stdout',
+      line: `Entry ${i + 1} ${i % 10 === 0 ? 'ERROR' : 'INFO'} payload`,
+      lineLower: `entry ${i + 1} ${i % 10 === 0 ? 'error' : 'info'} payload`,
+    }))
+    stream.logs = twoThousandLogs
+    stream.errorCount = 200
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    let downloadedBlob = null
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      downloadedBlob = blob
+      return 'blob:virtualized-export'
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    renderViewer()
+
+    expect(screen.getByText('2000 lines')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Errors only (200)' })).toBeTruthy()
+
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    const renderedRows = region.querySelectorAll('[data-log-row]')
+    expect(renderedRows.length).toBeGreaterThan(0)
+    expect(renderedRows.length).toBeLessThan(100)
+    // Auto-scrolled to bottom, so the newest line is mounted in the DOM window
+    expect(screen.getByText('Entry 2000 INFO payload')).toBeTruthy()
+
+    // Copy exports all 2,000 matching lines, not just the visible window
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copiedLines = writeText.mock.calls[0][0].split('\n')
+    expect(copiedLines).toHaveLength(2000)
+    expect(copiedLines[0]).toBe('19:00:01.104 Entry 1 ERROR payload')
+    expect(copiedLines[1999]).toBe('19:00:01.104 Entry 2000 INFO payload')
+
+    // Download also exports all 2,000 matching lines
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(downloadedBlob).not.toBeNull()
+    const downloadedText = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(downloadedBlob)
+    })
+    const downloadedLines = String(downloadedText).split('\n')
+    expect(downloadedLines).toHaveLength(2000)
+    expect(downloadedLines[0]).toBe('19:00:01.104 Entry 1 ERROR payload')
+    expect(downloadedLines[1999]).toBe('19:00:01.104 Entry 2000 INFO payload')
+  })
+
+  it('preserves scrollTop and keeps mounted rows in view when toggling Fullscreen on and off while scroll-paused', () => {
+    const twoThousandLogs = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: i % 10 === 0 ? 'stderr' : 'stdout',
+      line: `Entry ${i + 1} payload`,
+      lineLower: `entry ${i + 1} payload`,
+    }))
+    stream.logs = twoThousandLogs
+    stream.errorCount = 200
+
+    renderViewer()
+
+    const getOffsetY = (region) => {
+      const firstRow = region.querySelector('[data-log-row]')
+      expect(firstRow).toBeTruthy()
+      const wrapper = firstRow.parentElement
+      expect(wrapper.style.gap).toBe('2px')
+      expect(firstRow.style.height).toBe('24px')
+      const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(wrapper.style.transform)
+      expect(match).not.toBeNull()
+      return Number(match[1])
+    }
+
+    const inlineRegion = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    Object.defineProperty(inlineRegion, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(inlineRegion, 'clientHeight', { value: 512, configurable: true })
+    inlineRegion.scrollTop = 25000
+    fireEvent.scroll(inlineRegion)
+
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+    const inlineRows = inlineRegion.querySelectorAll('[data-log-row]')
+    const inlineOffsetY = getOffsetY(inlineRegion)
+    expect(inlineOffsetY).toBeLessThanOrEqual(25000)
+    expect(inlineOffsetY + inlineRows.length * 26).toBeGreaterThan(25000)
+    expect(within(inlineRegion).getByText('Entry 962 payload')).toBeTruthy()
+
+    // Toggle Fullscreen ON: container remounts inside ModalDialog
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+    const fullscreenRegion = within(dialog).getByRole('region', { name: 'Coinbase exchange engine log output' })
+    expect(fullscreenRegion).not.toBe(inlineRegion)
+    expect(fullscreenRegion.scrollTop).toBe(25000)
+    expect(within(dialog).getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+
+    const fullscreenRows = fullscreenRegion.querySelectorAll('[data-log-row]')
+    const fullscreenOffsetY = getOffsetY(fullscreenRegion)
+    expect(fullscreenOffsetY).toBeLessThanOrEqual(fullscreenRegion.scrollTop)
+    expect(fullscreenOffsetY + fullscreenRows.length * 26).toBeGreaterThan(fullscreenRegion.scrollTop)
+    expect(within(fullscreenRegion).getByText('Entry 962 payload')).toBeTruthy()
+
+    // Toggle Fullscreen OFF: container remounts inline
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const restoredInlineRegion = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    expect(restoredInlineRegion).not.toBe(fullscreenRegion)
+    expect(restoredInlineRegion.scrollTop).toBe(25000)
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+
+    const restoredRows = restoredInlineRegion.querySelectorAll('[data-log-row]')
+    const restoredOffsetY = getOffsetY(restoredInlineRegion)
+    expect(restoredOffsetY).toBeLessThanOrEqual(restoredInlineRegion.scrollTop)
+    expect(restoredOffsetY + restoredRows.length * 26).toBeGreaterThan(restoredInlineRegion.scrollTop)
+    expect(within(restoredInlineRegion).getByText('Entry 962 payload')).toBeTruthy()
   })
 })

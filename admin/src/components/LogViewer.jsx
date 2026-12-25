@@ -4,7 +4,7 @@ import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
 import ModalDialog from './ui/ModalDialog'
-import { memo, useState, useEffect, useRef, useId, useMemo, useCallback } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
@@ -18,6 +18,11 @@ import { formatExchangeName } from './exchangeStyles'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
 const TAIL_SELECT_OPTIONS = TAIL_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))
+const ROW_HEIGHT = 24
+const ROW_GAP = 2
+const ROW_STRIDE = ROW_HEIGHT + ROW_GAP
+const OVERSCAN_ROWS = 12
+const DEFAULT_VIEWPORT_HEIGHT = 512
 
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
@@ -40,12 +45,14 @@ const LogRow = memo(function LogRow({ entry }) {
   const isError = entry.type === 'stderr'
   return (
     <div
+      data-log-row=""
+      style={{ height: ROW_HEIGHT }}
       className={isError
-        ? 'flex gap-2 bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
-        : 'flex gap-2 px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
+        ? 'flex items-center gap-2 whitespace-nowrap bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
+        : 'flex items-center gap-2 whitespace-nowrap px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
     >
       <span className={isError ? 'text-red-300 shrink-0 select-none' : 'text-gray-400 shrink-0 select-none'}>
-        {formatDateTime(entry.timestamp, 'logTime')}
+        {entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')}
       </span>
       <span className={isError ? 'text-red-200' : 'text-gray-300'}>{entry.line}</span>
     </div>
@@ -61,29 +68,81 @@ export default function LogViewer({ processName, exchange }) {
   const [scrollPaused, setScrollPaused] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
-  const { logs, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry } = useLogStream(processName, { lines: tailLines })
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT)
+  const {
+    logs,
+    errorCount: streamErrorCount,
+    subscribed,
+    connected,
+    error,
+    clear,
+    flush,
+    flushing,
+    flushResult,
+    terminal,
+    retry,
+  } = useLogStream(processName, { lines: tailLines })
   const { addToast } = useToast()
   const containerRef = useRef(null)
+  const prevContainerRef = useRef(null)
   const autoScrollRef = useRef(true)
+  const scrollTopRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
-  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const deferredSearchQuery = useDeferredValue(searchQuery)
+  const normalizedQuery = deferredSearchQuery.trim().toLowerCase()
   const hasActiveFilter = Boolean(normalizedQuery) || errorsOnly
 
   const errorCount = useMemo(
-    () => logs.reduce((count, entry) => count + (entry.type === 'stderr' ? 1 : 0), 0),
-    [logs],
+    () => (typeof streamErrorCount === 'number'
+      ? streamErrorCount
+      : logs.reduce((count, entry) => count + (entry.type === 'stderr' ? 1 : 0), 0)),
+    [streamErrorCount, logs],
   )
 
   const visibleLogs = useMemo(() => {
     if (!hasActiveFilter) return logs
     return logs.filter((entry) => {
       if (errorsOnly && entry.type !== 'stderr') return false
-      if (normalizedQuery && !String(entry.line ?? '').toLowerCase().includes(normalizedQuery)) return false
+      if (normalizedQuery) {
+        const haystack = entry.lineLower ?? String(entry.line ?? '').toLowerCase()
+        if (!haystack.includes(normalizedQuery)) return false
+      }
       return true
     })
   }, [logs, hasActiveFilter, errorsOnly, normalizedQuery])
+
+  const totalHeight = visibleLogs.length > 0
+    ? visibleLogs.length * ROW_STRIDE - ROW_GAP
+    : 0
+  const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
+  const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight)
+  const effectiveScrollTop = !scrollPaused
+    ? maxScrollTop
+    : Math.min(Math.max(0, scrollTop), maxScrollTop)
+  const startIndex = Math.max(0, Math.floor(effectiveScrollTop / ROW_STRIDE) - OVERSCAN_ROWS)
+  const visibleCount = Math.ceil(effectiveViewportHeight / ROW_STRIDE) + OVERSCAN_ROWS * 2
+  const endIndex = Math.min(visibleLogs.length, startIndex + visibleCount)
+  const windowedLogs = visibleLogs.slice(startIndex, endIndex)
+  const offsetY = startIndex * ROW_STRIDE
+
+  // Track viewport height of the active scroll container (inline or fullscreen),
+  // falling back to 512px when clientHeight is 0 (e.g. before layout or in jsdom).
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const updateViewportHeight = () => {
+      const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+    }
+    updateViewportHeight()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(updateViewportHeight)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [fullscreen])
 
   // Fire exactly one toast per completed flush — success or failure — and
   // never for a duplicate/stale/disconnect-abandoned response (#451).
@@ -93,19 +152,35 @@ export default function LogViewer({ processName, exchange }) {
   }, [flushResult, processName, exchange, addToast])
 
   // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
+  // When toggling fullscreen while scroll-paused, containerRef remounts at scrollTop = 0, so
+  // restore the clamped paused offset before paint so the mounted window stays in view.
   // If filtering, changing tail length, or toggling fullscreen shrinks the list so the
   // viewport is back within 50px of the bottom, resume auto-scroll so the paused pill never
   // stays stuck over a non-scrollable viewport.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current
+    const containerRemounted = prevContainerRef.current !== null && prevContainerRef.current !== el
+    prevContainerRef.current = el
     if (!el) return
     if (autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
-    } else if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
+      scrollTopRef.current = maxScrollTop
+      setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
+      return
+    }
+    if (containerRemounted) {
+      const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
+      el.scrollTop = restoredScrollTop
+      scrollTopRef.current = restoredScrollTop
+      setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
+    }
+    if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
       autoScrollRef.current = true
       setScrollPaused(false)
+      scrollTopRef.current = maxScrollTop
+      setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
     }
-  }, [visibleLogs, fullscreen])
+  }, [visibleLogs, fullscreen, maxScrollTop])
 
   // Toggling inline/fullscreen remounts the Fullscreen button, so restore
   // focus explicitly to the newly mounted inline trigger after closing.
@@ -123,6 +198,9 @@ export default function LogViewer({ processName, exchange }) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 50
     autoScrollRef.current = atBottom
     setScrollPaused((prev) => (prev === !atBottom ? prev : !atBottom))
+    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), maxScrollTop)
+    scrollTopRef.current = nextScrollTop
+    setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop))
   }
 
   const jumpToLatest = useCallback(() => {
@@ -132,7 +210,9 @@ export default function LogViewer({ processName, exchange }) {
     if (el) {
       el.scrollTop = el.scrollHeight
     }
-  }, [])
+    scrollTopRef.current = maxScrollTop
+    setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
+  }, [maxScrollTop])
 
   const resetFilters = useCallback(() => {
     setSearchQuery('')
@@ -141,7 +221,9 @@ export default function LogViewer({ processName, exchange }) {
 
   const handleClear = useCallback(() => {
     autoScrollRef.current = true
+    scrollTopRef.current = 0
     setScrollPaused(false)
+    setScrollTop(0)
     clear()
   }, [clear])
 
@@ -341,7 +423,7 @@ export default function LogViewer({ processName, exchange }) {
           aria-label={logRegionLabel}
           tabIndex={0}
           onScroll={handleScroll}
-          className={`${fullscreen ? 'flex-1 min-h-0' : 'h-128'} overflow-y-auto bg-gray-950 font-mono text-xs leading-5 p-3 space-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400`}
+          className={`${fullscreen ? 'flex-1 min-h-0' : 'h-128'} overflow-auto bg-gray-950 font-mono text-xs leading-5 p-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400`}
         >
           {logs.length === 0 ? (
             <div className="text-gray-400 text-center py-8">
@@ -361,7 +443,14 @@ export default function LogViewer({ processName, exchange }) {
               </Button>
             </div>
           ) : (
-            visibleLogs.map((entry) => <LogRow key={entry.id} entry={entry} />)
+            <div className="relative min-w-full w-max" style={{ height: totalHeight }}>
+              <div
+                className="flex flex-col"
+                style={{ gap: ROW_GAP, transform: `translateY(${offsetY}px)` }}
+              >
+                {windowedLogs.map((entry) => <LogRow key={entry.id} entry={entry} />)}
+              </div>
+            </div>
           )}
         </div>
 
