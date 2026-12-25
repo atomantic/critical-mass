@@ -19,6 +19,12 @@ const { LIFECYCLE } = require('./regime-state-store');
 
 /** Wait after an attempt that left the amount unmet: a refused cancel, a partial fill, a rejection. */
 const MINIMUM_BUY_RETRY_MS = 60_000;
+/**
+ * The most that wait grows to. It doubles with each send in a row that fails:
+ * an attempt cancels the resting bid, so a fault that lasts would otherwise
+ * keep normal bids off the market.
+ */
+const MINIMUM_BUY_MAX_RETRY_MS = 15 * 60_000;
 
 /**
  * Why a due buy waits. `blocked` is anything that also stops a normal buy.
@@ -61,6 +67,7 @@ const createMinimumBuy = ({
   } = ctx;
 
   let retryAt = 0;
+  let failedSends = 0; // in a row
   /** @type {MinimumBuyHold|null} */
   let heldBy = null;
   /** @type {Set<string>} */
@@ -78,7 +85,14 @@ const createMinimumBuy = ({
    * Start, restart or drop the window. Called on every tick, in every entry mode.
    * @param {number} now
    */
-  const settle = (now) => { positionState.minimumBuy = currentWindow(now); };
+  const settle = (now) => {
+    const window = currentWindow(now);
+    if (window !== positionState.minimumBuy) {
+      failedSends = 0;
+      retryAt = Math.min(retryAt, now + MINIMUM_BUY_RETRY_MS);
+    }
+    positionState.minimumBuy = window;
+  };
 
   const isLadderInUse = () => resolveEffectiveEntryMode(config, ctx.marketState, positionState) === 'ladder'
     || getOrderExecutor().getPendingCounts().ladderEntries > 0
@@ -189,7 +203,8 @@ const createMinimumBuy = ({
     retryAt = Date.now() + MINIMUM_BUY_RETRY_MS;
     heldBy = null;
     if (getOrderExecutor().getPendingCounts().entries > 0) {
-      await getOrderExecutor().cancelAllEntries();
+      // Closed admission ends the wait: a flash sweep needs this lock, and a stop or close must not wait on it.
+      await getOrderExecutor().cancelAllEntries({ confirmWhile: isAdmitted });
       if (getOrderExecutor().getPendingCounts().entries > 0) {
         noteHold({ hold: 'cancel_unconfirmed', why: 'the exchange has not confirmed that the resting bid is cancelled' });
         return;
@@ -227,6 +242,29 @@ const createMinimumBuy = ({
   };
 
   /**
+   * Send the buy, and wait longer before the next one when it fails. A buy that
+   * was not sent, or whose outcome is unknown, is not a failure.
+   * @param {number} sizeUsdc
+   * @param {() => boolean} isAdmitted
+   */
+  const sendBuy = async (sizeUsdc, isAdmitted) => {
+    let failed = true; // also when the call throws
+    try {
+      const result = await getOrderExecutor().placeTakerBuy(sizeUsdc, ctx.marketState.ask, {
+        isAdmitted, onAccepted: isDryRun ? null : (accepted) => recordAccepted(accepted, sizeUsdc),
+      });
+      failed = !(result.success || result.pending || result.notAdmitted || result.ownSell);
+      if (result.success) failedSends = 0;
+      return result;
+    } finally {
+      if (failed) {
+        retryAt = Date.now() + Math.min(MINIMUM_BUY_RETRY_MS * 2 ** failedSends, MINIMUM_BUY_MAX_RETRY_MS);
+        failedSends += 1;
+      }
+    }
+  };
+
+  /**
    * @param {number} sizeUsdc
    * @param {() => boolean} isAdmitted
    */
@@ -236,9 +274,7 @@ const createMinimumBuy = ({
     // the fill can be booked, and saved, before the call returns.
     if (!(positionState.totalAsset > 0)) positionState.ladderFallbackOpened = false;
 
-    const result = await sendEntry(() => getOrderExecutor().placeTakerBuy(sizeUsdc, ctx.marketState.ask, {
-      isAdmitted, onAccepted: isDryRun ? null : (accepted) => recordAccepted(accepted, sizeUsdc),
-    }));
+    const result = await sendEntry(() => sendBuy(sizeUsdc, isAdmitted));
     if (!result) return;
 
     clearHold();

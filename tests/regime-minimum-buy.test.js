@@ -735,6 +735,117 @@ describe('a minimum buy the exchange refuses', () => {
   });
 });
 
+describe('the wait after the exchange refuses a minimum buy', () => {
+  const REFUSED = async () => ({ success: false, errorMessage: 'ORDER_ENTRY_DISABLED' });
+
+  /**
+   * Tick every 5 seconds; the minutes, from now, at which a buy was sent.
+   * @param {Fund} fund
+   * @param {number} minutes
+   */
+  const sendTimes = async ({ tick, takerBuys, clock }, minutes) => {
+    const from = clock.now();
+    const times = [];
+    while (clock.now() < from + minutes * MINUTE) {
+      const sent = takerBuys.length;
+      await tick();
+      if (takerBuys.length > sent) times.push((clock.now() - from) / MINUTE);
+      await clock.advance(5000);
+    }
+    return times;
+  };
+
+  it('doubles up to 15 minutes, so normal bids keep resting', async (t) => {
+    const fund = startFund(t, { bids: true });
+    let resting = 0;
+    let ticks = 0;
+    const { api, counts } = fund;
+    fund.exchange.onTakerBuy = REFUSED;
+    const times = await sendTimes({ ...fund, tick: async () => { await api.evaluateEntryTrigger(); ticks++; resting += counts.entries; } }, 60);
+    assert.deepEqual(times, [0, 1, 3, 7, 15, 30, 45]);
+    assert.ok(resting / ticks > 0.9, `a normal bid rested ${Math.round(100 * resting / ticks)}% of the hour`);
+  });
+
+  for (const [name, answer] of /** @type {[string, () => Promise<any>][]} */ ([
+    ['is thrown', async () => { throw Object.assign(new Error('INVALID_ORDER'), { status: 400 }); }],
+    ['is a cancel before the order filled', async () => ({ success: false, errorMessage: 'Order cancelled by exchange before it filled' })],
+    ['is insufficient funds', async () => ({ success: false, errorMessage: 'INSUFFICIENT_FUND' })],
+  ])) {
+    it(`doubles as well when the refusal ${name}`, async (t) => {
+      const fund = startFund(t);
+      fund.exchange.onTakerBuy = answer;
+      assert.deepEqual(await sendTimes(fund, 10), [0, 1, 3, 7]);
+    });
+  }
+
+  it('doubles when the send fails with an error that is no answer from the exchange', async (t) => {
+    const fund = startFund(t);
+    fund.exchange.onTakerBuy = async () => { throw new Error('socket hang up'); };
+    assert.deepEqual(await sendTimes({ ...fund, tick: () => fund.tick().catch(() => {}) }, 10), [0, 1, 3, 7]);
+  });
+
+  it('is a minute again after an accepted order', async (t) => {
+    const fund = startFund(t);
+    const { exchange, positionState } = fund;
+    exchange.onTakerBuy = REFUSED;
+    assert.deepEqual(await sendTimes(fund, 7), [0, 1, 3]);
+    exchange.onTakerBuy = async () => {
+      recordFilledBuy(positionState, { usdc: 10, at: Date.now() });
+      return { success: true, orderId: 'taker-1', price: 100.15, assetQty: 1 };
+    };
+    assert.deepEqual(await sendTimes(fund, 3), [0, 1, 2]);
+    exchange.onTakerBuy = REFUSED;
+    assert.deepEqual(await sendTimes(fund, 3), [0, 1], 'and the count starts again');
+  });
+
+  for (const [name, answer] of /** @type {[string, (fund: Fund) => void][]} */ ([
+    ['closed admission', ({ exchange }) => { exchange.onTakerBuy = async () => ({ success: false, notAdmitted: true }); }],
+    ['an unknown outcome', ({ exchange }) => { exchange.onTakerBuy = async () => ({ success: false, pending: true }); }],
+    ['its own take-profit', ({ exchange }) => { exchange.onTakerBuy = async () => ({ success: false, ownSell: true, errorMessage: 'own take-profit' }); }],
+  ])) {
+    it(`is a minute after ${name}, which does not count as a refusal`, async (t) => {
+      const fund = startFund(t);
+      fund.exchange.onTakerBuy = REFUSED;
+      assert.deepEqual(await sendTimes(fund, 7), [0, 1, 3]);
+      answer(fund);
+      assert.deepEqual(await sendTimes(fund, 2), [0, 1]);
+      fund.exchange.onTakerBuy = REFUSED;
+      assert.deepEqual(await sendTimes(fund, 9), [0, 8], 'the fourth refusal in a row');
+    });
+  }
+
+  it('is a minute after a hold, which does not count as a refusal', async (t) => {
+    const fund = startFund(t);
+    const { exchange, rest, unrest, calls } = fund;
+    exchange.onTakerBuy = REFUSED;
+    assert.deepEqual(await sendTimes(fund, 7), [0, 1, 3]);
+    rest(60);
+    exchange.onCancel = async () => {}; // never confirmed
+    calls.length = 0;
+    assert.deepEqual(await sendTimes(fund, 2), []);
+    assert.deepEqual(fund.orderCalls(), ['cancelAllEntries', 'cancelAllEntries']);
+    exchange.onCancel = async () => { unrest(); };
+    assert.deepEqual(await sendTimes(fund, 9), [0, 8], 'the fourth refusal in a row');
+  });
+
+  for (const [name, restart] of /** @type {[string, (fund: Fund) => Promise<void>][]} */ ([
+    ['limit bids fill the amount', async ({ positionState }) => { recordFilledBuy(positionState, { usdc: 100, at: Date.now() }); }],
+    ['Minimum Buy is switched off and on', async ({ config, tick }) => {
+      config.minBuyEnabled = false;
+      await tick();
+      config.minBuyEnabled = true;
+    }],
+  ])) {
+    it(`starts over when ${name}`, async (t) => {
+      const fund = startFund(t, { config: { minBuyIntervalMs: 5 * MINUTE } });
+      fund.exchange.onTakerBuy = REFUSED;
+      assert.deepEqual(await sendTimes(fund, 16), [0, 1, 3, 7, 15]);
+      await restart(fund);
+      assert.deepEqual(await sendTimes(fund, 9), [5, 6, 8], 'the next interval is not delayed, and waits a minute first');
+    });
+  }
+});
+
 describe('the rest of the entry path', () => {
   it('reaches the normal bid in the same turn when no minimum buy goes out', async (t) => {
     /** @type {[string, Parameters<typeof startFund>[1], ((fund: Fund) => Promise<void>)?][]} */
@@ -790,10 +901,11 @@ let pairCount = 0;
 /**
  * A running live fund whose $100 Minimum Buy is due, trading against an
  * in-memory exchange that fills a buy at the ask as soon as it is accepted.
- * @param {{onBuyAccepted?: (engine: any, order: any) => void|Promise<void>, fillsAfterMs?: number, filledShare?: number}} options
- *   `fillsAfterMs`: how long a fill lookup takes. `filledShare`: the part of a buy that fills
+ * @param {{onBuyAccepted?: (engine: any, order: any) => void|Promise<void>, fillsAfterMs?: number, filledShare?: number, cancelShowsAfterMs?: number}} options
+ *   `fillsAfterMs`: how long a fill lookup takes. `filledShare`: the part of a buy that fills.
+ *   `cancelShowsAfterMs`: how long an acknowledged cancel still reads as open; Infinity is for good
  */
-const startEngine = ({ onBuyAccepted = () => {}, fillsAfterMs = 0, filledShare = 1 } = {}) => {
+const startEngine = ({ onBuyAccepted = () => {}, fillsAfterMs = 0, filledShare = 1, cancelShowsAfterMs = 0 } = {}) => {
   const pair = `MINB${++pairCount}-USD`;
   const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
   const position = engine._getPositionState();
@@ -814,6 +926,15 @@ const startEngine = ({ onBuyAccepted = () => {}, fillsAfterMs = 0, filledShare =
     if (fillsAfterMs) await new Promise((resolve) => setTimeout(resolve, fillsAfterMs));
     return getOrderFills(id);
   };
+  /** @type {number[]} */
+  const cancels = [];
+  const cancelOrder = adapter.cancelOrder;
+  adapter.cancelOrder = async (id) => {
+    cancels.push(Date.now());
+    if (!cancelShowsAfterMs) return cancelOrder(id);
+    if (Number.isFinite(cancelShowsAfterMs)) setTimeout(() => cancelOrder(id), cancelShowsAfterMs);
+    return { success: true };
+  };
   Object.assign(engine._getConfig(), {
     entryMode: 'reactive', ladderAutoSwitch: false, macroEnabled: false, maxUsdcDeployed: 10_000, depositedCapital: 10_000,
     maxAssetExposure: 0, maxCycleBuys: 100, minIntervalMs: 100 * HOUR, minBuyEnabled: true, minBuyUsdc: 100, minBuyIntervalMs: HOUR,
@@ -831,7 +952,16 @@ const startEngine = ({ onBuyAccepted = () => {}, fillsAfterMs = 0, filledShare =
   Object.assign(position, { minimumBuy: { startedAt: Date.now() - 61 * MINUTE, boughtUsdc: 0, lastBuyAt: null }, recentBuys: [], lastEntryTime: Date.now() });
   engine._test.setRunning(true);
   cleanups.push(() => { engine._test.clearTimers(); executor.clearTimers(); });
-  return { engine, position, book, buyOptions, pair, executor };
+  return { engine, position, book, buyOptions, pair, executor, cancels };
+};
+
+/** A $99.80 bid resting below the market, tracked and saved like any other. */
+const restBid = ({ position, book, executor }) => {
+  const bid = { orderId: 'bid-1', side: 'BUY', status: 'OPEN', size: 0.002, price: 49_900, filledSize: 0, fills: [] };
+  book.push(bid);
+  executor.restorePendingOrder('bid-1', { orderId: 'bid-1', type: 'entry', side: 'buy', price: bid.price, size: bid.size, placedAt: Date.now(), status: 'open' });
+  position.pendingEntryOrders = [{ orderId: 'bid-1', price: bid.price, assetQty: bid.size, sizeUsdc: 99.8, placedAt: Date.now() }];
+  return bid;
 };
 
 /** One purchase, booked once: one body, one live take-profit, nothing pending. */
@@ -897,11 +1027,8 @@ describe('a minimum buy on the real engine', () => {
   it('is not sent when a fill during the cancel is still being booked', async (t) => {
     const clock = useVirtualClock(t);
     const fund = startEngine({ fillsAfterMs: 400 });
-    const { engine, position, book, executor } = fund;
-    const bid = { orderId: 'bid-1', side: 'BUY', status: 'OPEN', size: 0.002, price: 49_900, filledSize: 0, fills: [] };
-    book.push(bid);
-    executor.restorePendingOrder('bid-1', { orderId: 'bid-1', type: 'entry', side: 'buy', price: bid.price, size: bid.size, placedAt: Date.now(), status: 'open' });
-    position.pendingEntryOrders = [{ orderId: 'bid-1', price: bid.price, assetQty: bid.size, sizeUsdc: 99.8, placedAt: Date.now() }];
+    const { engine, book } = fund;
+    const bid = restBid(fund);
     // The bid fills in full just before the cancel; the WebSocket reports it first.
     fillOrder(bid, bid.size);
     const evaluation = engine._test.evaluateEntryTrigger();
@@ -911,6 +1038,94 @@ describe('a minimum buy on the real engine', () => {
     assertBoughtOnce(fund);
     assert.equal(book[0].orderId, 'bid-1');
   });
+});
+
+describe('a minimum buy whose cancel the exchange is slow to report', () => {
+  const minimumBuys = (book) => book.filter((o) => o.side === 'BUY' && o.orderId !== 'bid-1');
+
+  for (const cancelShowsAfterMs of [300, 3000]) {
+    it(`buys on the first attempt when the cancel shows after ${cancelShowsAfterMs} ms`, async (t) => {
+      const clock = useVirtualClock(t);
+      const fund = startEngine({ cancelShowsAfterMs });
+      const { engine, book, cancels, position } = fund;
+      restBid(fund);
+      await clock.run(engine._test.evaluateEntryTrigger());
+      assert.equal(book[0].status, 'CANCELLED');
+      assert.equal(cancels.length, 1, 'the cancel is asked for once');
+      assert.equal(minimumBuys(book).length, 1);
+      assert.equal(position.celestialBodies.length, 1);
+      assert.deepEqual(position.pendingEntryOrders, []);
+      assert.equal(engine.getStatus().entryGate.minimumBuy.hold, null);
+    });
+  }
+
+  it('gives up after about 5 seconds when the cancel never shows, and keeps the bid tracked', async (t) => {
+    const clock = useVirtualClock(t);
+    const fund = startEngine({ cancelShowsAfterMs: Infinity });
+    const { engine, book, cancels, executor } = fund;
+    restBid(fund);
+    const startedAt = clock.now();
+    await clock.run(engine._test.evaluateEntryTrigger());
+    const waited = clock.now() - startedAt;
+    assert.ok(waited >= 4500 && waited <= 5600, `waited ${waited} ms`);
+    assert.deepEqual(minimumBuys(book), []);
+    assert.equal(cancels.length, 1);
+    assert.equal(executor.getPendingCounts().entries, 1);
+    assert.equal(engine.getStatus().entryGate.minimumBuy.hold, 'cancel_unconfirmed');
+  });
+
+  it('books a fill that beat the cancel once, and does not buy on top of it', async (t) => {
+    const clock = useVirtualClock(t);
+    const fund = startEngine({ cancelShowsAfterMs: Infinity });
+    const { engine } = fund;
+    const bid = restBid(fund);
+    setTimeout(() => {
+      fillOrder(bid, bid.size);
+      engine._test.handleWsOrderUpdate({ ...statusOf(bid), side: 'buy' });
+    }, 1000);
+    await clock.run(engine._test.evaluateEntryTrigger());
+    await clock.advance(5000);
+    assertBoughtOnce(fund);
+  });
+
+  it('buys only what is missing after a part fill that shows with the cancel', async (t) => {
+    const clock = useVirtualClock(t);
+    const fund = startEngine({ cancelShowsAfterMs: 2000 });
+    const { engine, book, position } = fund;
+    const bid = restBid(fund);
+    setTimeout(() => fillOrder(bid, 0.0008), 1000); // $39.92
+    await clock.run(engine._test.evaluateEntryTrigger());
+    await clock.advance(5000);
+    const [buy, ...more] = minimumBuys(book);
+    assert.deepEqual(more, []);
+    assert.ok(Math.abs(buy.size * buy.price - 60.08) < 0.02, `bought ${buy.size * buy.price}`);
+    const held = position.celestialBodies.reduce((total, b) => total + b.assetQty, 0);
+    assert.ok(Math.abs(held - bid.filledSize - buy.size) < 1e-7, 'each part is held once');
+  });
+
+  for (const [name, interrupt] of /** @type {[string, (engine: any) => any][]} */ ([
+    ['a flash move', (engine) => engine._test.handleTicker({ price: 50_100, bid: 50_099, ask: 50_101 })],
+    ['a stop', (engine) => engine.stop()],
+    ['a close', (engine) => engine.close('test')],
+  ])) {
+    it(`ends the wait when ${name} arrives, and buys nothing`, async (t) => {
+      const clock = useVirtualClock(t);
+      const fund = startEngine({ cancelShowsAfterMs: Infinity });
+      const { engine, book, cancels } = fund;
+      restBid(fund);
+      engine._test.handleTicker({ price: 50_000, bid: 49_999, ask: 50_001 });
+      await clock.advance(1100);
+      assert.equal(engine._test.getFlags().entryInProgress, true, 'still waiting for the cancel');
+      const interrupted = interrupt(engine);
+      await clock.advance(600);
+      assert.equal(engine._test.getFlags().entryInProgress, false, 'the entry lock is free again');
+      if (name !== 'a stop') assert.equal(cancels.length, 2, 'its own sweep has asked for the cancel');
+      assert.equal(engine._test.getFlashCancelSweep(), null);
+      await clock.run(interrupted);
+      await clock.advance(5000);
+      assert.deepEqual(minimumBuys(book), []);
+    });
+  }
 });
 
 describe('a minimum buy that fills in part', () => {

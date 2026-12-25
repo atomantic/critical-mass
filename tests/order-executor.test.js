@@ -618,6 +618,104 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
   });
 });
 
+describe('cancelAllEntries — a caller that needs the cancel confirmed', () => {
+  /**
+   * Bids whose cancel is acknowledged at once but still reads OPEN.
+   * @param {import('node:test').TestContext} t
+   * @param {{showsAfterMs?: number, bids?: number, shows?: Record<string, any>}} [options]
+   */
+  const setup = (t, { showsAfterMs = Infinity, bids = 1, shows = { status: 'CANCELLED', filledSize: 0 } } = {}) => {
+    const clock = useVirtualClock(t);
+    const startedAt = clock.now();
+    const cancels = [];
+    const fills = [];
+    const cancelledEntries = [];
+    let lookups = 0;
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: async (id) => { cancels.push(id); return { success: true }; },
+      getOrder: async () => {
+        lookups++;
+        return { side: 'BUY', ...(clock.now() - startedAt >= showsAfterMs ? shows : { status: 'OPEN', filledSize: 0 }) };
+      },
+    }), 'ETH-USD', {
+      onFillDetected: (id, status) => { fills.push([id, status.filledSize]); },
+      onEntryCancelled: (id, info) => { cancelledEntries.push([id, info.filledSize]); },
+    });
+    t.after(() => exec.clearTimers());
+    for (let i = 1; i <= bids; i++) exec.restorePendingOrder(`bid-${i}`, { type: 'entry', price: 2300, size: 0.1, sizeUsdc: 230, placedAt: clock.now() });
+    return { clock, exec, cancels, fills, cancelledEntries, lookups: () => lookups, waited: () => clock.now() - startedAt };
+  };
+
+  it('reads the status once and does not wait for any other caller', async (t) => {
+    const { exec, lookups, waited } = setup(t, { showsAfterMs: 300 });
+    assert.equal(await exec.cancelAllEntries(), 0); // the clock stands still, so a wait would never end
+    assert.equal(lookups(), 1);
+    assert.equal(waited(), 0);
+    assert.equal(exec.getPendingCounts().entries, 1);
+  });
+
+  for (const showsAfterMs of [300, 3000]) {
+    it(`waits for a cancel that shows after ${showsAfterMs} ms`, async (t) => {
+      const { clock, exec, cancels, cancelledEntries, waited } = setup(t, { showsAfterMs });
+      assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => true })), 1);
+      assert.ok(waited() < showsAfterMs + 600, `waited ${waited()} ms`);
+      assert.deepEqual(cancels, ['bid-1'], 'the cancel is not sent again');
+      assert.deepEqual(cancelledEntries, [['bid-1', 0]]);
+      assert.equal(exec.getPendingCounts().entries, 0);
+    });
+  }
+
+  it('gives up after about 5 seconds in all, however many bids rest', async (t) => {
+    const { clock, exec, waited } = setup(t, { bids: 3 });
+    assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => true })), 0);
+    assert.ok(waited() >= 4500 && waited() <= 5600, `waited ${waited()} ms`);
+    assert.equal(exec.getPendingCounts().entries, 3, 'still tracked for the polling backstop');
+  });
+
+  it('ends the wait as soon as the caller no longer needs it', async (t) => {
+    const { clock, exec, waited } = setup(t);
+    assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => waited() < 1000 })), 0);
+    assert.ok(waited() >= 1000 && waited() < 1600, `waited ${waited()} ms`);
+  });
+
+  it('ends the wait when the bid is settled elsewhere while its status still reads open', async (t) => {
+    const { clock, exec, cancelledEntries, waited } = setup(t);
+    const cancelling = exec.cancelAllEntries({ confirmWhile: () => true });
+    await clock.advance(1100);
+    exec.handleOrderCancel('bid-1'); // what the engine does once the WebSocket reports the cancel
+    assert.equal(await clock.run(cancelling), 0);
+    assert.ok(waited() < 1600, `waited ${waited()} ms`);
+    assert.deepEqual(cancelledEntries, [], 'and leaves it to whoever settled it');
+  });
+
+  for (const [name, shows, settled] of /** @type {[string, Record<string, any>, any[]][]} */ ([
+    ['a fill', { status: 'FILLED', filledSize: 0.1 }, []],
+    ['a part fill', { status: 'CANCELLED', filledSize: 0.04 }, [['bid-1', 0.04]]],
+  ])) {
+    it(`books ${name} found during the wait once, also when the regular poll finds it first`, async (t) => {
+      const { clock, exec, fills, cancelledEntries, waited } = setup(t, { showsAfterMs: 1100, shows });
+      const cancelling = exec.cancelAllEntries({ confirmWhile: () => true });
+      await clock.advance(1200); // between two checks of the wait
+      await exec.checkPendingOrderFills();
+      assert.equal(fills.length, 1, 'the poll booked it');
+      await clock.run(cancelling);
+      assert.deepEqual(fills, [['bid-1', shows.filledSize]]);
+      assert.deepEqual(cancelledEntries, settled);
+      assert.ok(waited() < 1600, 'and stops waiting for a bid that is settled');
+      assert.equal(exec.getPendingCounts().entries, 0);
+    });
+
+    it(`books ${name} it finds itself once`, async (t) => {
+      const { clock, exec, fills, cancelledEntries, waited } = setup(t, { showsAfterMs: 1000, shows });
+      await clock.run(exec.cancelAllEntries({ confirmWhile: () => true }));
+      assert.ok(waited() < 1600, `waited ${waited()} ms`);
+      await exec.checkPendingOrderFills();
+      assert.deepEqual(fills, [['bid-1', shows.filledSize]]);
+      assert.deepEqual(cancelledEntries, settled);
+    });
+  }
+});
+
 describe('getPendingCounts — ladder_entry visibility (issue #107 M5)', () => {
   const adapter = makeAdapter({ status: 'OPEN' });
 

@@ -166,6 +166,9 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const RESTORED_STALE_MIN_MS = 5_000;
   // Fixed delay before re-running a stale check that left its entry resting (#2911).
   const STALE_RETRY_MS = 15_000;
+  // How long, and how often, cancelAllEntries checks for a caller that needs its cancels confirmed.
+  const ENTRY_CANCEL_CONFIRM_MS = 5_000;
+  const ENTRY_CANCEL_POLL_MS = 500;
   // Bumped by clearTimers so a stale check still in flight cannot re-arm afterwards.
   let timerGeneration = 0;
 
@@ -936,9 +939,14 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * the next restart's catch-up (issue #209 A).
    *
    * Continues on individual failures so every order is attempted.
+   *
+   * Each status is read once, unless `confirmWhile` is given: a cancel the
+   * exchange does not report yet is then checked again, for
+   * ENTRY_CANCEL_CONFIRM_MS over all orders and only while it returns true.
+   * @param {{confirmWhile?: () => boolean}} [options]
    * @returns {Promise<number>} Number of orders actually cancelled
    */
-  const cancelAllEntries = async () => {
+  const cancelAllEntries = async ({ confirmWhile } = {}) => {
     let cancelled = 0;
     let filled = 0;
     let failed = 0;
@@ -949,6 +957,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const results = await Promise.allSettled(
       entryOrders.map(([orderId]) => adapter.cancelOrder(orderId))
     );
+    const confirmBy = Date.now() + ENTRY_CANCEL_CONFIRM_MS;
 
     for (let index = 0; index < results.length; index++) {
       const result = results[index];
@@ -963,7 +972,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
       // Both acknowledged and refused cancels can race a fill. Only a
       // terminal status proves that this order can leave tracking.
-      const status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      let status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      while (confirmWhile?.() && Date.now() < confirmBy && pendingOrders.get(orderId) === order
+        && !isFilledStatus(status) && !isCancelledStatus(status)) {
+        await sleep(ENTRY_CANCEL_POLL_MS);
+        status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      }
       if (pendingOrders.get(orderId) !== order) continue;
 
       if (isFilledStatus(status)) {
