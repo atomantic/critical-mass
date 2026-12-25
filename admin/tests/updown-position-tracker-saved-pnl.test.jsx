@@ -88,3 +88,13 @@ it('keeps DestructiveConfirmation open with an inline alert when clearing fails'
   expect(screen.getByRole('dialog', { name: 'Clear position tracker?' })).toBeTruthy()
   expect(within(dialog).getByRole('alert').textContent).toContain('Disk busy')
 })
+
+it('closes DestructiveConfirmation if an external update clears the saved position', () => {
+  const { rerender } = render(<PositionTracker initialPosition={saved} currentPrice={101000} priceFresh />)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear tracker' }))
+  expect(screen.getByRole('dialog', { name: 'Clear position tracker?' })).toBeTruthy()
+
+  rerender(<PositionTracker initialPosition={null} currentPrice={101000} priceFresh />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})

@@ -134,7 +134,7 @@ function LadderPanel({
   const [previewError, setPreviewError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [placingLadder, setPlacingLadder] = useState(false)
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmKey, setConfirmKey] = useState(null)
   const placing = useRef(false)
   const [target, setTarget] = useState('')
   const targetRef = useRef('')
@@ -198,7 +198,7 @@ function LadderPanel({
 
   const clearPreview = () => {
     previewRequest.invalidate()
-    setConfirmOpen(false)
+    setConfirmKey(null)
     setPreview(null)
     setPreviewLoading(false)
     setPreviewError('')
@@ -284,13 +284,13 @@ function LadderPanel({
     } finally {
       placing.current = false
       setPlacingLadder(false)
-      setConfirmOpen(false)
+      setConfirmKey(null)
     }
   }
 
   const openPlaceConfirmation = () => {
     if (placing.current || !canPlace) return
-    setConfirmOpen(true)
+    setConfirmKey(draftKey)
   }
 
   const handleToggle = () => {
@@ -320,7 +320,7 @@ function LadderPanel({
   return (
     <>
       <PlaceLadderConfirmation
-        open={confirmOpen && hasLadderLevels}
+        open={confirmKey === draftKey && (canPlace || placingLadder)}
         busy={placingLadder}
         exchange={exchange}
         orderCount={ladderPreview?.levelCount ?? 0}
@@ -328,7 +328,7 @@ function LadderPanel({
         lowPrice={previewPrices.low}
         totalBudget={formatMoney(ladderPreview?.totalBudget)}
         targetPrice={floorPrice !== null && !Number.isNaN(floorPrice) ? formatPrice(floorPrice) : null}
-        onClose={() => { if (!placing.current) setConfirmOpen(false) }}
+        onClose={() => { if (!placing.current) setConfirmKey(null) }}
         onConfirm={handlePlaceLadder}
       />
       {(running || open) && (

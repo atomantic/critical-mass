@@ -1,12 +1,14 @@
 import React, { useState } from 'react'
 import { expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import {
   CancelLadderConfirmation, CollapseAllConfirmation, PlaceLadderConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from '../src/components/regime/RegimeActionConfirmations'
+import LadderPanel from '../src/components/regime/LadderPanel'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import DcaConvertDialog from '../src/components/regime/DcaConvertDialog'
 import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
+import { mockApi } from './fixtures/vitestApi'
 
 const preview = { merge: false, productId: 'ETH-USDC', existingBodies: 0, pending: 2, filled: 1, pendingBaseQty: 1, pendingCostBasis: 2000, totalBaseQty: 2, totalCostBasis: 4000 }
 const rollUp = { bodyId: 'b1', bodyLabel: 'one', targetLabel: 'two' }
@@ -70,6 +72,54 @@ it('Place Ladder shows order summary, optional target floor, and focuses Cancel 
   expect(dialog.textContent).toContain('$2,500.00')
   expect(dialog.textContent).toContain('$75,000.00')
   expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
+})
+
+const ladderConfig = {
+  productId: 'BTC-USD',
+  entryMode: 'ladder',
+  maxCycleBuys: 10,
+  ladderMaxAthDropPct: 80,
+  ladderMinSpacingPct: 0.5,
+  ladderSpacingMode: 'sqrt',
+  ladderSizeMode: 'fibonacci',
+}
+const ladderPreviewReply = {
+  success: true,
+  preview: { levels: [{ price: 90, sizeUsdc: 10, assetQty: 0.1 }], levelCount: 1, totalBudget: 10 },
+}
+const ladderProps = (running, config) => ({
+  quoteCurrency: 'USD',
+  config,
+  status: { isRunning: running, entryMode: 'ladder', config },
+  exchange: 'coinbase',
+  pairQuery: '?pair=BTC-USD',
+})
+
+it('LadderPanel closes Place Ladder confirmation if running turns false while open', async () => {
+  mockApi({ 'GET /api/coinbase/regime/preview-ladder?pair=BTC-USD': () => ladderPreviewReply })
+  const { rerender } = render(<LadderPanel {...ladderProps(true, ladderConfig)} />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' })) })
+  fireEvent.click(screen.getByRole('button', { name: 'Place 1 Order' }))
+  expect(screen.getByRole('dialog', { name: 'Place 1 ladder order?' })).toBeTruthy()
+
+  rerender(<LadderPanel {...ladderProps(false, ladderConfig)} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('LadderPanel does not auto-reopen Place Ladder confirmation after external config change and Refresh Preview', async () => {
+  mockApi({ 'GET /api/coinbase/regime/preview-ladder?pair=BTC-USD': () => ladderPreviewReply })
+  const { rerender } = render(<LadderPanel {...ladderProps(true, ladderConfig)} />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' })) })
+  fireEvent.click(screen.getByRole('button', { name: 'Place 1 Order' }))
+  expect(screen.getByRole('dialog', { name: 'Place 1 ladder order?' })).toBeTruthy()
+
+  const updatedConfig = { ...ladderConfig, ladderSpacingMode: 'linear' }
+  rerender(<LadderPanel {...ladderProps(true, updatedConfig)} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh Preview' })) })
+  expect(screen.getByRole('button', { name: 'Place 1 Order' }).disabled).toBe(false)
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('Roll Up confirms with the body id', () => {

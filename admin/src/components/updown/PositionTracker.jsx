@@ -15,6 +15,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   const [direction, setDirection] = useState('Up') // long-only perp
   const [saving, setSaving] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const clearingRef = useRef(false)
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [savedPosition, setSavedPosition] = useState(null)
   const [error, setError] = useState('')
@@ -35,6 +36,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       }
       prevPositionRef.current = null
       setSavedPosition(null)
+      if (!clearingRef.current) setConfirmClearOpen(false)
       return
     }
     const key = `${initialPosition.entryPrice}-${initialPosition.contracts}-${initialPosition.direction}`
@@ -103,6 +105,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   }
 
   const handleClear = async () => {
+    clearingRef.current = true
     setClearing(true)
     setFieldErrors({})
     setError('')
@@ -122,6 +125,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       setError(message)
       throw new Error(message, { cause: err })
     } finally {
+      clearingRef.current = false
       setClearing(false)
     }
   }
