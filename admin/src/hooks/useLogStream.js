@@ -85,7 +85,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     const socket = getRealtimeClient()
 
     const handleLine = (data) => {
-      if (data.processName !== processName) return
+      if (!data || data.processName !== processName) return
       nextIdRef.current += 1
       // Stable per-line id: the row key, so React keeps existing DOM rows
       // instead of re-rendering every row when the buffer shifts.
@@ -97,6 +97,17 @@ export function useLogStream(processName, { lines = 500 } = {}) {
         type: data.type,
         timestamp: data.timestamp,
       })
+      if (flushTimerRef.current == null) {
+        flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)
+      }
+    }
+
+    const handleBatch = (data) => {
+      if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
+      for (const line of data.lines) {
+        nextIdRef.current += 1
+        pendingRef.current.push({ id: nextIdRef.current, line, type: data.type, timestamp: data.timestamp })
+      }
       if (flushTimerRef.current == null) {
         flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)
       }
@@ -162,6 +173,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       }
     }
 
+    socket.on('logs:batch', handleBatch)
     socket.on('logs:line', handleLine)
     socket.on('logs:subscribed', handleSubscribed)
     socket.on('logs:unsubscribed', handleUnsubscribed)
@@ -184,6 +196,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       }
       pendingRef.current = []
       socket.emit('logs:unsubscribe')
+      socket.off('logs:batch', handleBatch)
       socket.off('logs:line', handleLine)
       socket.off('logs:subscribed', handleSubscribed)
       socket.off('logs:unsubscribed', handleUnsubscribed)
