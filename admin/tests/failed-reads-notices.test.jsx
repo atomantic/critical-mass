@@ -107,7 +107,7 @@ it('regime dashboard presets failure surfaces an error, and retry() reloads pres
 it('aggressiveness control shows Presets unavailable with Retry', () => {
   const retry = vi.fn()
   render(<AggressivenessControl config={{}} exchange="coinbase" pairQuery="" onConfigUpdate={vi.fn()} presets={null} presetsError="Presets unavailable (HTTP 500)" retryPresets={retry} />)
-  expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Presets unavailable'))).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('Presets unavailable')
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(retry).toHaveBeenCalled()
 })

@@ -240,9 +240,8 @@ describe('ManualTrades visible Start Date label, recovery input error, and Statu
     dateInput.focus()
     fireEvent.click(fetchBtn)
 
-    const alerts = () => screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')
-    await waitFor(() => expect(alerts()).toHaveLength(1))
-    expect(alerts()[0].textContent).toContain('Exchange rate limited')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Exchange rate limited')
     expect(document.activeElement).toBe(dateInput)
   })
 
@@ -276,9 +275,7 @@ describe('ManualTrades visible Start Date label, recovery input error, and Statu
     fireEvent.change(priceInput, { target: { value: '99999' } })
     fireEvent.click(screen.getByRole('button', { name: 'Place Recovery Buy' }))
 
-    const alerts = () => screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')
-    await waitFor(() => expect(alerts()).toHaveLength(1))
-    const alert = alerts()[0]
+    const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Limit price must be below market')
     expect(priceInput.getAttribute('aria-invalid')).toBe('true')
     expect(priceInput.getAttribute('aria-describedby')).toBe('recovery-trade-9-error')
@@ -309,13 +306,13 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
     renderWithToasts(<Providers />)
     const testBtn = await screen.findByRole('button', { name: 'Test' })
     fireEvent.click(testBtn)
-    const statuses = () => screen.queryAllByRole('status').filter(el => el.dataset.testid !== 'toast-live-polite')
-    await waitFor(() => expect(statuses().some(el => el.textContent.includes('Available (1.2)'))).toBe(true))
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('Available (1.2)')
 
     succeed = false
     fireEvent.click(testBtn)
-    const alerts = () => screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')
-    await waitFor(() => expect(alerts().some(el => el.textContent.includes('Connection refused'))).toBe(true))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Connection refused')
   })
 
   it('renders KeysConfig loadError banner with role="alert"', async () => {
@@ -351,7 +348,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
 
     fail = true
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-    const alert = screen.getAllByRole('alert').find(el => el.dataset.testid !== 'toast-live-assertive')
+    const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Settings may be out of date')
     expect(within(alert).getByRole('button', { name: 'Refresh' })).toBeTruthy()
   })

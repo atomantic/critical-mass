@@ -1,6 +1,6 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
@@ -13,9 +13,7 @@ it('shows a failed manual-trades read without also claiming no trades are tracke
   mockApi(['GET /api/coinbase/regime/manual-trades?pair=BTC-USDC'], async () => Response.json({ success: false, error: 'Engine unavailable' }, { status: 503 }))
   render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
 
-  await waitFor(() => {
-    expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Engine unavailable'))).toBe(true)
-  })
+  expect((await screen.findByRole('alert')).textContent).toContain('Engine unavailable')
   expect(screen.queryByText('No manual trades tracked yet.')).toBeNull()
 })
 
@@ -35,7 +33,7 @@ it('reports a rejected dismissal and keeps the order listed', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
 
-  expect(await within(screen.getByTestId('toast-stack')).findByText(/Could not dismiss order sell-ord\.\.\.: Engine not running/)).toBeTruthy()
+  expect(await screen.findByText(/Could not dismiss order sell-ord\.\.\.: Engine not running/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
 })
 

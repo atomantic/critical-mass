@@ -53,7 +53,7 @@ it('keeps the last good list on screen when a refresh fails', async () => {
   expect(screen.getByText('Completed')).toBeTruthy()
   fail = true
   await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Refresh' })) })
-  expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Engine unavailable'))).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('Engine unavailable')
   expect(screen.getByText('Completed')).toBeTruthy()
 })
 
@@ -79,14 +79,13 @@ it('flags an invalid recovery price on the field and clears it on the next edit'
   change('Recovery Buy Limit Price (USDC)', '0')
   click('Import & Place Buy')
   const price = screen.getByLabelText('Recovery Buy Limit Price (USDC)')
-  const componentAlerts = () => screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')
-  expect(componentAlerts()[0].textContent).toBe('Recovery buy price must be a positive number')
+  expect(screen.getByRole('alert').textContent).toBe('Recovery buy price must be a positive number')
   expect(price.getAttribute('aria-invalid')).toBe('true')
   expect(price.getAttribute('aria-describedby')).toBe('manual-trade-import-error')
   expect(posts(api, 'manual-trade')).toHaveLength(0)
 
   change('Recovery Buy Limit Price (USDC)', '2.3')
-  expect(componentAlerts()).toHaveLength(0)
+  expect(screen.queryByRole('alert')).toBeNull()
   expect(price.getAttribute('aria-invalid')).toBe('false')
 })
 
@@ -264,7 +263,7 @@ it('reports a recovery that fails while the section is collapsed and keeps its f
   expect(document.getElementById('manual-trades-content')).toBeNull()
   await act(async () => { pending.resolve(Response.json({ success: false, error: 'INSUFFICIENT_FUNDS' }, { status: 400 })) })
   await act(async () => { click(/Manual Trades/) })
-  expect(screen.getAllByRole('alert').some(el => /INSUFFICIENT_FUNDS/.test(el.textContent))).toBe(true)
+  expect(screen.getByRole('alert').textContent).toMatch(/INSUFFICIENT_FUNDS/)
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
 })
 

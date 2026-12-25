@@ -46,8 +46,8 @@ function expectInput(method) {
 }
 
 async function expectRetained({ calls, path, submit }, method, title, message) {
-  const notice = await within(screen.getByTestId('toast-stack')).findByText(title)
-  const toast = within(notice.closest('[data-toast-card]'))
+  const notice = await screen.findByText(title)
+  const toast = within(notice.closest('[role="alert"]'))
   expect(toast.getByText(message)).toBeTruthy()
   expectInput(method)
   expect(submit.disabled).toBe(false)
@@ -92,8 +92,7 @@ describe('Trade History mutation integration (#336)', () => {
       expect(calls.map(call => [call.method, new URL(call.url).pathname])).toEqual([
         ['GET', tradesPath], [method, path], ['GET', tradesPath],
       ])
-      expect(screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')).toHaveLength(0)
-      expect(screen.getByTestId('toast-live-assertive').textContent).toBe('')
+      expect(screen.queryByRole('alert')).toBeNull()
       if (method === 'DELETE') {
         expect(screen.queryByRole('dialog')).toBeNull()
         expectInput(method)
@@ -120,7 +119,7 @@ describe('Trade History mutation integration (#336)', () => {
     fireEvent.change(field('Cost (Open)'), { target: { value: '12abc' } })
     fireEvent.click(submit)
     await waitFor(() => expect(field('Cost (Open)').getAttribute('aria-invalid')).toBe('true'))
-    expect(screen.getAllByRole('alert').some(el => /Enter a finite number or sum/.test(el.textContent))).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/Enter a finite number or sum/)
     expect(screen.getByText('New Trade')).toBeTruthy()
     expect(submit.disabled).toBe(false)
     expect(calls.map(call => call.method)).toEqual(['GET'])

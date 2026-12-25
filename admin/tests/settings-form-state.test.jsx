@@ -1,6 +1,6 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import KeysConfig from '../src/components/KeysConfig'
 import NotificationsConfig from '../src/components/NotificationsConfig'
@@ -134,7 +134,7 @@ describe('KeysConfig Test Connection', () => {
     fireEvent.change(screen.getByLabelText('API Secret'), { target: { value: 'retry-secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
 
-    await within(screen.getByTestId('toast-stack')).findByText(/Rejected/)
+    await screen.findByText(/Rejected/)
     expect(screen.getByLabelText('API Key').value).toBe('retry-key')
     expect(screen.getByLabelText('API Secret').value).toBe('retry-secret')
     expect(screen.getByRole('button', { name: 'Save Keys' }).disabled).toBe(false)

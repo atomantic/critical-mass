@@ -2,7 +2,6 @@ import { memo, useState } from 'react'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
 import LoadingState from '../ui/LoadingState'
-import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { formatAsset, formatQuote, formatQuotePrice } from '../../utils/format.mjs'
 import { plural } from '../../utils/plural.mjs'
@@ -121,11 +120,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
             <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />
             <HalfSummary title="Kept TP (pricier buys)" half={plan?.kept} quoteCurrency={quoteCurrency} asset={asset} />
           </div>
-          {plan?.error && (
-            <StatusAlert variant="inline" tone="warning" className="text-xs mt-2">
-              {plan.error} — move the line.
-            </StatusAlert>
-          )}
+          {plan?.error && <p className="text-yellow-300 text-xs mt-2">{plan.error} — move the line.</p>}
           <p className="text-gray-400 text-xs mt-2">
             Both TPs start at these automatic targets and stay there until you change them with ✎.
           </p>

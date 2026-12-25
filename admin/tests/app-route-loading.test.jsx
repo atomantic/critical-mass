@@ -109,7 +109,7 @@ it('recovers from a failed route with Try again in-place reset, logging, and a R
   try {
     mount('/')
     await screen.findByText('This page could not be loaded.')
-    expect(screen.getAllByRole('alert').some(el => el.textContent.includes('This page could not be loaded.'))).toBe(true)
+    expect(screen.getByRole('alert')).toBeTruthy()
     expect(consoleError).toHaveBeenCalledWith(
       expect.stringContaining('[RouteErrorBoundary] Route failed:'),
       expect.any(Error),
@@ -135,7 +135,7 @@ it('catches shell component crashes in ShellErrorBoundary and recovers via Try a
   mocks.alertBanner.mode = 'throw'
   mount('/')
   expect(await screen.findByText('Critical Mass hit an unexpected error.')).toBeTruthy()
-  expect(screen.getAllByRole('alert').some(el => el.textContent.includes('Critical Mass hit an unexpected error.'))).toBe(true)
+  expect(screen.getByRole('alert')).toBeTruthy()
   expect(consoleError).toHaveBeenCalledWith(
     expect.stringContaining('[ShellErrorBoundary] Application shell failed:'),
     expect.any(Error),

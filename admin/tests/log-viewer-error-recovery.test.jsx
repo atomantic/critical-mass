@@ -32,14 +32,14 @@ describe('LogViewer error recovery and flush confirmation', () => {
 
     act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass-coinbase' }))
 
-    const alert = screen.getAllByRole('alert').find(el => el.dataset.testid !== 'toast-live-assertive')
+    const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain('Error: Invalid process: critical-mass-coinbase')
     const retryButton = within(alert).getByRole('button', { name: 'Retry' })
     expect(retryButton.disabled).toBe(false)
 
     fireEvent.click(retryButton)
     expect(subscribeFrames()).toHaveLength(2)
-    expect(screen.queryAllByRole('alert').filter(el => el.dataset.testid !== 'toast-live-assertive')).toHaveLength(0)
+    expect(screen.queryByRole('alert')).toBeNull()
 
     act(() => socket.emit('logs:subscribed', { processName: 'critical-mass-coinbase' }))
     expect(screen.getByText('Streaming')).toBeTruthy()
@@ -60,7 +60,7 @@ describe('LogViewer error recovery and flush confirmation', () => {
     act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass' }))
 
     expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
-    expect(within(screen.getByTestId('toast-stack')).getByText(/Failed to flush logs for critical-mass: Invalid process: critical-mass/)).toBeTruthy()
+    expect(screen.getByText(/Failed to flush logs for critical-mass: Invalid process: critical-mass/)).toBeTruthy()
   })
 
   it('opens ConfirmDialog naming the process on Flush, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {

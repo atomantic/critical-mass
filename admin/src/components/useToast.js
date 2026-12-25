@@ -5,7 +5,6 @@ import { createContext, useContext, useCallback } from 'react'
 export const ToastContext = createContext({
   addToast: () => null,
   removeToast: () => {},
-  clearToasts: () => {},
 })
 
 export const useToast = () => useContext(ToastContext)
@@ -17,8 +16,7 @@ export const useToast = () => useContext(ToastContext)
  *   - Toast (useToast / useNotify): the RESULT of an action the operator just
  *     took -- save/delete/create/test succeeded, or failed transiently. Toasts
  *     render in a fixed corner, so they are visible even when the button sat at
- *     the bottom of a long form. Toasts stay until dismissed by default; the
- *     stack header provides "Dismiss all" and an opt-in auto-dismiss toggle.
+ *     the bottom of a long form. Errors stay until dismissed; others auto-close.
  *   - Inline, next to the field/form: validation errors and persistent states
  *     the operator must fix or keep seeing (bad input, load failures that
  *     replace the page body, "not configured", per-row status).

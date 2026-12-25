@@ -30,7 +30,7 @@ const place = () => queryButton(/^Place \d+ Orders?$/)
 const payloads = calls => Promise.all(calls.filter(request => request.method === 'PUT').map(request => request.clone().json()))
 const rebuilds = calls => calls.filter(request => request.method === 'POST')
 const previews = calls => calls.filter(request => new URL(request.url).pathname.endsWith('/preview-ladder'))
-const findToast = label => within(screen.getByTestId('toast-stack')).getByText(label).closest('[data-toast-card]')
+const findToast = label => screen.getByText(label).closest('[role="alert"]')
 const invalid = body => Response.json(body, { status: 400 })
 
 function LadderWithToasts({ config, status, onSingleOrders }) {
@@ -123,16 +123,16 @@ describe('RegimeDashboard expanded operational forms', () => {
   it('reports the server-applied deposited and max values in the success toast (#701)', async () => {
     await mount()
     await adjustCapital('750')
-    const toast = findToast(/deposited: \$1,250\.00, max: \$1,250\.00/)
+    const toast = screen.getByRole('alert')
     expect(toast.className).toMatch(/green/)
-    expect(screen.getByTestId('toast-live-polite').textContent).toMatch(/deposited: \$1,250\.00, max: \$1,250\.00/)
+    expect(toast.textContent).toMatch(/deposited: \$1,250\.00, max: \$1,250\.00/)
   })
 
   it('reads the applied capital from the nested config.regime of the reply, not from what was sent', async () => {
     const { routes } = await mount()
     routes[putConfig] = { ...applied, config: { regime: { depositedCapital: 1300, maxUsdcDeployed: 1100 } } }
     await adjustCapital('750')
-    expect(findToast(/deposited: \$1,300\.00, max: \$1,100\.00/)).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toMatch(/deposited: \$1,300\.00, max: \$1,100\.00/)
   })
 
   it('opens Rebuild Ladder with distinct label targets and saves a spacing selection', async () => {
@@ -275,7 +275,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     routes[putConfig] = invalid({ success: false, errors: ['bad'] })
     change('Size Mode', 'linear')
     await act(async () => { click('Save') })
-    expect(screen.getAllByRole('alert').some(el => el.textContent.includes('bad'))).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('bad')
     expect(place()).toBeNull()
     expect(screen.getByLabelText('Size Mode').value).toBe('linear')
     routes[putConfig] = applied
@@ -290,7 +290,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     change('Size Mode', 'linear')
     await act(async () => { click('Save') })
     expect(place().disabled).toBe(true)
-    expect(screen.getAllByRole('alert').some(el => /did not apply/.test(el.textContent))).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/did not apply/)
   })
 
   it('blocks preview and save for invalid text and never saves on blur', async () => {

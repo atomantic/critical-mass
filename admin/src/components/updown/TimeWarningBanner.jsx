@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { formatDuration } from '../../utils/format.mjs'
 import { Clock } from '../icons'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
-import StatusAlert from '../ui/StatusAlert'
 import useMotionPaused from '../../hooks/useMotionPaused'
 
 // Warning zone thresholds (must match signal-engine.js)
@@ -68,12 +67,11 @@ export default function TimeWarningBanner({ timeRemaining, expiry }) {
     return (
       <>
         {liveRegion}
-        <StatusAlert
-          tone="warning"
-          icon={<Clock size={16} className="text-yellow-400" aria-hidden="true" />}
-          title="Contract has expired"
-          description="Signals are not expiry-gated until you set the contract you are trading in Contract Setup."
-        />
+        <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-3 flex items-center gap-3">
+          {/* eslint-disable-next-line no-restricted-syntax -- icon-only element */}
+          <Clock size={16} className="text-gray-500" aria-hidden="true" />
+          <span className="text-sm text-gray-400">Contract has expired — signals are not expiry-gated until you set the contract you are trading in Contract Setup</span>
+        </div>
       </>
     )
   }
