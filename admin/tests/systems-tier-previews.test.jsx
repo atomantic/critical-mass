@@ -105,6 +105,14 @@ it('keeps the Preview button that shows the body in the showcase', () => {
   for (const tier of TIER_ORDER) expect(screen.getByRole('button', { name: `Preview ${tier.replace('_', ' ')}` })).toBeTruthy()
 })
 
+it('renders the 9-item body-type legend in a 2-column mobile grid without truncate', () => {
+  const { container } = render(<Systems />)
+  const legendGrid = container.querySelector('.grid-cols-2.sm\\:grid-cols-5.lg\\:grid-cols-9')
+  expect(legendGrid).toBeTruthy()
+  expect(legendGrid.children).toHaveLength(TIER_ORDER.length)
+  expect(legendGrid.querySelector('.truncate')).toBeNull()
+})
+
 it('handles WebGL context loss and restoration on the showcase canvas while keeping CelestialDataTable accessible', () => {
   const { container } = render(<Systems />)
   const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })

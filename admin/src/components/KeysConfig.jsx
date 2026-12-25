@@ -13,8 +13,8 @@ import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
-
-const EXCHANGE_DISPLAY_NAMES = { coinbase: 'Coinbase', gemini: 'Gemini', cryptocom: 'Crypto.com' }
+import { useUnsavedChanges } from '../lib/routerContext'
+import { formatExchangeName } from './exchangeStyles'
 
 function getConnectionResult(testResult, exchangeName) {
   if (!testResult) return null
@@ -87,7 +87,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const [statusAnnouncement, setStatusAnnouncement] = useState('')
   const [alertAnnouncement, setAlertAnnouncement] = useState('')
 
-  const exchangeName = EXCHANGE_DISPLAY_NAMES[exchange] || exchange
+  const exchangeName = formatExchangeName(exchange)
   const connectionResult = getConnectionResult(testResult, exchangeName)
   const config = EXCHANGE_FIELD_CONFIGS[exchange] || {
     title: `${exchangeName} API`,
@@ -200,6 +200,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   // A partial draft must never silently fall back to the saved credentials.
   const hasTypedKeys = config.fields.some(f => keys[f.key]?.trim())
   const canTest = hasTypedKeys ? hasAllFields : configured
+  useUnsavedChanges(hasTypedKeys || saving)
 
   const handleDiscard = () => {
     if (writePendingRef.current) return

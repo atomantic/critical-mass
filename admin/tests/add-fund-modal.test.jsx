@@ -6,12 +6,16 @@ import { mockApi } from './fixtures/vitestApi'
 
 
 
-it('offers every supported exchange and selects the first exchange on a fresh install', () => {
+it('offers every supported exchange with human-readable labels and selects the first exchange on a fresh install', () => {
   render(<AddFundModal open exchanges={[]} />)
 
-  expect(screen.getAllByRole('option').map(option => option.value)).toEqual(['coinbase', 'gemini', 'cryptocom'])
+  const options = screen.getAllByRole('option')
+  expect(options.map(option => option.value)).toEqual(['coinbase', 'gemini', 'cryptocom'])
+  expect(options.map(option => option.textContent)).toEqual(['Coinbase', 'Gemini', 'Crypto.com'])
   expect(screen.getByLabelText('Exchange').value).toBe('coinbase')
   expect(screen.getByLabelText('Pair').value).toBe('BTC-USDC')
+  const capitalHint = screen.getByText(/Seeds deposited capital and max deployed for this fund/)
+  expect(capitalHint.querySelector('.font-mono')).toBeNull()
 })
 
 it.each([
@@ -70,5 +74,44 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   expect(fetchMock).toHaveBeenCalledTimes(1)
 
   await act(async () => refresh.resolve())
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('closes immediately on Escape or backdrop click when unmodified, and prompts when dirty', () => {
+  function Modal() {
+    const [open, setOpen] = useState(true)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Reopen</button>
+        <AddFundModal open={open} exchanges={[]} onClose={() => setOpen(false)} />
+      </>
+    )
+  }
+  render(<Modal />)
+
+  // Unmodified: backdrop click closes immediately
+  fireEvent.click(screen.getByRole('dialog', { name: 'Add Fund' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // Reopen and modify Pair
+  fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+  const dialog = screen.getByRole('dialog', { name: 'Add Fund' })
+  fireEvent.change(screen.getByLabelText('Pair'), { target: { value: 'ETH-USDC' } })
+
+  // Escape prompts before closing
+  const cancelEvent = new Event('cancel', { cancelable: true })
+  act(() => { dialog.dispatchEvent(cancelEvent) })
+  expect(cancelEvent.defaultPrevented).toBe(true)
+  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+
+  // Keep Editing keeps modal open with modified value
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  expect(screen.getByLabelText('Pair').value).toBe('ETH-USDC')
+
+  // Backdrop click also prompts, and Discard Changes closes
+  fireEvent.click(dialog)
+  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
   expect(screen.queryByRole('dialog')).toBeNull()
 })

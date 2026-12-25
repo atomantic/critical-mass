@@ -134,4 +134,47 @@ describe('Sentinel dashboard Force Poll', () => {
     const alertCallsAfter = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
     expect(alertCallsAfter).toBe(alertCallsBefore)
   })
+
+  it('shows setup guidance when no RSS feeds are configured and no alerts exist', async () => {
+    mockApi([
+      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/status',
+    ], async (url) => {
+      if (url === '/api/sentinel/status') return jsonReply({ running: false, config: { ...baseConfig, feeds: [], enabled: false } })
+      return jsonReply({ items: [] })
+    })
+
+    render(<SentinelDashboard />)
+    expect(await screen.findByText('No alerts yet')).toBeTruthy()
+    expect(screen.getByText('Add at least one RSS feed above and enable the service to start monitoring.')).toBeTruthy()
+  })
+
+  it('shows disabled-service empty state with an inline Enable service button when feeds exist and service is disabled', async () => {
+    let enabled = false
+    const api = mockApi([
+      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/status',
+      'PUT /api/sentinel/config',
+    ], async (url, options) => {
+      if (url === '/api/sentinel/config' && options?.method === 'PUT') {
+        enabled = JSON.parse(options.body).enabled
+        return jsonReply({ config: { ...baseConfig, enabled } })
+      }
+      if (url === '/api/sentinel/status') return jsonReply({ running: enabled, config: { ...baseConfig, enabled } })
+      return jsonReply({ items: [] })
+    })
+
+    render(<SentinelDashboard />)
+    const emptyHeading = await screen.findByText('No alerts yet — service is disabled')
+    expect(screen.getByText('1 RSS feed configured. Enable the service to start polling for alerts.')).toBeTruthy()
+
+    const emptyPanel = emptyHeading.parentElement
+    const enableBtn = emptyPanel.querySelector('button')
+    expect(enableBtn?.textContent).toBe('Enable service')
+    fireEvent.click(enableBtn)
+
+    await screen.findByText('News Sentinel is monitoring your configured feeds. Matching alerts will appear here.')
+    expect(enabled).toBe(true)
+    expect(api.calls.some(c => new URL(c.url).pathname === '/api/sentinel/config' && c.method === 'PUT')).toBe(true)
+  })
 })

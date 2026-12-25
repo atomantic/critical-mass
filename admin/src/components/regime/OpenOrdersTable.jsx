@@ -1,4 +1,5 @@
 import LoadingState from '../ui/LoadingState'
+import EmptyState from '../ui/EmptyState'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
@@ -40,6 +41,7 @@ function OpenOrdersTable({
   asset,
   isRunning,
   openSearchId,
+  onClearSearch,
   setTpEditModal,
   setRollUpConfirm,
   setSplitTp,
@@ -62,7 +64,7 @@ function OpenOrdersTable({
   }
 
   if (pendingOrdersList.length === 0 && celestialBodies.every(b => b.tpOrderId)) {
-    return <div className="text-gray-400 text-sm text-center py-4">No open orders</div>
+    return <EmptyState title="No open orders" className="py-4" />
   }
 
   const renderTpEditBtn = (order, mode) => {
@@ -102,7 +104,8 @@ function OpenOrdersTable({
   const bodyTpOrders = ordersWithCalcs.filter(o => o.type === 'body_tp' || o.type === 'satellite_tp')
   const highestBodyTpPrice = bodyTpOrders.reduce((max, o) => Math.max(max, o.price || 0), 0)
 
-  const openFilter = openSearchId.toLowerCase()
+  const trimmedSearch = openSearchId.trim()
+  const openFilter = trimmedSearch.toLowerCase()
   const matchesOpenSearch = (order) => {
     if (!openFilter) return true
     if (order.orderId?.toLowerCase().includes(openFilter)) return true
@@ -116,6 +119,21 @@ function OpenOrdersTable({
   const sellOrders = sellRows.filter(o => !isUncovered(o))
   const uncoveredCount = sellRows.length - sellOrders.length
   const entryOrders = ordersWithCalcs.filter(o => isEntry(o) && matchesOpenSearch(o))
+
+  if (sellRows.length === 0 && entryOrders.length === 0) {
+    if (trimmedSearch) {
+      return (
+        <EmptyState
+          title={`No open orders matching "${trimmedSearch}"`}
+          description="Try a different order ID or clear the filter to view all open orders."
+          actionLabel={onClearSearch ? 'Clear filter' : undefined}
+          onAction={onClearSearch}
+          className="py-6"
+        />
+      )
+    }
+    return <EmptyState title="No open orders" className="py-4" />
+  }
 
   // Sell order totals (resting orders only)
   const totalSellSize = sellOrders.reduce((sum, o) => sum + (o.size || 0), 0)

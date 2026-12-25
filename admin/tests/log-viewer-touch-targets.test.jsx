@@ -23,12 +23,12 @@ it('labels fund logs as the shared exchange engine stream without changing the p
   expect(stream.processName).toBe('critical-mass-coinbase')
 })
 
-it('keeps the process-name connection state for gateway logs', () => {
+it('uses a plain Gateway label for the gateway connecting state', () => {
   stream.terminal = null
   render(<LogViewer processName="critical-mass" />)
 
   expect(screen.queryByRole('heading', { name: 'Exchange Engine Logs' })).toBeNull()
-  expect(screen.getByText('Connecting to critical-mass...')).toBeTruthy()
+  expect(screen.getByText('Connecting to Gateway logs...')).toBeTruthy()
 })
 
 it('gives the LogViewer toolbar buttons touch-sized targets that reset only for fine pointers on desktop', () => {

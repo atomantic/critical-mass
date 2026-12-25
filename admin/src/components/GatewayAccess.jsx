@@ -5,6 +5,7 @@ import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { FormInput } from './ui/FormControls'
 import { useState } from 'react'
 import { Link } from '../lib/router'
+import { useUnsavedChanges } from '../lib/routerContext'
 import { KeyRound, RotateCcw, ScrollText } from './icons'
 import { apiDelete, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
@@ -19,6 +20,7 @@ export default function GatewayAccess() {
   const notify = useNotify()
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  useUnsavedChanges(!signingOut && Boolean(currentPassword || password || confirm || saving))
 
   const handleRestart = async () => {
     const res = await apiPost('/api/gateway/restart')

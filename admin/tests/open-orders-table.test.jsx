@@ -146,6 +146,30 @@ describe('OpenOrdersTable', () => {
     expect(screen.getByText('ladder-buy-1')).toBeTruthy()
   })
 
+  it('renders EmptyState with a working Clear filter action when openSearchId matches no rows', () => {
+    const onClearSearch = vi.fn()
+    render(<OpenOrdersTable {...baseProps({
+      pendingOrdersList: [sellOrder, entryOrder],
+      openSearchId: 'does-not-exist',
+      onClearSearch,
+    })} />)
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('No open orders matching "does-not-exist"')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(onClearSearch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps uncovered bodies visible instead of EmptyState even when openSearchId matches nothing', () => {
+    render(<OpenOrdersTable {...baseProps({
+      pendingOrdersList: [entryOrder],
+      celestialBodies: [uncovered],
+      openSearchId: 'does-not-exist',
+      onClearSearch: vi.fn(),
+    })} />)
+    expect(screen.queryByText(/No open orders matching/)).toBeNull()
+    expect(screen.getByText('1 body without a sell order')).toBeTruthy()
+  })
+
   it('wraps the Entry Orders table in its own overflow-x-auto container so wide rows scroll', () => {
     render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [sellOrder, entryOrder] })} />)
     const entryTable = screen.getAllByRole('table').find(t => t.textContent.includes('entry-buy-1'))

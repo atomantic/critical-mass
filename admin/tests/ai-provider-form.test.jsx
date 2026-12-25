@@ -202,3 +202,36 @@ it('prompts for a new API key when the stored endpoint of a keyed provider canno
   })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+it('closes an unmodified ProviderForm immediately and prompts on Escape or backdrop click when dirty', async () => {
+  stubProviders({})
+  render(<Providers />)
+
+  // Unmodified: backdrop click closes immediately
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  fireEvent.click(screen.getByRole('dialog', { name: 'Add Provider' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // Reopen and type into Name
+  fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+  const dialogEl = screen.getByRole('dialog', { name: 'Add Provider' })
+  const dialog = within(dialogEl)
+  change(dialog, 'Name *', 'Unsaved provider')
+
+  // Escape prompts before closing
+  const cancelEvent = new Event('cancel', { cancelable: true })
+  dialogEl.dispatchEvent(cancelEvent)
+  expect(cancelEvent.defaultPrevented).toBe(true)
+  expect(await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+
+  // Keep Editing preserves input
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  expect(dialog.getByLabelText('Name *').value).toBe('Unsaved provider')
+
+  // Backdrop click prompts, and Discard Changes closes
+  fireEvent.click(dialogEl)
+  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
