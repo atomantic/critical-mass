@@ -184,4 +184,4 @@ const validateLedger = (ledger) => {
   return errs;
 };
 
-module.exports = { reconcile, validateTradeRecord, validateLedger, IMPORT_FIELDS };
+module.exports = { reconcile, validateTradeRecord, validateLedger };

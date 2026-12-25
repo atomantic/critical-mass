@@ -182,7 +182,6 @@ module.exports = {
   sellProceeds,
   settlementProceeds,
   expiryMs,
-  appOrderKey,
   validateAppOrder,
   deriveCycles,
   parseOrderHistory,

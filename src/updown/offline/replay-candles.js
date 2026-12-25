@@ -53,4 +53,4 @@ const seedCompletedCandles = (
   }
 }
 
-module.exports = { TF_MS, findLastIndex, seedCompletedCandles }
+module.exports = { TF_MS, seedCompletedCandles }

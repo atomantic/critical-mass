@@ -569,7 +569,5 @@ module.exports = Object.assign(registerUpdownRoutes, {
   readBodyWithLimit,
   MAX_SCREENSHOT_BYTES,
   buildIndicatorTimeframeHeatmap,
-  parseFiniteNumber,
-  parseBoughtAt,
   sanitizeExtractedFields,
 });
