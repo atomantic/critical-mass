@@ -19,6 +19,7 @@ const {
   inspectBackup,
 } = require('../backup/backup-service');
 const { createContextLogger } = require('../logger');
+const { resetNotifierStateCache } = require('../gateway/daily-summary');
 const { performRestore } = require('../backup/restore-coordinator');
 const { drainPendingWrites } = require('../storage/pending-writes');
 const { validateConfigUpdate } = require('../schema-validate');
@@ -304,6 +305,7 @@ module.exports = (app, deps) => {
       createRecoveryPoint,
       invalidateCaches: () => {
         invalidateConfigCache();
+        resetNotifierStateCache();
         // Reseeding is network work — kick it off, don't hold the lock on it.
         candleCache?.invalidate();
       },

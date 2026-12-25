@@ -28,7 +28,7 @@ const {
   computeDailySummaryDelay,
   CRITICAL_EVENTS,
 } = require('../src/gateway/notifier');
-const { STATE_FILE, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
+const { STATE_FILE, readNotifierState, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
 
 const { existsSync: realExistsSync, readFileSync: realReadFileSync } = fs;
 
@@ -1157,6 +1157,26 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     notifier = createNotifier();
     notifier.start();
     assert.equal(notifier.getStats().queueDepth, 200);
+  });
+
+  it('clones the held array when updating cached notifier state so later holds do not mutate snapshots', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    stubFetch();
+
+    notifier = createNotifier();
+    notifier.start();
+
+    emit('buy_filled', 'FIRST');
+    const firstSnapshot = readNotifierState().held;
+    assert.equal(firstSnapshot.length, 1);
+
+    emit('buy_filled', 'SECOND');
+    const secondSnapshot = readNotifierState().held;
+    assert.notEqual(secondSnapshot, firstSnapshot);
+    assert.equal(firstSnapshot.length, 1, 'prior snapshot must not be mutated by later holds');
+    assert.equal(secondSnapshot.length, 2);
   });
 
   it('handles async disk write errors during quiet-hours hold without crashing stop()', async (t) => {

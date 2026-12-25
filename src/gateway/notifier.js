@@ -446,7 +446,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       });
     };
     try {
-      updateNotifierState({ held, heldDropped }, { onError });
+      updateNotifierState({ held: [...held], heldDropped }, { onError });
     } catch (err) {
       onError(err instanceof Error ? err : new Error(String(err)));
     }
