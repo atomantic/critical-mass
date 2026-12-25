@@ -72,6 +72,40 @@ const simulateRestart = () => {
   placementIntents.savePlacementIntents(intents, EXCHANGE, PAIR);
 };
 
+/**
+ * Inject ENOSPC on placement-intent disk writes (both async `atomicWrite` via
+ * `fs.promises.open(..., 'wx') -> handle.writeFile` and sync `atomicWriteSync`
+ * via `fs.writeFileSync`). Optionally lets the first write succeed and allows
+ * recovery via `heal()`.
+ * @param {{allowFirst?: boolean}} [options]
+ */
+const failIntentWrites = ({ allowFirst = false } = {}) => {
+  const originalOpen = fs.promises.open.bind(fs.promises);
+  const originalWriteFileSync = fs.writeFileSync.bind(fs);
+  let writeCalls = 0;
+  let healed = false;
+  const shouldFail = () => {
+    writeCalls += 1;
+    return !healed && !(allowFirst && writeCalls === 1);
+  };
+  mock.method(fs.promises, 'open', async (filePath, flags, mode) => {
+    const handle = await originalOpen(filePath, flags, mode);
+    if (flags === 'wx') {
+      const originalHandleWriteFile = handle.writeFile.bind(handle);
+      handle.writeFile = async (...args) => {
+        if (shouldFail()) throw new Error('ENOSPC: no space left on device');
+        return originalHandleWriteFile(...args);
+      };
+    }
+    return handle;
+  });
+  mock.method(fs, 'writeFileSync', (...args) => {
+    if (shouldFail()) throw new Error('ENOSPC: no space left on device');
+    return originalWriteFileSync(...args);
+  });
+  return { heal: () => { healed = true; } };
+};
+
 describe('placement intent store', () => {
   it('persists an intent as dispatching, owned by this process', async () => {
     const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({ exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5 });
@@ -162,6 +196,132 @@ describe('placement intent store', () => {
     assert.equal(described.needsAttention, true);
     assert.ok(described.ageMs < 60_000, 'flagged well inside any plausible grace period');
   });
+
+  it('async intent helpers use non-blocking fs.promises and atomicWrite instead of sync file I/O', async () => {
+    // Prime cache on missing file so we also verify cache invalidation across async writes.
+    assert.deepEqual(readIntents(), []);
+
+    const existsSpy = mock.method(fs, 'existsSync');
+    const readSyncSpy = mock.method(fs, 'readFileSync');
+    const writeSyncSpy = mock.method(fs, 'writeFileSync');
+    const fsyncSyncSpy = mock.method(fs, 'fsyncSync');
+    const readAsyncSpy = mock.method(fs.promises, 'readFile');
+    const mkdirAsyncSpy = mock.method(fs.promises, 'mkdir');
+    const openAsyncSpy = mock.method(fs.promises, 'open');
+
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({
+      exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5,
+    });
+    assert.equal(recorded.blocked, false);
+    const intent = /** @type {any} */ (recorded).intent;
+
+    const updated = await placementIntents.updatePlacementIntentAsync(EXCHANGE, PAIR, intent.id, { clientOrderId: 'coid-async' });
+    assert.equal(updated?.clientOrderId, 'coid-async');
+
+    const unresolved = await placementIntents.markPlacementIntentUnresolvedAsync(EXCHANGE, PAIR, intent.id, {
+      clientOrderId: 'coid-async', reason: 'timeout',
+    });
+    assert.equal(unresolved?.status, placementIntents.PLACEMENT_INTENT_STATUS.UNRESOLVED);
+
+    const removed = await placementIntents.resolvePlacementIntentAsync(EXCHANGE, PAIR, intent.id);
+    assert.equal(removed?.id, intent.id);
+
+    assert.equal(existsSpy.mock.callCount(), 0, 'async helpers must not call fs.existsSync');
+    assert.equal(readSyncSpy.mock.callCount(), 0, 'async helpers must not call fs.readFileSync');
+    assert.equal(writeSyncSpy.mock.callCount(), 0, 'async helpers must not fall back to atomicWriteSync/fs.writeFileSync');
+    assert.equal(fsyncSyncSpy.mock.callCount(), 0, 'async helpers must not call fs.fsyncSync');
+
+    assert.equal(readAsyncSpy.mock.callCount(), 4, 'each async helper reads fresh via fs.promises.readFile');
+    assert.equal(mkdirAsyncSpy.mock.callCount(), 4, 'each async write ensures directory via fs.promises.mkdir');
+    const wxOpens = openAsyncSpy.mock.calls.filter(c => c.arguments[1] === 'wx');
+    assert.equal(wxOpens.length, 4, 'each async write publishes via atomicWrite (fs.promises.open with wx)');
+
+    // Cache must reflect the empty file after resolvePlacementIntentAsync.
+    assert.deepEqual(readIntents(), []);
+  });
+
+  it('keeps retainedIntentIds intact when resolvePlacementIntentAsync fails its write', async () => {
+    const disk = failIntentWrites({ allowFirst: true });
+    const recorded = await placementIntents.recordPlacementIntentIfUnblockedAsync({
+      exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5,
+    });
+    assert.equal(recorded.blocked, false);
+    const intent = /** @type {any} */ (recorded).intent;
+    placementIntents.retainPlacementIntentInProcess(intent.id);
+
+    await assert.rejects(
+      () => placementIntents.resolvePlacementIntentAsync(EXCHANGE, PAIR, intent.id),
+      /ENOSPC/,
+    );
+    assert.equal(placementIntents.isBlockingPlacementIntent(intent), true, 'retained intent stays blocking after failed async resolve');
+
+    disk.heal();
+    const removed = await placementIntents.resolvePlacementIntentAsync(EXCHANGE, PAIR, intent.id);
+    assert.equal(removed?.id, intent.id);
+    assert.equal(placementIntents.isBlockingPlacementIntent(intent), false, 'retained intent clears only after async resolve write succeeds');
+  });
+
+  it('avoids same-process Atomics.wait deadlock when sync callers run while an async helper holds the lock', async () => {
+    const staleIntent = await seedPlacementIntent({
+      exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5,
+    });
+    placementIntents.deferPlacementIntentRemoval(EXCHANGE, PAIR, staleIntent.id);
+
+    let signalWriteStarted;
+    const writeStarted = new Promise((resolve) => { signalWriteStarted = resolve; });
+    let releaseWrite;
+    const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+
+    const originalOpen = fs.promises.open.bind(fs.promises);
+    let gated = false;
+    mock.method(fs.promises, 'open', async (filePath, flags, mode) => {
+      if (!gated && flags === 'wx') {
+        gated = true;
+        signalWriteStarted();
+        await writeGate;
+      }
+      return originalOpen(filePath, flags, mode);
+    });
+
+    const pendingRecord = placementIntents.recordPlacementIntentIfUnblockedAsync({
+      exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell', price: 110, size: 0.5,
+    });
+
+    try {
+      await writeStarted;
+
+      const t0 = Date.now();
+      const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
+      const elapsedBlockingMs = Date.now() - t0;
+      assert.deepEqual(blocking, []);
+      assert.ok(elapsedBlockingMs < 1_000, `getBlockingPlacementIntents must return immediately without blocking (took ${elapsedBlockingMs}ms)`);
+      assert.deepEqual(readIntents().map(i => i.id), [staleIntent.id],
+        'deferred removal must stay queued while the async lock is held');
+
+      const t1 = Date.now();
+      assert.throws(
+        () => placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, staleIntent.id),
+        /Cannot synchronously acquire placement-intents lock while held asynchronously in this process/,
+      );
+      const elapsedResolveMs = Date.now() - t1;
+      assert.ok(elapsedResolveMs < 1_000, `resolvePlacementIntent must fail fast without Atomics.wait spin (took ${elapsedResolveMs}ms)`);
+
+      releaseWrite();
+      const recorded = await pendingRecord;
+      assert.equal(recorded.blocked, false);
+      const newIntent = /** @type {any} */ (recorded).intent;
+      assert.equal(fs.existsSync(`${intentsFile()}.lock`), false, 'async lock must be released once write finishes');
+
+      // Now that the async lock has released, the next blocking check flushes the deferred removal.
+      assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR), []);
+      assert.deepEqual(readIntents().map(i => i.id), [newIntent.id],
+        'deferred removal must flush on the next getBlockingPlacementIntents call after async lock release');
+    } finally {
+      releaseWrite();
+      await pendingRecord.catch(() => {});
+      placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
+    }
+  });
 });
 
 describe('ladder placement halts on an unresolved rung', () => {
@@ -211,7 +371,7 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
 
   it('does not submit the order when the intent cannot be persisted', async () => {
     let submitted = 0;
-    mock.method(fs, 'writeFileSync', () => { throw new Error('ENOSPC: no space left on device'); });
+    failIntentWrites();
 
     const result = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => {
       submitted++;
@@ -275,17 +435,11 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
 // ---------------------------------------------------------------------------
 describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure never masks the real result (issue #710)', () => {
   it('still returns the successful placement when clearing the intent afterward fails', async () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
     // Call 1 is the pre-dispatch intent record write — let it succeed
     // normally so the placement can actually be attempted. Every write after
-    // that (i.e. the post-success clearIntent -> resolvePlacementIntent ->
-    // savePlacementIntents write) simulates a disk failure.
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
+    // that (i.e. the post-success clearIntent -> resolvePlacementIntentAsync ->
+    // savePlacementIntentsAsync write) simulates a disk failure.
+    failIntentWrites({ allowFirst: true });
 
     const result = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => (
       placed('ok-710')
@@ -299,13 +453,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
   });
 
   it('still rethrows the real rejection error when clearing the intent afterward fails', async () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
+    failIntentWrites({ allowFirst: true });
     const rejection = Object.assign(new Error('INVALID_PRICE'), { status: 'error' });
 
     await assert.rejects(
@@ -316,13 +464,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
   });
 
   it('still returns the adopted order when clearing the intent afterward fails (reconciled adoption)', async () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
+    failIntentWrites({ allowFirst: true });
     const adapter = {
       name: EXCHANGE,
       findOrderByClientOrderId: async () => ({ orderId: 'real-710', status: 'OPEN' }),
@@ -341,13 +483,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
   });
 
   it('still returns the definitive not-found failure when clearing the intent afterward fails (reconciled not-found)', async () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
+    failIntentWrites({ allowFirst: true });
     const adapter = { name: EXCHANGE, findOrderByClientOrderId: async () => null };
 
     const result = await placeWithUnknownReconcile(exchangeAdapterFixture(adapter), PRODUCT, async () => {
@@ -363,17 +499,7 @@ describe('placeWithUnknownReconcile — a post-outcome intent-cleanup failure ne
 
 describe('placeWithUnknownReconcile — a failed post-outcome cleanup is retried once the disk recovers', () => {
   /** Let the pre-dispatch intent write through, then fail writes until `heal()`. */
-  const failWritesAfterFirst = () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
-    let healed = false;
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1 || healed) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
-    return { heal: () => { healed = true; } };
-  };
+  const failWritesAfterFirst = () => failIntentWrites({ allowFirst: true });
 
   it('removes a rejected placement\'s intent on the next blocking check, before a restart can strand it', async () => {
     const disk = failWritesAfterFirst();
@@ -697,18 +823,11 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
 
 describe('placeWithUnknownReconcile — a failed unresolved-write still holds the intent in-process (issue #2096)', () => {
   it('returns a pending result instead of throwing, and keeps refusing later placements in this process', async () => {
-    const originalWriteFileSync = fs.writeFileSync.bind(fs);
-    let writeCalls = 0;
-    let diskHealthy = false;
     // Call 1 is the pre-dispatch intent record. Every later write (the
     // markPlacementIntentUnresolvedAsync update) simulates ENOSPC until the disk
     // recovers; mock.restoreAll() would also drop the fund-path mock, so the
     // failure is toggled rather than unmocked.
-    mock.method(fs, 'writeFileSync', (...args) => {
-      writeCalls += 1;
-      if (writeCalls === 1 || diskHealthy) return originalWriteFileSync(...args);
-      throw new Error('ENOSPC: no space left on device');
-    });
+    const disk = failIntentWrites({ allowFirst: true });
 
     let submitted = 0;
     const result = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => {
@@ -724,7 +843,7 @@ describe('placeWithUnknownReconcile — a failed unresolved-write still holds th
     const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
     assert.equal(blocking.length, 1, 'the intent blocks this process even though its disk row could not be updated');
 
-    diskHealthy = true;
+    disk.heal();
     const retry = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => {
       submitted++;
       return placed('must-not-happen');

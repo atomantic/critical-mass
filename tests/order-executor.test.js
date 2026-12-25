@@ -1911,14 +1911,20 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
   it('a post-only retry is not dispatched once admission closes while fresh prices are fetched', async () => {
     let placeCalls = 0;
     let admitted = true;
+    const dispatched = deferred();
     const prices = deferred();
     const adapter = {
-      placeLimitBuy: async () => { placeCalls++; return { success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY' }; },
+      placeLimitBuy: async () => {
+        placeCalls++;
+        dispatched.resolve();
+        return { success: false, errorMessage: 'INVALID_LIMIT_PRICE_POST_ONLY' };
+      },
       getBidAsk: () => prices.promise,
     };
     const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const pending = exec.placeEntryBid(1000, 100_000, 100_010, 0, null, null, { isAdmitted: () => admitted });
+    await dispatched.promise;
     await tick();
     assert.equal(placeCalls, 1, 'first attempt was dispatched while admitted');
     admitted = false; // stop()/close() lands during the retry's price fetch
@@ -1932,14 +1938,19 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
   it('an order already dispatched when admission closes is still tracked', async (t) => {
     const clock = useVirtualClock(t);
     let admitted = true;
+    const dispatched = deferred();
     const placed = deferred();
     const adapter = {
-      placeLimitBuy: () => placed.promise,
+      placeLimitBuy: () => {
+        dispatched.resolve();
+        return placed.promise;
+      },
       getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
     };
     const exec = createOrderExecutor('coinbase', configFor(), exchangeAdapterFixture(adapter), 'BTC-USDC');
 
     const pending = exec.placeEntryBid(1000, 100_000, 100_010, 0, null, null, { isAdmitted: () => admitted });
+    await dispatched.promise;
     await tick();
     admitted = false; // closes while the exchange response is in flight
     placed.resolve({ success: true, orderId: 'accepted-1' });

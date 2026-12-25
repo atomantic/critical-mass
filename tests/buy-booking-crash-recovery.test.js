@@ -93,10 +93,15 @@ const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
     originalRename(from, to);
     if (String(to).endsWith('.json')) copyFund(`wrote ${path.basename(String(to))}`);
   });
+  const originalRenameAsync = fs.promises.rename.bind(fs.promises);
+  const renameAsync = mock.method(fs.promises, 'rename', async (from, to) => {
+    await originalRenameAsync(from, to);
+    if (String(to).endsWith('.json')) copyFund(`wrote ${path.basename(String(to))}`);
+  });
   return {
     engine, position, killPoints,
     startCopying: () => { copying = true; },
-    close: () => { rename.mock.restore(); engine._test.clearTimers(); },
+    close: () => { rename.mock.restore(); renameAsync.mock.restore(); engine._test.clearTimers(); },
   };
 };
 

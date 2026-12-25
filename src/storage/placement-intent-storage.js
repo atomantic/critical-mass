@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { resolveFundDataDir } = require('../config/fund-paths');
-const { atomicWriteSync } = require('./durable-write');
+const { atomicWrite, atomicWriteSync } = require('./durable-write');
 const { acquireLock, acquireLockAsync } = require('./file-lock');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('./placement-intent-document');
 
@@ -96,6 +96,51 @@ const loadPlacementIntentsFresh = (file) => {
   return parsePlacementIntentsDocument(fs.readFileSync(file, 'utf8'), file);
 };
 
+/** @type {Set<Promise<unknown>>} */
+const pendingAsyncIo = new Set();
+
+/**
+ * Track an in-flight non-timer `fs.promises` operation so virtual-clock test
+ * harnesses can let real threadpool I/O finish before advancing fake timers.
+ * @template T
+ * @param {Promise<T>} promise
+ * @returns {Promise<T>}
+ */
+const trackAsyncIo = (promise) => {
+  pendingAsyncIo.add(promise);
+  const cleanup = () => { pendingAsyncIo.delete(promise); };
+  promise.then(cleanup, cleanup);
+  return promise;
+};
+
+/**
+ * Wait until all currently in-flight placement-intent `fs.promises` operations
+ * settle. Never waits on timers or locks, so it cannot deadlock virtual clocks.
+ * @returns {Promise<void>}
+ */
+const waitForPendingPlacementIntentIo = async () => {
+  while (pendingAsyncIo.size > 0) {
+    await Promise.allSettled([...pendingAsyncIo]);
+  }
+};
+
+/**
+ * Uncached async disk read used inside the placement-intents async write lock
+ * so read-modify-write never relies on a cached snapshot or blocks the event loop.
+ * @param {string} file
+ * @returns {Promise<Array<Object>>}
+ */
+const loadPlacementIntentsFreshAsync = (file) => trackAsyncIo((async () => {
+  let raw;
+  try {
+    raw = await fs.promises.readFile(file, 'utf8');
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') return [];
+    throw err;
+  }
+  return parsePlacementIntentsDocument(raw, file);
+})());
+
 /**
  * Drop cached placement intents (for a single fund when `exchange` is provided,
  * or all funds when omitted).
@@ -155,9 +200,31 @@ const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
   const file = getPlacementIntentsFile(exchange, pair);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   placementIntentsCache.delete(file);
-  atomicWriteSync(file, JSON.stringify({ version: 1, intents }, null, 2));
-  placementIntentsCache.delete(file);
+  try {
+    atomicWriteSync(file, JSON.stringify({ version: 1, intents }, null, 2));
+  } finally {
+    placementIntentsCache.delete(file);
+  }
 };
+
+/**
+ * Async counterpart of `savePlacementIntents` using `fs.promises.mkdir` and
+ * `atomicWrite` so durability flushes do not block the event loop.
+ * @param {Array<Object>} intents - Intents to persist
+ * @param {string} [exchange] - Exchange name
+ * @param {string} [pair] - Pair name
+ * @returns {Promise<void>}
+ */
+const savePlacementIntentsAsync = (intents, exchange = 'coinbase', pair) => trackAsyncIo((async () => {
+  const file = getPlacementIntentsFile(exchange, pair);
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  placementIntentsCache.delete(file);
+  try {
+    await atomicWrite(file, JSON.stringify({ version: 1, intents }, null, 2));
+  } finally {
+    placementIntentsCache.delete(file);
+  }
+})());
 
 // The intents file is shared by the gateway and engine processes, and each
 // mutation is load -> change -> atomic rewrite (with an fsync). Without a lock
@@ -167,6 +234,15 @@ const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
 // event loop with `Atomics.wait()`.
 const INTENT_LOCK_TIMEOUT_MS = 10_000;
 const INTENT_LOCK_POLL_MS = 5;
+
+/**
+ * Placement-intent files whose lock is currently held asynchronously in this
+ * process. Guarding synchronous lock acquisition with this set avoids a 10s
+ * main-thread `Atomics.wait()` self-deadlock that would starve the libuv
+ * continuation needed to release the lock.
+ * @type {Set<string>}
+ */
+const activeAsyncLockFiles = new Set();
 
 const releaseIntentsLockSafe = (lock, release) => {
   // The write already committed: a failed release must not report it as failed.
@@ -180,6 +256,9 @@ const releaseIntentsLockSafe = (lock, release) => {
  * @returns {T}
  */
 const withPlacementIntentsLock = (file, fn) => {
+  if (activeAsyncLockFiles.has(file)) {
+    throw new Error('Cannot synchronously acquire placement-intents lock while held asynchronously in this process');
+  }
   const lock = `${file}.lock`;
   const release = acquireLock(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
@@ -197,7 +276,13 @@ const withPlacementIntentsLockAsync = async (file, fn) => {
   const lock = `${file}.lock`;
   const release = await acquireLockAsync(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
-  try { return await fn(); } finally { releaseIntentsLockSafe(lock, release); }
+  activeAsyncLockFiles.add(file);
+  try {
+    return await fn();
+  } finally {
+    activeAsyncLockFiles.delete(file);
+    releaseIntentsLockSafe(lock, release);
+  }
 };
 
 /**
@@ -243,22 +328,22 @@ const buildPlacementIntentRecord = (descriptor) => {
 const recordPlacementIntentIfUnblockedAsync = async (descriptor, { mayPassBlocking = null } = {}) => {
   const { exchange, pair, intent } = buildPlacementIntentRecord(descriptor);
   const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLockAsync(file, () => {
-    const existing = loadPlacementIntentsFresh(file);
+  return withPlacementIntentsLockAsync(file, async () => {
+    const existing = await loadPlacementIntentsFreshAsync(file);
     const blocking = existing.filter(isBlockingPlacementIntent);
     if (blocking.length > 0 && !mayPassBlocking?.(blocking)) return { blocked: /** @type {const} */ (true), blocking };
-    savePlacementIntents([...existing, intent], exchange, pair);
+    await savePlacementIntentsAsync([...existing, intent], exchange, pair);
     return { blocked: /** @type {const} */ (false), intent, passed: blocking };
   });
 };
 
-const applyIntentPatchLocked = (file, exchange, pair, intentId, patch) => {
-  const intents = loadPlacementIntentsFresh(file);
+const applyIntentPatchLockedAsync = async (file, exchange, pair, intentId, patch) => {
+  const intents = await loadPlacementIntentsFreshAsync(file);
   const index = intents.findIndex(i => i?.id === intentId);
   if (index === -1) return null;
 
   const updated = intents.map((intent, i) => (i === index ? { ...intent, ...patch, updatedAt: Date.now() } : intent));
-  savePlacementIntents(updated, exchange, pair);
+  await savePlacementIntentsAsync(updated, exchange, pair);
   return updated[index];
 };
 
@@ -272,7 +357,7 @@ const applyIntentPatchLocked = (file, exchange, pair, intentId, patch) => {
  */
 const updatePlacementIntentAsync = (exchange, pair, intentId, patch) => {
   const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLockAsync(file, () => applyIntentPatchLocked(file, exchange, pair, intentId, patch));
+  return withPlacementIntentsLockAsync(file, () => applyIntentPatchLockedAsync(file, exchange, pair, intentId, patch));
 };
 
 const buildUnresolvedPatch = (details = {}) => ({
@@ -345,8 +430,19 @@ const resolvePlacementIntent = (exchange, pair, intentId) => {
   return withPlacementIntentsLock(file, () => applyResolveIntentLocked(file, exchange, pair, intentId));
 };
 
+const applyResolveIntentLockedAsync = async (file, exchange, pair, intentId) => {
+  const intents = await loadPlacementIntentsFreshAsync(file);
+  const removed = intents.find(i => i?.id === intentId);
+  if (!removed) return null;
+
+  await savePlacementIntentsAsync(intents.filter(i => i?.id !== intentId), exchange, pair);
+  retainedIntentIds.delete(intentId);
+  return removed;
+};
+
 /**
- * Async counterpart of `resolvePlacementIntent` using `acquireLockAsync`.
+ * Async counterpart of `resolvePlacementIntent` using `acquireLockAsync` and
+ * non-blocking file I/O.
  * @param {string} exchange
  * @param {string|undefined} pair
  * @param {string} intentId
@@ -354,7 +450,7 @@ const resolvePlacementIntent = (exchange, pair, intentId) => {
  */
 const resolvePlacementIntentAsync = (exchange, pair, intentId) => {
   const file = getPlacementIntentsFile(exchange, pair);
-  return withPlacementIntentsLockAsync(file, () => applyResolveIntentLocked(file, exchange, pair, intentId));
+  return withPlacementIntentsLockAsync(file, () => applyResolveIntentLockedAsync(file, exchange, pair, intentId));
 };
 
 /**
@@ -387,6 +483,7 @@ const deferPlacementIntentRemoval = (exchange, pair, intentId) => {
  * @returns {void}
  */
 const flushDeferredIntentRemovals = (exchange, pair) => {
+  if (activeAsyncLockFiles.has(getPlacementIntentsFile(exchange, pair))) return;
   for (const [intentId, fund] of deferredIntentRemovals) {
     if (fund.exchange !== exchange || fund.pair !== (pair ?? null)) continue;
     try {
@@ -511,4 +608,5 @@ module.exports = {
   isBlockingPlacementIntent,
   getBlockingPlacementIntents,
   describePlacementIntents,
+  waitForPendingPlacementIntentIo,
 };
