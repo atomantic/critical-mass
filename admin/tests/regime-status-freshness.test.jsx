@@ -375,6 +375,7 @@ describe('mutation/socket status ordering', () => {
     if (action === 'rebuild ladder') {
       fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Place 1 Order' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Place 1 Order' }))
     } else {
       fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
       fireEvent.click(screen.getByRole('button', { name: 'Adopt', exact: true }))

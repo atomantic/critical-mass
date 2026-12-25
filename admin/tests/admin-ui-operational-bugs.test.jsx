@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 
 import { useLogStream } from '../src/hooks/useLogStream'
 import PositionTracker from '../src/components/updown/PositionTracker'
@@ -43,6 +43,7 @@ describe('PositionTracker clear race', () => {
     expect(screen.getByLabelText(/Entry Price/).value).toBe('97500')
 
     fireEvent.click(screen.getByRole('button', { name: /Clear tracker/ }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear tracker' }))
     await waitFor(() => expect(screen.getByLabelText(/Entry Price/).value).toBe(''))
 
     fireEvent.change(screen.getByLabelText(/Entry Price/), { target: { value: '98100' } })

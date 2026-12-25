@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PositionTracker from '../src/components/updown/PositionTracker.jsx'
 import SignalPanel from '../src/components/updown/SignalPanel.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -15,6 +15,7 @@ it('announces confirmed tracker saves and clears in the same live region', async
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(status.textContent).toBe('Position tracker saved.'))
   fireEvent.click(screen.getByRole('button', { name: 'Clear tracker' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear tracker' }))
   await waitFor(() => expect(status.textContent).toBe('Position tracker cleared.'))
 })
 
