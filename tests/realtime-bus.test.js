@@ -536,3 +536,73 @@ describe('realtime bus: heartbeat', () => {
     assert.equal(bus.sockets.has(silent.id), false);
   });
 });
+
+describe('realtime bus: fragment limits', () => {
+  it('closes an authenticated /realtime connection with 1009 before answering a trailing ping on excessive zero-length continuation frames', async (t) => {
+    const { hosts: [host] } = await startBus(t, { auth: true });
+    const cookie = await signIn(host);
+    const [addr, portStr] = host.split(':');
+    const port = Number(portStr);
+
+    const { socket, frames, closed } = await new Promise((resolve, reject) => {
+      const s = net.connect(port, addr, () => {
+        const key = crypto.randomBytes(16).toString('base64');
+        s.write([
+          'GET /realtime HTTP/1.1',
+          `Host: ${host}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${key}`,
+          'Sec-WebSocket-Version: 13',
+          `Cookie: ${cookie}`,
+          '', '',
+        ].join('\r\n'));
+      });
+      t.after(() => s.destroy());
+      const closedPromise = new Promise((done) => s.once('close', done));
+      let raw = Buffer.alloc(0);
+      let upgraded = false;
+      /** @type {Array<{ opcode: number, payload: Buffer }>} */
+      const parsedFrames = [];
+      const parseFrames = () => {
+        while (raw.length >= 2) {
+          const opcode = raw[0] & 0x0f;
+          let len = raw[1] & 0x7f;
+          let offset = 2;
+          if (len === 126) { if (raw.length < 4) return; len = raw.readUInt16BE(2); offset = 4; }
+          else if (len === 127) { if (raw.length < 10) return; len = Number(raw.readBigUInt64BE(2)); offset = 10; }
+          if (raw.length < offset + len) return;
+          parsedFrames.push({ opcode, payload: Buffer.from(raw.subarray(offset, offset + len)) });
+          raw = raw.subarray(offset + len);
+        }
+      };
+      s.on('data', (chunk) => {
+        raw = Buffer.concat([raw, /** @type {Buffer} */ (chunk)]);
+        if (!upgraded) {
+          const idx = raw.indexOf('\r\n\r\n');
+          if (idx === -1) return;
+          const statusLine = raw.subarray(0, idx).toString().split('\r\n')[0];
+          if (!statusLine.includes(' 101 ')) return reject(new Error(`unexpected status: ${statusLine}`));
+          upgraded = true;
+          raw = raw.subarray(idx + 4);
+          parseFrames();
+          resolve({ socket: s, frames: parsedFrames, closed: closedPromise });
+          return;
+        }
+        parseFrames();
+      });
+      s.once('error', reject);
+    });
+
+    const initial = Buffer.from([0x01, 0x80, 0x00, 0x00, 0x00, 0x00]);
+    const cont = Buffer.from([0x00, 0x80, 0x00, 0x00, 0x00, 0x00]);
+    const ping = Buffer.from([0x89, 0x84, 0x00, 0x00, 0x00, 0x00, 0x73, 0x79, 0x6e, 0x63]); // masked "sync" with zero mask
+    socket.write(Buffer.concat([initial, ...Array(5000).fill(cont), ping]));
+    await closed;
+
+    const controlFrames = frames.filter((f) => f.opcode === 0x8 || f.opcode === 0xa);
+    assert.ok(controlFrames.length >= 1, 'expected a close frame from /realtime');
+    assert.equal(controlFrames[0].opcode, 0x8, 'expected CLOSE frame before any PONG reply');
+    assert.equal(controlFrames[0].payload.readUInt16BE(0), 1009);
+  });
+});
