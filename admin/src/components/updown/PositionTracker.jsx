@@ -1,13 +1,13 @@
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
-import { useState, useEffect, useRef } from 'react'
+import { memo, useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
-export default function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
+function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
   const [entryPrice, setEntryPrice] = useState('')
   const [amount, setAmount] = useState('')
   const [direction, setDirection] = useState('Up') // long-only perp
@@ -173,3 +173,5 @@ export default function PositionTracker({ initialPosition, currentPrice, priceFr
     </div>
   )
 }
+
+export default memo(PositionTracker)

@@ -206,6 +206,8 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
       }
     };
 
+    /** @type {Array<GateEntry & {orderId: string}>} */
+    const toCheck = [];
     for (const entry of entries()) {
       const { orderId } = entry;
       if (isUnknown(orderId) || skip(entry)) continue;
@@ -215,55 +217,68 @@ const createOrphanGate = ({ positionState, logger, exchange, productId, baseCurr
         if (!(entry.maxExecuted > 0) && !entry.filledWithoutSize) remove(orderId, 'the fund now tracks it as a TP');
         continue;
       }
-      /** @type {OrphanOrderEvidence|null} */
-      let status = null;
-      try {
-        status = await getOrder(orderId);
-      } catch (err) {
-        if (!isOrderNotFoundError(err)) continue; // could not check: change nothing
-        const open = await listedOpen(orderId);
-        if (open === null) continue;
-        const streak = open ? 0 : (absentStreak.get(orderId) || 0) + 1;
-        absentStreak.set(orderId, streak);
-        if (streak >= 2) {
-          escalate(orderId,
-            `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is not found on the exchange and not listed open (${streak} consecutive checks) — kept; manual review required (candidate bodies: ${shortIds(entry.matchedBodyIds)})${entry.matchedBodyIds.length > 0 && !(entry.maxExecuted > 0) && !entry.filledWithoutSize ? `. Nothing is recorded as executed, so no body correction is needed: once the exchange confirms the order never sold, remove orders["${orderId}"] from position.orphanGate in regime-state.json with the engine stopped (UPGRADE.md, "Orphan Gate: Releasing an Entry by Hand", step 4).` : ''}`,
-            { orderId, absentChecks: streak, matchedBodyIds: entry.matchedBodyIds });
+      toCheck.push(entry);
+    }
+
+    const batchSize = 8;
+    for (let start = 0; start < toCheck.length; start += batchSize) {
+      const batch = toCheck.slice(start, start + batchSize);
+      const settled = await Promise.allSettled(
+        batch.map(async ({ orderId }) => getOrder(orderId))
+      );
+
+      for (const [index, entry] of batch.entries()) {
+        const { orderId } = entry;
+        const outcome = settled[index];
+        if (outcome.status === 'rejected') {
+          const err = outcome.reason;
+          if (!isOrderNotFoundError(err)) continue; // could not check: change nothing
+          const open = await listedOpen(orderId);
+          if (open === null) continue;
+          const streak = open ? 0 : (absentStreak.get(orderId) || 0) + 1;
+          absentStreak.set(orderId, streak);
+          if (streak >= 2) {
+            escalate(orderId,
+              `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is not found on the exchange and not listed open (${streak} consecutive checks) — kept; manual review required (candidate bodies: ${shortIds(entry.matchedBodyIds)})${entry.matchedBodyIds.length > 0 && !(entry.maxExecuted > 0) && !entry.filledWithoutSize ? `. Nothing is recorded as executed, so no body correction is needed: once the exchange confirms the order never sold, remove orders["${orderId}"] from position.orphanGate in regime-state.json with the engine stopped (UPGRADE.md, "Orphan Gate: Releasing an Entry by Hand", step 4).` : ''}`,
+              { orderId, absentChecks: streak, matchedBodyIds: entry.matchedBodyIds });
+          }
+          continue;
         }
-        continue;
+        /** @type {OrphanOrderEvidence|null} */
+        const status = outcome.value;
+        absentStreak.delete(orderId);
+        const filledNow = Number(status?.filledSize) || 0;
+        const filledWithoutSize = isFilledStatus(status) && !(filledNow > 0) && !(entry.maxExecuted > 0) && !entry.filledWithoutSize;
+        if (filledNow > entry.maxExecuted || filledWithoutSize) {
+          add(orderId, { executed: filledNow, filledWithoutSize, reason: entry.reason });
+        }
+        let terminal = !!status && isTerminalStatus(status);
+        /** @type {boolean|null} */
+        let open = null;
+        if (terminal) {
+          open = await listedOpen(orderId);
+          if (open === true) terminal = false; // a false terminal read: still live
+        }
+        if (!terminal) await retryCancel(orderId);
+        const current = get(orderId) ?? entry;
+        const { maxExecuted } = current;
+        const executed = maxExecuted > 0 || current.filledWithoutSize || isFilledStatus(status);
+        const execution = maxExecuted > 0 ? `${maxExecuted} ${baseCurrency} executed` : 'a confirmed fill with quantity unavailable';
+        if (current.matchedBodyIds.length > 0 && executed) {
+          escalate(orderId,
+            `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} has ${execution} (${status?.status ?? 'unknown'}) that no body booked. It blocks only bodies ${shortIds(current.matchedBodyIds)} (no TP, TP replacement or merge for them); the rest of the fund trades normally. ${remedy(orderId)}`,
+            { orderId, maxExecuted, status: status?.status, matchedBodyIds: current.matchedBodyIds });
+          continue;
+        }
+        if (!status || !terminal || open !== false) continue; // live, or not confirmed absent
+        if (current.matchedBodyIds.length === 0 && executed) {
+          logger.warn(
+            `⚠️ [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is ${status.status} with ${execution} while no body owned it — not booked and attributed to no body; manual review of that sale required`,
+            { orderId, maxExecuted, status: status.status }
+          );
+        }
+        remove(orderId, `${status.status}${executed ? '; sized for no body' : ' with nothing executed'}`);
       }
-      absentStreak.delete(orderId);
-      const filledNow = Number(status?.filledSize) || 0;
-      const filledWithoutSize = isFilledStatus(status) && !(filledNow > 0) && !(entry.maxExecuted > 0) && !entry.filledWithoutSize;
-      if (filledNow > entry.maxExecuted || filledWithoutSize) {
-        add(orderId, { executed: filledNow, filledWithoutSize, reason: entry.reason });
-      }
-      let terminal = !!status && isTerminalStatus(status);
-      /** @type {boolean|null} */
-      let open = null;
-      if (terminal) {
-        open = await listedOpen(orderId);
-        if (open === true) terminal = false; // a false terminal read: still live
-      }
-      if (!terminal) await retryCancel(orderId);
-      const current = get(orderId) ?? entry;
-      const { maxExecuted } = current;
-      const executed = maxExecuted > 0 || current.filledWithoutSize || isFilledStatus(status);
-      const execution = maxExecuted > 0 ? `${maxExecuted} ${baseCurrency} executed` : 'a confirmed fill with quantity unavailable';
-      if (current.matchedBodyIds.length > 0 && executed) {
-        escalate(orderId,
-          `🚨 [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} has ${execution} (${status?.status ?? 'unknown'}) that no body booked. It blocks only bodies ${shortIds(current.matchedBodyIds)} (no TP, TP replacement or merge for them); the rest of the fund trades normally. ${remedy(orderId)}`,
-          { orderId, maxExecuted, status: status?.status, matchedBodyIds: current.matchedBodyIds });
-        continue;
-      }
-      if (!status || !terminal || open !== false) continue; // live, or not confirmed absent
-      if (current.matchedBodyIds.length === 0 && executed) {
-        logger.warn(
-          `⚠️ [${exchange}] Gated orphan ${orderId.slice(0, 8)} on ${productId} is ${status.status} with ${execution} while no body owned it — not booked and attributed to no body; manual review of that sale required`,
-          { orderId, maxExecuted, status: status.status }
-        );
-      }
-      remove(orderId, `${status.status}${executed ? '; sized for no body' : ' with nothing executed'}`);
     }
   };
 

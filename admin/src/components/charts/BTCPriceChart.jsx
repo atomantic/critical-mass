@@ -4,7 +4,7 @@ import { formatBTCPrice } from '../../utils/format.mjs'
 import { memo, useMemo } from 'react'
 import { BarChart3 } from '../icons'
 import useCandleData from '../../hooks/useCandleData'
-import { floorBucketTimestamp } from '../../utils/candleSync.mjs'
+import { buildOverlayByBucket, buildBaseDisplayData, patchFormingOverlay } from './btcOverlayHelpers.mjs'
 import { AXIS_TICK, GRID } from './chartUtils'
 import { describeSeries, isNum, summarizeSeries } from './chartDataText'
 import { BTC_TOOLTIP_STYLE } from './chartStyles'
@@ -98,24 +98,29 @@ function BTCPriceChart({
     defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource, overlays,
   })
 
-  // The other venue per bucket: its last close inside the bucket, and the live price on the forming one.
-  const overlayByBucket = useMemo(() => {
-    if (!overlay) return null
-    const byBucket = new Map()
-    for (const closes of [overlayCloses, overlay.closes]) {
-      for (const { timestamp, close } of closes ?? EMPTY_ARRAY) {
-        if (close > 0) byBucket.set(floorBucketTimestamp(timestamp, bucketMs), close)
-      }
-    }
-    return byBucket
-  }, [overlay, overlayCloses, bucketMs])
+  const hasOverlay = Boolean(overlay)
+  const overlayLabel = overlay?.label
+  const overlayStroke = overlay?.stroke
+  const overlayLiveCloses = overlay?.closes
+  const overlayLivePrice = overlay?.livePrice > 0 ? overlay.livePrice : null
+
+  // The other venue per bucket: its last close inside the bucket, independent of livePrice.
+  const overlayByBucket = useMemo(
+    () => buildOverlayByBucket(hasOverlay, overlayCloses, overlayLiveCloses, bucketMs),
+    [hasOverlay, overlayCloses, overlayLiveCloses, bucketMs],
+  )
 
   // A unique category keeps repeated time labels (e.g. across days) aligned.
-  const displayData = useMemo(() => chartData.map((point, chartIndex) => {
-    if (!overlayByBucket) return { ...point, chartIndex }
-    const live = chartIndex === chartData.length - 1 && overlay.livePrice > 0 ? overlay.livePrice : null
-    return { ...point, chartIndex, overlayPrice: live ?? overlayByBucket.get(point.time) ?? null }
-  }), [chartData, overlayByBucket, overlay])
+  const baseDisplayData = useMemo(
+    () => buildBaseDisplayData(chartData, overlayByBucket),
+    [chartData, overlayByBucket],
+  )
+
+  // Patch only the forming last candle when only overlay.livePrice changes.
+  const displayData = useMemo(
+    () => patchFormingOverlay(baseDisplayData, overlayByBucket, overlayLivePrice),
+    [baseDisplayData, overlayByBucket, overlayLivePrice],
+  )
 
   const showBollinger = overlays.includes('bollinger')
   const showVwap = overlays.includes('vwap')
@@ -183,7 +188,7 @@ function BTCPriceChart({
 
   const mainTooltip = useMemo(() => {
     const labels = { ...SERIES_LABELS }
-    if (overlay) labels.overlayPrice = overlay.label
+    if (hasOverlay) labels.overlayPrice = overlayLabel
     return {
       labelFormatter: index => {
         const point = displayData[index]
@@ -195,16 +200,16 @@ function BTCPriceChart({
       labelStyle: { color: '#9ca3af' },
       formatter: (value, name) => (value == null || value <= 0 ? [null, null] : [formatBTCPrice(value), labels[name] || name]),
     }
-  }, [displayData, overlay])
+  }, [displayData, hasOverlay, overlayLabel])
 
   // The price line is transparent under Heikin Ashi candles so it still feeds the tooltip.
   const mainSeries = useMemo(() => [
     ...(showAtomoku ? ATOMOKU_SERIES : []),
     ...(showBollinger ? BOLLINGER_SERIES : []),
     ...(showVwap ? [VWAP_SERIES] : []),
-    ...(overlay ? [{ dataKey: 'overlayPrice', stroke: overlay.stroke, strokeWidth: 1, connectNulls: true }] : []),
+    ...(hasOverlay ? [{ dataKey: 'overlayPrice', stroke: overlayStroke, strokeWidth: 1, connectNulls: true }] : []),
     { dataKey: 'price', stroke: 'transparent', strokeWidth: 1 },
-  ], [showAtomoku, showBollinger, showVwap, overlay])
+  ], [showAtomoku, showBollinger, showVwap, hasOverlay, overlayStroke])
 
   // Target, stop, strike, entry, SMA... lines.
   const mainReferenceLines = useMemo(() => referenceLines.map(ref => ({
@@ -225,10 +230,10 @@ function BTCPriceChart({
       `${displayData.length} ${defaultInterval} candles from ${startLabel} to ${endLabel}.`,
       describeSeries('Price', priceSummary, formatBTCPrice, formatLabel),
     ]
-    if (overlay) {
+    if (hasOverlay) {
       const overlaySummary = summarizeSeries(displayData, 'overlayPrice', 'label')
       if (overlaySummary.present > 0) {
-        summary.push(describeSeries(overlay.label, overlaySummary, formatBTCPrice, formatLabel))
+        summary.push(describeSeries(overlayLabel, overlaySummary, formatBTCPrice, formatLabel))
       }
     }
     if (referenceLines.length > 0) {
@@ -252,7 +257,7 @@ function BTCPriceChart({
       )
     }
     const overlayColumns = [
-      ...(overlay ? [{ key: 'overlayPrice', label: overlay.label }] : []),
+      ...(hasOverlay ? [{ key: 'overlayPrice', label: overlayLabel }] : []),
       ...(showVwap ? [{ key: 'vwap', label: SERIES_LABELS.vwap }] : []),
       ...(showBollinger ? [
         { key: 'bollingerUpper', label: SERIES_LABELS.bollingerUpper },
@@ -300,7 +305,7 @@ function BTCPriceChart({
         },
       }],
     }
-  }, [displayData, defaultInterval, overlay, showVwap, showBollinger, showAtomoku, referenceLines, signalAnnotations])
+  }, [displayData, defaultInterval, hasOverlay, overlayLabel, showVwap, showBollinger, showAtomoku, referenceLines, signalAnnotations])
 
   return (
     <div className={`bg-gray-800 rounded-lg p-4 border border-gray-700 ${className || ''}`}>
