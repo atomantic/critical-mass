@@ -1,5 +1,6 @@
 // @ts-check
 const { createAmbiguousPlacementError, defaultSleep, awaitAndAccountQueuedTime } = require('./base-adapter');
+const { isAuthDeniedError } = require('../engine/health-monitor');
 const { REST_TIMEOUT_MS } = require('../timing-constants');
 
 /** Per-request deadline; the shared REST timeout from timing-constants. */
@@ -269,6 +270,45 @@ const createPublicRequester = ({ label, buildUrl, headers, parseBody, toApiError
     sleep,
   });
 
+/**
+ * True when a cancel-order rejection is a non-auth order-state refusal
+ * (already filled, already cancelled, inactive, or not found). Auth denials,
+ * rate limits, transport errors, and generic server errors return false so
+ * callers still reject.
+ * @param {any} err
+ * @param {RegExp} pattern - Exchange-specific refusal phrase pattern
+ * @returns {boolean}
+ */
+const isCancelOrderStateRefusal = (err, pattern) => {
+  if (!err || isAuthDeniedError(err) || err.status === 429 || err.status === 'network') return false;
+  if (err.orderNotFound) return true;
+  const text = [err.responseData?.reason, err.responseData?.message, err.message]
+    .filter(Boolean)
+    .map(String)
+    .join(' ');
+  return pattern.test(text);
+};
+
+/**
+ * Run an async operation and prefix `err.message` in place on failure so
+ * structured metadata (`status`, `code`, `responseData`) stays intact for
+ * callers such as `isAuthDeniedError`. Non-object throws rethrow untouched.
+ * @template T
+ * @param {string} prefix
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
+ */
+const withErrorPrefix = async (prefix, run) => {
+  try {
+    return await run();
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      err.message = `${prefix}: ${err.message}`;
+    }
+    throw err;
+  }
+};
+
 module.exports = {
   createExchangeRequester,
   createPublicRequester,
@@ -279,4 +319,6 @@ module.exports = {
   createNetworkError,
   createPublicNetworkError,
   describeTransportError,
+  isCancelOrderStateRefusal,
+  withErrorPrefix,
 };

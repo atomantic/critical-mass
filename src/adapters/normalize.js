@@ -1,5 +1,6 @@
 // @ts-check
 const { floorToIncrement, incrementToDecimals } = require('../shared-utils');
+const { ORDER_STATUS } = require('../engine/order-status');
 const { buildFill, createPriceUnavailableError } = require('./base-adapter');
 
 /**
@@ -47,6 +48,23 @@ const prepareLimitOrder = (product, baseAmount, price) => {
   const roundedPrice = floorToIncrement(price, parseFloat(product.quoteIncrement));
   return { ...size, roundedPrice, price: size.rejected ? undefined : formatAtIncrement(roundedPrice, product.quoteIncrement) };
 };
+
+/**
+ * Build the standard rejected limit-order result when `prepareLimitOrder` rejects locally.
+ * @param {{rejected?: string, roundedAmount: number, roundedPrice: number}} prepared
+ * @param {string} clientOrderId
+ * @param {Record<string, any>} [extra]
+ */
+const buildRejectedLimitOrderResult = (prepared, clientOrderId, extra = {}) => ({
+  orderId: '',
+  status: ORDER_STATUS.REJECTED,
+  clientOrderId,
+  success: false,
+  errorMessage: prepared.rejected,
+  baseSize: prepared.roundedAmount,
+  limitPrice: prepared.roundedPrice,
+  ...extra,
+});
 
 /**
  * @typedef {Parameters<typeof buildFill>[0] & {
@@ -176,6 +194,7 @@ module.exports = {
   parseStrictNonNegativeDecimal,
   prepareOrderSize,
   prepareLimitOrder,
+  buildRejectedLimitOrderResult,
   priceTradeFees,
   toOrderFill,
   toReconciliationFill,
