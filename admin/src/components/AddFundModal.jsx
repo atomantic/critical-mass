@@ -1,7 +1,7 @@
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import Button from './ui/Button'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { apiPost } from '../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
@@ -98,9 +98,23 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     dryRun !== initialValues.dryRun
   )
   const submittingRef = useRef(false)
+  const focusBeforeSubmitRef = useRef(null)
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
+
+  useEffect(() => {
+    if (submitting) return
+    const target = focusBeforeSubmitRef.current
+    focusBeforeSubmitRef.current = null
+    if (
+      target?.isConnected &&
+      !target.disabled &&
+      (document.activeElement === document.body || document.activeElement === null)
+    ) {
+      target.focus()
+    }
+  }, [submitting])
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
 
@@ -179,6 +193,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     const trimmedPair = pair.trim()
     const allocation = parseStrictNumber(totalAllocation)
 
+    focusBeforeSubmitRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     submittingRef.current = true
     setSubmitting(true)
     try {

@@ -150,3 +150,18 @@ it('closes immediately on Escape or backdrop click when unmodified, and prompts 
   fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('restores focus to the active input when a delayed API error clears submitting state', async () => {
+  mockApi({
+    'POST /api/coinbase/funds': () => new Promise(resolve => {
+      setTimeout(() => resolve(Response.json({ error: 'Fund already exists' }, { status: 409 })), 40)
+    }),
+  })
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
+  const pairInput = screen.getByLabelText('Pair')
+  pairInput.focus()
+  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Fund already exists')
+  expect(document.activeElement).toBe(pairInput)
+})
