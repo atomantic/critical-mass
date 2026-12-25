@@ -18,7 +18,7 @@ import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
-import { EXCHANGE_ICONS, EXCHANGE_COLORS } from './exchangeStyles'
+import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
@@ -587,27 +587,67 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           <Card
             key={key}
             border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
-            className={card.statusUnavailable ? '' : 'min-h-80 flex flex-col justify-between'}
+            className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
           >
-            <div className="flex items-center justify-between gap-3">
-              <Link to={`/${card.exchange}/${card.pair}`} className="text-white font-medium capitalize hover:opacity-80">
-                {card.exchange} / {card.pair}
-              </Link>
-              {card.statusUnavailable ? <span className="text-xs text-gray-300" role="status">Status unavailable</span>
-                : <LoadingState as="span" message="Loading status…" className="text-xs" />}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
+                  >
+                    {EXCHANGE_ICONS[card.exchange] || '?'}
+                  </span>
+                  <Link
+                    to={`/${card.exchange}/${card.pair}`}
+                    className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
+                  >
+                    <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
+                    <span className="text-gray-400">/</span>
+                    <span className="text-sm text-gray-300 truncate">{card.pair}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  </Link>
+                </div>
+                {card.statusUnavailable ? (
+                  <span
+                    className="bg-amber-900/40 text-amber-300 border border-amber-700/60 text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
+                    role="status"
+                  >
+                    Status unavailable
+                  </span>
+                ) : (
+                  <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
+                )}
+              </div>
+              {card.statusUnavailable && (
+                <p className="text-xs text-gray-400 mt-3 mb-4 leading-relaxed">
+                  Engine offline. Check configuration or logs, then retry.
+                </p>
+              )}
+              {card.statusPending && !card.statusUnavailable && (
+                <FundCardSkeletonBody className="mt-4" />
+              )}
             </div>
-            {card.statusPending && !card.statusUnavailable && (
-              <FundCardSkeletonBody className="mt-4" />
-            )}
             {card.statusUnavailable && (
-              <RetryBanner
-                role="group"
-                variant="inline"
-                className="mt-4"
-                onRetry={load}
-                buttonVariant="secondary"
-                size="compact"
-              />
+              <div className="border-t border-gray-700 pt-3 flex items-center justify-between gap-2">
+                <Button variant="secondary" size="compact" onClick={load}>
+                  Retry
+                </Button>
+                <div className="flex items-center gap-3 text-xs font-medium">
+                  <Link
+                    to={`/${card.exchange}/${card.pair}/config`}
+                    className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+                  >
+                    Config
+                  </Link>
+                  <Link
+                    to={`/${card.exchange}/${card.pair}/logs`}
+                    className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+                  >
+                    Logs
+                  </Link>
+                </div>
+              </div>
             )}
           </Card>
         ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
@@ -687,7 +727,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             {EXCHANGE_ICONS[card.exchange] || '?'}
           </span>
           <div>
-            <span className="font-medium capitalize text-white">{card.exchange}</span>
+            <span className="font-medium text-white">{formatExchangeName(card.exchange)}</span>
             <span className="text-gray-400 mx-1">/</span>
             <span className="text-sm text-gray-300">{card.pair}</span>
           </div>

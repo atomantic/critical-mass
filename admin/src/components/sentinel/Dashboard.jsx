@@ -1,5 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
+import EmptyState from '../ui/EmptyState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
@@ -392,6 +393,7 @@ function SentinelDashboardContent() {
     }
   }
 
+  const feeds = status?.config?.feeds || []
   const serviceEnabled = !!status?.config?.enabled
   const stateLabel = !status
     ? (statusError ? 'Status unavailable' : 'Loading...')
@@ -585,9 +587,28 @@ function SentinelDashboardContent() {
         {!alerts ? (
           !alertsError && <LoadingState className="text-center py-8" />
         ) : alerts.length === 0 ? (
-          <div className="text-gray-400 text-center py-8">
-            {allAlerts.length > 0 ? `No ${filter} alerts.` : 'No alerts yet. Add at least one RSS feed and enable the service.'}
-          </div>
+          allAlerts.length > 0 ? (
+            <EmptyState title={`No ${filter} alerts.`} />
+          ) : feeds.length === 0 ? (
+            <EmptyState
+              title="No alerts yet"
+              description="Add at least one RSS feed above and enable the service to start monitoring."
+            />
+          ) : !serviceEnabled ? (
+            <EmptyState
+              title="No alerts yet — service is disabled"
+              description={`${plural(feeds.length, 'RSS feed')} configured. Enable the service to start polling for alerts.`}
+              actionLabel="Enable service"
+              actionVariant="success"
+              actionDisabled={!status?.config || configWriteBlocked || serviceBusy}
+              onAction={toggleEnabled}
+            />
+          ) : (
+            <EmptyState
+              title="No alerts yet"
+              description="News Sentinel is monitoring your configured feeds. Matching alerts will appear here."
+            />
+          )
         ) : (
           <div className="space-y-3">
             {alerts.map(alert => (
