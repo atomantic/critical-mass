@@ -2222,6 +2222,8 @@ describe('Manual Trade Import', () => {
       // Cost basis includes fees: 90000*0.002 + 92000*0.001 + 0.75
       assert.ok(Math.abs(body.costBasis - (180 + 92 + 0.75)) < 1e-9);
       assert.equal(body.sourceOrderIds[0], 'buy-1');
+      // Dated by its fills: an old trade imported today uses no room of today's Daily Buy Limit.
+      assert.equal(body.buyOrders[0].filledAt, Math.max(...buyFills.map((fill) => Date.parse(fill.tradeTime))));
       // A freshly imported body has no take-profit yet — the engine places it.
       assert.equal(body.tpOrderId, null);
       assert.equal(body.assetOnOrder, 0);

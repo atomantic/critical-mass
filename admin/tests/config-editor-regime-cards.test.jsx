@@ -273,7 +273,7 @@ it('shows what Minimum Buy can cost while it is on, following the draft, and sav
   fireEvent.change(screen.getByLabelText('Minimum Buy Interval'), { target: { value: '30' } })
   expect(cost().textContent).toBe('$50 every 30min is up to $2,400 a day, plus fees.')
   fireEvent.change(screen.getByLabelText('Daily Buy Limit (USD)'), { target: { value: '1000' } })
-  expect(screen.getByText('The Daily Buy Limit of $1,000 is lower, so buying stops there each day.')).toBeTruthy()
+  expect(screen.getByText('The Daily Buy Limit of $1,000 is lower, so buying waits once that much is unsold.')).toBeTruthy()
 
   const regime = { minBuyEnabled: true, minBuyUsdc: 50, minBuyIntervalMs: 1_800_000, dailyBuyLimitUsdc: 1000 }
   await save({ regime })

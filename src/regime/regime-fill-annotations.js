@@ -90,6 +90,7 @@ const recoverOrphanBuys = (deps, cycleFills) => {
       costBasis: summary.totalValue + (summary.totalFees || 0),
       avgPrice: summary.avgPrice,
       buyOrderId: orderId,
+      filledAt: fillTime,
     };
     const candidateTpPrice = roundPrice(summary.avgPrice * (1 + calculateDynamicTpPercent() / 100), priceIncrement);
 
@@ -105,12 +106,8 @@ const recoverOrphanBuys = (deps, cycleFills) => {
 
     const merged = celestialHierarchy.mergeIntoBody(target, newBuy, config.maxUsdcDeployed, orderId, logger);
     markReshaped(merged, Date.now());
-    // Overwrite mergeIntoBody's Date.now() lastMergedAt with the orphan's
-    // actual fill time, and the appended buyOrder's filledAt likewise.
+    // Overwrite mergeIntoBody's Date.now() with the orphan's actual fill time.
     merged.lastMergedAt = fillTime;
-    if (merged.buyOrders && merged.buyOrders.length > 0) {
-      merged.buyOrders[merged.buyOrders.length - 1].filledAt = fillTime;
-    }
     // The booking that never finished did not record this purchase either.
     recordFilledBuy(positionState, { usdc: newBuy.costBasis, at: fillTime });
 

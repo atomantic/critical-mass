@@ -98,7 +98,8 @@ const generateBodyId = (orderId) => {
 };
 
 /**
- * @typedef {{avgPrice: number, buyOrderId?: string, totalFees?: number} & (
+ * `filledAt` is when the buy filled; without it, the time of this call.
+ * @typedef {{avgPrice: number, buyOrderId?: string, totalFees?: number, filledAt?: number} & (
  *   {assetQty: number, costBasis: number, totalSize?: number, totalValue?: number} |
  *   {totalSize: number, totalValue: number, assetQty?: number, costBasis?: number}
  * )} BodyBuy
@@ -136,7 +137,7 @@ const createNewBody = (newBuy, buyOrderId) => {
       price: newBuy.avgPrice,
       assetQty,
       sizeUsdc: costBasis,
-      filledAt: Date.now(),
+      filledAt: newBuy.filledAt || Date.now(),
       // Quantity of THIS tranche already consumed by the body's sells
       // (sold + booked holdback). Starts at 0 so a later fold-in never
       // inherits consumption from sales it was not part of (issue #704).
@@ -208,16 +209,16 @@ const findMergeTarget = (bodies, newBuy, { candidateTpPrice, maxBodies, bodyCoun
  * (issues #726, #752). Compares `totals` against what the body's own
  * `buyOrders` bookkeeping records for `buyOrderId`, so repeated calls for the
  * same order converge on exactly `totals` — never more — however many times a
- * caller retries or more fills arrive in between. Pure.
+ * caller retries or more fills arrive in between. The shortfall is dated like
+ * the part of the order the body already lists. Pure.
  * @param {CelestialBody} body
  * @param {{assetQty: number, costBasis: number, avgPrice: number}} totals - The order's FULL current totals (not a delta)
  * @param {string} buyOrderId
- * @returns {{recordedQty: number, shortfall: {assetQty: number, costBasis: number, avgPrice: number}|null}} shortfall is null when already covered
+ * @returns {{recordedQty: number, shortfall: {assetQty: number, costBasis: number, avgPrice: number, filledAt?: number}|null}} shortfall is null when already covered
  */
 const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
-  const recorded = (body.buyOrders || [])
-    .filter((bo) => bo.orderId === buyOrderId)
-    .reduce((acc, bo) => ({ qty: acc.qty + (bo.assetQty || 0), cost: acc.cost + (bo.sizeUsdc || 0) }), { qty: 0, cost: 0 });
+  const listed = (body.buyOrders || []).filter((bo) => bo.orderId === buyOrderId);
+  const recorded = listed.reduce((acc, bo) => ({ qty: acc.qty + (bo.assetQty || 0), cost: acc.cost + (bo.sizeUsdc || 0) }), { qty: 0, cost: 0 });
   const shortfallQty = roundAsset(totals.assetQty - recorded.qty);
   if (shortfallQty <= 0.00000001) return { recordedQty: recorded.qty, shortfall: null };
   return {
@@ -226,6 +227,7 @@ const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
       assetQty: shortfallQty,
       costBasis: roundUSDC(totals.costBasis - recorded.cost),
       avgPrice: totals.avgPrice,
+      filledAt: listed.at(-1)?.filledAt,
     },
   };
 };
@@ -264,7 +266,7 @@ const mergeIntoBody = (target, newBuy, maxUsdcDeployed, buyOrderId, logger = cel
       price: newBuy.avgPrice,
       assetQty: newBtcQty,
       sizeUsdc: newCost,
-      filledAt: Date.now(),
+      filledAt: newBuy.filledAt || Date.now(),
       consumedQty: 0,
     });
   }

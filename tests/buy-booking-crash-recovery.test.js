@@ -24,6 +24,7 @@ websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { describePlacementIntents } = require('../src/storage/placement-intent-storage');
+const { heldFromLastDay } = require('../src/regime/minimum-buy-rules');
 const { near, statusOf, fillOrder, buyOrder, createBookAdapter } = require('./helpers/in-memory-exchange');
 const { useVirtualClock } = require('./virtual-clock');
 
@@ -247,7 +248,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
       fund.startCopying();
     });
     const { engine, position, killPoints, close } = fund;
-    Object.assign(position, { minimumBuy: DUE_WINDOW(), recentBuys: [] });
+    Object.assign(position, { minimumBuy: DUE_WINDOW() });
     engine._test.saveLiveStateGuarded('seed');
     await clock.run(tickMinimumBuyFund(engine));
     close();
@@ -265,7 +266,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
       assert.equal(kill.book.filter((o) => o.side === 'BUY').length, 1, `${label}: nothing is bought again`);
       assert.ok(restarted.minimumBuy.startedAt >= position.minimumBuy.startedAt, `${label}: the buy ended its week`);
       assert.equal(restarted.minimumBuy.boughtUsdc, 0, `${label}: and counts toward no other`);
-      assert.ok(Math.abs(sum(restarted.recentBuys, (b) => b.usdc) - spent) < 0.02, `${label}: the buy counts toward the day once`);
+      assert.ok(Math.abs(heldFromLastDay(restarted.celestialBodies, Date.now()) - spent) < 0.02, `${label}: the buy counts toward the day once`);
     }
   });
 
@@ -282,7 +283,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
     });
     engine._test.setRunning(true);
     engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
-    Object.assign(position, { minimumBuy: DUE_WINDOW(), recentBuys: [] });
+    Object.assign(position, { minimumBuy: DUE_WINDOW() });
     const originalRename = fs.renameSync;
     t.mock.method(fs, 'renameSync', (from, to) => {
       if (diskFull && String(to).endsWith('regime-state.json')) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });

@@ -122,7 +122,6 @@ describe('createEngineStatePersistence (issue #1604)', () => {
       assert.equal(restored.totalAsset, 0);
       assert.equal(restored.cyclesCompleted, 0);
       assert.equal(restored.minimumBuy, null);
-      assert.equal(restored.recentBuys, null);
       for (const [field, value] of Object.entries(position)) assert.deepEqual(restored[field], value);
     }
   });
@@ -149,6 +148,14 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     assert.equal(saved.position._saveVersion, 2);
     loadFundRegimeState(exchange, pair);
     assert.equal(warn.mock.callCount(), 1);
+  });
+
+  it('drops the retired list of recent buys', () => {
+    const [exchange, pair] = ['coinbase', '__testrecentbuys__'];
+    const stateFile = getRegimeStateFile(exchange, pair);
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify({ position: { _saveVersion: 1, recentBuys: [{ at: 1, usdc: 5 }] }, regime: {} }));
+    assert.equal(Object.hasOwn(loadFundRegimeState(exchange, pair).position, 'recentBuys'), false);
   });
 
   it('syncActiveCycleIdAfterRecalc translates an existing marker through the rename map', () => {

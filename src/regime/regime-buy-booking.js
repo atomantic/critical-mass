@@ -502,6 +502,7 @@ const createBuyBooking = ({
       costBasis: summary.totalValue + summary.totalFees,
       avgPrice: summary.avgPrice,
       buyOrderId: fillData.orderId,
+      filledAt: summary.lastTimestamp,
     };
 
     // Calculate candidate TP price for merge proximity check

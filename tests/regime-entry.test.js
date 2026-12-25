@@ -14,7 +14,7 @@ const { createEngineLocks } = require('../src/engine/engine-locks');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
-const { recordFilledBuy } = require('../src/regime/minimum-buy-rules');
+const { heldBody } = require('./helpers/held-body');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 
@@ -612,16 +612,15 @@ describe('reactive entry budget clamp (issue #2520)', () => {
 });
 
 describe('Daily Buy Limit', () => {
-  const NOW = 1_700_000_100_000; // the end of a 5-minute bucket
-  const HOUR = 3_600_000;
-  const DAY = 24 * HOUR;
+  const NOW = 1_700_000_100_000;
+  const DAY = 86_400_000;
 
   /**
    * A fund that bids $50 at a time, with a real risk manager and a set clock.
    * @param {import('node:test').TestContext} t
-   * @param {Record<string, any>} options - `recentBuys`, `config` settings, and `make` overrides
+   * @param {Record<string, any>} options - `held` bodies, `config` settings, and `make` overrides
    */
-  const limited = (t, { recentBuys, config: settings, ...overrides }) => {
+  const limited = (t, { held, config: settings, ...overrides }) => {
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const config = {
       ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
@@ -638,7 +637,7 @@ describe('Daily Buy Limit', () => {
       positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 50 }), calculateBTCQuantity: (usdc, price) => usdc / price },
       ...overrides,
     });
-    harness.positionState.recentBuys = recentBuys;
+    harness.positionState.celestialBodies = held;
     /** Evaluate once; the size of the bid placed, or null. No bid is left resting. */
     const evaluate = async () => {
       harness.calls.length = 0;
@@ -649,33 +648,33 @@ describe('Daily Buy Limit', () => {
     const blockedLogs = () => harness.logs.filter(([, message]) => message.includes('Entry blocked')).length;
     return { ...harness, config, evaluate, capAlerts, blockedLogs };
   };
-  const bought = (usdc, at = NOW) => [{ at, usdc }];
+  const bought = (usdc, at = NOW) => [heldBody(usdc, at)];
 
   it('trims a bid to what the limit still allows', async (t) => {
-    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(70) });
+    const { api, evaluate, capAlerts, positionState } = limited(t, { held: bought(70) });
     assert.equal(await evaluate(), 30);
     assert.equal(capAlerts.length, 0);
     // The bid now resting uses the last room, but nothing more has been bought.
     assert.equal(positionState.pendingEntryOrders[0].sizeUsdc, 30);
-    assert.deepEqual(api.getEntryGate().dailyBuy, { boughtUsdc: 70, limitUsdc: 100, reached: false });
+    assert.deepEqual(api.getEntryGate().dailyBuy, { heldUsdc: 70, limitUsdc: 100, reached: false });
   });
 
   it('places nothing and alerts once when no minimum order fits', async (t) => {
-    const { api, evaluate, capAlerts, blockedLogs } = limited(t, { recentBuys: bought(97) });
+    const { api, evaluate, capAlerts, blockedLogs } = limited(t, { held: bought(97) });
     for (let i = 0; i < 3; i++) assert.equal(await evaluate(), null);
     assert.deepEqual(capAlerts, [['Daily buys', 97, 100]]);
     assert.equal(blockedLogs(), 1);
-    assert.deepEqual(api.getEntryGate().dailyBuy, { boughtUsdc: 97, limitUsdc: 100, reached: true });
+    assert.deepEqual(api.getEntryGate().dailyBuy, { heldUsdc: 97, limitUsdc: 100, reached: true });
   });
 
   it('still buys when exactly one minimum order fits', async (t) => {
-    const { api, evaluate } = limited(t, { recentBuys: bought(95) });
+    const { api, evaluate } = limited(t, { held: bought(95) });
     assert.equal(api.getEntryGate().dailyBuy.reached, false);
     assert.equal(await evaluate(), 5);
   });
 
   it('buys older than 24 hours free the room, and reaching the limit again alerts again', async (t) => {
-    const { evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(97) });
+    const { evaluate, capAlerts, positionState } = limited(t, { held: bought(97) });
     assert.equal(await evaluate(), null);
     t.mock.timers.setTime(NOW + DAY - 1);
     assert.equal(await evaluate(), null, 'the buy still counts');
@@ -683,13 +682,13 @@ describe('Daily Buy Limit', () => {
     assert.equal(await evaluate(), 50);
     assert.equal(capAlerts.length, 1);
 
-    positionState.recentBuys = bought(98, NOW + DAY);
+    positionState.celestialBodies = bought(98, NOW + DAY);
     assert.equal(await evaluate(), null);
     assert.deepEqual(capAlerts, [['Daily buys', 97, 100], ['Daily buys', 98, 100]]);
   });
 
   it('a cycle that ends or a ladder that is placed while the limit is reached does not alert again', async (t) => {
-    const { api, evaluate, capAlerts, calls } = limited(t, { recentBuys: bought(97) });
+    const { api, evaluate, capAlerts, calls } = limited(t, { held: bought(97) });
     await evaluate();
     api.resetCycleLatches();
     await evaluate();
@@ -700,7 +699,7 @@ describe('Daily Buy Limit', () => {
   });
 
   it('alerts a handful of times in six days of uneven buying at the limit', async (t) => {
-    const { evaluate, capAlerts, positionState } = limited(t, { recentBuys: [], config: { dailyBuyLimitUsdc: 5000 } });
+    const { evaluate, capAlerts, positionState } = limited(t, { held: [], config: { dailyBuyLimitUsdc: 5000 } });
     const waits = [4, 17, 2, 31, 9, 1, 22, 6, 13]; // minutes from one bid to the next, filled at once
     let bids = 0;
     let nextBid = 0;
@@ -710,7 +709,7 @@ describe('Daily Buy Limit', () => {
       if (minute < nextBid) continue;
       const usdc = await evaluate();
       if (usdc === null) { refused++; continue; }
-      recordFilledBuy(positionState, { usdc, at: Date.now() });
+      positionState.celestialBodies.push(heldBody(usdc, Date.now()));
       nextBid = minute + waits[bids++ % waits.length];
     }
     assert.ok(bids > 500 && refused > 1000, `control: ${bids} bids filled and ${refused} were refused at the limit`);
@@ -718,19 +717,19 @@ describe('Daily Buy Limit', () => {
   });
 
   it('alerts again only after a tenth of the limit was free', async (t) => {
-    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(97) });
+    const { api, evaluate, capAlerts, positionState } = limited(t, { held: bought(97) });
     /** @param {number} usdc - Bought in the last day, then the limit is hit again */
     const freeThenHit = async (usdc) => {
-      positionState.recentBuys = bought(usdc);
+      positionState.celestialBodies = bought(usdc);
       assert.ok(await evaluate(), 'control: a bid goes out');
-      positionState.recentBuys = bought(98);
+      positionState.celestialBodies = bought(98);
       assert.equal(await evaluate(), null);
       return capAlerts.length;
     };
     await evaluate();
     assert.equal(await freeThenHit(94), 1);
     assert.equal(await freeThenHit(90.01), 1);
-    positionState.recentBuys = bought(94);
+    positionState.celestialBodies = bought(94);
     api.resetCycleLatches(); // a new cycle does not end the episode either
     assert.equal(await freeThenHit(94), 1);
     assert.equal(await freeThenHit(90), 2);
@@ -738,16 +737,16 @@ describe('Daily Buy Limit', () => {
   });
 
   it('never alerts again for less than a minimum order of room', async (t) => {
-    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(39), config: { dailyBuyLimitUsdc: 40 } });
+    const { api, evaluate, capAlerts, positionState } = limited(t, { held: bought(39), config: { dailyBuyLimitUsdc: 40 } });
     for (const usdc of [39, 35.5, 39]) { // $4.50 free is over a tenth, but buys nothing
-      positionState.recentBuys = bought(usdc);
+      positionState.celestialBodies = bought(usdc);
       assert.equal(await evaluate(), null);
       api.resetCycleLatches();
     }
     assert.equal(capAlerts.length, 1);
-    positionState.recentBuys = bought(35);
+    positionState.celestialBodies = bought(35);
     assert.equal(await evaluate(), 5);
-    positionState.recentBuys = bought(39);
+    positionState.celestialBodies = bought(39);
     await evaluate();
     assert.equal(capAlerts.length, 2);
   });
@@ -758,7 +757,7 @@ describe('Daily Buy Limit', () => {
     ['switched off and on', [0, 98], 2],
   ])) {
     it(`a limit ${name} follows the same rule`, async (t) => {
-      const fund = limited(t, { recentBuys: bought(97), config: { dailyBuyLimitUsdc: 98 } });
+      const fund = limited(t, { held: bought(97), config: { dailyBuyLimitUsdc: 98 } });
       await fund.evaluate();
       for (const limit of change) {
         fund.config.dailyBuyLimitUsdc = limit;
@@ -769,36 +768,28 @@ describe('Daily Buy Limit', () => {
   }
 
   it('at 0 it changes nothing', async (t) => {
-    const { api, evaluate, capAlerts } = limited(t, { recentBuys: bought(1_000_000), config: { dailyBuyLimitUsdc: 0 } });
+    const { api, evaluate, capAlerts } = limited(t, { held: bought(1_000_000), config: { dailyBuyLimitUsdc: 0 } });
     assert.equal(await evaluate(), 50);
     assert.equal(capAlerts.length, 0);
     assert.equal(api.getEntryGate().dailyBuy, null);
   });
 
   it('does not stop a ladder', async (t) => {
-    const { evaluate, calls, capAlerts } = limited(t, { recentBuys: bought(97), config: { entryMode: 'ladder' } });
+    const { evaluate, calls, capAlerts } = limited(t, { held: bought(97), config: { entryMode: 'ladder' } });
     await evaluate();
     assert.ok(calls.some((call) => call[0] === 'placeLadderOrders'));
     assert.equal(capAlerts.length, 0);
   });
 
-  const ledgerBuy = { side: 'buy', isBodyOwned: true, quoteAmount: 70, netFee: 0, timestamp: NOW - HOUR };
-
-  it('reads the last day of buys from the ledger once', async (t) => {
-    let reads = 0;
-    const getAllFills = () => { reads += 1; return [ledgerBuy, { ...ledgerBuy, timestamp: NOW - 2 * DAY }]; };
-    const { evaluate, positionState } = limited(t, { recentBuys: null, fillLedger: { getAllFills } });
-    assert.equal(await evaluate(), 30);
-    assert.equal(await evaluate(), 30);
-    assert.equal(reads, 1);
-    assert.deepEqual(positionState.recentBuys, bought(70, NOW - HOUR));
-  });
-
-  it('starts a paper fund with no buys, whatever the ledger holds', async (t) => {
-    const { evaluate, positionState, live } = limited(t, { recentBuys: null, isDryRun: true, fillLedger: { getAllFills: () => [ledgerBuy] } });
-    Object.assign(live.orderExecutor, { getPendingEntries: () => new Map(), getPendingLadderOrders: () => [] });
-    assert.equal(await evaluate(), 50);
-    assert.deepEqual(positionState.recentBuys, []);
+  it('gives the room back when a body sells, and only its share for a partial sale', async (t) => {
+    const { api, evaluate, positionState } = limited(t, { held: [...bought(60), ...bought(37)] });
+    assert.equal(await evaluate(), null);
+    const [first, second] = positionState.celestialBodies;
+    positionState.celestialBodies = [heldBody(60, NOW, 0.5), second];
+    assert.equal(await evaluate(), 33, '$30 of the $60 buy was sold');
+    positionState.celestialBodies = [first];
+    assert.equal(await evaluate(), 40, 'the $37 body is gone');
+    assert.deepEqual(api.getEntryGate().dailyBuy, { heldUsdc: 60, limitUsdc: 100, reached: false });
   });
 });
 

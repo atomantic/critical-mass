@@ -24,6 +24,9 @@ sizerModule.createPositionSizer = (...args) => {
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { loadFundRegimeState } = require('../src/regime/regime-state-store');
 
+/** Each buy the fund's bodies hold, as [fill time, cost]. */
+const datedBuys = (position) => position.celestialBodies.flatMap((body) => body.buyOrders.map((buy) => [buy.filledAt, buy.sizeUsdc]));
+
 /** @type {ReturnType<typeof createRegimeEngine>[]} */
 const engines = [];
 after(() => {
@@ -52,12 +55,8 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
   position.pendingEntryOrders = [{ orderId, assetQty: 0.01, sizeUsdc: 20.02 }];
   const filledAt = Date.parse(fill.tradeTime);
   position.minimumBuy = { startedAt: filledAt, boughtUsdc: 0, lastBuyAt: null };
-  position.recentBuys = [];
-  const recorded = {
-    minimumBuy: { startedAt: filledAt, boughtUsdc: 20.02, lastBuyAt: filledAt },
-    recentBuys: [{ at: filledAt, usdc: 20.02 }],
-  };
-  const purchaseRecord = () => ({ minimumBuy: position.minimumBuy, recentBuys: position.recentBuys });
+  const recorded = { minimumBuy: { startedAt: filledAt, boughtUsdc: 20.02, lastBuyAt: filledAt }, buys: [[filledAt, 20.02]] };
+  const purchaseRecord = () => ({ minimumBuy: position.minimumBuy, buys: datedBuys(position) });
   engine._test.setOrderExecutor({
     getOrderPlacedAt: () => null,
     getPendingCounts: () => ({ total: 0 }),
@@ -98,7 +97,7 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
   assert.equal(ledger.getFillsForOrder(orderId).length, 1);
 });
 
-/** A live fund with a running Minimum Buy window and an empty 24-hour list, both starting at `startedAt`. */
+/** A live fund with a Minimum Buy window that began at `startedAt`. */
 const startRecordingFund = (pair, startedAt, getFills) => {
   const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
   engines.push(engine);
@@ -116,7 +115,6 @@ const startRecordingFund = (pair, startedAt, getFills) => {
   });
   const position = engine._getPositionState();
   position.minimumBuy = { startedAt, boughtUsdc: 0, lastBuyAt: null };
-  position.recentBuys = [];
   return { engine, position };
 };
 
@@ -134,20 +132,20 @@ it('records a partial fill and the rest of its order once each, and a replay add
   await engine._test.handleOrderFill({ orderId, side: 'buy', status: 'PARTIALLY_FILLED', isPartialFill: true,
     filledSize: 0.4, averageFilledPrice: 100 });
   assert.deepEqual(position.minimumBuy, { startedAt, boughtUsdc: 41, lastBuyAt: startedAt + minute });
-  assert.deepEqual(position.recentBuys, [{ at: startedAt + 5 * minute, usdc: 41 }]);
+  assert.deepEqual(datedBuys(position), [[startedAt + minute, 41]]);
 
   fills = [...fills, row('t2', '0.6', '2', startedAt + 2 * minute)];
   const filled = { orderId, side: 'buy', status: 'FILLED', filledSize: 1, averageFilledPrice: 100 };
   const full = {
     minimumBuy: { startedAt, boughtUsdc: 103, lastBuyAt: startedAt + 2 * minute },
-    recentBuys: [{ at: startedAt + 5 * minute, usdc: 103 }],
+    buys: [[startedAt + minute, 41], [startedAt + 2 * minute, 62]],
   };
   await engine._test.handleOrderFill(filled);
   await engine._test.handleOrderFill(filled);
   assert.equal(position.celestialBodies?.reduce((sum, body) => sum + body.costBasis, 0), 103);
-  assert.deepEqual({ minimumBuy: position.minimumBuy, recentBuys: position.recentBuys }, full);
-  const { minimumBuy, recentBuys } = loadFundRegimeState('coinbase', pair).position;
-  assert.deepEqual({ minimumBuy, recentBuys }, full, 'a restart keeps them');
+  assert.deepEqual({ minimumBuy: position.minimumBuy, buys: datedBuys(position) }, full);
+  const saved = loadFundRegimeState('coinbase', pair).position;
+  assert.deepEqual({ minimumBuy: saved.minimumBuy, buys: datedBuys(saved) }, full, 'a restart keeps them');
 });
 
 it('does not record a fee charged in the bought asset as dollars', async () => {
@@ -157,5 +155,5 @@ it('does not record a fee charged in the bought asset as dollars', async () => {
     price: '100', size: '1', totalCommission: '0.5', commissionAsset: 'TSTB', rebate: '0', tradeTime: '2026-01-01T00:01:00.000Z' }]);
   await engine._test.handleOrderFill({ orderId, side: 'buy', status: 'FILLED', filledSize: 1, averageFilledPrice: 100 });
   assert.equal(position.minimumBuy?.boughtUsdc, 100);
-  assert.equal(position.recentBuys?.[0]?.usdc, 100);
+  assert.equal(datedBuys(position)[0][1], 100);
 });

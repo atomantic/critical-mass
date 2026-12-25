@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 
 const { createRiskManager, computeFundEquity, resolveDrawdownCapitalBase } = require('../src/regime/risk-manager');
 const { initializeApyTracking } = require('../src/ledger/apy-calculator');
+const { heldBody } = require('./helpers/held-body');
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -286,11 +287,11 @@ describe('risk-manager Daily Buy Limit', () => {
   const NOW = 1_700_000_000_000;
   const DAY_MS = 24 * HOUR_MS;
   /** @param {number} usdc */
-  const bought = (usdc) => [{ at: NOW, usdc }];
+  const bought = (usdc) => [heldBody(usdc, NOW)];
 
   it('refuses an order larger than what the limit still allows, counting resting bids', (t) => {
     const riskManager = setup(t, { dailyBuyLimitUsdc: 100 }, NOW);
-    const position = makePosition({ recentBuys: bought(60), pendingEntryOrders: [{ sizeUsdc: 37 }] });
+    const position = makePosition({ celestialBodies: bought(60), pendingEntryOrders: [{ sizeUsdc: 37 }] });
     assert.deepEqual(riskManager.canPlaceEntry(position, 0.01, 3), { allowed: true, reason: null, shouldResetCycleBuys: false });
     assert.deepEqual(riskManager.canPlaceEntry(position, 0.01, 3.01), {
       allowed: false, reason: 'daily_buy_limit_reached:97>=100', shouldResetCycleBuys: false,
@@ -300,18 +301,18 @@ describe('risk-manager Daily Buy Limit', () => {
   it('allows an order of exactly the room left when the total carries float dust', (t) => {
     const riskManager = setup(t, { dailyBuyLimitUsdc: 100 }, NOW);
     // 70.000000001 + 30 is above 100, but 30 is the room left to the cent.
-    assert.equal(riskManager.canPlaceEntry(makePosition({ recentBuys: bought(70.000000001) }), 0.01, 30).allowed, true);
+    assert.equal(riskManager.canPlaceEntry(makePosition({ celestialBodies: bought(70.000000001) }), 0.01, 30).allowed, true);
   });
 
   it('is off at 0 and when the setting is missing', (t) => {
-    const position = makePosition({ recentBuys: bought(1_000_000) });
+    const position = makePosition({ celestialBodies: bought(1_000_000) });
     assert.equal(setup(t, { dailyBuyLimitUsdc: 0 }, NOW).canPlaceEntry(position, 0.01, 500).allowed, true);
     assert.equal(createRiskManager('coinbase', makeConfig(), 'BTC-USDC').canPlaceEntry(position, 0.01, 500).allowed, true);
   });
 
   it('does not use up the cycle-buy reset while the limit is reached', (t) => {
     const riskManager = setup(t, { maxCycleBuys: 2, cycleResetHours: 1, dailyBuyLimitUsdc: 100 }, NOW);
-    const position = makePosition({ cycleBuys: 2, recentBuys: bought(97) });
+    const position = makePosition({ cycleBuys: 2, celestialBodies: bought(97) });
     riskManager.canPlaceEntry(position, 0.01, 10); // starts the reset clock
 
     t.mock.timers.setTime(NOW + 2 * HOUR_MS);

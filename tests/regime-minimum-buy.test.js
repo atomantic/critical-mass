@@ -15,7 +15,7 @@ const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
 const { MINIMUM_BUY_RETRY_MS } = require('../src/regime/regime-minimum-buy');
-const { recordFilledBuy } = require('../src/regime/minimum-buy-rules');
+const { heldFromLastDay, recordFilledBuy } = require('../src/regime/minimum-buy-rules');
 const { NO_CASH_PACING } = require('../src/regime/aggressiveness-controller');
 const { createPositionSizer } = require('../src/regime/position-sizer');
 const { createRiskManager } = require('../src/regime/risk-manager');
@@ -30,6 +30,7 @@ const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { make } = require('./helpers/entry-evaluator-harness');
 const { statusOf, fillOrder, createBookAdapter } = require('./helpers/in-memory-exchange');
 const { deferred } = require('./helpers/deferred');
+const { heldBody } = require('./helpers/held-body');
 const { useVirtualClock, settle } = require('./virtual-clock');
 
 const MINUTE = 60_000;
@@ -73,7 +74,7 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
     tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => flashMove }, ...deps });
   const { api, calls, positionState, live } = fund;
   const startedAt = Date.now() - minutesIn * MINUTE;
-  Object.assign(positionState, { minimumBuy: { startedAt, boughtUsdc, lastBuyAt: null }, recentBuys: [], lastEntryTime: bids ? 0 : Date.now() });
+  Object.assign(positionState, { minimumBuy: { startedAt, boughtUsdc, lastBuyAt: null }, lastEntryTime: bids ? 0 : Date.now() });
   live.adapter = { getAccountBalance: async () => ({ available: 100_000 }) };
 
   const counts = { entries: 0, ladderEntries: 0, bodies: 0, total: 0 };
@@ -178,7 +179,7 @@ describe('a due minimum buy', () => {
 
   it('buys less when the cancel finds that the bid had filled', async (t) => {
     const { tick, takerBuys, exchange, unrest, positionState } = startFund(t, { restingUsdc: 60 });
-    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); };
+    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); positionState.celestialBodies.push(heldBody(60, Date.now())); };
     await tick();
     assert.deepEqual(takerBuys, [40]);
   });
@@ -378,7 +379,7 @@ const HOLDS = {
   'the capital cap': { hold: 'blocked', arrange: ({ positionState }) => { positionState.totalCostBasis = 10_000; } },
   'the asset cap': { hold: 'blocked', options: { config: { maxAssetExposure: 0.5 } } },
   'the cycle-buy limit': { hold: 'blocked', options: { config: { maxCycleBuys: 3, cycleResetHours: 0 } }, arrange: ({ positionState }) => { positionState.cycleBuys = 3; } },
-  'the daily limit': { hold: 'blocked', options: { config: { dailyBuyLimitUsdc: 100 } }, arrange: ({ positionState }) => { positionState.recentBuys = [{ at: Date.now(), usdc: 100 }]; } },
+  'the daily limit': { hold: 'blocked', options: { config: { dailyBuyLimitUsdc: 100 } }, arrange: ({ positionState }) => { positionState.celestialBodies = [heldBody(100, Date.now())]; } },
   'a macro size of 0': { hold: 'blocked', arrange: ({ live }) => { live.macroRegime = /** @type {any} */ ({ getMultipliers: () => ({ sizeMult: 0, tpMult: 1, offsetMult: 1 }), getMode: () => 'MARKDOWN' }); } },
   'a CAUTION size of 0': { hold: 'blocked', options: { config: { cautionScale: 0 }, deps: { regimeDetector: { allowsEntries: () => true, getMode: () => 'CAUTION' } } } },
   'the minimum gap': { hold: 'spacing', options: { config: { entryMinGapPct: 1 } }, arrange: ({ positionState }) => { positionState.celestialBodies = /** @type {any} */ ([body]); } },
@@ -548,7 +549,7 @@ describe('limits are judged without the bid the buy replaces', () => {
   for (const [amount, bought] of [[50, 50], [100, 60]]) {
     it(`cancels a bid that uses the last daily room, then buys $${bought} of $${amount}`, async (t) => {
       const { tick, orderCalls, takerBuys, positionState } = startFund(t, { restingUsdc: 60, config: { dailyBuyLimitUsdc: 100, minBuyUsdc: amount } });
-      positionState.recentBuys = [{ at: Date.now(), usdc: 40 }];
+      positionState.celestialBodies = [heldBody(40, Date.now())];
       await tick();
       assert.deepEqual(orderCalls(), ['cancelAllEntries', 'placeTakerBuy']);
       assert.deepEqual(takerBuys, [bought]);
@@ -557,8 +558,8 @@ describe('limits are judged without the bid the buy replaces', () => {
 
   it('is sized again from what the cancel found', async (t) => {
     const { tick, takerBuys, positionState, exchange, unrest, minimumBuy } = startFund(t, { restingUsdc: 60, config: { dailyBuyLimitUsdc: 120 } });
-    positionState.recentBuys = [{ at: Date.now(), usdc: 40 }];
-    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); };
+    positionState.celestialBodies = [heldBody(40, Date.now())];
+    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); positionState.celestialBodies.push(heldBody(60, Date.now())); };
     await tick();
     assert.deepEqual(takerBuys, [20], '$40 is still missing and $20 of the day is left');
     assert.equal(minimumBuy()?.shortfallUsdc, 20);
@@ -566,8 +567,8 @@ describe('limits are judged without the bid the buy replaces', () => {
 
   it('stops when the cancelled bid had filled the rest of the daily limit', async (t) => {
     const { tick, takerBuys, positionState, exchange, unrest, minimumBuy } = startFund(t, { restingUsdc: 60, config: { dailyBuyLimitUsdc: 100 } });
-    positionState.recentBuys = [{ at: Date.now(), usdc: 40 }];
-    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); };
+    positionState.celestialBodies = [heldBody(40, Date.now())];
+    exchange.onCancel = async () => { unrest(); recordFilledBuy(positionState, { usdc: 60, at: Date.now() }); positionState.celestialBodies.push(heldBody(60, Date.now())); };
     await tick();
     assert.deepEqual(takerBuys, []);
     assert.equal(minimumBuy()?.hold, 'blocked');
@@ -949,7 +950,7 @@ const startEngine = ({ onBuyAccepted = () => {}, fillsAfterMs = 0, filledShare =
   engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
   Object.assign(engine._getMarketState(), { lastPrice: 50_000, bid: 49_999, ask: 50_001, atr1m: 5 });
   Object.assign(engine._test.getHealth(), { mode: 'ACTIVE', reason: null });
-  Object.assign(position, { minimumBuy: { startedAt: Date.now() - 61 * MINUTE, boughtUsdc: 0, lastBuyAt: null }, recentBuys: [], lastEntryTime: Date.now() });
+  Object.assign(position, { minimumBuy: { startedAt: Date.now() - 61 * MINUTE, boughtUsdc: 0, lastBuyAt: null }, lastEntryTime: Date.now() });
   engine._test.setRunning(true);
   cleanups.push(() => { engine._test.clearTimers(); executor.clearTimers(); });
   return { engine, position, book, buyOptions, pair, executor, cancels };
@@ -979,7 +980,7 @@ const assertBoughtOnce = ({ engine, position, book, pair, executor }) => {
   assert.equal(engine.getFillLedger().getAllFills().filter((f) => f.side === 'buy').length, 1);
   assert.deepEqual(describePlacementIntents('coinbase', pair), []);
   const bought = buys[0].filledSize * buys[0].price;
-  assert.ok(Math.abs(position.recentBuys.reduce((total, b) => total + b.usdc, 0) - bought) < 0.02, 'counted once for the day');
+  assert.ok(Math.abs(heldFromLastDay(position.celestialBodies, Date.now()) - bought) < 0.02, 'counted once for the day');
 };
 
 describe('a minimum buy on the real engine', () => {
@@ -1037,6 +1038,52 @@ describe('a minimum buy on the real engine', () => {
     await clock.advance(5000);
     assertBoughtOnce(fund);
     assert.equal(book[0].orderId, 'bid-1');
+  });
+});
+
+describe('the Daily Buy Limit on the real engine', () => {
+  it('holds the next minimum buy until a take-profit sells, in parts or in full', async (t) => {
+    const clock = useVirtualClock(t);
+    const fund = startEngine();
+    const { engine, book, position } = fund;
+    engine._getConfig().dailyBuyLimitUsdc = 150;
+    const buys = () => book.filter((o) => o.side === 'BUY');
+    const daily = () => engine.getStatus().entryGate.dailyBuy;
+    /** Makes the next $100 due and gives the fund one chance to buy it. */
+    const nextHour = async () => {
+      position.minimumBuy = { startedAt: Date.now() - 61 * MINUTE, boughtUsdc: 0, lastBuyAt: null };
+      await clock.advance(MINUTE);
+      Object.assign(engine._getMarketState(), { lastPrice: 50_000, bid: 49_999, ask: 50_001 });
+      await clock.run(engine._test.evaluateEntryTrigger());
+    };
+    const sell = async (share) => {
+      const order = book.find((o) => o.side === 'SELL' && o.status === 'OPEN');
+      fillOrder(order, order.size * share);
+      await clock.run(engine._test.handlePolledFill(order.orderId, { ...statusOf(order), side: 'sell', isPartialFill: order.status !== 'FILLED' }));
+      await clock.advance(5000);
+    };
+
+    await clock.run(engine._test.evaluateEntryTrigger());
+    const cost = buys()[0].filledSize * buys()[0].price;
+    assert.ok(Math.abs(daily().heldUsdc - cost) < 0.02);
+
+    await nextHour();
+    assert.equal(buys().length, 2, 'the second buy is trimmed to the room left');
+    assert.ok(buys()[1].filledSize * buys()[1].price <= 150 - cost + 0.1);
+    await nextHour();
+    assert.equal(buys().length, 2, 'the limit holds the third');
+    assert.equal(daily().reached, true);
+
+    const held = daily().heldUsdc;
+    await sell(0.5);
+    assert.ok(Math.abs(daily().heldUsdc - held / 2) < 1, `half sold gives half back: ${held} to ${daily().heldUsdc}`);
+    assert.ok(Math.abs(daily().heldUsdc - position.celestialBodies[0].costBasis) < 0.02, 'what counts is what the body still cost');
+    await sell(1);
+    assert.deepEqual(position.celestialBodies, []);
+    assert.deepEqual(daily(), { heldUsdc: 0, limitUsdc: 150, reached: false });
+
+    await nextHour();
+    assert.equal(buys().length, 3, 'and the fund buys again');
   });
 });
 

@@ -1172,6 +1172,7 @@ const createManualTradeImporter = ({
       assetQty: totalSize,
       costBasis,
       avgPrice: avgBuyPrice,
+      filledAt: Math.max(...createdRows.map((row) => row.timestamp || 0)),
     }, buyOrderId);
 
     // Durable intent FIRST (issue #1022): from here on every interruption —

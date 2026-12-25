@@ -35,7 +35,7 @@
  * episode state.
  */
 
-const { getBaseCurrency, getQuoteCurrency } = require('../config/config-utils');
+const { getQuoteCurrency } = require('../config/config-utils');
 const { boostLimitedMult, uptrendMacroMult, stretchedInterval, pacedEntryRequest } = require('./cash-pacing');
 const { NO_CASH_PACING } = require('./aggressiveness-controller');
 const { isDefiniteRejectionError } = require('../engine/health-monitor');
@@ -44,7 +44,7 @@ const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
 const { computeAdaptiveStaleMs } = require('./volatility-utils');
-const { boughtInLastDay, dailyBuyAllowance, seedRecentBuys } = require('./minimum-buy-rules');
+const { heldFromLastDay, dailyBuyAllowance } = require('./minimum-buy-rules');
 const { createMinimumBuy } = require('./regime-minimum-buy');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
@@ -150,12 +150,6 @@ const createEntryEvaluator = ({
     // Prevent concurrent entry evaluations (race condition from rapid ticker updates)
     if (engineLocks.isEntryInProgress()) return;
 
-    // Only while the list is missing: a new fund, a reset paper run, or a state
-    // saved before the list existed. Later buys are added as they are booked.
-    if (!positionState.recentBuys) {
-      positionState.recentBuys = isDryRun ? []
-        : seedRecentBuys(fillLedger.getAllFills(), getBaseCurrency(productId), Date.now());
-    }
     minimumBuy.settle(Date.now());
 
     // A placement whose outcome we could not establish (ambiguous response we
@@ -557,8 +551,8 @@ const createEntryEvaluator = ({
   /**
    * The Daily Buy Limit's alert, when it was sent and its episode still runs:
    * until a tenth of the limit, and at least a minimum order, is free again.
-   * Old buys pass 24 hours a few at a time, so at the limit a little room keeps
-   * opening and filling. A new cycle does not end the episode, and a ladder,
+   * Buys pass 24 hours, or sell, a few at a time, so at the limit a little room
+   * keeps opening and filling. A new cycle does not end the episode, and a ladder,
    * which never checks the limit, does not either.
    */
   const announcedDailyLimit = () => [...announcedCaps].filter((key) => key === 'daily_buy_limit_reached'
@@ -941,12 +935,12 @@ const createEntryEvaluator = ({
   const dailyBuyStatus = () => {
     const { dailyBuyLimitUsdc: limitUsdc } = config;
     if (!(limitUsdc > 0)) return null;
-    const { recentBuys } = positionState;
+    const { celestialBodies } = positionState;
     const now = Date.now();
     return {
-      boughtUsdc: boughtInLastDay(recentBuys, now),
+      heldUsdc: heldFromLastDay(celestialBodies, now),
       limitUsdc,
-      reached: dailyBuyAllowance({ recentBuys }, limitUsdc, now) < minOrderSize(),
+      reached: dailyBuyAllowance({ celestialBodies }, limitUsdc, now) < minOrderSize(),
     };
   };
 
