@@ -23,7 +23,7 @@ const EMPTY_ORDERS = []
  * makes bodies clickable (and adds a body picker for the keyboard); it toggles
  * the filter, whose current value is `selectedTpOrderId`.
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, onBodySelect, selectedTpOrderId }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, onBodySelect, selectedTpOrderId, compact = false }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -128,6 +128,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
               baseCurrency={baseCurrency}
               quoteCurrency={quoteCurrency}
               motionPaused={motionPaused}
+              compact={compact}
               livePrice={livePrice}
               onBodySelect={onBodySelect}
               controlsRef={controlsRef}
