@@ -200,8 +200,11 @@ const savePlacementIntents = (intents, exchange = 'coinbase', pair) => {
   const file = getPlacementIntentsFile(exchange, pair);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   placementIntentsCache.delete(file);
-  atomicWriteSync(file, JSON.stringify({ version: 1, intents }, null, 2));
-  placementIntentsCache.delete(file);
+  try {
+    atomicWriteSync(file, JSON.stringify({ version: 1, intents }, null, 2));
+  } finally {
+    placementIntentsCache.delete(file);
+  }
 };
 
 /**
@@ -216,8 +219,11 @@ const savePlacementIntentsAsync = (intents, exchange = 'coinbase', pair) => trac
   const file = getPlacementIntentsFile(exchange, pair);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   placementIntentsCache.delete(file);
-  await atomicWrite(file, JSON.stringify({ version: 1, intents }, null, 2));
-  placementIntentsCache.delete(file);
+  try {
+    await atomicWrite(file, JSON.stringify({ version: 1, intents }, null, 2));
+  } finally {
+    placementIntentsCache.delete(file);
+  }
 })());
 
 // The intents file is shared by the gateway and engine processes, and each
@@ -228,6 +234,15 @@ const savePlacementIntentsAsync = (intents, exchange = 'coinbase', pair) => trac
 // event loop with `Atomics.wait()`.
 const INTENT_LOCK_TIMEOUT_MS = 10_000;
 const INTENT_LOCK_POLL_MS = 5;
+
+/**
+ * Placement-intent files whose lock is currently held asynchronously in this
+ * process. Guarding synchronous lock acquisition with this set avoids a 10s
+ * main-thread `Atomics.wait()` self-deadlock that would starve the libuv
+ * continuation needed to release the lock.
+ * @type {Set<string>}
+ */
+const activeAsyncLockFiles = new Set();
 
 const releaseIntentsLockSafe = (lock, release) => {
   // The write already committed: a failed release must not report it as failed.
@@ -241,6 +256,9 @@ const releaseIntentsLockSafe = (lock, release) => {
  * @returns {T}
  */
 const withPlacementIntentsLock = (file, fn) => {
+  if (activeAsyncLockFiles.has(file)) {
+    throw new Error('Cannot synchronously acquire placement-intents lock while held asynchronously in this process');
+  }
   const lock = `${file}.lock`;
   const release = acquireLock(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
@@ -258,7 +276,13 @@ const withPlacementIntentsLockAsync = async (file, fn) => {
   const lock = `${file}.lock`;
   const release = await acquireLockAsync(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
   if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
-  try { return await fn(); } finally { releaseIntentsLockSafe(lock, release); }
+  activeAsyncLockFiles.add(file);
+  try {
+    return await fn();
+  } finally {
+    activeAsyncLockFiles.delete(file);
+    releaseIntentsLockSafe(lock, release);
+  }
 };
 
 /**
@@ -459,6 +483,7 @@ const deferPlacementIntentRemoval = (exchange, pair, intentId) => {
  * @returns {void}
  */
 const flushDeferredIntentRemovals = (exchange, pair) => {
+  if (activeAsyncLockFiles.has(getPlacementIntentsFile(exchange, pair))) return;
   for (const [intentId, fund] of deferredIntentRemovals) {
     if (fund.exchange !== exchange || fund.pair !== (pair ?? null)) continue;
     try {

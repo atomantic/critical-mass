@@ -260,6 +260,68 @@ describe('placement intent store', () => {
     assert.equal(removed?.id, intent.id);
     assert.equal(placementIntents.isBlockingPlacementIntent(intent), false, 'retained intent clears only after async resolve write succeeds');
   });
+
+  it('avoids same-process Atomics.wait deadlock when sync callers run while an async helper holds the lock', async () => {
+    const staleIntent = await seedPlacementIntent({
+      exchange: EXCHANGE, pair: PAIR, action: 'entry_bid', side: 'buy', price: 100, size: 0.5,
+    });
+    placementIntents.deferPlacementIntentRemoval(EXCHANGE, PAIR, staleIntent.id);
+
+    let signalWriteStarted;
+    const writeStarted = new Promise((resolve) => { signalWriteStarted = resolve; });
+    let releaseWrite;
+    const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+
+    const originalOpen = fs.promises.open.bind(fs.promises);
+    let gated = false;
+    mock.method(fs.promises, 'open', async (filePath, flags, mode) => {
+      if (!gated && flags === 'wx') {
+        gated = true;
+        signalWriteStarted();
+        await writeGate;
+      }
+      return originalOpen(filePath, flags, mode);
+    });
+
+    const pendingRecord = placementIntents.recordPlacementIntentIfUnblockedAsync({
+      exchange: EXCHANGE, pair: PAIR, action: 'take_profit', side: 'sell', price: 110, size: 0.5,
+    });
+
+    try {
+      await writeStarted;
+
+      const t0 = Date.now();
+      const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
+      const elapsedBlockingMs = Date.now() - t0;
+      assert.deepEqual(blocking, []);
+      assert.ok(elapsedBlockingMs < 1_000, `getBlockingPlacementIntents must return immediately without blocking (took ${elapsedBlockingMs}ms)`);
+      assert.deepEqual(readIntents().map(i => i.id), [staleIntent.id],
+        'deferred removal must stay queued while the async lock is held');
+
+      const t1 = Date.now();
+      assert.throws(
+        () => placementIntents.resolvePlacementIntent(EXCHANGE, PAIR, staleIntent.id),
+        /Cannot synchronously acquire placement-intents lock while held asynchronously in this process/,
+      );
+      const elapsedResolveMs = Date.now() - t1;
+      assert.ok(elapsedResolveMs < 1_000, `resolvePlacementIntent must fail fast without Atomics.wait spin (took ${elapsedResolveMs}ms)`);
+
+      releaseWrite();
+      const recorded = await pendingRecord;
+      assert.equal(recorded.blocked, false);
+      const newIntent = /** @type {any} */ (recorded).intent;
+      assert.equal(fs.existsSync(`${intentsFile()}.lock`), false, 'async lock must be released once write finishes');
+
+      // Now that the async lock has released, the next blocking check flushes the deferred removal.
+      assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR), []);
+      assert.deepEqual(readIntents().map(i => i.id), [newIntent.id],
+        'deferred removal must flush on the next getBlockingPlacementIntents call after async lock release');
+    } finally {
+      releaseWrite();
+      await pendingRecord.catch(() => {});
+      placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
+    }
+  });
 });
 
 describe('ladder placement halts on an unresolved rung', () => {
