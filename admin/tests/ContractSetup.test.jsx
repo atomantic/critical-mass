@@ -199,12 +199,14 @@ function mockFetchForSave(saveResponse) {
   })
 }
 
+const VALID_CONTRACT = { target: 68000, stop: 66000, range: 500, direction: 'up', expiry: '' }
+
 describe('ContractSetup save feedback', () => {
   it('keeps a second save\'s "Saved" for its full two seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
-      render(<ContractSetup />)
+      render(<ContractSetup initialContract={VALID_CONTRACT} />)
       const save = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save Contract|Saved/ })) })
 
       await save()
@@ -221,7 +223,7 @@ describe('ContractSetup save feedback', () => {
 
   it('shows the server validation error and re-enables Save', async () => {
     mockFetchForSave(() => Promise.resolve(Response.json({ error: 'stop must be a positive number' }, { status: 500 })))
-    render(<ContractSetup />)
+    render(<ContractSetup initialContract={VALID_CONTRACT} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
@@ -231,7 +233,7 @@ describe('ContractSetup save feedback', () => {
 
   it('shows a network error and re-enables Save when fetch rejects', async () => {
     mockFetchForSave(() => Promise.reject(new Error('gateway unavailable')))
-    render(<ContractSetup />)
+    render(<ContractSetup initialContract={VALID_CONTRACT} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
@@ -241,7 +243,7 @@ describe('ContractSetup save feedback', () => {
 
   it('keeps the Saved confirmation on success', async () => {
     mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
-    render(<ContractSetup />)
+    render(<ContractSetup initialContract={VALID_CONTRACT} />)
     const status = screen.getAllByRole('status').filter(el => !el.hasAttribute('data-route-announcer')).at(-1)
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.textContent).toBe('')
@@ -251,6 +253,46 @@ describe('ContractSetup save feedback', () => {
     expect(await screen.findByRole('button', { name: 'Saved' })).toBeTruthy()
     expect(status.textContent).toBe('Contract saved')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('uses a native datetime-local Expiry input without stale placeholders and blocks invalid PUTs inline', async () => {
+    const putMock = vi.fn(() => Promise.resolve(Response.json({ success: true })))
+    mockFetchForSave(putMock)
+    render(<ContractSetup />)
+
+    const expiryInput = screen.getByLabelText(/Expiry/)
+    const targetInput = screen.getByLabelText(/Target Price/)
+    const stopInput = screen.getByLabelText(/Stop Price/)
+
+    expect(expiryInput.type).toBe('datetime-local')
+    expect(expiryInput.getAttribute('placeholder')).toBeNull()
+    expect(targetInput.getAttribute('placeholder')).not.toBe('100000')
+    expect(stopInput.getAttribute('placeholder')).not.toBe('95000')
+
+    // Attempting to save empty required target/stop shows inline errors and blocks PUT.
+    fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
+    expect(putMock).not.toHaveBeenCalled()
+    expect(targetInput.getAttribute('aria-invalid')).toBe('true')
+    expect(stopInput.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Save Contract' }).disabled).toBe(true)
+
+    // Non-numeric and non-positive values keep typed text and keep PUT blocked.
+    fireEvent.change(targetInput, { target: { value: 'abc' } })
+    fireEvent.change(stopInput, { target: { value: '-5' } })
+    expect(targetInput.value).toBe('abc')
+    expect(stopInput.value).toBe('-5')
+    expect(targetInput.getAttribute('aria-invalid')).toBe('true')
+    expect(stopInput.getAttribute('aria-invalid')).toBe('true')
+    expect(putMock).not.toHaveBeenCalled()
+
+    // Fixing both fields clears inline errors and allows saving.
+    fireEvent.change(targetInput, { target: { value: '68000' } })
+    fireEvent.change(stopInput, { target: { value: '66000' } })
+    expect(targetInput.getAttribute('aria-invalid')).toBeNull()
+    expect(stopInput.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save Contract' }).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1))
   })
 })
 
@@ -354,7 +396,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     // Edit target/stop/expiry/direction while save is held
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '120000' } })
     fireEvent.change(screen.getByLabelText(/Stop/), { target: { value: '96000' } })
-    fireEvent.change(screen.getByLabelText(/Expiry/), { target: { value: '2026-02-22T00:00:00.000Z' } })
+    fireEvent.change(screen.getByLabelText(/Expiry/), { target: { value: '2026-02-22T00:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Down' }))
 
     // Resolve the held save
@@ -380,7 +422,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     // The newer edits made during the save must survive
     expect(screen.getByLabelText(/Target/).value).toBe('120000')
     expect(screen.getByLabelText(/Stop/).value).toBe('96000')
-    expect(screen.getByLabelText(/Expiry/).value).toBe('2026-02-22T00:00:00.000Z')
+    expect(screen.getByLabelText(/Expiry/).value).toBe('2026-02-22T00:00')
     expect(screen.getByRole('button', { name: 'Down' }).className).toContain('bg-')
   })
 
@@ -420,7 +462,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
 
     // Edit target and save
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
@@ -477,7 +519,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
 
     // Start Save
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
@@ -526,7 +568,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
 
     // Upload screenshot to get preview
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
@@ -617,10 +659,12 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       fireEvent.click(applyButton)
     })
 
-    // Displayed input values must synchronize with zero
+    // Displayed input values synchronize with zero, inline errors appear, and invalid PUT is blocked.
     expect(screen.getByLabelText(/Target/).value).toBe('0')
     expect(screen.getByLabelText(/Stop/).value).toBe('0')
-    expect(submittedBody).toEqual(expect.objectContaining({ target: 0, stop: 0, direction: 'down' }))
+    expect(screen.getByLabelText(/Target/).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText(/Stop/).getAttribute('aria-invalid')).toBe('true')
+    expect(submittedBody).toBeNull()
   })
 
   it('matches canonical numeric representation between form draft and server readback', async () => {

@@ -242,6 +242,71 @@ describe('NotificationsConfig', () => {
     fireEvent.click(sendTest)
     expect(await screen.findByText('Test failed: Telegram bot blocked by user')).toBeTruthy()
   })
+
+  it('preserves out-of-range hours without clamping, shows inline range errors, and disables Save until fixed', async () => {
+    mockApi(['GET /api/notifications/config', 'GET /api/notifications/stats'], async url => (
+      ok(url === '/api/notifications/config' ? { ...savedConfig(), quietHours: { enabled: true, start: 23, end: 7 } } : { isRunning: true })
+    ))
+    render(<NotificationsConfig />)
+    const summaryHour = await screen.findByRole('spinbutton', { name: 'Daily Summary Hour' })
+    const startHour = screen.getByRole('spinbutton', { name: 'Start Hour' })
+    const save = screen.getByRole('button', { name: 'Save' })
+    const discard = screen.getByRole('button', { name: 'Discard' })
+
+    fireEvent.change(summaryHour, { target: { value: '25' } })
+    fireEvent.blur(summaryHour)
+    expect(summaryHour.value).toBe('25')
+    expect(summaryHour.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Enter a whole number from 0 to 23.')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    expect(discard.disabled).toBe(false)
+
+    fireEvent.change(startHour, { target: { value: '-1' } })
+    fireEvent.blur(startHour)
+    expect(startHour.value).toBe('-1')
+    expect(startHour.getAttribute('aria-invalid')).toBe('true')
+    expect(save.disabled).toBe(true)
+
+    fireEvent.change(summaryHour, { target: { value: '12' } })
+    fireEvent.change(startHour, { target: { value: '22' } })
+    expect(summaryHour.getAttribute('aria-invalid')).toBeNull()
+    expect(startHour.getAttribute('aria-invalid')).toBeNull()
+    expect(save.disabled).toBe(false)
+  })
+})
+
+describe('BackupRestore validation', () => {
+  it('preserves out-of-range retention counts without clamping, shows inline errors, and disables Save Settings', async () => {
+    mockApi(['GET /api/backups'], async () => ok({
+      config: { enabled: true, intervalMs: 86400000, maxBackups: 7, fundStateIntervalMs: 3600000, fundStateMaxBackups: 24, includePriceCache: false },
+      backups: [],
+      fundStateBackups: [],
+    }))
+    render(<BackupRestore />)
+    const maxBackups = await screen.findByLabelText('Max Backups')
+    const snapshots = screen.getByLabelText('Fund-State Snapshots')
+    const save = screen.getByRole('button', { name: 'Save Settings' })
+    const discard = screen.getByRole('button', { name: 'Discard' })
+
+    fireEvent.change(maxBackups, { target: { value: '0' } })
+    fireEvent.blur(maxBackups)
+    expect(maxBackups.value).toBe('0')
+    expect(maxBackups.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Enter a whole number of at least 1.')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    expect(discard.disabled).toBe(false)
+
+    fireEvent.change(snapshots, { target: { value: '-2' } })
+    fireEvent.blur(snapshots)
+    expect(snapshots.value).toBe('-2')
+    expect(snapshots.getAttribute('aria-invalid')).toBe('true')
+
+    fireEvent.change(maxBackups, { target: { value: '10' } })
+    fireEvent.change(snapshots, { target: { value: '12' } })
+    expect(maxBackups.getAttribute('aria-invalid')).toBeNull()
+    expect(snapshots.getAttribute('aria-invalid')).toBeNull()
+    expect(save.disabled).toBe(false)
+  })
 })
 
 describe('settings navigation guard', () => {

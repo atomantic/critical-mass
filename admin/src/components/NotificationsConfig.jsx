@@ -16,13 +16,40 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
-import { notifications, clampToRule } from '../../../shared/settings-sections.mjs'
+import { notifications } from '../../../shared/settings-sections.mjs'
+import { formatDurationBound, validateFields } from '../utils/formValidation.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
 // Field bounds come from the same declaration the server validates with.
 const { dailySummaryHour: SUMMARY_HOUR, rateLimitMs: BATCH_WINDOW, quietHours: { fields: QUIET_HOURS } } = notifications.schema
+const BATCH_WINDOW_RULE = { ...BATCH_WINDOW, formatValue: formatDurationBound, noun: 'duration' }
 const BATCH_WINDOW_HINT = `Batch rapid events over at least ${BATCH_WINDOW.min / 1000} second`
+
+function validateNotificationsDraft(config) {
+  if (!config) return {}
+  const rules = {}
+  const values = {}
+  if (config.rateLimitMs !== undefined) {
+    rules.rateLimitMs = BATCH_WINDOW_RULE
+    values.rateLimitMs = config.rateLimitMs
+  }
+  if (config.dailySummaryHour !== undefined) {
+    rules.dailySummaryHour = SUMMARY_HOUR
+    values.dailySummaryHour = config.dailySummaryHour
+  }
+  if (config.quietHours?.enabled) {
+    if (config.quietHours.start !== undefined) {
+      rules.quietHoursStart = QUIET_HOURS.start
+      values.quietHoursStart = config.quietHours.start
+    }
+    if (config.quietHours.end !== undefined) {
+      rules.quietHoursEnd = QUIET_HOURS.end
+      values.quietHoursEnd = config.quietHours.end
+    }
+  }
+  return validateFields(values, rules)
+}
 
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
@@ -65,6 +92,11 @@ function NotificationsConfig() {
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
   const rawToken = config?.rawToken || ''
+  const validationErrors = validateNotificationsDraft(config)
+  const hasValidationErrors = Object.keys(validationErrors).length > 0
+  const handleSave = () => {
+    if (!hasValidationErrors) return submit()
+  }
 
   const handleTest = async () => {
     setTesting(true)
@@ -227,6 +259,7 @@ function NotificationsConfig() {
                   label="Batch Window"
                   hint={BATCH_WINDOW_HINT}
                   value={config.rateLimitMs}
+                  error={validationErrors.rateLimitMs}
                   onChange={value => setField('rateLimitMs', value)}
                 />
                 <FormInput
@@ -235,7 +268,8 @@ function NotificationsConfig() {
                   density="standard"
                   type="number"
                   value={config.dailySummaryHour}
-                  onChange={value => setField('dailySummaryHour', clampToRule(SUMMARY_HOUR, value))}
+                  error={validationErrors.dailySummaryHour}
+                  onChange={value => setField('dailySummaryHour', value)}
                   min={SUMMARY_HOUR.min}
                   max={SUMMARY_HOUR.max}
                   hint={`Hour (${SUMMARY_HOUR.min}-${SUMMARY_HOUR.max}) for daily summary (server time, ${config.timezone || 'timezone unavailable'})`}
@@ -269,7 +303,8 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.start}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, start: clampToRule(QUIET_HOURS.start, value) }))}
+                      error={validationErrors.quietHoursStart}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, start: value }))}
                       min={QUIET_HOURS.start.min}
                       max={QUIET_HOURS.start.max}
                     />
@@ -279,7 +314,8 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.end}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, end: clampToRule(QUIET_HOURS.end, value) }))}
+                      error={validationErrors.quietHoursEnd}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, end: value }))}
                       min={QUIET_HOURS.end.min}
                       max={QUIET_HOURS.end.max}
                     />
@@ -322,7 +358,8 @@ function NotificationsConfig() {
         className="pt-4 border-t border-gray-700 justify-end"
         dirty={dirty}
         saving={saving}
-        onSave={submit}
+        saveDisabled={hasValidationErrors}
+        onSave={handleSave}
         onDiscard={reset}
       />
     </div>

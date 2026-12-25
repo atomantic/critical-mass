@@ -20,6 +20,8 @@ import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
+import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
+import { formatDurationBound, parseStrictNumber, validateFields, validateNumericField } from '../../utils/formValidation.mjs'
 
 const ROOM = 'arbitrage'
 // Bumped with the gateway's ARBITRAGE_DASHBOARD_VERSION whenever the page and
@@ -220,6 +222,34 @@ function VenueCard({ venue, status, alertBps }) {
   )
 }
 
+const SETTINGS_RULES = Object.fromEntries(
+  SETTINGS_FIELDS.map(({ key }) => [key, arbitrageSection.schema[key]]),
+)
+const POLL_INTERVAL_RULE = {
+  ...arbitrageSection.schema.pollIntervalMs,
+  formatValue: formatDurationBound,
+  noun: 'duration',
+}
+const DEFAULT_TAKER_FEE_RULE = { type: 'number', min: 0, max: 1000 }
+
+function validateArbitrageDraft(draft, baseline) {
+  if (!draft) return {}
+  const activeRules = {}
+  for (const [key, rule] of Object.entries(SETTINGS_RULES)) {
+    if (draft[key] === '' && baseline?.[key] === '') continue
+    activeRules[key] = rule
+  }
+  if (draft.pollIntervalMs !== undefined) activeRules.pollIntervalMs = POLL_INTERVAL_RULE
+  const errors = validateFields(draft, activeRules)
+  for (const [id, venue] of Object.entries(draft.venues || {})) {
+    if (venue?.takerFeeBps === '' && baseline?.venues?.[id]?.takerFeeBps === '') continue
+    const rule = arbitrageSection.schema.venues.fields[id]?.fields?.takerFeeBps ?? DEFAULT_TAKER_FEE_RULE
+    const feeError = validateNumericField(venue?.takerFeeBps, rule)
+    if (feeError) errors[`venues.${id}.takerFeeBps`] = feeError
+  }
+  return errors
+}
+
 function settingsDraft(config) {
   if (!config) return null
   return {
@@ -260,11 +290,12 @@ export default function ArbitrageDashboard() {
     if (configWriteActive.current) throw new Error('Configuration is already being saved.')
     configWriteActive.current = true
     setConfigWriting(true)
+    setConfigWarning(null)
     try {
       const result = await apiPut('/api/arbitrage/config', updates)
       const confirmed = result.ok && result.data?.config
       if (!confirmed) throw new Error(describeMutationFailure(result, 'Could not save settings'))
-      if (result.data.warning) setConfigWarning(result.data.warning)
+      setConfigWarning(result.data.warning || null)
       confirmedConfig.current = confirmed
       setData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
       await refresh()
@@ -336,24 +367,33 @@ export default function ArbitrageDashboard() {
   }
 
   const saveSettings = async (draft, baseline) => {
+    const errors = validateArbitrageDraft(draft, baseline)
+    if (Object.keys(errors).length) return
     const updates = {}
     for (const { key } of SETTINGS_FIELDS) {
-      if (draft[key] !== baseline[key]) updates[key] = Number(draft[key])
+      if (draft[key] !== baseline[key]) updates[key] = parseStrictNumber(draft[key])
     }
-    if (draft.pollIntervalMs !== baseline.pollIntervalMs) updates.pollIntervalMs = Math.round(Number(draft.pollIntervalMs))
+    if (draft.pollIntervalMs !== baseline.pollIntervalMs) {
+      updates.pollIntervalMs = Math.round(parseStrictNumber(draft.pollIntervalMs))
+    }
     const venues = {}
     for (const [id, venue] of Object.entries(draft.venues)) {
       const saved = baseline.venues[id]
       const patch = {}
       if (venue.enabled !== saved.enabled) patch.enabled = venue.enabled
-      if (venue.takerFeeBps !== saved.takerFeeBps) patch.takerFeeBps = Number(venue.takerFeeBps)
+      if (venue.takerFeeBps !== saved.takerFeeBps) patch.takerFeeBps = parseStrictNumber(venue.takerFeeBps)
       if (Object.keys(patch).length) venues[id] = patch
     }
     if (Object.keys(venues).length) updates.venues = venues
     if (Object.keys(updates).length) return settingsDraft(await saveConfig(updates))
   }
 
-  const { draft, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
+  const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
+  const validationErrors = validateArbitrageDraft(draft, baseline)
+  const hasValidationErrors = Object.keys(validationErrors).length > 0
+  const handleSaveSettings = () => {
+    if (!hasValidationErrors) return submit()
+  }
   const editVenue = (id, key, value) => {
     setField('venues', venues => ({ ...venues, [id]: { ...venues[id], [key]: value } }))
   }
@@ -468,13 +508,15 @@ export default function ArbitrageDashboard() {
             <>
               <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {SETTINGS_FIELDS.map(({ key, label, step }) => (
-                    <FormInput key={key} label={label} type="number" rawNumber step={step} value={draft[key]}
+                  {SETTINGS_FIELDS.map(({ key, label }) => (
+                    <FormInput key={key} label={label} type="text" inputMode="decimal" value={draft[key]}
+                      error={validationErrors[key]}
                       onChange={value => setField(key, value)} />
                   ))}
                   <DurationInput
                     label="Poll every"
                     value={draft.pollIntervalMs}
+                    error={validationErrors.pollIntervalMs}
                     onChange={value => setField('pollIntervalMs', value)}
                   />
                 </div>
@@ -494,16 +536,17 @@ export default function ArbitrageDashboard() {
                           <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
                           <span className="text-white">Enabled</span>
                         </label>
-                        <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
+                        <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
+                          error={validationErrors[`venues.${id}.takerFeeBps`]}
                           onChange={value => editVenue(id, 'takerFeeBps', value)}
-                          className="grid grid-cols-[auto_5rem] items-center gap-2" />
+                          className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
                       </FormFieldset>
                     )
                   })}
                 </div>
                 <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
               </fieldset>
-              <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} onSave={submit}
+              <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasValidationErrors} onSave={handleSaveSettings}
                 onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
             </>
           ) : (

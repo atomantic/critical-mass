@@ -4,6 +4,10 @@ import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { apiPost } from '../utils/apiClient'
+import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
+
+const MIN_INITIAL_CAPITAL = 100
+const INITIAL_CAPITAL_RULE = { type: 'number', min: MIN_INITIAL_CAPITAL }
 
 /**
  * AddFundModal — create a new (exchange, pair) fund.
@@ -82,24 +86,71 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   const [dryRun, setDryRun] = useState(true)
   const submittingRef = useRef(false)
   const [submitting, setSubmitting] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
+
+  const validateAddFund = (nextPair, nextAllocation, nextExchange) => {
+    const exchangeFmt = EXCHANGE_FORMATS[nextExchange] || fallbackFormat
+    return validateFields(
+      { pair: nextPair, totalAllocation: nextAllocation },
+      {
+        pair: value => {
+          const trimmed = String(value ?? '').trim()
+          if (!trimmed) return 'Pair is required.'
+          if (!/^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/.test(trimmed)) {
+            return `Invalid pair format: ${trimmed}. Expected ${exchangeFmt.placeholder} for ${nextExchange}.`
+          }
+          return null
+        },
+        totalAllocation: INITIAL_CAPITAL_RULE,
+      },
+    )
+  }
 
   // When the exchange dropdown changes, re-format the existing pair value
   // to the new exchange's separator convention. This lets the operator type
   // BTC-USDC, switch to gemini, and have it automatically become BTCUSD.
   const handleExchangeChange = (newExchange) => {
     setExchange(newExchange)
-    setPair((prev) => {
-      // If the previous value matches the previous exchange's default, swap
-      // to the new exchange's default (so switching exchanges shows the new
-      // format right away). Otherwise just re-format whatever the user typed.
-      const prevDefault = EXCHANGE_FORMATS[exchange]?.defaultPair
-      if (prev === prevDefault) {
-        return EXCHANGE_FORMATS[newExchange]?.defaultPair || ''
-      }
-      return formatPairForExchange(prev, newExchange)
+    const prevDefault = EXCHANGE_FORMATS[exchange]?.defaultPair
+    const nextPair = pair === prevDefault
+      ? (EXCHANGE_FORMATS[newExchange]?.defaultPair || '')
+      : formatPairForExchange(pair, newExchange)
+    setPair(nextPair)
+    setFieldErrors(prev => {
+      if (!prev.pair) return prev
+      const next = { ...prev }
+      const pairError = validateAddFund(nextPair, totalAllocation, newExchange).pair
+      if (pairError) next.pair = pairError
+      else delete next.pair
+      return next
+    })
+  }
+
+  const handlePairChange = (value) => {
+    const formatted = formatPairForExchange(value, exchange)
+    setPair(formatted)
+    setFieldErrors(prev => {
+      if (!prev.pair) return prev
+      const next = { ...prev }
+      const pairError = validateAddFund(formatted, totalAllocation, exchange).pair
+      if (pairError) next.pair = pairError
+      else delete next.pair
+      return next
+    })
+  }
+
+  const handleAllocationChange = (value) => {
+    setTotalAllocation(value)
+    setFieldErrors(prev => {
+      if (!prev.totalAllocation) return prev
+      const next = { ...prev }
+      const allocError = validateAddFund(pair, value, exchange).totalAllocation
+      if (allocError) next.totalAllocation = allocError
+      else delete next.totalAllocation
+      return next
     })
   }
 
@@ -108,21 +159,12 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     if (submittingRef.current) return
     setError(null)
 
+    const nextFieldErrors = validateAddFund(pair, totalAllocation, exchange)
+    setFieldErrors(nextFieldErrors)
+    if (Object.keys(nextFieldErrors).length) return
+
     const trimmedPair = pair.trim()
-    if (!trimmedPair) {
-      setError('Pair is required')
-      return
-    }
-    // Light client-side format validation matching the server regex
-    if (!/^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/.test(trimmedPair)) {
-      setError(`Invalid pair format: ${trimmedPair}. Expected ${fmt.placeholder} for ${exchange}.`)
-      return
-    }
-    const allocation = parseFloat(totalAllocation)
-    if (!Number.isFinite(allocation) || allocation <= 0) {
-      setError('Initial capital must be a positive finite number')
-      return
-    }
+    const allocation = parseStrictNumber(totalAllocation)
 
     submittingRef.current = true
     setSubmitting(true)
@@ -161,7 +203,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.
       </p>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <FormSelect
           id="add-fund-exchange"
           label="Exchange"
@@ -182,7 +224,8 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           onFocus={(e) => e.target.select()}
           type="text"
           value={pair}
-          onChange={(value) => setPair(formatPairForExchange(value, exchange))}
+          error={fieldErrors.pair}
+          onChange={handlePairChange}
           placeholder={fmt.placeholder}
           hint={fmt.hint}
           disabled={submitting}
@@ -196,11 +239,12 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           controlClassName="min-h-11 font-mono"
           type="number"
           rawNumber
-          min="100"
+          min={MIN_INITIAL_CAPITAL}
           step="any"
           value={totalAllocation}
-          onChange={setTotalAllocation}
-          hint={<>Seeds <span className="font-mono">deposited capital</span> and <span className="font-mono">max deployed</span> for this fund. You can adjust both later in the fund's config.</>}
+          error={fieldErrors.totalAllocation}
+          onChange={handleAllocationChange}
+          hint={<>Minimum {MIN_INITIAL_CAPITAL}. Seeds <span className="font-mono">deposited capital</span> and <span className="font-mono">max deployed</span> for this fund. You can adjust both later in the fund's config.</>}
           disabled={submitting}
         />
 

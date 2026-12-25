@@ -29,7 +29,24 @@ import Button from './ui/Button'
 import AggressivenessControl from './regime/AggressivenessControl'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/aggressiveness'
-import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
+import { PRESET_FIELDS, REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
+import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
+
+const EDITABLE_NUMERIC_REGIME_FIELDS = REGIME_FIELDS.filter(field => field.editable !== false && field.type === 'number')
+
+function validateRegimeDraft(regimeConfig) {
+  if (!regimeConfig) return {}
+  const errors = {}
+  for (const field of EDITABLE_NUMERIC_REGIME_FIELDS) {
+    const value = fieldValue(regimeConfig, field.key)
+    const rule = field.input === 'duration'
+      ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
+      : field
+    const error = validateNumericField(value, rule)
+    if (error) errors[field.key] = error
+  }
+  return errors
+}
 
 // The fields whose manual change turns Auto-follow off.
 const LEVEL_KEYS = new Set(['aggressiveness', ...PRESET_FIELDS.map(field => field.key)])
@@ -67,7 +84,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
   const [searchQuery, setSearchQuery] = useState('')
   const [showEngineHelp, setShowEngineHelp] = useState(false)
-  const errorKeys = useMemo(() => Object.keys(fieldErrors), [fieldErrors])
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   // Per config URL, the payload written to disk that the live engine did not
@@ -108,6 +124,16 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     () => (draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }),
     [draft, optimisticDryRun, savedConfig?.dryRun],
   )
+  const clientFieldErrors = useMemo(
+    () => (config ? validateRegimeDraft(config.regime || {}) : {}),
+    [config],
+  )
+  const activeFieldErrors = useMemo(
+    () => ({ ...fieldErrors, ...clientFieldErrors }),
+    [fieldErrors, clientFieldErrors],
+  )
+  const hasClientErrors = Object.keys(clientFieldErrors).length > 0
+  const errorKeys = useMemo(() => Object.keys(activeFieldErrors), [activeFieldErrors])
   const quoteCurrency = getQuoteCurrency(config?.productId)
   const baseCurrency = getBaseCurrency(config?.productId)
 
@@ -228,7 +254,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   }
 
   const handleSave = () => {
-    if (isDirty && !writing.current) return submit()
+    if (isDirty && !writing.current && !hasClientErrors) return submit()
   }
 
   const handleReset = async () => {
@@ -279,6 +305,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               dirty={isDirty}
               saving={saving}
               disabled={locked}
+              saveDisabled={hasClientErrors}
               showDiscard={isDirty}
               onSave={handleSave}
               onDiscard={handleReset}
@@ -451,7 +478,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                         onChange={value => handleRegimeChange(field.key, value)}
                         baseCurrency={baseCurrency}
                         quoteCurrency={quoteCurrency}
-                        error={fieldErrors?.[field.key]}
+                        error={activeFieldErrors?.[field.key]}
                       />
                     ))}
                   </div>
@@ -467,10 +494,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'core'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} productIdLocked={productIdLocked} />
-                <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
+                <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} productIdLocked={productIdLocked} />
+                <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
               </div>
 
               <div
@@ -480,9 +507,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'automation'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+                <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
 
               <div
@@ -492,8 +519,8 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'risk'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+                <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
 
               <div
@@ -503,10 +530,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'engine'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-                <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} />
-                <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
-                <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={fieldErrors} disclosure={disclosure} />
+                <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
+                <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
+                <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
             </>
           )}

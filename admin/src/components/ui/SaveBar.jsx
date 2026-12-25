@@ -2,7 +2,7 @@ import Button from './Button'
 
 export default function SaveBar({
   dirty, saving, onSave, onDiscard, saveLabel = 'Save', saveWhenClean = false,
-  disabled = false, discardDisabled = disabled, discardLabel = 'Discard', showDiscard = true,
+  disabled = false, saveDisabled = false, discardDisabled = disabled, discardLabel = 'Discard', showDiscard = true,
   className = '', size, touchTarget, variant = 'primary',
 }) {
   return (
@@ -20,7 +20,7 @@ export default function SaveBar({
         touchTarget={touchTarget}
         className="font-medium"
         onClick={onSave ? () => onSave() : undefined}
-        disabled={saving || disabled || (!dirty && !saveWhenClean)}
+        disabled={saving || disabled || saveDisabled || (!dirty && !saveWhenClean)}
       >
         {saving ? 'Saving...' : saveLabel}
       </Button>

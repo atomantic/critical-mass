@@ -72,3 +72,38 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   await act(async () => refresh.resolve())
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('enforces a consistent Initial Capital minimum of 100 and renders pair and capital errors inline', async () => {
+  const fetchMock = vi.fn(async () => Response.json({ success: false, error: 'Duplicate fund' }, { status: 409 }))
+  mockApi(['POST /api/coinbase/funds'], fetchMock)
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} />)
+
+  const pairInput = screen.getByLabelText('Pair')
+  const capitalInput = screen.getByLabelText('Initial Capital (quote currency)')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+
+  expect(capitalInput.getAttribute('min')).toBe('100')
+  expect(screen.getByText(/Minimum 100\./)).toBeTruthy()
+
+  // Invalid pair and below-minimum capital show inline errors and do not call API or show bottom StatusAlert.
+  fireEvent.change(pairInput, { target: { value: '' } })
+  fireEvent.change(capitalInput, { target: { value: '50' } })
+  fireEvent.click(submitButton)
+
+  expect(fetchMock).not.toHaveBeenCalled()
+  expect(pairInput.getAttribute('aria-invalid')).toBe('true')
+  expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByText('Pair is required.')).toBeTruthy()
+  expect(screen.getByText('Enter a number of at least 100.')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  // Fixing both fields clears inline errors; server errors render in bottom StatusAlert.
+  fireEvent.change(pairInput, { target: { value: 'ETH-USDC' } })
+  fireEvent.change(capitalInput, { target: { value: '100' } })
+  expect(pairInput.getAttribute('aria-invalid')).toBeNull()
+  expect(capitalInput.getAttribute('aria-invalid')).toBeNull()
+
+  fireEvent.click(submitButton)
+  expect((await screen.findByRole('alert')).textContent).toContain('Duplicate fund')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
