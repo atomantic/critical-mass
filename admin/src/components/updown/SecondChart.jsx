@@ -229,12 +229,12 @@ function SecondChart({ contract, held }) {
     <section aria-label="BTC 1-second chart" className="bg-gray-800 rounded-lg p-4 border border-gray-700">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
         <h2 className="text-sm font-semibold">BTC {interval}s</h2>
-        <div className="flex gap-1">
+        <div role="group" aria-label="Chart interval" className="flex gap-1">
           {INTERVALS.map(i => (
             <Button key={i} onClick={() => chooseInterval(i)} aria-pressed={interval === i} variant={interval === i ? 'primary' : 'secondary'} size="xs">{i}s</Button>
           ))}
         </div>
-        <div className="flex gap-1">
+        <div role="group" aria-label="Chart time range" className="flex gap-1">
           {RANGES.map(r => (
             <Button key={r} onClick={() => setRange(r)} disabled={!isAllowed(interval, r)} aria-pressed={range === r} variant={range === r ? 'soft-info' : 'secondary'} size="xs">{RANGE_LABELS[r]}</Button>
           ))}

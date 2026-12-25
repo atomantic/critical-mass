@@ -1,6 +1,7 @@
 import { inputClassName } from '../ui/FormControls'
 import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
-import Button from '../ui/Button'
+import IconButton from '../ui/IconButton'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useEffect, useId, useRef, useState } from 'react'
@@ -81,7 +82,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
 
   if (capitalAdjustMode) {
     return (
-      <span className="inline-flex items-center gap-1">
+      <span className="inline-flex items-center gap-1.5">
         <label htmlFor={capitalAdjustInputId} className="text-cyan-400">{`Available: ${isUsdQuote(quoteCurrency) ? '$' : quoteCurrency}`}</label>
         <input
           id={capitalAdjustInputId}
@@ -99,23 +100,23 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
           autoFocus
           disabled={capitalAdjusting}
         />
-        <Button
+        <IconButton
           onClick={handleCapitalAdjust}
           disabled={capitalAdjusting}
-          variant="quiet-success" size="inline"
+          variant="quiet-success" size="icon"
           title="Apply"
-          aria-label={capitalAdjusting ? 'Applying capital adjustment' : 'Apply capital adjustment'}
+          label={capitalAdjusting ? 'Applying capital adjustment' : 'Apply capital adjustment'}
         >
-          {capitalAdjusting ? '...' : <span aria-hidden="true">✓</span>}
-        </Button>
-        <Button
+          {capitalAdjusting ? '...' : '✓'}
+        </IconButton>
+        <IconButton
           onClick={closeEditor}
-          variant="quiet" size="inline"
+          variant="quiet" size="icon"
           title="Cancel"
-          aria-label="Cancel capital adjustment"
+          label="Cancel capital adjustment"
         >
-          <span aria-hidden="true">✗</span>
-        </Button>
+          ✗
+        </IconButton>
       </span>
     )
   }
@@ -125,7 +126,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
     <button
       ref={triggerRef}
       type="button"
-      className="text-cyan-400 cursor-pointer hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-sm"
+      className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center text-cyan-400 cursor-pointer hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-sm`}
       onClick={() => {
         setCapitalAdjustValue(String(Math.round(capitalHeadroom(apy) * 100) / 100))
         setCapitalAdjustMode(true)

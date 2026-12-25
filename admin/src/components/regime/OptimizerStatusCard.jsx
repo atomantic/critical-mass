@@ -36,7 +36,7 @@ function OptimizerStatusCard({
   return (
     <Card padding="p-3">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-xs font-medium text-gray-400">{title}</h3>
+        <h2 className="text-xs font-medium text-gray-400">{title}</h2>
         <span className="px-1.5 py-0.5 bg-green-900/50 text-green-400 text-2xs rounded-sm">
           Active
         </span>

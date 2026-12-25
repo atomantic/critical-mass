@@ -181,7 +181,7 @@ export default function OperatorLogin({ children }) {
   return (
     <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
       <form onSubmit={login} className="w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-8 shadow-2xl">
-        <div className="text-3xl mb-3">⚛</div>
+        <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
         <PageHeader title={bootstrapRequired ? 'Set up operator access' : 'Operator sign-in'} />
         <p className="mt-2 text-sm text-gray-400">
           {bootstrapRequired

@@ -182,7 +182,7 @@ function RegimePriceChart({
 
   return (
     <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
-      <h3 id={headingId} className="text-sm font-medium text-gray-400 mb-2 flex items-center gap-1.5">
+      <h2 id={headingId} className="text-sm font-medium text-gray-400 mb-2 flex items-center gap-1.5">
         Price & ATR Triggers
         <InfoTooltip
           label="About ATR triggers"
@@ -194,7 +194,7 @@ function RegimePriceChart({
             <br />Trigger lines at ±{kFactor}× ATR from anchor price signal regime shifts.
           </>}
         />
-      </h3>
+      </h2>
       <svg
         role="img"
         aria-labelledby={headingId}

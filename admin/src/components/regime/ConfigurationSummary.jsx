@@ -23,7 +23,7 @@ function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, p
     <Card>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-medium text-gray-400">Configuration Summary</h3>
+          <h2 className="text-sm font-medium text-gray-400">Configuration Summary</h2>
           {config.dryRun && (
             <span className="px-2 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">
               Dry-Run Enabled
@@ -55,7 +55,7 @@ function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, p
 
       <div className="grid grid-cols-3 gap-4 text-xs">
         <div>
-          <span className="text-gray-400">Base Size<ConfigTooltip tip={CONFIG_TOOLTIPS.baseSize} align="left" /></span>
+          <span className="text-gray-400">Base Size<ConfigTooltip topic="Base Size" tip={CONFIG_TOOLTIPS.baseSize} align="left" /></span>
           <div className="flex items-center gap-1">
             <span className="text-white">
               {Number.isFinite(config.baseSizeUsdc)
@@ -68,23 +68,23 @@ function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, p
           </div>
         </div>
         <div>
-          <span className="text-gray-400">k Factor<ConfigTooltip tip={CONFIG_TOOLTIPS.kFactor} /></span>
+          <span className="text-gray-400">k Factor<ConfigTooltip topic="k Factor" tip={CONFIG_TOOLTIPS.kFactor} /></span>
           <div className="text-white">{config.kFactor}</div>
         </div>
         <div>
-          <span className="text-gray-400">Entry Offset<ConfigTooltip tip={CONFIG_TOOLTIPS.entryOffset} align="right" /></span>
+          <span className="text-gray-400">Entry Offset<ConfigTooltip topic="Entry Offset" tip={CONFIG_TOOLTIPS.entryOffset} align="right" /></span>
           <div className="text-white">{config.entryOffsetBps}bps</div>
         </div>
         <div>
-          <span className="text-gray-400">Min Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.minInterval} align="left" /></span>
+          <span className="text-gray-400">Min Interval<ConfigTooltip topic="Min Interval" tip={CONFIG_TOOLTIPS.minInterval} align="left" /></span>
           <div className="text-white">{Number.isFinite(config.minIntervalMs) ? `${config.minIntervalMs / 1000}s` : '—'}</div>
         </div>
         <div>
-          <span className="text-gray-400">Max Interval<ConfigTooltip tip={CONFIG_TOOLTIPS.maxInterval} /></span>
+          <span className="text-gray-400">Max Interval<ConfigTooltip topic="Max Interval" tip={CONFIG_TOOLTIPS.maxInterval} /></span>
           <div className="text-white">{Number.isFinite(config.maxIntervalMs) ? `${config.maxIntervalMs / 60000}m` : '—'}</div>
         </div>
         <div>
-          <span className="text-gray-400">TP Range<ConfigTooltip tip={CONFIG_TOOLTIPS.tpRange} align="right" /></span>
+          <span className="text-gray-400">TP Range<ConfigTooltip topic="TP Range" tip={CONFIG_TOOLTIPS.tpRange} align="right" /></span>
           <div className="flex items-center gap-1">
             <span className="text-white">
               {Number.isFinite(config.tpMinPercent) && Number.isFinite(config.tpMaxPercent)
@@ -97,15 +97,15 @@ function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, p
           </div>
         </div>
         <div>
-          <span className="text-gray-400">Caution Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.cautionScale} align="left" /></span>
+          <span className="text-gray-400">Caution Scale<ConfigTooltip topic="Caution Scale" tip={CONFIG_TOOLTIPS.cautionScale} align="left" /></span>
           <div className="text-white">{config.cautionScale}</div>
         </div>
         <div>
-          <span className="text-gray-400">Trend Scale<ConfigTooltip tip={CONFIG_TOOLTIPS.trendScale} /></span>
+          <span className="text-gray-400">Trend Scale<ConfigTooltip topic="Trend Scale" tip={CONFIG_TOOLTIPS.trendScale} /></span>
           <div className="text-white">{config.trendScale}</div>
         </div>
         <div>
-          <span className="text-gray-400">Max Cycle Buys<ConfigTooltip tip={CONFIG_TOOLTIPS.maxCycleBuys} align="right" /></span>
+          <span className="text-gray-400">Max Cycle Buys<ConfigTooltip topic="Max Cycle Buys" tip={CONFIG_TOOLTIPS.maxCycleBuys} align="right" /></span>
           <div className="text-white">{config.maxCycleBuys}</div>
         </div>
       </div>

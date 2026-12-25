@@ -26,7 +26,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
   return (
     <div className="bg-gray-800 rounded-lg p-4 overflow-hidden">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-medium text-gray-400">Position</h3>
+        <h2 className="text-sm font-medium text-gray-400">Position</h2>
         <div className="flex items-center gap-2">
           {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
           <span className="text-xs text-gray-400">Buys {position.cycleBuys ?? 0}/{fieldValue(config, 'maxCycleBuys')}</span>
@@ -112,7 +112,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       {/* APY & Returns Section */}
       {apy.engineStartTime && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 mb-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-gray-400 mb-2">
             <span>Deposited: {formatMoney(capitalBasis)}</span>
             <span className="text-green-400">Max: {formatMoney(apy.maxUsdcDeployed)}</span>
             <CapitalAdjust quoteCurrency={quoteCurrency} apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />

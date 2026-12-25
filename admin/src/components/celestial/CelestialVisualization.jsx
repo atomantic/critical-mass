@@ -93,7 +93,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
   return (
     <Card>
       <div className="flex items-center justify-between gap-2 mb-2">
-        <h3 className="text-sm font-medium text-gray-400">Celestial System</h3>
+        <h2 className="text-sm font-medium text-gray-400">Celestial System</h2>
         <div className="flex items-center gap-2 text-xs">
           <span className="text-cyan-400 font-mono">{plural(bodies.length, 'body', 'bodies')}</span>
           {buyOrders.length > 0 && (

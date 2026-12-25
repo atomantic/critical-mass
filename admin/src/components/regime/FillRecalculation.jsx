@@ -1,5 +1,6 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { memo, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -67,12 +68,14 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
         <div className="mt-3 p-3 bg-gray-900 rounded-sm border border-yellow-600/50">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium text-yellow-400">Recalculate Preview</span>
-            <Button
+            <IconButton
+              label="Close recalculate preview"
               onClick={() => setRecalcPreview(null)}
-              variant="quiet" size="inline"
+              variant="quiet"
+              size="icon"
             >
               ×
-            </Button>
+            </IconButton>
           </div>
 
           {recalcPreview.orphansFixed > 0 && (

@@ -148,7 +148,7 @@ function VolatilityChart({
 
   return (
     <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
-      <h3 id={headingId} className="text-sm font-medium text-gray-400 mb-2">Volatility</h3>
+      <h2 id={headingId} className="text-sm font-medium text-gray-400 mb-2">Volatility</h2>
       <svg
         role="img"
         aria-labelledby={headingId}

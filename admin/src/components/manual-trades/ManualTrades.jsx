@@ -239,7 +239,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                 size="compact"
                 className="mb-2"
                 action={
-                  <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="inline">&times;</IconButton>
+                  <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
                 }
               >
                 {formatOperatorErrorText(error, { exchange })}

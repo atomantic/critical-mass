@@ -26,14 +26,16 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
       <h3 id="tp-edit-title" className="text-white text-lg font-medium mb-1">Set TP Target</h3>
       <p id="tp-edit-description" className="text-gray-400 text-xs font-mono mb-3">body …{tp.bodyLabel}</p>
       {/* Mode tabs */}
-      <div className="flex mb-3 border border-gray-600 rounded-sm overflow-hidden">
+      <div role="group" aria-label="Take-profit target mode" className="flex mb-3 border border-gray-600 rounded-sm overflow-hidden">
         <Button
+          aria-pressed={tp.mode === 'pct'}
           variant={tp.mode === 'pct' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'pct' }))}
         >
           Percentage
         </Button>
         <Button
+          aria-pressed={tp.mode === 'price'}
           variant={tp.mode === 'price' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'price' }))}
         >

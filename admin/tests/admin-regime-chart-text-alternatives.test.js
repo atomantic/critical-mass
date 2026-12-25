@@ -77,7 +77,7 @@ describe('regime chart consumers', () => {
   it('price chart exposes a named, described svg with the sorted, filtered samples', () => {
     const html = render(Price, { priceData: prices, regimeData: regimes, anchorPrice: 100, atr: 10, kFactor: 0.5 })
     const tag = svgTag(html)
-    const heading = html.match(/<h3 id="([^"]+)"/)[1]
+    const heading = html.match(/<h2 id="([^"]+)"/)[1]
     const summary = html.match(/<div id="([^"]+)" data-chart-summary/)[1]
     assert.match(tag, /role="img"/)
     assert.ok(tag.includes(`aria-labelledby="${heading}"`))

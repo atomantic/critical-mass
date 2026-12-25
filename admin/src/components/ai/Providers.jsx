@@ -286,7 +286,7 @@ export default function AIProviders() {
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-lg font-semibold text-white">{provider.name}</h3>
+                  <h2 className="text-lg font-semibold text-white">{provider.name}</h2>
                   <StatusBadge tone={provider.type === 'cli' ? 'info' : 'dryRun'} appearance="soft">
                     {PROVIDER_TYPES[provider.type] || provider.type}
                   </StatusBadge>

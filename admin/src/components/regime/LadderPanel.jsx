@@ -12,7 +12,7 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost } from '../../utils/apiClient'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
 
@@ -292,6 +292,8 @@ function LadderPanel({
     if (!open) refreshPreview()
   }
 
+  const panelId = useId()
+
   const selectMode = (mode) => {
     if (mode === 'ladder') { if (!open) handleToggle() } else onSingleOrders?.()
   }
@@ -307,6 +309,7 @@ function LadderPanel({
           {(entryMode === 'ladder' || open) && (
             <Button
               onClick={handleToggle} disabled={saving || placingLadder}
+              aria-expanded={open} aria-controls={panelId}
               variant="primary" size="xs"
             >
               {open ? 'Close' : 'Rebuild Ladder'}
@@ -315,7 +318,7 @@ function LadderPanel({
         </div>
       )}
       {open && (
-        <div className="mb-4 p-3 bg-indigo-900/20 border border-indigo-700/50 rounded-lg space-y-3">
+        <div id={panelId} className="mb-4 p-3 bg-indigo-900/20 border border-indigo-700/50 rounded-lg space-y-3">
           <FormFieldset
             legend="Ladder Settings"
             legendClassName="text-xs font-medium text-indigo-300 mb-3"

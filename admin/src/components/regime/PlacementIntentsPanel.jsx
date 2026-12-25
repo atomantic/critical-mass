@@ -54,9 +54,9 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
       {placementIntents.length > 0 && (
         <div className="bg-gray-800 rounded-lg p-4 border border-amber-600/60">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-medium text-amber-400">
+            <h2 className="text-sm font-medium text-amber-400">
               Unresolved Placements ({placementIntents.length})
-            </h3>
+            </h2>
             <span className="text-xs text-gray-400">New orders are blocked until these are reconciled</span>
           </div>
           <div className="space-y-2">

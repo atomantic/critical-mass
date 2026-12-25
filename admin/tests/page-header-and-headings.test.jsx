@@ -47,22 +47,22 @@ describe('PageHeader document.title synchronization', () => {
 })
 
 describe('SectionCard heading levels', () => {
-  it('defaults to h3 and preserves heading classes', () => {
+  it('defaults to h2 and preserves heading classes', () => {
     render(<SectionCard title="Volatility Clock"><p>Body</p></SectionCard>)
-    const heading = screen.getByRole('heading', { level: 3, name: 'Volatility Clock' })
-    expect(heading.tagName).toBe('H3')
+    const heading = screen.getByRole('heading', { level: 2, name: 'Volatility Clock' })
+    expect(heading.tagName).toBe('H2')
     expect(heading.className).toBe('text-sm font-medium text-purple-400 mb-3')
   })
 
-  it('supports h2, h3, and h4 via the as prop and falls back to h3 for unsupported values', () => {
-    const { rerender } = render(<SectionCard as="h2" title="Global Aggressiveness Presets"><p>Body</p></SectionCard>)
-    expect(screen.getByRole('heading', { level: 2, name: 'Global Aggressiveness Presets' }).tagName).toBe('H2')
+  it('supports h2, h3, and h4 via the as prop and falls back to h2 for unsupported values', () => {
+    const { rerender } = render(<SectionCard as="h3" title="Nested Section"><p>Body</p></SectionCard>)
+    expect(screen.getByRole('heading', { level: 3, name: 'Nested Section' }).tagName).toBe('H3')
 
     rerender(<SectionCard as="h4" title="Nested Card"><p>Body</p></SectionCard>)
     expect(screen.getByRole('heading', { level: 4, name: 'Nested Card' }).tagName).toBe('H4')
 
     rerender(<SectionCard as="h1" title="Invalid Level"><p>Body</p></SectionCard>)
-    expect(screen.getByRole('heading', { level: 3, name: 'Invalid Level' }).tagName).toBe('H3')
+    expect(screen.getByRole('heading', { level: 2, name: 'Invalid Level' }).tagName).toBe('H2')
   })
 
   it('keeps h3 headings in RegimeConfigCards under Bot Configuration', () => {

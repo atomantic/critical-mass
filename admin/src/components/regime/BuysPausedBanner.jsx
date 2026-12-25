@@ -7,7 +7,7 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
       {buysPaused && (
         <div className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="text-yellow-400 text-xl">⚠</span>
+            <span className="text-yellow-400 text-xl" aria-hidden="true">⚠</span>
             <div>
               <div className="text-yellow-300 font-medium text-sm">
                 New buys paused — cycle buy-limit reached ({cycleBuys}/{maxCycleBuys})

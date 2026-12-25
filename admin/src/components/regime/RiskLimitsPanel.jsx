@@ -9,7 +9,7 @@ function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc,
     <>
       <Card padding="p-3">
         <div className="flex items-center justify-between mb-2">
-          <h3 className="text-xs font-medium text-gray-400">Risk Limits</h3>
+          <h2 className="text-xs font-medium text-gray-400">Risk Limits</h2>
           {risk.isDrawdownPaused && (
             <Button
               onClick={() => setDrawdownResumeConfirm(true)}
