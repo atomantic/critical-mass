@@ -31,21 +31,29 @@ const stopAllRegimeEngines = async (regimeEngines, { logger, label, setRunningFl
   const failed = [];
   const settled = [];
 
-  for (const [key, engine] of regimeEngines) {
+  const entries = [...regimeEngines.entries()].map(([key, engine]) => {
     const [exchange, pair] = key.split('::');
     const fundLogger = logger(exchange, pair);
     fundLogger.info(`ℹ️ 🛑 [${label(exchange, pair)}] Stopping regime engine (stop-all)...`);
 
     if (engine.getStatus?.().isRunning === true) pendingFinalFlush.add(engine);
-    const error = await Promise.resolve()
-      .then(() => engine.stop())
-      .then(() => null, (err) => err);
+    const stopPromise = Promise.resolve().then(() => engine.stop());
+    return { key, engine, exchange, pair, fundLogger, stopPromise };
+  });
 
-    if (error) {
+  const results = await Promise.allSettled(entries.map((entry) => entry.stopPromise));
+
+  for (let i = 0; i < entries.length; i++) {
+    const { key, engine, exchange, pair, fundLogger } = entries[i];
+    const result = results[i];
+
+    if (result.status === 'rejected') {
+      const error = result.reason;
+      const message = error?.message ?? String(error);
       // Keep ownership: the engine may still hold timers/websockets, and the
       // registry is the only handle left for a retry or an operator report.
-      fundLogger.error(`❌ [${label(exchange, pair)}] Error stopping engine, retaining ownership: ${error.message}`, { error: error.message });
-      failed.push({ exchange, pair, error: error.message });
+      fundLogger.error(`❌ [${label(exchange, pair)}] Error stopping engine, retaining ownership: ${message}`, { error: message });
+      failed.push({ exchange, pair, error: message });
       continue;
     }
 

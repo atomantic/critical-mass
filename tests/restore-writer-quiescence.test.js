@@ -431,6 +431,170 @@ describe('engine stop-all honesty', () => {
     assert.equal(result.success, false);
     assert.equal(engines.size, 1);
   });
+
+  it('starts stopping all engines concurrently before the first stop resolves', async () => {
+    const makeDeferred = () => {
+      /** @type {() => void} */
+      let resolve = () => {};
+      const promise = new Promise((r) => { resolve = () => r(undefined); });
+      return { promise, resolve };
+    };
+    const d1 = makeDeferred();
+    const d2 = makeDeferred();
+    const d3 = makeDeferred();
+    /** @type {string[]} */
+    const started = [];
+    let drainCalled = false;
+
+    const engines = new Map([
+      ['coinbase::BTC-USDC', { stop: () => { started.push('coinbase::BTC-USDC'); return d1.promise; } }],
+      ['coinbase::ETH-USDC', { stop: () => { started.push('coinbase::ETH-USDC'); return d2.promise; } }],
+      ['coinbase::SOL-USDC', { stop: () => { started.push('coinbase::SOL-USDC'); return d3.promise; } }],
+    ]);
+    const { flags, deps } = makeDeps();
+
+    const run = stopAllRegimeEngines(engines, {
+      ...deps,
+      drainWrites: async () => {
+        drainCalled = true;
+        return { drained: true };
+      },
+    });
+
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(
+      started,
+      ['coinbase::BTC-USDC', 'coinbase::ETH-USDC', 'coinbase::SOL-USDC'],
+      'all engines must begin stopping before any stop promise resolves'
+    );
+    assert.equal(drainCalled, false, 'drainWrites must wait for all stops to settle');
+
+    d3.resolve();
+    d1.resolve();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(drainCalled, false, 'drainWrites must still wait while any stop is pending');
+
+    d2.resolve();
+    const result = await run;
+
+    assert.equal(drainCalled, true);
+    assert.deepEqual(result, {
+      success: true,
+      stopped: [
+        { exchange: 'coinbase', pair: 'BTC-USDC' },
+        { exchange: 'coinbase', pair: 'ETH-USDC' },
+        { exchange: 'coinbase', pair: 'SOL-USDC' },
+      ],
+      failed: [],
+    });
+    assert.equal(engines.size, 0);
+    assert.deepEqual(flags, [
+      { e: 'coinbase', p: 'BTC-USDC', running: false },
+      { e: 'coinbase', p: 'ETH-USDC', running: false },
+      { e: 'coinbase', p: 'SOL-USDC', running: false },
+    ]);
+  });
+
+  it('preserves registry order, drain sequencing, and error retention across mixed stop outcomes', async () => {
+    const makeDeferred = () => {
+      /** @type {() => void} */
+      let resolve = () => {};
+      /** @type {(err: Error) => void} */
+      let reject = () => {};
+      const promise = new Promise((res, rej) => {
+        resolve = () => res(undefined);
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+    const btc = makeDeferred();
+    const eth = makeDeferred();
+    const avax = makeDeferred();
+    const link = makeDeferred();
+    /** @type {string[]} */
+    const events = [];
+    /** @type {string[]} */
+    const loggedErrors = [];
+
+    const engines = new Map([
+      ['coinbase::BTC-USDC', {
+        getStatus: () => ({ isRunning: true }),
+        stop: () => { events.push('stop:BTC-USDC'); return btc.promise; },
+        flushForBackup: () => { events.push('flush:BTC-USDC'); },
+      }],
+      ['coinbase::ETH-USDC', {
+        getStatus: () => ({ isRunning: true }),
+        stop: () => { events.push('stop:ETH-USDC'); return eth.promise; },
+        flushForBackup: () => { assert.fail('failed async stop must not flush'); },
+      }],
+      ['coinbase::SOL-USDC', {
+        getStatus: () => ({ isRunning: true }),
+        stop: () => { events.push('stop:SOL-USDC'); throw new Error('sync boom'); },
+        flushForBackup: () => { assert.fail('sync throwing stop must not flush'); },
+      }],
+      ['coinbase::AVAX-USDC', {
+        getStatus: () => ({ isRunning: true }),
+        stop: () => { events.push('stop:AVAX-USDC'); return avax.promise; },
+        flushForBackup: () => { events.push('flush:AVAX-USDC'); },
+      }],
+      ['coinbase::LINK-USDC', {
+        getStatus: () => ({ isRunning: false }),
+        stop: () => { events.push('stop:LINK-USDC'); return link.promise; },
+        flushForBackup: () => { assert.fail('non-running engine must not flush'); },
+      }],
+    ]);
+    const { flags, deps } = makeDeps();
+
+    const run = stopAllRegimeEngines(/** @type {any} */ (engines), {
+      ...deps,
+      logger: () => ({
+        info: () => {},
+        error: (/** @type {string} */ msg) => { loggedErrors.push(msg); },
+      }),
+      drainWrites: async () => {
+        events.push('drain');
+        return { drained: true };
+      },
+    });
+
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(events, [
+      'stop:BTC-USDC',
+      'stop:ETH-USDC',
+      'stop:SOL-USDC',
+      'stop:AVAX-USDC',
+      'stop:LINK-USDC',
+    ], 'all funds start stopping even when an earlier fund throws synchronously');
+
+    // Settle out of registry order: AVAX -> ETH (reject) -> LINK -> BTC
+    avax.resolve();
+    eth.reject(new Error('ENOSPC'));
+    link.resolve();
+    btc.resolve();
+
+    const result = await run;
+
+    assert.equal(result.success, false);
+    assert.deepEqual(result.stopped, [
+      { exchange: 'coinbase', pair: 'BTC-USDC' },
+      { exchange: 'coinbase', pair: 'AVAX-USDC' },
+      { exchange: 'coinbase', pair: 'LINK-USDC' },
+    ], 'stopped list preserves original registry order');
+    assert.deepEqual(result.failed, [
+      { exchange: 'coinbase', pair: 'ETH-USDC', error: 'ENOSPC' },
+      { exchange: 'coinbase', pair: 'SOL-USDC', error: 'sync boom' },
+    ], 'failed list preserves original registry order');
+    assert.equal(loggedErrors.length, 2);
+    assert.match(loggedErrors[0], /ETH-USDC.*ENOSPC/);
+    assert.match(loggedErrors[1], /SOL-USDC.*sync boom/);
+    assert.deepEqual(events.slice(5), ['drain', 'flush:BTC-USDC', 'flush:AVAX-USDC']);
+    assert.deepEqual([...engines.keys()], ['coinbase::ETH-USDC', 'coinbase::SOL-USDC'], 'failed engines retain registry ownership');
+    assert.deepEqual(flags, [
+      { e: 'coinbase', p: 'BTC-USDC', running: false },
+      { e: 'coinbase', p: 'AVAX-USDC', running: false },
+      { e: 'coinbase', p: 'LINK-USDC', running: false },
+    ], 'running flags cleared only for stopped engines');
+  });
 });
 
 describe('a drained writer cannot resurrect its pre-restore snapshot', () => {
