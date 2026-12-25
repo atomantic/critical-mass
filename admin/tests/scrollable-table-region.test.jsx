@@ -172,6 +172,7 @@ describe('UpDown tables adopt ScrollableTableRegion', () => {
     const region = await screen.findByRole('region', { name: 'Trade History' })
     expect(region.tabIndex).toBe(0)
     expect(region.className).toContain('overflow-x-auto')
+    expect(region.className).toContain('overflow-y-auto')
     expect(region.className).toContain('max-h-96')
     expect(region.querySelector('table')).toBeTruthy()
 
@@ -315,6 +316,37 @@ describe('ScrollableTableRegion two-axis keyboard scrolling and overflow detecti
 
     unmount()
     expect(disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('keeps tabIndex={0} and role="region" for overflow="both" when overflowing vertically even if fitting horizontally', () => {
+    let resizeCallback = null
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      constructor(cb) {
+        resizeCallback = cb
+      }
+      observe() {}
+      disconnect() {}
+    })
+
+    const { container } = render(
+      <ScrollableTableRegion overflow="both" aria-label="Vertically overflowing table" className="max-h-96">
+        <table><tbody><tr><td>Cell</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+
+    // Fits horizontally (800 <= 800), overflows vertically (600 > 384)
+    setBoxMetrics(wrapper, { clientWidth: 800, scrollWidth: 800, clientHeight: 384, scrollHeight: 600 })
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+    expect(screen.getByRole('region', { name: 'Vertically overflowing table' })).toBe(wrapper)
+
+    // Fits on both axes -> drops tabIndex and role="region"
+    setBoxMetrics(wrapper, { clientWidth: 800, scrollWidth: 800, clientHeight: 384, scrollHeight: 384 })
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
   })
 })
 
