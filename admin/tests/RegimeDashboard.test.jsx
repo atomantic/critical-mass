@@ -22,10 +22,10 @@ vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => {
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
 // Stands in for clicking a body in the 3D scene: one button per body calls onBodySelect.
-vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: ({ celestial, onBodySelect }) => {
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: ({ celestial, onBodySelect, compact }) => {
   if (fixture.failingPanel === 'Celestial visualization') throw new Error('Invalid orbit data')
   return (
-    <div>
+    <div data-testid="celestial-visualization" data-compact={String(Boolean(compact))}>
       Celestial visualization
       {onBodySelect && celestial?.bodies?.map(body => (
         <button key={body.id} type="button" onClick={() => onBodySelect(body)}>Select {body.id}</button>
@@ -121,6 +121,11 @@ describe('RegimeDashboard panel errors', () => {
     expect(screen.getByRole('heading', { name: 'Open Orders' })).toBe(openOrders)
     expect(screen.getByRole('textbox', { name: 'Filter open orders by ID' })).toBe(filter)
     expect(filter.value).toBe('ladder-1')
+  })
+
+  it('keeps the primary CelestialVisualization in full-quality (non-compact) mode', async () => {
+    await renderDashboard()
+    expect(screen.getByTestId('celestial-visualization').dataset.compact).toBe('false')
   })
 })
 

@@ -4,7 +4,12 @@ import useWebGLContextRecovery from '../../hooks/useWebGLContextRecovery'
 import CelestialScene from './CelestialScene'
 import WebGLContextFallback from './WebGLContextFallback'
 
-export default function CelestialCanvas({ label, describedBy, frameloop, canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
+const DEFAULT_DPR = [1, 1.5]
+const COMPACT_DPR = [1, 1]
+const DEFAULT_GL = { antialias: false, alpha: false }
+const COMPACT_GL = { antialias: false, alpha: false, powerPreference: 'low-power' }
+
+export default function CelestialCanvas({ label, describedBy, frameloop, canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, compact = false, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery()
@@ -22,9 +27,9 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
     <>
       <Canvas
         key={canvasKey}
-        dpr={[1, 1.5]}
+        dpr={compact ? COMPACT_DPR : DEFAULT_DPR}
         camera={{ position: [0, 8, 12], fov: 45, near: 0.1, far: 100 }}
-        gl={{ antialias: false, alpha: false }}
+        gl={compact ? COMPACT_GL : DEFAULT_GL}
         frameloop={frameloop}
         onCreated={({ gl, invalidate }) => {
           gl.setClearColor('#0f0f14')
@@ -48,6 +53,7 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
           reducedMotion={motionPaused}
           active={canvasActive}
           fitCamera
+          compact={compact}
           livePrice={livePrice}
           onBodySelect={onBodySelect}
           activeBodyId={activeBodyId}
