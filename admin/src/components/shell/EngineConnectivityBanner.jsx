@@ -21,7 +21,6 @@ export default function EngineConnectivityBanner({
   })
 
   return (
-    // eslint-disable-next-line no-restricted-syntax -- shell connectivity landmark section with custom expandable detail layout
     <section
       role="alert"
       aria-label="Engine connectivity status"

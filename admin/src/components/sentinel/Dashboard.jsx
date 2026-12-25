@@ -542,7 +542,7 @@ function SentinelDashboardContent() {
       </Card>
 
       {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
-      {confirmationError && <StatusAlert tone="error" variant="inline" className="text-red-300">{confirmationError}</StatusAlert>}
+      {confirmationError && <StatusAlert tone="error" variant="inline">{confirmationError}</StatusAlert>}
 
       {/* Alerts */}
       <Card>

@@ -191,7 +191,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
           onClick={handleExpand}
           aria-expanded={expanded}
           aria-controls="manual-trades-content"
-          variant="quiet"
+          variant="outline"
           size="bare"
           className="gap-2 text-gray-300 hover:text-gray-100 focus:outline-hidden focus:ring-2 focus:ring-purple-400 focus:ring-offset-2 focus:ring-offset-gray-800"
         >

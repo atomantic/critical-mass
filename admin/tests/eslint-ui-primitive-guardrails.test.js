@@ -20,6 +20,7 @@ async function lintSnippet(eslint, code, relPath) {
 }
 
 describe('ESLint shared UI primitive guardrails', () => {
+  const eslint = createLinter()
   const cases = [
     {
       name: 'raw checkbox input',
@@ -30,11 +31,6 @@ describe('ESLint shared UI primitive guardrails', () => {
       name: 'raw role="switch"',
       snippet: 'export default function Demo() { return <div role="switch" aria-checked="false" /> }\n',
       expectedMessage: 'ToggleSwitch',
-    },
-    {
-      name: 'raw role="alert"',
-      snippet: 'export default function Demo() { return <div role="alert">Boom</div> }\n',
-      expectedMessage: 'StatusAlert',
     },
     {
       name: 'raw triangle disclosure glyph (▶)',
@@ -50,14 +46,12 @@ describe('ESLint shared UI primitive guardrails', () => {
 
   for (const { name, snippet, expectedMessage } of cases) {
     it(`rejects ${name} outside src/components/ui/**`, async () => {
-      const eslint = createLinter()
       const messages = await lintSnippet(eslint, snippet, 'src/components/Demo.jsx')
       expect(messages.length).toBeGreaterThan(0)
       expect(messages.some(m => m.message.includes(expectedMessage))).toBe(true)
     })
 
     it(`allows ${name} inside src/components/ui/**`, async () => {
-      const eslint = createLinter()
       const messages = await lintSnippet(eslint, snippet, 'src/components/ui/Demo.jsx')
       expect(messages).toHaveLength(0)
     })

@@ -5,7 +5,7 @@ import StatusAlert from './StatusAlert'
 
 // Lightweight layout shell for full-width settings pages. Composes PageHeader
 // with a divider, an optional top-level StatusAlert banner slot, full-width
-// content, and a docked sticky SaveBar footer when edits are dirty or saving.
+// content, and an in-flow sticky SaveBar footer when edits are dirty or saving.
 export default function SettingsPageLayout({
   title,
   documentTitle,
@@ -29,7 +29,7 @@ export default function SettingsPageLayout({
   }
 
   return (
-    <div className={`w-full space-y-6 ${showStickySaveBar ? 'pb-20' : ''} ${className}`.trim()}>
+    <div className={`w-full space-y-6 ${className}`.trim()}>
       <PageHeader
         title={title}
         documentTitle={documentTitle}
@@ -45,14 +45,14 @@ export default function SettingsPageLayout({
       {showStickySaveBar && (
         <div
           data-settings-save-bar=""
-          className="fixed bottom-0 left-0 right-0 z-40 bg-gray-900/95 backdrop-blur-xs border-t border-gray-700 px-4 2xl:px-6 py-3"
+          className="sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
+          style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
         >
-          <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto">
-            <SaveBar
-              {...saveBar}
-              className={`justify-between ${saveBar.className || ''}`.trim()}
-            />
-          </div>
+          <SaveBar
+            {...saveBar}
+            className={`w-full ${saveBar.className || ''}`.trim()}
+            actionsClassName={`ml-auto ${saveBar.actionsClassName || ''}`.trim()}
+          />
         </div>
       )}
     </div>

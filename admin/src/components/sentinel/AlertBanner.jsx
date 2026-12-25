@@ -131,7 +131,6 @@ function AlertBannerContent() {
     <>
     <div data-testid="alert-banner-slot" className="h-0">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only"><span key={politeAnnouncement.revision}>{politeAnnouncement.text}</span></div>
-      {/* eslint-disable-next-line no-restricted-syntax -- sr-only assertive live region for screen-reader announcements */}
       <div role="alert" aria-live="assertive" aria-atomic="true" className="sr-only"><span key={assertiveAnnouncement.revision}>{assertiveAnnouncement.text}</span></div>
     </div>
     {visible && <div
@@ -148,7 +147,6 @@ function AlertBannerContent() {
       </span>
       <span className="truncate">
         {headline?.title || 'Active alert details unavailable.'}
-        {/* eslint-disable-next-line no-restricted-syntax -- inline span inside Link (cannot nest StatusAlert div inside anchor) */}
         {loadError && <span role="alert"> {loadError}</span>}
         {activeAlerts.length > 1 && ` (+${activeAlerts.length - 1} more)`}
       </span>

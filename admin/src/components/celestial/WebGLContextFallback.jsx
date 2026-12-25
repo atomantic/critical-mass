@@ -2,7 +2,6 @@ import Button from '../ui/Button'
 
 export default function WebGLContextFallback({ onReload, compact = false }) {
   return (
-    // eslint-disable-next-line no-restricted-syntax -- full-canvas WebGL fallback overlay with alert landmark
     <div
       role="alert"
       className={`pointer-events-auto absolute inset-0 z-10 flex flex-col items-center justify-center bg-gray-900/95 text-center ${compact ? 'gap-2 p-3' : 'gap-3 p-4'}`}

@@ -73,20 +73,21 @@ function DataTable({ caption, columns, rows, pageSize, page, setPage, formatRow 
 }
 
 /**
- * Visible text summary plus a "View chart data" disclosure holding captioned tables.
- * `summaryId` is exposed so the chart SVG can reference it via aria-describedby. The summary is
- * deliberately not an aria-live region so live ticks are not announced.
+ * Screen-reader text summary (visually hidden by default via sr-only) plus a compact
+ * "View chart data" disclosure holding captioned tables. `summaryId` is exposed so the
+ * chart SVG can reference it via aria-describedby. The summary is deliberately not an
+ * aria-live region so live ticks are not announced.
  */
-export default function ChartDataAlternative({ summaryId, summary = EMPTY, getTables, pageSize = TABLE_PAGE_SIZE }) {
+export default function ChartDataAlternative({ summaryId, summary = EMPTY, getTables, pageSize = TABLE_PAGE_SIZE, showSummary = false }) {
   const [open, setOpen] = useState(false)
   const [pages, setPages] = useState({})
   const activeTables = useMemo(() => open ? getTables?.() ?? EMPTY : EMPTY, [open, getTables])
   return (
-    <div className="mt-2 text-xs text-gray-400">
-      <div id={summaryId} data-chart-summary>
+    <div className="mt-1.5 text-xs text-gray-400">
+      <div id={summaryId} data-chart-summary className={showSummary ? undefined : 'sr-only'}>
         {summary.map((line, i) => <p key={i} className="mb-0.5">{line}</p>)}
       </div>
-      <details className="mt-1" data-chart-data onToggle={event => setOpen(event.currentTarget.open)}>
+      <details className={showSummary ? 'mt-1' : undefined} data-chart-data onToggle={event => setOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-gray-300 hover:text-gray-100 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 w-fit">
           View chart data
         </summary>

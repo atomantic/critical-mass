@@ -127,7 +127,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           <p className="text-gray-400 text-xs mt-1">Hands this sell back to the engine.</p>
         </div>
       )}
-      {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-red-300 text-sm">{error}</StatusAlert>}
+      {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel"
           onClick={close}

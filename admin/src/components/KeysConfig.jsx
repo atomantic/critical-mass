@@ -300,7 +300,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       >
         {statusAnnouncement}
       </div>
-      {/* eslint-disable-next-line no-restricted-syntax -- sr-only assertive live region for connection test announcements */}
       <div
         role="alert"
         aria-live="assertive"
@@ -313,7 +312,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       <Card padding="p-6">
 
         {config.notice && (
-          <StatusAlert tone="warning" className="mb-4 text-xs leading-relaxed">
+          <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
             <div className="font-semibold text-amber-100 flex items-center gap-1.5 mb-1 text-sm">
               <svg className="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -331,7 +330,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
                 Create API Key on {config.portalLabel || 'Portal'} →
               </a>
             )}
-          </StatusAlert>
+          </div>
         )}
 
         <div className="flex items-center justify-between gap-2 text-sm text-gray-400 mb-1">
@@ -398,8 +397,12 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
         {/* Test Connection Result */}
         {testResult && (
-          <StatusAlert tone={testResult.success ? 'success' : 'error'} className="mt-4">
-            <div className="font-medium">
+          <div className={`mt-4 p-3 rounded-lg ${
+            testResult.success
+              ? 'bg-green-900/50 border border-green-700'
+              : 'bg-red-900/50 border border-red-700'
+          }`}>
+            <div className={`font-medium ${testResult.success ? 'text-green-200' : 'text-red-200'}`}>
               {connectionResult.heading}
             </div>
             {testResult.success && connectionResult.details && (
@@ -410,7 +413,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             {testResult.error && (
               <div className="text-sm text-red-300 mt-1">{testResult.error}</div>
             )}
-          </StatusAlert>
+          </div>
         )}
 
         {/* Action Buttons */}
@@ -458,12 +461,12 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       </Card>
 
       {/* Security Warning */}
-      <StatusAlert tone="warning" className="text-sm">
+      <div className="p-4 bg-yellow-900/30 border border-yellow-700/50 rounded-lg text-yellow-200 text-sm">
         <strong>Security Note:</strong> API keys are stored locally in the data directory. Never share your API secrets with anyone.
         Coinbase: View + Trade (leave Transfer off). Gemini: an account-level ("Primary") key with the Trading role.
         If you enable "Requires Heartbeat", Gemini cancels this key's open orders about 5 minutes after the last Gemini fund stops.
         Crypto.com: Trade permission (leave withdrawals off).
-      </StatusAlert>
+      </div>
     </SettingsPageLayout>
   )
 }

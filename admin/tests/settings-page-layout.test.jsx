@@ -33,7 +33,7 @@ describe('SettingsPageLayout', () => {
     expect(screen.getByRole('button', { name: 'Send Test' })).toBeTruthy()
     expect(screen.getByText('Settings body content')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
-    expect(container.firstChild.className).not.toContain('pb-20')
+    expect(container.querySelector('[data-settings-save-bar]')).toBeNull()
   })
 
   it('renders top-level alert slot from both descriptor objects and JSX elements', () => {
@@ -60,7 +60,7 @@ describe('SettingsPageLayout', () => {
     expect(screen.getByRole('status').textContent).toContain('Backup created')
   })
 
-  it('reveals docked sticky SaveBar and adds bottom clearance when dirty or saving', () => {
+  it('reveals in-flow sticky SaveBar when dirty or saving and keeps actions right-aligned', () => {
     const onSave = vi.fn()
     const onDiscard = vi.fn()
     const { container, rerender } = render(
@@ -78,7 +78,11 @@ describe('SettingsPageLayout', () => {
       </SettingsPageLayout>
     )
 
-    expect(container.firstChild.className).toContain('pb-20')
+    const saveBarContainer = container.querySelector('[data-settings-save-bar]')
+    expect(saveBarContainer).toBeTruthy()
+    expect(saveBarContainer.className).toContain('sticky')
+    expect(saveBarContainer.className).toContain('z-10')
+    expect(saveBarContainer.className).not.toContain('fixed')
     expect(screen.getByText('Unsaved changes')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onDiscard).toHaveBeenCalledTimes(1)
@@ -103,6 +107,7 @@ describe('SettingsPageLayout', () => {
     const saveBtn = screen.getByRole('button', { name: 'Save Changes' })
     expect(saveBtn.disabled).toBe(true)
     expect(saveBtn.getAttribute('aria-busy')).toBe('true')
+    expect(saveBtn.parentElement.className).toContain('ml-auto')
   })
 })
 

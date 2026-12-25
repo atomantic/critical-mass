@@ -35,6 +35,8 @@ afterEach(() => { vi.restoreAllMocks() })
 describe('interval and range', () => {
   it('opens on 1s over 5m and disables longer ranges', async () => {
     await show()
+    expect(screen.getByRole('group', { name: 'Bar' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Window' })).toBeTruthy()
     expect(feed.ranges.at(-1)).toBe(300)
     expect(button('1s').getAttribute('aria-pressed')).toBe('true')
     expect(button('5m').disabled).toBe(false)

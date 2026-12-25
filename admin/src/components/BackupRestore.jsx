@@ -525,10 +525,10 @@ function BackupRestore() {
           {compatibility?.droppedFields?.length > 0 && <p>Settings from a newer build will be skipped: {compatibility.droppedFields.join(', ')}.</p>}
           {compatibility?.legacyLayout && <p>Legacy data files will move into the per-fund layout.</p>}
           {compatibility?.layoutConflicts?.length > 0 && (
-            <StatusAlert tone="error" variant="inline" className="text-red-200">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</StatusAlert>
+            <StatusAlert tone="error" variant="inline">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</StatusAlert>
           )}
           {compatibility?.unresolvableLayoutExchanges?.length > 0 && (
-            <StatusAlert tone="error" variant="inline" className="text-red-200">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.join(', ')}.</StatusAlert>
+            <StatusAlert tone="error" variant="inline">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.join(', ')}.</StatusAlert>
           )}
         </RestoreDialog>
       )}

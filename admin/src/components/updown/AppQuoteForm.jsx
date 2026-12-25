@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../ui/Button'
+import CollapsibleSection from '../ui/CollapsibleSection'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import { apiDelete, describeMutationFailure } from '../../utils/apiClient'
@@ -104,9 +105,13 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
   }
 
   return (
-    <details className="text-xs mb-2">
-      <summary className="min-h-11 py-3.5 cursor-pointer text-gray-400">Record an app quote</summary>
-      <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+    <CollapsibleSection
+      title="Record an app quote"
+      className="text-xs mb-2"
+      summaryClassName="min-h-11 py-3.5 text-gray-400 hover:text-gray-200"
+      contentClassName="pt-1.5"
+    >
+      <div className="grid grid-cols-2 gap-1.5">
         <p className="text-2xs text-gray-400 col-span-2">Enter the captured time to the second (from the screenshot), and import the app&apos;s order history after trading — they show which price the app uses.</p>
         <FormSelect label="Range" options={RANGE_OPTIONS} {...field('range')} />
         <FormInput label="Bitcoin price" type="number" rawNumber {...field('shown')} />
@@ -127,6 +132,6 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
           </div>
         )}
       </div>
-    </details>
+    </CollapsibleSection>
   )
 }

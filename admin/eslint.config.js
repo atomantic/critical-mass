@@ -72,10 +72,6 @@ const RAW_PRIMITIVE_SELECTORS = [
     message: 'Use components/ui/ToggleSwitch',
   },
   {
-    selector: "JSXOpeningElement:has(JSXAttribute[name.name='role'][value.value='alert'])",
-    message: 'Use components/ui/StatusAlert',
-  },
-  {
     selector: 'JSXText[raw=/(&#9654;|&#x25b6;|▶)/i]',
     message: 'Use Chevron from components/ui/CollapsibleSection',
   },

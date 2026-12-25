@@ -149,7 +149,7 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
-      {status.enabled && status.ok === false && <StatusAlert tone="error" variant="inline" className="text-sm text-red-300">Unavailable: {status.error}</StatusAlert>}
+      {status.enabled && status.ok === false && <StatusAlert tone="error" variant="inline" className="text-sm">Unavailable: {status.error}</StatusAlert>}
       {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
       {analysis && (
         <>
