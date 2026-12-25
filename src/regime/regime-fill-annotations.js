@@ -14,6 +14,7 @@ const { createPositionSizer } = require('./position-sizer');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { markReshaped } = require('./recovery-targets');
+const { recordFilledBuy } = require('./minimum-buy-rules');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 
 /**
@@ -110,6 +111,8 @@ const recoverOrphanBuys = (deps, cycleFills) => {
     if (merged.buyOrders && merged.buyOrders.length > 0) {
       merged.buyOrders[merged.buyOrders.length - 1].filledAt = fillTime;
     }
+    // The booking that never finished did not record this purchase either.
+    recordFilledBuy(positionState, { usdc: newBuy.costBasis, at: fillTime });
 
     const annotation = { isBodyOwned: true, bodyId: merged.id, bodyTier: merged.tier };
     if (merged.tpOrderId) annotation.sellOrderId = merged.tpOrderId;

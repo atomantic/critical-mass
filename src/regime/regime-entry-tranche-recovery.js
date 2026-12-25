@@ -3,6 +3,7 @@
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice, isFilledStatus } = require('../shared-utils');
 const { isBuyAlreadyCommitted, isUnsettledBuyRow, measureUnbookedOrderQty } = require('./regime-pure-helpers');
+const { recordFilledBuy } = require('./minimum-buy-rules');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
 
@@ -196,6 +197,7 @@ const createEntryTrancheRecovery = ({
       }
       positionState.celestialBodies = positionState.celestialBodies || [];
       positionState.celestialBodies.push(body);
+      recordFilledBuy(positionState, { usdc: costBasis, at: lastFillAt || Date.now() });
       positionState[list] = positionState[list].map(e => (e.orderId !== orderId ? e : {
         ...e,
         assetQty: Math.max(0, (Number(e.assetQty) || 0) - qty),

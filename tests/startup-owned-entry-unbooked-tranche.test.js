@@ -38,6 +38,7 @@ const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { saveFundRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
+const { boughtInLastDay } = require('../src/regime/minimum-buy-rules');
 const { tradeEvents } = require('../src/trade-events');
 const fs = require('fs');
 const path = require('path');
@@ -95,9 +96,10 @@ const legacyBody = (qty, extra = {}) => ({
  * Write a pre-#671 fund to disk: the ledger rows, then regime-state.json with
  * the given bodies and the persisted pending entry.
  * @param {string} pair
- * @param {{ ledger: (seed: ReturnType<typeof createFillLedger>) => void, bodies: Object[], entry: Object, rung?: Object }} spec
+ * @param {{ ledger: (seed: ReturnType<typeof createFillLedger>) => void, bodies: Object[], entry: Object, rung?: Object, records?: Object }} spec
+ *   `records`: the saved purchase records (minimumBuy, recentBuys).
  */
-const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
+const writePreFixFund = (pair, { ledger, bodies, entry, rung = null, records = {} }) => {
   const seed = createFillLedger(EXCHANGE, pair, pair, { quiet: true });
   seed.startNewCycle();
   ledger(seed);
@@ -121,6 +123,7 @@ const writePreFixFund = (pair, { ledger, bodies, entry, rung = null }) => {
       celestialBodies: bodies,
       pendingEntryOrders: entry ? [entry] : [],
       ...(rung && { ladderActive: true, pendingLadderOrders: [rung] }),
+      ...records,
     },
     regime: null,
   });
@@ -228,7 +231,7 @@ const OPEN_ENTRY = {
  * @param {string} pair
  * @param {Object} [opts]
  */
-const writeSplitFund = (pair, { bodyExtra = {}, ledgerExtra = (_seed) => {}, t1Annotation = { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP } } = {}) => {
+const writeSplitFund = (pair, { bodyExtra = {}, records = {}, ledgerExtra = (_seed) => {}, t1Annotation = { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP } } = {}) => {
   writePreFixFund(pair, {
     ledger: (seed) => {
       seed.ingestFill(T1, Date.now() - 60000);
@@ -238,6 +241,7 @@ const writeSplitFund = (pair, { bodyExtra = {}, ledgerExtra = (_seed) => {}, t1A
     },
     bodies: [legacyBody(0.004, bodyExtra)],
     entry: { orderId: ORDER_ID, price: PRICE, assetQty: 0.016, sizeUsdc: 800, placedAt: Date.now() - 60000 },
+    records,
   });
 };
 
@@ -305,6 +309,56 @@ describe('startup recovery of an unbooked tranche of a body-owned entry (issue #
     assert.ok(near(heldBy(pos), 0.02), `bodies hold the full 0.02 (got ${heldBy(pos)})`);
     assert.equal(entryOf(pos), undefined, 'the terminal fill retires the entry');
     assert.equal(pos.cycleBuys, 1);
+  });
+
+  it('adds the recovered tranche to the purchase records once', async () => {
+    const pair = '__teststartupowned756_records__';
+    const [t1At, t2At, t3At] = [T1, T2, T3].map(row => Date.parse(row.tradeTime));
+    const startedAt = t1At - 1000;
+    // The live run recorded t1 ($200) when it booked it; t2 ($300) is in the ledger alone.
+    writeSplitFund(pair, { records: {
+      minimumBuy: { startedAt, boughtUsdc: 200, lastBuyAt: t1At },
+      recentBuys: [{ at: Math.ceil(t1At / 300_000) * 300_000, usdc: 200 }],
+    } });
+    const exchange = { openOrders: [OPEN_ENTRY], orders: {}, fills: [T1, T2] };
+    const assertRecords = (position, usdc, lastBuyAt, message) => {
+      assert.deepEqual(position.minimumBuy, { startedAt, boughtUsdc: usdc, lastBuyAt }, message);
+      assert.equal(boughtInLastDay(position.recentBuys, Date.now()), usdc, message);
+    };
+
+    const { eng } = await bootEngine(pair, exchange);
+    assertRecords(eng._getPositionState(), 500, t2At, 'the repair adds t2');
+    assertRecords(loadRegimeState(EXCHANGE, pair).position, 500, t2At, 'saved with the body');
+    await shutdown(eng);
+
+    const second = await bootEngine(pair, exchange);
+    assertRecords(second.eng._getPositionState(), 500, t2At, 'a restart adds nothing');
+    exchange.fills = [T1, T2, T3];
+    await second.eng._test.handleOrderFill({
+      orderId: ORDER_ID, side: 'buy', status: 'FILLED',
+      filledSize: 0.02, filledValue: 1000, averageFilledPrice: PRICE, isPartialFill: false,
+    });
+    assertRecords(second.eng._getPositionState(), 1000, t3At, 'the finished order counts its whole cost once');
+  });
+
+  it('records a recovered tranche without a fill time as bought now', async () => {
+    const pair = '__teststartupowned756_undated__';
+    const undated = [T1, T2].map(row => ({ ...row, tradeTime: new Date(0).toISOString() }));
+    const startedAt = Date.now();
+    writePreFixFund(pair, {
+      ledger: (seed) => {
+        for (const row of undated) seed.ingestFill(row);
+        seed.annotateFillsByOrderId(ORDER_ID, { isBodyOwned: true, bodyId: 'body-b-756', sellOrderId: BODY_TP });
+      },
+      bodies: [legacyBody(0.004)],
+      entry: { orderId: ORDER_ID, price: PRICE, assetQty: 0.016, sizeUsdc: 800, placedAt: Date.now() - 60000 },
+      records: { minimumBuy: { startedAt, boughtUsdc: 0, lastBuyAt: null }, recentBuys: [] },
+    });
+    const { eng } = await bootEngine(pair, { openOrders: [OPEN_ENTRY], orders: {}, fills: undated });
+    const { minimumBuy, recentBuys } = eng._getPositionState();
+    assert.equal(minimumBuy.boughtUsdc, 300);
+    assert.ok(minimumBuy.lastBuyAt >= startedAt);
+    assert.equal(boughtInLastDay(recentBuys, Date.now()), 300);
   });
 
   it('recovers the tranche when the entry filled completely while the engine was down', async () => {
