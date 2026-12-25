@@ -30,6 +30,24 @@ export const CHART_CONTRAST = {
   atomokuLead1Stroke: '#22c55e', // 6.44:1 on #1f2937
 }
 
+// Regime base colors (solid hex strokes for timeline; RGB triples for translucent XY zone bands)
+export const REGIME_COLORS = {
+  HARVEST: '#22c55e',
+  CAUTION: '#eab308',
+  TREND: '#ef4444',
+}
+
+const REGIME_RGB = {
+  HARVEST: '34, 197, 94',
+  CAUTION: '234, 179, 8',
+  TREND: '239, 68, 68',
+}
+
+export function regimeZoneFill(mode, alpha) {
+  const rgb = REGIME_RGB[mode]
+  return rgb ? `rgba(${rgb}, ${alpha})` : 'transparent'
+}
+
 // BTC chart shared tooltip style (dark theme)
 export const BTC_TOOLTIP_STYLE = {
   backgroundColor: '#1f2937',
