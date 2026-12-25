@@ -1,5 +1,5 @@
 import { formatUsd } from '../../utils/format.mjs'
-import { useCallback, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import Button from '../ui/Button'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
@@ -18,7 +18,7 @@ const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
  * paper-history mismatch hold, candle seeding, substituted minutes and the last archive.
  * A switch always passes through an inline confirm because it archives the paper history.
  */
-export default function PriceSourceControl({ status, onSwitched }) {
+function PriceSourceControl({ status, onSwitched }) {
   const [pending, setPending] = useState(null)
   const [switching, setSwitching] = useState(false)
   const [error, setError] = useState(null)
@@ -116,3 +116,5 @@ export default function PriceSourceControl({ status, onSwitched }) {
     </div>
   )
 }
+
+export default memo(PriceSourceControl)

@@ -16,7 +16,7 @@ const configUtils = require('../src/config/config-utils');
 const dryRunState = require('../src/engine/dry-run-state');
 const { tradeEvents } = require('../src/trade-events');
 const { createNotifier } = require('../src/gateway/notifier');
-const { STATE_FILE } = require('../src/gateway/daily-summary');
+const { STATE_FILE, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const NOTIFICATIONS = {
@@ -66,6 +66,8 @@ describe('Telegram daily summary fault isolation (issue #3003)', () => {
   afterEach(async () => {
     if (notifier) await notifier.stop();
     notifier = null;
+    await flushNotifierState().catch(() => {});
+    resetNotifierStateCache();
     global.fetch = originalFetch;
     mock.restoreAll();
     configUtils._resetConfigCacheForTests();

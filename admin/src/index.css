@@ -9,6 +9,20 @@
 
 /* Preserve the v3 defaults where components do not specify a utility. */
 @layer base {
+  :root {
+    color-scheme: dark;
+    --alert-banner-height: 0px;
+  }
+
+  html {
+    scroll-padding-bottom: calc(var(--alert-banner-height) + 1rem);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-blue-400);
+    outline-offset: 2px;
+  }
+
   *,
   ::after,
   ::before,

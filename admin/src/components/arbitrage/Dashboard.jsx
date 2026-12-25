@@ -12,8 +12,9 @@ import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef } from 'react'
+import { useState, useRef, useId } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -134,12 +135,13 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
 }
 
 function VenueCard({ venue, status, alertBps }) {
+  const headingId = useId()
   const analysis = venue?.analysis
   const topRoute = analysis?.routes?.[0]
   return (
     <Card className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 className="text-white font-semibold">{status.label}</h3>
+        <h3 id={headingId} className="text-white font-semibold">{status.label}</h3>
         <div className="text-xs text-gray-400 flex flex-wrap gap-x-3">
           <span>Fee {status.takerFeeBps} bps/leg</span>
           {analysis && <span>Reference {formatUsd(analysis.medianImplied, { decimals: 0 })}</span>}
@@ -151,17 +153,17 @@ function VenueCard({ venue, status, alertBps }) {
       {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
       {analysis && (
         <>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <ScrollableTableRegion aria-labelledby={headingId}>
+            <table aria-labelledby={headingId} className="w-full text-sm">
               <thead>
                 <tr className="text-left text-gray-400 border-b border-gray-700">
-                  <th className="py-1 pr-3 font-normal">Pair</th>
-                  <th className="py-1 pr-3 font-normal text-right" title="Best ask, in the pair's quote currency: what a market buy pays first">Market buy (ask)</th>
-                  <th className="py-1 pr-3 font-normal text-right" title="Best bid, in the pair's quote currency: what a market sell gets first">Market sell (bid)</th>
-                  <th className="py-1 pr-3 font-normal text-right" title="(ask - bid) / mid">Spread</th>
-                  <th className="py-1 pr-3 font-normal text-right" title={`Size available at the best price, in ${analysis.home}`}>Size at buy / sell</th>
-                  <th className="py-1 pr-3 font-normal text-right" title="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg.">Exec. edge</th>
-                  <th className="py-1 font-normal">Conversion</th>
+                  <th scope="col" className="py-1 pr-3 font-normal">Pair</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best ask, in the pair's quote currency: what a market buy pays first">Market buy (ask)</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best bid, in the pair's quote currency: what a market sell gets first">Market sell (bid)</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="(ask - bid) / mid">Spread</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title={`Size available at the best price, in ${analysis.home}`}>Size at buy / sell</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg.">Exec. edge</th>
+                  <th scope="col" className="py-1 font-normal">Conversion</th>
                 </tr>
               </thead>
               <tbody>
@@ -197,7 +199,7 @@ function VenueCard({ venue, status, alertBps }) {
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
           {analysis.unconvertible?.length > 0 && (
             <p className="mt-2 text-xs text-gray-400">No on-venue conversion for {analysis.unconvertible.join(', ')}: priced from top of book at reference FX, watch only, never an opportunity.</p>
           )}

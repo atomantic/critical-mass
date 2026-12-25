@@ -275,10 +275,10 @@ describe('IPC bind ownership and exchange startup', () => {
       serviceKey: (exchange, pair) => `${exchange}::${pair}`,
     });
     const h = createHarness(fund.exchange, false, true, { marketData });
-    t.after(() => {
+    t.after(async () => {
       h.ipc.stop();
       marketData.stopAllMarketDataServices();
-      chartData.removeAllChartDataBuffers();
+      await chartData.removeAllChartDataBuffers();
       isolated.cleanup();
       engineMaintenance.setEngineMaintenance({ active: false });
       engineMaintenance.setEngineBackupPaused(false);
@@ -291,7 +291,10 @@ describe('IPC bind ownership and exchange startup', () => {
     const frames = h.send('ping', 'ping');
     const request = async (channel, payload) => {
       const response = h.send('request', channel, payload);
-      await settle();
+      const deadline = performance.now() + 5000;
+      while (!response.some((frame) => frame.type === 'response') && performance.now() < deadline) {
+        await settle();
+      }
       return response.find((frame) => frame.type === 'response')?.payload;
     };
     const bootService = marketData.getMarketDataService(fund.exchange, fund.pair);

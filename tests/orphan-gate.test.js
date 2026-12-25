@@ -289,4 +289,108 @@ describe('orphan gate', () => {
     assert.equal(lookups, 0);
     assert.equal(gate.entries().length, 2);
   });
+
+  it('recheck batches getOrder lookups up to 8 concurrent calls and memoizes getOpenOrders', async () => {
+    const { deferred } = require('./helpers/deferred');
+    const { gate } = make();
+    for (let i = 0; i < 11; i++) {
+      gate.add(`g-${i}`, { matchedBodyIds: [`b-${i}`], reason: 'cancel unconfirmed' });
+    }
+
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const gates = new Map();
+    const started = [];
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let openOrderCalls = 0;
+
+    const pass = gate.recheck({
+      getOrder: async (orderId) => {
+        started.push(orderId);
+        inFlight++;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        const d = deferred();
+        gates.set(orderId, d);
+        try {
+          return await d.promise;
+        } finally {
+          inFlight--;
+        }
+      },
+      getOpenOrders: async () => {
+        openOrderCalls++;
+        return listing();
+      },
+    });
+
+    await Promise.resolve();
+    assert.equal(started.length, 8, 'first batch must launch 8 concurrent getOrder calls (fails if sequential)');
+    assert.equal(inFlight, 8);
+
+    for (let i = 7; i >= 0; i--) {
+      gates.get(`g-${i}`).resolve({ status: 'CANCELLED', filledSize: 0 });
+    }
+    await new Promise(setImmediate);
+
+    assert.equal(started.length, 11, 'second batch must launch the remaining 3 lookups');
+    assert.equal(inFlight, 3);
+    assert.equal(peakInFlight, 8, 'peak concurrency must remain bounded at 8');
+
+    for (let i = 10; i >= 8; i--) {
+      gates.get(`g-${i}`).resolve({ status: 'CANCELLED', filledSize: 0 });
+    }
+    await pass;
+
+    assert.equal(peakInFlight, 8);
+    assert.equal(openOrderCalls, 1, 'getOpenOrders must be memoized across all entries in the pass');
+    assert.equal(gate.entries().length, 0);
+  });
+
+  it('recheck preserves absentStreak, escalation, and release semantics when lookups fail or resolve out of order', async () => {
+    const { deferred } = require('./helpers/deferred');
+    const { gate, logs } = make();
+    gate.add('g-gone', { matchedBodyIds: ['b-1'], reason: 'r' });
+    gate.add('g-err', { matchedBodyIds: ['b-2'], reason: 'r' });
+    gate.add('g-exec', { matchedBodyIds: ['b-3'], reason: 'r' });
+    gate.add('g-clean', { matchedBodyIds: ['b-4'], reason: 'r' });
+
+    const runOutOfOrderPass = async () => {
+      /** @type {Map<string, ReturnType<typeof deferred>>} */
+      const gates = new Map();
+      let openOrderCalls = 0;
+      const p = gate.recheck({
+        getOrder: async (orderId) => {
+          const d = deferred();
+          gates.set(orderId, d);
+          return d.promise;
+        },
+        getOpenOrders: async () => {
+          openOrderCalls++;
+          return listing();
+        },
+      });
+      await Promise.resolve();
+      if (gates.has('g-err')) gates.get('g-err').reject(new Error('transient timeout'));
+      if (gates.has('g-exec')) gates.get('g-exec').resolve({ status: 'CANCELLED', filledSize: 0.002 });
+      if (gates.has('g-clean')) gates.get('g-clean').resolve({ status: 'CANCELLED', filledSize: 0 });
+      if (gates.has('g-gone')) gates.get('g-gone').reject(notFound());
+      await p;
+      return openOrderCalls;
+    };
+
+    const calls1 = await runOutOfOrderPass();
+    assert.equal(calls1, 1);
+    assert.equal(gate.get('g-clean'), null, 'clean terminal absent order must be released');
+    assert.ok(gate.get('g-err'), 'transient lookup error must keep entry unchanged');
+    assert.equal(gate.get('g-exec').maxExecuted, 0.002);
+    assert.ok(gate.get('g-gone'), 'first not-found must not release');
+    assert.equal(warnings(logs).filter(m => m.includes('g-gone')).length, 0, 'first not-found must not escalate yet');
+    assert.equal(warnings(logs).filter(m => m.includes('g-exec')).length, 1, 'executed candidate entry must escalate');
+
+    const calls2 = await runOutOfOrderPass();
+    assert.equal(calls2, 1);
+    assert.equal(warnings(logs).filter(m => m.includes('g-gone')).length, 1, 'second consecutive not-found + absent check must escalate');
+    assert.ok(gate.get('g-gone'), 'escalated not-found entry must stay gated');
+    assert.ok(gate.get('g-err'));
+  });
 });

@@ -1,5 +1,6 @@
 import Button from '../ui/Button'
 import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -18,8 +19,9 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
           No {order.side === 'buy' ? 'sell' : 'buy'} orders available to pair with.
         </p>
       ) : (
-        <div className="mb-3 max-h-48 overflow-y-auto overflow-x-auto">
+        <ScrollableTableRegion overflow="both" aria-label="Matching orders" className="mb-3 max-h-48">
           <table className="w-full text-xs">
+            <caption className="sr-only">Matching orders</caption>
             <thead className="sticky top-0 bg-gray-800">
               <tr className="text-gray-400 text-left">
                 <th scope="col" className="px-2 py-1"><span className="sr-only">Select</span></th>
@@ -88,7 +90,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       )}
 
       {/* P&L preview when a match is selected */}

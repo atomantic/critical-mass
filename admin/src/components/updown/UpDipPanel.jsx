@@ -3,6 +3,7 @@ import LoadingState from '../ui/LoadingState'
 import Card from '../ui/Card'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import CollapsibleSection from '../ui/CollapsibleSection'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { plural } from '../../utils/plural.mjs'
 import { memo } from 'react'
 import { TrendingUp } from '../icons'
@@ -108,11 +109,12 @@ function ListingSplit({ summary }) {
   )
 }
 
-function CyclesTable({ cycles }) {
+function CyclesTable({ cycles, label = 'Closed cycles' }) {
   if (!cycles?.length) return null
   return (
-    <div className="overflow-x-auto max-h-48 mb-2">
+    <ScrollableTableRegion overflow="both" aria-label={label} className="max-h-48 mb-2">
       <table className="w-full text-2xs">
+        <caption className="sr-only">{label}</caption>
         <thead>
           <tr className="text-gray-400 border-b border-gray-700">
             <th scope="col" className="text-left py-0.5 pr-2">Closed</th>
@@ -132,7 +134,7 @@ function CyclesTable({ cycles }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollableTableRegion>
   )
 }
 
@@ -223,7 +225,7 @@ function SideBook({ book, bookKey, onReset }) {
       )}
       {s && <ListingSplit summary={s} />}
 
-      <CyclesTable cycles={book.cycles} />
+      <CyclesTable cycles={book.cycles} label={`${copy.title} closed cycles`} />
       {book.backtest?.stale && <StaleBacktest command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
       {book.backtest && !book.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
@@ -337,7 +339,7 @@ function UpDipPanel({ data, error, load }) {
       )}
       {s && <ListingSplit summary={s} />}
 
-      <CyclesTable cycles={data?.cycles} />
+      <CyclesTable cycles={data?.cycles} label="Up Dip Setup closed cycles" />
 
       {data?.backtest?.stale && <StaleBacktest command={regenerate('backtest-up-dip', 'up-dip-report')} />}
       {data?.backtest && !data.backtest.stale && (

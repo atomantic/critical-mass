@@ -1,11 +1,13 @@
 import { formatBTCPrice } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState } from 'react'
 import BTCPriceChart from '../charts/BTCPriceChart'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import { isFreshTick } from './position-tracker-math'
 import { OTHER_PRICE_SOURCE, PRICE_SOURCE_LABELS, PRICE_SOURCE_SHORT_LABELS } from '../../constants/priceSources'
 import { tfScoreToSignal } from '../../utils/timeframes.mjs'
+import { useOverlayTicks } from '../../hooks/useOverlayTicks'
+import { shallowEqual, useIndicatorSelector } from '../../hooks/useIndicatorSelector'
 
 const PRIMARY_TF = { interval: '1m', range: '1h' }
 const SECONDARY_TFS = [
@@ -48,10 +50,6 @@ const HISTORY_URL = '/api/updown/candles'
 
 const SHOW_OVERLAY_KEY = 'updown.showOverlay'
 const OVERLAY_STROKE = '#94a3b8'
-// The charts redraw every 5 s, so the overlay's live price is published no faster.
-const OVERLAY_PUBLISH_MS = 5_000
-// One live sample per minute, for a day, fills buckets that formed after the history load.
-const OVERLAY_SAMPLE_MINUTES = 1_440
 
 const readShowOverlay = () => {
   try {
@@ -67,26 +65,6 @@ const writeShowOverlay = (on) => {
   } catch {
     // Storage blocked: the choice lasts for this page only.
   }
-}
-
-/** The other venue's price from updown:tick: per-minute samples and the latest price. */
-function useOverlayTicks(subscribeTicks, overlaySource) {
-  const [live, setLive] = useState(null)
-  useEffect(() => {
-    if (!subscribeTicks) return undefined
-    const samples = new Map()
-    let publishedAt = -Infinity
-    return subscribeTicks(tick => {
-      const o = tick?.overlay
-      if (o?.source !== overlaySource || !(o.price > 0) || !Number.isFinite(o.at)) return
-      samples.set(Math.floor(o.at / 60_000), { timestamp: o.at, close: o.price })
-      if (samples.size > OVERLAY_SAMPLE_MINUTES) samples.delete(samples.keys().next().value)
-      if (o.at - publishedAt < OVERLAY_PUBLISH_MS) return
-      publishedAt = o.at
-      setLive({ source: overlaySource, price: o.price, at: o.at, closes: [...samples.values()] })
-    })
-  }, [subscribeTicks, overlaySource])
-  return live?.source === overlaySource ? live : null
 }
 
 const TimeframePriceChart = memo(function TimeframePriceChart({
@@ -116,13 +94,42 @@ const TimeframePriceChart = memo(function TimeframePriceChart({
   )
 })
 
-export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', indicators, weeklyTrend, dailySMA, contract, signalAnnotations }) {
+function PriceChart({
+  subscribeTicks,
+  subscribeIndicators,
+  getIndicators,
+  priceSource = 'coinbase',
+  indicators,
+  weeklyTrend,
+  dailySMA,
+  contract,
+  signalAnnotations,
+}) {
   const chartHeadingId = useId()
   const candleCountId = useId()
   const [secondaryInterval, setSecondaryInterval] = useState('5m')
   const [candleCount, setCandleCount] = useState(null)
   const overlaySource = OTHER_PRICE_SOURCE[priceSource]
   const overlayLabel = PRICE_SOURCE_LABELS[overlaySource]
+
+  const selectedIndicators = useIndicatorSelector(
+    subscribeIndicators,
+    getIndicators,
+    raw => {
+      const primaryScore = raw?.timeframes?.[PRIMARY_TF.interval]?.score ?? indicators?.[PRIMARY_TF.interval]?.score ?? 0
+      const secondaryScore = raw?.timeframes?.[secondaryInterval]?.score ?? indicators?.[secondaryInterval]?.score ?? 0
+      const sma = raw?.dailySMA ?? dailySMA
+      return {
+        primarySignal: tfScoreToSignal(primaryScore),
+        secondarySignal: tfScoreToSignal(secondaryScore),
+        weeklyBias: raw?.weeklyTrend?.weeklyBias || weeklyTrend?.weeklyBias || 'neutral',
+        sma50: sma?.sma50 ?? null,
+        sma100: sma?.sma100 ?? null,
+        sma200: sma?.sma200 ?? null,
+      }
+    },
+    shallowEqual,
+  )
 
   // Live bars only from the venue the history came from: never one venue's ticks on the other's candles.
   const sourceTicks = useMemo(() => subscribeTicks && (listener => subscribeTicks(tick => {
@@ -167,24 +174,22 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
 
   const dailySMALines = useMemo(() => {
     const lines = []
-    if (dailySMA?.sma50 > 0) {
-      lines.push({ y: dailySMA.sma50, stroke: '#3b82f6', strokeDasharray: '4 2', label: `SMA50 ${formatBTCPrice(dailySMA.sma50)}`, labelFill: '#60a5fa' })
+    if (selectedIndicators.sma50 > 0) {
+      lines.push({ y: selectedIndicators.sma50, stroke: '#3b82f6', strokeDasharray: '4 2', label: `SMA50 ${formatBTCPrice(selectedIndicators.sma50)}`, labelFill: '#60a5fa' })
     }
-    if (dailySMA?.sma100 > 0) {
-      lines.push({ y: dailySMA.sma100, stroke: '#f59e0b', strokeDasharray: '4 2', label: `SMA100 ${formatBTCPrice(dailySMA.sma100)}`, labelFill: '#f59e0b' })
+    if (selectedIndicators.sma100 > 0) {
+      lines.push({ y: selectedIndicators.sma100, stroke: '#f59e0b', strokeDasharray: '4 2', label: `SMA100 ${formatBTCPrice(selectedIndicators.sma100)}`, labelFill: '#f59e0b' })
     }
-    if (dailySMA?.sma200 > 0) {
-      lines.push({ y: dailySMA.sma200, stroke: '#ef4444', strokeDasharray: '6 3', label: `SMA200 ${formatBTCPrice(dailySMA.sma200)}`, labelFill: '#f87171' })
+    if (selectedIndicators.sma200 > 0) {
+      lines.push({ y: selectedIndicators.sma200, stroke: '#ef4444', strokeDasharray: '6 3', label: `SMA200 ${formatBTCPrice(selectedIndicators.sma200)}`, labelFill: '#f87171' })
     }
     return lines
-  }, [dailySMA?.sma50, dailySMA?.sma100, dailySMA?.sma200])
+  }, [selectedIndicators.sma50, selectedIndicators.sma100, selectedIndicators.sma200])
 
   const secondary = SECONDARY_TFS.find(tf => tf.interval === secondaryInterval)
-  const renderChart = (tf) => {
+  const renderChart = (tf, tfSignal) => {
     const weekly = tf.interval === '1w'
-    const weeklyBias = weeklyTrend?.weeklyBias || 'neutral'
-    const tfScore = indicators?.[tf.interval]?.score ?? 0
-    const tfSignal = tfScoreToSignal(tfScore)
+    const weeklyBias = selectedIndicators.weeklyBias
     return (
       <TimeframePriceChart
         key={tf.interval}
@@ -231,7 +236,7 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
           Show {overlayLabel}
         </Button>
       </div>
-      {renderChart(PRIMARY_TF)}
+      {renderChart(PRIMARY_TF, selectedIndicators.primarySignal)}
       <div role="group" aria-label="Secondary chart timeframe" className="flex flex-wrap gap-1">
         {SECONDARY_TFS.map(({ interval }) => (
           <Button key={interval} onClick={() => setSecondaryInterval(interval)}
@@ -241,7 +246,9 @@ export default function PriceChart({ subscribeTicks, priceSource = 'coinbase', i
           </Button>
         ))}
       </div>
-      {renderChart(secondary)}
+      {renderChart(secondary, selectedIndicators.secondarySignal)}
     </section>
   )
 }
+
+export default memo(PriceChart)

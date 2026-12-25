@@ -10,9 +10,10 @@ const path = require('path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { fundKey } = require('../shared-utils');
-const { atomicWriteSync } = require('./durable-write');
+const { createAsyncJsonWriter } = require('./async-json-writer');
 
 const chartDataLogger = createContextLogger();
+const chartWriter = createAsyncJsonWriter({ labelPrefix: 'chart-buffer', space: 0 });
 
 // Maximum data retention (1 hour in milliseconds)
 const MAX_RETENTION_MS = 60 * 60 * 1000;
@@ -40,18 +41,39 @@ const TRIM_THRESHOLD = Math.ceil((MAX_RETENTION_MS / MIN_SAMPLE_INTERVAL_MS) * 1
 const getFilePath = (exchange, pair) => path.join(resolveFundDataDir(exchange, pair), 'chart-data-buffer.json');
 
 /**
+ * Compute a deterministic per-fund phase stagger in [1, intervalMs] so active
+ * funds do not serialize large chart payloads on the same event-loop tick
+ * while still preserving at most 12 saves per hour.
+ * @param {string} key
+ * @param {number} [intervalMs]
+ * @returns {number}
+ */
+const computeFlushStaggerMs = (key, intervalMs = SAVE_INTERVAL_MS) => {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ((hash >>> 0) % intervalMs) + 1;
+};
+
+/**
  * Create a chart data buffer for a fund (exchange + pair).
  * @param {string} exchange - Exchange name
  * @param {string} [pair] - Pair name; defaults to the exchange's default pair
+ * @param {string} [key] - Canonical fund key used for deterministic timer stagger
  * @returns {Object} Chart data buffer instance
  */
-const createChartDataBuffer = (exchange, pair) => {
+const createChartDataBuffer = (exchange, pair, key = fundKey(exchange, pair || 'default')) => {
   const logger = createContextLogger({ exchange, pair });
   let priceHistory = [];
   let atrHistory = [];
   let regimeHistory = [];
   let lastSampleTime = 0;
   let dirty = false;
+  let saveGeneration = 0;
+  let lastFilePath = null;
+  let staggerTimer = null;
   let saveTimer = null;
 
   /**
@@ -69,28 +91,37 @@ const createChartDataBuffer = (exchange, pair) => {
   };
 
   /**
-   * Save buffer to disk
+   * Enqueue a compact snapshot of the buffer for non-blocking durable write.
    */
   const saveToDisk = () => {
     if (!dirty) return;
-    // Runs from a setInterval — a thrown fs error here would crash the
-    // process, so catch and log instead (leaving dirty=true to retry).
+    // Runs from a timer — a thrown error here must not crash the process, so
+    // catch and log instead (leaving dirty=true to retry).
     let filePath = null;
     try {
       filePath = getFilePath(exchange, pair);
-      const dir = path.dirname(filePath);
-      fs.mkdirSync(dir, { recursive: true });
+      lastFilePath = filePath;
       const data = {
         priceHistory: trimOldData(priceHistory),
         atrHistory: trimOldData(atrHistory),
         regimeHistory: trimOldData(regimeHistory),
         savedAt: Date.now(),
       };
-      // Rename-in-place: a crash or SIGKILL mid-write must not leave a torn
-      // file that loadFromDisk discards (losing the whole chart history).
-      atomicWriteSync(filePath, JSON.stringify(data));
+      const generation = ++saveGeneration;
       dirty = false;
+      // Rename-in-place via async atomicWrite: a crash or SIGKILL mid-write
+      // must not leave a torn file that loadFromDisk discards.
+      chartWriter.enqueue(filePath, data, {
+        onError: (err) => {
+          if (generation === saveGeneration) dirty = true;
+          logger.warn(`⚠️ chart buffer save failed for ${exchange}: ${err.message}`, {
+            filePath,
+            error: err.message,
+          });
+        },
+      });
     } catch (err) {
+      dirty = true;
       logger.warn(`⚠️ chart buffer save failed for ${exchange}: ${err.message}`, {
         filePath,
         error: err.message,
@@ -133,11 +164,34 @@ const createChartDataBuffer = (exchange, pair) => {
     }
   };
 
+  const stopSaveTimer = () => {
+    if (staggerTimer) {
+      clearTimeout(staggerTimer);
+      staggerTimer = null;
+    }
+    if (saveTimer) {
+      clearInterval(saveTimer);
+      saveTimer = null;
+    }
+  };
+
+  const startSaveTimer = () => {
+    stopSaveTimer();
+    const initialDelayMs = computeFlushStaggerMs(key, SAVE_INTERVAL_MS);
+    staggerTimer = setTimeout(() => {
+      staggerTimer = null;
+      saveToDisk();
+      saveTimer = setInterval(saveToDisk, SAVE_INTERVAL_MS);
+      saveTimer.unref?.();
+    }, initialDelayMs);
+    staggerTimer.unref?.();
+  };
+
   // Load persisted data on creation
   loadFromDisk();
 
-  // Periodic save to disk
-  saveTimer = setInterval(saveToDisk, SAVE_INTERVAL_MS);
+  // Periodic save to disk (deterministically staggered per fund)
+  startSaveTimer();
 
   /**
    * Process incoming status update and buffer chart data
@@ -236,11 +290,18 @@ const createChartDataBuffer = (exchange, pair) => {
   });
 
   /**
-   * Flush to disk and stop the save timer
+   * Stop timers, enqueue any dirty snapshot, and wait for the writer to finish flushing.
+   * @returns {Promise<void>}
    */
-  const shutdown = () => {
+  const shutdown = async () => {
+    stopSaveTimer();
     saveToDisk();
-    if (saveTimer) clearInterval(saveTimer);
+    try {
+      const filePath = lastFilePath || getFilePath(exchange, pair);
+      await chartWriter.flush(filePath);
+    } catch {
+      // Write failures are already logged via onError; chart history is disposable.
+    }
   };
 
   return {
@@ -249,7 +310,7 @@ const createChartDataBuffer = (exchange, pair) => {
     clear,
     getStats,
     shutdown,
-    resume: () => { if (saveTimer) clearInterval(saveTimer); saveTimer = setInterval(saveToDisk, SAVE_INTERVAL_MS); },
+    resume: startSaveTimer,
   };
 };
 
@@ -272,7 +333,7 @@ const bufferKey = (exchange, pair) => {
 const getChartDataBuffer = (exchange, pair) => {
   const key = bufferKey(exchange, pair);
   if (!chartBuffers.has(key)) {
-    chartBuffers.set(key, createChartDataBuffer(exchange, pair));
+    chartBuffers.set(key, createChartDataBuffer(exchange, pair, key));
   }
   return chartBuffers.get(key);
 };
@@ -292,23 +353,28 @@ const getChartData = (exchange, pair) => {
 /**
  * Shut down and remove the chart buffer for a fund. Call when the fund's
  * lifecycle transitions to closed so we don't accumulate dead buffers
- * (with their setInterval timers and history arrays) in memory.
+ * (with their periodic timers and history arrays) in memory.
+ * @param {string} exchange
+ * @param {string} [pair]
+ * @returns {Promise<void>}
  */
-const removeChartDataBuffer = (exchange, pair) => {
+const removeChartDataBuffer = async (exchange, pair) => {
   const key = bufferKey(exchange, pair);
   const buffer = chartBuffers.get(key);
   if (buffer) {
-    buffer.shutdown();
     chartBuffers.delete(key);
+    await buffer.shutdown();
   }
 };
 
 /**
- * Flush all buffers to disk (call on graceful shutdown)
+ * Flush all buffers to disk and stop their timers (call on graceful shutdown or backup pause).
+ * @returns {Promise<void>}
  */
-const shutdownAllBuffers = () => {
-  for (const [key, buffer] of chartBuffers) {
-    buffer.shutdown();
+const shutdownAllBuffers = async () => {
+  const entries = [...chartBuffers.entries()];
+  await Promise.all(entries.map(async ([key, buffer]) => {
+    await buffer.shutdown();
     const separatorIndex = key.indexOf('::');
     const exchange = separatorIndex === -1 ? key : key.slice(0, separatorIndex);
     const pair = separatorIndex === -1 ? null : key.slice(separatorIndex + 2);
@@ -317,7 +383,17 @@ const shutdownAllBuffers = () => {
       pair,
       flushReason: 'shutdown',
     });
-  }
+  }));
+};
+
+/**
+ * Flush, stop timers, and clear all cached chart buffers (used on restore).
+ * @returns {Promise<void>}
+ */
+const removeAllChartDataBuffers = async () => {
+  const pending = shutdownAllBuffers();
+  chartBuffers.clear();
+  await pending;
 };
 
 module.exports = {
@@ -326,6 +402,7 @@ module.exports = {
   getChartData,
   shutdownAllBuffers,
   // Restore must retire cached generations as well as their save timers.
-  removeAllChartDataBuffers: () => { shutdownAllBuffers(); chartBuffers.clear(); },
+  removeAllChartDataBuffers,
   resumeAllBuffers: () => { for (const buffer of chartBuffers.values()) buffer.resume(); },
+  computeFlushStaggerMs,
 };

@@ -722,93 +722,107 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     /** @type {import('../types').PolledOrderStatuses} */
     const statuses = new Map();
 
-    for (const [orderId, order] of [...pendingOrders]) {
-      const status = await lookupOrderOrNull(orderId, 'pending-order fill poll', lookupError => {
-        statuses.set(orderId, { lookupError });
-      });
-      if (!statuses.has(orderId)) statuses.set(orderId, status);
-      if (!status) continue;
-      polled++; // a non-null status proves the order-status REST path is alive
-      if (pendingOrders.get(orderId) !== order) continue;
-
-      if (order.type === 'body_tp' && callbacks.isAttachedBodyTp?.(orderId)) {
-        // Detection precedes booking: a cancel racing reconciliation must see
-        // the cumulative size even when its terminal status omits it. If the
-        // TP detaches while still pending, its unchanged partial is retryable.
-        if (isOpenStatus(status) || isCancelledStatus(status)) {
-          const known = partialSizeFor(orderId, order);
-          const observed = Number(status.filledSize) || 0;
-          if (observed > known) {
-            recordPartialSize(orderId, order, observed);
-            retryablePartials.add(order);
-          } else if (known > observed) {
-            statuses.set(orderId, { ...status, filledSize: known });
-          }
-        }
-        continue;
-      }
-
-      const normalizedStatus = normalizeOrderStatus(status.status);
-
-      if (isFilledStatus(status)) {
-        logger.info(`✅ [${exchange}] Fill check detected filled ${order.type} order ${orderId}`, {
-          orderId,
-          orderType: order.type,
-          status: status.status || 'FILLED',
-          reconciliationContext: 'Fill check',
+    const snapshot = [...pendingOrders];
+    const batchSize = 8;
+    for (let start = 0; start < snapshot.length; start += batchSize) {
+      const batch = snapshot.slice(start, start + batchSize);
+      const results = await Promise.all(batch.map(async ([orderId]) => {
+        let hasError = false;
+        let lookupError;
+        const status = await lookupOrderOrNull(orderId, 'pending-order fill poll', err => {
+          hasError = true;
+          lookupError = err;
         });
-        await settleFilledOrder(orderId, order, status, 'Fill check');
-        filled++;
-      } else if (status.filledSize > 0 && (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED
-        || order.type !== 'body_tp' && isOpenStatus(status))) {
-        // Partial fill detected — notify handler with partial flag so body state can be updated
-        // Coinbase reports a partly filled resting order as OPEN with filledSize > 0,
-        // so entries and ladder rungs treat OPEN like PARTIALLY_FILLED (issue #2908).
-        // The partialSizeFor high-water mark below keeps each size from booking twice.
-        // Keep order in pendingOrders since it's still open on the exchange
-        const lastPartialSize = partialSizeFor(orderId, order);
-        if (status.filledSize > lastPartialSize
-          || status.filledSize === lastPartialSize && retryablePartials.has(order)) {
-          const placedAt = order.placedAt;
-          logger.info(`📦 [${exchange}] Fill check detected partial fill on ${order.type} order ${orderId}: ${status.filledSize} filled (was ${lastPartialSize})`, {
-            orderId,
-            orderType: order.type,
-            status: normalizedStatus,
-            filledSize: status.filledSize,
-            previousFilledSize: lastPartialSize,
-            reconciliationContext: 'Fill check',
-          });
-          recordPartialSize(orderId, order, status.filledSize);
-          retryablePartials.delete(order);
-          if (callbacks.onFillDetected) {
-            // This watermark means detection, not completed booking. Keep the
-            // callback asynchronous (cancel sweeps can run while it books),
-            // but own its outcome so a failed/incomplete booking is offered
-            // again even if the exchange's cumulative size never advances.
-            const retryPartial = (err) => {
-              // A slower, older callback must not erase a newer detection.
-              if (pendingOrders.get(orderId) === order && partialSizeFor(orderId, order) === status.filledSize) retryablePartials.add(order);
-              if (err) logger.error(`❌ [${exchange}] Partial fill processing failed for ${orderId}: ${err.message}`, { orderId, error: err.message });
-            };
-            try {
-              Promise.resolve(callbacks.onFillDetected(orderId, { ...status, placedAt, isPartialFill: true }))
-                .then(result => { if (result === false) retryPartial(); }, retryPartial);
-            } catch (err) {
-              retryPartial(err);
+        return { status, hasError, lookupError };
+      }));
+
+      for (const [index, [orderId, order]] of batch.entries()) {
+        const { status, hasError, lookupError } = results[index];
+        if (hasError) statuses.set(orderId, { lookupError });
+        else if (!statuses.has(orderId)) statuses.set(orderId, status);
+        if (!status) continue;
+        polled++; // a non-null status proves the order-status REST path is alive
+        if (pendingOrders.get(orderId) !== order) continue;
+
+        if (order.type === 'body_tp' && callbacks.isAttachedBodyTp?.(orderId)) {
+          // Detection precedes booking: a cancel racing reconciliation must see
+          // the cumulative size even when its terminal status omits it. If the
+          // TP detaches while still pending, its unchanged partial is retryable.
+          if (isOpenStatus(status) || isCancelledStatus(status)) {
+            const known = partialSizeFor(orderId, order);
+            const observed = Number(status.filledSize) || 0;
+            if (observed > known) {
+              recordPartialSize(orderId, order, observed);
+              retryablePartials.add(order);
+            } else if (known > observed) {
+              statuses.set(orderId, { ...status, filledSize: known });
             }
           }
+          continue;
         }
-      } else if (isCancelledStatus(status)) {
-        // Match isCancelledStatus's full CANCELLED/CANCELED/EXPIRED/FAILED
-        // set, not a literal 'CANCELLED' string — Gemini normalizes any
-        // off-book, not-explicitly-cancelled order to EXPIRED (see
-        // shared-utils.js). A narrower check here left an order the reconcile
-        // sweep re-armed via restorePendingOrder() after a failed catch-up
-        // (issue #673) permanently unpolled once its status came back
-        // EXPIRED/FAILED: tracked (so the sweep no longer saw it as an
-        // orphan) but never revisited by this loop either.
-        settleCancelled(orderId, order, status, 'Fill check');
-        cancelled++;
+
+        const normalizedStatus = normalizeOrderStatus(status.status);
+
+        if (isFilledStatus(status)) {
+          logger.info(`✅ [${exchange}] Fill check detected filled ${order.type} order ${orderId}`, {
+            orderId,
+            orderType: order.type,
+            status: status.status || 'FILLED',
+            reconciliationContext: 'Fill check',
+          });
+          await settleFilledOrder(orderId, order, status, 'Fill check');
+          filled++;
+        } else if (status.filledSize > 0 && (normalizedStatus === ORDER_STATUS.PARTIALLY_FILLED
+          || order.type !== 'body_tp' && isOpenStatus(status))) {
+          // Partial fill detected — notify handler with partial flag so body state can be updated
+          // Coinbase reports a partly filled resting order as OPEN with filledSize > 0,
+          // so entries and ladder rungs treat OPEN like PARTIALLY_FILLED (issue #2908).
+          // The partialSizeFor high-water mark below keeps each size from booking twice.
+          // Keep order in pendingOrders since it's still open on the exchange
+          const lastPartialSize = partialSizeFor(orderId, order);
+          if (status.filledSize > lastPartialSize
+            || status.filledSize === lastPartialSize && retryablePartials.has(order)) {
+            const placedAt = order.placedAt;
+            logger.info(`📦 [${exchange}] Fill check detected partial fill on ${order.type} order ${orderId}: ${status.filledSize} filled (was ${lastPartialSize})`, {
+              orderId,
+              orderType: order.type,
+              status: normalizedStatus,
+              filledSize: status.filledSize,
+              previousFilledSize: lastPartialSize,
+              reconciliationContext: 'Fill check',
+            });
+            recordPartialSize(orderId, order, status.filledSize);
+            retryablePartials.delete(order);
+            if (callbacks.onFillDetected) {
+              // This watermark means detection, not completed booking. Keep the
+              // callback asynchronous (cancel sweeps can run while it books),
+              // but own its outcome so a failed/incomplete booking is offered
+              // again even if the exchange's cumulative size never advances.
+              const retryPartial = (err) => {
+                // A slower, older callback must not erase a newer detection.
+                if (pendingOrders.get(orderId) === order && partialSizeFor(orderId, order) === status.filledSize) retryablePartials.add(order);
+                if (err) logger.error(`❌ [${exchange}] Partial fill processing failed for ${orderId}: ${err.message}`, { orderId, error: err.message });
+              };
+              try {
+                Promise.resolve(callbacks.onFillDetected(orderId, { ...status, placedAt, isPartialFill: true }))
+                  .then(result => { if (result === false) retryPartial(); }, retryPartial);
+              } catch (err) {
+                retryPartial(err);
+              }
+            }
+          }
+        } else if (isCancelledStatus(status)) {
+          // Match isCancelledStatus's full CANCELLED/CANCELED/EXPIRED/FAILED
+          // set, not a literal 'CANCELLED' string — Gemini normalizes any
+          // off-book, not-explicitly-cancelled order to EXPIRED (see
+          // shared-utils.js). A narrower check here left an order the reconcile
+          // sweep re-armed via restorePendingOrder() after a failed catch-up
+          // (issue #673) permanently unpolled once its status came back
+          // EXPIRED/FAILED: tracked (so the sweep no longer saw it as an
+          // orphan) but never revisited by this loop either.
+          settleCancelled(orderId, order, status, 'Fill check');
+          cancelled++;
+        }
       }
     }
 

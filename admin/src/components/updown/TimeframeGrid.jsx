@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, ChevronsUp, ChevronsDown } from '../icons'
 import { TF_ORDER, getTfDirection } from '../../utils/timeframes.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
@@ -31,7 +31,7 @@ const TICK_DIRECTION_CONFIG = {
   neutral: { Icon: Minus, color: 'text-gray-400', bgTint: '' },
 }
 
-export default function TimeframeGrid({ indicators, tickMomentum }) {
+function TimeframeGrid({ indicators, tickMomentum }) {
   const rows = useMemo(() => {
     const tf = indicators?.timeframes
     if (!tf) return []
@@ -162,3 +162,5 @@ export default function TimeframeGrid({ indicators, tickMomentum }) {
     </div>
   )
 }
+
+export default memo(TimeframeGrid)

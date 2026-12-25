@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
-import { useLocation, useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
+import { useAnnounceRoute, useLocation, useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
 
 // Mirrors the shape of admin/src/App.jsx's route table, including its
 // declaration order: param routes are declared BEFORE the static
@@ -243,6 +243,99 @@ describe('admin router', () => {
     it('treats the root link as active only on the exact root path', () => {
       renderNav('/gateway')
       expect(screen.getByText('Funds').getAttribute('aria-current')).toBeNull()
+    })
+  })
+
+  describe('route status announcer', () => {
+    function AnnouncingApp() {
+      const navigate = useNavigate()
+      const { pathname } = useLocation()
+      const announceRoute = useAnnounceRoute()
+      React.useEffect(() => {
+        if (pathname === '/loading-step') {
+          announceRoute?.('Loading...')
+          return
+        }
+        const titles = {
+          '/': 'Funds',
+          '/gateway': 'Gateway access',
+          '/gateway/logs': 'Gateway Logs',
+          '/same-a': 'Shared Title',
+          '/same-b': 'Shared Title',
+        }
+        announceRoute?.(titles[pathname])
+      }, [announceRoute, pathname])
+      return (
+        <div>
+          <Link to="/gateway">Gateway</Link>
+          <Link to="/gateway/logs">Logs</Link>
+          <Link to="/loading-step">Loading step</Link>
+          <Link to="/same-a">Same A</Link>
+          <Link to="/same-b">Same B</Link>
+          <button type="button" onClick={() => navigate('/gateway?tab=keys')}>Query only</button>
+          <button type="button" onClick={() => announceRoute?.('Resolved After Loading')}>Resolve loading</button>
+        </div>
+      )
+    }
+
+    it('renders one persistent polite status region that stays empty on initial load and announces committed routes', async () => {
+      renderAt('/', <AnnouncingApp />)
+      const announcer = document.querySelector('[data-route-announcer]')
+      expect(announcer).toBeTruthy()
+      expect(announcer.getAttribute('role')).toBe('status')
+      expect(announcer.getAttribute('aria-live')).toBe('polite')
+      expect(announcer.getAttribute('aria-atomic')).toBe('true')
+      expect(announcer.className).toContain('sr-only')
+      expect(announcer.textContent).toBe('')
+
+      fireEvent.click(screen.getByText('Gateway'))
+      await waitFor(() => expect(announcer.textContent).toBe('Gateway access'))
+      // Same persistent node remains mounted across navigations.
+      expect(document.querySelector('[data-route-announcer]')).toBe(announcer)
+
+      // Query-only change does not clear or re-announce.
+      fireEvent.click(screen.getByText('Query only'))
+      expect(announcer.textContent).toBe('Gateway access')
+
+      // Transient loading titles are ignored until a real title arrives.
+      fireEvent.click(screen.getByText('Loading step'))
+      expect(announcer.textContent).toBe('')
+      fireEvent.click(screen.getByText('Resolve loading'))
+      await waitFor(() => expect(announcer.textContent).toBe('Resolved After Loading'))
+
+      // Consecutive routes with identical titles clear and re-set cleanly.
+      fireEvent.click(screen.getByText('Same A'))
+      await waitFor(() => expect(announcer.textContent).toBe('Shared Title'))
+      fireEvent.click(screen.getByText('Same B'))
+      expect(announcer.textContent).toBe('')
+      await waitFor(() => expect(announcer.textContent).toBe('Shared Title'))
+    })
+
+    it('does not announce until a blocked unsaved-changes navigation is confirmed', async () => {
+      function Guarded() {
+        const { pathname } = useLocation()
+        const announceRoute = useAnnounceRoute()
+        useUnsavedChanges(pathname === '/fund/config')
+        React.useEffect(() => {
+          announceRoute?.(pathname === '/fund/config' ? 'Configuration' : 'Gateway access')
+        }, [announceRoute, pathname])
+        return <Link to="/gateway">Leave</Link>
+      }
+      renderAt('/fund/config', <Guarded />)
+      const announcer = document.querySelector('[data-route-announcer]')
+      expect(announcer.textContent).toBe('')
+
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      expect(announcer.textContent).toBe('')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+      expect(announcer.textContent).toBe('')
+
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
+      await waitFor(() => expect(announcer.textContent).toBe('Gateway access'))
     })
   })
 })
