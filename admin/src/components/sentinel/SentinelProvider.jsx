@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isActiveSentinelAlert } from '../../../../shared/sentinel-alert-window.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiGet } from '../../utils/apiClient'
@@ -35,6 +35,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   fullAlertsActiveRef.current = fullAlertsActive
 
   const statusRef = useRef(null)
+  const allAlertsRef = useRef(null)
+  // Non-null only when a non-/sentinel banner read is fresher than `allAlerts`.
+  // Cleared whenever `allAlerts` is updated so a pre-/sentinel banner snapshot
+  // can never shadow live `allAlerts` after navigating back from /sentinel.
+  const [bannerSnapshot, setBannerSnapshot] = useState(null)
+  const bannerSnapshotRef = useRef(null)
   const lastBannerAlertsRef = useRef(EMPTY_ALERTS)
   const statusDataListenersRef = useRef(new Set())
   const bannerDataListenersRef = useRef(new Set())
@@ -87,6 +93,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       const page = await apiGet(ACTIVE_BANNER_ALERTS_URL, options)
       if (!page.ok) throw new Error('Alerts unavailable')
       const items = await completePagedItems(ACTIVE_BANNER_ALERTS_URL, page.data, options)
+      if (fullAlertsActiveRef.current) {
+        if (!Array.isArray(statusData?.config?.feeds)) return { ok: false }
+        return { ok: true, data: { status: statusData, banner: null } }
+      }
       const alerts = filterBannerAlerts(items, statusData)
       return {
         ok: true,
@@ -94,6 +104,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
     } catch (error) {
       if (options.signal?.aborted) throw error
+      if (fullAlertsActiveRef.current) {
+        if (!Array.isArray(statusData?.config?.feeds)) return { ok: false }
+        return { ok: true, data: { status: statusData, banner: null } }
+      }
       // Status reported live alerts but their details are unreadable: keep the
       // last known alerts and announce nothing, since only a successful read may
       // confirm that alerts cleared.
@@ -113,17 +127,29 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     for (const listener of statusDataListenersRef.current) {
       listener(payload.status)
     }
-    if (payload.banner) {
+    if (!fullAlertsActiveRef.current && payload.banner) {
+      bannerSnapshotRef.current = payload.banner
+      setBannerSnapshot(payload.banner)
       if (!payload.banner.failed) {
         lastBannerAlertsRef.current = payload.banner.alerts
       }
       for (const listener of bannerDataListenersRef.current) {
         listener(payload.banner)
       }
-    } else if (fullAlertsActiveRef.current && payload.status?.config?.enabled === false) {
-      lastBannerAlertsRef.current = EMPTY_ALERTS
-      for (const listener of bannerDataListenersRef.current) {
-        listener({ alerts: EMPTY_ALERTS, detailsUnavailable: false, failed: false })
+    } else if (fullAlertsActiveRef.current) {
+      if (payload.status?.config?.enabled === false) {
+        bannerSnapshotRef.current = null
+        setBannerSnapshot(null)
+        lastBannerAlertsRef.current = EMPTY_ALERTS
+        for (const listener of bannerDataListenersRef.current) {
+          listener({ alerts: EMPTY_ALERTS, detailsUnavailable: false, failed: false })
+        }
+      } else if (allAlertsRef.current !== null && bannerSnapshotRef.current === null) {
+        const derived = filterBannerAlerts(allAlertsRef.current, payload.status)
+        lastBannerAlertsRef.current = derived
+        for (const listener of bannerDataListenersRef.current) {
+          listener({ alerts: derived, detailsUnavailable: false, failed: false })
+        }
       }
     }
   }, [])
@@ -140,7 +166,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     enabled: hasConsumer,
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
-    minIntervalMs: fullAlertsActive ? 2000 : 3000,
+    minIntervalMs: 2000,
     errorMessage: 'Could not load Sentinel status.',
     onData: onStatusResourceData,
   })
@@ -156,6 +182,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   }, [])
 
   const onAllAlertsData = useCallback((items) => {
+    allAlertsRef.current = items
+    bannerSnapshotRef.current = null
+    setBannerSnapshot(null)
+    // Wait for status before announcing on /sentinel so disabled Sentinel does
+    // not emit a spurious alert + clear pair if alerts resolve before status.
+    if (fullAlertsActiveRef.current && statusRef.current === null) return
     const derived = filterBannerAlerts(items, statusRef.current)
     lastBannerAlertsRef.current = derived
     for (const listener of bannerDataListenersRef.current) {
@@ -180,18 +212,25 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   })
 
   const setStatus = useCallback((update) => {
+    if (fullAlertsActiveRef.current && allAlertsRef.current !== null) {
+      bannerSnapshotRef.current = null
+      setBannerSnapshot(null)
+    }
     setStatusPayload(prev => {
       const prevStatus = prev?.status ?? null
       const nextStatus = typeof update === 'function' ? update(prevStatus) : update
       statusRef.current = nextStatus
-      return { status: nextStatus, banner: prev?.banner ?? null }
+      return { status: nextStatus, banner: fullAlertsActiveRef.current ? null : (prev?.banner ?? null) }
     })
   }, [setStatusPayload])
 
   const setAlerts = useCallback((update) => {
+    bannerSnapshotRef.current = null
+    setBannerSnapshot(null)
     setAlertsData(prev => {
       const nextAlerts = typeof update === 'function' ? update(prev) : update
-      if (Array.isArray(nextAlerts)) {
+      allAlertsRef.current = nextAlerts
+      if (Array.isArray(nextAlerts) && (!fullAlertsActiveRef.current || statusRef.current !== null)) {
         lastBannerAlertsRef.current = filterBannerAlerts(nextAlerts, statusRef.current)
       }
       return nextAlerts
@@ -207,8 +246,43 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   }, [reloadStatus, reloadAlerts])
 
   const status = statusPayload?.status ?? null
+  const prevHasConsumerRef = useRef(hasConsumer)
+  const prevFullAlertsActiveRef = useRef(fullAlertsActive)
+
+  useEffect(() => {
+    const wasHasConsumer = prevHasConsumerRef.current
+    const wasFullAlertsActive = prevFullAlertsActiveRef.current
+    prevHasConsumerRef.current = hasConsumer
+    prevFullAlertsActiveRef.current = fullAlertsActive
+
+    // Navigating onto /sentinel while the shared status subscription was
+    // already active on another route does not re-enable useOwnedResource;
+    // refresh status if it previously failed or lacks the config.feeds list
+    // that SentinelDashboard requires.
+    if (
+      wasHasConsumer
+      && !wasFullAlertsActive
+      && fullAlertsActive
+      && !statusLoading
+      && (statusError || !Array.isArray(status?.config?.feeds))
+    ) {
+      reloadStatus()
+      return
+    }
+
+    if (
+      wasFullAlertsActive
+      && !fullAlertsActive
+      && bannerSnapshotRef.current === null
+      && alertsError
+      && !statusLoading
+    ) {
+      reloadStatus()
+    }
+  }, [hasConsumer, fullAlertsActive, statusLoading, statusError, alertsError, status, reloadStatus])
+
   const derivedBannerAlerts = useMemo(
-    () => (allAlerts !== null ? filterBannerAlerts(allAlerts, status) : null),
+    () => (allAlerts !== null && status !== null ? filterBannerAlerts(allAlerts, status) : null),
     [allAlerts, status],
   )
   const hasReportedActive = Boolean(
@@ -216,12 +290,33 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   )
 
   const banner = useMemo(() => {
+    if (status?.config?.enabled === false) {
+      return {
+        alerts: EMPTY_ALERTS,
+        detailsUnavailable: false,
+        failed: false,
+        error: statusError,
+        loading: fullAlertsActive ? (statusLoading || alertsLoading) : statusLoading,
+        reload: reloadBanner,
+      }
+    }
+
     if (fullAlertsActive) {
-      if (status?.config?.enabled === false) {
+      if (bannerSnapshot !== null) {
+        if (alertsError && hasReportedActive) {
+          return {
+            alerts: bannerSnapshot.alerts ?? EMPTY_ALERTS,
+            detailsUnavailable: true,
+            failed: true,
+            error: statusError,
+            loading: statusLoading || alertsLoading,
+            reload: reloadBanner,
+          }
+        }
         return {
-          alerts: EMPTY_ALERTS,
-          detailsUnavailable: false,
-          failed: false,
+          alerts: bannerSnapshot.alerts ?? EMPTY_ALERTS,
+          detailsUnavailable: Boolean(bannerSnapshot.detailsUnavailable),
+          failed: Boolean(bannerSnapshot.failed),
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -240,7 +335,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       if (alertsError && hasReportedActive) {
         return {
-          alerts: statusPayload?.banner?.alerts ?? EMPTY_ALERTS,
+          alerts: EMPTY_ALERTS,
           detailsUnavailable: true,
           failed: true,
           error: statusError,
@@ -249,20 +344,19 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         }
       }
       return {
-        alerts: statusPayload?.banner?.alerts ?? EMPTY_ALERTS,
-        detailsUnavailable: Boolean(statusPayload?.banner?.detailsUnavailable),
-        failed: Boolean(statusPayload?.banner?.failed),
+        alerts: EMPTY_ALERTS,
+        detailsUnavailable: false,
+        failed: false,
         error: statusError,
         loading: statusLoading || alertsLoading,
         reload: reloadBanner,
       }
     }
 
-    const bannerData = statusPayload?.banner
     return {
-      alerts: bannerData?.alerts ?? (derivedBannerAlerts ?? EMPTY_ALERTS),
-      detailsUnavailable: Boolean(bannerData?.detailsUnavailable),
-      failed: Boolean(bannerData?.failed),
+      alerts: bannerSnapshot?.alerts ?? (derivedBannerAlerts ?? EMPTY_ALERTS),
+      detailsUnavailable: Boolean(bannerSnapshot?.detailsUnavailable),
+      failed: Boolean(bannerSnapshot?.failed),
       error: statusError,
       loading: statusLoading,
       reload: reloadBanner,
@@ -272,7 +366,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     status,
     derivedBannerAlerts,
     hasReportedActive,
-    statusPayload,
+    bannerSnapshot,
     statusError,
     statusLoading,
     alertsError,
