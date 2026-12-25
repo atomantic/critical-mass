@@ -104,9 +104,17 @@ export function useLogStream(processName, { lines = 500 } = {}) {
 
     const handleBatch = (data) => {
       if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
+      const formattedTime = formatDateTime(data.timestamp, 'logTime')
       for (const line of data.lines) {
         nextIdRef.current += 1
-        pendingRef.current.push({ id: nextIdRef.current, line, type: data.type, timestamp: data.timestamp })
+        pendingRef.current.push({
+          id: nextIdRef.current,
+          line,
+          lineLower: String(line ?? '').toLowerCase(),
+          formattedTime,
+          type: data.type,
+          timestamp: data.timestamp,
+        })
       }
       if (flushTimerRef.current == null) {
         flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)

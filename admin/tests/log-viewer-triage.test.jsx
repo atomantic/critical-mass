@@ -333,4 +333,71 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(downloadedLines[0]).toBe('19:00:01.104 Entry 1 ERROR payload')
     expect(downloadedLines[1999]).toBe('19:00:01.104 Entry 2000 INFO payload')
   })
+
+  it('preserves scrollTop and keeps mounted rows in view when toggling Fullscreen on and off while scroll-paused', () => {
+    const twoThousandLogs = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: i % 10 === 0 ? 'stderr' : 'stdout',
+      line: `Entry ${i + 1} payload`,
+      lineLower: `entry ${i + 1} payload`,
+    }))
+    stream.logs = twoThousandLogs
+    stream.errorCount = 200
+
+    renderViewer()
+
+    const getOffsetY = (region) => {
+      const firstRow = region.querySelector('[data-log-row]')
+      expect(firstRow).toBeTruthy()
+      const wrapper = firstRow.parentElement
+      expect(wrapper.style.gap).toBe('2px')
+      expect(firstRow.style.height).toBe('24px')
+      const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(wrapper.style.transform)
+      expect(match).not.toBeNull()
+      return Number(match[1])
+    }
+
+    const inlineRegion = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    Object.defineProperty(inlineRegion, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(inlineRegion, 'clientHeight', { value: 512, configurable: true })
+    inlineRegion.scrollTop = 25000
+    fireEvent.scroll(inlineRegion)
+
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+    const inlineRows = inlineRegion.querySelectorAll('[data-log-row]')
+    const inlineOffsetY = getOffsetY(inlineRegion)
+    expect(inlineOffsetY).toBeLessThanOrEqual(25000)
+    expect(inlineOffsetY + inlineRows.length * 26).toBeGreaterThan(25000)
+    expect(within(inlineRegion).getByText('Entry 962 payload')).toBeTruthy()
+
+    // Toggle Fullscreen ON: container remounts inside ModalDialog
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+    const fullscreenRegion = within(dialog).getByRole('region', { name: 'Coinbase exchange engine log output' })
+    expect(fullscreenRegion).not.toBe(inlineRegion)
+    expect(fullscreenRegion.scrollTop).toBe(25000)
+    expect(within(dialog).getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+
+    const fullscreenRows = fullscreenRegion.querySelectorAll('[data-log-row]')
+    const fullscreenOffsetY = getOffsetY(fullscreenRegion)
+    expect(fullscreenOffsetY).toBeLessThanOrEqual(fullscreenRegion.scrollTop)
+    expect(fullscreenOffsetY + fullscreenRows.length * 26).toBeGreaterThan(fullscreenRegion.scrollTop)
+    expect(within(fullscreenRegion).getByText('Entry 962 payload')).toBeTruthy()
+
+    // Toggle Fullscreen OFF: container remounts inline
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const restoredInlineRegion = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    expect(restoredInlineRegion).not.toBe(fullscreenRegion)
+    expect(restoredInlineRegion.scrollTop).toBe(25000)
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+
+    const restoredRows = restoredInlineRegion.querySelectorAll('[data-log-row]')
+    const restoredOffsetY = getOffsetY(restoredInlineRegion)
+    expect(restoredOffsetY).toBeLessThanOrEqual(restoredInlineRegion.scrollTop)
+    expect(restoredOffsetY + restoredRows.length * 26).toBeGreaterThan(restoredInlineRegion.scrollTop)
+    expect(within(restoredInlineRegion).getByText('Entry 962 payload')).toBeTruthy()
+  })
 })

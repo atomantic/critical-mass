@@ -208,20 +208,102 @@ describe('useLogStream logs:batch events', () => {
     expect(result.current.logs).toEqual([])
   })
 
-  it('preserves order and unique ids when mixing logs:batch and legacy logs:line events', () => {
+  it('precomputes formattedTime and lineLower on logs:batch ingest and tracks errorCount across bursts, eviction, and clear', () => {
+    const { result } = renderHook(() => useLogStream('gateway', { lines: 2000 }))
+    expect(result.current.errorCount).toBe(0)
+
+    const ts1 = '2026-12-24T19:00:02.250Z'
+    const ts2 = '2026-12-24T19:00:03.500Z'
+    act(() => {
+      // First 100 lines via batches: 60 stderr, 40 stdout
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stderr',
+        timestamp: ts1,
+        lines: Array.from({ length: 60 }, (_, i) => `[ERROR] Batch failure #${i}`),
+      })
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: ts2,
+        lines: Array.from({ length: 40 }, (_, i) => `[INFO] Batch heartbeat #${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+
+    expect(result.current.logs).toHaveLength(100)
+    expect(result.current.errorCount).toBe(60)
+    expect(result.current.logs[0].formattedTime).toBe(formatDateTime(ts1, 'logTime'))
+    expect(result.current.logs[0].lineLower).toBe('[error] batch failure #0')
+    expect(result.current.logs[60].formattedTime).toBe(formatDateTime(ts2, 'logTime'))
+    expect(result.current.logs[60].lineLower).toBe('[info] batch heartbeat #0')
+
+    // Push 1950 more lines via batches (1935 stdout, then 15 stderr):
+    // total 2050 -> evicts first 50 lines (all 50 were stderr).
+    // Remaining errors = 60 - 50 + 15 = 25.
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: ts2,
+        lines: Array.from({ length: 1935 }, (_, i) => `[INFO] Fill #${i}`),
+      })
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stderr',
+        timestamp: ts2,
+        lines: Array.from({ length: 15 }, (_, i) => `[ERROR] Tail #${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+
+    expect(result.current.logs).toHaveLength(2000)
+    expect(result.current.errorCount).toBe(25)
+    expect(result.current.logs.filter((e) => e.type === 'stderr')).toHaveLength(25)
+
+    // Single batch burst > MAX_LINES (2020 stderr lines -> 20 evicted -> 2000 stderr kept)
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stderr',
+        timestamp: ts2,
+        lines: Array.from({ length: 2020 }, (_, i) => `[ERROR] Flood #${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+
+    expect(result.current.logs).toHaveLength(2000)
+    expect(result.current.errorCount).toBe(2000)
+    expect(result.current.logs[0].lineLower).toBe('[error] flood #20')
+    expect(result.current.logs[0].formattedTime).toBe(formatDateTime(ts2, 'logTime'))
+
+    // Clear resets both logs and errorCount
+    act(() => result.current.clear())
+    expect(result.current.logs).toEqual([])
+    expect(result.current.errorCount).toBe(0)
+  })
+
+  it('preserves order, precomputed fields, errorCount, and unique ids when mixing logs:batch and legacy logs:line events', () => {
     const { result } = renderHook(() => useLogStream('gateway', { lines: 100 }))
     act(() => {
-      fire('logs:batch', { processName: 'gateway', type: 'stdout', timestamp: 1, lines: ['b1', 'b2'] })
-      fire('logs:line', { processName: 'gateway', type: 'stderr', timestamp: 2, line: 'legacy-1' })
-      fire('logs:batch', { processName: 'gateway', type: 'stderr', timestamp: 3, lines: ['b3'] })
+      fire('logs:batch', { processName: 'gateway', type: 'stdout', timestamp: 1, lines: ['B1', 'B2'] })
+      fire('logs:line', { processName: 'gateway', type: 'stderr', timestamp: 2, line: 'Legacy-1' })
+      fire('logs:batch', { processName: 'gateway', type: 'stderr', timestamp: 3, lines: ['B3'] })
     })
     act(() => vi.advanceTimersByTime(100))
-    expect(result.current.logs.map((entry) => ({ line: entry.line, type: entry.type, timestamp: entry.timestamp }))).toEqual([
-      { line: 'b1', type: 'stdout', timestamp: 1 },
-      { line: 'b2', type: 'stdout', timestamp: 1 },
-      { line: 'legacy-1', type: 'stderr', timestamp: 2 },
-      { line: 'b3', type: 'stderr', timestamp: 3 },
+    expect(result.current.logs.map((entry) => ({
+      line: entry.line,
+      lineLower: entry.lineLower,
+      formattedTime: entry.formattedTime,
+      type: entry.type,
+      timestamp: entry.timestamp,
+    }))).toEqual([
+      { line: 'B1', lineLower: 'b1', formattedTime: formatDateTime(1, 'logTime'), type: 'stdout', timestamp: 1 },
+      { line: 'B2', lineLower: 'b2', formattedTime: formatDateTime(1, 'logTime'), type: 'stdout', timestamp: 1 },
+      { line: 'Legacy-1', lineLower: 'legacy-1', formattedTime: formatDateTime(2, 'logTime'), type: 'stderr', timestamp: 2 },
+      { line: 'B3', lineLower: 'b3', formattedTime: formatDateTime(3, 'logTime'), type: 'stderr', timestamp: 3 },
     ])
+    expect(result.current.errorCount).toBe(2)
     expect(new Set(result.current.logs.map((entry) => entry.id)).size).toBe(4)
   })
 })

@@ -4,7 +4,7 @@ import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
 import ModalDialog from './ui/ModalDialog'
-import { memo, useState, useEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
@@ -46,9 +46,10 @@ const LogRow = memo(function LogRow({ entry }) {
   return (
     <div
       data-log-row=""
+      style={{ height: ROW_HEIGHT }}
       className={isError
-        ? 'flex items-center gap-2 h-6 whitespace-nowrap bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
-        : 'flex items-center gap-2 h-6 whitespace-nowrap px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
+        ? 'flex items-center gap-2 whitespace-nowrap bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
+        : 'flex items-center gap-2 whitespace-nowrap px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
     >
       <span className={isError ? 'text-red-300 shrink-0 select-none' : 'text-gray-400 shrink-0 select-none'}>
         {entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')}
@@ -84,7 +85,9 @@ export default function LogViewer({ processName, exchange }) {
   } = useLogStream(processName, { lines: tailLines })
   const { addToast } = useToast()
   const containerRef = useRef(null)
+  const prevContainerRef = useRef(null)
   const autoScrollRef = useRef(true)
+  const scrollTopRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
@@ -116,8 +119,10 @@ export default function LogViewer({ processName, exchange }) {
     : 0
   const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
   const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight)
-  const clampedScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop)
-  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_STRIDE) - OVERSCAN_ROWS)
+  const effectiveScrollTop = !scrollPaused
+    ? maxScrollTop
+    : Math.min(Math.max(0, scrollTop), maxScrollTop)
+  const startIndex = Math.max(0, Math.floor(effectiveScrollTop / ROW_STRIDE) - OVERSCAN_ROWS)
   const visibleCount = Math.ceil(effectiveViewportHeight / ROW_STRIDE) + OVERSCAN_ROWS * 2
   const endIndex = Math.min(visibleLogs.length, startIndex + visibleCount)
   const windowedLogs = visibleLogs.slice(startIndex, endIndex)
@@ -125,7 +130,7 @@ export default function LogViewer({ processName, exchange }) {
 
   // Track viewport height of the active scroll container (inline or fullscreen),
   // falling back to 512px when clientHeight is 0 (e.g. before layout or in jsdom).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current
     if (!el) return
     const updateViewportHeight = () => {
@@ -147,18 +152,32 @@ export default function LogViewer({ processName, exchange }) {
   }, [flushResult, processName, exchange, addToast])
 
   // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
+  // When toggling fullscreen while scroll-paused, containerRef remounts at scrollTop = 0, so
+  // restore the clamped paused offset before paint so the mounted window stays in view.
   // If filtering, changing tail length, or toggling fullscreen shrinks the list so the
   // viewport is back within 50px of the bottom, resume auto-scroll so the paused pill never
   // stays stuck over a non-scrollable viewport.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current
+    const containerRemounted = prevContainerRef.current !== null && prevContainerRef.current !== el
+    prevContainerRef.current = el
     if (!el) return
     if (autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
+      scrollTopRef.current = maxScrollTop
       setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
-    } else if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
+      return
+    }
+    if (containerRemounted) {
+      const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
+      el.scrollTop = restoredScrollTop
+      scrollTopRef.current = restoredScrollTop
+      setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
+    }
+    if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
       autoScrollRef.current = true
       setScrollPaused(false)
+      scrollTopRef.current = maxScrollTop
       setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
     }
   }, [visibleLogs, fullscreen, maxScrollTop])
@@ -179,7 +198,8 @@ export default function LogViewer({ processName, exchange }) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 50
     autoScrollRef.current = atBottom
     setScrollPaused((prev) => (prev === !atBottom ? prev : !atBottom))
-    const nextScrollTop = el.scrollTop
+    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), maxScrollTop)
+    scrollTopRef.current = nextScrollTop
     setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop))
   }
 
@@ -190,6 +210,7 @@ export default function LogViewer({ processName, exchange }) {
     if (el) {
       el.scrollTop = el.scrollHeight
     }
+    scrollTopRef.current = maxScrollTop
     setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
   }, [maxScrollTop])
 
@@ -200,6 +221,7 @@ export default function LogViewer({ processName, exchange }) {
 
   const handleClear = useCallback(() => {
     autoScrollRef.current = true
+    scrollTopRef.current = 0
     setScrollPaused(false)
     setScrollTop(0)
     clear()
@@ -423,8 +445,8 @@ export default function LogViewer({ processName, exchange }) {
           ) : (
             <div className="relative min-w-full w-max" style={{ height: totalHeight }}>
               <div
-                className="flex flex-col gap-0.5"
-                style={{ transform: `translateY(${offsetY}px)` }}
+                className="flex flex-col"
+                style={{ gap: ROW_GAP, transform: `translateY(${offsetY}px)` }}
               >
                 {windowedLogs.map((entry) => <LogRow key={entry.id} entry={entry} />)}
               </div>
