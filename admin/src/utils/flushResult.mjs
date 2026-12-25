@@ -1,6 +1,8 @@
-// Pure decision logic for a PM2 log-flush completion (`logs:flushed`),
+import { formatLogServiceLabel } from './logService.mjs'
+
+// Pure decision logic for a log-flush completion (`logs:flushed`),
 // extracted from useLogStream/LogViewer so it can be unit-tested without
-// React, a real socket, or a real PM2 flush (see #451).
+// React, a real socket, or a real flush (see #451).
 
 /**
  * Whether a `logs:flushed` payload applies to the currently in-flight flush
@@ -19,13 +21,20 @@ export const shouldAcceptFlushResult = (pending, data, currentProcessName) => {
 }
 
 /** Builds the one toast a completed flush should produce, success or failure. */
-export const flushResultToast = ({ success, reason }, processName) => {
+export const flushResultToast = ({ success, reason }, processName, exchange) => {
+  const serviceLabel = formatLogServiceLabel(processName, exchange)
   if (success) {
-    return { type: 'success', title: 'Logs Flushed', message: `Flushed logs for ${processName}` }
+    return {
+      type: 'success',
+      title: 'Logs Flushed',
+      message: `Flushed saved service logs for ${serviceLabel}`,
+    }
   }
   return {
     type: 'error',
     title: 'Flush Failed',
-    message: reason ? `Failed to flush logs for ${processName}: ${reason}` : `Failed to flush logs for ${processName}`,
+    message: reason
+      ? `Failed to flush saved service logs for ${serviceLabel}: ${reason}`
+      : `Failed to flush saved service logs for ${serviceLabel}`,
   }
 }
