@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+run_typecheck=0
+run_lint_admin=0
+
+while IFS= read -r file; do
+  case "$file" in
+    *.js|*.mjs|*.cjs|*.ts|*.jsx|jsconfig.json|tsconfig.strict.json|tsconfig.tests.json)
+      run_typecheck=1
+      ;;
+  esac
+  case "$file" in
+    admin/*|shared/*)
+      run_lint_admin=1
+      ;;
+  esac
+done <<EOF
+$staged
+EOF
+
+if [ "$run_typecheck" -eq 1 ]; then
+  npm run typecheck
+fi
+
+if [ "$run_lint_admin" -eq 1 ]; then
+  npm run lint:admin
+fi

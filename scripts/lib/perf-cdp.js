@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { stopChild } = require('./perf-browser-fixture');
+const { stopProcessGroup } = require('./process-group');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function startChrome(executable = process.env.CM_PERF_CHROME) {
   executable ||= ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(file => fs.existsSync(file));
@@ -19,10 +20,12 @@ async function startChrome(executable = process.env.CM_PERF_CHROME) {
     pending.clear();
     socket?.close();
     await stopChild(child);
+    if (process.platform !== 'win32' && child?.pid) await stopProcessGroup(child.pid);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   try {
-    child = spawn(executable, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', 'about:blank'], { stdio: 'ignore', env: Object.fromEntries(['PATH', 'SystemRoot', 'TMPDIR'].filter(key => process.env[key]).map(key => [key, process.env[key]])) });
+    const linuxArgs = process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+    child = spawn(executable, ['--headless=new', '--window-size=1280,900', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', ...linuxArgs, 'about:blank'], { stdio: 'ignore', detached: process.platform !== 'win32', env: Object.fromEntries(['PATH', 'SystemRoot', 'TMPDIR'].filter(key => process.env[key]).map(key => [key, process.env[key]])) });
     child.on('error', () => {});
     let port;
     for (let i = 0; i < 200; i++) {

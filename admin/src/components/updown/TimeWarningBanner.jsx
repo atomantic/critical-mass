@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { formatDuration } from '../../utils/format.mjs'
 import { Clock } from '../icons'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
@@ -12,7 +13,7 @@ function getTimeColor(hoursLeft) {
   return { bg: 'bg-red-500', border: 'border-red-500/30', text: 'text-red-300', label: 'Critical', pulse: true }
 }
 
-export default function TimeWarningBanner({ timeRemaining, expiry }) {
+function TimeWarningBanner({ timeRemaining, expiry }) {
   if (!timeRemaining && !expiry) return null
 
   const expiryMs = parseExpiry(expiry)
@@ -56,3 +57,5 @@ export default function TimeWarningBanner({ timeRemaining, expiry }) {
     </div>
   )
 }
+
+export default memo(TimeWarningBanner)

@@ -1,5 +1,5 @@
 import { formatDateTime } from '../../utils/format.mjs'
-import { useState, useEffect, useMemo } from 'react'
+import { memo, useState, useEffect, useMemo } from 'react'
 import { Signal, Minus } from '../icons'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { signalBadgeColors, getSignalIcon, resolveDisplayAction, compactHistoryActions } from '../../constants/signals'
@@ -14,7 +14,7 @@ function ConfidenceBar({ value }) {
   )
 }
 
-export default function SignalPanel({ signal, signalHistory, indicators, position }) {
+function SignalPanel({ signal, signalHistory, indicators, position }) {
   // Keep newly emitted signals visible while the next status payload catches up.
   const [liveSignals, setLiveSignals] = useState([])
 
@@ -127,3 +127,5 @@ export default function SignalPanel({ signal, signalHistory, indicators, positio
     </div>
   )
 }
+
+export default memo(SignalPanel)

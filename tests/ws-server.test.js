@@ -254,6 +254,45 @@ describe('ws-server data frames', () => {
     assert.deepEqual(connections[0].messages[0], { data: 'hello world', isBinary: false });
   });
 
+  it('allows fragmented messages up to maxFragments without counting interleaved control frames', async () => {
+    const { port, connections } = await serverWithRecorder({ maxFragments: 3 });
+    const { socket, reader } = await rawHandshake(port);
+    socket.write(frame(0x1, 'a', { fin: false }));
+    socket.write(frame(0x9, 'p1'));
+    socket.write(frame(0x0, 'b', { fin: false }));
+    socket.write(frame(0x9, 'p2'));
+    socket.write(frame(0xa, 'unsolicited'));
+    socket.write(frame(0x0, 'c', { fin: true }));
+    const pong1 = await reader.next();
+    const pong2 = await reader.next();
+    assert.equal(pong1.opcode, 0xa);
+    assert.equal(pong1.payload.toString(), 'p1');
+    assert.equal(pong2.opcode, 0xa);
+    assert.equal(pong2.payload.toString(), 'p2');
+    await until(() => connections[0]?.messages.length === 1, 'fragmented message at maxFragments');
+    assert.deepEqual(connections[0].messages[0], { data: 'abc', isBinary: false });
+  });
+
+  it('delivers all-empty fragmented text and binary messages without retaining empty buffers', async () => {
+    const { port, connections } = await serverWithRecorder({ maxFragments: 4 });
+    const { socket } = await rawHandshake(port);
+    await until(() => connections.length === 1, 'connection');
+    socket.write(frame(0x1, '', { fin: false }));
+    socket.write(frame(0x0, '', { fin: false }));
+    await until(() => connections[0].connection._fragment?.count === 2, 'two empty fragments');
+    assert.equal(connections[0].connection._fragment?.parts.length, 0, 'empty fragments are not stored');
+    socket.write(frame(0x0, '', { fin: true }));
+    await until(() => connections[0].messages.length === 1, 'empty fragmented text');
+    assert.deepEqual(connections[0].messages[0], { data: '', isBinary: false });
+
+    socket.write(frame(0x2, Buffer.alloc(0), { fin: false }));
+    socket.write(frame(0x0, Buffer.alloc(0), { fin: true }));
+    await until(() => connections[0].messages.length === 2, 'empty fragmented binary');
+    assert.equal(connections[0].messages[1].isBinary, true);
+    assert.equal(Buffer.isBuffer(connections[0].messages[1].data), true);
+    assert.equal(connections[0].messages[1].data.length, 0);
+  });
+
   it('echoes ping payloads as pongs and does not answer unsolicited pongs', async () => {
     const { port } = await serverWithRecorder();
     const { socket, reader } = await rawHandshake(port);
@@ -281,10 +320,12 @@ describe('ws-server protocol errors', () => {
     ['invalid UTF-8 in a close reason', frame(0x8, Buffer.from([0x03, 0xe8, 0xff])), 1007],
     ['a payload above maxPayload', frame(0x2, Buffer.alloc(2049)), 1009],
     ['a fragmented message above maxPayload', Buffer.concat([frame(0x2, Buffer.alloc(1500), { fin: false }), frame(0x0, Buffer.alloc(1500))]), 1009],
+    ['zero-length continuation fragments above maxFragments', Buffer.concat([frame(0x1, '', { fin: false }), frame(0x0, '', { fin: false }), frame(0x0, '', { fin: false }), frame(0x0, '', { fin: true })]), 1009],
+    ['1-byte continuation fragments above maxFragments', Buffer.concat([frame(0x1, 'a', { fin: false }), frame(0x0, 'b', { fin: false }), frame(0x0, 'c', { fin: false }), frame(0x0, 'd', { fin: true })]), 1009],
   ];
   for (const [label, bytes, code] of cases) {
     it(`closes with ${code} on ${label}`, async () => {
-      const { port, connections } = await serverWithRecorder({ maxPayload: 2048 });
+      const { port, connections } = await serverWithRecorder({ maxPayload: 2048, maxFragments: 3 });
       const { socket, reader, closed } = await rawHandshake(port);
       socket.write(bytes);
       const close = await reader.next();
@@ -297,6 +338,22 @@ describe('ws-server protocol errors', () => {
       await closed;
     });
   }
+
+  it('closes with 1009 before answering a trailing ping when default maxFragments is exceeded with zero-length frames', async () => {
+    const { port, connections } = await serverWithRecorder();
+    const { socket, reader, closed } = await rawHandshake(port);
+    const initial = Buffer.from([0x01, 0x80, 0x00, 0x00, 0x00, 0x00]);
+    const cont = Buffer.from([0x00, 0x80, 0x00, 0x00, 0x00, 0x00]);
+    const ping = frame(0x9, 'sync');
+    socket.write(Buffer.concat([initial, ...Array(5000).fill(cont), ping]));
+    const first = await reader.next();
+    assert.equal(first.opcode, 0x8, 'server must close with 1009 before any pong reply');
+    assert.equal(parseClose(first.payload).code, 1009);
+    await until(() => connections[0]?.closes.length === 1, 'server close event');
+    assert.equal(connections[0].closes[0].code, 1009);
+    await closed;
+    assert.equal(reader.frames.length, 0, 'no pong frame may be sent after 1009 close');
+  });
 });
 
 describe('ws-server close handshake', () => {

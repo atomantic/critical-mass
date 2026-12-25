@@ -42,59 +42,90 @@ const SEED_TIMEFRAMES = [
 ];
 
 const COINBASE_EXCHANGE_URL = 'https://api.exchange.coinbase.com';
+const SEED_FETCH_CONCURRENCY = 3;
 
 /**
- * Fetch historical candles from Coinbase public Exchange API.
- * Returns candles oldest-first.
+ * Run an async worker over `items` with at most `concurrency` in-flight calls,
+ * preserving result order.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} concurrency
+ * @param {(item: T, index: number) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+const mapWithConcurrency = async (items, concurrency, fn) => {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }));
+  return results;
+};
+
+/**
+ * Build the 300-candle page windows for a timeframe.
  * @param {string} tf - aggregator timeframe key
  * @param {number} hours - hours of history
  * @param {number} granularity - seconds per candle
- * @returns {Promise<Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>>}
+ * @param {number} [nowMs=Date.now()]
+ * @returns {Array<{tf: string, granularity: number, pageStartMs: number, pageEndMs: number}>}
  */
-const fetchCoinbaseCandles = async (tf, hours, granularity) => {
+const buildCoinbasePages = (tf, hours, granularity, nowMs = Date.now()) => {
   const totalCandles = Math.ceil((hours * 3600) / granularity);
   const COINBASE_MAX = 300;
-
-  // Paginate if request exceeds Coinbase's 300-candle limit
   const pages = Math.ceil(totalCandles / COINBASE_MAX);
-  const allCandles = [];
-
+  const windows = [];
   for (let page = 0; page < pages; page++) {
-    const pageEndMs = Date.now() - page * COINBASE_MAX * granularity * 1000;
+    const pageEndMs = nowMs - page * COINBASE_MAX * granularity * 1000;
     const pageStartMs = Math.max(
       pageEndMs - COINBASE_MAX * granularity * 1000,
-      Date.now() - hours * 3_600_000,
+      nowMs - hours * 3_600_000,
     );
-    const url = `${COINBASE_EXCHANGE_URL}/products/BTC-USD/candles?granularity=${granularity}&start=${new Date(pageStartMs).toISOString()}&end=${new Date(pageEndMs).toISOString()}`;
-    let res, raw;
-    try {
-      res = await fetch(url, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
-      raw = await res.json().catch(() => null);
-    } catch {
-      res = null;
-      raw = null;
-    }
-    if (!res?.ok) {
-      cacheLogger('coinbase').warn(`⚠️ 🕯️ candle-cache: coinbase ${tf} fetch failed status=${res?.status}`, {
-        action: 'seed-fetch',
-        timeframe: tf,
-        status: res?.status,
-      });
-      continue;
-    }
-    if (!Array.isArray(raw) || !raw.length) continue;
-
-    // Coinbase: [timestamp, low, high, open, close, volume] newest-first
-    for (const c of raw) {
-      allCandles.push({ timestamp: c[0] * 1000, open: c[3], high: c[2], low: c[1], close: c[4], volume: c[5] });
-    }
+    windows.push({ tf, granularity, pageStartMs, pageEndMs });
   }
+  return windows;
+};
 
-  // Deduplicate by timestamp and sort oldest-first
-  const seen = new Set();
-  return allCandles
-    .filter(c => { if (seen.has(c.timestamp)) return false; seen.add(c.timestamp); return true; })
-    .sort((a, b) => a.timestamp - b.timestamp);
+/**
+ * Fetch one 300-candle page from Coinbase public Exchange API.
+ * @param {{tf: string, granularity: number, pageStartMs: number, pageEndMs: number}} page
+ * @returns {Promise<{candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number}>}
+ */
+const fetchCoinbasePage = async ({ tf, granularity, pageStartMs, pageEndMs }) => {
+  const url = `${COINBASE_EXCHANGE_URL}/products/BTC-USD/candles?granularity=${granularity}&start=${new Date(pageStartMs).toISOString()}&end=${new Date(pageEndMs).toISOString()}`;
+  let res, raw;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(CANDLE_FETCH_TIMEOUT_MS) });
+    raw = await res.json().catch(() => null);
+  } catch {
+    res = null;
+    raw = null;
+  }
+  const fetchedAt = Date.now();
+  if (!res?.ok) {
+    cacheLogger('coinbase').warn(`⚠️ 🕯️ candle-cache: coinbase ${tf} fetch failed status=${res?.status}`, {
+      action: 'seed-fetch',
+      timeframe: tf,
+      status: res?.status,
+    });
+    return { candles: [], fetchedAt };
+  }
+  if (!Array.isArray(raw) || !raw.length) return { candles: [], fetchedAt };
+
+  // Coinbase: [timestamp, low, high, open, close, volume] newest-first
+  const candles = raw.map(c => ({
+    timestamp: c[0] * 1000,
+    open: c[3],
+    high: c[2],
+    low: c[1],
+    close: c[4],
+    volume: c[5],
+  }));
+  return { candles, fetchedAt };
 };
 
 /**
@@ -273,12 +304,40 @@ const createCandleCache = ({
     // current['1m'], which aggregateUp then rewinds, producing out-of-order/duplicate
     // candles. Capturing it AFTER the fetches (not once up front) also keeps it fresh, so
     // a slow fetch can't misclassify the in-progress bucket as completed (issue #145).
+    const targetTimeframes = SEED_TIMEFRAMES.filter(({ tf }) => !onlyTimeframes || onlyTimeframes.has(tf));
+    const fetchStartMs = Date.now();
+    /** @type {Array<{tf: string, granularity: number, pageStartMs: number, pageEndMs: number}>} */
+    const pageJobs = [];
+    for (const { tf, hours, coinbaseGranularity } of targetTimeframes) {
+      pageJobs.push(...buildCoinbasePages(tf, hours, coinbaseGranularity, fetchStartMs));
+    }
+
+    const pageResults = await mapWithConcurrency(pageJobs, SEED_FETCH_CONCURRENCY, fetchCoinbasePage);
+
+    /** @type {Map<string, {candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number}>} */
+    const byTf = new Map();
+    for (let i = 0; i < pageJobs.length; i++) {
+      const { tf } = pageJobs[i];
+      const { candles, fetchedAt } = pageResults[i];
+      let entry = byTf.get(tf);
+      if (!entry) {
+        entry = { candles: [], fetchedAt: 0 };
+        byTf.set(tf, entry);
+      }
+      if (candles.length > 0) entry.candles.push(...candles);
+      if (fetchedAt > entry.fetchedAt) entry.fetchedAt = fetchedAt;
+    }
+
     const fetched = [];
-    for (const { tf, hours, coinbaseGranularity } of SEED_TIMEFRAMES) {
-      if (onlyTimeframes && !onlyTimeframes.has(tf)) continue;
-      const candles = await fetchCoinbaseCandles(tf, hours, coinbaseGranularity);
-      const fetchedAt = Date.now();
-      if (candles.length > 0) fetched.push({ tf, candles, fetchedAt });
+    for (const { tf } of targetTimeframes) {
+      const entry = byTf.get(tf);
+      if (!entry || entry.candles.length === 0) continue;
+      // Deduplicate by timestamp and sort oldest-first
+      const seen = new Set();
+      const candles = entry.candles
+        .filter(c => { if (seen.has(c.timestamp)) return false; seen.add(c.timestamp); return true; })
+        .sort((a, b) => a.timestamp - b.timestamp);
+      if (candles.length > 0) fetched.push({ tf, candles, fetchedAt: entry.fetchedAt });
     }
 
     const now = Date.now();

@@ -12,7 +12,6 @@ export const useUpDownSocket = (options = {}) => {
   const { autoConnect = true } = options
 
   const connected = useRealtimeConnection(autoConnect)
-  const [indicators, setIndicators] = useState(null)
   const [signal, setSignal] = useState(null)
   const [scorecard, setScorecard] = useState(null)
   const [error, setError] = useState(null)
@@ -25,7 +24,16 @@ export const useUpDownSocket = (options = {}) => {
     if (publishedTick.current) listener(publishedTick.current)
     return () => tickListeners.current.delete(listener)
   }, [])
+
   const indicatorsRef = useRef(null)
+  const publishedIndicators = useRef(null)
+  const indicatorListeners = useRef(new Set())
+  const subscribeIndicators = useCallback(listener => {
+    indicatorListeners.current.add(listener)
+    return () => indicatorListeners.current.delete(listener)
+  }, [])
+  const getIndicators = useCallback(() => publishedIndicators.current, [])
+
   const tickThrottleRef = useRef(null)
   const indicatorsThrottleRef = useRef(null)
 
@@ -58,7 +66,8 @@ export const useUpDownSocket = (options = {}) => {
       if (!indicatorsThrottleRef.current) {
         indicatorsThrottleRef.current = setTimeout(() => {
           indicatorsThrottleRef.current = null
-          setIndicators(indicatorsRef.current)
+          publishedIndicators.current = indicatorsRef.current
+          for (const listener of indicatorListeners.current) listener()
         }, THROTTLE_MS)
       }
     }
@@ -97,7 +106,7 @@ export const useUpDownSocket = (options = {}) => {
     }
   }, [autoConnect])
 
-  return { connected, subscribeTicks, indicators, signal, scorecard, error }
+  return { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, scorecard, error }
 }
 
 export default useUpDownSocket

@@ -291,62 +291,80 @@ const createReconcileLoop = ({
       for (const savedEntry of positionState.pendingLadderOrders || []) {
         if (!orphanMap.has(savedEntry.orderId)) orphanMap.set(savedEntry.orderId, { savedEntry, entryType: 'ladder_entry' });
       }
-      const orphans = [...orphanMap.values()].filter(({ savedEntry }) => !trackedIds.has(savedEntry.orderId));
+      // The dedup key for any terminal buy collapses to the bare
+      // orderId (makeFillDedupKey), regardless of isPartialFill/size.
+      // If the polling callback path is already mid-flight or
+      // engine-level-retrying (issue #679) this exact order, skip it
+      // BEFORE spending a getOrder round trip — let it finish instead
+      // of racing a second handleOrderFill call for the same orderId.
+      // shouldSkipOwnedBuyRecommit dedups any true overlap that slips past
+      // this, but avoiding the race (and the wasted network call) is
+      // cheaper than relying on that alone. If it eventually exhausts
+      // its retries, both maps clear the key and this sweep catches it
+      // up on a later tick.
+      const orphans = [...orphanMap.values()].filter(
+        ({ savedEntry }) => !trackedIds.has(savedEntry.orderId)
+          && !recentlyProcessedFills.has(savedEntry.orderId)
+          && !incompleteFillRetries.has(savedEntry.orderId)
+      );
 
-      for (const { savedEntry, entryType } of orphans) {
-        // The dedup key for any terminal buy collapses to the bare
-        // orderId (makeFillDedupKey), regardless of isPartialFill/size.
-        // If the polling callback path is already mid-flight or
-        // engine-level-retrying (issue #679) this exact order, skip it
-        // BEFORE spending a getOrder round trip — let it finish instead
-        // of racing a second handleOrderFill call for the same orderId.
-        // shouldSkipOwnedBuyRecommit dedups any true overlap that slips past
-        // this, but avoiding the race (and the wasted network call) is
-        // cheaper than relying on that alone. If it eventually exhausts
-        // its retries, both maps clear the key and this sweep catches it
-        // up on a later tick.
-        if (recentlyProcessedFills.has(savedEntry.orderId) || incompleteFillRetries.has(savedEntry.orderId)) {
-          continue;
-        }
+      const batchSize = 8;
+      for (let start = 0; start < orphans.length; start += batchSize) {
+        const batch = orphans.slice(start, start + batchSize).filter(
+          ({ savedEntry }) => !recentlyProcessedFills.has(savedEntry.orderId)
+            && !incompleteFillRetries.has(savedEntry.orderId)
+        );
+        if (batch.length === 0) continue;
 
-        let orderStatus;
-        try {
-          orderStatus = await getAdapter().getOrder(savedEntry.orderId);
-        } catch (err) {
-          // An explicit not-found only retires the row once a complete
-          // open-order listing also lacks the id (same rule as body TPs).
-          // Any doubt keeps the row for the next tick.
-          if (isOrderNotFoundError(err) && await confirmTpAbsent(savedEntry.orderId, 'not found', entryType)) {
-            await retireAbsentSavedEntry(savedEntry, entryType, err);
+        const settled = await Promise.allSettled(
+          batch.map(async ({ savedEntry }) => getAdapter().getOrder(savedEntry.orderId))
+        );
+
+        for (const [index, { savedEntry, entryType }] of batch.entries()) {
+          if (recentlyProcessedFills.has(savedEntry.orderId) || incompleteFillRetries.has(savedEntry.orderId)) {
             continue;
           }
-          logger.warn(
-            `⚠️ [${exchange}] Reconcile: could not check orphaned ${entryType} ${savedEntry.orderId.slice(0, 8)} (untracked by executor): ${err.message} — will retry next tick`,
-            { orderId: savedEntry.orderId, entryType, error: err.message }
-          );
-          continue;
-        }
-        if (!isTerminalStatus(orderStatus)) {
-          // Still live on the exchange (OPEN/PARTIALLY_FILLED) — re-arm
-          // executor tracking instead of merely skipping it, so the
-          // ordinary checkPendingOrderFills polling path (with its own
-          // advancing-partial routing via partialFillTracker) picks it
-          // back up on the next tick. Without this, an order that fell
-          // out of tracking while still resting would only ever be
-          // re-checked by THIS sweep's own terminal-only gate, silently
-          // missing any intermediate partial fill until it eventually
-          // reaches a terminal state (issue #673).
-          getOrderExecutor().restorePendingOrder(savedEntry.orderId, buildRestoreSpec(savedEntry, entryType));
-          continue;
-        }
 
-        logger.warn(
-          `⚠️ [${exchange}] Reconcile: orphaned ${entryType} ${savedEntry.orderId.slice(0, 8)} is ${orderStatus.status} but missing from executor tracking — catching up`,
-          { orderId: savedEntry.orderId, entryType, status: orderStatus.status }
-        );
-        const result = await catchUpTerminalEntry(savedEntry, orderStatus, entryType);
-        // Truly empty cancel — safe to purge, nothing to record.
-        if (result.outcome === 'empty') purgeSavedEntry(savedEntry, entryType);
+          const outcome = settled[index];
+          if (outcome.status === 'rejected') {
+            const err = outcome.reason;
+            // An explicit not-found only retires the row once a complete
+            // open-order listing also lacks the id (same rule as body TPs).
+            // Any doubt keeps the row for the next tick.
+            if (isOrderNotFoundError(err) && await confirmTpAbsent(savedEntry.orderId, 'not found', entryType)) {
+              await retireAbsentSavedEntry(savedEntry, entryType, err);
+              continue;
+            }
+            logger.warn(
+              `⚠️ [${exchange}] Reconcile: could not check orphaned ${entryType} ${savedEntry.orderId.slice(0, 8)} (untracked by executor): ${err.message} — will retry next tick`,
+              { orderId: savedEntry.orderId, entryType, error: err.message }
+            );
+            continue;
+          }
+
+          const orderStatus = outcome.value;
+          if (!isTerminalStatus(orderStatus)) {
+            // Still live on the exchange (OPEN/PARTIALLY_FILLED) — re-arm
+            // executor tracking instead of merely skipping it, so the
+            // ordinary checkPendingOrderFills polling path (with its own
+            // advancing-partial routing via partialFillTracker) picks it
+            // back up on the next tick. Without this, an order that fell
+            // out of tracking while still resting would only ever be
+            // re-checked by THIS sweep's own terminal-only gate, silently
+            // missing any intermediate partial fill until it eventually
+            // reaches a terminal state (issue #673).
+            getOrderExecutor().restorePendingOrder(savedEntry.orderId, buildRestoreSpec(savedEntry, entryType));
+            continue;
+          }
+
+          logger.warn(
+            `⚠️ [${exchange}] Reconcile: orphaned ${entryType} ${savedEntry.orderId.slice(0, 8)} is ${orderStatus.status} but missing from executor tracking — catching up`,
+            { orderId: savedEntry.orderId, entryType, status: orderStatus.status }
+          );
+          const result = await catchUpTerminalEntry(savedEntry, orderStatus, entryType);
+          // Truly empty cancel — safe to purge, nothing to record.
+          if (result.outcome === 'empty') purgeSavedEntry(savedEntry, entryType);
+        }
       }
     })().catch(err => {
       logger.error(`❌ [${exchange}] Orphaned entry/ladder sweep failed: ${err.message}`, { error: err.message });

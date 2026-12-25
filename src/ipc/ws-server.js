@@ -32,6 +32,7 @@ const CLOSING = 2;
 const CLOSED = 3;
 const OPCODE = { CONTINUATION: 0x0, TEXT: 0x1, BINARY: 0x2, CLOSE: 0x8, PING: 0x9, PONG: 0xa };
 const DEFAULT_MAX_PAYLOAD = 100 * 1024 * 1024;
+const DEFAULT_MAX_FRAGMENTS = 1024;
 const DEFAULT_CLOSE_TIMEOUT = 5000;
 const REFUSAL_FLUSH_TIMEOUT = 5000;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -97,18 +98,19 @@ class ProtocolError extends RangeError {
 class WebSocketConnection extends EventEmitter {
   /**
    * @param {import('node:net').Socket} socket - the upgraded TCP socket
-   * @param {{ maxPayload: number, closeTimeout: number }} options
+   * @param {{ maxPayload: number, maxFragments?: number, closeTimeout: number }} options
    */
   constructor(socket, options) {
     super();
     this.readyState = OPEN;
     this._socket = socket;
     this._maxPayload = options.maxPayload;
+    this._maxFragments = options.maxFragments ?? DEFAULT_MAX_FRAGMENTS;
     this._closeTimeout = options.closeTimeout;
     /** @type {Buffer[]} */
     this._chunks = [];
     this._buffered = 0;
-    /** @type {{ opcode: number, parts: Buffer[], length: number } | null} */
+    /** @type {{ opcode: number, parts: Buffer[], length: number, count: number } | null} */
     this._fragment = null;
     /** @type {{ code: number, reason: string } | null} */
     this._peerClose = null;
@@ -214,6 +216,7 @@ class WebSocketConnection extends EventEmitter {
     this._failCode = err.closeCode;
     this._chunks = [];
     this._buffered = 0;
+    this._fragment = null;
     this._emitError(err);
     if (this.readyState === OPEN) {
       this.readyState = CLOSING;
@@ -233,6 +236,7 @@ class WebSocketConnection extends EventEmitter {
     if (this._closeEmitted) return;
     this._closeEmitted = true;
     this.readyState = CLOSED;
+    this._fragment = null;
     this._settleSends(new Error('WebSocket closed before flushing'));
     if (this._closeTimer) clearTimeout(this._closeTimer);
     this._closeTimer = null;
@@ -319,8 +323,12 @@ class WebSocketConnection extends EventEmitter {
         return;
       case OPCODE.CONTINUATION:
         if (!this._fragment) throw new ProtocolError(1002, 'continuation frame without a fragmented message');
-        this._fragment.parts.push(payload);
-        this._fragment.length += payload.length;
+        this._fragment.count += 1;
+        if (this._fragment.count > this._maxFragments) throw new ProtocolError(1009, 'message exceeds maxFragments');
+        if (payload.length) {
+          this._fragment.parts.push(payload);
+          this._fragment.length += payload.length;
+        }
         if (!fin) return;
         this._deliver(this._fragment.opcode, Buffer.concat(this._fragment.parts, this._fragment.length));
         this._fragment = null;
@@ -328,7 +336,12 @@ class WebSocketConnection extends EventEmitter {
       default:
         if (this._fragment) throw new ProtocolError(1002, 'new data frame while a fragmented message is in progress');
         if (!fin) {
-          this._fragment = { opcode, parts: [payload], length: payload.length };
+          this._fragment = {
+            opcode,
+            parts: payload.length ? [payload] : [],
+            length: payload.length,
+            count: 1,
+          };
           return;
         }
         this._deliver(opcode, payload);
@@ -420,7 +433,7 @@ const refuseUpgrade = (socket, status, headers = {}) => {
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:net').Socket} socket
  * @param {Buffer} head
- * @param {{ maxPayload?: number, closeTimeout?: number }} options
+ * @param {{ maxPayload?: number, maxFragments?: number, closeTimeout?: number }} options
  * @param {(connection: WebSocketConnection) => void} onConnection
  * @returns {WebSocketConnection | null} null when the peer already went away
  */
@@ -433,6 +446,7 @@ const acceptUpgrade = (req, socket, head, options, onConnection) => {
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   const connection = new WebSocketConnection(socket, {
     maxPayload: options.maxPayload ?? DEFAULT_MAX_PAYLOAD,
+    maxFragments: options.maxFragments ?? DEFAULT_MAX_FRAGMENTS,
     closeTimeout: options.closeTimeout ?? DEFAULT_CLOSE_TIMEOUT,
   });
   onConnection(connection);
@@ -447,15 +461,23 @@ class WebSocketServer extends EventEmitter {
    *   host?: string,
    *   verifyClient?: (req: import('node:http').IncomingMessage) => boolean,
    *   maxPayload?: number,
+   *   maxFragments?: number,
    *   closeTimeout?: number,
    * }} options
    */
-  constructor({ port, host = '127.0.0.1', verifyClient = () => true, maxPayload = DEFAULT_MAX_PAYLOAD, closeTimeout = DEFAULT_CLOSE_TIMEOUT }) {
+  constructor({
+    port,
+    host = '127.0.0.1',
+    verifyClient = () => true,
+    maxPayload = DEFAULT_MAX_PAYLOAD,
+    maxFragments = DEFAULT_MAX_FRAGMENTS,
+    closeTimeout = DEFAULT_CLOSE_TIMEOUT,
+  }) {
     super();
     /** @type {Set<WebSocketConnection>} */
     this.clients = new Set();
     this._verifyClient = verifyClient;
-    this._connectionOptions = { maxPayload, closeTimeout };
+    this._connectionOptions = { maxPayload, maxFragments, closeTimeout };
     this._server = http.createServer((req, res) => {
       res.writeHead(426, { Upgrade: 'websocket', Connection: 'close', 'Content-Type': 'text/plain' });
       res.end('Upgrade Required');
@@ -540,5 +562,5 @@ class WebSocketServer extends EventEmitter {
 
 module.exports = {
   WebSocketServer, WebSocketConnection, handshakeRefusal, refuseUpgrade, acceptUpgrade,
-  OPEN, DEFAULT_MAX_PAYLOAD,
+  OPEN, DEFAULT_MAX_PAYLOAD, DEFAULT_MAX_FRAGMENTS,
 };

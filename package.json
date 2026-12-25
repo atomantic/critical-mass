@@ -30,7 +30,8 @@
     "lint:admin": "node scripts/check-install.js admin && npm run lint --prefix admin",
     "test:all": "npm test && npm run test:admin",
     "typecheck": "node scripts/typecheck.js",
-    "check": "node scripts/check.js"
+    "check": "node scripts/check.js",
+    "hooks:install": "git config core.hooksPath .githooks"
   },
   "keywords": [
     "coinbase",
