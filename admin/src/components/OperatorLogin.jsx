@@ -1,6 +1,7 @@
 import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
+import StatusAlert from './ui/StatusAlert'
 import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
@@ -256,7 +257,7 @@ export default function OperatorLogin({ children }) {
             disabled={submitting}
           />
         )}
-        {error && <p className="mt-3 text-sm text-red-400" role="alert">{error}</p>}
+        {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
         <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" disabled={submitting}>
           {submitting ? (bootstrapRequired ? 'Creating password…' : 'Signing in…') : (bootstrapRequired ? 'Create operator password' : 'Sign in')}
         </Button>

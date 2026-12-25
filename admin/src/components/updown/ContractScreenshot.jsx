@@ -1,4 +1,5 @@
 import RetryBanner from '../ui/RetryBanner'
+import StatusAlert from '../ui/StatusAlert'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
@@ -313,9 +314,9 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
 
         {/* Error display */}
         {screenshotError && (
-          <div className="text-xs text-red-400 bg-red-900/20 rounded-sm px-2 py-1" role="alert">
+          <StatusAlert tone="error" size="compact">
             {screenshotError}
-          </div>
+          </StatusAlert>
         )}
         {screenshotNotice && (
           <div className="text-xs text-blue-300 bg-blue-900/20 border border-blue-700/40 rounded-sm p-2" role="status">

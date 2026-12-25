@@ -207,9 +207,10 @@ export default function AIProviders() {
               <Button
                 variant="success"
                 onClick={handleAddAllSamples}
-                disabled={Boolean(mutationPending['sample-all'] || Object.keys(mutationPending).some(key => key.startsWith('sample:') && mutationPending[key]))}
+                loading={Boolean(mutationPending['sample-all'])}
+                disabled={Boolean(Object.keys(mutationPending).some(key => key.startsWith('sample:') && mutationPending[key]))}
               >
-                {mutationPending['sample-all'] ? 'Adding...' : `Add All (${sampleProviders.length})`}
+                {`Add All (${sampleProviders.length})`}
               </Button>
               <Button variant="quiet" size="compact" onClick={() => setShowSamples(false)}>
                 Close
@@ -238,9 +239,10 @@ export default function AIProviders() {
                 <Button
                   className="shrink-0"
                   onClick={() => handleAddSample(sp)}
-                  disabled={Boolean(mutationPending[`sample:${sp.id}`] || mutationPending['sample-all'])}
+                  loading={Boolean(mutationPending[`sample:${sp.id}`])}
+                  disabled={Boolean(mutationPending['sample-all'])}
                 >
-                  {mutationPending[`sample:${sp.id}`] ? 'Adding...' : 'Add'}
+                  Add
                 </Button>
               </div>
             ))}
@@ -339,9 +341,9 @@ export default function AIProviders() {
                     variant="secondary"
                     size="compact"
                     onClick={() => handleTest(provider.id)}
-                    disabled={testResults[provider.id]?.testing}
+                    loading={Boolean(testResults[provider.id]?.testing)}
                   >
-                    {testResults[provider.id]?.testing ? 'Testing...' : 'Test'}
+                    Test
                   </Button>
                 )}
 
@@ -526,7 +528,7 @@ function ProviderForm({ provider, onClose, onSave }) {
           </p>
         )}
         <form onSubmit={handleSubmit} className="space-y-4">
-          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+          {error && <StatusAlert tone="error" variant="inline" className="text-sm">{error}</StatusAlert>}
           <FormInput
             id={nameInputId}
             density="standard"
@@ -614,8 +616,8 @@ function ProviderForm({ provider, onClose, onSave }) {
             <Button variant="quiet" onClick={onClose} disabled={pending}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pending}>
-              {pending ? 'Saving...' : provider ? 'Save' : 'Create'}
+            <Button type="submit" loading={pending}>
+              {provider ? 'Save' : 'Create'}
             </Button>
           </div>
         </form>

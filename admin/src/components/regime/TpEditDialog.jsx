@@ -1,7 +1,7 @@
 import { memo } from 'react'
-import { inputClassName } from '../ui/FormControls'
+import { FormCheckbox, inputClassName } from '../ui/FormControls'
 import Button from '../ui/Button'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
+import StatusAlert from '../ui/StatusAlert'
 import ModalDialog from '../ui/ModalDialog'
 import { formatQuotePrice, isUsdQuote } from '../../utils/format.mjs'
 
@@ -111,18 +111,14 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           )}
         </div>
       )}
-      <label className="mt-3 flex items-start gap-2 text-xs text-gray-300 cursor-pointer">
-        <input
-          type="checkbox"
-          className={`${CHECKBOX_TARGET} mt-0.5`}
-          checked={tp.sellNow === true}
-          onChange={(e) => setTp(prev => ({ ...prev, sellNow: e.target.checked }))}
-        />
-        <span>
-          Sell now if the market is already above this price
-          <span className="block text-gray-400">Off: the sell rests just above the market and pays the maker fee. On: it sells immediately and pays the taker fee.</span>
-        </span>
-      </label>
+      <FormCheckbox
+        className="mt-3"
+        label="Sell now if the market is already above this price"
+        labelClassName="text-xs"
+        hint="Off: the sell rests just above the market and pays the maker fee. On: it sells immediately and pays the taker fee."
+        checked={tp.sellNow === true}
+        onChange={(checked) => setTp(prev => ({ ...prev, sellNow: checked }))}
+      />
       {tp.targetMode === 'manual' && (
         <div className="mt-3">
           <Button variant="secondary" size="compact-xs" onClick={onClearManual} disabled={busy}>
@@ -131,7 +127,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           <p className="text-gray-400 text-xs mt-1">Hands this sell back to the engine.</p>
         </div>
       )}
-      {error && <p role="alert" className="mt-3 text-red-300 text-sm">{error}</p>}
+      {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-red-300 text-sm">{error}</StatusAlert>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel"
           onClick={close}

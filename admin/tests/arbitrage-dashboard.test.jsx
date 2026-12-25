@@ -142,7 +142,9 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   poll()
   await waitFor(() => expect(finishRead).toBeTypeOf('function'))
   save()
-  expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
+  const saveBtn = screen.getByRole('button', { name: 'Save settings' })
+  expect(saveBtn.disabled).toBe(true)
+  expect(saveBtn.getAttribute('aria-busy')).toBe('true')
   expect(input.matches(':disabled')).toBe(true)
   expect(writes).toHaveBeenCalledExactlyOnceWith({ alertMinNetBps: 75 })
 

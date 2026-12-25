@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import ToggleSwitch from '../ui/ToggleSwitch'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
@@ -216,9 +217,9 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
       )}
 
       {aggressiveness?.lastError && (
-        <div role="alert" className="mb-2 rounded-sm border border-red-800 bg-red-900/30 p-2 text-2xs text-red-300">
+        <StatusAlert tone="error" size="compact" className="mb-2 text-2xs">
           Auto-follow problem: {aggressiveness.lastError}
-        </div>
+        </StatusAlert>
       )}
 
       <div className="space-y-1 mb-2">
@@ -242,7 +243,7 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
         {!inactiveReason && following !== (config?.cashPacingEnabled === true) && (
           <div className="text-2xs text-gray-400">Auto-follow and Cash Pacing work best together.</div>
         )}
-        {switchError && <div role="alert" className="text-2xs text-red-400">{switchError}</div>}
+        {switchError && <StatusAlert tone="error" variant="inline" className="text-2xs">{switchError}</StatusAlert>}
       </div>
 
       <LongTermBiasDetails bias={bias} />

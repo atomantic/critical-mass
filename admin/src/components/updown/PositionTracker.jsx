@@ -1,5 +1,6 @@
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
 import { memo, useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
@@ -129,7 +130,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
       </div>
 
       <div className="space-y-3">
-        {error && <div className="text-xs text-red-400" role="alert">{error}</div>}
+        {error && <StatusAlert tone="error" variant="inline" className="text-xs">{error}</StatusAlert>}
         <div role="status" className={confirmation ? 'text-xs text-green-400' : 'sr-only'}>{confirmation}</div>
         <FormInput
           id="entry-price"

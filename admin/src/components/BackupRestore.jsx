@@ -3,9 +3,8 @@ import RetryBanner from './ui/RetryBanner'
 import StatusAlert from './ui/StatusAlert'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
-import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useState, useRef } from 'react'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
@@ -70,7 +69,7 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
       <div className="space-y-2 mb-4 text-sm text-gray-300">
         {children}
         {blockedWriters && (
-          <div role="alert" className="rounded bg-red-900/40 p-3 text-red-200">
+          <StatusAlert tone="error">
             <p>These writers did not confirm shutdown. No files were changed.</p>
             <ul className="my-2 list-disc pl-5">
               {blockedWriters.map(w => (
@@ -78,7 +77,7 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
               ))}
             </ul>
             <p>Force only after verifying that these writers have stopped. A live writer can overwrite restored data.</p>
-          </div>
+          </StatusAlert>
         )}
       </div>
     </ConfirmDialog>
@@ -292,27 +291,50 @@ function BackupRestore() {
   // never unmounts the page in the middle of an action.
   if (!config && error) {
     return (
-      <div className="max-w-2xl">
-        <PageHeader title="Backups" />
+      <SettingsPageLayout title="Backups">
         <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
-      </div>
+      </SettingsPageLayout>
     )
   }
 
   if (!config) {
     return (
-      <div className="max-w-2xl">
-        <PageHeader title="Backups" />
+      <SettingsPageLayout title="Backups">
         <div className="flex items-center justify-center h-32">
           <LoadingState />
         </div>
-      </div>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <PageHeader title="Backups" />
+    <SettingsPageLayout
+      title="Backups"
+      alert={error && (
+        <StatusAlert
+          tone="warning"
+          action={
+            <Button
+              variant="warning"
+              size="sm"
+              className="font-medium"
+              onClick={reload}
+            >
+              Refresh
+            </Button>
+          }
+        >
+          Backup list may be out of date: {error}
+        </StatusAlert>
+      )}
+      saveBar={{
+        dirty,
+        saving,
+        onSave: submit,
+        onDiscard: reset,
+        saveLabel: 'Save Settings',
+      }}
+    >
       {/* Delete backup confirmation dialog */}
       {deleteConfirm && (
         <DestructiveConfirmation
@@ -349,25 +371,6 @@ function BackupRestore() {
 
       <Card padding="p-6">
         <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
-
-        {error && (
-          <StatusAlert
-            tone="warning"
-            className="mb-4"
-            action={
-              <Button
-                variant="warning"
-                size="sm"
-                className="font-medium"
-                onClick={reload}
-              >
-                Refresh
-              </Button>
-            }
-          >
-            Backup list may be out of date: {error}
-          </StatusAlert>
-        )}
 
         <fieldset disabled={saving} className="min-w-0">
           {/* Enable toggle */}
@@ -437,14 +440,6 @@ function BackupRestore() {
           </div>
 
         </fieldset>
-        <SaveBar
-          className="mt-6 pt-4 border-t border-gray-700 justify-end"
-          dirty={dirty}
-          saving={saving}
-          onSave={submit}
-          onDiscard={reset}
-          saveLabel="Save Settings"
-        />
       </Card>
 
       {/* Manual Backup */}
@@ -454,8 +449,8 @@ function BackupRestore() {
             <h2 className="text-lg font-semibold">Manual Backup</h2>
             <p className="text-sm text-gray-400 mt-1">Create a backup of all trading data right now</p>
           </div>
-          <Button variant="success" className="font-medium" onClick={handleCreateBackup} disabled={creating}>
-            {creating ? 'Creating...' : 'Create Backup Now'}
+          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating}>
+            Create Backup Now
           </Button>
         </div>
       </Card>
@@ -513,11 +508,11 @@ function BackupRestore() {
           onRestore={handleRestore}
         >
           {compatibilityLoading && <LoadingState as="p" message="Checking archive compatibility…" />}
-          {compatibilityError && !compatibilityLoading && <p role="alert">Could not check archive compatibility: {compatibilityError}. Reopen this dialog to retry.</p>}
+          {compatibilityError && !compatibilityLoading && <StatusAlert tone="error" variant="inline">Could not check archive compatibility: {compatibilityError}. Reopen this dialog to retry.</StatusAlert>}
           {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
           {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
-            <p role="alert">Archive configuration cannot be applied. {compatibility.error}</p>
+            <StatusAlert tone="error" variant="inline">Archive configuration cannot be applied. {compatibility.error}</StatusAlert>
           )}
           {removedFunds.length > 0 && (
             <div className="text-red-200">
@@ -530,10 +525,10 @@ function BackupRestore() {
           {compatibility?.droppedFields?.length > 0 && <p>Settings from a newer build will be skipped: {compatibility.droppedFields.join(', ')}.</p>}
           {compatibility?.legacyLayout && <p>Legacy data files will move into the per-fund layout.</p>}
           {compatibility?.layoutConflicts?.length > 0 && (
-            <p role="alert" className="text-red-200">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</p>
+            <StatusAlert tone="error" variant="inline" className="text-red-200">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</StatusAlert>
           )}
           {compatibility?.unresolvableLayoutExchanges?.length > 0 && (
-            <p role="alert" className="text-red-200">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.join(', ')}.</p>
+            <StatusAlert tone="error" variant="inline" className="text-red-200">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.join(', ')}.</StatusAlert>
           )}
         </RestoreDialog>
       )}
@@ -568,9 +563,10 @@ function BackupRestore() {
                     size="xs"
                     className="font-medium"
                     onClick={() => handleDelete(backup.filename)}
-                    disabled={deleting === backup.filename || (deleteConfirm && deleteConfirm.filename === backup.filename)}
+                    loading={deleting === backup.filename}
+                    disabled={Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
                   >
-                    {deleting === backup.filename ? '...' : 'Delete'}
+                    Delete
                   </Button>
                 </div>
               </div>
@@ -578,7 +574,7 @@ function BackupRestore() {
           </div>
         )}
       </Card>
-    </div>
+    </SettingsPageLayout>
   )
 }
 

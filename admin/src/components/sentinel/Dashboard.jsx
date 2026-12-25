@@ -6,14 +6,14 @@ import Button from '../ui/Button'
 import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
+import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -137,15 +137,11 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
               value={draft.maxAlerts}
               onChange={value => edit('maxAlerts', value)}
             />
-            <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer text-sm text-gray-300">
-              <input
-                type="checkbox"
-                className={CHECKBOX_TARGET}
-                checked={draft.aiEnabled}
-                onChange={event => edit('aiEnabled', event.target.checked)}
-              />
-              AI Classification
-            </label>
+            <FormCheckbox
+              label="AI Classification"
+              checked={draft.aiEnabled}
+              onChange={checked => edit('aiEnabled', checked)}
+            />
             {aiLastError ? (
               <p className="text-xs text-yellow-300 sm:col-span-full">
                 Last AI classification failed ({aiLastError}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
@@ -473,11 +469,11 @@ function SentinelDashboardContent() {
         </p>
       </Card>
 
-      {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
+      {configWarning && <StatusAlert tone="warning" variant="inline">{configWarning}</StatusAlert>}
       {configUncertain && (
-        <p role="alert" className="text-yellow-300">
+        <StatusAlert tone="warning" variant="inline">
           Configuration save outcome is unknown. Configuration changes are paused until status can be read back.
-        </p>
+        </StatusAlert>
       )}
 
       {status?.config?.aiClassification && status.config.keywords && (
@@ -503,7 +499,6 @@ function SentinelDashboardContent() {
                 checked={feed.enabled}
                 onChange={() => handleToggleFeed(i)}
                 disabled={configWriteBlocked}
-                colorOn="bg-green-700"
               />
               <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
               {failedFeeds.get(feed.name) && (
@@ -545,7 +540,7 @@ function SentinelDashboardContent() {
       </Card>
 
       {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
-      {confirmationError && <p role="alert" className="text-red-300">{confirmationError}</p>}
+      {confirmationError && <StatusAlert tone="error" variant="inline" className="text-red-300">{confirmationError}</StatusAlert>}
 
       {/* Alerts */}
       <Card>

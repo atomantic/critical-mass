@@ -72,6 +72,7 @@ class RouteErrorBoundary extends Component {
     }
 
     return (
+      // eslint-disable-next-line no-restricted-syntax -- error boundary alert landmark wrapping PageHeader and RetryBanner
       <div className="flex h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
         {!this.props.hasPageHeader && <PageHeader title="This page could not be loaded." />}
         <RetryBanner
@@ -113,6 +114,7 @@ class ShellErrorBoundary extends Component {
     }
 
     return (
+      // eslint-disable-next-line no-restricted-syntax -- error boundary alert landmark wrapping PageHeader and RetryBanner
       <div className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 text-center" role="alert">
         <PageHeader title="Critical Mass hit an unexpected error." />
         <p className="text-sm text-gray-300 max-w-md">

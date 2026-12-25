@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import { apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread } from '../../utils/format.mjs'
@@ -47,7 +48,7 @@ export function ScreenshotQuote({ extracted, onDraft, locked = false }) {
 
   return (
     <div className="border-t border-gray-700 pt-2 space-y-1.5 text-xs">
-      {error && <div role="alert" className="text-red-400">{error}</div>}
+      {error && <StatusAlert tone="error" variant="inline">{error}</StatusAlert>}
       {quote && <div className="text-gray-200">Spread {formatSpread(quote.halfSpread)} a side</div>}
       <FormInput label="Captured (only if this is an older screenshot)" type="datetime-local" step="1" value={captured} disabled={locked} onChange={setCaptured} />
     </div>
@@ -114,7 +115,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
         <FormInput label="Stop (floor, with Up selected)" type="number" rawNumber {...field('floor')} />
         <FormInput label="Expiry (blank: this Saturday)" type="date" className="col-span-2" controlClassName="min-w-0" {...field('expiry')} />
         <FormInput label="Captured (blank: now)" type="datetime-local" step="1" className="col-span-2" {...field('captured')} />
-        {error && <div role="alert" className="text-red-400 col-span-2">{error}</div>}
+        {error && <StatusAlert tone="error" variant="inline" className="col-span-2">{error}</StatusAlert>}
         <div role="status" className={done ? 'text-gray-200 col-span-2' : 'sr-only'}>
           {done && `Spread ${formatSpread(done.halfSpread)} a side recorded`}
         </div>

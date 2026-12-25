@@ -349,7 +349,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
     // Save is now held (pending)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Contract' }).getAttribute('aria-busy')).toBe('true'))
 
     // Edit target/stop/expiry/direction while save is held
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '120000' } })
@@ -484,10 +484,12 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
     expect(putCalls).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy()
+    const savingButton = screen.getByRole('button', { name: 'Save Contract' })
+    expect(savingButton.getAttribute('aria-busy')).toBe('true')
+    expect(savingButton.disabled).toBe(true)
 
     // Attempt second Save while first is pending -> write guard blocks overlap
-    fireEvent.click(screen.getByRole('button', { name: 'Saving...' }))
+    fireEvent.click(savingButton)
     expect(putCalls).toHaveLength(1)
 
     // Save fails
@@ -537,7 +539,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Contract' }).getAttribute('aria-busy')).toBe('true'))
     expect(putCalls).toHaveLength(1)
     // Apply button is disabled while saving
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true))

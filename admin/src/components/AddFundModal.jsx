@@ -229,10 +229,10 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           </Button>
           <Button
             type="submit"
-            disabled={submitting}
+            loading={submitting}
             variant="primary" size="md" touchTarget="always" className="font-medium"
           >
-            {submitting ? 'Creating...' : 'Create Fund'}
+            Create Fund
           </Button>
         </div>
       </form>

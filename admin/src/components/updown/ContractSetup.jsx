@@ -1,6 +1,7 @@
 import ContractScreenshot from './ContractScreenshot'
 import UpDipHeld from './UpDipHeld'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -241,7 +242,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           saveWhenClean
         />
         <div role="status" aria-live="polite" className="sr-only">{recentSave && !dirty ? 'Contract saved' : ''}</div>
-        {saveError && <div className="text-xs text-red-400" role="alert">{saveError}</div>}
+        {saveError && <StatusAlert tone="error" variant="inline" className="text-xs">{saveError}</StatusAlert>}
       </div>
       {held !== undefined && (
         <UpDipHeld held={held} contract={savedContract} onChange={reloadHeld} disabled={dirty || saving} />

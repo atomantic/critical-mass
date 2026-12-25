@@ -1,4 +1,5 @@
 import RetryBanner from '../ui/RetryBanner'
+import StatusAlert from '../ui/StatusAlert'
 import LoadingState from '../ui/LoadingState'
 import Card from '../ui/Card'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
@@ -71,10 +72,14 @@ function ArchivedBook({ archived }) {
 
 function NeedsReset({ book, bookKey, pnl, onReset }) {
   return (
-    <div role="alert" className="flex items-center justify-between gap-2 flex-wrap text-xs text-amber-300 border border-amber-700 rounded-sm px-2 py-1 mb-2">
-      <span>The {book} paper book is paused because it was priced differently. Reset it to resume; the current book is archived.</span>
-      <ResetBookButton book={bookKey} name={book} pnl={pnl} onReset={onReset} />
-    </div>
+    <StatusAlert
+      tone="warning"
+      size="compact"
+      className="flex-wrap mb-2"
+      action={<ResetBookButton book={bookKey} name={book} pnl={pnl} onReset={onReset} />}
+    >
+      The {book} paper book is paused because it was priced differently. Reset it to resume; the current book is archived.
+    </StatusAlert>
   )
 }
 

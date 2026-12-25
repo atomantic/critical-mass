@@ -5,6 +5,7 @@ import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
@@ -363,7 +364,7 @@ function LadderPanel({
             <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />
           </div>
-          {saveError && <p role="alert" className="text-xs text-red-400">{saveError}</p>}
+          {saveError && <StatusAlert tone="error" variant="inline" className="text-xs">{saveError}</StatusAlert>}
           {/* Preview */}
           {ladderPreview ? (
             <div className="space-y-2">

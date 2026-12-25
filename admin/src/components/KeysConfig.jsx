@@ -2,7 +2,7 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
@@ -10,7 +10,6 @@ import { FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import { useState, useEffect, useRef } from 'react'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
-import SaveBar from './ui/SaveBar'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
@@ -231,36 +230,19 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
   if (loading && !stored) {
     return (
-      <div className="max-w-2xl">
-        <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} />
+      <SettingsPageLayout title={config.title} documentTitle={`${exchangeName} API Keys`}>
         <div className="flex items-center justify-center h-32">
           <LoadingState message="Loading keys..." />
         </div>
-      </div>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="max-w-2xl space-y-4">
-      {/* Live regions for screen reader announcements */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {statusAnnouncement}
-      </div>
-      <div
-        role="alert"
-        aria-live="assertive"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {alertAnnouncement}
-      </div>
-
-      <PageHeader title={config.title} documentTitle={`${exchangeName} API Keys`} actions={<>
+    <SettingsPageLayout
+      title={config.title}
+      documentTitle={`${exchangeName} API Keys`}
+      actions={<>
         {configured ? (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
             Configured
@@ -291,12 +273,46 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             </>
           )}
         </Button>
-      </>} />
+      </>}
+      alert={loadError && (
+        <StatusAlert tone="error">
+          {loadError}
+        </StatusAlert>
+      )}
+      saveBar={{
+        dirty: hasTypedKeys,
+        saving,
+        disabled: writePending || !hasAllFields,
+        discardDisabled: writePending,
+        onSave: handleSave,
+        onDiscard: handleDiscard,
+        saveLabel: 'Save Keys',
+        touchTarget: 'always',
+      }}
+    >
+      {/* Live regions for screen reader announcements */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {statusAnnouncement}
+      </div>
+      {/* eslint-disable-next-line no-restricted-syntax -- sr-only assertive live region for connection test announcements */}
+      <div
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {alertAnnouncement}
+      </div>
 
       <Card padding="p-6">
 
         {config.notice && (
-          <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
+          <StatusAlert tone="warning" className="mb-4 text-xs leading-relaxed">
             <div className="font-semibold text-amber-100 flex items-center gap-1.5 mb-1 text-sm">
               <svg className="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -314,7 +330,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
                 Create API Key on {config.portalLabel || 'Portal'} →
               </a>
             )}
-          </div>
+          </StatusAlert>
         )}
 
         <div className="flex items-center justify-between gap-2 text-sm text-gray-400 mb-1">
@@ -336,12 +352,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         <p className="text-gray-400 text-xs mb-6">
           {configured && createdAt ? `Stored on ${formatDateTime(createdAt, 'local')}` : ' '}
         </p>
-
-        {loadError && (
-          <StatusAlert tone="error" className="mb-4">
-            {loadError}
-          </StatusAlert>
-        )}
 
         <div className="space-y-4">
           {config.fields.map(field => {
@@ -387,12 +397,8 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
         {/* Test Connection Result */}
         {testResult && (
-          <div className={`mt-4 p-3 rounded-lg ${
-            testResult.success
-              ? 'bg-green-900/50 border border-green-700'
-              : 'bg-red-900/50 border border-red-700'
-          }`}>
-            <div className={`font-medium ${testResult.success ? 'text-green-200' : 'text-red-200'}`}>
+          <StatusAlert tone={testResult.success ? 'success' : 'error'} className="mt-4">
+            <div className="font-medium">
               {connectionResult.heading}
             </div>
             {testResult.success && connectionResult.details && (
@@ -403,7 +409,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             {testResult.error && (
               <div className="text-sm text-red-300 mt-1">{testResult.error}</div>
             )}
-          </div>
+          </StatusAlert>
         )}
 
         {/* Action Buttons */}
@@ -411,10 +417,11 @@ function KeysConfig({ exchange, funds = [], onSave }) {
           <div className="flex flex-wrap items-center gap-3">
             <Button
               onClick={handleTest}
-              disabled={testing || writePending || !canTest}
+              loading={testing}
+              disabled={writePending || !canTest}
               variant="secondary" size="md" touchTarget="always" className="font-medium"
             >
-              {testing ? 'Testing...' : 'Test Connection'}
+              Test Connection
             </Button>
             {hasAnyKeys && (
               <Button
@@ -426,17 +433,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               </Button>
             )}
           </div>
-          <SaveBar
-            className="ml-auto justify-end"
-            dirty={hasTypedKeys}
-            saving={saving}
-            disabled={writePending || !hasAllFields}
-            discardDisabled={writePending}
-            onSave={handleSave}
-            onDiscard={handleDiscard}
-            saveLabel="Save Keys"
-            touchTarget="always"
-          />
           {hasTypedKeys && (
             <p className="basis-full text-xs text-gray-400">{hasAllFields ? 'Tests the entered keys without saving.' : 'Enter both credential fields to test new keys.'}</p>
           )}
@@ -461,13 +457,13 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       </Card>
 
       {/* Security Warning */}
-      <div className="mt-4 p-4 bg-yellow-900/30 border border-yellow-700/50 rounded-lg text-yellow-200 text-sm">
+      <StatusAlert tone="warning" className="text-sm">
         <strong>Security Note:</strong> API keys are stored locally in the data directory. Never share your API secrets with anyone.
         Coinbase: View + Trade (leave Transfer off). Gemini: an account-level ("Primary") key with the Trading role.
         If you enable "Requires Heartbeat", Gemini cancels this key's open orders about 5 minutes after the last Gemini fund stops.
         Crypto.com: Trade permission (leave withdrawals off).
-      </div>
-    </div>
+      </StatusAlert>
+    </SettingsPageLayout>
   )
 }
 
