@@ -24,6 +24,7 @@ import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import BuysPausedBanner from '../src/components/regime/BuysPausedBanner'
 import BackupRestore from '../src/components/BackupRestore'
 import Providers from '../src/components/ai/Providers'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { renderWithToasts } from './renderWithToasts'
 
@@ -242,17 +243,22 @@ describe('Decorative SVGs and symbols hidden with aria-hidden', () => {
     return <button type="button" onClick={() => addToast({ type: 'info', title: 'Notice', message: 'Saved' })}>notify</button>
   }
 
-  it('hides decorative toast icons, login atom symbol, and regime banner glyphs', () => {
+  it('hides decorative toast icons, login atom symbol, and regime banner glyphs', async () => {
     const { container: toastContainer } = render(<ToastProvider><ToastButton /></ToastProvider>)
     fireEvent.click(within(toastContainer).getByRole('button', { name: 'notify' }))
     for (const svg of toastContainer.querySelectorAll('svg')) {
       expect(svg.getAttribute('aria-hidden')).toBe('true')
     }
 
-    const { container: loginContainer } = render(
-      <OperatorLogin required bootstrapRequired={false} unreachable={false} checkSession={vi.fn()} onAuthenticated={vi.fn()} />,
-    )
-    expect(loginContainer.querySelector('[aria-hidden="true"]').textContent).toBe('⚛')
+    fakeRealtime({ shared: true, startConnected: true })
+    mockApi({
+      'GET /api/auth/session': { required: true, authenticated: false },
+    })
+    const { container: loginContainer } = render(<OperatorLogin><div>App</div></OperatorLogin>)
+    await screen.findByLabelText('Password')
+    const loginForm = loginContainer.querySelector('form')
+    expect(loginForm).toBeTruthy()
+    expect(loginForm.querySelector('[aria-hidden="true"]')?.textContent).toBe('⚛')
 
     const { container: authContainer } = render(
       <AuthDeniedBanner health={{ mode: 'AUTH_DENIED' }} handleResumeFromAuthDenied={vi.fn()} resumingAuth={false} />,
