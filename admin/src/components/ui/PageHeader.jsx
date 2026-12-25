@@ -1,8 +1,20 @@
-import { useEffect } from 'react'
+import { useContext, useEffect } from 'react'
+import { RouterContext } from '../../lib/routerContext'
 
 const DEFAULT_DOCUMENT_TITLE = 'Critical Mass Admin'
 
-export default function PageHeader({ title, documentTitle, description, actions, className = '' }) {
+export default function PageHeader({
+  title,
+  documentTitle,
+  description,
+  actions,
+  className = '',
+  announce = true,
+}) {
+  const router = useContext(RouterContext)
+  const announceRoute = router?.announceRoute
+  const pathname = router?.location.pathname
+
   useEffect(() => {
     const pageTitle = typeof documentTitle === 'string' && documentTitle.trim()
       ? documentTitle.trim()
@@ -10,10 +22,13 @@ export default function PageHeader({ title, documentTitle, description, actions,
         ? title.trim()
         : null
     document.title = pageTitle ? `${pageTitle} - ${DEFAULT_DOCUMENT_TITLE}` : DEFAULT_DOCUMENT_TITLE
+    if (announce && pageTitle) {
+      announceRoute?.(pageTitle)
+    }
     return () => {
       document.title = DEFAULT_DOCUMENT_TITLE
     }
-  }, [documentTitle, title])
+  }, [announce, announceRoute, documentTitle, pathname, title])
 
   return (
     <header className={`flex flex-wrap items-center justify-between gap-3 ${className}`}>

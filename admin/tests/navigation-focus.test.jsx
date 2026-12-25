@@ -4,7 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import App from '../src/App'
 import ExchangeSelector from '../src/components/ExchangeSelector'
 import ModalDialog from '../src/components/ui/ModalDialog'
+import PageHeader from '../src/components/ui/PageHeader'
 import { BrowserRouter } from '../src/lib/router'
+import { useNavigate } from '../src/lib/routerContext'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -22,8 +24,24 @@ const lazyRoute = vi.hoisted(() => {
 })
 vi.mock('../src/components/NotificationsConfig', async () => {
   await lazyRoute.ready
-  return { default: () => <button>Destination settings</button> }
+  return {
+    default: () => (
+      <>
+        <PageHeader title="Telegram Notifications" />
+        <button>Destination settings</button>
+      </>
+    ),
+  }
 })
+vi.mock('../src/components/BackupRestore', () => ({
+  default: () => <PageHeader title="Backups" />,
+}))
+vi.mock('../src/components/AggressivenessPresets', () => ({
+  default: () => <PageHeader title="Aggressiveness Presets" />,
+}))
+vi.mock('../src/components/TransactionsRegime', () => ({
+  default: () => <div>Transactions</div>,
+}))
 const exchanges = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }]
 const response = data => Response.json(data)
 
@@ -112,6 +130,16 @@ it('captures the selector as the dialog return target before the invoker unmount
 
 it('hands mobile navigation focus to the committed loading landmark once, including same-route activation', async () => {
   render(<BrowserRouter><App /></BrowserRouter>)
+  const main = screen.getByRole('main')
+  const announcer = document.querySelector('[data-route-announcer]')
+  expect(announcer).toBeTruthy()
+  expect(announcer.getAttribute('role')).toBe('status')
+  expect(announcer.getAttribute('aria-live')).toBe('polite')
+  expect(announcer.getAttribute('aria-atomic')).toBe('true')
+  // Initial page load does not programmatically focus main or announce a route.
+  expect(document.activeElement).not.toBe(main)
+  expect(announcer.textContent).toBe('')
+
   const toggle = screen.getByRole('button', { name: 'Toggle menu' })
   fireEvent.click(toggle)
   const mobile = screen.getAllByRole('navigation', { name: 'Sections' }).at(-1)
@@ -119,16 +147,19 @@ it('hands mobile navigation focus to the committed loading landmark once, includ
   link.focus()
   fireEvent.click(link)
   expect(window.location.pathname).toBe('/notifications')
-  const main = screen.getByRole('main')
   expect(within(main).getByText('Loading...')).toBeTruthy()
   expect(document.activeElement).toBe(main)
   expect(link.isConnected).toBe(false)
+  // Transient loading title must not be announced by the router live region.
+  expect(announcer.textContent).toBe('')
 
-  // Focus chosen while the lazy import loads must survive its completion.
+  // Focus chosen while the lazy import loads must survive its completion,
+  // while the resolved page title is announced once.
   toggle.focus()
   await act(async () => lazyRoute.resolve())
   await screen.findByRole('button', { name: 'Destination settings' })
   expect(document.activeElement).toBe(toggle)
+  await waitFor(() => expect(announcer.textContent).toBe('Telegram Notifications'))
 
   fireEvent.click(toggle)
   const sameRoute = within(screen.getAllByRole('navigation', { name: 'Sections' }).at(-1)).getByRole('link', { name: 'Notifications' })
@@ -143,8 +174,18 @@ it('hands mobile navigation focus to the committed loading landmark once, includ
   expect(document.activeElement).toBe(destination)
 })
 
-it('preserves modified links and does not focus main on ordinary links or browser history', async () => {
-  render(<BrowserRouter><App /></BrowserRouter>)
+it('preserves modified links and focuses main on desktop, sub-nav, programmatic, and history route changes', async () => {
+  let routerNavigate
+  function CaptureNavigate() {
+    routerNavigate = useNavigate()
+    return null
+  }
+  render(<BrowserRouter><CaptureNavigate /><App /></BrowserRouter>)
+  const main = screen.getByRole('main')
+  const announcer = document.querySelector('[data-route-announcer]')
+  expect(document.activeElement).not.toBe(main)
+  expect(announcer.textContent).toBe('')
+
   fireEvent.click(screen.getByRole('button', { name: 'Toggle menu' }))
   const mobile = screen.getAllByRole('navigation', { name: 'Sections' }).at(-1)
   const link = within(mobile).getByRole('link', { name: 'Notifications' })
@@ -155,15 +196,46 @@ it('preserves modified links and does not focus main on ordinary links or browse
     expect(link.isConnected).toBe(true)
     expect(document.activeElement).toBe(link)
   }
+  // Close mobile menu before testing desktop navigation.
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle menu' }))
+
+  // Fund sub-nav link moves focus to main and announces destination title.
+  const subNav = within(screen.getByRole('navigation', { name: 'Fund views' }))
+  const txLink = subNav.getByRole('link', { name: 'Transactions' })
+  txLink.focus()
+  fireEvent.click(txLink)
+  await waitFor(() => expect(window.location.pathname).toBe('/coinbase/BTC-USDC/transactions'))
+  expect(document.activeElement).toBe(main)
+  await waitFor(() => expect(announcer.textContent).toBe('Transactions - coinbase/BTC-USDC'))
+
+  // Query-only and hash-only changes on the same pathname do not move focus.
   const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
   const ordinary = within(desktop).getByRole('link', { name: 'Notifications' })
   ordinary.focus()
+  act(() => { routerNavigate('/coinbase/BTC-USDC/transactions?page=2') })
+  expect(document.activeElement).toBe(ordinary)
+  act(() => { routerNavigate('/coinbase/BTC-USDC/transactions?page=2#details') })
+  expect(document.activeElement).toBe(ordinary)
+
+  // Desktop nav link moves focus to main and announces destination title.
   fireEvent.click(ordinary)
   await waitFor(() => expect(window.location.pathname).toBe('/notifications'))
-  expect(document.activeElement).toBe(ordinary)
+  expect(document.activeElement).toBe(main)
+  await waitFor(() => expect(announcer.textContent).toBe('Telegram Notifications'))
+
+  // Programmatic navigation moves focus to main and announces destination title.
+  ordinary.focus()
+  act(() => { routerNavigate('/presets') })
+  await waitFor(() => expect(window.location.pathname).toBe('/presets'))
+  expect(document.activeElement).toBe(main)
+  await waitFor(() => expect(announcer.textContent).toBe('Aggressiveness Presets'))
+
+  // Browser history (popstate) moves focus to main and announces destination title.
+  ordinary.focus()
   act(() => {
     window.history.replaceState({}, '', '/backups')
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  expect(document.activeElement).toBe(ordinary)
+  expect(document.activeElement).toBe(main)
+  await waitFor(() => expect(announcer.textContent).toBe('Backups'))
 })
