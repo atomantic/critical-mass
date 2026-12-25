@@ -872,3 +872,74 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     expect(onStart).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('RegimeDashboard open-orders search filter UX', () => {
+  it('shows EmptyState on zero matches, supports inline and EmptyState clear buttons, and resets on tab switch', async () => {
+    const pendingOrder = {
+      orderId: 'entry-order-123',
+      type: 'entry',
+      status: 'open',
+      size: 0.01,
+      price: 50000,
+      placedAt: Date.now() - 60_000,
+    }
+    const status = {
+      isRunning: true,
+      isDryRun: true,
+      market: { lastPrice: 51000, atr1m: 100 },
+      position: { totalAsset: 0.01, totalCostBasis: 500, realizedPnL: 0, anchorPrice: 50000 },
+      regime: { mode: 'HARVEST' },
+      health: { mode: 'ACTIVE' },
+      dryRunState: {
+        pendingOrders: [pendingOrder],
+        filledOrders: [],
+      },
+      pendingOrders: [pendingOrder],
+      celestial: { bodies: [] },
+      apy: { deployedInPosition: 500, availableCapital: 4500, realizedReturn: 0, totalReturn: 0 },
+    }
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/config')) return Response.json({ config: { productId: 'BTC-USDC', dryRun: true } })
+      if (url.includes('/regime/status')) return Response.json({ status })
+      if (url.includes('/regime/fills')) return Response.json({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      if (url.includes('/presets/')) return Response.json({ presets: {} })
+      return Response.json({})
+    })
+
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    const searchInput = await screen.findByLabelText('Filter open orders by ID')
+    expect(screen.getByText('entry-order-123')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clear order ID filter' })).toBeNull()
+
+    // Non-matching search shows EmptyState and inline clear button
+    fireEvent.change(searchInput, { target: { value: 'missing-id' } })
+    expect(screen.getByText('No open orders matching "missing-id"')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Clear order ID filter' })).toBeTruthy()
+
+    // Clear filter button in EmptyState restores the order
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+    expect(searchInput.value).toBe('')
+    expect(screen.getByText('entry-order-123')).toBeTruthy()
+
+    // Inline clear button clears the search input
+    fireEvent.change(searchInput, { target: { value: 'missing-again' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear order ID filter' }))
+    expect(searchInput.value).toBe('')
+
+    // Switching from Overview to Orders & Execution resets openSearchId
+    fireEvent.change(searchInput, { target: { value: 'stale-query' } })
+    expect(screen.getByText('No open orders matching "stale-query"')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Orders & Execution' }))
+    const ordersSearchInput = await screen.findByLabelText('Filter open orders by ID')
+    expect(ordersSearchInput.value).toBe('')
+    expect(screen.getByText('entry-order-123')).toBeTruthy()
+  })
+})

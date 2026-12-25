@@ -4,6 +4,7 @@ import Button from './ui/Button'
 import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { apiPost } from '../utils/apiClient'
+import { formatExchangeName } from './exchangeStyles'
 
 /**
  * AddFundModal — create a new (exchange, pair) fund.
@@ -127,7 +128,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     }
     // Light client-side format validation matching the server regex
     if (!/^[A-Z0-9]{2,8}([-_][A-Z0-9]{2,8})?$/.test(trimmedPair)) {
-      setError(`Invalid pair format: ${trimmedPair}. Expected ${fmt.placeholder} for ${exchange}.`)
+      setError(`Invalid pair format: ${trimmedPair}. Expected ${fmt.placeholder} for ${formatExchangeName(exchange)}.`)
       return
     }
     const allocation = parseFloat(totalAllocation)
@@ -181,7 +182,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           controlClassName="min-h-11"
           value={exchange}
           onChange={handleExchangeChange}
-          options={exchangeNames.map((name) => ({ value: name, label: name }))}
+          options={exchangeNames.map((name) => ({ value: name, label: formatExchangeName(name) }))}
           disabled={submitting}
         />
 
@@ -212,7 +213,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           step="any"
           value={totalAllocation}
           onChange={setTotalAllocation}
-          hint={<>Seeds <span className="font-mono">deposited capital</span> and <span className="font-mono">max deployed</span> for this fund. You can adjust both later in the fund's config.</>}
+          hint="Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config."
           disabled={submitting}
         />
 

@@ -48,4 +48,30 @@ describe('GatewayAccess unsaved password guard', () => {
     fireEvent.click(screen.getByRole('link', { name: /Gateway logs/i }))
     expect(await screen.findByText('Gateway logs page')).toBeTruthy()
   })
+
+  it('drops the beforeunload guard while signing out and restores it if sign-out fails', async () => {
+    window.history.replaceState({}, '', '/gateway')
+    const signOutRequest = Promise.withResolvers()
+    const fetch = vi.fn(() => signOutRequest.promise)
+    mockApi(['DELETE /api/auth/session'], fetch)
+
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/gateway" element={<GatewayAccess />} />
+        </Routes>
+      </BrowserRouter>,
+    )
+
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'old-secret' } })
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+
+    signOutRequest.resolve(Response.json({ error: 'temporary failure' }, { status: 500 }))
+    expect(await screen.findByText(/Sign out failed/)).toBeTruthy()
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+  })
 })

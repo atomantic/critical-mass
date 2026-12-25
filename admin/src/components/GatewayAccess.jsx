@@ -15,12 +15,12 @@ export default function GatewayAccess() {
   const [confirm, setConfirm] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [saving, setSaving] = useState(false)
-  useUnsavedChanges(Boolean(currentPassword || password || confirm || saving))
   // Field validation and credential rejections stay inline; transport/server failures use toasts.
   const [fieldErrors, setFieldErrors] = useState({})
   const notify = useNotify()
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  useUnsavedChanges(!signingOut && Boolean(currentPassword || password || confirm || saving))
 
   const handleRestart = async () => {
     const res = await apiPost('/api/gateway/restart')
