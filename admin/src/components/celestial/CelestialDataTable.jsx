@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import Button from '../ui/Button'
+import { TablePaginationNav, useTablePagination } from '../ui/TablePagination'
 import { TABLE_PAGE_SIZE } from '../charts/chartDataText'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -12,35 +13,6 @@ import { bodyBirth, formatBodyAge, formatTargetMode } from './celestialBodyForma
 
 const EMPTY = []
 const FOCUS_RING = 'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400'
-
-function PaginationNav({ caption, page, setPage, pageCount, from, visibleLength, total }) {
-  if (pageCount <= 1) return null
-  return (
-    <nav aria-label={`${caption} pages`} className="flex items-center gap-2 mt-1 text-xs text-gray-400">
-      <Button
-        type="button"
-        variant="secondary"
-        size="xs"
-        className={FOCUS_RING}
-        disabled={page === 0}
-        onClick={() => setPage(page - 1)}
-      >
-        Previous
-      </Button>
-      <span>Rows {from + 1} to {from + visibleLength} of {total}</span>
-      <Button
-        type="button"
-        variant="secondary"
-        size="xs"
-        className={FOCUS_RING}
-        disabled={page >= pageCount - 1}
-        onClick={() => setPage(page + 1)}
-      >
-        Next
-      </Button>
-    </nav>
-  )
-}
 
 function BodiesTable({
   bodies,
@@ -60,14 +32,7 @@ function BodiesTable({
   const now = useNow()
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(quoteCurrency)
 
-  const pageCount = Math.max(1, Math.ceil(bodies.length / pageSize))
-  const safePage = Math.min(page, pageCount - 1)
-  useEffect(() => {
-    if (page !== safePage) setPage(safePage)
-  }, [page, safePage, setPage])
-
-  const from = safePage * pageSize
-  const visible = bodies.slice(from, from + pageSize)
+  const { pageCount, safePage, from, visibleRows: visible } = useTablePagination(bodies, pageSize, page, setPage)
   const showActions = Boolean(onHighlightBody || onBodySelect)
   const caption = `Celestial bodies (${bodies.length})`
 
@@ -178,7 +143,7 @@ function BodiesTable({
           </tbody>
         </table>
       </div>
-      <PaginationNav
+      <TablePaginationNav
         caption={caption}
         page={safePage}
         setPage={setPage}
@@ -194,14 +159,7 @@ function BodiesTable({
 function IncomingOrdersTable({ buyOrders, baseCurrency, quoteCurrency, pageSize, page, setPage }) {
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(quoteCurrency)
 
-  const pageCount = Math.max(1, Math.ceil(buyOrders.length / pageSize))
-  const safePage = Math.min(page, pageCount - 1)
-  useEffect(() => {
-    if (page !== safePage) setPage(safePage)
-  }, [page, safePage, setPage])
-
-  const from = safePage * pageSize
-  const visible = buyOrders.slice(from, from + pageSize)
+  const { pageCount, safePage, from, visibleRows: visible } = useTablePagination(buyOrders, pageSize, page, setPage)
   const caption = `Incoming buy orders (${buyOrders.length})`
 
   return (
@@ -242,7 +200,7 @@ function IncomingOrdersTable({ buyOrders, baseCurrency, quoteCurrency, pageSize,
           </tbody>
         </table>
       </div>
-      <PaginationNav
+      <TablePaginationNav
         caption={caption}
         page={safePage}
         setPage={setPage}

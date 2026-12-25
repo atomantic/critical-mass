@@ -49,9 +49,41 @@ it('renders captioned accessible rows and paginates at 100 rows by default', () 
   expect(screen.getByRole('columnheader', { name: 'Value (USD)' }).getAttribute('scope')).toBe('col')
   expect(screen.getAllByRole('rowheader')).toHaveLength(100)
   expect(screen.getByText('Rows 1 to 100 of 250')).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Previous' }).disabled).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  const nav = screen.getByRole('navigation', { name: 'Samples pages' })
+  const prevBtn = within(nav).getByRole('button', { name: 'Previous' })
+  const nextBtn = within(nav).getByRole('button', { name: 'Next' })
+  for (const btn of [prevBtn, nextBtn]) {
+    expect(btn.className).toContain('focus-visible:outline-solid')
+    expect(btn.className).toContain('focus-visible:outline-2')
+    expect(btn.className).toContain('focus-visible:outline-blue-400')
+  }
+  expect(prevBtn.disabled).toBe(true)
+  fireEvent.click(nextBtn)
   expect(screen.getByText('Rows 101 to 200 of 250')).toBeTruthy()
+})
+
+it('clamps to the last valid page when rows shrink while keeping formatRow lazy', () => {
+  const formatRow = vi.fn(value => ({ value }))
+  const makeTables = rows => () => [{ caption: 'Samples', columns: [{ key: 'value', label: 'Value' }], rows, formatRow }]
+  const { container, rerender } = render(
+    <ChartDataAlternative getTables={makeTables(['One', 'Two', 'Three'])} pageSize={1} />,
+  )
+  const details = container.querySelector('details')
+  details.open = true
+  fireEvent(details, new Event('toggle'))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.getByRole('rowheader', { name: 'Three' })).toBeTruthy()
+  expect(screen.getByText('Rows 3 to 3 of 3')).toBeTruthy()
+
+  formatRow.mockClear()
+  rerender(<ChartDataAlternative getTables={makeTables(['Alpha', 'Beta'])} pageSize={1} />)
+  expect(screen.getByRole('rowheader', { name: 'Beta' })).toBeTruthy()
+  expect(screen.getByText('Rows 2 to 2 of 2')).toBeTruthy()
+  // Render clamps synchronously to page 1 ('Beta') and effect syncs page state,
+  // so only 'Beta' is formatted and off-page row 'Alpha' is never formatted.
+  expect(new Set(formatRow.mock.calls.map(([value]) => value))).toEqual(new Set(['Beta']))
 })
 
 it('exposes the chart samples, units and regime intervals after opening each disclosure', () => {
