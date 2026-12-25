@@ -6,6 +6,7 @@ const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { markReshaped } = require('./recovery-targets');
+const { recordFilledBuy } = require('./minimum-buy-rules');
 const {
   boundRecoveredBuyRows, collectBuyBookingBatch, endOneOffLadderIfDone, isBuyAlreadyCommitted,
   isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
@@ -181,6 +182,12 @@ const createBuyBooking = ({
       }
       positionState.lastEntryPrice = entrySummary.avgPrice;
       positionState.lastEntryTime = Date.now();
+      // The summary holds only this pass's rows, so an advancing partial adds
+      // its new part, not the order's running total.
+      recordFilledBuy(positionState, {
+        usdc: entrySummary.totalValue + entrySummary.totalFees,
+        at: entrySummary.lastTimestamp || Date.now(),
+      });
       // Read the cycle at COMMIT, after any merge-cancel await: a concurrent
       // reset may have advanced it since ingestion (#711). Move every booked
       // row from outside that cycle, including null-tagged first-cycle rows

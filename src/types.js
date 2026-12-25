@@ -324,6 +324,8 @@
  * @property {number} lastEntryPrice - Price of last entry
  * @property {number} lastEntryTime - Timestamp of last entry
  * @property {{orderId: string, at: number}|null} [lastFilledBuy] - Newest buy order that filled and when it was first booked (entryUnsoldWaitMs)
+ * @property {import('./regime/minimum-buy-rules').MinimumBuyWindow|null} [minimumBuy] - Buys filled since the Minimum Buy window last started; null while the setting is off
+ * @property {import('./regime/minimum-buy-rules').BuyBucket[]|null} [recentBuys] - Buys filled in the last 24 hours, in 5-minute buckets (at most 289); null until read from the fill ledger
  * @property {number} anchorPrice - Price anchor for volatility clock
  * @property {number} cyclesCompleted - Number of completed inventory cycles
  * @property {number} unrealizedPnL - Current unrealized P&L

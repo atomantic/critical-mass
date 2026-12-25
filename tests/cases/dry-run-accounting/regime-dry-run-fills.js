@@ -56,6 +56,21 @@ describe('regime dry-run fill handlers', () => {
     assert.equal(h.events[0][0], 'buy_filled');
   });
 
+  it('onBuyFill records the purchase at its cost, once per fill', async () => {
+    const h = makeHarness();
+    const s = h.getState();
+    const startedAt = Date.now();
+    s.minimumBuy = { startedAt, boughtUsdc: 0, lastBuyAt: null };
+    s.recentBuys = [];
+    await h.handlers.onBuyFill('b1', 1, 100, 100.25);
+    assert.deepEqual(s.minimumBuy, { startedAt, boughtUsdc: 100.25, lastBuyAt: s.lastEntryTime });
+    assert.deepEqual(s.recentBuys?.map(bucket => bucket.usdc), [100.25]);
+    // A sale takes nothing off either one.
+    await h.handlers.onSellFill(s.celestialBodies?.[0].tpOrderId, 0.5, 101, 50.5, 5);
+    assert.equal(s.minimumBuy.boughtUsdc, 100.25);
+    assert.deepEqual(s.recentBuys?.map(bucket => bucket.usdc), [100.25]);
+  });
+
   it('onSellFill closes the body cycle, grows capital by pnl, and resets', async () => {
     const h = makeHarness();
     await h.handlers.onBuyFill('b1', 1, 100, 100);
