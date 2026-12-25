@@ -32,7 +32,7 @@
  * episode state.
  */
 
-const { getQuoteCurrency } = require('../config/config-utils');
+const { getBaseCurrency, getQuoteCurrency } = require('../config/config-utils');
 const { boostLimitedMult, uptrendMacroMult, stretchedInterval, pacedEntryRequest } = require('./cash-pacing');
 const { NO_CASH_PACING } = require('./aggressiveness-controller');
 const { isDefiniteRejectionError } = require('../engine/health-monitor');
@@ -41,6 +41,7 @@ const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
 const { computeAdaptiveStaleMs } = require('./volatility-utils');
+const { boughtInLastDay, dailyBuyAllowance, seedRecentBuys } = require('./minimum-buy-rules');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
@@ -64,6 +65,7 @@ const CAP_ALERT_LABELS = {
   asset_cap_exceeded: 'Asset',
   usdc_cap_exceeded: 'USDC',
   cycle_buys_limit_reached: 'Cycle buys',
+  daily_buy_limit_reached: 'Daily buys',
 };
 
 /**
@@ -141,6 +143,13 @@ const createEntryEvaluator = ({
   const evaluateEntryTrigger = async () => {
     // Prevent concurrent entry evaluations (race condition from rapid ticker updates)
     if (engineLocks.isEntryInProgress()) return;
+
+    // Only while the list is missing: a new fund, a reset paper run, or a state
+    // saved before the list existed. Later buys are added as they are booked.
+    if (!positionState.recentBuys) {
+      positionState.recentBuys = isDryRun ? []
+        : seedRecentBuys(fillLedger.getAllFills(), getBaseCurrency(productId), Date.now());
+    }
 
     // A placement whose outcome we could not establish (ambiguous response we
     // could not reconcile, or a crash inside the dispatch window) leaves a
@@ -531,6 +540,14 @@ const createEntryEvaluator = ({
   const minOrderSize = () => config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
 
   /**
+   * The Daily Buy Limit's alert, when it was sent and the limit still leaves no
+   * room for a minimum order. A new cycle does not end that episode, and a
+   * ladder, which never checks the limit, does not either.
+   */
+  const announcedDailyLimit = () => [...announcedCaps].filter((key) => key === 'daily_buy_limit_reached'
+    && dailyBuyAllowance(positionState, config.dailyBuyLimitUsdc, Date.now()) < minOrderSize());
+
+  /**
    * Publish cap_reached once per cap-block episode (issue #1030). The risk
    * manager re-evaluates every cap on each entry check, so `reason` (its
    * comma-joined block reasons, '' when allowed) is the complete set of caps
@@ -551,7 +568,7 @@ const createEntryEvaluator = ({
         tradeEvents.capReached(exchange, CAP_ALERT_LABELS[capKey], current, limit, fundEventData);
       }
     }
-    announcedCaps = new Set(blocking.keys());
+    announcedCaps = new Set([...blocking.keys(), ...announcedDailyLimit()]);
   };
 
   /**
@@ -641,24 +658,37 @@ const createEntryEvaluator = ({
   };
 
   /**
-   * A reactive entry's size after the multipliers, the minimum-size floor /
-   * last-order rule, the budget limits and the risk caps, or null when no
-   * order may go out.
+   * Size an order: the multiplier, the minimum-size floor / last-order rule,
+   * the capital cap and the Daily Buy Limit, then the risk caps' answer for
+   * that size. Sends no alert and leaves the position alone: the caller reports
+   * `riskCheck` and must apply its `shouldResetCycleBuys`, which the risk
+   * manager gives once per wait.
+   * @param {{sizeUsdc: number, sizeMult: number, minSize: number, price: number}} order
+   * @returns {{sizeUsdc: number, riskCheck: ReturnType<typeof riskManager.canPlaceEntry>}}
+   */
+  const limitOrderSize = ({ sizeUsdc: requestedUsdc, sizeMult, minSize, price }) => {
+    // Rounded down: a fraction of a cent too much is refused by the capital cap check below.
+    const remainingBudget = floorToCent(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
+    let sizeUsdc = sizeEntry({
+      sizing: { sizeUsdc: requestedUsdc }, macroMult: { sizeMult }, minSize, remainingBudget,
+    });
+    // With no room for a minimum order the size stays, so the risk check refuses it and names the limit.
+    const dailyRoom = dailyBuyAllowance(positionState, config.dailyBuyLimitUsdc, Date.now());
+    if (dailyRoom >= minSize) sizeUsdc = Math.min(sizeUsdc, dailyRoom);
+
+    const assetQty = positionSizer.calculateBTCQuantity(sizeUsdc, price);
+    return { sizeUsdc, riskCheck: riskManager.canPlaceEntry(positionState, assetQty, sizeUsdc) };
+  };
+
+  /**
+   * A reactive entry's size after every limit (`limitOrderSize`), or null when
+   * no order may go out. Reports the risk check and applies the cycle-buys reset.
    * @param {ReturnType<typeof planReactiveEntry>} plan
    * @returns {number|null}
    */
   const limitedEntrySize = (plan) => {
     if (plan.macroMult.sizeMult === 0) return null;
-    // Rounded down: a fraction of a cent too much is refused by the capital cap check below.
-    const remainingBudget = floorToCent(Math.max(0, config.maxUsdcDeployed - positionState.totalCostBasis));
-    const sizeUsdc = sizeEntry({
-      sizing: { sizeUsdc: plan.request.sizeUsdc }, macroMult: { sizeMult: plan.request.sizeMult },
-      minSize: plan.minSize, remainingBudget,
-    });
-
-    // Check risk caps
-    const assetQty = positionSizer.calculateBTCQuantity(sizeUsdc, ctx.marketState.bid);
-    const riskCheck = riskManager.canPlaceEntry(positionState, assetQty, sizeUsdc);
+    const { sizeUsdc, riskCheck } = limitOrderSize({ ...plan.request, minSize: plan.minSize, price: ctx.marketState.bid });
 
     if (!reportEntryRiskCheck(riskCheck)) return null;
 
@@ -844,6 +874,22 @@ const createEntryEvaluator = ({
   };
 
   /**
+   * What the Daily Buy Limit shows on the dashboard, or null while it is off.
+   * Filled buys only: a resting bid that uses the last room has bought nothing.
+   */
+  const dailyBuyStatus = () => {
+    const { dailyBuyLimitUsdc: limitUsdc } = config;
+    if (!(limitUsdc > 0)) return null;
+    const { recentBuys } = positionState;
+    const now = Date.now();
+    return {
+      boughtUsdc: boughtInLastDay(recentBuys, now),
+      limitUsdc,
+      reached: dailyBuyAllowance({ recentBuys }, limitUsdc, now) < minOrderSize(),
+    };
+  };
+
+  /**
    * Entry gates the dashboard cannot see in the rest of the status payload.
    * Read-only: reports what the paths above would refuse on right now.
    */
@@ -865,6 +911,7 @@ const createEntryEvaluator = ({
       scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
       // Holds only a new ladder; rungs already resting are not waiting for it.
       ladderHistoryPending: !positionState.pendingLadderOrders?.length && !isLadderHistoryLoaded(ctx.marketState),
+      dailyBuy: dailyBuyStatus(),
     };
   };
 
@@ -872,7 +919,7 @@ const createEntryEvaluator = ({
   const resetCycleLatches = () => {
     loggedEntryBlockKinds = new Set();
     budgetExhaustedWarningLogged = false;
-    announcedCaps = new Set();
+    announcedCaps = new Set(announcedDailyLimit());
     // Reset the low-balance pause throttle on cycle reset too (not only on the
     // funded-entry path): an earlier guard (risk/budget) can return before the
     // balance preflight, so without this a recovered-then-redrained wallet could

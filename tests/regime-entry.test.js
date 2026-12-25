@@ -23,7 +23,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1 };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1, dailyBuy: null };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
@@ -196,7 +196,6 @@ const make = (overrides = {}) => {
     },
     exchangeConfig: { minOrderSize: 0 }, logger, fundEventData: { pair: 'BTC-USD' },
     positionState, engineLocks,
-    fillLedger: { getCurrentCycleId: () => null, getCurrentCycleAllBuysCount: () => 0 },
     healthMonitor: { canPlaceEntry: () => ({ allowed: true }) },
     tailEvents: { canPlaceEntry: () => ({ allowed: true }) },
     regimeDetector: { allowsEntries: () => true, getMode: () => 'HARVEST' },
@@ -228,6 +227,7 @@ const make = (overrides = {}) => {
     saveLiveState: () => { calls.push('saveLiveState'); },
     macroRegime: undefined,
     ...overrides,
+    fillLedger: { getCurrentCycleId: () => null, getCurrentCycleAllBuysCount: () => 0, getAllFills: () => [], ...overrides.fillLedger },
   };
   const {
     exchange, productId, isDryRun, config, logger: coreLogger, positionState: corePositionState, engineLocks: coreEngineLocks, positionSizer,
@@ -328,6 +328,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
     ]);
     assert.deepEqual(CAP_ALERT_LABELS, {
       asset_cap_exceeded: 'Asset', usdc_cap_exceeded: 'USDC', cycle_buys_limit_reached: 'Cycle buys',
+      daily_buy_limit_reached: 'Daily buys',
     });
   });
 
@@ -693,6 +694,128 @@ describe('reactive entry budget clamp (issue #2520)', () => {
     } finally {
       tradeEvents.off('trade', onTrade);
     }
+  });
+});
+
+describe('Daily Buy Limit', () => {
+  const NOW = 1_700_000_100_000; // the end of a 5-minute bucket
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+
+  /**
+   * A fund that bids $50 at a time, with a real risk manager and a set clock.
+   * @param {import('node:test').TestContext} t
+   * @param {Record<string, any>} options - `recentBuys`, `config` settings, and `make` overrides
+   */
+  const limited = (t, { recentBuys, config: settings, ...overrides }) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const config = {
+      ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+      maxUsdcDeployed: 5000, baseSizeUsdc: 50, minOrderSizeUsdc: 5, maxOpenOrders: 50, maxAssetExposure: 0,
+      dailyBuyLimitUsdc: 100, ...settings,
+    };
+    const capAlerts = [];
+    const onTrade = (event) => { if (event.type === 'cap_reached') capAlerts.push([event.data.capType, event.data.current, event.data.limit]); };
+    tradeEvents.on('trade', onTrade);
+    t.after(() => tradeEvents.off('trade', onTrade));
+    const harness = make({
+      config,
+      riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 50 }), calculateBTCQuantity: (usdc, price) => usdc / price },
+      ...overrides,
+    });
+    harness.positionState.recentBuys = recentBuys;
+    /** Evaluate once; the size of the bid placed, or null. No bid is left resting. */
+    const evaluate = async () => {
+      harness.calls.length = 0;
+      Object.assign(harness.positionState, { pendingEntryOrders: [], lastEntryTime: 0 });
+      await harness.api.evaluateEntryTrigger();
+      return harness.calls.find((call) => call[0] === 'placeEntryBid')?.[1] ?? null;
+    };
+    const blockedLogs = () => harness.logs.filter(([, message]) => message.includes('Entry blocked')).length;
+    return { ...harness, evaluate, capAlerts, blockedLogs };
+  };
+  const bought = (usdc, at = NOW) => [{ at, usdc }];
+
+  it('trims a bid to what the limit still allows', async (t) => {
+    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(70) });
+    assert.equal(await evaluate(), 30);
+    assert.equal(capAlerts.length, 0);
+    // The bid now resting uses the last room, but nothing more has been bought.
+    assert.equal(positionState.pendingEntryOrders[0].sizeUsdc, 30);
+    assert.deepEqual(api.getEntryGate().dailyBuy, { boughtUsdc: 70, limitUsdc: 100, reached: false });
+  });
+
+  it('places nothing and alerts once when no minimum order fits', async (t) => {
+    const { api, evaluate, capAlerts, blockedLogs } = limited(t, { recentBuys: bought(97) });
+    for (let i = 0; i < 3; i++) assert.equal(await evaluate(), null);
+    assert.deepEqual(capAlerts, [['Daily buys', 97, 100]]);
+    assert.equal(blockedLogs(), 1);
+    assert.deepEqual(api.getEntryGate().dailyBuy, { boughtUsdc: 97, limitUsdc: 100, reached: true });
+  });
+
+  it('still buys when exactly one minimum order fits', async (t) => {
+    const { api, evaluate } = limited(t, { recentBuys: bought(95) });
+    assert.equal(api.getEntryGate().dailyBuy.reached, false);
+    assert.equal(await evaluate(), 5);
+  });
+
+  it('buys older than 24 hours free the room, and reaching the limit again alerts again', async (t) => {
+    const { evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(97) });
+    assert.equal(await evaluate(), null);
+    t.mock.timers.setTime(NOW + DAY - 1);
+    assert.equal(await evaluate(), null, 'the buy still counts');
+    t.mock.timers.setTime(NOW + DAY);
+    assert.equal(await evaluate(), 50);
+    assert.equal(capAlerts.length, 1);
+
+    positionState.recentBuys = bought(98, NOW + DAY);
+    assert.equal(await evaluate(), null);
+    assert.deepEqual(capAlerts, [['Daily buys', 97, 100], ['Daily buys', 98, 100]]);
+  });
+
+  it('a cycle that ends or a ladder that is placed while the limit is reached does not alert again', async (t) => {
+    const { api, evaluate, capAlerts, calls } = limited(t, { recentBuys: bought(97) });
+    await evaluate();
+    api.resetCycleLatches();
+    await evaluate();
+    await api.evaluateLadderEntry();
+    assert.ok(calls.some((call) => call[0] === 'placeLadderOrders'));
+    await evaluate();
+    assert.equal(capAlerts.length, 1);
+  });
+
+  it('at 0 it changes nothing', async (t) => {
+    const { api, evaluate, capAlerts } = limited(t, { recentBuys: bought(1_000_000), config: { dailyBuyLimitUsdc: 0 } });
+    assert.equal(await evaluate(), 50);
+    assert.equal(capAlerts.length, 0);
+    assert.equal(api.getEntryGate().dailyBuy, null);
+  });
+
+  it('does not stop a ladder', async (t) => {
+    const { evaluate, calls, capAlerts } = limited(t, { recentBuys: bought(97), config: { entryMode: 'ladder' } });
+    await evaluate();
+    assert.ok(calls.some((call) => call[0] === 'placeLadderOrders'));
+    assert.equal(capAlerts.length, 0);
+  });
+
+  const ledgerBuy = { side: 'buy', isBodyOwned: true, quoteAmount: 70, netFee: 0, timestamp: NOW - HOUR };
+
+  it('reads the last day of buys from the ledger once', async (t) => {
+    let reads = 0;
+    const getAllFills = () => { reads += 1; return [ledgerBuy, { ...ledgerBuy, timestamp: NOW - 2 * DAY }]; };
+    const { evaluate, positionState } = limited(t, { recentBuys: null, fillLedger: { getAllFills } });
+    assert.equal(await evaluate(), 30);
+    assert.equal(await evaluate(), 30);
+    assert.equal(reads, 1);
+    assert.deepEqual(positionState.recentBuys, bought(70, NOW - HOUR));
+  });
+
+  it('starts a paper fund with no buys, whatever the ledger holds', async (t) => {
+    const { evaluate, positionState, live } = limited(t, { recentBuys: null, isDryRun: true, fillLedger: { getAllFills: () => [ledgerBuy] } });
+    Object.assign(live.orderExecutor, { getPendingEntries: () => new Map(), getPendingLadderOrders: () => [] });
+    assert.equal(await evaluate(), 50);
+    assert.deepEqual(positionState.recentBuys, []);
   });
 });
 

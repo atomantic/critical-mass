@@ -109,6 +109,16 @@ const boughtInLastDay = (recentBuys, now) =>
   (recentBuys ?? []).reduce((sum, bucket) => (isInLastDay(bucket.at, now) ? sum + bucket.usdc : sum), 0);
 
 /**
+ * What counts against the Daily Buy Limit: the last 24 hours of buys and the
+ * bids now resting.
+ * @param {{recentBuys?: BuyBucket[]|null, pendingEntryOrders?: Array<{sizeUsdc: number}>}} positionState
+ * @param {number} now
+ * @returns {number}
+ */
+const dailyBuyUsed = (positionState, now) => boughtInLastDay(positionState.recentBuys, now)
+  + (positionState.pendingEntryOrders ?? []).reduce((sum, order) => sum + (order.sizeUsdc || 0), 0);
+
+/**
  * What the Daily Buy Limit still allows, after the last 24 hours of buys and
  * the bids now resting. Rounded down to the cent. Compare an order's size with
  * this value: adding the parts up again can pass the limit by float error and
@@ -118,12 +128,10 @@ const boughtInLastDay = (recentBuys, now) =>
  * @param {number} now
  * @returns {number}
  */
-const dailyBuyAllowance = (positionState, limitUsdc, now) => {
-  if (!(limitUsdc > 0)) return Infinity;
-  const pending = (positionState.pendingEntryOrders ?? []).reduce((sum, order) => sum + (order.sizeUsdc || 0), 0);
-  return floorToCent(Math.max(0, limitUsdc - boughtInLastDay(positionState.recentBuys, now) - pending));
-};
+const dailyBuyAllowance = (positionState, limitUsdc, now) =>
+  (limitUsdc > 0 ? floorToCent(Math.max(0, limitUsdc - dailyBuyUsed(positionState, now))) : Infinity);
 
 module.exports = {
-  settleMinimumBuyWindow, minimumBuyShortfall, recordFilledBuy, seedRecentBuys, boughtInLastDay, dailyBuyAllowance,
+  settleMinimumBuyWindow, minimumBuyShortfall, recordFilledBuy, seedRecentBuys, boughtInLastDay, dailyBuyUsed,
+  dailyBuyAllowance,
 };
