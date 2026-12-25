@@ -331,9 +331,7 @@ describe('Required methods stay live-called (issue #678)', () => {
   // this test loudly instead of silently drifting. Pin the exact (now empty)
   // set; growing it silently defeats the guard — a new entry should first be
   // wired into regime-engine.js, or handled the way #725 handled these six.
-  // Minimum Buy calls the two below. The change that wires it up empties this
-  // set again: the last test here fails while a called method stays listed.
-  const ALLOWED_UNCALLED_BY_ENGINE = new Set(['placeTakerBuy', 'getLowestBodyTpPrice']);
+  const ALLOWED_UNCALLED_BY_ENGINE = new Set([]);
 
   it('every REQUIRED_EXECUTOR_METHODS entry is called by regime-engine.js or explicitly allowlisted', () => {
     const unexplained = REQUIRED_EXECUTOR_METHODS.filter(
@@ -537,7 +535,7 @@ describe('Order Executor Contract - Order state policies', () => {
       exec.restoreBodyTpOrder('body-a', 'restored-tp', 0.002, 52_000);
       assert.equal(exec.getLowestBodyTpPrice(), 52_000, 'tracked again after a restart');
       const placed = await exec.placeBodyTpOrder(0.002, 51_000, 'body-b', 50_000);
-      assert.equal(exec.getLowestBodyTpPrice(), 51_000, 'placed or re-priced');
+      assert.equal(exec.getLowestBodyTpPrice(), 51_000, 'placed');
       exec.handleOrderCancel(placed.orderId);
       assert.equal(exec.getLowestBodyTpPrice(), 52_000, 'a cancelled sell stops counting');
 

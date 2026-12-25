@@ -623,7 +623,7 @@
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
  * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
- * @property {(sizeUsdc: number, bestAsk: number, options?: TakerBuyOptions) => Promise<{success: boolean, filled?: boolean, ownSell?: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeTakerBuy
+ * @property {(sizeUsdc: number, bestAsk: number, options?: TakerBuyOptions) => Promise<{success: boolean, filled?: boolean, ownSell?: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeTakerBuy - `price` is the limit, the most the buy can pay. An exchange's definite rejection is returned or thrown, depending on the exchange: handle both
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
  * @property {() => Promise<number>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill

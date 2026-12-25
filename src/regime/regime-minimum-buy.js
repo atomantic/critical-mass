@@ -1,0 +1,294 @@
+// @ts-check
+/**
+ * Minimum Buy for one fund: when the buys filled in an interval come to less
+ * than the set amount, buy the rest at the ask.
+ *
+ * Part of the entry evaluator (regime-entry.js), which owns the limits, the
+ * wallet reading and the pauses used here. It runs in single-order mode only,
+ * under the entry lock. The order is an ordinary `entry`, so booking,
+ * take-profits and restart recovery are the usual ones. The window it fills is
+ * kept in `positionState.minimumBuy` (minimum-buy-rules.js).
+ */
+
+const { computeTakerBuy } = require('../engine/executor-order-math');
+const { tradeEvents } = require('../trade-events');
+const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
+const { settleMinimumBuyWindow, minimumBuyShortfall } = require('./minimum-buy-rules');
+const { entrySpacingHold, resolveEffectiveEntryMode } = require('./regime-pure-helpers');
+const { LIFECYCLE } = require('./regime-state-store');
+
+/** Wait after an attempt that left the amount unmet: a refused cancel, a partial fill, a rejection. */
+const MINIMUM_BUY_RETRY_MS = 60_000;
+
+/**
+ * Why a due buy waits. `blocked` is anything that also stops a normal buy.
+ * @typedef {'ladder'|'spacing'|'own_take_profit'|'cancel_unconfirmed'|'unrecorded_buy'|'blocked'} MinimumBuyHold
+ * @typedef {{hold: MinimumBuyHold, why: string}} Held
+ * @typedef {import('./regime-entry').EntryEvaluatorDeps} EntryEvaluatorDeps
+ */
+
+/** @type {Held} One hold for the empty wallet and the pause it starts, so the two do not take turns in the log. */
+const ENTRIES_PAUSED = { hold: 'blocked', why: 'entries are paused after insufficient funds or a rejected order' };
+
+/**
+ * @typedef {Pick<EntryEvaluatorDeps, 'ctx'|'healthMonitor'|'tailEvents'|'regimeDetector'|'blockingPlacementIntents'> & {
+ *   cashPacing: import('./aggressiveness-controller').CashPacing,
+ *   areEntriesPaused: () => boolean,
+ *   allowsMacroEntries: () => boolean,
+ *   minOrderSize: () => number,
+ *   planReactiveEntry: () => {request: {sizeUsdc: number}},
+ *   limitOrderSize: (order: {sizeUsdc: number, sizeMult: number, minSize: number, price: number, position: import('../types').RegimePositionState}) =>
+ *     {sizeUsdc: number, riskCheck: {allowed: boolean, reason: string|null, shouldResetCycleBuys: boolean}},
+ *   applyCycleBuysReset: (riskCheck: {shouldResetCycleBuys: boolean}) => void,
+ *   readAvailableQuote: () => Promise<number|null>,
+ *   fundedSize: (sizeUsdc: number, availableQuote: number|null, minSize: number) => number|null,
+ *   sendEntry: (send: () => ReturnType<import('../types').OrderExecutor['placeTakerBuy']>) => Promise<{price: number}|null>,
+ * }} MinimumBuyDeps
+ */
+
+/** @param {MinimumBuyDeps} deps */
+const createMinimumBuy = ({
+  ctx, healthMonitor, tailEvents, regimeDetector, blockingPlacementIntents, cashPacing,
+  areEntriesPaused, allowsMacroEntries, minOrderSize, planReactiveEntry,
+  limitOrderSize, applyCycleBuysReset, readAvailableQuote, fundedSize, sendEntry,
+}) => {
+  const {
+    exchange, isDryRun, config, logger, positionState, engineLocks, tpPlacementInFlight,
+    getPriceIncrement, getOrderExecutor, saveLiveState,
+  } = ctx;
+
+  let retryAt = 0;
+  /** @type {MinimumBuyHold|null} */
+  let heldBy = null;
+  let loggedHold = '';
+
+  /** @param {number} now */
+  const currentWindow = (now) => settleMinimumBuyWindow(positionState.minimumBuy, {
+    enabled: config.minBuyEnabled, amountUsdc: config.minBuyUsdc, minSize: minOrderSize(), now,
+  });
+
+  /** @param {{startedAt: number}} window */
+  const dueAt = (window) => window.startedAt + config.minBuyIntervalMs;
+
+  /**
+   * Start, restart or drop the window. Called on every tick, in every entry mode.
+   * @param {number} now
+   */
+  const settle = (now) => { positionState.minimumBuy = currentWindow(now); };
+
+  const isLadderInUse = () => resolveEffectiveEntryMode(config, ctx.marketState, positionState) === 'ladder'
+    || getOrderExecutor().getPendingCounts().ladderEntries > 0
+    || (positionState.pendingLadderOrders?.length ?? 0) > 0;
+
+  /**
+   * True while a fill, merge, reconcile or ladder change is under way, or a
+   * take-profit is on its way to the exchange, where `getLowestBodyTpPrice`
+   * cannot see it yet. Each ends within seconds.
+   */
+  const isPositionBusy = () => engineLocks.isMutatingPosition() || engineLocks.isLadderBusy() || tpPlacementInFlight.size > 0;
+
+  /**
+   * Log a hold once, until another one takes its place. The figures in a risk
+   * check's reason move from tick to tick, so they do not make it another hold.
+   * @param {Held} held
+   */
+  const noteHold = ({ hold, why }) => {
+    heldBy = hold;
+    const kind = `${hold} ${why.replace(/:[^,]*/g, '')}`;
+    if (kind === loggedHold) return;
+    loggedHold = kind;
+    logger.info(`⏳ [${exchange}] Minimum buy is waiting: ${why}`);
+  };
+
+  const clearHold = () => {
+    heldBy = null;
+    loggedHold = '';
+  };
+
+  /**
+   * What holds the buy at the current ask, or the size every limit leaves it.
+   * Synchronous, no I/O, and no cap alert: a smaller normal bid may still fit.
+   * @param {import('./minimum-buy-rules').MinimumBuyWindow} window
+   * @param {import('../types').RegimePositionState} position - What the limits are judged on
+   * @param {number} now
+   * @returns {Held | {sizeUsdc: number}}
+   */
+  const judge = (window, position, now) => {
+    const { ask } = ctx.marketState;
+    /** @param {string|null} why @returns {Held} */
+    const blocked = (why) => ({ hold: 'blocked', why: String(why) });
+
+    if (isLadderInUse()) return { hold: 'ladder', why: 'a ladder is in use' };
+    if (areEntriesPaused()) return ENTRIES_PAUSED;
+    if (entrySpacingHold({ config, bodies: position.celestialBodies, lastFilledBuy: position.lastFilledBuy, bidPrice: ask, now })) {
+      return { hold: 'spacing', why: 'the fund\'s spacing settings' };
+    }
+    const health = healthMonitor.canPlaceEntry();
+    if (!health.allowed) return blocked(health.reason);
+    const tail = tailEvents.canPlaceEntry(position.cycleBuys);
+    if (!tail.allowed) return blocked(tail.reason);
+    if (!regimeDetector.allowsEntries()) return blocked('the market regime allows no buys');
+    if (!allowsMacroEntries() || !(planReactiveEntry().request.sizeUsdc > 0)) {
+      return blocked('the market regime or the capital cap leaves a normal buy no size');
+    }
+    const buy = computeTakerBuy({
+      bestAsk: ask, lowestOwnSell: getOrderExecutor().getLowestBodyTpPrice(), priceIncrement: getPriceIncrement(),
+    });
+    if ('rejected' in buy) return { hold: buy.ownSell ? 'own_take_profit' : 'blocked', why: buy.rejected };
+
+    const { sizeUsdc, riskCheck } = limitOrderSize({
+      sizeUsdc: minimumBuyShortfall(window, config.minBuyUsdc), sizeMult: 1, minSize: minOrderSize(), price: ask, position,
+    });
+    if (!riskCheck.allowed) return blocked(riskCheck.reason);
+    applyCycleBuysReset(riskCheck);
+    if (!(sizeUsdc > 0)) return blocked('the capital cap leaves no room for a minimum order');
+    return { sizeUsdc };
+  };
+
+  /**
+   * Buy what is missing if it is due and nothing holds it.
+   * @param {number} now
+   * @param {() => boolean} isFundAdmitted - Entry admission captured when the evaluation began (#1009)
+   * @returns {Promise<void>|null} null, before any await, when nothing is done: the normal entry then goes on in the same turn
+   */
+  const attempt = (now, isFundAdmitted) => {
+    const window = positionState.minimumBuy;
+    if (!window || now < dueAt(window)) {
+      clearHold();
+      return null;
+    }
+    if (now < retryAt || isPositionBusy()) return null;
+    // Judged before any cancel, so a held buy never costs the fund its resting
+    // bid. That bid would be gone by the time this buys, so it uses no room.
+    const verdict = judge(window, { ...positionState, pendingEntryOrders: [] }, now);
+    if ('why' in verdict) {
+      noteHold(verdict);
+      return null;
+    }
+    return engineLocks.withEntryLock(() => buyMissing(() => isFundAdmitted() && allowsMacroEntries()));
+  };
+
+  /** @param {() => boolean} isAdmitted */
+  const buyMissing = async (isAdmitted) => {
+    retryAt = Date.now() + MINIMUM_BUY_RETRY_MS;
+    heldBy = null;
+    if (getOrderExecutor().getPendingCounts().entries > 0) {
+      await getOrderExecutor().cancelAllEntries();
+      if (getOrderExecutor().getPendingCounts().entries > 0) {
+        noteHold({ hold: 'cancel_unconfirmed', why: 'the exchange has not confirmed that the resting bid is cancelled' });
+        return;
+      }
+    }
+    const availableQuote = await readAvailableQuote();
+
+    // Everything is judged again here, on what the cancel left. Nothing awaits
+    // between these checks and the order, so what they allow still holds when it is sent.
+    if (!isAdmitted()) {
+      logger.info(`🚦 [${exchange}] Minimum buy skipped — ${ENTRY_NOT_ADMITTED}`);
+      return;
+    }
+    if (isPositionBusy()) return;
+    // A paper fund keeps no such rows; one left by a live run says nothing about it.
+    if (!isDryRun && (positionState.pendingEntryOrders?.length ?? 0) > 0) {
+      noteHold({ hold: 'unrecorded_buy', why: 'an earlier buy is still being recorded' });
+      return;
+    }
+    const now = Date.now();
+    settle(now);
+    const window = positionState.minimumBuy;
+    if (!window || now < dueAt(window)) return;
+    const verdict = judge(window, positionState, now);
+    if ('why' in verdict) {
+      noteHold(verdict);
+      return;
+    }
+    const sizeUsdc = fundedSize(verdict.sizeUsdc, availableQuote, minOrderSize());
+    if (sizeUsdc === null) {
+      noteHold(availableQuote === null ? { hold: 'blocked', why: 'the wallet balance could not be read' } : ENTRIES_PAUSED);
+      return;
+    }
+    await placeBuy(sizeUsdc, isAdmitted);
+  };
+
+  /**
+   * @param {number} sizeUsdc
+   * @param {() => boolean} isAdmitted
+   */
+  const placeBuy = async (sizeUsdc, isAdmitted) => {
+    const { cycleBuys } = positionState;
+    // The order that opens the position decides the cycle's mode. Set first:
+    // the fill can be booked, and saved, before the call returns.
+    if (!(positionState.totalAsset > 0)) positionState.ladderFallbackOpened = false;
+
+    const result = await sendEntry(() => getOrderExecutor().placeTakerBuy(sizeUsdc, ctx.marketState.ask, {
+      isAdmitted, onAccepted: isDryRun ? null : (accepted) => recordAccepted(accepted, sizeUsdc),
+    }));
+    if (!result) return;
+
+    clearHold();
+    positionState.lastEntryTime = Date.now();
+    positionState.anchorPrice = ctx.marketState.lastPrice;
+    cashPacing.noteCommitted(sizeUsdc);
+
+    // The result's price is the order's limit: the most it could pay, not what it paid.
+    const regime = regimeDetector.getMode();
+    const limit = fmtPrice(result.price);
+    const paceLabel = cashPacing.isPacing() ? ' pace=×1.00' : '';
+    logger.info(`📝 [${exchange}] Entry placed: regime=${regime}${paceLabel} buys=${cycleBuys} size=$${sizeUsdc} limit=${limit} trigger=minimum`);
+    tradeEvents.emitTradeEvent('entry_placed', exchange, `$${sizeUsdc} at up to ${limit}`, {
+      regime,
+      macroMode: ctx.macroRegime ? ctx.macroRegime.getMode() : null,
+      // Nothing scales a minimum buy.
+      macroSizeMult: 1,
+      paceMult: 1,
+      step: cycleBuys,
+      sizeUsdc,
+      price: result.price,
+      trigger: 'minimum',
+    });
+  };
+
+  /**
+   * Save the accepted order as a pending entry, so its fill is booked from the
+   * WebSocket and after a restart. If that fails, the placement intent must
+   * stay the order's only owner, so the row goes again.
+   * @param {{orderId: string, price: number, assetQty: number, staleMs: number}} accepted
+   * @param {number} sizeUsdc
+   */
+  const recordAccepted = ({ orderId, price, assetQty, staleMs }, sizeUsdc) => {
+    const row = { orderId, price, assetQty, sizeUsdc, placedAt: Date.now(), staleMs };
+    positionState.pendingEntryOrders = [...(positionState.pendingEntryOrders ?? []), row];
+    try {
+      saveLiveState();
+    } catch (err) {
+      positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter((other) => other !== row);
+      throw err;
+    }
+  };
+
+  /** What stops the entry evaluation before it reaches `attempt`, or started since the last attempt. */
+  const areEntriesClosed = () => (positionState.lifecycle && positionState.lifecycle !== LIFECYCLE.ACTIVE)
+    || blockingPlacementIntents().length > 0 || !healthMonitor.canPlaceEntry().allowed || areEntriesPaused();
+
+  /**
+   * What the dashboard shows, or null while Minimum Buy is off. Read-only. A
+   * ladder is reported at any time, any other hold only while the buy is due.
+   * @param {number} now
+   * @returns {{dueAt: number, shortfallUsdc: number, hold: MinimumBuyHold|null}|null}
+   */
+  const describe = (now) => {
+    const window = currentWindow(now);
+    if (!window) return null;
+    /** @returns {MinimumBuyHold|null} */
+    const hold = () => {
+      if (isLadderInUse()) return 'ladder';
+      if (now < dueAt(window)) return null;
+      return areEntriesClosed() ? 'blocked' : heldBy;
+    };
+    return { dueAt: dueAt(window), shortfallUsdc: minimumBuyShortfall(window, config.minBuyUsdc), hold: hold() };
+  };
+
+  return { settle, attempt, describe };
+};
+
+module.exports = { createMinimumBuy, MINIMUM_BUY_RETRY_MS };
