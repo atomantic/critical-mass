@@ -231,15 +231,20 @@ const ENTRY_OFFSET_KEY_BY_MOMENTUM = { up: 'entryOffsetUpBps', down: 'entryOffse
 const entryOffsetBps = (momentumDirection, config, macroMult) =>
   Math.round(config[ENTRY_OFFSET_KEY_BY_MOMENTUM[momentumDirection] || 'entryOffsetBps'] * macroMult.offsetMult);
 
+/** Open positions near a bid hold it once they cost this share of the base buy size together. */
+const GAP_MIN_BASE_SHARE = 0.25;
+
 /**
  * Why the fund's spacing settings hold the next single buy, or null.
  * `entryMinGapPct`: the bid would sit within that % of an open body's average
- * cost, the price its take-profit is set from. `entryUnsoldWaitMs`: the newest
+ * cost, the price its take-profit is set from. Small leftovers hold it only
+ * once those within the gap add up to GAP_MIN_BASE_SHARE of `baseSizeUsdc`,
+ * so one tiny buy cannot stop full-size ones. `entryUnsoldWaitMs`: the newest
  * filled buy is still held by an open body and the wait since it filled is not
  * over. Both are off at 0.
  * @param {{
- *   config: {entryMinGapPct?: number, entryUnsoldWaitMs?: number},
- *   bodies: Array<{avgPrice: number, sourceOrderIds?: string[]}>|undefined,
+ *   config: {baseSizeUsdc: number, entryMinGapPct?: number, entryUnsoldWaitMs?: number},
+ *   bodies: Array<{avgPrice: number, costBasis: number, sourceOrderIds?: string[]}>|undefined,
  *   lastFilledBuy: {orderId: string, at: number}|null|undefined,
  *   bidPrice: number, now: number,
  * }} input
@@ -253,8 +258,12 @@ const entrySpacingHold = ({ config, bodies, lastFilledBuy, bidPrice, now }) => {
   }
   const gap = (config.entryMinGapPct || 0) / 100;
   if (gap > 0 && bidPrice > 0) {
-    const near = (bodies || []).find(b => b.avgPrice > 0 && Math.abs(b.avgPrice / bidPrice - 1) < gap);
-    if (near) return { reason: 'gap', nearPrice: near.avgPrice };
+    const near = (bodies || []).filter(b => b.avgPrice > 0 && Math.abs(b.avgPrice / bidPrice - 1) < gap);
+    const nearCost = near.reduce((sum, b) => sum + b.costBasis, 0);
+    if (near.length > 0 && nearCost >= config.baseSizeUsdc * GAP_MIN_BASE_SHARE) {
+      const largest = near.reduce((a, b) => (b.costBasis > a.costBasis ? b : a));
+      return { reason: 'gap', nearPrice: largest.avgPrice };
+    }
   }
   return null;
 };

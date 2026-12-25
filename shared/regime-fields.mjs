@@ -71,7 +71,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'entryMinGapPct', default: 0, type: 'number', min: 0, max: 50,
     card: 'volatilityClock', input: 'number', editable: true, label: 'Min Gap From Open Positions %',
-    hint: 'Skip a single buy priced within this % of the average cost of a position that has not sold yet, so buys spread out and a price level frees up when it sells. Ladder rungs are not affected (0 = off).',
+    hint: 'Skip a single buy priced within this % of the average cost of a position that has not sold yet, so buys spread out and a price level frees up when it sells. Positions that together cost under a quarter of the base buy size do not count. Ladder rungs are not affected (0 = off).',
   },
   {
     key: 'entryUnsoldWaitMs', default: 0, type: 'number', min: 0, max: MAX_TIMER_DELAY_MS,
