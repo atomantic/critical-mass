@@ -275,7 +275,7 @@ way, and Convert DCA reads their older state fields.
 | `atrPeriod` | ATR calculation period |
 | `kFactor` | ATR multiplier for interval scaling |
 | `minIntervalMs` / `maxIntervalMs` | Bounds for adaptive trade interval |
-| `entryMinGapPct` | Skip a single buy priced within this percentage of the average cost of a position that has not sold yet (0 = off, the default). Ladder rungs are not affected |
+| `entryMinGapPct` | Skip a single buy priced within this percentage of the average cost of a position that has not sold yet (0 = off, the default). Positions in that range that together cost under a quarter of `baseSizeUsdc` do not count. Ladder rungs are not affected |
 | `entryUnsoldWaitMs` | After a buy fills, wait this long before the next single buy, unless the position holding it sells first (0 = off, the default). Ladder rungs are not affected |
 | `minBuyEnabled` | Buy at the market price when limit bids have not bought `minBuyUsdc` within `minBuyIntervalMs` (off by default). Pays the higher taker fee. Single orders only; paused while a ladder is in use |
 | `minBuyUsdc` | Least to buy in every interval, in quote currency (default 100). Limit bids that fill count toward it. Must be at least `minOrderSizeUsdc` while Minimum Buy is on |

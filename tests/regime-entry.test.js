@@ -35,8 +35,8 @@ describe('getEntryGate', () => {
 
 describe('entry spacing settings', () => {
   const HOUR = 3_600_000;
-  /** @param {number} avgPrice @param {string} orderId */
-  const openBody = (avgPrice, orderId) => /** @type {any} */ ({ id: `body-${orderId}`, avgPrice, sourceOrderIds: [orderId] });
+  /** @param {number} avgPrice @param {string} orderId @param {number} [costBasis] */
+  const openBody = (avgPrice, orderId, costBasis = 10) => /** @type {any} */ ({ id: `body-${orderId}`, avgPrice, costBasis, sourceOrderIds: [orderId] });
   /** @param {{entryMinGapPct?: number, entryUnsoldWaitMs?: number}} settings */
   const spaced = (settings, overrides = {}) => {
     const harness = make({ ...overrides, config: { ...REGIME_DEFAULTS, entryMode: 'reactive', minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
@@ -67,6 +67,16 @@ describe('entry spacing settings', () => {
     positionState.celestialBodies = [openBody(120, 'far'), openBody(101.5, 'ok')];
     assert.equal(api.getEntryGate().spacingHold, null);
     assert.equal(await placed(), true);
+  });
+
+  it('small leftovers near the bid hold a buy only once they add up to a quarter of the base size', async () => {
+    const { api, positionState, placed } = spaced({ entryMinGapPct: 1 });
+    positionState.celestialBodies = [openBody(100.2, 'left-1', 1), openBody(99.8, 'left-2', 1.5)];
+    assert.equal(await placed(), false, 'together they are a quarter of the base size');
+    assert.deepEqual(api.getEntryGate().spacingHold, { reason: 'gap', nearPrice: 99.8 });
+    positionState.celestialBodies = [openBody(100.2, 'left-1', 1), openBody(120, 'far', 50)];
+    assert.equal(api.getEntryGate().spacingHold, null, 'a large position outside the gap does not count');
+    assert.equal(await placed(), true, 'one $1 leftover does not stop a $10 buy');
   });
 
   it('the wait holds the next buy while the last filled buy is unsold', async () => {
