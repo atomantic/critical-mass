@@ -10,9 +10,9 @@ const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('./regime-preset-contract');
 const { createNotificationSettings, NOTIFICATION_DEFAULTS } = require('./settings/notification');
 const { createAggressivenessSettings } = require('./settings/aggressiveness');
 const { createBackupSettings } = require('./settings/backup');
-const { createUpDownSettings, UPDOWN_PRICE_SOURCES, UPDOWN_DEFAULTS } = require('./settings/updown');
+const { createUpDownSettings } = require('./settings/updown');
 const { createSentinelSettings, SENTINEL_DEFAULTS } = require('./settings/sentinel');
-const { createArbitrageSettings, ARBITRAGE_DEFAULTS } = require('./settings/arbitrage');
+const { createArbitrageSettings } = require('./settings/arbitrage');
 const fs = require('fs');
 const { atomicWriteSync } = require('../storage/durable-write');
 const path = require('path');
@@ -51,7 +51,6 @@ const getRetainedFundStateConflict = (exchange, pair) => {
   return Object.assign(new Error(message), { code: 'FUND_STATE_EXISTS' });
 };
 const {
-  USER_CONFIG_FILE,
   getUserConfigFile,
   resolveBaseConfigFile,
   LEGACY_BASE_SNAPSHOT_FILENAME,
@@ -824,7 +823,6 @@ module.exports = {
   toStoredConfig,
   loadConfig,
   mutateConfig,
-  mutateConfigAsync,
   loadRawConfig,
   invalidateConfigCache,
   _resetConfigCacheForTests,
@@ -866,8 +864,6 @@ module.exports = {
   // UpDown
   getUpDownConfig,
   setUpDownPriceSourceAsync,
-  UPDOWN_PRICE_SOURCES,
-  UPDOWN_DEFAULTS,
   // Sentinel
   getSentinelConfig,
   updateSentinelConfigAsync,
@@ -875,7 +871,6 @@ module.exports = {
   // Cross-pair arbitrage monitor
   getArbitrageConfig,
   updateArbitrageConfigAsync,
-  ARBITRAGE_DEFAULTS,
   DEFAULTS,
   GLOBAL_DEFAULTS,
   REGIME_DEFAULTS,
@@ -886,7 +881,6 @@ module.exports = {
   getQuoteCurrency,
   getFundStateConflict,
   writeUserConfigFile,
-  USER_CONFIG_FILE,
   resolveBaseConfigFile,
   // Global section classification
   GLOBAL_SECRET_KEYS,
@@ -894,8 +888,4 @@ module.exports = {
   // Secret handling
   maskSecret,
   isMaskedSecret,
-  resolveFundConfig,
-  resolveRegimeConfig,
-  PAIR_RE,
-  STRICT_PAIR_RE,
 };
