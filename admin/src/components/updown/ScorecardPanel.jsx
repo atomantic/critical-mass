@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Target, TrendingUp, TrendingDown, Minus } from '../icons'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
@@ -42,7 +43,7 @@ function AccuracyBar({ accuracy, label, detail }) {
   )
 }
 
-export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
+function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
   if (!scorecard) {
     return (
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
@@ -260,3 +261,5 @@ export default function ScorecardPanel({ scorecard, perp: perpOverride, onPerpRe
     </div>
   )
 }
+
+export default memo(ScorecardPanel)
