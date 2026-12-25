@@ -37,13 +37,19 @@ describe('flush result handling (issue #451)', () => {
     assert.equal(shouldAcceptFlushResult(pending, { processName: 'critical-mass', success: true }, 'other-app'), false)
   })
 
-  it('builds a success toast only for success:true', async () => {
+  it('builds a success toast only for success:true using plain service labels', async () => {
     const { flushResultToast } = await loadFlushResult()
 
-    const toast = flushResultToast({ success: true }, 'critical-mass')
-    assert.equal(toast.type, 'success')
-    assert.equal(toast.title, 'Logs Flushed')
-    assert.match(toast.message, /critical-mass/)
+    const gatewayToast = flushResultToast({ success: true }, 'critical-mass')
+    assert.equal(gatewayToast.type, 'success')
+    assert.equal(gatewayToast.title, 'Logs Flushed')
+    assert.match(gatewayToast.message, /saved service logs for Gateway/)
+    assert.doesNotMatch(gatewayToast.message, /critical-mass|PM2/i)
+
+    const exchangeToast = flushResultToast({ success: true }, 'critical-mass-coinbase', 'coinbase')
+    assert.equal(exchangeToast.type, 'success')
+    assert.match(exchangeToast.message, /saved service logs for Coinbase exchange engine/)
+    assert.doesNotMatch(exchangeToast.message, /critical-mass|PM2/i)
   })
 
   it('builds an error toast for success:false, naming the reason when present', async () => {
@@ -52,10 +58,13 @@ describe('flush result handling (issue #451)', () => {
     const withReason = flushResultToast({ success: false, reason: 'exit code 1' }, 'critical-mass')
     assert.equal(withReason.type, 'error')
     assert.equal(withReason.title, 'Flush Failed')
+    assert.match(withReason.message, /saved service logs for Gateway/)
     assert.match(withReason.message, /exit code 1/)
+    assert.doesNotMatch(withReason.message, /critical-mass|PM2/i)
 
     const withoutReason = flushResultToast({ success: false }, 'critical-mass')
     assert.equal(withoutReason.type, 'error')
-    assert.doesNotMatch(withoutReason.message, /undefined/)
+    assert.match(withoutReason.message, /saved service logs for Gateway/)
+    assert.doesNotMatch(withoutReason.message, /undefined|critical-mass|PM2/i)
   })
 })
