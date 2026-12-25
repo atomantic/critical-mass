@@ -7,6 +7,7 @@ import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
@@ -336,15 +337,16 @@ function LadderPanel({
               )}
               {hasLadderLevels ? (
                 <>
-                  <div className="max-h-40 overflow-y-auto overflow-x-auto">
+                  <ScrollableTableRegion overflow="both" aria-label="Ladder preview levels" className="max-h-40">
                     <table className="w-full text-xs">
+                      <caption className="sr-only">Ladder preview levels</caption>
                       <thead>
                         <tr className="text-gray-400 border-b border-gray-700">
-                          <th className="text-left py-1 pr-2">#</th>
-                          <th className="text-right py-1 pr-2">Price</th>
-                          <th className="text-right py-1 pr-2">Size ({quoteCurrency})</th>
-                          <th className="text-right py-1 pr-2">Qty</th>
-                          <th className="text-right py-1">Distance</th>
+                          <th scope="col" className="text-left py-1 pr-2">#</th>
+                          <th scope="col" className="text-right py-1 pr-2">Price</th>
+                          <th scope="col" className="text-right py-1 pr-2">Size ({quoteCurrency})</th>
+                          <th scope="col" className="text-right py-1 pr-2">Qty</th>
+                          <th scope="col" className="text-right py-1">Distance</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -359,7 +361,7 @@ function LadderPanel({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollableTableRegion>
                   <Button
                     onClick={handlePlaceLadder}
                     disabled={placingLadder || !canPlace}

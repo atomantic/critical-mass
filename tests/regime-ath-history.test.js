@@ -99,4 +99,70 @@ describe('updateATH (#3162)', () => {
     assert.equal(market.ath, 0);
     assert.equal(market.athLastUpdate, 0);
   });
+
+  it('paginates a 14-page scan in 4 bounded waves (2 + 4 + 4 + 4)', async () => {
+    const all = history(13 * 300 - 10, 2500);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    /** @type {number[]} */
+    const waveSizes = [];
+    let currentWaveCount = 0;
+    let waveSettled = false;
+
+    const eng = createRegimeEngine('cryptocom', `__test3162_${++seq}__`, { dryRun: true, productId: 'BTC-USD' }, {});
+    engines.push(eng);
+    let calls = 0;
+    eng._test.setAdapter({
+      getCandles: async (_product, start, end) => {
+        calls++;
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        if (waveSettled) {
+          currentWaveCount = 0;
+          waveSettled = false;
+        }
+        currentWaveCount++;
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+        if (inFlight === 0) {
+          waveSizes.push(currentWaveCount);
+          waveSettled = true;
+        }
+        return inRange(all, start, end);
+      },
+    });
+    const market = eng._getMarketState();
+    market.lastPrice = 50000;
+
+    await eng._test.updateATH();
+    assert.equal(market.ath, 126000);
+    assert.ok(market.athLastUpdate > 0);
+    assert.equal(calls, 14);
+    assert.equal(maxInFlight, 4, 'bounded wave concurrency of 4 (fails if serial)');
+    assert.deepEqual(waveSizes, [2, 4, 4, 4]);
+  });
+
+  it('stops further waves and stays incomplete when a page inside a 4-page wave throws', async () => {
+    const all = history(2500, 1800);
+    const { update, market, calls } = make((start, end, call) => {
+      if (call === 4) throw new Error('503');
+      return inRange(all, start, end);
+    });
+    await update();
+    assert.equal(calls(), 6, '2-page probe + 4-page wave, no third wave dispatched');
+    assert.equal(market.ath, 60000);
+    assert.equal(market.athLastUpdate, 0);
+  });
+
+  it('ignores speculative errors on older pages after an earlier page in the same wave ends history', async () => {
+    const all = history(650, 400); // spans 3 pages (0, 1, 2); page 3 is empty
+    const { update, market, calls } = make((start, end, call) => {
+      if (call === 5) throw new Error('timestamp before listing');
+      return inRange(all, start, end);
+    });
+    await update();
+    assert.equal(calls(), 6);
+    assert.equal(market.ath, 126000);
+    assert.ok(market.athLastUpdate > 0);
+  });
 });

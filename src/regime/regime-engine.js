@@ -1486,29 +1486,52 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // 300 days is the most every exchange returns per request (Crypto.com's cap).
       const pageSec = 300 * 24 * 60 * 60;
       const maxPages = 20;
+      const initialWaveSize = 2;
+      const waveSize = 4;
 
       const allCandles = [];
       let endSec = Math.floor(now / 1000);
       let oldestMs = Infinity;
       let failed = false;
 
-      for (let page = 0; page < maxPages; page++) {
-        const startSec = endSec - pageSec;
-        const batch = await adapter.getCandles(productId, startSec, endSec, 'ONE_DAY').catch(err => {
-          logger.warn(`⚠️ [${exchange}] Failed to fetch ATH data, retrying on the next metrics update: ${err.message}`, { error: err.message });
-          failed = true;
-          return null;
-        });
+      let page = 0;
+      while (page < maxPages) {
+        const currentWaveSize = Math.min(page === 0 ? initialWaveSize : waveSize, maxPages - page);
+        const waveWindows = [];
+        for (let i = 0; i < currentWaveSize; i++) {
+          const startSec = endSec - pageSec;
+          waveWindows.push({ startSec, endSec });
+          endSec = startSec;
+        }
+        page += currentWaveSize;
 
-        // A short page is not the end of the history; only a page with nothing
-        // older is. Gemini returns the same candles for every range.
-        const batchOldestMs = Math.min(...(batch || []).map(c => c.timestamp));
-        if (!batch?.length || !(batchOldestMs < oldestMs)) break;
-        allCandles.push(...batch);
-        oldestMs = batchOldestMs;
+        const waveResults = await Promise.all(
+          waveWindows.map(({ startSec, endSec: winEndSec }) =>
+            adapter.getCandles(productId, startSec, winEndSec, 'ONE_DAY')
+              .then(batch => ({ batch, err: null }), err => ({ batch: null, err }))
+          )
+        );
 
-        // Move window back in time for next batch
-        endSec = startSec;
+        let done = false;
+        for (const { batch, err } of waveResults) {
+          if (err) {
+            logger.warn(`⚠️ [${exchange}] Failed to fetch ATH data, retrying on the next metrics update: ${err.message}`, { error: err.message });
+            failed = true;
+            done = true;
+            break;
+          }
+
+          // A short page is not the end of the history; only a page with nothing
+          // older is. Gemini returns the same candles for every range.
+          const batchOldestMs = Math.min(...(batch || []).map(c => c.timestamp));
+          if (!batch?.length || !(batchOldestMs < oldestMs)) {
+            done = true;
+            break;
+          }
+          allCandles.push(...batch);
+          oldestMs = batchOldestMs;
+        }
+        if (done) break;
       }
 
       // One malformed candle must not turn the whole maximum into NaN.

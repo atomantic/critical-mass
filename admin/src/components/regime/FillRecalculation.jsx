@@ -1,6 +1,7 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { memo, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
@@ -83,35 +84,48 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-2 text-xs mb-3">
-            <div className="text-gray-400">Field</div>
-            <div className="text-gray-400">Before</div>
-            <div className="text-gray-400">After</div>
-
-            <div className="text-gray-300">Cycles</div>
-            <div className="text-gray-400">{recalcPreview.changes?.cyclesCompleted?.before}</div>
-            <div className={recalcPreview.changes?.cyclesCompleted?.before !== recalcPreview.changes?.cyclesCompleted?.after ? 'text-yellow-400' : 'text-gray-400'}>
-              {recalcPreview.changes?.cyclesCompleted?.after}
-            </div>
-
-            <div className="text-gray-300">P&L</div>
-            <div className="text-gray-400">{formatMoney(recalcPreview.changes?.realizedPnL?.before)}</div>
-            <div className={recalcPreview.changes?.realizedPnL?.before !== recalcPreview.changes?.realizedPnL?.after ? 'text-yellow-400' : 'text-gray-400'}>
-              {formatMoney(recalcPreview.changes?.realizedPnL?.after)}
-            </div>
-
-            <div className="text-gray-300">{asset} Reserves</div>
-            <div className="text-gray-400">{formatAsset(recalcPreview.changes?.realizedAssetPnL?.before)}</div>
-            <div className={recalcPreview.changes?.realizedAssetPnL?.before !== recalcPreview.changes?.realizedAssetPnL?.after ? 'text-cyan-400' : 'text-gray-400'}>
-              {formatAsset(recalcPreview.changes?.realizedAssetPnL?.after)}
-            </div>
-
-            <div className="text-gray-300">Cycle Buys</div>
-            <div className="text-gray-400">{recalcPreview.changes?.cycleBuys?.before}</div>
-            <div className={recalcPreview.changes?.cycleBuys?.before !== recalcPreview.changes?.cycleBuys?.after ? 'text-yellow-400' : 'text-gray-400'}>
-              {recalcPreview.changes?.cycleBuys?.after}
-            </div>
-          </div>
+          <ScrollableTableRegion aria-label="Recalculate preview comparison" className="mb-3">
+            <table className="w-full text-xs text-left">
+              <caption className="sr-only">Recalculate preview comparison</caption>
+              <thead>
+                <tr className="text-gray-400">
+                  <th scope="col" className="py-1 pr-2 font-normal">Field</th>
+                  <th scope="col" className="py-1 pr-2 font-normal">Before</th>
+                  <th scope="col" className="py-1 font-normal">After</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row" className="py-1 pr-2 font-normal text-gray-300">Cycles</th>
+                  <td className="py-1 pr-2 text-gray-400">{recalcPreview.changes?.cyclesCompleted?.before}</td>
+                  <td className={`py-1 ${recalcPreview.changes?.cyclesCompleted?.before !== recalcPreview.changes?.cyclesCompleted?.after ? 'text-yellow-400' : 'text-gray-400'}`}>
+                    {recalcPreview.changes?.cyclesCompleted?.after}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" className="py-1 pr-2 font-normal text-gray-300">P&L</th>
+                  <td className="py-1 pr-2 text-gray-400">{formatMoney(recalcPreview.changes?.realizedPnL?.before)}</td>
+                  <td className={`py-1 ${recalcPreview.changes?.realizedPnL?.before !== recalcPreview.changes?.realizedPnL?.after ? 'text-yellow-400' : 'text-gray-400'}`}>
+                    {formatMoney(recalcPreview.changes?.realizedPnL?.after)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" className="py-1 pr-2 font-normal text-gray-300">{asset} Reserves</th>
+                  <td className="py-1 pr-2 text-gray-400">{formatAsset(recalcPreview.changes?.realizedAssetPnL?.before)}</td>
+                  <td className={`py-1 ${recalcPreview.changes?.realizedAssetPnL?.before !== recalcPreview.changes?.realizedAssetPnL?.after ? 'text-cyan-400' : 'text-gray-400'}`}>
+                    {formatAsset(recalcPreview.changes?.realizedAssetPnL?.after)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" className="py-1 pr-2 font-normal text-gray-300">Cycle Buys</th>
+                  <td className="py-1 pr-2 text-gray-400">{recalcPreview.changes?.cycleBuys?.before}</td>
+                  <td className={`py-1 ${recalcPreview.changes?.cycleBuys?.before !== recalcPreview.changes?.cycleBuys?.after ? 'text-yellow-400' : 'text-gray-400'}`}>
+                    {recalcPreview.changes?.cycleBuys?.after}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </ScrollableTableRegion>
 
           {recalcPreview.cycleDetails?.length > 0 && (
             <div className="mb-3">

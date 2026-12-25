@@ -16,14 +16,44 @@ const { buildStoppedRegimeStatus } = require('../regime/regime-status');
 const dryRunState = require('../engine/dry-run-state');
 const { getCachedFillLedger } = require('../ledger/fill-ledger');
 const { DATA_DIR } = require('../config/paths');
-const { readJSON, writeJSON, fundKey } = require('../shared-utils');
+const { readJSON, createAsyncJsonWriter, fundKey } = require('../shared-utils');
 
 /** Summary baselines (`funds`) and quiet-hours messages (`held`, `heldDropped`). */
 const STATE_FILE = path.join(DATA_DIR, 'notifier-state.json');
 
-const readNotifierState = () => readJSON(STATE_FILE, {});
-/** @param {Object} patch - Top-level keys to replace */
-const updateNotifierState = (patch) => writeJSON(STATE_FILE, { ...readNotifierState(), ...patch });
+/** @type {Record<string, any> | null} */
+let cachedNotifierState = null;
+
+const notifierStateWriter = createAsyncJsonWriter({
+  labelPrefix: 'notifier-state',
+});
+
+/** @returns {Record<string, any>} */
+const readNotifierState = () => {
+  if (cachedNotifierState === null) {
+    const loaded = readJSON(STATE_FILE, {});
+    cachedNotifierState = loaded && typeof loaded === 'object' && !Array.isArray(loaded) ? loaded : {};
+  }
+  return cachedNotifierState;
+};
+
+/**
+ * @param {Record<string, any>} patch - Top-level keys to replace
+ * @param {{ onError?: (err: Error, filepath: string) => void }} [options]
+ */
+const updateNotifierState = (patch, options) => {
+  const nextState = { ...readNotifierState(), ...patch };
+  cachedNotifierState = nextState;
+  notifierStateWriter.enqueue(STATE_FILE, nextState, options);
+};
+
+/** Wait for any queued or in-flight notifier-state write to settle on disk. */
+const flushNotifierState = () => notifierStateWriter.flush(STATE_FILE);
+
+/** Clear the in-memory notifier-state cache so the next read reloads from disk. */
+const resetNotifierStateCache = () => {
+  cachedNotifierState = null;
+};
 
 /**
  * Characters reserved by Telegram's legacy Markdown parse_mode. Trade event
@@ -193,11 +223,15 @@ const buildDailySummary = async ({ requestStatus, logger }) => {
 
   return {
     lines: sections.flat(),
-    commit: () => updateNotifierState({ funds: baselines }),
+    commit: () => updateNotifierState({ funds: baselines }, {
+      onError: (err) => logger.warn(`⚠️ 📨 Could not save daily summary baselines: ${err.message}`, {
+        action: 'daily-summary', error: err.message,
+      }),
+    }),
   };
 };
 
 module.exports = {
   buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown,
-  readNotifierState, updateNotifierState, STATE_FILE,
+  readNotifierState, updateNotifierState, flushNotifierState, resetNotifierStateCache, STATE_FILE,
 };

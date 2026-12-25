@@ -242,7 +242,7 @@ describe('ContractSetup save feedback', () => {
   it('keeps the Saved confirmation on success', async () => {
     mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
     render(<ContractSetup />)
-    const status = screen.getAllByRole('status').at(-1)
+    const status = screen.getAllByRole('status').filter(el => !el.hasAttribute('data-route-announcer')).at(-1)
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.textContent).toBe('')
 

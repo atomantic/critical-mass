@@ -356,7 +356,7 @@ function TradeHistory() {
       {!loaded ? (
         !loadError && <LoadingState message="Loading trades..." className="text-xs text-center py-4" />
       ) : trades.length > 0 ? (
-        <ScrollableTableRegion aria-labelledby={headingId} className="relative max-h-96">
+        <ScrollableTableRegion overflow="both" aria-labelledby={headingId} className="relative max-h-96">
           <table aria-labelledby={headingId} className="w-full text-xs">
             <thead>
               <tr className="text-gray-400 border-b border-gray-700">

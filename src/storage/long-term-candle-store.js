@@ -17,10 +17,16 @@
  */
 
 const fs = require('fs');
-const { atomicWriteSync } = require('./durable-write');
+const { createAsyncJsonWriter } = require('./async-json-writer');
 const path = require('path');
 const { DATA_DIR } = require('../config/paths');
 const { createContextLogger } = require('../logger');
+
+const candleCacheWriter = createAsyncJsonWriter({
+  labelPrefix: 'long-term-candles',
+  space: 0,
+  mode: 0o666,
+});
 
 /**
  * Merge `incoming` candles into `existing`, keyed by timestamp, last-write-wins.
@@ -52,6 +58,7 @@ const storeLogger = (exchange, productId) => createContextLogger({
 
 const SECONDS_PER_DAY = 86400;
 const COINBASE_PAGE_DAYS = 300; // Stay under Coinbase's 350-candle hard limit
+const DAILY_WINDOW_CONCURRENCY = 3;
 
 /**
  * Get the on-disk cache path for a (exchange, productId).
@@ -89,29 +96,40 @@ const loadCache = (exchange, productId) => {
 };
 
 /**
- * Save candles to disk atomically (write tmp + rename).
+ * Save candles to disk atomically via the coalescing async writer (write tmp + rename).
+ * Non-fatal: logs and resolves on write failure so stale cache remains usable.
  * @param {string} exchange
  * @param {string} productId
  * @param {Candle[]} candles
+ * @returns {Promise<void>}
  */
-const saveCache = (exchange, productId, candles) => {
+const saveCache = async (exchange, productId, candles) => {
   const file = cachePath(exchange, productId);
-  const dir = path.dirname(file);
-  try {
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const payload = JSON.stringify({
-      productId,
-      lastUpdate: Date.now(),
-      count: candles.length,
-      candles,
-    });
-    atomicWriteSync(file, payload, { mode: 0o666 });
-  } catch (err) {
+  let logged = false;
+  /** @param {Error} err */
+  const logSaveError = (err) => {
+    if (logged) return;
+    logged = true;
     storeLogger(exchange, productId).warn(`⚠️ 🗓️ [${exchange}] long-term cache save failed for ${productId}: ${err.message}`, {
       action: 'cache-save',
       file,
       error: err.message,
     });
+  };
+  try {
+    candleCacheWriter.enqueue(
+      file,
+      {
+        productId,
+        lastUpdate: Date.now(),
+        count: candles.length,
+        candles,
+      },
+      { onError: logSaveError }
+    );
+    await candleCacheWriter.flush(file);
+  } catch (err) {
+    logSaveError(err instanceof Error ? err : new Error(String(err)));
   }
 };
 
@@ -142,28 +160,56 @@ const dedupeAndSort = (candles) => {
  * @returns {Promise<Candle[]>}
  */
 const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent) => {
-  const out = [];
+  /** @type {Array<{start: number, end: number}>} */
+  const chunks = [];
   let cursor = startSec;
-  while (cursor < endSec && isCurrent()) {
+  while (cursor < endSec) {
     const pageEnd = Math.min(cursor + COINBASE_PAGE_DAYS * SECONDS_PER_DAY, endSec);
-    try {
-      const page = await adapter.getCandles(productId, cursor, pageEnd, 'ONE_DAY');
-      if (Array.isArray(page) && page.length) {
-        out.push(...page);
-      }
-    } catch (err) {
-      storeLogger(adapter?.name, productId).warn(`⚠️ 🗓️ long-term page fetch failed (${cursor}→${pageEnd}): ${err.message}`, {
-        action: 'page-fetch',
-        startSec: cursor,
-        endSec: pageEnd,
-        error: err.message,
-      });
-      // Bail on this window — return whatever we have so far
-      break;
-    }
+    chunks.push({ start: cursor, end: pageEnd });
     cursor = pageEnd;
   }
-  return out;
+  if (!chunks.length || !isCurrent()) return [];
+
+  /** @type {Array<Candle[]|undefined>} */
+  const results = new Array(chunks.length);
+  let nextIndex = 0;
+  let firstFailedIndex = chunks.length;
+  const workerCount = Math.min(DAILY_WINDOW_CONCURRENCY, chunks.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async (_, workerIdx) => {
+    // Yield a microtask for secondary workers so a synchronous stop() right after
+    // start() cancels queued pages before they dispatch.
+    if (workerIdx > 0) await Promise.resolve();
+    while (nextIndex < firstFailedIndex && isCurrent()) {
+      const idx = nextIndex++;
+      const { start, end } = chunks[idx];
+      try {
+        const page = await adapter.getCandles(productId, start, end, 'ONE_DAY');
+        if (Array.isArray(page) && page.length) {
+          results[idx] = page;
+        }
+      } catch (err) {
+        if (idx < firstFailedIndex) firstFailedIndex = idx;
+        storeLogger(adapter?.name, productId).warn(`⚠️ 🗓️ long-term page fetch failed (${start}→${end}): ${err.message}`, {
+          action: 'page-fetch',
+          startSec: start,
+          endSec: end,
+          error: err.message,
+        });
+        // Bail on launching further pages — only the contiguous prefix before the
+        // first failed chunk is merged so no multi-hundred-day gap is persisted.
+        break;
+      }
+    }
+  }));
+
+  /** @type {Candle[]} */
+  const out = [];
+  for (let i = 0; i < firstFailedIndex; i++) {
+    const page = results[i];
+    if (page) out.push(...page);
+  }
+  return dedupeAndSort(out);
 };
 
 /**
@@ -299,7 +345,7 @@ const createLongTermCandleStore = (exchange, adapter, productId, options = {}) =
       const beforeCount = candles.length;
       candles = dedupeAndSort([...candles, ...fetched]);
       trim();
-      saveCache(exchange, productId, candles);
+      await saveCache(exchange, productId, candles);
       const added = candles.length - beforeCount;
       lastRefresh = Date.now();
       logger.info(`ℹ️ 🗓️ [${exchange}] long-term refresh ${productId}: +${added} candles (total=${candles.length}, ${lookbackDays}d window)`, {

@@ -118,7 +118,7 @@ const createEngineStopAllHandler = ({
       });
       // A stale stopped-fund ledger or manual-trade store must never persist
       // over the restored generation on the first request after the window.
-      if (result.success) clearCaches();
+      if (result.success) await clearCaches();
       return result;
     }).then(result => {
       pending = null;

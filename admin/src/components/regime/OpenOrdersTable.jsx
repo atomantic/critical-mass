@@ -2,6 +2,7 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import IconButton from '../ui/IconButton'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
@@ -128,7 +129,7 @@ function OpenOrdersTable({
   const hasHoldback = sellOrders.some(o => Number.isFinite(o.estHoldback))
 
   return (
-    <div className="overflow-x-auto">
+    <div>
       {openFillsTruncated && <p className="text-xs text-gray-400 mb-2">Open order buy details exceed the display limit; estimates use position and order data.</p>}
       <div className="space-y-4">
       {/* Sell Orders Table */}
@@ -139,7 +140,9 @@ function OpenOrdersTable({
           {sellOrders.length > 0 && uncoveredCount > 0 && ' · '}
           {uncoveredCount > 0 && <span className="text-red-400">{plural(uncoveredCount, 'body', 'bodies')} without a sell order</span>}
         </div>
+        <ScrollableTableRegion aria-label="Open sell orders">
         <table className="w-full text-sm">
+        <caption className="sr-only">Open sell orders</caption>
         <thead>
           <tr className="text-gray-400 text-xs border-b border-gray-700">
             <th scope="col" className="text-left py-2 pr-1 w-6"><span className="sr-only">Details</span></th>
@@ -362,6 +365,7 @@ function OpenOrdersTable({
         </tfoot>
         )}
       </table>
+      </ScrollableTableRegion>
       </div>
       )}
 
@@ -369,7 +373,8 @@ function OpenOrdersTable({
       {entryOrders.length > 0 && (
       <div>
         <div className="text-xs text-gray-400 mb-1">{plural(entryOrders.length, 'entry order')}</div>
-        <div className="overflow-x-auto"><table className="w-full text-sm">
+        <ScrollableTableRegion aria-label="Open entry orders"><table className="w-full text-sm">
+        <caption className="sr-only">Open entry orders</caption>
         <thead>
           <tr className="text-gray-400 text-xs border-b border-gray-700">
             <th scope="col" className="text-left py-2 pr-2">Order ID</th>
@@ -394,7 +399,7 @@ function OpenOrdersTable({
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </table></ScrollableTableRegion>
       </div>
       )}
       </div>
