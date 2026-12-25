@@ -76,10 +76,22 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     ...Object.keys(EXCHANGE_FORMATS),
   ]))
   const initialExchange = exchangeNames[0]
-  const [exchange, setExchange] = useState(initialExchange)
-  const [pair, setPair] = useState(EXCHANGE_FORMATS[initialExchange]?.defaultPair || '')
-  const [totalAllocation, setTotalAllocation] = useState('5000')
-  const [dryRun, setDryRun] = useState(true)
+  const [initialValues] = useState(() => ({
+    exchange: initialExchange,
+    pair: EXCHANGE_FORMATS[initialExchange]?.defaultPair || '',
+    totalAllocation: '5000',
+    dryRun: true,
+  }))
+  const [exchange, setExchange] = useState(initialValues.exchange)
+  const [pair, setPair] = useState(initialValues.pair)
+  const [totalAllocation, setTotalAllocation] = useState(initialValues.totalAllocation)
+  const [dryRun, setDryRun] = useState(initialValues.dryRun)
+  const isDirty = (
+    exchange !== initialValues.exchange ||
+    pair !== initialValues.pair ||
+    totalAllocation !== initialValues.totalAllocation ||
+    dryRun !== initialValues.dryRun
+  )
   const submittingRef = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -155,7 +167,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   }
 
   return (
-    <ModalDialog onClose={onClose} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting}>
+    <ModalDialog onClose={onClose} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting} dirty={isDirty}>
       <h2 id="add-fund-title" className="text-lg font-bold text-white mb-4">Add Fund</h2>
       <p id="add-fund-description" className="text-sm text-gray-400 mb-4">
         Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.

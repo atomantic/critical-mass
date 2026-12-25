@@ -14,6 +14,7 @@ import SaveBar from './ui/SaveBar'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
+import { useUnsavedChanges } from '../lib/routerContext'
 
 const EXCHANGE_DISPLAY_NAMES = { coinbase: 'Coinbase', gemini: 'Gemini', cryptocom: 'Crypto.com' }
 
@@ -201,6 +202,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   // A partial draft must never silently fall back to the saved credentials.
   const hasTypedKeys = config.fields.some(f => keys[f.key]?.trim())
   const canTest = hasTypedKeys ? hasAllFields : configured
+  useUnsavedChanges(hasTypedKeys || saving)
 
   const handleDiscard = () => {
     if (writePendingRef.current) return

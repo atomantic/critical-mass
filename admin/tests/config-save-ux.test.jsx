@@ -306,26 +306,116 @@ describe('config save response handling', () => {
   })
 
   it.each([
-    ['manual', 400, { errors: ['kFactor: must be >= 0.2', 'minIntervalMs: must be >= 30000'] }, 'k Factor: must be >= 0.2; Min Interval: must be >= 30000', 'error', false],
-    ['suggested', 400, { errors: ['kFactor: must be >= 0.2', 'minIntervalMs: must be >= 30000'] }, 'k Factor: must be >= 0.2; Min Interval: must be >= 30000', 'error', false],
+    [400, { errors: ['kFactor: must be >= 0.2', 'minIntervalMs: must be >= 30000'] }, 'k Factor: must be >= 0.2; Min Interval: must be >= 30000', 'error', false],
     // Saved but not applied: the saved level must be refetched so the control shows it.
-    ['manual', 503, { persisted: true, applied: false, error: 'Saved, but engine unavailable. Restart required.' }, 'Saved, but engine unavailable. Restart required.', 'warning', true],
-    ['suggested', 503, { persisted: true, applied: false, error: 'Saved, but engine unavailable. Restart required.' }, 'Saved, but engine unavailable. Restart required.', 'warning', true],
-  ])('shows %s aggressiveness save reasons for HTTP %s', async (mode, status, body, message, type, refresh) => {
+    [503, { persisted: true, applied: false, error: 'Saved, but engine unavailable. Restart required.' }, 'Saved, but engine unavailable. Restart required.', 'warning', true],
+  ])('shows suggested aggressiveness save reasons for HTTP %s', async (status, body, message, type, refresh) => {
     stubSave(status, body)
     const props = { config: { aggressiveness: 'moderate' }, exchange: 'coinbase', pairQuery: '', presets: { conservative: { kFactor: 0.8 } }, onConfigUpdate: vi.fn(), addToast: vi.fn() }
-    if (mode === 'manual') {
-      render(<AggressivenessControl {...props} />)
-      fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
-      expect(screen.getByText('k Factor')).toBeTruthy()
-      expect(screen.getByText('Min Interval')).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Apply Conservative' }))
-    } else {
-      render(<LongTermBiasPanel {...props} aggressiveness={{ active: true, used: 0.5, recommendation: { level: 'conservative', reason: 'Conservative: the long-term trend is down' } }} />)
-      fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Conservative)' }))
-    }
+    render(<LongTermBiasPanel {...props} aggressiveness={{ active: true, used: 0.5, recommendation: { level: 'conservative', reason: 'Conservative: the long-term trend is down' } }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Conservative)' }))
     await waitFor(() => expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type, message })))
     expect(props.onConfigUpdate).toHaveBeenCalledTimes(refresh ? 1 : 0)
+  })
+
+  it('stages aggressiveness presets with manual regime edits, saves them in one payload, and reverts both on Discard', async () => {
+    const presets = {
+      conservative: { kFactor: 0.8, minIntervalMs: 180000, maxIntervalMs: 7200000, entryOffsetBps: 25, entryOffsetUpBps: 13, entryOffsetDownBps: 38, orderStaleMs: 300000, cautionScale: 0.15, trendScale: 0, mergeProximityScale: 0.5 },
+      moderate: { kFactor: 0.55, minIntervalMs: 120000, maxIntervalMs: 1800000, entryOffsetBps: 15, entryOffsetUpBps: 8, entryOffsetDownBps: 22, orderStaleMs: 240000, cautionScale: 0.6, trendScale: 0.2, mergeProximityScale: 0.65 },
+      aggressive: { kFactor: 0.4, minIntervalMs: 60000, maxIntervalMs: 900000, entryOffsetBps: 10, entryOffsetUpBps: 5, entryOffsetDownBps: 15, orderStaleMs: 180000, cautionScale: 0.75, trendScale: 0.35, mergeProximityScale: 0.8 },
+      maximum: { kFactor: 0.25, minIntervalMs: 30000, maxIntervalMs: 600000, entryOffsetBps: 5, entryOffsetUpBps: 3, entryOffsetDownBps: 10, orderStaleMs: 120000, cautionScale: 0.9, trendScale: 0.5, mergeProximityScale: 0.9 },
+    }
+    const baseConfig = {
+      productId: 'BTC-USDC',
+      dryRun: true,
+      regime: {
+        baseSizeUsdc: 50,
+        aggressiveness: 'conservative',
+        aggressivenessAutoFollow: true,
+        ...presets.conservative,
+      },
+    }
+    const puts = []
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => {
+      if (options.method === 'PUT') {
+        const body = JSON.parse(options.body)
+        puts.push(body)
+        return response(200, {
+          success: true,
+          applied: true,
+          config: { ...baseConfig, regime: { ...baseConfig.regime, ...body.regime } },
+        })
+      }
+      return response(200, { presets })
+    })
+
+    await renderFundConfig(render, baseConfig)
+
+    // Edit a manual regime field and stage Moderate preset
+    const baseSizeInput = screen.getByLabelText('Base Size (USDC)')
+    fireEvent.change(baseSizeInput, { target: { value: '75' } })
+    fireEvent.blur(baseSizeInput)
+    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
+
+    expect(puts).toHaveLength(0)
+    expect(screen.getByText('Preset:').textContent).toContain('Moderate (staged)')
+    expect(screen.getByText('Auto-follow:').textContent).toContain('Off')
+    expect(screen.getByText('Staged in draft. Click Save Configuration above to apply all changes together.')).toBeTruthy()
+    expect(screen.getByLabelText('k Factor (ATR mult)').value).toBe('0.55')
+    expect(baseSizeInput.value).toBe('75')
+
+    // Discard reverts both the preset and the manual edit
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(baseSizeInput.value).toBe('50')
+    expect(screen.getByLabelText('k Factor (ATR mult)').value).toBe('0.8')
+    expect(screen.getByText('Auto-follow:').textContent).toContain('On')
+    expect(screen.getByText('Preset:').textContent).not.toContain('(staged)')
+
+    // Edit and stage again, then Save Configuration in one combined payload
+    fireEvent.change(baseSizeInput, { target: { value: '80' } })
+    fireEvent.blur(baseSizeInput)
+    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
+
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({
+      regime: {
+        baseSizeUsdc: 80,
+        aggressiveness: 'moderate',
+        aggressivenessAutoFollow: false,
+        ...presets.moderate,
+      },
+    })
+  })
+
+  it('clears stale fieldErrors on preset keys when a preset is staged', async () => {
+    const presets = {
+      conservative: { kFactor: 0.8, minIntervalMs: 180000, maxIntervalMs: 7200000, entryOffsetBps: 25, entryOffsetUpBps: 13, entryOffsetDownBps: 38, orderStaleMs: 300000, cautionScale: 0.15, trendScale: 0, mergeProximityScale: 0.5 },
+      moderate: { kFactor: 0.55, minIntervalMs: 120000, maxIntervalMs: 1800000, entryOffsetBps: 15, entryOffsetUpBps: 8, entryOffsetDownBps: 22, orderStaleMs: 240000, cautionScale: 0.6, trendScale: 0.2, mergeProximityScale: 0.65 },
+    }
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => {
+      if (options.method === 'PUT') {
+        return response(400, { errors: ['regime.kFactor: must be >= 0.2'] })
+      }
+      return response(200, { presets })
+    })
+
+    await renderFundConfig(render, {
+      productId: 'BTC-USDC',
+      regime: { aggressiveness: 'conservative', ...presets.conservative },
+    })
+
+    const kFactorInput = screen.getByLabelText('k Factor (ATR mult)')
+    fireEvent.change(kFactorInput, { target: { value: '0.1' } })
+    fireEvent.blur(kFactorInput)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
+    await waitFor(() => expect(kFactorInput.getAttribute('aria-invalid')).toBe('true'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
+    expect(kFactorInput.getAttribute('aria-invalid')).toBeNull()
   })
 
   it('previews all 10 aggressiveness parameters and highlights every changed value', () => {

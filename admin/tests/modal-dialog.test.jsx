@@ -142,3 +142,67 @@ it('supports optional ariaLabel and fullscreen layout without padding or outer s
   act(() => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); dialog.close() })
   expect(onClose).toHaveBeenCalledTimes(1)
 })
+
+it('prompts before closing on Escape or backdrop click when dirty is true', () => {
+  const onClose = vi.fn()
+  function DirtyHost() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Open Dirty</button>
+        {open && (
+          <ModalDialog labelledBy="dirty-title" dirty onClose={() => { onClose(); setOpen(false) }}>
+            <h2 id="dirty-title">Edit Form</h2>
+            <input aria-label="Field" defaultValue="edited" />
+          </ModalDialog>
+        )}
+      </>
+    )
+  }
+
+  render(<DirtyHost />)
+  const invoker = screen.getByRole('button', { name: 'Open Dirty' })
+  invoker.focus()
+  fireEvent.click(invoker)
+  const formDialog = screen.getByRole('dialog', { name: 'Edit Form' })
+
+  // Escape intercepts and shows Discard Unsaved Changes?
+  const cancelEvent = new Event('cancel', { cancelable: true })
+  act(() => { formDialog.dispatchEvent(cancelEvent) })
+  expect(cancelEvent.defaultPrevented).toBe(true)
+  expect(onClose).not.toHaveBeenCalled()
+  const confirmDialog = screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })
+  expect(document.activeElement).toBe(within(confirmDialog).getByRole('button', { name: 'Keep Editing' }))
+
+  // Keep Editing dismisses confirmation and keeps the parent modal open
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Keep Editing' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: 'Edit Form' })).toBe(formDialog)
+  expect(onClose).not.toHaveBeenCalled()
+
+  // Backdrop click also opens confirmation
+  fireEvent.click(formDialog)
+  const backdropConfirm = screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })
+  expect(onClose).not.toHaveBeenCalled()
+
+  // Discard Changes closes the parent modal and restores focus
+  fireEvent.click(within(backdropConfirm).getByRole('button', { name: 'Discard Changes' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(invoker)
+})
+
+it('reopens a dirty ModalDialog and prompts if a second Escape fires close directly', () => {
+  const onClose = vi.fn()
+  render(
+    <ModalDialog labelledBy="dirty-close-title" dirty onClose={onClose}>
+      <h2 id="dirty-close-title">Dirty Modal</h2>
+    </ModalDialog>,
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Dirty Modal' })
+  const showModal = vi.spyOn(dialog, 'showModal')
+  act(() => { dialog.open = false; dialog.dispatchEvent(new Event('close')) })
+  expect(showModal).toHaveBeenCalledTimes(1)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+})

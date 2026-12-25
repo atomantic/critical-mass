@@ -5,6 +5,7 @@ import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { FormInput } from './ui/FormControls'
 import { useState } from 'react'
 import { Link } from '../lib/router'
+import { useUnsavedChanges } from '../lib/routerContext'
 import { KeyRound, RotateCcw, ScrollText } from './icons'
 import { apiDelete, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
@@ -14,6 +15,7 @@ export default function GatewayAccess() {
   const [confirm, setConfirm] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [saving, setSaving] = useState(false)
+  useUnsavedChanges(Boolean(currentPassword || password || confirm || saving))
   // Field validation and credential rejections stay inline; transport/server failures use toasts.
   const [fieldErrors, setFieldErrors] = useState({})
   const notify = useNotify()
