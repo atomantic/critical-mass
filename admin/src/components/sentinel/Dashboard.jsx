@@ -9,16 +9,16 @@ import Card from '../ui/Card'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
-import { useOwnedResource } from '../../hooks/useOwnedResource'
-import { completePagedItems } from '../../utils/pagedList.mjs'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
+import { useSentinelContext } from './SentinelContext'
+import SentinelProvider from './SentinelProvider'
 import {
   sentinel as sentinelSection,
   SENTINEL_POLL_INTERVAL_BOUNDS,
@@ -192,9 +192,20 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
   )
 }
 
-const SENTINEL_EVENTS = ['sentinel:alert', 'sentinel:status']
-
-export default function SentinelDashboard() {
+function SentinelDashboardContent() {
+  const {
+    status,
+    statusError,
+    reloadStatus: fetchStatus,
+    setStatus,
+    invalidateStatus,
+    allAlerts,
+    alertsError,
+    reloadAlerts: fetchAlerts,
+    setAlerts,
+    registerDashboard,
+    subscribeStatusData,
+  } = useSentinelContext()
   const connected = useRealtimeConnection()
   const [filter, setFilter] = useState('all')
   const [polling, setPolling] = useState(false)
@@ -215,40 +226,22 @@ export default function SentinelDashboard() {
   const [newFeedUrl, setNewFeedUrl] = useState('')
   const [dismissingIds, setDismissingIds] = useState(() => new Set())
 
-  const { data: status, error: statusError, reload: fetchStatus, setData: setStatus, invalidate: invalidateStatus } = useOwnedResource(async options => {
-    const result = await apiGet('/api/sentinel/status', options)
-    return { ...result, ok: result.ok && Array.isArray(result.data?.config?.feeds) }
-  }, {
-    key: '/api/sentinel/status',
-    events: SENTINEL_EVENTS,
-    rooms: ['sentinel'],
-    minIntervalMs: 2000,
-    errorMessage: 'Could not load Sentinel status.',
-    onData: data => {
-      confirmedConfig.current = data.config
-      if (configReadbackRequired.current) {
-        configReadbackRequired.current = false
-        setConfigUncertain(false)
-      }
-    },
-  })
-  // The severity filter is applied client-side, so changing it never refetches.
-  const alertsUrl = '/api/sentinel/alerts'
-  const { data: allAlerts, error: alertsError, reload: fetchAlerts, setData: setAlerts } = useOwnedResource(async options => {
-    const result = await apiGet(alertsUrl, options)
-    if (!result.ok || !Array.isArray(result.data?.items)) return { ...result, ok: false }
-    try {
-      return { ok: true, data: await completePagedItems(alertsUrl, result.data, options) }
-    } catch {
-      return { ok: false }
+  useLayoutEffect(() => registerDashboard(), [registerDashboard])
+
+  useEffect(() => {
+    if (status?.config && !configReadbackRequired.current) {
+      confirmedConfig.current = status.config
     }
-  }, {
-    key: alertsUrl,
-    events: SENTINEL_EVENTS,
-    rooms: ['sentinel'],
-    minIntervalMs: 2000,
-    errorMessage: 'Could not load alerts.',
-  })
+  }, [status])
+
+  useEffect(() => subscribeStatusData(data => {
+    confirmedConfig.current = data.config
+    if (configReadbackRequired.current) {
+      configReadbackRequired.current = false
+      setConfigUncertain(false)
+    }
+  }), [subscribeStatusData])
+
   const alerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
@@ -264,9 +257,17 @@ export default function SentinelDashboard() {
   const handleForcePoll = async () => {
     setPolling(true)
     try {
-      if (await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))) {
+      const pollData = await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))
+      if (pollData) {
         await fetchAlerts()
-        await fetchStatus()
+        const hasStatusFields = typeof pollData === 'object' && pollData !== null
+          && (typeof pollData.running === 'boolean' || typeof pollData.pollCount === 'number' || typeof pollData.totalAlerts === 'number')
+        if (status && hasStatusFields) {
+          const { success: _success, acquisition: _acquisition, config: _config, ...pollStatus } = pollData
+          setStatus(prev => (prev ? { ...prev, ...pollStatus, config: prev.config } : prev))
+        } else {
+          await fetchStatus()
+        }
       }
     } finally {
       setPolling(false)
@@ -370,14 +371,19 @@ export default function SentinelDashboard() {
 
   const requestClearAll = async () => {
     if (loadingClearCounts) return
-    setLoadingClearCounts(true)
     setConfirmationError('')
     // Clear deletes every severity, so count the unfiltered collection.
+    // Reuse loaded `allAlerts` when available and current; fall back to a fresh
+    // fetch if alerts are missing or the latest refresh failed.
+    if (Array.isArray(allAlerts) && !alertsError) {
+      setConfirmation({ kind: 'alerts', count: allAlerts.length, active: allAlerts.filter(alert => !alert.dismissed).length })
+      return
+    }
+    setLoadingClearCounts(true)
     try {
-      const { ok, data } = await apiGet('/api/sentinel/alerts')
-      if (!ok) throw new Error('Unable to load alerts. Please try again.')
-      const all = await completePagedItems('/api/sentinel/alerts', data)
-      setConfirmation({ kind: 'alerts', count: all.length, active: all.filter(alert => !alert.dismissed).length })
+      const refreshed = await fetchAlerts()
+      if (!Array.isArray(refreshed)) throw new Error('Unable to load alerts. Please try again.')
+      setConfirmation({ kind: 'alerts', count: refreshed.length, active: refreshed.filter(alert => !alert.dismissed).length })
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
     } finally {
@@ -645,4 +651,16 @@ export default function SentinelDashboard() {
       </Card>
     </div>
   )
+}
+
+export default function SentinelDashboard() {
+  const context = useSentinelContext()
+  if (!context) {
+    return (
+      <SentinelProvider isSentinelRoute>
+        <SentinelDashboardContent />
+      </SentinelProvider>
+    )
+  }
+  return <SentinelDashboardContent />
 }

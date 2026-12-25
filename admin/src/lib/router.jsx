@@ -12,19 +12,56 @@ const readLocation = () => {
   return { pathname, search, hash }
 }
 
+const TRANSIENT_TITLES = /^loading(?:\.{3}|…)?$/i
+
 export function BrowserRouter({ children }) {
   const [location, setLocation] = useState(readLocation)
+  const [routeAnnouncement, setRouteAnnouncement] = useState('')
 
   const blockers = useRef(new Set())
   const historyIndex = useRef(null)
   const restoreHistory = useRef(null)
   const acceptedHistoryIndex = useRef(null)
+  const currentPathname = useRef(location.pathname)
+  const awaitingAnnouncement = useRef(false)
+  const announcementFrame = useRef(null)
   const [pendingNavigation, setPendingNavigation] = useState(null)
   const registerUnsavedChanges = useCallback(() => {
     const token = {}
     blockers.current.add(token)
     return () => blockers.current.delete(token)
   }, [])
+
+  const cancelPendingAnnouncement = useCallback(() => {
+    if (announcementFrame.current !== null) {
+      window.cancelAnimationFrame(announcementFrame.current)
+      announcementFrame.current = null
+    }
+  }, [])
+
+  const commitLocation = useCallback((nextLocation) => {
+    if (nextLocation.pathname !== currentPathname.current) {
+      currentPathname.current = nextLocation.pathname
+      awaitingAnnouncement.current = true
+      cancelPendingAnnouncement()
+      setRouteAnnouncement('')
+    }
+    setLocation(nextLocation)
+  }, [cancelPendingAnnouncement])
+
+  const announceRoute = useCallback((title) => {
+    if (!awaitingAnnouncement.current) return
+    const resolved = typeof title === 'string' ? title.trim() : ''
+    if (!resolved || TRANSIENT_TITLES.test(resolved)) return
+    awaitingAnnouncement.current = false
+    cancelPendingAnnouncement()
+    announcementFrame.current = window.requestAnimationFrame(() => {
+      announcementFrame.current = null
+      setRouteAnnouncement(resolved)
+    })
+  }, [cancelPendingAnnouncement])
+
+  useEffect(() => cancelPendingAnnouncement, [cancelPendingAnnouncement])
 
   useEffect(() => {
     const history = window.history
@@ -52,11 +89,11 @@ export function BrowserRouter({ children }) {
         return
       }
       historyIndex.current = index ?? 0
-      setLocation(readLocation())
+      commitLocation(readLocation())
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [])
+  }, [commitLocation])
 
   const navigate = useCallback((to, { replace = false, onNavigate, skipBlocker = false } = {}) => {
     if (typeof to === 'number') {
@@ -70,17 +107,29 @@ export function BrowserRouter({ children }) {
       const index = (historyIndex.current ?? 0) + (replace ? 0 : 1)
       window.history[replace ? 'replaceState' : 'pushState']({ criticalMassIndex: index }, '', to)
       historyIndex.current = index
-      setLocation(readLocation())
+      commitLocation(readLocation())
       onNavigate?.()
     }
     if (!skipBlocker && changesUrl && blockers.current.size > 0) setPendingNavigation(() => commit)
     else commit()
-  }, [])
+  }, [commitLocation])
 
-  const value = useMemo(() => ({ location, navigate, registerUnsavedChanges }), [location, navigate, registerUnsavedChanges])
+  const value = useMemo(
+    () => ({ location, navigate, registerUnsavedChanges, announceRoute }),
+    [location, navigate, registerUnsavedChanges, announceRoute],
+  )
   return (
     <RouterContext value={value}>
       {children}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        data-route-announcer=""
+      >
+        {routeAnnouncement}
+      </div>
       {pendingNavigation && (
         <ConfirmDialog
           title="Discard Unsaved Changes?"

@@ -258,6 +258,80 @@ describe('createLongTermCandleStore', () => {
     // pagination loop), not three times
     assert.ok(calls <= 2, `expected ≤2 adapter calls for 3 concurrent refreshes, got ${calls}`);
   });
+
+  it('refresh() fetches multi-page 300-day windows with bounded concurrency 3', async () => {
+    let calls = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const adapter = {
+      getCandles: async (_product, start) => {
+        calls++;
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+        return [{
+          timestamp: (start + 86400) * 1000,
+          open: 100,
+          high: 110,
+          low: 90,
+          close: 105,
+          volume: 10,
+        }];
+      },
+    };
+    const store = createLongTermCandleStore(TEST_EXCHANGE, adapter, TEST_PRODUCT, { lookbackDays: 1100 });
+    await store.refresh();
+    assert.equal(calls, 4, '1100 days requires 4 chunks of 300 days');
+    assert.equal(maxInFlight, 3, 'bounded concurrency of 3 (fails if serial or unbounded)');
+    const out = store.getCandles();
+    assert.equal(out.length, 4);
+    for (let i = 1; i < out.length; i++) {
+      assert.ok(out[i].timestamp > out[i - 1].timestamp, 'merged candles sorted oldest-first');
+    }
+  });
+
+  it('refresh() stops launching queued chunks after a page error and keeps only the contiguous prefix', async (t) => {
+    t.mock.method(Date, 'now', () => Date.UTC(2026, 8, 9, 12));
+    let calls = 0;
+    let failChunk2 = true;
+    /** @type {number[]} */
+    const chunkStarts = [];
+    const adapter = {
+      getCandles: async (_product, start) => {
+        const call = ++calls;
+        chunkStarts.push(start);
+        if (failChunk2 && call === 2) {
+          await new Promise((r) => setTimeout(r, 10));
+          throw new Error('503 page error');
+        }
+        await new Promise((r) => setTimeout(r, 25));
+        return [{
+          timestamp: (start + 86400) * 1000,
+          open: 100,
+          high: 110,
+          low: 90,
+          close: 100 + call,
+          volume: 10,
+        }];
+      },
+    };
+    const store = createLongTermCandleStore(TEST_EXCHANGE, adapter, TEST_PRODUCT, { lookbackDays: 1700 });
+    await store.refresh();
+    assert.equal(calls, 3, 'stops launching queued chunks 4..6 after chunk 2 fails');
+    const out = store.getCandles();
+    assert.equal(out.length, 1, 'keeps only the contiguous prefix before the failed chunk');
+    assert.equal(out[0].timestamp, (chunkStarts[0] + 86400) * 1000, 'retains chunk 1 and discards chunk 3');
+
+    // A subsequent refresh heals from chunk 2 onward with no persisted gap.
+    failChunk2 = false;
+    await store.refresh();
+    const healed = store.getCandles();
+    assert.equal(healed.length, 6, 'subsequent refresh heals all 6 chunks');
+    for (let i = 1; i < healed.length; i++) {
+      assert.ok(healed[i].timestamp > healed[i - 1].timestamp, 'healed candles sorted oldest-first');
+    }
+  });
 });
 
 // Fixed UTC buckets exercise revisions rather than accidentally inserting new rows.

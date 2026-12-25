@@ -630,4 +630,125 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
     assert.equal(pos.pendingEntryOrders.length, 1, 'the sweep must leave the order alone while a retry is pending');
     assert.equal(pos.celestialBodies.length, 0, 'nothing should be booked while the race guard defers to the pending retry');
   });
+
+  it('batches orphaned getOrder lookups up to 8 concurrent calls without exceeding the batch bound', async () => {
+    const { deferred } = require('./helpers/deferred');
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const gates = new Map();
+    const started = [];
+    const restoreCalls = [];
+    let inFlight = 0;
+    let peakInFlight = 0;
+
+    const adapter = {
+      getOrderFills: async () => [],
+      getOrder: async (orderId) => {
+        started.push(orderId);
+        inFlight++;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        const gate = deferred();
+        gates.set(orderId, gate);
+        try {
+          return await gate.promise;
+        } finally {
+          inFlight--;
+        }
+      },
+    };
+
+    const eng = makeEngine(adapter, { restorePendingOrder: (id, spec) => restoreCalls.push({ id, spec }) });
+    const pos = eng._getPositionState();
+    pos.pendingEntryOrders = Array.from({ length: 11 }, (_, i) => ({
+      orderId: `orphan-${i}`, price: 2000, assetQty: 0.1, sizeUsdc: 200, placedAt: Date.now(),
+    }));
+
+    const pass = eng._test.reconcileTick();
+    await new Promise(setImmediate);
+
+    assert.equal(started.length, 8, 'first batch must launch 8 concurrent getOrder calls (fails if sequential)');
+    assert.equal(inFlight, 8);
+
+    // Resolve batch 1 in reverse order.
+    for (let i = 7; i >= 0; i--) {
+      gates.get(`orphan-${i}`).resolve({ orderId: `orphan-${i}`, side: 'BUY', status: 'OPEN', filledSize: 0 });
+    }
+    await new Promise(setImmediate);
+
+    assert.equal(started.length, 11, 'second batch must launch the remaining 3 lookups');
+    assert.equal(inFlight, 3);
+    assert.equal(peakInFlight, 8, 'peak concurrency must stay bounded at 8');
+
+    for (let i = 10; i >= 8; i--) {
+      gates.get(`orphan-${i}`).resolve({ orderId: `orphan-${i}`, side: 'BUY', status: 'OPEN', filledSize: 0 });
+    }
+    await pass;
+
+    assert.equal(peakInFlight, 8);
+    assert.deepEqual(
+      restoreCalls.map(c => c.id),
+      Array.from({ length: 11 }, (_, i) => `orphan-${i}`),
+      'post-lookup restorePendingOrder mutations must run in deterministic order'
+    );
+  });
+
+  it('processes mixed failures and out-of-order fills deterministically and skips orders claimed during the batch await', async () => {
+    const { deferred } = require('./helpers/deferred');
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const gates = new Map();
+    const booked = [];
+
+    const adapter = {
+      getOrderFills: async (orderId) => {
+        booked.push(orderId);
+        return [{
+          tradeId: `t-${orderId}`,
+          orderId,
+          side: 'BUY',
+          price: 2000,
+          size: 0.5,
+          fee: 0,
+          timestamp: Date.now(),
+        }];
+      },
+      getOrder: async (orderId) => {
+        if (!orderId.startsWith('mix-')) {
+          return { orderId, side: 'SELL', status: 'OPEN', filledSize: 0 };
+        }
+        const gate = deferred();
+        gates.set(orderId, gate);
+        return gate.promise;
+      },
+    };
+
+    const eng = makeEngine(adapter);
+    const pos = eng._getPositionState();
+    pos.pendingEntryOrders = [
+      { orderId: 'mix-fill-1', price: 2000, assetQty: 0.5, sizeUsdc: 1000, placedAt: Date.now() },
+      { orderId: 'mix-err', price: 2000, assetQty: 0.5, sizeUsdc: 1000, placedAt: Date.now() },
+      { orderId: 'mix-claimed', price: 2000, assetQty: 0.5, sizeUsdc: 1000, placedAt: Date.now() },
+      { orderId: 'mix-fill-2', price: 2000, assetQty: 0.5, sizeUsdc: 1000, placedAt: Date.now() },
+    ];
+
+    const pass = eng._test.reconcileTick();
+    await new Promise(setImmediate);
+    assert.equal(gates.size, 4, 'all 4 orphaned entries must be polled concurrently');
+
+    // Claim mix-claimed in recentlyProcessedFills while the batch getOrder await is in flight.
+    eng._test.expiringStores.polling.add('mix-claimed');
+
+    // Resolve batch out of order: error first, mix-fill-2 second, mix-claimed third, mix-fill-1 last.
+    gates.get('mix-err').reject(new Error('transient timeout'));
+    gates.get('mix-fill-2').resolve({ orderId: 'mix-fill-2', side: 'BUY', status: 'FILLED', filledSize: 0.5, filledValue: 1000, averageFilledPrice: 2000, totalFees: 0 });
+    gates.get('mix-claimed').resolve({ orderId: 'mix-claimed', side: 'BUY', status: 'FILLED', filledSize: 0.5, filledValue: 1000, averageFilledPrice: 2000, totalFees: 0 });
+    gates.get('mix-fill-1').resolve({ orderId: 'mix-fill-1', side: 'BUY', status: 'FILLED', filledSize: 0.5, filledValue: 1000, averageFilledPrice: 2000, totalFees: 0 });
+
+    await pass;
+    // Sweep must have booked mix-fill-1 before mix-fill-2 and skipped mix-claimed.
+    assert.deepEqual(booked, ['mix-fill-1', 'mix-fill-2']);
+    assert.deepEqual(
+      pos.pendingEntryOrders.map(e => e.orderId),
+      ['mix-err', 'mix-claimed'],
+      'only the failed lookup and the mid-batch claimed order should remain untouched by the sweep'
+    );
+  });
 });

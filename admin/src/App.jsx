@@ -21,6 +21,7 @@ import {
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import AlertBanner from './components/sentinel/AlertBanner'
+import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
 import { ToastProvider } from './components/ui/Toast'
 import { useToast } from './components/useToast'
@@ -138,7 +139,7 @@ function RouteLoadingFallback({ hasPageHeader = false }) {
   if (hasPageHeader) return <LoadingState className="flex items-center justify-center h-64" />
   return (
     <div className="flex items-center justify-center h-64" role="status" aria-live="polite">
-      <PageHeader title="Loading..." />
+      <PageHeader title="Loading..." announce={false} />
     </div>
   )
 }
@@ -212,6 +213,8 @@ function AppContent() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const mainContentRef = useRef(null)
   const mobileDestinationRef = useRef(null)
+  const previousPathnameRef = useRef(location.pathname)
+  const pendingFocusRef = useRef(false)
   const retryHandlersRef = useRef(new Set())
   const registerRetry = useCallback((handler) => {
     retryHandlersRef.current.add(handler)
@@ -244,14 +247,29 @@ function AppContent() {
   }
 
   useLayoutEffect(() => {
-    if (mobileMenuOpen || mobileDestinationRef.current === null) return
-    const destination = mobileDestinationRef.current
-    mobileDestinationRef.current = null
-    if (destination === location.pathname + location.search + location.hash) {
+    const pathnameChanged = location.pathname !== previousPathnameRef.current
+    if (pathnameChanged) {
+      previousPathnameRef.current = location.pathname
+      pendingFocusRef.current = true
+    }
+
+    if (mobileMenuOpen) return
+
+    let shouldFocus = pendingFocusRef.current
+    if (mobileDestinationRef.current !== null) {
+      const destination = mobileDestinationRef.current
+      mobileDestinationRef.current = null
+      if (destination === location.pathname + location.search + location.hash) {
+        shouldFocus = true
+      }
+    }
+
+    if (shouldFocus) {
+      pendingFocusRef.current = false
       // The destination's content or Suspense loading region has committed.
       // Focus the persistent landmark once; lazy completion and polls must
       // leave the operator's subsequent focus choices alone.
-      mainContentRef.current?.focus()
+      mainContentRef.current?.focus({ preventScroll: false })
     }
   }, [location, mobileMenuOpen])
   return (
@@ -293,6 +311,7 @@ function AppContent() {
         {/* Global Offline Banner */}
         <RealtimeOfflineBanner wsConnected={wsConnected} />
 
+        <SentinelProvider isSentinelRoute={Boolean(matchPath(routePaths.sentinel, location.pathname))}>
         {/* Global Alert Banner */}
         <AlertBanner />
 
@@ -421,6 +440,7 @@ function AppContent() {
           )}
           </FundConnectivityContext>
         </main>
+        </SentinelProvider>
       </div>
   )
 }

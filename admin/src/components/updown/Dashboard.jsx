@@ -6,10 +6,12 @@ import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
 import { Link } from '../../lib/router'
 import { Play, Square, Volume2, VolumeX, BarChart3 } from '../icons'
 import { useUpDownSocket } from '../../hooks/useUpDownSocket'
+import { useIndicatorSelector } from '../../hooks/useIndicatorSelector'
+import { shareStructure } from '../../utils/structuralShare.mjs'
 
 import PriceChart from './PriceChart'
 import SecondChart from './SecondChart'
@@ -67,6 +69,16 @@ function LiveTick({ subscribe, running, children }) {
   return children(tick)
 }
 
+const identitySelector = (raw) => raw
+const nullSelector = () => null
+const selectTimeframes = (raw) => (raw?.timeframes ? { timeframes: raw.timeframes } : null)
+const structuralEqual = (a, b) => shareStructure(a, b) === a
+
+function LiveIndicators({ subscribe, getSnapshot, selector = identitySelector, isEqual = Object.is, children }) {
+  const selected = useIndicatorSelector(subscribe, getSnapshot, selector, isEqual)
+  return children(selected)
+}
+
 // Mounts children only while the disclosure is open, so a collapsed panel never
 // subscribes to ticks or re-renders.
 function Disclosure({ summary, className, children }) {
@@ -102,7 +114,7 @@ function liveMarket(tick, status) {
   return { currentPrice, priceFresh, priceSourceLabel, otherVenue, otherVenueGap, timeRemaining }
 }
 
-function MarketStatus({ connected, status, subscribe, actions }) {
+const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, actions }) {
   const { running, pauseReason } = status
   const sourceHeld = pauseReason === 'source-mismatch' || pauseReason === 'setting-unreadable'
   return (
@@ -129,27 +141,16 @@ function MarketStatus({ connected, status, subscribe, actions }) {
       }}
     </LiveTick>
   )
-}
+})
 
 export default function UpDownDashboard() {
-  const { connected, subscribeTicks, indicators: rawIndicators, signal, scorecard: socketScorecard } = useUpDownSocket()
+  const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, scorecard: socketScorecard } = useUpDownSocket()
   // After a perp reset, the indicator packet and tick received before it still hold the old book.
   // Ignore those two objects only: the next packet of either kind is post-reset and live again.
   const [staleIndicators, setStaleIndicators] = useState(null)
   const [staleTick, setStaleTick] = useState(null)
   const latestTickRef = useRef(null)
-  const latestIndicatorsRef = useRef(null)
   useEffect(() => subscribeTicks?.(tick => { latestTickRef.current = tick }), [subscribeTicks])
-  useEffect(() => { latestIndicatorsRef.current = rawIndicators }, [rawIndicators])
-  // Flatten indicators.timeframes[tf].indicators into indicators[tf] for child components
-  const indicators = useMemo(() => {
-    if (!rawIndicators?.timeframes) return null
-    const flat = {}
-    for (const [tf, data] of Object.entries(rawIndicators.timeframes)) {
-      flat[tf] = { ...data.indicators, score: data.score, scores: data.scores, candleCount: data.candleCount }
-    }
-    return flat
-  }, [rawIndicators])
   const [audioEnabled, setAudioEnabled] = useState(false)
   const notify = useNotify()
   const prevSignalRef = useRef(null)
@@ -219,7 +220,7 @@ export default function UpDownDashboard() {
     }
   }, [signal, audioEnabled])
 
-  const { run: runServiceAction, busy: serviceBusy } = useServiceAction(async action => {
+  const serviceActionFn = useCallback(async action => {
     // A pre-action status read must not overwrite the post-action state (#508).
     invalidateStatus()
     const failure = `Failed to ${action}`
@@ -230,9 +231,51 @@ export default function UpDownDashboard() {
     } catch (error) {
       notify('error', error.message || failure)
     }
-  })
+  }, [invalidateStatus, fetchStatus, notify])
+  const { run: runServiceAction, busy: serviceBusy } = useServiceAction(serviceActionFn)
+
+  const handlePerpReset = useCallback(() => {
+    setStaleIndicators(getIndicators?.() ?? null)
+    setStaleTick(latestTickRef.current)
+    fetchStatus()
+  }, [getIndicators, fetchStatus])
 
   const isRunning = status?.running || false
+
+  const marketActions = useMemo(() => (
+    <>
+      {/* Audio toggle */}
+      <Button
+        onClick={() => setAudioEnabled(prev => !prev)}
+        variant={audioEnabled ? 'primary' : 'secondary'} size="icon" touchTarget="always" className="shrink-0"
+        title={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
+        aria-label={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
+      >
+        {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+      </Button>
+
+      {/* Start/Stop */}
+      {isRunning ? (
+        <Button
+          onClick={() => runServiceAction('stop')}
+          loading={serviceBusy}
+          variant="destructive" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
+        >
+          <Square size={14} />
+          Stop
+        </Button>
+      ) : (
+        <Button
+          onClick={() => runServiceAction('start')}
+          loading={serviceBusy}
+          variant="success" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
+        >
+          <Play size={14} />
+          Start
+        </Button>
+      )}
+    </>
+  ), [audioEnabled, isRunning, serviceBusy, runServiceAction])
 
   // A source switch remounts the charts so they reload history at the new venue.
   const chartSource = Object.hasOwn(PRICE_SOURCE_LABELS, status?.priceSource ?? '') ? status.priceSource : null
@@ -309,38 +352,7 @@ export default function UpDownDashboard() {
             connected={connected}
             status={status}
             subscribe={subscribeTicks}
-            actions={<>
-              {/* Audio toggle */}
-              <Button
-                onClick={() => setAudioEnabled(!audioEnabled)}
-                variant={audioEnabled ? 'primary' : 'secondary'} size="icon" touchTarget="always" className="shrink-0"
-                title={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-                aria-label={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-              >
-                {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-              </Button>
-
-              {/* Start/Stop */}
-              {isRunning ? (
-                <Button
-                  onClick={() => runServiceAction('stop')}
-                  loading={serviceBusy}
-                  variant="destructive" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
-                >
-                  <Square size={14} />
-                  Stop
-                </Button>
-              ) : (
-                <Button
-                  onClick={() => runServiceAction('start')}
-                  loading={serviceBusy}
-                  variant="success" size="compact" touchTarget="always" className="shrink-0 font-medium gap-1.5"
-                >
-                  <Play size={14} />
-                  Start
-                </Button>
-              )}
-            </>}
+            actions={marketActions}
           />
         </div>
       </Card>
@@ -359,10 +371,17 @@ export default function UpDownDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <div className="flex flex-col gap-4">
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
-            {tick => <>
-              <TimeframeGrid indicators={rawIndicators} tickMomentum={tick?.tickMomentum} />
-              <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} indicators={isRunning && liveMarket(tick, status).priceFresh ? rawIndicators : null} position={status.position} />
-            </>}
+            {tick => {
+              const live = isRunning && liveMarket(tick, status).priceFresh
+              return <>
+                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
+                  {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
+                </LiveIndicators>
+                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
+                  {liveIndicators => <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} indicators={liveIndicators} position={status.position} />}
+                </LiveIndicators>
+              </>
+            }}
           </LiveTick>
           <TradeHistory />
         </div>
@@ -373,9 +392,8 @@ export default function UpDownDashboard() {
               key={chartSource}
               priceSource={chartSource}
               subscribeTicks={subscribeTicks}
-              indicators={indicators}
-              weeklyTrend={rawIndicators?.weeklyTrend}
-              dailySMA={rawIndicators?.dailySMA}
+              subscribeIndicators={subscribeIndicators}
+              getIndicators={getIndicators}
               contract={status?.contract}
               signalAnnotations={signalAnnotations}
             />
@@ -388,12 +406,17 @@ export default function UpDownDashboard() {
             {tick => {
               const { priceFresh, timeRemaining } = liveMarket(tick, status)
               const expiryMs = parseExpiry(status.contract?.expiry)
-              return <SignalBanner
-                signal={signal || status.latestSignal}
-                indicators={isRunning && priceFresh ? rawIndicators : null}
-                timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
-                position={status.position}
-              />
+              const live = isRunning && priceFresh
+              return (
+                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
+                  {liveIndicators => <SignalBanner
+                    signal={signal || status.latestSignal}
+                    indicators={liveIndicators}
+                    timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
+                    position={status.position}
+                  />}
+                </LiveIndicators>
+              )
             }}
           </LiveTick>
           <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
@@ -406,10 +429,19 @@ export default function UpDownDashboard() {
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
           <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
-              {tick => {
-                const livePerp = (rawIndicators && rawIndicators === staleIndicators ? null : rawIndicators?.perp) || (tick && tick === staleTick ? null : tick?.perp)
-                return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={() => { setStaleIndicators(latestIndicatorsRef.current); setStaleTick(latestTickRef.current); fetchStatus() }} />
-              }}
+              {tick => (
+                <LiveIndicators
+                  subscribe={subscribeIndicators}
+                  getSnapshot={getIndicators}
+                  selector={raw => (raw && raw === staleIndicators ? null : raw?.perp ?? null)}
+                  isEqual={structuralEqual}
+                >
+                  {indicatorPerp => {
+                    const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
+                    return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
+                  }}
+                </LiveIndicators>
+              )}
             </LiveTick>
           </Disclosure>
         </div>

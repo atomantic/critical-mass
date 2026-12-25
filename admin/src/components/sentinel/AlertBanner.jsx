@@ -1,55 +1,23 @@
 import RetryBanner from '../ui/RetryBanner'
 import { plural } from '../../utils/plural.mjs'
-import { isActiveSentinelAlert } from '../../../../shared/sentinel-alert-window.mjs'
-import { useState, useCallback, useLayoutEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from '../../lib/router'
-import { apiGet, apiPost } from '../../utils/apiClient'
-import { completePagedItems } from '../../utils/pagedList.mjs'
-import { useOwnedResource } from '../../hooks/useOwnedResource'
-
-const EMPTY_ALERTS = []
+import { apiPost } from '../../utils/apiClient'
+import { useSentinelContext } from './SentinelContext'
+import SentinelProvider from './SentinelProvider'
 
 /**
  * Compact alert banner shown globally when critical/warning sentinel alerts are active.
  * Keyboard-accessible link that navigates to /sentinel.
  */
-export default function AlertBanner() {
+function AlertBannerContent() {
+  const { banner, registerBanner, subscribeBannerData } = useSentinelContext()
   const [dismissError, setDismissError] = useState(null)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState({ text: '', revision: 0 })
   const alertSnapshot = useRef({ initialized: false, alerts: [] })
   const bannerRef = useRef(null)
   const [dismissing, setDismissing] = useState(false)
-  // Status first; the alerts read only follows when Sentinel is enabled and
-  // reports live alerts. A failed alerts read keeps the banner up with an
-  // "details unavailable" headline (detailsUnavailable) rather than failing the
-  // whole read, since status already reported live alerts. A failed status read
-  // alone never raises the banner: with nothing known to be active there is
-  // nothing to warn about.
-  const readAlerts = useCallback(async ({ signal } = {}) => {
-    const status = await apiGet('/api/sentinel/status', { signal })
-    if (!status.ok || signal?.aborted) return { ok: false, error: 'Status unavailable' }
-    const { data } = status
-    if (data.config?.enabled === false || !(data.criticalAlerts > 0 || data.warningAlerts > 0)) {
-      return { ok: true, data: { alerts: [], detailsUnavailable: false } }
-    }
-    try {
-      const page = await apiGet('/api/sentinel/alerts', { signal })
-      if (!page.ok) throw new Error('Alerts unavailable')
-      const items = await completePagedItems('/api/sentinel/alerts', page.data, { signal })
-      const alerts = items.filter(a => isActiveSentinelAlert(a) && (a.severity === 'critical' || a.severity === 'warning'))
-      return { ok: true, data: { alerts, detailsUnavailable: false } }
-    } catch (error) {
-      if (signal?.aborted) throw error
-      // Status reported live alerts but their details are unreadable: keep the
-      // last known alerts and announce nothing, since only a successful read may
-      // confirm that alerts cleared.
-      return {
-        ok: true,
-        data: { alerts: alertSnapshot.current.alerts, detailsUnavailable: true, failed: true },
-      }
-    }
-  }, [])
 
   const announce = useCallback(({ alerts: nextAlerts, failed }) => {
     // A new owned read reconciled the list, so an earlier dismissal failure is stale.
@@ -100,21 +68,15 @@ export default function AlertBanner() {
     alertSnapshot.current = { initialized: true, alerts: nextAlerts }
   }, [])
 
-  // Re-read when the gateway reports a new alert or a status change (dismiss,
-  // clear) rather than on a timer (#1880). The hook sequences overlapping reads
-  // so the newest one wins.
-  const { data, error, loading, reload } = useOwnedResource(readAlerts, {
-    key: 'sentinel-alert-banner',
-    errorMessage: 'Sentinel alerts unavailable.',
-    onData: announce,
-    events: ['sentinel:alert', 'sentinel:status'],
-    rooms: ['sentinel'],
-    minIntervalMs: 3000,
-  })
-  const activeAlerts = data?.alerts ?? EMPTY_ALERTS
-  const detailsUnavailable = Boolean(data?.detailsUnavailable)
+  useLayoutEffect(() => registerBanner(), [registerBanner])
+  useEffect(() => subscribeBannerData(announce), [subscribeBannerData, announce])
+
+  const activeAlerts = banner.alerts
+  const detailsUnavailable = banner.detailsUnavailable
+  const loading = banner.loading
+  const reload = banner.reload
   const loadError = dismissError
-    || (error || data?.failed ? 'Sentinel alerts unavailable.' : null)
+    || (banner.error || banner.failed ? 'Sentinel alerts unavailable.' : null)
   const visible = activeAlerts.length > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
@@ -173,10 +135,10 @@ export default function AlertBanner() {
     </div>
     {visible && <div
       ref={bannerRef}
-      className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-0 ${
+      className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
         hasCritical
-          ? 'bg-red-900/90 border-t border-red-700 text-red-100 focus-visible:ring-white'
-          : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100 focus-visible:ring-white'
+          ? 'bg-red-900/90 border-t border-red-700 text-red-100'
+          : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100'
       }`}
     >
     <Link to="/sentinel" className="inline-flex items-center gap-2 min-w-0 flex-1">
@@ -214,4 +176,16 @@ export default function AlertBanner() {
     </div>}
     </>
   )
+}
+
+export default function AlertBanner() {
+  const context = useSentinelContext()
+  if (!context) {
+    return (
+      <SentinelProvider>
+        <AlertBannerContent />
+      </SentinelProvider>
+    )
+  }
+  return <AlertBannerContent />
 }

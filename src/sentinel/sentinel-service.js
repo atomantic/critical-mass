@@ -448,9 +448,22 @@ const createSentinelService = (io, deps) => {
     asyncJsonWriter,
     getStatusDetails,
     // Feed order is independent of publication order.
-    selectAlerts: (alerts, { severity }) => alerts
-      .filter((alert) => !severity || alert.severity === severity)
-      .sort((a, b) => alertRecencyMs(b) - alertRecencyMs(a)),
+    selectAlerts: (alerts, filter = {}) => {
+      const { severity, severities, activeOnly, dismissed } = filter;
+      const severitySet = Array.isArray(severities) && severities.length > 0
+        ? new Set(severities.filter((entry) => typeof entry === 'string'))
+        : null;
+      const now = activeOnly ? Date.now() : 0;
+      return alerts
+        .filter((alert) => {
+          if (severity && alert.severity !== severity) return false;
+          if (severitySet && !severitySet.has(alert.severity)) return false;
+          if (activeOnly && !isActiveSentinelAlert(alert, now)) return false;
+          if (typeof dismissed === 'boolean' && Boolean(alert.dismissed) !== dismissed) return false;
+          return true;
+        })
+        .sort((a, b) => alertRecencyMs(b) - alertRecencyMs(a));
+    },
     trimAlerts: (alerts, config) => {
       const maxAlerts = config.maxAlerts || 200;
       return alerts.length > maxAlerts ? alerts.slice(-maxAlerts) : alerts;

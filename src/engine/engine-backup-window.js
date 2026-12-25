@@ -236,7 +236,7 @@ const registerEngineBackupHandlers = (registry, {
       const lost = paused.funds.filter(({ key, engine }) => regimeEngines.get(key) !== engine || !engine.isBackupHeld());
       if (lost.length) return { success: false, error: 'A fund stopped during the backup hold', failures: lost.map(({ key }) => ({ fund: key })) };
       for (const { engine } of paused.funds) engine.flushForBackup();
-      pauseBuffers();
+      await pauseBuffers();
       return { success: true, quiesced: true };
     })().catch((err) => ({ success: false, error: err.message }));
     pausePromise = attempt;
