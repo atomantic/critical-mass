@@ -1,5 +1,6 @@
 import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import ToggleSwitch from '../ui/ToggleSwitch'
+import { formatDurationBound, validateNumericField } from '../../utils/formValidation.mjs'
 
 // Existing hints can explain a bound in context. Other numeric fields get a
 // range generated from the same rules the server applies on save.
@@ -27,7 +28,13 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
   const format = text => text?.replace(/\{(\w+)\}/g, (_, key) => String(tokens[key]))
   const label = format(field.label) + (field.labelDetail && !preset ? ` (${field.labelDetail})` : '')
   const hint = [punctuateHint(format(field.hint)), boundsHint(field)].filter(Boolean).join(' ')
-  const props = { name: field.key, label, hint, error, value, onChange }
+  const clientError = preset && field.type === 'number'
+    ? validateNumericField(value, field.input === 'duration'
+      ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
+      : field)
+    : null
+  const activeError = clientError || error
+  const props = { name: field.key, label, hint, error: activeError, value, onChange }
 
   if (field.input === 'duration') return <DurationInput {...props} />
   if (field.input === 'select') {
@@ -38,17 +45,7 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
   }
   if (field.input === 'toggle') {
     if (!field.checkbox) return <ToggleSwitch {...props} checked={Boolean(value)} />
-    return <FormCheckbox name={field.key} label={label} hint={hint} error={error} checked={Boolean(value)} onChange={onChange} />
+    return <FormCheckbox name={field.key} label={label} hint={hint} error={activeError} checked={Boolean(value)} onChange={onChange} />
   }
-  const changeNumber = (next, restored) => {
-    // A value put back after an unreadable entry was not typed, so keep it exact.
-    if (restored) return onChange(next)
-    if (!preset && field.editDecimals !== undefined) {
-      const scale = 10 ** field.editDecimals
-      next = Math.round(next * scale) / scale
-    }
-    if (!preset && field.clampOnEdit) next = Math.max(field.min, Math.min(field.max, next))
-    onChange(next)
-  }
-  return <FormInput {...props} type="number" onChange={changeNumber} />
+  return <FormInput {...props} type="number" onChange={next => onChange(next)} />
 }

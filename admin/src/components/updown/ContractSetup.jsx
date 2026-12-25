@@ -9,22 +9,45 @@ import { useNotify } from '../useToast'
 import { memo, useState, useEffect, useRef, useId } from 'react'
 import { FileText } from '../icons'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
+import { parseStrictNumber, validateFields } from '../../utils/formValidation.mjs'
+
+const CONTRACT_RULES = {
+  expiry: { type: 'datetime', required: false },
+  target: { type: 'number', min: 0, exclusiveMin: true, required: false },
+  stop: { type: 'number', min: 0, exclusiveMin: true, required: false },
+  range: { type: 'number', min: 1, integer: true, required: false },
+}
+
+const pad2 = n => String(n).padStart(2, '0')
+
+function toDateTimeLocal(value) {
+  if (value == null || value === '') return ''
+  const d = new Date(value)
+  if (!Number.isFinite(d.getTime())) return String(value)
+  const base = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  return d.getSeconds() ? `${base}:${pad2(d.getSeconds())}` : base
+}
+
+function toExpiryPayload(value) {
+  if (!value || !String(value).trim()) return ''
+  const d = new Date(value)
+  return Number.isFinite(d.getTime()) ? d.toISOString() : String(value)
+}
 
 function normalizeContract(c) {
   if (!c) return null
   let expiry = ''
   if (typeof c.expiry === 'number' && c.expiry > 0) {
-    expiry = new Date(c.expiry).toISOString()
+    expiry = toDateTimeLocal(c.expiry)
   } else if (c.expiry) {
-    const d = new Date(c.expiry)
-    expiry = !isNaN(d.getTime()) ? d.toISOString() : c.expiry.toString()
+    expiry = toDateTimeLocal(c.expiry)
   }
   const dir = c.direction || ''
   const direction = dir ? dir.charAt(0).toUpperCase() + dir.slice(1).toLowerCase() : 'Up'
   const parseNumStr = (val) => {
     if (val == null || val === '') return ''
-    const num = parseFloat(val)
-    return !isNaN(num) ? num.toString() : val.toString()
+    const num = parseStrictNumber(val)
+    return num !== null ? num.toString() : val.toString()
   }
   return {
     expiry,
@@ -76,6 +99,8 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   })
   const [recentSave, setRecentSave] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [touched, setTouched] = useState(() => new Set())
+  const [attemptedSave, setAttemptedSave] = useState(false)
   const notify = useNotify()
   // The server owns ordering of status snapshots. Keep their revision separate
   // from the draft and remember pre-save values while a legacy server catches up.
@@ -113,9 +138,24 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
     },
   })
   const { expiry, target, stop, range, direction } = draft
+  const allErrors = validateFields(draft, CONTRACT_RULES)
+  const visibleErrors = Object.fromEntries(
+    Object.entries(allErrors).filter(([key]) => attemptedSave || touched.has(key)),
+  )
+  const hasVisibleErrors = Object.keys(visibleErrors).length > 0
+  const markTouched = key => {
+    setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
+  }
   const editField = (key, value) => {
     if (draft[key] !== value) clearConfirmation()
     setField(key, value)
+    setTouched(prev => {
+      if (!prev.has(key)) return prev
+      if (validateFields({ ...draft, [key]: value }, CONTRACT_RULES)[key]) return prev
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
   }
 
   useEffect(() => {
@@ -144,11 +184,19 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   async function saveContract(contract, _baseline, extracted) {
     clearConfirmation()
     setSaveError('')
+    const errors = validateFields(contract, CONTRACT_RULES)
+    if (Object.keys(errors).length) {
+      setAttemptedSave(true)
+      throw new Error('Fix the highlighted fields before saving.')
+    }
+    const targetNum = extracted?.target ?? parseStrictNumber(contract.target)
+    const stopNum = extracted?.stop ?? parseStrictNumber(contract.stop)
+    const rangeNum = extracted?.range ?? parseStrictNumber(contract.range)
     const result = await apiPut('/api/updown/contract', {
-      expiry: contract.expiry,
-      target: extracted?.target ?? parseFloat(contract.target),
-      stop: extracted?.stop ?? parseFloat(contract.stop),
-      range: extracted?.range ?? parseInt(contract.range, 10),
+      expiry: toExpiryPayload(contract.expiry),
+      target: targetNum,
+      stop: stopNum,
+      range: rangeNum,
       direction: contract.direction.toLowerCase(),
     })
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save contract'))
@@ -162,8 +210,16 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
     record.confirmedRevision = getContractRevision(result.data?.contract) ??
       getContractRevision(result.data) ?? record.observedRevision
     record.acceptedKey = nextKey
+    setAttemptedSave(false)
+    setTouched(new Set())
     setSavedContract(contract)
     return contract
+  }
+
+  const handleSave = () => {
+    setAttemptedSave(true)
+    if (Object.keys(allErrors).length) return false
+    return submit()
   }
 
   const applyScreenshot = (extracted) => {
@@ -171,19 +227,26 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
     const screenType = extracted.screenType || 'select'
     const hasContractData = extracted.target != null || extracted.stop != null || extracted.range != null || Boolean(extracted.expiryISO)
     if (screenType === 'select' || screenType === 'order' || hasContractData) {
+      const buildNext = current => ({
+        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : current.expiry,
+        target: extracted.target?.toString() ?? current.target,
+        stop: extracted.stop?.toString() ?? current.stop,
+        range: extracted.range?.toString() ?? current.range,
+        direction: extracted.direction
+          ? extracted.direction.charAt(0).toUpperCase() + extracted.direction.slice(1).toLowerCase()
+          : current.direction,
+      })
+      const candidate = buildNext(getDraftState().draft)
+      if (Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+        for (const [key, value] of Object.entries(candidate)) setField(key, value)
+        setAttemptedSave(true)
+        return false
+      }
       // Stage the extracted fields and take the same write lock as Save Contract.
       // A rejected write leaves these fields available for a manual retry.
       return submit({
         context: extracted,
-        edit: current => ({
-          expiry: extracted.expiryISO || current.expiry,
-          target: extracted.target?.toString() ?? current.target,
-          stop: extracted.stop?.toString() ?? current.stop,
-          range: extracted.range?.toString() ?? current.range,
-          direction: extracted.direction
-            ? extracted.direction.charAt(0).toUpperCase() + extracted.direction.slice(1).toLowerCase()
-            : current.direction,
-        }),
+        edit: buildNext,
       })
     }
     return true
@@ -199,18 +262,26 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
       <ContractScreenshot rootRef={dropZoneRef} saving={saving} onApply={applyScreenshot} />
 
       <div className="border-t border-gray-700 pt-3 space-y-3">
-        <FormInput label="Expiry (ISO / date-time)" value={expiry} placeholder="2026-02-21T00:00:00Z"
-          onChange={value => editField('expiry', value)} />
+        <FormInput label="Expiry" type="datetime-local" step="1" value={expiry}
+          error={visibleErrors.expiry}
+          onChange={value => editField('expiry', value)}
+          onBlur={() => markTouched('expiry')} />
 
         <div className="grid grid-cols-2 gap-3">
-          <FormInput label="Target Price ($)" type="number" rawNumber value={target} placeholder="100000"
-            onChange={value => editField('target', value)} />
-          <FormInput label="Stop Price ($)" type="number" rawNumber value={stop} placeholder="95000"
-            onChange={value => editField('stop', value)} />
+          <FormInput label="Target Price ($)" type="text" inputMode="decimal" value={target} placeholder="Enter target price"
+            error={visibleErrors.target}
+            onChange={value => editField('target', value)}
+            onBlur={() => markTouched('target')} />
+          <FormInput label="Stop Price ($)" type="text" inputMode="decimal" value={stop} placeholder="Enter stop price"
+            error={visibleErrors.stop}
+            onChange={value => editField('stop', value)}
+            onBlur={() => markTouched('stop')} />
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-          <FormSelect label="Range" value={range} onChange={value => editField('range', value)}
+          <FormSelect label="Range" value={range} error={visibleErrors.range}
+            onChange={value => editField('range', value)}
+            onBlur={() => markTouched('range')}
             options={[{ value: '500', label: '$500' }, { value: '2000', label: '$2,000' }]} />
           <div>
             <span id={directionId} className="text-xs text-gray-400 block mb-1">Direction</span>
@@ -236,8 +307,9 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
         <SaveBar
           dirty={dirty}
           saving={saving}
-          onSave={submit}
-          onDiscard={() => { reset(); clearConfirmation(); setSaveError('') }}
+          saveDisabled={hasVisibleErrors}
+          onSave={handleSave}
+          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()) }}
           saveLabel={recentSave && !dirty ? 'Saved' : 'Save Contract'}
           saveWhenClean
         />

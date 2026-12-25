@@ -376,3 +376,74 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
     expect(dismissButtons[0].getAttribute('aria-busy')).toBeNull()
   })
 })
+
+it('preserves out-of-range inputs, shows inline range errors on blur without flashing while typing, blocks PUT, and keeps Discard active', async () => {
+  render(<ArbitrageDashboard />)
+  const netEdge = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+  const confirmPolls = screen.getByLabelText('Polls to confirm')
+  const takerFee = screen.getByLabelText('Taker fee (bps)')
+  const save = screen.getByRole('button', { name: 'Save settings' })
+  const discard = screen.getByRole('button', { name: 'Discard' })
+
+  // Typing out-of-range values does not flash red prematurely before blur.
+  fireEvent.change(netEdge, { target: { value: '-5' } })
+  fireEvent.change(confirmPolls, { target: { value: '0' } })
+  fireEvent.change(takerFee, { target: { value: '1500' } })
+  expect(netEdge.getAttribute('aria-invalid')).toBeNull()
+  expect(confirmPolls.getAttribute('aria-invalid')).toBeNull()
+  expect(takerFee.getAttribute('aria-invalid')).toBeNull()
+
+  // Blurring surfaces inline errors and disables Save while keeping Discard active.
+  fireEvent.blur(netEdge)
+  fireEvent.blur(confirmPolls)
+  fireEvent.blur(takerFee)
+
+  expect(netEdge.value).toBe('-5')
+  expect(confirmPolls.value).toBe('0')
+  expect(takerFee.value).toBe('1500')
+  expect(netEdge.getAttribute('aria-invalid')).toBe('true')
+  expect(confirmPolls.getAttribute('aria-invalid')).toBe('true')
+  expect(takerFee.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByText('Enter a number from 0 to 10,000.')).toBeTruthy()
+  expect(screen.getByText('Enter a whole number from 1 to 20.')).toBeTruthy()
+  expect(screen.getByText('Enter a number from 0 to 1,000.')).toBeTruthy()
+  expect(save.disabled).toBe(true)
+  expect(discard.disabled).toBe(false)
+
+  fireEvent.click(save)
+  expect(fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')).toHaveLength(0)
+
+  fireEvent.click(discard)
+  expect(netEdge.value).toBe('50')
+  expect(confirmPolls.value).toBe('2')
+  expect(takerFee.value).toBe('40')
+  expect(netEdge.getAttribute('aria-invalid')).toBeNull()
+})
+
+it('clears a prior configWarning banner on a subsequent clean save', async () => {
+  const warningText = 'Monitor restarted, but alert state could not be written'
+  let saveCount = 0
+  const defaultRead = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      saveCount += 1
+      const updates = JSON.parse(options.body)
+      return Response.json({
+        success: true,
+        config: { ...config, ...updates },
+        ...(saveCount === 1 ? { warning: warningText } : {}),
+      })
+    }
+    return defaultRead(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+
+  fireEvent.change(input, { target: { value: '75' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  expect(await screen.findByText(warningText)).toBeTruthy()
+
+  fireEvent.change(input, { target: { value: '80' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  await waitFor(() => expect(screen.queryByText(warningText)).toBeNull())
+})

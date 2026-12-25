@@ -15,10 +15,15 @@ import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
-import { backup as backupSection, clampToRule } from '../../../shared/settings-sections.mjs'
+import { backup as backupSection } from '../../../shared/settings-sections.mjs'
+import { validateFields } from '../utils/formValidation.mjs'
 
 // Retention bounds come from the same declaration the server validates with.
 const { maxBackups: MAX_BACKUPS, fundStateMaxBackups: MAX_FUND_STATE_BACKUPS } = backupSection.schema
+const BACKUP_VALIDATION_RULES = {
+  maxBackups: MAX_BACKUPS,
+  fundStateMaxBackups: MAX_FUND_STATE_BACKUPS,
+}
 
 const readBackups = async options => {
   const result = await apiGet('/api/backups', options)
@@ -139,6 +144,16 @@ function BackupRestore() {
   }
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const validationErrors = config
+    ? validateFields(
+      config,
+      Object.fromEntries(Object.entries(BACKUP_VALIDATION_RULES).filter(([key]) => config[key] !== undefined)),
+    )
+    : {}
+  const hasValidationErrors = Object.keys(validationErrors).length > 0
+  const handleSave = () => {
+    if (!hasValidationErrors) return submit()
+  }
 
   const handleCreateBackup = async () => {
     setCreating(true)
@@ -330,7 +345,8 @@ function BackupRestore() {
       saveBar={{
         dirty,
         saving,
-        onSave: submit,
+        saveDisabled: hasValidationErrors,
+        onSave: handleSave,
         onDiscard: reset,
         saveLabel: 'Save Settings',
       }}
@@ -408,7 +424,8 @@ function BackupRestore() {
                 density="standard"
                 type="number"
                 value={config.maxBackups}
-                onChange={value => setField('maxBackups', clampToRule(MAX_BACKUPS, value))}
+                error={validationErrors.maxBackups}
+                onChange={value => setField('maxBackups', value)}
                 min={MAX_BACKUPS.min}
                 max={MAX_BACKUPS.max}
                 hint="Oldest backups are pruned automatically"
@@ -419,7 +436,8 @@ function BackupRestore() {
                 density="standard"
                 type="number"
                 value={config.fundStateMaxBackups}
-                onChange={value => setField('fundStateMaxBackups', clampToRule(MAX_FUND_STATE_BACKUPS, value))}
+                error={validationErrors.fundStateMaxBackups}
+                onChange={value => setField('fundStateMaxBackups', value)}
                 min={MAX_FUND_STATE_BACKUPS.min}
                 max={MAX_FUND_STATE_BACKUPS.max}
                 hint={fundStateRetentionHint(config.fundStateIntervalMs)}

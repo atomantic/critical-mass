@@ -15,13 +15,40 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
-import { notifications, clampToRule } from '../../../shared/settings-sections.mjs'
+import { notifications } from '../../../shared/settings-sections.mjs'
+import { formatDurationBound, validateFields, validateNumericField } from '../utils/formValidation.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
 // Field bounds come from the same declaration the server validates with.
 const { dailySummaryHour: SUMMARY_HOUR, rateLimitMs: BATCH_WINDOW, quietHours: { fields: QUIET_HOURS } } = notifications.schema
+const BATCH_WINDOW_RULE = { ...BATCH_WINDOW, formatValue: formatDurationBound, noun: 'duration' }
 const BATCH_WINDOW_HINT = `Batch rapid events over at least ${BATCH_WINDOW.min / 1000} second`
+
+function validateNotificationsDraft(config) {
+  if (!config) return {}
+  const rules = {}
+  const values = {}
+  if (config.rateLimitMs !== undefined) {
+    rules.rateLimitMs = BATCH_WINDOW_RULE
+    values.rateLimitMs = config.rateLimitMs
+  }
+  if (config.dailySummaryHour !== undefined) {
+    rules.dailySummaryHour = SUMMARY_HOUR
+    values.dailySummaryHour = config.dailySummaryHour
+  }
+  if (config.quietHours?.enabled) {
+    if (config.quietHours.start !== undefined) {
+      rules.quietHoursStart = QUIET_HOURS.start
+      values.quietHoursStart = config.quietHours.start
+    }
+    if (config.quietHours.end !== undefined) {
+      rules.quietHoursEnd = QUIET_HOURS.end
+      values.quietHoursEnd = config.quietHours.end
+    }
+  }
+  return validateFields(values, rules)
+}
 
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
@@ -48,12 +75,23 @@ function NotificationsConfig() {
   useRealtimeRefresh({ onRefresh: reload })
   const savedConfig = useMemo(() => data && { ...data, rawToken: '' }, [data])
 
-  const saveConfig = async ({ rawToken, ...config }) => {
+  const saveConfig = async ({ rawToken, ...config }, baseline) => {
     const events = Object.fromEntries(
       Object.entries(config.events || {}).filter(([key]) => !LEGACY_NOTIFICATION_EVENT_KEYS.includes(key)),
     )
     const { botToken: _maskedToken, ...telegram } = config.telegram || {}
-    const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
+    let quietHours = config.quietHours
+    if (quietHours && !quietHours.enabled) {
+      const fallback = baseline?.quietHours ?? savedConfig?.quietHours
+      quietHours = {
+        ...quietHours,
+        ...(quietHours.start !== undefined && validateNumericField(quietHours.start, QUIET_HOURS.start) && fallback?.start !== undefined
+          ? { start: fallback.start } : {}),
+        ...(quietHours.end !== undefined && validateNumericField(quietHours.end, QUIET_HOURS.end) && fallback?.end !== undefined
+          ? { end: fallback.end } : {}),
+      }
+    }
+    const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
     const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
     if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
@@ -64,6 +102,11 @@ function NotificationsConfig() {
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
   const rawToken = config?.rawToken || ''
+  const validationErrors = validateNotificationsDraft(config)
+  const hasValidationErrors = Object.keys(validationErrors).length > 0
+  const handleSave = () => {
+    if (!hasValidationErrors) return submit()
+  }
 
   const handleTest = async () => {
     setTesting(true)
@@ -144,7 +187,8 @@ function NotificationsConfig() {
       saveBar={{
         dirty,
         saving,
-        onSave: submit,
+        saveDisabled: hasValidationErrors,
+        onSave: handleSave,
         onDiscard: reset,
       }}
     >
@@ -229,6 +273,7 @@ function NotificationsConfig() {
                   density="standard"
                   hint={BATCH_WINDOW_HINT}
                   value={config.rateLimitMs}
+                  error={validationErrors.rateLimitMs}
                   onChange={value => setField('rateLimitMs', value)}
                 />
                 <FormInput
@@ -237,7 +282,8 @@ function NotificationsConfig() {
                   density="standard"
                   type="number"
                   value={config.dailySummaryHour}
-                  onChange={value => setField('dailySummaryHour', clampToRule(SUMMARY_HOUR, value))}
+                  error={validationErrors.dailySummaryHour}
+                  onChange={value => setField('dailySummaryHour', value)}
                   min={SUMMARY_HOUR.min}
                   max={SUMMARY_HOUR.max}
                   hint={`Hour (${SUMMARY_HOUR.min}-${SUMMARY_HOUR.max}) for daily summary (server time, ${config.timezone || 'timezone unavailable'})`}
@@ -258,7 +304,18 @@ function NotificationsConfig() {
                     name="quiet-hours-enabled"
                     label="Quiet Hours"
                     checked={config.quietHours.enabled}
-                    onChange={next => setField('quietHours', prev => ({ ...prev, enabled: next }))}
+                    onChange={next => setField('quietHours', prev => {
+                      if (next) return { ...prev, enabled: true }
+                      const fallback = savedConfig?.quietHours
+                      const nextQuiet = { ...prev, enabled: false }
+                      if (prev.start !== undefined && validateNumericField(prev.start, QUIET_HOURS.start) && fallback?.start !== undefined) {
+                        nextQuiet.start = fallback.start
+                      }
+                      if (prev.end !== undefined && validateNumericField(prev.end, QUIET_HOURS.end) && fallback?.end !== undefined) {
+                        nextQuiet.end = fallback.end
+                      }
+                      return nextQuiet
+                    })}
                   />
                   <span className="text-xs text-gray-400">(other events arrive in one digest afterwards; enabled critical events are sent at once)</span>
                 </div>
@@ -271,7 +328,8 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.start}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, start: clampToRule(QUIET_HOURS.start, value) }))}
+                      error={validationErrors.quietHoursStart}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, start: value }))}
                       min={QUIET_HOURS.start.min}
                       max={QUIET_HOURS.start.max}
                     />
@@ -281,7 +339,8 @@ function NotificationsConfig() {
                       density="standard"
                       type="number"
                       value={config.quietHours.end}
-                      onChange={value => setField('quietHours', prev => ({ ...prev, end: clampToRule(QUIET_HOURS.end, value) }))}
+                      error={validationErrors.quietHoursEnd}
+                      onChange={value => setField('quietHours', prev => ({ ...prev, end: value }))}
                       min={QUIET_HOURS.end.min}
                       max={QUIET_HOURS.end.max}
                     />

@@ -104,7 +104,14 @@ it('preserves zero values, input identity and partial numeric drafts through unr
   expect(screen.getByLabelText('Base Size (USD)')).toBe(partial)
   expect(document.activeElement).toBe(partial)
   expect(partial.value).toBe('0.')
-  await save({ regime: { baseSizeUsdc: 0, maxOpenOrders: 3 } })
+  expect(partial.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
+
+  // Complete partial decimal to a valid positive value (> 0) and save.
+  fireEvent.change(partial, { target: { value: '1.' } })
+  expect(partial.value).toBe('1.')
+  expect(partial.getAttribute('aria-invalid')).toBeNull()
+  await save({ regime: { baseSizeUsdc: 1, maxOpenOrders: 3 } })
   for (const label of zeroLabels) expect(screen.getByLabelText(label).value).toBe('0')
 })
 

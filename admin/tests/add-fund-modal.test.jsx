@@ -77,6 +77,48 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+it('enforces positive Initial Capital (> 0), accepts small positive values, and renders pair and capital errors inline', async () => {
+  const fetchMock = vi.fn(async () => Response.json({ success: false, error: 'Duplicate fund' }, { status: 409 }))
+  mockApi(['POST /api/coinbase/funds'], fetchMock)
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} />)
+
+  const pairInput = screen.getByLabelText('Pair')
+  const capitalInput = screen.getByLabelText('Initial Capital (quote currency)')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+
+  expect(capitalInput.getAttribute('min')).toBe('0')
+  expect(screen.queryByText(/Minimum 100/)).toBeNull()
+
+  // Invalid pair and non-positive capital show inline errors and do not call API or show bottom StatusAlert.
+  fireEvent.change(pairInput, { target: { value: '' } })
+  fireEvent.change(capitalInput, { target: { value: '0' } })
+  fireEvent.click(submitButton)
+
+  expect(fetchMock).not.toHaveBeenCalled()
+  expect(pairInput.getAttribute('aria-invalid')).toBe('true')
+  expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByText('Pair is required.')).toBeTruthy()
+  expect(screen.getByText('Enter a number greater than 0.')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  // Negative capital remains invalid.
+  fireEvent.change(capitalInput, { target: { value: '-50' } })
+  expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
+
+  // Small positive capital (e.g. BTC-quoted pairs like ETH-BTC with 0.5 BTC) clears inline errors and submits.
+  fireEvent.change(pairInput, { target: { value: 'ETH-BTC' } })
+  fireEvent.change(capitalInput, { target: { value: '0.5' } })
+  expect(pairInput.getAttribute('aria-invalid')).toBeNull()
+  expect(capitalInput.getAttribute('aria-invalid')).toBeNull()
+
+  fireEvent.click(submitButton)
+  expect((await screen.findByRole('alert')).textContent).toContain('Duplicate fund')
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ pair: 'ETH-BTC', productId: 'ETH-BTC', totalAllocation: 0.5, dryRun: true }),
+  }))
+})
+
 it('closes immediately on Escape or backdrop click when unmodified, and prompts when dirty', () => {
   function Modal() {
     const [open, setOpen] = useState(true)
@@ -114,4 +156,19 @@ it('closes immediately on Escape or backdrop click when unmodified, and prompts 
   expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('restores focus to the active input when a delayed API error clears submitting state', async () => {
+  mockApi({
+    'POST /api/coinbase/funds': () => new Promise(resolve => {
+      setTimeout(() => resolve(Response.json({ error: 'Fund already exists' }, { status: 409 })), 40)
+    }),
+  })
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
+  const pairInput = screen.getByLabelText('Pair')
+  pairInput.focus()
+  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Fund already exists')
+  expect(document.activeElement).toBe(pairInput)
 })
