@@ -112,4 +112,77 @@ describe('Sentinel getAlerts ordering', () => {
     assert.deepEqual(critical.map((a) => a.id), ['crit-new', 'crit-old', 'crit-bad-date']);
     assert.ok(critical.every((a) => a.severity === 'critical'));
   });
+
+  it('filters by activeOnly (48-hour window and undismissed), dismissed, and severities while preserving recency order', () => {
+    const now = Date.now();
+    const recent = (offsetMs) => new Date(now - offsetMs).toISOString();
+    const stale = new Date(now - 72 * 60 * 60 * 1000).toISOString();
+    const service = makeServiceWithAlerts([
+      {
+        id: 'active-warn',
+        severity: 'warning',
+        dismissed: false,
+        publishedAt: recent(10_000),
+        detectedAt: recent(10_000),
+      },
+      {
+        id: 'active-crit',
+        severity: 'critical',
+        dismissed: false,
+        publishedAt: recent(20_000),
+        detectedAt: recent(20_000),
+      },
+      {
+        id: 'active-info',
+        severity: 'info',
+        dismissed: false,
+        publishedAt: recent(5_000),
+        detectedAt: recent(5_000),
+      },
+      {
+        id: 'dismissed-crit',
+        severity: 'critical',
+        dismissed: true,
+        publishedAt: recent(1_000),
+        detectedAt: recent(1_000),
+      },
+      {
+        id: 'stale-crit',
+        severity: 'critical',
+        dismissed: false,
+        publishedAt: stale,
+        detectedAt: stale,
+      },
+    ]);
+
+    // Unfiltered returns all 5 alerts newest-first.
+    assert.deepEqual(
+      service.getAlerts().map((a) => a.id),
+      ['dismissed-crit', 'active-info', 'active-warn', 'active-crit', 'stale-crit'],
+    );
+
+    // activeOnly + severities=critical,warning matches only active critical & warning alerts.
+    assert.deepEqual(
+      service.getAlerts({ activeOnly: true, severities: ['critical', 'warning'] }).map((a) => a.id),
+      ['active-warn', 'active-crit'],
+    );
+
+    // activeOnly alone returns all active undismissed alerts within 48 hours.
+    assert.deepEqual(
+      service.getAlerts({ activeOnly: true }).map((a) => a.id),
+      ['active-info', 'active-warn', 'active-crit'],
+    );
+
+    // dismissed=false excludes dismissed alerts regardless of age.
+    assert.deepEqual(
+      service.getAlerts({ dismissed: false }).map((a) => a.id),
+      ['active-info', 'active-warn', 'active-crit', 'stale-crit'],
+    );
+
+    // dismissed=true returns only dismissed alerts.
+    assert.deepEqual(
+      service.getAlerts({ dismissed: true }).map((a) => a.id),
+      ['dismissed-crit'],
+    );
+  });
 });

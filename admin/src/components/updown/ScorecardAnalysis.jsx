@@ -8,6 +8,7 @@ import { useState, useId, useMemo } from 'react'
 import { Link } from '../../lib/router'
 import { ArrowLeft, RefreshCw } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
+import { BTC_TOOLTIP_STYLE } from '../charts/chartStyles'
 import { AXIS_TICK, GRID } from '../charts/chartUtils'
 import { describeSeries, isNum, summarizeSeries } from '../charts/chartDataText'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
@@ -28,7 +29,7 @@ const INDICATOR_COLORS = {
 }
 const DEFAULT_TF_ORDER = [...TF_ORDER].reverse()
 
-const TOOLTIP_STYLE = { backgroundColor: '#1f2937', border: '1px solid #374151', borderRadius: 8, fontSize: 12 }
+const TOOLTIP_STYLE = BTC_TOOLTIP_STYLE
 const PERCENT_AXES = [{ domain: [0, 100], tick: AXIS_TICK }]
 const HOUR_X_AXIS = { dataKey: 'hour', tick: AXIS_TICK, tickFormatter: formatHour }
 const COIN_FLIP_LINE = [{ y: 50, stroke: '#6b7280', strokeDasharray: '4 4' }]

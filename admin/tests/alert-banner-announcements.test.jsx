@@ -153,7 +153,7 @@ it('lets a change that arrives mid-read supersede the in-flight read', async () 
   expect(screen.getByRole('alert').textContent).toContain('1 critical alert: Feed outage')
 })
 
-it('coalesces repeated status frames into a single trailing read after three seconds', async () => {
+it('coalesces repeated status frames into a single trailing read after two seconds', async () => {
   vi.useFakeTimers()
   apiGet.mockClear()
   setAlerts([])
@@ -165,7 +165,7 @@ it('coalesces repeated status frames into a single trailing read after three sec
     socket.emit('sentinel:status', {})
     await vi.advanceTimersByTimeAsync(1000)
     socket.emit('sentinel:status', {})
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(999)
     socket.emit('sentinel:status', {})
   })
   expect(apiGet).toHaveBeenCalledTimes(1)

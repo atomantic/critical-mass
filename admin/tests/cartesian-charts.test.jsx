@@ -60,6 +60,30 @@ describe('TooltipContent', () => {
     // A formatter returning a null value drops that row.
     expect(out).not.toMatch(/#0f0/)
   })
+
+  it('renders high-contrast text on dark tooltips with an aria-hidden series color swatch', () => {
+    const { container } = render(
+      <TooltipContent
+        active
+        label="12:00"
+        payload={[
+          { dataKey: 'accuracy', name: 'Accuracy', value: 55, color: '#3b82f6' },
+          { dataKey: 'price', name: 'Price', value: 50000, color: 'transparent' },
+        ]}
+        contentStyle={{ backgroundColor: '#1f2937' }}
+      />,
+    )
+    const items = [...container.querySelectorAll('.chart-tooltip li')]
+    expect(items).toHaveLength(2)
+    // Both rows render in high-contrast #f3f4f6 text instead of raw stroke color #3b82f6.
+    expect(items[0].style.color).toBe('rgb(243, 244, 246)')
+    expect(items[1].style.color).toBe('rgb(243, 244, 246)')
+    // Colored series shows a decorative aria-hidden swatch; transparent series omits it.
+    const swatch = items[0].querySelector('span[aria-hidden="true"]')
+    expect(swatch).toBeTruthy()
+    expect(swatch.style.backgroundColor).toBe('rgb(59, 130, 246)')
+    expect(items[1].querySelector('span[aria-hidden="true"]')).toBeNull()
+  })
 })
 
 describe('CartesianChart', () => {
@@ -145,6 +169,7 @@ describe('CartesianChart', () => {
     fireEvent.mouseMove(overlay, { clientX: 0, clientY: 10 })
     expect(container.querySelector('.chart-tooltip')).toBeTruthy()
     expect(container.querySelector('line.cursor')).toBeTruthy()
+    expect(container.querySelector('[aria-live="polite"]').className).toContain('pointer-events-none')
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(container.querySelector('.chart-tooltip')).toBeNull()
@@ -155,6 +180,17 @@ describe('CartesianChart', () => {
     fireEvent.mouseMove(overlay, { clientX: 330, clientY: 15 })
     expect(container.querySelector('.chart-tooltip')).toBeTruthy()
     expect(tooltipRows(container)[0]).toContain('2')
+  })
+
+  it('uses accessible default axis stroke and text colors', () => {
+    stubBox(400, 200)
+    const data = [{ t: 'a', v: 1 }, { t: 'b', v: 2 }]
+    const { container } = render(<CartesianChart data={data} height={200} xAxis={{ dataKey: 't' }} series={[{ dataKey: 'v' }]} />)
+    const [xAxis, yAxis] = axes(container)
+    expect(xAxis.querySelector('path.domain').getAttribute('stroke')).toBe('#9ca3af')
+    expect(xAxis.querySelector('.tick text').getAttribute('fill')).toBe('#9ca3af')
+    expect(yAxis.querySelector('path.domain').getAttribute('stroke')).toBe('#9ca3af')
+    expect(yAxis.querySelector('.tick text').getAttribute('fill')).toBe('#9ca3af')
   })
 
   it('links aria-describedby to the ChartDataAlternative summary and renders its table disclosure', () => {
