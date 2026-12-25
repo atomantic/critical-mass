@@ -14,7 +14,7 @@ const {
 
 const NEWLINE = 0x0a;
 const MAX_ANALYSIS_CACHE_ENTRIES = 8;
-const MAX_PREFIX_CACHE_ENTRIES = 8;
+const MAX_PREFIX_CACHE_ENTRIES = 3;
 
 /**
  * Bounded LRU cache backed by Map insertion order.
