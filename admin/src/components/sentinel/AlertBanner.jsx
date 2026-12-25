@@ -173,10 +173,10 @@ export default function AlertBanner() {
     </div>
     {visible && <div
       ref={bannerRef}
-      className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-0 ${
+      className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
         hasCritical
-          ? 'bg-red-900/90 border-t border-red-700 text-red-100 focus-visible:ring-white'
-          : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100 focus-visible:ring-white'
+          ? 'bg-red-900/90 border-t border-red-700 text-red-100'
+          : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100'
       }`}
     >
     <Link to="/sentinel" className="inline-flex items-center gap-2 min-w-0 flex-1">

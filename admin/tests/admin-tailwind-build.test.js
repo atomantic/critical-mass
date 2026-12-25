@@ -45,4 +45,21 @@ it('compiles the admin stylesheet with responsive layout and accessible control 
   assert.ok(checkboxRule, 'checkbox minimum target rule must be present')
   assert.equal(declaration(checkboxRule, 'min-width'), '24px')
   assert.equal(declaration(checkboxRule, 'min-height'), '24px')
+
+  const rootRule = rules.find(rule => rule.selector === ':root' && declaration(rule, 'color-scheme'))
+  assert.ok(rootRule, ':root dark color-scheme rule must be present')
+  assert.equal(declaration(rootRule, 'color-scheme'), 'dark')
+  assert.equal(declaration(rootRule, '--alert-banner-height'), '0px')
+
+  const htmlScrollPadding = rules.find(rule => rule.selector === 'html' && declaration(rule, 'scroll-padding-bottom'))
+  assert.ok(htmlScrollPadding, 'html scroll-padding-bottom rule must be present')
+  assert.equal(declaration(htmlScrollPadding, 'scroll-padding-bottom'), 'calc(var(--alert-banner-height) + 1rem)')
+
+  const globalFocusVisible = findRule(':focus-visible')
+  assert.ok(globalFocusVisible, 'global :focus-visible outline rule must be present')
+  assert.equal(declaration(globalFocusVisible, 'outline'), '2px solid var(--color-blue-400)')
+  assert.equal(declaration(globalFocusVisible, 'outline-offset'), '2px')
+
+  const indexHtml = await fs.readFile(path.join(adminDir, 'index.html'), 'utf8')
+  assert.match(indexHtml, /<meta\s+name="color-scheme"\s+content="dark"\s*\/?>/)
 })

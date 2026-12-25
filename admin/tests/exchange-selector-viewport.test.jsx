@@ -113,3 +113,37 @@ it('restores focus on Escape and leaves outside focus alone on pointer dismissal
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   expect(document.activeElement).toBe(outside)
 })
+
+it('dismisses the dropdown on focusout when focus moves outside .exchange-selector without stealing focus', () => {
+  render(<>
+    <ExchangeSelector
+      currentExchange="coinbase"
+      currentPair="BTC-USD"
+      exchanges={[{ name: 'coinbase', pair: 'BTC-USD' }]}
+      onChange={() => {}}
+      onAddFund={() => {}}
+      onRefresh={() => {}}
+    />
+    <button type="button">Next page control</button>
+  </>)
+  const trigger = screen.getByRole('button', { name: /BTC-USD/ })
+  const nextControl = screen.getByRole('button', { name: 'Next page control' })
+
+  fireEvent.click(trigger)
+  const addFund = screen.getByRole('button', { name: 'Add Fund' })
+  const refresh = screen.getByRole('button', { name: 'Refresh Exchanges' })
+
+  // Moving focus between controls inside .exchange-selector keeps the panel open.
+  addFund.focus()
+  fireEvent.blur(addFund, { relatedTarget: refresh })
+  refresh.focus()
+  expect(document.getElementById('exchange-selector-options')).toBeTruthy()
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+  // Moving focus to a control outside .exchange-selector closes the panel and preserves the new focus target.
+  fireEvent.blur(refresh, { relatedTarget: nextControl })
+  nextControl.focus()
+  expect(document.getElementById('exchange-selector-options')).toBeNull()
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(nextControl)
+})

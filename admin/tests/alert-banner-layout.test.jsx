@@ -26,14 +26,39 @@ it('keeps a zero-height slot before and after alerts arrive and pins the banner 
   expect(banner.className).not.toContain('top-0')
   // Below the toast stack (z-50) so transient toasts stay readable.
   expect(banner.className).toContain('z-40')
+  expect(banner.className).not.toContain('focus-visible:outline-hidden')
+  expect(banner.className).not.toContain('focus-visible:ring-')
   expect(screen.getByTestId('alert-banner-slot').className).toContain('h-0')
 })
 
-it('reserves bottom padding on body while the fixed banner is visible and restores it on unmount', async () => {
+it('reserves bottom padding on body and syncs --alert-banner-height on mount, resize, and unmount', async () => {
   document.body.style.paddingBottom = ''
-  const { unmount } = render(<AlertBanner />)
-  await screen.findByRole('link', { name: /View details/ })
-  expect(document.body.style.paddingBottom).not.toBe('')
-  unmount()
-  expect(document.body.style.paddingBottom).toBe('')
+  document.documentElement.style.removeProperty('--alert-banner-height')
+  let resizeCallback
+  const disconnect = vi.fn()
+  const originalResizeObserver = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    constructor(cb) { resizeCallback = cb }
+    observe() {}
+    disconnect() { disconnect() }
+  }
+  try {
+    const { unmount } = render(<AlertBanner />)
+    await screen.findByRole('link', { name: /View details/ })
+    const banner = screen.getByRole('link', { name: /View details/ }).parentElement
+    expect(document.body.style.paddingBottom).toBe('40px')
+    expect(document.documentElement.style.getPropertyValue('--alert-banner-height')).toBe('40px')
+
+    Object.defineProperty(banner, 'offsetHeight', { configurable: true, value: 64 })
+    resizeCallback?.()
+    expect(document.body.style.paddingBottom).toBe('64px')
+    expect(document.documentElement.style.getPropertyValue('--alert-banner-height')).toBe('64px')
+
+    unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(document.body.style.paddingBottom).toBe('')
+    expect(document.documentElement.style.getPropertyValue('--alert-banner-height')).toBe('')
+  } finally {
+    globalThis.ResizeObserver = originalResizeObserver
+  }
 })
