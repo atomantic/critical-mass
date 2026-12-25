@@ -676,4 +676,195 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       assert.equal(positionState.cycleBuys, 4);
     });
   });
+
+  describe('batched startup getOrder lookups', () => {
+    const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+    it('restoreStartupBodyTakeProfits prefetches getOrder in bounded batches (<= 8) and restores in original order', async () => {
+      const count = 20;
+      const bodies = Array.from({ length: count }, (_, i) => ({
+        id: `body-${String(i).padStart(4, '0')}`,
+        tier: 'ASTEROID',
+        assetQty: 0.01,
+        costBasis: 1,
+        avgPrice: 100,
+        tpOrderId: `tp-${i}`,
+        tpPrice: 101,
+        assetOnOrder: 0.01,
+        buyOrders: [],
+      }));
+      // Keep all body TPs in openOrders so checkOfflineOrderFills skips them
+      // and only restoreStartupBodyTakeProfits queries getOrder.
+      const openOrders = bodies.map(b => ({
+        orderId: b.tpOrderId, side: 'SELL', status: 'OPEN', size: 0.01, price: 101, filledSize: 0,
+      }));
+      let inFlight = 0;
+      let peakConcurrency = 0;
+      let openOrdersCalls = 0;
+      const restoredOrder = [];
+
+      const { api, positionState } = make({
+        loadLiveState: () => {
+          positionState.celestialBodies = bodies;
+          return true;
+        },
+      }, {
+        adapter: {
+          getOpenOrders: async () => {
+            openOrdersCalls++;
+            return openOrders;
+          },
+          getOrder: async (orderId) => {
+            inFlight++;
+            if (inFlight > peakConcurrency) peakConcurrency = inFlight;
+            // Reverse resolution delay within each batch so later items resolve first.
+            const idx = Number(orderId.slice(3));
+            await delay(1 + (7 - (idx % 8)) * 3);
+            inFlight--;
+            return { orderId, status: 'OPEN', filledSize: 0 };
+          },
+        },
+        executor: {
+          restoreBodyTpOrder: (bodyId, orderId) => {
+            restoredOrder.push({ bodyId, orderId });
+          },
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      assert.ok(peakConcurrency > 1, `expected parallel getOrder calls, got peak=${peakConcurrency}`);
+      assert.ok(peakConcurrency <= 8, `expected bounded concurrency <= 8, got peak=${peakConcurrency}`);
+      assert.deepEqual(
+        restoredOrder,
+        bodies.map(b => ({ bodyId: b.id, orderId: b.tpOrderId })),
+      );
+      // Only the 2 standard restoreAll snapshots (checkOfflineOrderFills + orphan rectification):
+      // lazy getOpenOrders inside restoreStartupBodyTakeProfits must not fire when all TPs exist.
+      assert.equal(openOrdersCalls, 2);
+    });
+
+    it('restoreStartupBodyTakeProfits preserves transient errors and clears confirmed-absent not-found TPs in order', async () => {
+      const bodies = [
+        { id: 'body-0', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-0', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
+        { id: 'body-1', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-1', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
+        { id: 'body-2', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-2', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
+        { id: 'body-3', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-3', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
+      ];
+      // First getOpenOrders call is checkOfflineOrderFills (keeps all 4 open so it skips them);
+      // subsequent calls (including restoreStartupBodyTakeProfits's lazy check) return [].
+      let openOrdersCalls = 0;
+      const restoredOrder = [];
+      const { api, positionState } = make({
+        loadLiveState: () => {
+          positionState.celestialBodies = bodies;
+          return true;
+        },
+      }, {
+        adapter: {
+          getOpenOrders: async () => {
+            openOrdersCalls++;
+            if (openOrdersCalls === 1) {
+              return bodies.map(b => ({ orderId: b.tpOrderId, side: 'SELL', status: 'OPEN', size: 0.01, price: 101, filledSize: 0 }));
+            }
+            return [];
+          },
+          getOrder: async (orderId) => {
+            const idx = Number(orderId.slice(3));
+            await delay(1 + (3 - idx) * 4);
+            if (orderId === 'tp-1') {
+              throw Object.assign(new Error(`order ${orderId} not found`), { orderNotFound: true });
+            }
+            if (orderId === 'tp-2') {
+              throw new Error('ETIMEDOUT');
+            }
+            return { orderId, status: 'OPEN', filledSize: 0 };
+          },
+        },
+        executor: {
+          restoreBodyTpOrder: (bodyId, orderId) => {
+            restoredOrder.push({ bodyId, orderId });
+          },
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      // tp-0 (OPEN), tp-2 (transient network error -> preserved), tp-3 (OPEN) restored in original order.
+      assert.deepEqual(restoredOrder, [
+        { bodyId: 'body-0', orderId: 'tp-0' },
+        { bodyId: 'body-2', orderId: 'tp-2' },
+        { bodyId: 'body-3', orderId: 'tp-3' },
+      ]);
+      // tp-1 was confirmed absent (orderNotFound + missing from open orders) -> cleared.
+      assert.equal(bodies[1].tpOrderId, null);
+      assert.equal(bodies[1].needsTpReprice, false);
+      // tp-2 suffered a transient error -> tracking preserved, not cleared.
+      assert.equal(bodies[2].tpOrderId, 'tp-2');
+      assert.equal(bodies[2].needsTpReprice, true);
+    });
+
+    it('checkOfflineOrderFills prefetches absent pending entries in bounded batches (<= 8) and books fills in order', async () => {
+      const count = 20;
+      const pendingEntries = new Map();
+      pendingEntries.set('entry-open-0', { orderId: 'entry-open-0' });
+      for (let i = 0; i < count; i++) {
+        pendingEntries.set(`entry-${i}`, { orderId: `entry-${i}` });
+      }
+      pendingEntries.set('entry-open-1', { orderId: 'entry-open-1' });
+
+      let inFlight = 0;
+      let peakConcurrency = 0;
+      let fillInFlight = 0;
+      let maxFillConcurrency = 0;
+      const queriedOrderIds = [];
+      const filledOrderIds = [];
+
+      const { api } = make({
+        handleOrderFill: async (fillData) => {
+          fillInFlight++;
+          if (fillInFlight > maxFillConcurrency) maxFillConcurrency = fillInFlight;
+          await delay(1);
+          filledOrderIds.push(fillData.orderId);
+          fillInFlight--;
+          if (fillData.orderId === 'entry-3') {
+            throw new Error('transient fill booking error');
+          }
+        },
+      }, {
+        adapter: {
+          getOpenOrders: async () => [
+            { orderId: 'entry-open-0', side: 'BUY', status: 'OPEN', size: 0.01, price: 100, filledSize: 0 },
+            { orderId: 'entry-open-1', side: 'BUY', status: 'OPEN', size: 0.01, price: 100, filledSize: 0 },
+          ],
+          getOrder: async (orderId) => {
+            queriedOrderIds.push(orderId);
+            inFlight++;
+            if (inFlight > peakConcurrency) peakConcurrency = inFlight;
+            const idx = Number(orderId.slice(6));
+            await delay(1 + (7 - (idx % 8)) * 3);
+            inFlight--;
+            if (idx === 5) return { orderId, status: 'CANCELLED', filledSize: 0 };
+            return { orderId, status: 'FILLED', filledSize: 0.01, filledValue: 1, averageFilledPrice: 100 };
+          },
+        },
+        executor: {
+          getPendingEntries: () => pendingEntries,
+          getOrderPlacedAt: () => 1000,
+        },
+      });
+
+      const result = await api.checkOfflineOrderFills();
+      assert.equal(result.entriesFilled, count - 1);
+      assert.ok(peakConcurrency > 1, `expected parallel getOrder calls, got peak=${peakConcurrency}`);
+      assert.ok(peakConcurrency <= 8, `expected bounded concurrency <= 8, got peak=${peakConcurrency}`);
+      assert.equal(maxFillConcurrency, 1, 'handleOrderFill must remain strictly sequential');
+      // Open entries must not be queried via getOrder.
+      assert.ok(!queriedOrderIds.includes('entry-open-0'));
+      assert.ok(!queriedOrderIds.includes('entry-open-1'));
+      assert.equal(queriedOrderIds.length, count);
+      // handleOrderFill must run in original insertion order (skipping empty-cancelled entry-5),
+      // and continue past entry-3's contained error.
+      const expectedFillOrder = Array.from({ length: count }, (_, i) => `entry-${i}`).filter(id => id !== 'entry-5');
+      assert.deepEqual(filledOrderIds, expectedFillOrder);
+    });
+  });
 });

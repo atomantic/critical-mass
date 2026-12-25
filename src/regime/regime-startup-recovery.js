@@ -44,6 +44,8 @@ const { handBackRecoveryBodies } = require('./recovery-targets');
  */
 const RECTIFY_RETRY_BASE_TICKS = 5;
 const RECTIFY_RETRY_MAX_TICKS = 60;
+/** Max concurrent `getOrder` lookups per startup recovery batch. */
+const STARTUP_ORDER_LOOKUP_BATCH_SIZE = 8;
 
 /** @typedef {import('../types').OrderDetails & {__err?: never} | {status?: never, __err: Error}} OfflineOrderLookup */
 
@@ -225,33 +227,44 @@ const createStartupRecovery = ({
 
     // Check for entry orders that filled while offline
     const pendingEntries = getOrderExecutor().getPendingEntries();
-    for (const [orderId] of pendingEntries) {
-      if (!openOrderIds.has(orderId)) {
-        const orderStatus = await lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId));
-        const full = isFilledStatus(orderStatus);
-        if (orderStatus && (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0))) {
-          logger.info(
-            `✅ [${exchange}] Entry order ${orderId} filled while offline — routing through handleOrderFill`,
-            { orderId, orderType: 'entry', status: orderStatus.status }
-          );
-          entriesFilled++;
+    const absentPendingOrderIds = [...pendingEntries.keys()].filter(orderId => !openOrderIds.has(orderId));
+    /** @type {Map<string, import('../types').OrderDetails|null>} */
+    const pendingStatusByOrderId = new Map();
+    for (let start = 0; start < absentPendingOrderIds.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
+      const batch = absentPendingOrderIds.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
+      const statuses = await Promise.all(
+        batch.map(orderId => lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId)))
+      );
+      for (const [index, orderId] of batch.entries()) {
+        pendingStatusByOrderId.set(orderId, statuses[index]);
+      }
+    }
 
-          // Contain per entry (issue #316): one unresolved entry must not abort
-          // recovery of subsequent pending entries/bodies. Routing through the
-          // canonical pipeline (#367) — instead of mutating flat totalAsset/
-          // totalCostBasis with no celestial body and falling back to the legacy
-          // monolithic TP — creates/merges the proper celestial body and places
-          // its dynamic TP, keeping the hierarchy in sync with position state.
-          try {
-            await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'buy', orderStatus, {
-              placedAt: getOrderExecutor().getOrderPlacedAt(orderId),
-            }));
-          } catch (err) {
-            logger.error(
-              `❌ [${exchange}] Entry ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message} — retrying on next reconcile`,
-              { orderId, orderType: 'entry', error: err.message }
-            );
-          }
+    for (const orderId of absentPendingOrderIds) {
+      const orderStatus = pendingStatusByOrderId.get(orderId) ?? null;
+      const full = isFilledStatus(orderStatus);
+      if (orderStatus && (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0))) {
+        logger.info(
+          `✅ [${exchange}] Entry order ${orderId} filled while offline — routing through handleOrderFill`,
+          { orderId, orderType: 'entry', status: orderStatus.status }
+        );
+        entriesFilled++;
+
+        // Contain per entry (issue #316): one unresolved entry must not abort
+        // recovery of subsequent pending entries/bodies. Routing through the
+        // canonical pipeline (#367) — instead of mutating flat totalAsset/
+        // totalCostBasis with no celestial body and falling back to the legacy
+        // monolithic TP — creates/merges the proper celestial body and places
+        // its dynamic TP, keeping the hierarchy in sync with position state.
+        try {
+          await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'buy', orderStatus, {
+            placedAt: getOrderExecutor().getOrderPlacedAt(orderId),
+          }));
+        } catch (err) {
+          logger.error(
+            `❌ [${exchange}] Entry ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message} — retrying on next reconcile`,
+            { orderId, orderType: 'entry', error: err.message }
+          );
         }
       }
     }
@@ -770,18 +783,30 @@ const createStartupRecovery = ({
         }
       }
 
-      for (const body of [...savedBodies]) {
+      const bodiesSnapshot = [...savedBodies];
+      const bodiesWithTp = bodiesSnapshot.filter(body => body.tpOrderId);
+      /** @type {Map<object, {bodyStatus: import('../types').OrderDetails|null, bodyLookupFailed: boolean}>} */
+      const bodyLookups = new Map();
+      for (let start = 0; start < bodiesWithTp.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
+        const batch = bodiesWithTp.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
+        const results = await Promise.all(batch.map(async (body) => {
+          try {
+            const bodyStatus = await getAdapter().getOrder(/** @type {string} */ (body.tpOrderId));
+            return { body, bodyStatus, bodyLookupFailed: false };
+          } catch (err) {
+            // Ordinary lookup failures leave tracking in place.
+            return { body, bodyStatus: null, bodyLookupFailed: !isOrderNotFoundError(err) };
+          }
+        }));
+        for (const { body, bodyStatus, bodyLookupFailed } of results) {
+          bodyLookups.set(body, { bodyStatus, bodyLookupFailed });
+        }
+      }
+
+      for (const body of bodiesSnapshot) {
         if (!body.tpOrderId) continue;
 
-        /** @type {import('../types').OrderDetails|null} */
-        let bodyStatus = null;
-        let bodyLookupFailed = false;
-        try {
-          bodyStatus = await getAdapter().getOrder(body.tpOrderId);
-        } catch (err) {
-          // Ordinary lookup failures leave tracking in place.
-          bodyLookupFailed = !isOrderNotFoundError(err);
-        }
+        const { bodyStatus, bodyLookupFailed } = bodyLookups.get(body) || { bodyStatus: null, bodyLookupFailed: false };
         const bodyExists = bodyLookupFailed || needsTpTracking(bodyStatus);
 
         if (bodyExists && isFilledStatus(bodyStatus)) {
@@ -1091,9 +1116,8 @@ const createStartupRecovery = ({
    * @param {string[]} orderIds
    */
   const recoverRetiredTps = async (orderIds) => {
-    const batchSize = 8;
-    for (let start = 0; start < orderIds.length; start += batchSize) {
-      const batch = orderIds.slice(start, start + batchSize);
+    for (let start = 0; start < orderIds.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
+      const batch = orderIds.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
       const statuses = await Promise.all(batch.map(orderId =>
         lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId))));
       for (const [index, orderId] of batch.entries()) {

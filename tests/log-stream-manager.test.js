@@ -2,6 +2,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const {
+  MAX_BATCH_LINES,
   createLogStreamRegistry,
   registerLogStreamHandlers,
   disconnectLogStream,
@@ -211,30 +212,86 @@ describe('log-stream-manager socket handlers', () => {
     child.stderr.emit('data', Buffer.from('\u001B[1m\u001B[90m[TAILING] last 500 lines\u001B[39m\u001B[22m\n'));
     child.stdout.emit('data', Buffer.from('🚀 plain engine line\n'));
 
-    const lines = socket.emitted.filter(e => e.event === 'logs:line');
-    assert.equal(lines.length, 3);
-    assert.equal(lines[0].payload.line, '>>>> do: pm2 update');
-    assert.equal(lines[0].payload.type, 'stdout');
-    assert.equal(lines[1].payload.line, '[TAILING] last 500 lines');
-    assert.equal(lines[1].payload.type, 'stderr');
-    assert.equal(lines[2].payload.line, '🚀 plain engine line');
-    for (const { payload } of lines) {
-      assert.equal(payload.line.includes('\u001B'), false);
+    assert.equal(socket.emitted.filter(e => e.event === 'logs:line').length, 0);
+    const batches = socket.emitted.filter(e => e.event === 'logs:batch');
+    assert.equal(batches.length, 3);
+    assert.deepEqual(batches[0].payload.lines, ['>>>> do: pm2 update']);
+    assert.equal(batches[0].payload.type, 'stdout');
+    assert.equal(batches[0].payload.processName, 'critical-mass');
+    assert.equal(typeof batches[0].payload.timestamp, 'number');
+    assert.deepEqual(batches[1].payload.lines, ['[TAILING] last 500 lines']);
+    assert.equal(batches[1].payload.type, 'stderr');
+    assert.deepEqual(batches[2].payload.lines, ['🚀 plain engine line']);
+    for (const { payload } of batches) {
+      for (const line of payload.lines) {
+        assert.equal(line.includes('\u001B'), false);
+      }
     }
   });
 
-  it('drops lines that are only ANSI escape codes (#588)', () => {
+  it('drops lines that are only ANSI escape codes or whitespace (#588)', () => {
     const { socket, spawned } = setup();
     socket.trigger('logs:subscribe', { processName: 'critical-mass', lines: 100 });
     const child = spawned[0];
 
-    child.stdout.emit('data', Buffer.from('\u001B[31m\u001B[1m\u001B[22m\u001B[39m\n'));
-    child.stderr.emit('data', Buffer.from('\u001B[0m\n'));
+    child.stdout.emit('data', Buffer.from('\u001B[31m\u001B[1m\u001B[22m\u001B[39m\n   \n\t\n'));
+    child.stderr.emit('data', Buffer.from('\u001B[0m\n  \n'));
     child.stdout.emit('data', Buffer.from('kept\n'));
 
-    const lines = socket.emitted.filter(e => e.event === 'logs:line');
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0].payload.line, 'kept');
+    assert.equal(socket.emitted.filter(e => e.event === 'logs:line').length, 0);
+    const batches = socket.emitted.filter(e => e.event === 'logs:batch');
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0].payload.lines, ['kept']);
+  });
+
+  it('batches multi-line stdout/stderr chunks into logs:batch instead of per-line logs:line', () => {
+    const { socket, spawned } = setup();
+    socket.trigger('logs:subscribe', { processName: 'critical-mass', lines: 100 });
+    const child = spawned[0];
+
+    child.stdout.emit('data', Buffer.from('first\n\u001B[32msecond\u001B[39m\n   \nthird\n'));
+    child.stderr.emit('data', Buffer.from('err-1\nerr-2\n'));
+
+    assert.equal(socket.emitted.filter(e => e.event === 'logs:line').length, 0, 'multi-line chunks must not emit per-line logs:line');
+    const batches = socket.emitted.filter(e => e.event === 'logs:batch');
+    assert.equal(batches.length, 2);
+    assert.equal(batches[0].payload.type, 'stdout');
+    assert.deepEqual(batches[0].payload.lines, ['first', 'second', 'third']);
+    assert.equal(batches[1].payload.type, 'stderr');
+    assert.deepEqual(batches[1].payload.lines, ['err-1', 'err-2']);
+  });
+
+  it('caps each logs:batch slice at MAX_BATCH_LINES while preserving line order', () => {
+    const { socket, spawned } = setup();
+    socket.trigger('logs:subscribe', { processName: 'critical-mass', lines: 2000 });
+    const child = spawned[0];
+
+    const total = MAX_BATCH_LINES * 2 + 37;
+    const expected = Array.from({ length: total }, (_, i) => `line-${i}`);
+    child.stdout.emit('data', Buffer.from(`${expected.join('\n')}\n`));
+
+    assert.equal(socket.emitted.filter(e => e.event === 'logs:line').length, 0);
+    const batches = socket.emitted.filter(e => e.event === 'logs:batch');
+    assert.equal(batches.length, 3);
+    assert.deepEqual(batches.map(b => b.payload.lines.length), [MAX_BATCH_LINES, MAX_BATCH_LINES, 37]);
+    assert.deepEqual(batches.flatMap(b => b.payload.lines), expected);
+  });
+
+  it('reassembles partial lines split across consecutive data chunks', () => {
+    const { socket, spawned } = setup();
+    socket.trigger('logs:subscribe', { processName: 'critical-mass', lines: 100 });
+    const child = spawned[0];
+
+    child.stdout.emit('data', Buffer.from('hello '));
+    assert.equal(socket.emitted.filter(e => e.event === 'logs:batch').length, 0);
+
+    child.stdout.emit('data', Buffer.from('world\nsecond\npar'));
+    child.stdout.emit('data', Buffer.from('tial\n'));
+
+    const batches = socket.emitted.filter(e => e.event === 'logs:batch');
+    assert.equal(batches.length, 2);
+    assert.deepEqual(batches[0].payload.lines, ['hello world', 'second']);
+    assert.deepEqual(batches[1].payload.lines, ['partial']);
   });
 });
 

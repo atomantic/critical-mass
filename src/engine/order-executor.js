@@ -1492,11 +1492,48 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const ladderOrders = Array.from(pendingOrders.entries())
       .filter(([, order]) => order.type === 'ladder_entry');
 
-    for (const [orderId, order] of ladderOrders) {
-      const result = await safeCancelOrder(orderId).catch((err) => {
-        if (isAuthDeniedError(err)) throw err;
-        return null;
-      });
+    const concurrency = 8;
+    /** @type {Array<Awaited<ReturnType<typeof safeCancelOrder>>|null>} */
+    const cancelResults = new Array(ladderOrders.length).fill(null);
+    let nextIndex = 0;
+    /** @type {unknown} */
+    let authError = null;
+
+    const runWorker = async () => {
+      while (!authError && nextIndex < ladderOrders.length) {
+        const index = nextIndex++;
+        const [orderId] = ladderOrders[index];
+        try {
+          cancelResults[index] = await safeCancelOrder(orderId);
+        } catch (err) {
+          if (isAuthDeniedError(err)) {
+            if (!authError) authError = err;
+            return;
+          }
+          cancelResults[index] = null;
+        }
+      }
+    };
+
+    const workerCount = Math.min(concurrency, ladderOrders.length);
+    if (workerCount > 0) {
+      const workers = [runWorker()];
+      if (workerCount > 1) {
+        // Yield once past microtasks before launching remaining workers so an
+        // immediate auth-denial rejection on the first rung short-circuits
+        // before dispatching additional rungs, while async I/O and verify waits
+        // still overlap across the full pool.
+        await new Promise((resolve) => setImmediate(resolve));
+        for (let i = 1; i < workerCount && !authError && nextIndex < ladderOrders.length; i++) {
+          workers.push(runWorker());
+        }
+      }
+      await Promise.all(workers);
+    }
+
+    for (let i = 0; i < ladderOrders.length; i++) {
+      const [orderId, order] = ladderOrders[i];
+      const result = cancelResults[i];
       if (result?.cancelled) {
         if (result.filledSize > 0) {
           const cost = unbookedCost(orderId, order, result);
@@ -1542,10 +1579,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           orderType: 'ladder_entry',
           filledSize: result.filledSize || 0,
         });
-      } else {
+      } else if (!authError) {
         logger.warn(`⚠️ [${exchange}] Failed to cancel ladder order ${orderId.slice(0, 8)}`, { orderId });
       }
     }
+
+    if (authError) throw authError;
 
     const remainingTracked = Array.from(pendingOrders.values())
       .filter(o => o.type === 'ladder_entry').length;

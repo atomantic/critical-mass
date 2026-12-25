@@ -1753,6 +1753,138 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
   });
 });
 
+describe('cancelAllLadderOrders — bounded concurrency pool', () => {
+  const restoreLadder = (exec, orderId, ladderIndex = 0) =>
+    exec.restorePendingOrder(orderId, {
+      type: 'ladder_entry', price: 51000 - ladderIndex * 100, size: 0.01, sizeUsdc: 510,
+      ladderIndex, placedAt: Date.now(),
+    });
+
+  it('cancels ladder rungs concurrently with peak concurrency capped at 8', async (t) => {
+    const clock = useVirtualClock(t);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const adapter = {
+      cancelOrder: async () => {
+        inFlight++;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 50));
+        return { success: true };
+      },
+      getOrder: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        inFlight--;
+        return { status: 'CANCELLED', filledSize: 0, side: 'BUY' };
+      },
+    };
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
+    for (let i = 0; i < 20; i++) {
+      restoreLadder(exec, `ladder-pool-${i}`, i);
+    }
+
+    const startedAt = clock.now();
+    const result = await clock.run(exec.cancelAllLadderOrders());
+    const elapsedMs = clock.now() - startedAt;
+
+    assert.equal(result.cancelled, 20);
+    assert.equal(result.remainingTracked, 0);
+    assert.equal(peakInFlight, 8, 'must overlap safeCancelOrder calls up to concurrency 8 without exceeding it');
+    assert.ok(elapsedMs < 2200, `20 rungs at 50ms RTT + 500ms verify must complete well under sequential 12000ms (got ${elapsedMs}ms)`);
+    exec.clearTimers();
+  });
+
+  it('books multiple partial fills sequentially in original snapshot order after the concurrent cancel pool settles', async (t) => {
+    const clock = useVirtualClock(t);
+    let activeFillCallbacks = 0;
+    let maxActiveFillCallbacks = 0;
+    const bookedOrderIds = [];
+    // Resolve cancel verification in reverse order (rung 3 fastest, rung 0 slowest)
+    // to prove post-processing preserves original ladderOrders snapshot order.
+    const cancelDelayById = {
+      'ladder-p0': 150,
+      'ladder-p1': 100,
+      'ladder-p2': 50,
+      'ladder-p3': 10,
+    };
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        await new Promise((r) => setTimeout(r, cancelDelayById[orderId] ?? 10));
+        return { success: false };
+      },
+      getOrder: async (orderId) => ({
+        status: 'CANCELLED',
+        filledSize: 0.002,
+        filledValue: 100,
+        averageFilledPrice: 50000,
+        totalFees: 0.1,
+        side: 'BUY',
+        orderId,
+      }),
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
+      onFillDetected: async (orderId) => {
+        activeFillCallbacks++;
+        maxActiveFillCallbacks = Math.max(maxActiveFillCallbacks, activeFillCallbacks);
+        bookedOrderIds.push(orderId);
+        await new Promise((r) => setTimeout(r, 50));
+        activeFillCallbacks--;
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      restoreLadder(exec, `ladder-p${i}`, i);
+    }
+
+    const result = await clock.run(exec.cancelAllLadderOrders());
+
+    assert.equal(result.cancelled, 4);
+    assert.equal(result.partialFills, 4);
+    assert.equal(result.remainingTracked, 0);
+    assert.equal(maxActiveFillCallbacks, 1, 'onFillDetected must never run concurrently across rungs (issue #674)');
+    assert.deepEqual(bookedOrderIds, ['ladder-p0', 'ladder-p1', 'ladder-p2', 'ladder-p3'], 'partial fills must be booked in original snapshot order');
+    assert.deepEqual(result.partialFillOrderIds, ['ladder-p0', 'ladder-p1', 'ladder-p2', 'ladder-p3']);
+    exec.clearTimers();
+  });
+
+  it('stops scheduling remaining rungs on async auth denial, waits for in-flight workers, and leaves unverified rungs untouched', async (t) => {
+    const clock = useVirtualClock(t);
+    const authErr = Object.assign(new Error('Gemini API 401: Unauthorized'), { status: 401 });
+    let cancelCalls = 0;
+    let inFlightFinished = 0;
+    let fillCallbacks = 0;
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        cancelCalls++;
+        if (orderId === 'ladder-auth-0') {
+          await new Promise((r) => setTimeout(r, 50));
+          throw authErr;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+        inFlightFinished++;
+        return { success: false };
+      },
+      getOrder: async () => ({ status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'ETH-USD', {
+      onFillDetected: async () => { fillCallbacks++; },
+    });
+    for (let i = 0; i < 12; i++) {
+      restoreLadder(exec, `ladder-auth-${i}`, i);
+    }
+
+    await assert.rejects(() => clock.run(exec.cancelAllLadderOrders()), (err) => err === authErr);
+    assert.equal(cancelCalls, 8, 'must not start rungs 8..11 after an auth error in the first batch');
+    assert.equal(inFlightFinished, 7, 'must wait for already in-flight workers to settle before rethrowing');
+    assert.equal(fillCallbacks, 0, 'must not invoke onFillDetected for unverified or zero-fill rungs');
+    const remainingIds = exec.getPendingLadderOrders().map((o) => o.orderId);
+    assert.deepEqual(
+      remainingIds,
+      ['ladder-auth-0', 'ladder-auth-8', 'ladder-auth-9', 'ladder-auth-10', 'ladder-auth-11'],
+      'must retain the auth-denied rung and all unstarted rungs while untracking verified clean cancels'
+    );
+    exec.clearTimers();
+  });
+});
+
 describe('entry admission — stop/close fences pending entry dispatch (issue #1009)', () => {
   const configFor = () => ({
     entryOffsetBps: 10,

@@ -22,12 +22,13 @@ vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
-  default: ({ celestial, pendingOrders, livePrice }) => {
+  default: ({ celestial, pendingOrders, livePrice, compact }) => {
     if (celestial.bodies.some(body => body.id === 'unavailable-webgl')) {
       throw new Error('Error creating WebGL context')
     }
     return <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length}
-      data-orders={pendingOrders?.length ?? 0} data-price={livePrice?.current ?? ''} />
+      data-orders={pendingOrders?.length ?? 0} data-price={livePrice?.current ?? ''}
+      data-compact={String(Boolean(compact))} />
   },
 }))
 
@@ -273,6 +274,7 @@ it('shows each fund card\'s celestial system in 3D', async () => {
   renderOverview([exchangeList[0]])
   const visualization = await screen.findByTestId('celestial-visualization')
   expect(visualization.dataset.bodies).toBe('2')
+  expect(visualization.dataset.compact).toBe('true')
   expect(screen.queryByLabelText('Celestial bodies by tier')).toBeNull()
 })
 

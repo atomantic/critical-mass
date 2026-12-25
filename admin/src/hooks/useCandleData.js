@@ -289,50 +289,79 @@ export default function useCandleData(exchange, options) {
 
     // 1. Populate display buckets from canonical source candles
     for (const [bKey, group] of bucketSourceGroups.entries()) {
+      const first = group[0]
+      const last = group[group.length - 1]
+      let high = first.high
+      let low = first.low
+      let volume = first.volume || 0
+      let hasLiveTicks = Boolean(first.hasLiveTicks)
+      for (let i = 1; i < group.length; i++) {
+        const c = group[i]
+        if (c.high > high) high = c.high
+        if (c.low < low) low = c.low
+        volume += c.volume || 0
+        if (c.hasLiveTicks) hasLiveTicks = true
+      }
+
       let bucket = map.get(bKey)
       if (!bucket) {
-        bucket = emptyBucket(bKey, group[group.length - 1].close)
+        bucket = emptyBucket(bKey, last.close)
         map.set(bKey, bucket)
       } else {
         resetBucketIndicators(bucket)
       }
-      bucket.open = group[0].open
-      bucket.high = Math.max(...group.map(c => c.high))
-      bucket.low = Math.min(...group.map(c => c.low))
-      bucket.price = group[group.length - 1].close
-      bucket.volume = group.reduce((sum, c) => sum + (c.volume || 0), 0)
-      bucket.hasLiveTicks = group.some(c => c.hasLiveTicks)
+      bucket.open = first.open
+      bucket.high = high
+      bucket.low = low
+      bucket.price = last.close
+      bucket.volume = volume
+      bucket.hasLiveTicks = hasLiveTicks
     }
 
     // 2. Rebuild / overlay finer live observations onto display buckets for the selected width
-    const liveGroups = new Map()
-    const sortedLive = [...liveObservationsMapRef.current.values()].sort((a, b) => a.timestamp - b.timestamp)
-    for (const lo of sortedLive) {
+    const liveBuckets = new Map()
+    for (const lo of liveObservationsMapRef.current.values()) {
       const bKey = floorBucketTimestamp(lo.timestamp, bucketMs)
-      let group = liveGroups.get(bKey)
-      if (!group) {
-        group = []
-        liveGroups.set(bKey, group)
+      const agg = liveBuckets.get(bKey)
+      if (!agg) {
+        liveBuckets.set(bKey, {
+          minTs: lo.timestamp,
+          maxTs: lo.timestamp,
+          open: lo.open,
+          high: lo.high,
+          low: lo.low,
+          close: lo.close,
+        })
+      } else {
+        if (lo.timestamp < agg.minTs) {
+          agg.minTs = lo.timestamp
+          agg.open = lo.open
+        }
+        if (lo.timestamp >= agg.maxTs) {
+          agg.maxTs = lo.timestamp
+          agg.close = lo.close
+        }
+        if (lo.high > agg.high) agg.high = lo.high
+        if (lo.low < agg.low) agg.low = lo.low
       }
-      group.push(lo)
     }
 
-    for (const [bKey, group] of liveGroups.entries()) {
+    for (const [bKey, agg] of liveBuckets.entries()) {
       let bucket = map.get(bKey)
       if (!bucket) {
-        bucket = emptyBucket(bKey, group[group.length - 1].close)
+        bucket = emptyBucket(bKey, agg.close)
         map.set(bKey, bucket)
       }
-      if (bucket.open == null) bucket.open = group[0].open
-      bucket.high = bucket.high != null ? Math.max(bucket.high, ...group.map(l => l.high)) : Math.max(...group.map(l => l.high))
-      bucket.low = bucket.low != null ? Math.min(bucket.low, ...group.map(l => l.low)) : Math.min(...group.map(l => l.low))
-      bucket.price = group[group.length - 1].close
+      if (bucket.open == null) bucket.open = agg.open
+      bucket.high = bucket.high != null ? Math.max(bucket.high, agg.high) : agg.high
+      bucket.low = bucket.low != null ? Math.min(bucket.low, agg.low) : agg.low
+      bucket.price = agg.close
       bucket.hasLiveTicks = true
     }
 
     // 3. Prune stale display buckets when aggregation grouping changes
     for (const key of map.keys()) {
-      if (!bucketSourceGroups.has(key) && !liveGroups.has(key)) {
+      if (!bucketSourceGroups.has(key) && !liveBuckets.has(key)) {
         map.delete(key)
       }
     }
@@ -422,6 +451,7 @@ export default function useCandleData(exchange, options) {
       }
     }
 
+    const completedKeys = new Set()
     for (const [sourceKey, b] of batchAggregated.entries()) {
       const existing = sourceMap.get(sourceKey)
       if (existing) {
@@ -446,15 +476,20 @@ export default function useCandleData(exchange, options) {
           existing.close = b.close
           if (isCandleCompleted) {
             existing.hasLiveTicks = false
-            for (const k of liveObservationsMapRef.current.keys()) {
-              if (k >= sourceKey && k < candleEndTime) {
-                liveObservationsMapRef.current.delete(k)
-              }
-            }
+            completedKeys.add(sourceKey)
           }
         }
       } else {
         sourceMap.set(sourceKey, b)
+      }
+    }
+
+    if (completedKeys.size > 0 && liveObservationsMapRef.current.size > 0) {
+      const liveMap = liveObservationsMapRef.current
+      for (const k of liveMap.keys()) {
+        if (completedKeys.has(floorBucketTimestamp(k, bucketMs))) {
+          liveMap.delete(k)
+        }
       }
     }
 
