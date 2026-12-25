@@ -1,7 +1,5 @@
-import { TrendingUp, TrendingDown, Minus, CircleDot } from '../components/icons'
 import {
   isHeldLong,
-  resolveAction,
   resolveActionLabel as getActionLabel,
   labelHistoryActions,
   compactHistoryActions,
@@ -19,20 +17,6 @@ export const signalBadgeColors = {
   CLOSE: 'bg-red-500/20 border-red-500/40 text-red-300',
 }
 
-const signalIcons = {
-  STRONG_BUY: TrendingUp,
-  BUY: TrendingUp,
-  NEUTRAL: Minus,
-  SELL: TrendingDown,
-  STRONG_SELL: TrendingDown,
-  NO_TRADE_ZONE: Minus,
-  OPEN: CircleDot,
-  HOLD: Minus,
-  CLOSE: TrendingDown,
-}
-
-export const getSignalIcon = (type) => signalIcons[type] || Minus
-
 /**
  * Resolve the operator-facing action for SignalBanner / SignalPanel.
  * When the operator has an active manual position in PositionTracker, resolve
@@ -49,4 +33,4 @@ export const resolveDisplayAction = ({ liveReady, type, indicators, signal, posi
   }
 }
 
-export { isHeldLong, resolveAction, getActionLabel, labelHistoryActions, compactHistoryActions }
+export { labelHistoryActions, compactHistoryActions }
