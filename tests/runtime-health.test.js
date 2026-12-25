@@ -1,7 +1,12 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildRuntimeHealth, createRuntimeHealthMonitor, interpretFundReply } = require('../src/gateway/runtime-health');
+const {
+  DEFAULT_MAX_CONCURRENT_PROBES,
+  buildRuntimeHealth,
+  createRuntimeHealthMonitor,
+  interpretFundReply,
+} = require('../src/gateway/runtime-health');
 const { summarizeUpDown } = require('../src/updown/health');
 const { summarizeSentinel } = require('../src/sentinel');
 const { createFundStartSupervisor } = require('../src/engine/fund-start-supervisor');
@@ -23,9 +28,10 @@ const makeIPC = (handler, connected = true) => {
 /**
  * @param {Parameters<typeof buildRuntimeHealth>[0]['exchangeIPCMap']} ipcs
  * @param {{funds?: {exchange: string, pair: string}[], enabled?: {exchange: string, pair: string}[],
- *   updown?: Parameters<typeof summarizeUpDown>[0], sentinel?: Parameters<typeof summarizeSentinel>[0]}} [options]
+ *   updown?: Parameters<typeof summarizeUpDown>[0], sentinel?: Parameters<typeof summarizeSentinel>[0],
+ *   maxConcurrentProbes?: number}} [options]
  */
-const run = (ipcs, { funds, enabled, updown, sentinel } = {}) => {
+const run = (ipcs, { funds, enabled, updown, sentinel, maxConcurrentProbes } = {}) => {
   const all = funds || [{ exchange: 'coinbase', pair: 'BTC-USDC' }];
   return buildRuntimeHealth({
     exchangeIPCMap: ipcs,
@@ -36,6 +42,7 @@ const run = (ipcs, { funds, enabled, updown, sentinel } = {}) => {
       sentinel: summarizeSentinel(sentinel || { running: true, feedState: 'healthy' }),
     }),
     timeoutMs: 50,
+    ...(maxConcurrentProbes !== undefined ? { maxConcurrentProbes } : {}),
   });
 };
 
@@ -308,6 +315,127 @@ describe('buildRuntimeHealth', () => {
     assert.equal(ok.engines.updown.status, 'ok', 'a warm-up pause is not a hold');
     assert.equal(ok.engines.updown.reason, null);
   });
+
+  it('probes funds concurrently within maxConcurrentProbes and default concurrency cap', async () => {
+    const funds = Array.from({ length: 6 }, (_, i) => ({ exchange: 'coinbase', pair: `ASSET${i}-USDC` }));
+    for (const [limit, expectedPeak] of [[2, 2], [undefined, DEFAULT_MAX_CONCURRENT_PROBES]]) {
+      let active = 0;
+      let peak = 0;
+      const gates = [];
+      const ipc = makeIPC(async () => {
+        peak = Math.max(peak, ++active);
+        const gate = deferred();
+        gates.push(gate);
+        await gate.promise;
+        active--;
+        return envelope('ACTIVE');
+      });
+      const sweep = run({ coinbase: ipc }, { funds, maxConcurrentProbes: limit });
+      await until(() => gates.length === expectedPeak);
+      assert.equal(peak, expectedPeak);
+      assert.equal(ipc.calls.length, expectedPeak);
+      while (ipc.calls.length < funds.length || active > 0) {
+        while (gates.length > 0) gates.shift().resolve();
+        await new Promise((r) => setImmediate(r));
+      }
+      const h = await sweep;
+      assert.equal(h.status, 'ok');
+      assert.equal(peak, expectedPeak);
+      assert.equal(ipc.calls.length, funds.length);
+    }
+  });
+
+  it('preserves configured fund key order when probes resolve out of order', async () => {
+    const pairs = ['BTC-USDC', 'ETH-USDC', 'SOL-USDC', 'LTC-USDC'];
+    const funds = pairs.map((pair) => ({ exchange: 'coinbase', pair }));
+    const gates = new Map(pairs.map((pair) => [pair, deferred()]));
+    const ipc = makeIPC(async (_c, _p, _e, pair) => {
+      await gates.get(pair).promise;
+      return envelope('ACTIVE');
+    });
+    const sweep = run({ coinbase: ipc }, { funds, maxConcurrentProbes: 4 });
+    await until(() => ipc.calls.length === 4);
+    for (const pair of [...pairs].reverse()) {
+      gates.get(pair).resolve();
+      await new Promise((r) => setImmediate(r));
+    }
+    const h = await sweep;
+    assert.deepEqual(Object.keys(h.funds.coinbase), pairs);
+  });
+
+  it('short-circuits queued probes to unreachable when IPC disconnects mid-sweep', async () => {
+    const funds = Array.from({ length: 5 }, (_, i) => ({ exchange: 'coinbase', pair: `ASSET${i}-USDC` }));
+    let connected = true;
+    const hold0 = deferred();
+    const hold1 = deferred();
+    const ipc = makeIPC(async (_c, _p, _e, pair) => {
+      if (pair === 'ASSET0-USDC') {
+        await hold0.promise;
+        connected = false;
+        return envelope('ACTIVE');
+      }
+      await hold1.promise;
+      return envelope('ACTIVE');
+    });
+    ipc.isConnected = () => connected;
+    const sweep = run({ coinbase: ipc }, { funds, maxConcurrentProbes: 2 });
+    await until(() => ipc.calls.length === 2);
+    hold0.resolve();
+    hold1.resolve();
+    const h = await sweep;
+    assert.equal(ipc.calls.length, 2, 'queued funds should not send IPC requests after disconnect');
+    assert.equal(h.status, 'degraded');
+    assert.equal(h.engines.coinbase.status, 'unreachable');
+    assert.equal(h.engines.coinbase.connected, false);
+    assert.equal(h.funds.coinbase['ASSET0-USDC'].status, 'ok');
+    assert.equal(h.funds.coinbase['ASSET1-USDC'].status, 'ok');
+    for (const pair of ['ASSET2-USDC', 'ASSET3-USDC', 'ASSET4-USDC']) {
+      assert.equal(h.funds.coinbase[pair].status, 'unreachable');
+      assert.equal(h.funds.coinbase[pair].reason, 'engine IPC not connected');
+    }
+  });
+
+  it('short-circuits queued probes to timeout after an IPC timeout without waiting another window', async () => {
+    const funds = Array.from({ length: 6 }, (_, i) => ({ exchange: 'coinbase', pair: `ASSET${i}-USDC` }));
+    const hold = deferred();
+    const timeoutMsg = 'IPC request timeout: regime:status (coinbase)';
+    const ipc = makeIPC(async (_c, _p, _e, pair) => {
+      if (pair === 'ASSET0-USDC') throw new Error(timeoutMsg);
+      await hold.promise;
+      throw new Error(timeoutMsg);
+    });
+    const sweep = run({ coinbase: ipc }, { funds, maxConcurrentProbes: 2 });
+    await until(() => ipc.calls.length === 2);
+    hold.resolve();
+    const h = await sweep;
+    assert.equal(ipc.calls.length, 2, 'queued funds should short-circuit after timeout');
+    assert.equal(h.status, 'degraded');
+    assert.equal(h.engines.coinbase.status, 'timeout');
+    assert.equal(h.engines.coinbase.reason, timeoutMsg);
+    for (const { pair } of funds) {
+      assert.equal(h.funds.coinbase[pair].status, 'timeout');
+      assert.equal(h.funds.coinbase[pair].reason, timeoutMsg);
+    }
+  });
+
+  it('does not short-circuit remaining probes on fund-level error, safe, auth_denied, or stopped replies', async () => {
+    const cases = [
+      { pair: 'F0-USDC', handler: () => ({ success: false, status: null, error: 'bad state' }), expectedStatus: 'error' },
+      { pair: 'F1-USDC', handler: () => { throw new Error('handler blew up'); }, expectedStatus: 'error' },
+      { pair: 'F2-USDC', handler: () => envelope('SAFE', { reason: 'ws' }), expectedStatus: 'safe' },
+      { pair: 'F3-USDC', handler: () => envelope('AUTH_DENIED', { reason: 'key' }), expectedStatus: 'auth_denied' },
+      { pair: 'F4-USDC', handler: () => envelope('STOPPED', {}, false), expectedStatus: 'stopped' },
+      { pair: 'F5-USDC', handler: () => envelope('ACTIVE'), expectedStatus: 'ok' },
+    ];
+    const handlers = new Map(cases.map(({ pair, handler }) => [pair, handler]));
+    const funds = cases.map(({ pair }) => ({ exchange: 'coinbase', pair }));
+    const ipc = makeIPC((_c, _p, _e, pair) => handlers.get(pair)());
+    const h = await run({ coinbase: ipc }, { funds, maxConcurrentProbes: 2 });
+    assert.equal(ipc.calls.length, cases.length, 'all funds must be probed');
+    for (const { pair, expectedStatus } of cases) {
+      assert.equal(h.funds.coinbase[pair].status, expectedStatus);
+    }
+  });
 });
 
 const { deferred, until, startEngineIpc } = require('./helpers/ipc-command-harness');
@@ -342,13 +470,13 @@ describe('gateway runtime health monitor', () => {
     const first = monitor.getHealth();
     const concurrent = monitor.getHealth();
     assert.equal(first, concurrent, 'overlapping callers join the exact sweep promise');
-    await until(() => ipc.calls.length === 1);
+    await until(() => ipc.calls.length === 2);
     configured[1].pair = 'SOL-USDC';
     configured.push({ exchange: 'coinbase', pair: 'LTC-USDC' });
     hold.resolve();
     const result = await first;
     assert.deepEqual(Object.keys(result.funds.coinbase), ['BTC-USDC', 'ETH-USDC']);
-    assert.equal(peak, 1);
+    assert.equal(peak, 2);
     assert.equal(ipc.calls.length, 2);
     assert.equal(result, await concurrent);
     const next = await monitor.getHealth();
@@ -374,6 +502,30 @@ describe('gateway runtime health monitor', () => {
     const healthy = await monitor.getHealth();
     assert.equal(healthy.status, 'ok');
     assert.equal(gemini.calls.length, 2);
+  });
+
+  it('waits for sibling exchange sweeps when an unexpected worker error occurs mid-sweep', async () => {
+    const hold = deferred();
+    let checks = 0;
+    const coinbase = makeIPC(() => envelope('ACTIVE'));
+    coinbase.isConnected = () => {
+      checks++;
+      if (checks >= 3) throw new Error('mid-sweep worker failure');
+      return true;
+    };
+    const gemini = makeIPC(async () => { await hold.promise; return envelope('ACTIVE'); });
+    const configured = [
+      { exchange: 'coinbase', pair: 'BTC-USDC' },
+      { exchange: 'coinbase', pair: 'ETH-USDC' },
+      { exchange: 'gemini', pair: 'BTC-USD' },
+    ];
+    const monitor = createRuntimeHealthMonitor(monitorDeps({ coinbase, gemini }, () => configured, { maxConcurrentProbes: 1 }));
+    const first = monitor.getHealth();
+    const rejection = assert.rejects(first, /mid-sweep worker failure/);
+    await until(() => gemini.calls.length === 1 && checks >= 3);
+    assert.equal(monitor.getHealth(), first, 'worker error must wait for sibling exchange sweep to settle');
+    hold.resolve();
+    await rejection;
   });
 
   it('probes different exchanges concurrently', async () => {
@@ -410,16 +562,17 @@ describe('gateway runtime health monitor', () => {
       ipc.connect();
       await until(() => ipc.isConnected(), 'health IPC connected');
       const configured = Array.from({ length: count }, (_, i) => ({ exchange: 'coinbase', pair: `ASSET${i}-USDC` }));
+      const expectedConcurrency = Math.min(count, DEFAULT_MAX_CONCURRENT_PROBES);
       const monitor = createRuntimeHealthMonitor(monitorDeps({ coinbase: ipc }, () => configured));
       const sweeps = Array.from({ length: 12 }, () => monitor.getHealth());
-      await until(() => probes === 1, 'first held health probe');
+      await until(() => probes === expectedConcurrency, 'bounded held health probes');
       assert.deepEqual(await ipc.request(IPC_CHANNELS.REGIME_STOP, {}, 'coinbase', configured[0].pair, 1000),
         { success: true, stopped: true });
-      assert.equal(probes, 1, 'health callers have only one outstanding engine probe');
+      assert.equal(probes, expectedConcurrency, 'health callers stay within bounded engine probe concurrency');
       hold.resolve();
       const results = await Promise.all(sweeps);
       assert.equal(probes, count, 'each fund probed once despite overlapping health requests');
-      assert.equal(peak, 1);
+      assert.equal(peak, expectedConcurrency);
       for (const result of results) {
         assert.equal(result.status, 'ok');
         assert.equal(Object.keys(result.funds.coinbase).length, count);
