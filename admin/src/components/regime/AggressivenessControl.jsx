@@ -3,8 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { Check } from '../icons'
-import { CONFIG_FIELD_LABELS, describeConfigSaveError } from '../../utils/configSaveError.mjs'
-import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
+import { CONFIG_FIELD_LABELS } from '../../utils/configSaveError.mjs'
 import React, { useState, useMemo } from 'react'
 import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams } from './aggressiveness'
 
@@ -25,53 +24,42 @@ const PREVIEW_PARAMS = [
   { key: 'mergeProximityScale', format: formatRaw },
 ]
 
-export default function AggressivenessControl({ config, exchange, pairQuery, onConfigUpdate, presets, presetsLoading = false, presetsError, retryPresets, addToast }) {
-  const [updating, setUpdating] = useState(false)
-  // The level whose parameters are displayed. Selecting is read-only; only the
-  // explicit Apply button writes. The applied indicator stays derived from the
-  // fetched config (currentLevel), so a failed Apply never falsely moves it.
+export default function AggressivenessControl({ config, baseline, onStagePreset, presets, presetsLoading = false, presetsError, retryPresets }) {
+  // The level whose parameters are displayed. Selecting is read-only; clicking
+  // Stage copies the preset values into the draft until saved via SaveBar.
   const [previewLevel, setPreviewLevel] = useState(null)
 
   const levels = useMemo(() => buildAggressivenessLevels(presets || {}), [presets])
   const currentLevel = detectAggressivenessLevel(config, presets)
   const autoFollowOn = config?.aggressivenessAutoFollow === true
 
-  const handleLevelChange = async (level) => {
-    if (level === currentLevel || updating) return
-    if (!presets?.[level]) return
-
-    setUpdating(true)
-    try {
-      const params = computeAggressivenessParams(level, presets)
-      // Turn Auto-follow off explicitly: in dry-run it moves the level in memory
-      // only, so the clicked level can equal the saved one, which the server
-      // would not count as a manual change.
-      const updates = { aggressiveness: level, ...params, ...(autoFollowOn ? { aggressivenessAutoFollow: false } : {}) }
-
-      const { kind, message } = await saveFundConfig(exchange, pairQuery, { regime: updates })
-      if (kind === 'applied') {
-        // The server turns Auto-follow off in the same save.
-        if (autoFollowOn) addToast?.({ type: 'info', title: 'Aggressiveness applied', message: 'Auto-follow is now off.' })
-        onConfigUpdate()
-      } else if (kind === 'notApplied') {
-        // Saved to disk but not applied live: show the saved level, not the old one.
-        addToast?.({ type: 'warning', title: 'Aggressiveness saved, not applied', message: autoFollowOn ? `${message} Auto-follow is now off.` : message })
-        onConfigUpdate()
-      } else {
-        addToast?.({ type: 'error', title: 'Could not update aggressiveness', message })
-      }
-    } catch (err) {
-      addToast?.({ type: 'error', title: 'Could not update aggressiveness', message: describeConfigSaveError(null, err).message })
-    } finally {
-      setUpdating(false)
+  const handleStageLevel = (level) => {
+    if (level === currentLevel || !presets?.[level]) return
+    const params = computeAggressivenessParams(level, presets)
+    // Turn Auto-follow off explicitly: in dry-run it moves the level in memory
+    // only, so the clicked level can equal the saved one, which the server
+    // would not count as a manual change.
+    const updates = {
+      aggressiveness: level,
+      ...params,
+      ...(autoFollowOn ? { aggressivenessAutoFollow: false } : {}),
     }
+    onStagePreset?.(updates)
   }
 
   const previewParams = previewLevel
     ? computeAggressivenessParams(previewLevel, presets || {})
     : null
   const previewMeta = levels.find(l => l.id === previewLevel)
-  const canApply = !!previewParams && previewLevel !== currentLevel
+  const canStage = !!previewParams && previewLevel !== currentLevel
+  const isStaged = Boolean(
+    baseline &&
+    previewLevel &&
+    previewLevel === currentLevel &&
+    (config?.aggressiveness !== baseline?.aggressiveness ||
+      PREVIEW_PARAMS.some(({ key }) => config?.[key] !== baseline?.[key]))
+  )
+  const comparisonConfig = isStaged ? baseline : config
 
   const colorClasses = {
     green: {
@@ -131,10 +119,10 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               onClick={() => setPreviewLevel(level.id)}
               aria-current={isActive ? 'true' : undefined}
               aria-pressed={previewLevel === level.id}
-              disabled={updating || !presets}
+              disabled={!presets}
               className={`min-w-11 min-h-11 w-full px-2 py-1.5 text-xs font-medium rounded border transition-all ${
                 isActive ? classes.active : classes.inactive
-              } ${previewLevel === level.id && !isActive ? 'underline underline-offset-4 text-white border-gray-300' : ''} ${updating ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+              } ${previewLevel === level.id && !isActive ? 'underline underline-offset-4 text-white border-gray-300' : ''} ${!presets ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
             >
               <span className="inline-flex flex-wrap items-center justify-center gap-1">
                 {isActive && <Check size={12} className="shrink-0" />}
@@ -151,7 +139,7 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
         <div className="bg-gray-900 rounded-sm p-2 text-xs">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-1">
             {PREVIEW_PARAMS.map(({ key, format }) => {
-              const currentVal = config?.[key]
+              const currentVal = comparisonConfig?.[key]
               const previewVal = previewParams[key]
               const isChanged = currentVal !== previewVal
               const formattedPreview = format(previewVal)
@@ -168,18 +156,27 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               )
             })}
           </div>
-          {canApply && autoFollowOn && (
-            <div className="mt-2 text-yellow-400">Applying a level turns Auto-follow off.</div>
+          {canStage && autoFollowOn && (
+            <div className="mt-2 text-yellow-400">Staging a level turns Auto-follow off when saved.</div>
           )}
-          {canApply && (
-            <Button
-              type="button"
-              onClick={() => handleLevelChange(previewLevel)}
-              disabled={updating}
-              variant="primary" size="compact-xs" touchTarget="always" className="mt-2 w-full font-medium border border-blue-400"
-            >
-              {updating ? 'Applying...' : `Apply ${previewMeta?.label || previewLevel}`}
-            </Button>
+          {canStage && (
+            <>
+              <p className="mt-2 text-gray-400">
+                Stages preset values in the draft until you click Save Configuration.
+              </p>
+              <Button
+                type="button"
+                onClick={() => handleStageLevel(previewLevel)}
+                variant="primary" size="compact-xs" touchTarget="always" className="mt-2 w-full font-medium border border-blue-400"
+              >
+                {`Stage ${previewMeta?.label || previewLevel}`}
+              </Button>
+            </>
+          )}
+          {isStaged && (
+            <p className="mt-2 text-yellow-400">
+              Staged in draft. Click Save Configuration above to apply all changes together.
+            </p>
           )}
         </div>
       )}

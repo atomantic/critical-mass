@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PositionTracker from '../src/components/updown/PositionTracker.jsx'
 import SignalPanel from '../src/components/updown/SignalPanel.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -15,6 +15,7 @@ it('announces confirmed tracker saves and clears in the same live region', async
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(status.textContent).toBe('Position tracker saved.'))
   fireEvent.click(screen.getByRole('button', { name: 'Clear tracker' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear tracker' }))
   await waitFor(() => expect(status.textContent).toBe('Position tracker cleared.'))
 })
 
@@ -34,8 +35,8 @@ it('says the save may have reached the server when the reply never arrived', asy
 
 it('renders signal history from status without making a second request', () => {
   const api = mockApi([], async () => new Response('Unexpected request'))
-  render(<SignalPanel signal={null} signalHistory={[{ timestamp: 1, action: 'OPEN', confidence: 0.8 }]} indicators={null} position={null} />)
-  expect(screen.getByText('History')).toBeTruthy()
+  render(<SignalPanel signal={null} signalHistory={[{ timestamp: 1, action: 'OPEN', confidence: 0.8 }]} />)
+  expect(screen.getByText('Signal History')).toBeTruthy()
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(api.calls).toHaveLength(0)
 })

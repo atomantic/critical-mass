@@ -507,6 +507,23 @@ function ProviderForm({ provider, onClose, onSave }) {
     }
   }
 
+  const initialName = provider?.name || ''
+  const initialEndpoint = provider?.endpoint || ''
+  const initialApiKey = provider?.apiKey || ''
+  const initialModelsText = (provider?.models || []).join(', ')
+  const initialDefaultModel = provider?.defaultModel || ''
+  const initialTimeout = provider?.timeout || 300000
+  const initialEnabled = provider?.enabled !== false
+  const isDirty = (
+    formData.name !== initialName ||
+    formData.endpoint !== initialEndpoint ||
+    formData.apiKey !== initialApiKey ||
+    modelsText !== initialModelsText ||
+    formData.defaultModel !== initialDefaultModel ||
+    formData.timeout !== initialTimeout ||
+    formData.enabled !== initialEnabled
+  )
+
   const nameInputId = useId()
   const headingId = useId()
   const endpointInputId = useId()
@@ -515,7 +532,7 @@ function ProviderForm({ provider, onClose, onSave }) {
   const defaultModelId = useId()
 
   return (
-    <ModalDialog onClose={onClose} dismissible={!pending} labelledBy={headingId} maxWidthClassName="max-w-lg">
+    <ModalDialog onClose={onClose} dismissible={!pending} dirty={isDirty} labelledBy={headingId} maxWidthClassName="max-w-lg">
       <div>
         <h2 id={headingId} className="text-xl font-bold text-white mb-4">
           {provider ? 'Edit Provider' : 'Add Provider'}

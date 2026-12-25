@@ -60,10 +60,10 @@ describe('LogViewer error recovery and flush confirmation', () => {
     act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass' }))
 
     expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
-    expect(screen.getByText(/Failed to flush logs for critical-mass: Invalid process: critical-mass/)).toBeTruthy()
+    expect(screen.getByText(/Failed to flush saved service logs for Gateway: Invalid process: critical-mass/)).toBeTruthy()
   })
 
-  it('opens ConfirmDialog naming the process on Flush, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {
+  it('opens ConfirmDialog naming the service on Flush, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {
     const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
     renderViewer({ processName: 'critical-mass' })
 
@@ -78,8 +78,10 @@ describe('LogViewer error recovery and flush confirmation', () => {
     expect(flushFrames()).toHaveLength(0)
 
     const dialog = screen.getByRole('dialog')
-    expect(dialog.textContent).toContain('critical-mass')
-    expect(dialog.textContent).toMatch(/permanently truncates/i)
+    expect(dialog.textContent).toContain('Gateway')
+    expect(dialog.textContent).not.toContain('critical-mass')
+    expect(dialog.textContent).not.toContain('PM2')
+    expect(dialog.textContent).toMatch(/permanently truncates the saved service logs/i)
 
     // Cancelling leaves logs untouched.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))

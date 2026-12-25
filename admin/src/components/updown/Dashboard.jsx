@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Card from '../ui/Card'
+import CollapsibleSection from '../ui/CollapsibleSection'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
@@ -77,18 +78,6 @@ const structuralEqual = (a, b) => shareStructure(a, b) === a
 function LiveIndicators({ subscribe, getSnapshot, selector = identitySelector, isEqual = Object.is, children }) {
   const selected = useIndicatorSelector(subscribe, getSnapshot, selector, isEqual)
   return children(selected)
-}
-
-// Mounts children only while the disclosure is open, so a collapsed panel never
-// subscribes to ticks or re-renders.
-function Disclosure({ summary, className, children }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <details className={className} onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary className="min-h-11 px-4 py-3 cursor-pointer text-sm font-semibold">{summary}</summary>
-      {open && children}
-    </details>
-  )
 }
 
 function liveMarket(tick, status) {
@@ -343,7 +332,7 @@ export default function UpDownDashboard() {
                 title="Scorecard Analysis"
               >
                 <BarChart3 size={14} />
-                <span className="sr-only sm:not-sr-only">Analysis</span>
+                <span>Analysis</span>
               </Link>
             }
           />
@@ -367,22 +356,36 @@ export default function UpDownDashboard() {
         {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
       </LiveTick>
 
-      {/* 3-column layout: TimeframeGrid/Signal/History + Price Chart + Scorecard/Setup/Position */}
+      {/* Full-width live signal strip */}
+      <LiveTick subscribe={subscribeTicks} running={isRunning}>
+        {tick => {
+          const { priceFresh, timeRemaining } = liveMarket(tick, status)
+          const expiryMs = parseExpiry(status.contract?.expiry)
+          const live = isRunning && priceFresh
+          return (
+            <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
+              {liveIndicators => <SignalBanner
+                signal={signal || status.latestSignal}
+                indicators={liveIndicators}
+                timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
+                position={status.position}
+              />}
+            </LiveIndicators>
+          )
+        }}
+      </LiveTick>
+
+      {/* 3-column layout: TimeframeGrid/SignalHistory/TradeHistory + Price Charts + Setup/Position/PaperBooks */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <div className="flex flex-col gap-4">
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
-            {tick => {
-              const live = isRunning && liveMarket(tick, status).priceFresh
-              return <>
-                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
-                  {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
-                </LiveIndicators>
-                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
-                  {liveIndicators => <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} indicators={liveIndicators} position={status.position} />}
-                </LiveIndicators>
-              </>
-            }}
+            {tick => (
+              <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
+                {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
+              </LiveIndicators>
+            )}
           </LiveTick>
+          <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
           <TradeHistory />
         </div>
         <div className="lg:col-span-2 flex flex-col gap-4">
@@ -402,32 +405,15 @@ export default function UpDownDashboard() {
           )}
         </div>
         <div className="flex flex-col gap-4">
-          <LiveTick subscribe={subscribeTicks} running={isRunning}>
-            {tick => {
-              const { priceFresh, timeRemaining } = liveMarket(tick, status)
-              const expiryMs = parseExpiry(status.contract?.expiry)
-              const live = isRunning && priceFresh
-              return (
-                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
-                  {liveIndicators => <SignalBanner
-                    signal={signal || status.latestSignal}
-                    indicators={liveIndicators}
-                    timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
-                    position={status.position}
-                  />}
-                </LiveIndicators>
-              )
-            }}
-          </LiveTick>
           <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
             {tick => {
               const { currentPrice, priceFresh } = liveMarket(tick, status)
-              return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} />
+              return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
             }}
           </LiveTick>
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
-          <Disclosure className="bg-gray-800 rounded-lg border border-gray-700" summary="Scorecard & perp paper book">
+          <CollapsibleSection as="button" title="Scorecard & perp paper book">
             <LiveTick subscribe={subscribeTicks}>
               {tick => (
                 <LiveIndicators
@@ -443,7 +429,7 @@ export default function UpDownDashboard() {
                 </LiveIndicators>
               )}
             </LiveTick>
-          </Disclosure>
+          </CollapsibleSection>
         </div>
       </div>
 

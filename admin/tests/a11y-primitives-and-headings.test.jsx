@@ -206,8 +206,8 @@ describe('ARIA roles, states, and text alternatives', () => {
 
   it('exposes labelled groups for interval and range buttons in SecondChart', () => {
     render(<SecondChart contract={null} held={null} />)
-    expect(screen.getByRole('group', { name: 'Chart interval' })).toBeTruthy()
-    expect(screen.getByRole('group', { name: 'Chart time range' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Bar' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Window' })).toBeTruthy()
   })
 
   it('pairs tier emoji with aria-hidden and sr-only tier name in OpenOrdersTable', () => {
