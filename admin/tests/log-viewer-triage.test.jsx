@@ -64,12 +64,15 @@ describe('logService and flushResult helpers', () => {
     expect(buildLogDownloadFilename('critical-mass-coinbase', 'coinbase', fixedDate)).toBe('coinbase-engine-2026-12-24-090503.log')
   })
 
-  it('formats log entries with timestamps for export', () => {
-    const exported = formatLogEntriesForExport([SAMPLE_LOGS[0], SAMPLE_LOGS[1]])
+  it('formats log entries with timestamps for export and reuses precomputed formattedTime', () => {
+    const exported = formatLogEntriesForExport([
+      SAMPLE_LOGS[0],
+      { ...SAMPLE_LOGS[1], formattedTime: '12:34:56.789' },
+    ])
     const lines = exported.split('\n')
     expect(lines).toHaveLength(2)
     expect(lines[0]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \[INFO\] WebSocket heartbeat acknowledged$/)
-    expect(lines[1]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3} \[ERROR\] Coinbase REST request timeout after 5000ms$/)
+    expect(lines[1]).toBe('12:34:56.789 [ERROR] Coinbase REST request timeout after 5000ms')
   })
 
   it('uses plain service names and saved service logs copy in flushResultToast', () => {
@@ -94,6 +97,7 @@ describe('logService and flushResult helpers', () => {
 describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels', () => {
   beforeEach(() => {
     stream.logs = SAMPLE_LOGS
+    stream.errorCount = undefined
     stream.subscribed = true
     stream.connected = true
     stream.error = null
@@ -266,5 +270,67 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(within(dialog).getByText('Flush logs for Coinbase exchange engine?')).toBeTruthy()
     expect(dialog.textContent).toContain('saved service logs for Coinbase exchange engine')
     expect(dialog.textContent).not.toMatch(/critical-mass|PM2/i)
+  })
+
+  it('virtualizes 2,000 buffered rows into a bounded DOM window while Copy and Download export all matching lines', async () => {
+    const twoThousandLogs = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: i % 10 === 0 ? 'stderr' : 'stdout',
+      line: `Entry ${i + 1} ${i % 10 === 0 ? 'ERROR' : 'INFO'} payload`,
+      lineLower: `entry ${i + 1} ${i % 10 === 0 ? 'error' : 'info'} payload`,
+    }))
+    stream.logs = twoThousandLogs
+    stream.errorCount = 200
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    let downloadedBlob = null
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      downloadedBlob = blob
+      return 'blob:virtualized-export'
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    renderViewer()
+
+    expect(screen.getByText('2000 lines')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Errors only (200)' })).toBeTruthy()
+
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    const renderedRows = region.querySelectorAll('[data-log-row]')
+    expect(renderedRows.length).toBeGreaterThan(0)
+    expect(renderedRows.length).toBeLessThan(100)
+    // Auto-scrolled to bottom, so the newest line is mounted in the DOM window
+    expect(screen.getByText('Entry 2000 INFO payload')).toBeTruthy()
+
+    // Copy exports all 2,000 matching lines, not just the visible window
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copiedLines = writeText.mock.calls[0][0].split('\n')
+    expect(copiedLines).toHaveLength(2000)
+    expect(copiedLines[0]).toBe('19:00:01.104 Entry 1 ERROR payload')
+    expect(copiedLines[1999]).toBe('19:00:01.104 Entry 2000 INFO payload')
+
+    // Download also exports all 2,000 matching lines
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(downloadedBlob).not.toBeNull()
+    const downloadedText = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(downloadedBlob)
+    })
+    const downloadedLines = String(downloadedText).split('\n')
+    expect(downloadedLines).toHaveLength(2000)
+    expect(downloadedLines[0]).toBe('19:00:01.104 Entry 1 ERROR payload')
+    expect(downloadedLines[1999]).toBe('19:00:01.104 Entry 2000 INFO payload')
   })
 })

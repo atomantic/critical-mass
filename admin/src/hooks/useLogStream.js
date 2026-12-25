@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getRealtimeClient } from '../lib/realtime'
 import { shouldAcceptFlushResult } from '../utils/flushResult.mjs'
+import { formatDateTime } from '../utils/format.mjs'
 
 const MAX_LINES = 2000
 // Incoming lines are collected and flushed into React state at most once per
@@ -10,6 +11,7 @@ const FLUSH_INTERVAL_MS = 100
 
 export function useLogStream(processName, { lines = 500 } = {}) {
   const [logs, setLogs] = useState([])
+  const [errorCount, setErrorCount] = useState(0)
   const [subscribed, setSubscribed] = useState(false)
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState(null)
@@ -22,6 +24,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   // { reason: 'error' | 'exited' | 'crashed', message?, code?, signal? }.
   const [terminal, setTerminal] = useState(null)
   const logsRef = useRef([])
+  const errorCountRef = useRef(0)
   // Lines received since the last flush, plus the pending flush timer. Both are
   // dropped by resetLogs so a reset can never be followed by stale lines.
   const pendingRef = useRef([])
@@ -42,15 +45,37 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     }
     pendingRef.current = []
     logsRef.current = []
+    errorCountRef.current = 0
     setLogs([])
+    setErrorCount(0)
   }, [])
 
   const flushPending = useCallback(() => {
     flushTimerRef.current = null
-    if (pendingRef.current.length === 0) return
-    const combined = logsRef.current.concat(pendingRef.current)
+    const pending = pendingRef.current
+    if (pending.length === 0) return
     pendingRef.current = []
-    logsRef.current = combined.length > MAX_LINES ? combined.slice(-MAX_LINES) : combined
+
+    let deltaErrors = 0
+    for (let i = 0; i < pending.length; i += 1) {
+      if (pending[i].type === 'stderr') deltaErrors += 1
+    }
+
+    const combined = logsRef.current.concat(pending)
+    if (combined.length > MAX_LINES) {
+      const evictCount = combined.length - MAX_LINES
+      for (let i = 0; i < evictCount; i += 1) {
+        if (combined[i].type === 'stderr') deltaErrors -= 1
+      }
+      logsRef.current = combined.slice(evictCount)
+    } else {
+      logsRef.current = combined
+    }
+
+    if (deltaErrors !== 0) {
+      errorCountRef.current += deltaErrors
+      setErrorCount(errorCountRef.current)
+    }
     setLogs(logsRef.current)
   }, [])
 
@@ -64,7 +89,14 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       nextIdRef.current += 1
       // Stable per-line id: the row key, so React keeps existing DOM rows
       // instead of re-rendering every row when the buffer shifts.
-      pendingRef.current.push({ id: nextIdRef.current, line: data.line, type: data.type, timestamp: data.timestamp })
+      pendingRef.current.push({
+        id: nextIdRef.current,
+        line: data.line,
+        lineLower: String(data.line ?? '').toLowerCase(),
+        formattedTime: formatDateTime(data.timestamp, 'logTime'),
+        type: data.type,
+        timestamp: data.timestamp,
+      })
       if (flushTimerRef.current == null) {
         flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)
       }
@@ -203,5 +235,5 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     socket.emit('logs:subscribe', { processName, lines })
   }, [processName, lines, resetLogs])
 
-  return { logs, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
+  return { logs, errorCount, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
 }
