@@ -667,7 +667,7 @@ const overviewFunds = ['coinbase', 'gemini'].map(name => ({
   name, pair: 'BTC-USDC',
   regimeRunning: true, dryRun: false, lifecycle: 'active',
 }))
-const overviewFundLink = (name) => screen.getByRole('link', { name: new RegExp(`${name} */ *BTC-USDC`) })
+const overviewFundLink = (name) => screen.getByRole('link', { name: new RegExp(`${name} */ *BTC-USDC`, 'i') })
 const overviewFundCard = (name) => within(overviewFundLink(name).closest('.bg-gray-800'))
 const overviewReads = () => fetch.mock.calls.filter(([url]) => url === '/api/exchanges' || url.includes('/regime/status'))
 

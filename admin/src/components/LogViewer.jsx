@@ -9,9 +9,9 @@ import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
 import { plural } from '../utils/plural.mjs'
+import { formatExchangeName } from './exchangeStyles'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
-const EXCHANGE_LABELS = { coinbase: 'Coinbase', gemini: 'Gemini', cryptocom: 'Crypto.com' }
 
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
@@ -95,7 +95,7 @@ export default function LogViewer({ processName, exchange }) {
     setConfirmFlushProcess(null)
     flush()
   }
-  const exchangeLabel = exchange ? (EXCHANGE_LABELS[exchange] || exchange) : null
+  const exchangeLabel = exchange ? formatExchangeName(exchange) : null
   const logRegionLabel = exchangeLabel
     ? `${exchangeLabel} exchange engine log output`
     : 'Gateway log output'
