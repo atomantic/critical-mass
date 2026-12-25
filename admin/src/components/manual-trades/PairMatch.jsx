@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
+import { FormCheckbox } from '../ui/FormControls'
 import { quoteFormatters, formatDateTime, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { pairRemainder, truncId } from './tradeRules'
@@ -123,15 +123,13 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
                     ? `${formatAsset(buyRemainder, baseCurrency)} of the buy is booked as zero-cost reserves, so the sale is charged the whole buy.`
                     : `${formatAsset(buyRemainder, baseCurrency)} of the buy stays open.`}
                 </p>
-                <label className="mt-1 flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-gray-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={remainderAsReserves}
-                    onChange={(e) => onRemainderAsReservesChange(e.target.checked)}
-                    className={`${CHECKBOX_TARGET} rounded-sm border-gray-600 bg-gray-700`}
-                  />
-                  Book the remainder as reserves
-                </label>
+                <FormCheckbox
+                  className="mt-1"
+                  label="Book the remainder as reserves"
+                  labelClassName="text-xs"
+                  checked={remainderAsReserves}
+                  onChange={onRemainderAsReservesChange}
+                />
               </div>
             )}
             {sellExcess > 0 && (

@@ -3,10 +3,10 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
-import { DurationInput, FormFieldset, FormInput } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
+import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
@@ -149,7 +149,7 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
-      {status.enabled && status.ok === false && <p role="alert" className="text-sm text-red-300">Unavailable: {status.error}</p>}
+      {status.enabled && status.ok === false && <StatusAlert tone="error" variant="inline" className="text-sm">Unavailable: {status.error}</StatusAlert>}
       {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
       {analysis && (
         <>
@@ -375,12 +375,12 @@ export default function ArbitrageDashboard() {
       />
 
       {status?.dashboardVersion > DASHBOARD_VERSION && (
-        <div role="alert" className="rounded-lg border border-yellow-700 bg-yellow-900/30 p-3 text-sm text-yellow-200">
+        <StatusAlert tone="warning" className="text-sm">
           This page is older than the gateway. Reload the page to pick up the latest version; if this persists, the admin UI needs to be updated.
-        </div>
+        </StatusAlert>
       )}
 
-      {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
+      {configWarning && <StatusAlert tone="warning" variant="inline">{configWarning}</StatusAlert>}
 
       {loadError && (
         <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={refresh} touchTarget="always" size="compact" />
@@ -490,10 +490,12 @@ export default function ArbitrageDashboard() {
                         className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
                         legendClassName="text-white"
                       >
-                        <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
-                          <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
-                          <span className="text-white">Enabled</span>
-                        </label>
+                        <FormCheckbox
+                          label="Enabled"
+                          labelClassName="text-white"
+                          checked={Boolean(v.enabled)}
+                          onChange={checked => editVenue(id, 'enabled', checked)}
+                        />
                         <FormInput label="Taker fee (bps)" type="number" rawNumber step={1} value={v.takerFeeBps}
                           onChange={value => editVenue(id, 'takerFeeBps', value)}
                           className="grid grid-cols-[auto_5rem] items-center gap-2" />

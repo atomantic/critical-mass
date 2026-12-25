@@ -1,4 +1,4 @@
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import Card from './ui/Card'
 import Button from './ui/Button'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
@@ -84,12 +84,11 @@ export default function GatewayAccess() {
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
-        documentTitle="Gateway access"
-        description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
-      />
+    <SettingsPageLayout
+      title={<><KeyRound size={16} aria-hidden="true" className="mr-2 inline text-blue-400" />Gateway access</>}
+      documentTitle="Gateway access"
+      description="Gateway APIs always require operator authentication. Your password is stored locally as a secure hash rather than in an environment variable. Authenticated browsers stay signed in for 30 days after each visit."
+    >
 
       <Card>
         <div className="flex items-center justify-between mb-3">
@@ -148,10 +147,10 @@ export default function GatewayAccess() {
           <div className="flex gap-2">
             <Button
               type="submit"
-              disabled={saving}
+              loading={saving}
               variant="primary" size="compact" className="font-medium"
             >
-              {saving ? 'Saving...' : 'Change password'}
+              Change password
             </Button>
             <Button
               type="button"
@@ -199,6 +198,6 @@ export default function GatewayAccess() {
         <ScrollText size={16} className="text-gray-400" />
         Gateway logs
       </Card>
-    </div>
+    </SettingsPageLayout>
   )
 }

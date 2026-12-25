@@ -6,7 +6,7 @@ import { FormInput } from '../ui/FormControls'
 import StatusAlert from '../ui/StatusAlert'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { TOUCH_TARGET } from '../ui/touchTarget'
+import { Chevron } from '../ui/CollapsibleSection'
 import { useState, useCallback, useRef, useEffect, useId } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { plural } from '../../utils/plural.mjs'
@@ -187,17 +187,17 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
   return (
     <Card>
       <h2 className="text-sm font-medium text-gray-300 mb-3 flex items-center gap-2">
-        {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
-        <button
-          type="button"
+        <Button
           onClick={handleExpand}
           aria-expanded={expanded}
           aria-controls="manual-trades-content"
-          className={`${TOUCH_TARGET} flex items-center gap-2 p-0 bg-transparent border-0 text-gray-300 hover:text-gray-100 transition-colors focus:outline-hidden focus:ring-2 focus:ring-purple-400 focus:ring-offset-2 focus:ring-offset-gray-800 rounded-sm`}
+          variant="outline"
+          size="bare"
+          className="gap-2 text-gray-300 hover:text-gray-100 focus:outline-hidden focus:ring-2 focus:ring-purple-400 focus:ring-offset-2 focus:ring-offset-gray-800"
         >
-          <span aria-hidden="true" className={`transition-transform ${expanded ? 'rotate-90' : ''}`}>&#9654;</span>
+          <Chevron open={expanded} />
           Manual Trades
-        </button>
+        </Button>
         {manualTrades.some(t => needsAttention(t) || t.status === 'tp_pending') && (
           <span className="inline-flex items-center">
             <span aria-hidden="true" className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse" />

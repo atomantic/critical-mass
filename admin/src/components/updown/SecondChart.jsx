@@ -1,5 +1,6 @@
 import { memo, useMemo, useState, useSyncExternalStore } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
+import StatusAlert from '../ui/StatusAlert'
 import { AlertTriangle } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
@@ -274,7 +275,7 @@ function SecondChart({ contract, held }) {
         </span>
       </div>
 
-      {error && <div role="alert" className="text-red-400 text-xs mb-2">1-second feed: {error}</div>}
+      {error && <StatusAlert tone="error" variant="inline" className="text-xs mb-2">1-second feed: {error}</StatusAlert>}
       {!error && !bars.length && <div className="text-gray-400 text-sm text-center py-12">Waiting for trades…</div>}
 
       <SecondPricePlots slots={slots} floor={floor} ceiling={ceiling} interval={interval} />

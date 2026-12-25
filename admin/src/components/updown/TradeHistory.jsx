@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
@@ -259,7 +260,7 @@ function TradeHistory() {
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.cost ? costErrorId : undefined}
               />
               {validationErrors.cost && (
-                <div id={costErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.cost}</div>
+                <StatusAlert id={costErrorId} tone="error" variant="inline" className="text-2xs mt-0.5">{validationErrors.cost}</StatusAlert>
               )}
               {isExpression(form.cost) && !Number.isNaN(parsedCost) && (
                 <div className="text-2xs text-emerald-400 mt-0.5">= {fmt(parsedCost)}</div>
@@ -281,7 +282,7 @@ function TradeHistory() {
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.returnAmount ? returnErrorId : undefined}
               />
               {validationErrors.returnAmount && (
-                <div id={returnErrorId} role="alert" className="text-2xs text-red-400 mt-0.5">{validationErrors.returnAmount}</div>
+                <StatusAlert id={returnErrorId} tone="error" variant="inline" className="text-2xs mt-0.5">{validationErrors.returnAmount}</StatusAlert>
               )}
               {isExpression(form.returnAmount) && !Number.isNaN(parsedReturnAmount) && (
                 <div className="text-2xs text-emerald-400 mt-0.5">= {fmt(parsedReturnAmount)}</div>

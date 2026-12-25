@@ -341,7 +341,7 @@ describe('Table headers, status text alternatives, and IconButton adoption', () 
     })
 
     const disclosureBtn = screen.getByRole('button', { name: 'Manual Trades' })
-    expect(disclosureBtn.querySelector('[aria-hidden="true"]').textContent).toBe('▶')
+    expect(disclosureBtn.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
     expect(screen.getByText('Manual trades need attention').className).toContain('sr-only')
 
     // Trigger error and verify IconButton dismissal

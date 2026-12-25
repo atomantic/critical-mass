@@ -5,6 +5,7 @@ import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
+import { Chevron } from '../ui/CollapsibleSection'
 import React, { useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
@@ -194,7 +195,7 @@ function OpenOrdersTable({
                         aria-expanded={isExpanded} aria-controls={detailsId}
                         className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
                         onClick={() => toggleOrder(order.orderId)}>
-                        <span aria-hidden="true" className={`inline-block transition-transform ${isExpanded ? 'rotate-90' : ''}`}>&#9654;</span>
+                        <Chevron open={isExpanded} />
                       </button>
                     ) : null}
                   </td>

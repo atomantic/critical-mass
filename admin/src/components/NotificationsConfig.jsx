@@ -1,12 +1,11 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
-import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
@@ -91,47 +90,42 @@ function NotificationsConfig() {
   // never swaps loaded settings out.
   if (!config && error) {
     return (
-      <>
-        <PageHeader title="Telegram Notifications" />
+      <SettingsPageLayout title="Telegram Notifications">
         <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
-      </>
+      </SettingsPageLayout>
     )
   }
 
   if (!config) {
     return (
-      <>
-        <PageHeader title="Telegram Notifications" />
+      <SettingsPageLayout title="Telegram Notifications">
         <div className="flex items-center justify-center h-32">
           <LoadingState />
         </div>
-      </>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="space-y-6">
-      {/* Status banner + actions */}
-      <PageHeader
-        title="Telegram Notifications"
-        actions={<>
-          {stats && (
-            <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
-              {stats.isRunning ? 'Running' : 'Stopped'}
-            </StatusBadge>
-          )}
-          <Button
-            onClick={handleTest}
-            disabled={testing || saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
-            title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
-            variant="secondary" size="md" className="font-medium"
-          >
-            {testing ? 'Sending...' : 'Send Test'}
-          </Button>
-        </>}
-      />
-
-      {error && (
+    <SettingsPageLayout
+      title="Telegram Notifications"
+      actions={<>
+        {stats && (
+          <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
+            {stats.isRunning ? 'Running' : 'Stopped'}
+          </StatusBadge>
+        )}
+        <Button
+          onClick={handleTest}
+          loading={testing}
+          disabled={saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
+          title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
+          variant="secondary" size="md" className="font-medium"
+        >
+          Send Test
+        </Button>
+      </>}
+      alert={error && (
         <StatusAlert
           tone="warning"
           action={
@@ -147,6 +141,13 @@ function NotificationsConfig() {
           Settings may be out of date: {error}
         </StatusAlert>
       )}
+      saveBar={{
+        dirty,
+        saving,
+        onSave: submit,
+        onDiscard: reset,
+      }}
+    >
 
       {/* Stats bar */}
       {stats && (
@@ -225,6 +226,7 @@ function NotificationsConfig() {
               <div className="grid grid-cols-2 gap-4">
                 <DurationInput
                   label="Batch Window"
+                  density="standard"
                   hint={BATCH_WINDOW_HINT}
                   value={config.rateLimitMs}
                   onChange={value => setField('rateLimitMs', value)}
@@ -318,14 +320,7 @@ function NotificationsConfig() {
           </div>
         </Card>
       </fieldset>
-      <SaveBar
-        className="pt-4 border-t border-gray-700 justify-end"
-        dirty={dirty}
-        saving={saving}
-        onSave={submit}
-        onDiscard={reset}
-      />
-    </div>
+    </SettingsPageLayout>
   )
 }
 

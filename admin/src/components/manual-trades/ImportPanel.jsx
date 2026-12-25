@@ -1,8 +1,8 @@
 import Button from '../ui/Button'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import SegmentedControl from '../ui/SegmentedControl'
+import StatusAlert from '../ui/StatusAlert'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
-import { FormInput } from '../ui/FormControls'
+import { FormCheckbox, FormInput } from '../ui/FormControls'
 import PairMatch from './PairMatch'
 import { truncId } from './tradeRules'
 
@@ -115,22 +115,16 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
             </>
           ) : (
             /* Buy orphan flow */
-            <div className="mb-3">
-              <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 text-xs text-gray-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={createBody}
-                  onChange={(e) => updateDraft({ createBody: e.target.checked })}
-                  className={`${CHECKBOX_TARGET} rounded-sm border-gray-600 bg-gray-700`}
-                />
-                Create celestial body for TP management
-              </label>
-              <div className="text-2xs text-gray-400 mt-1 ml-5">
-                {createBody
-                  ? 'Engine will create a satellite body and place a take-profit sell order'
-                  : 'Buy fills will be ingested into the ledger without TP management'}
-              </div>
-            </div>
+            <FormCheckbox
+              className="mb-3"
+              label="Create celestial body for TP management"
+              labelClassName="text-xs"
+              hint={createBody
+                ? 'Engine will create a satellite body and place a take-profit sell order'
+                : 'Buy fills will be ingested into the ledger without TP management'}
+              checked={createBody}
+              onChange={(checked) => updateDraft({ createBody: checked })}
+            />
           )}
         </div>
       )}
@@ -162,7 +156,7 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
 
       {/* Action buttons */}
       {importError && importTab === 'orphan' && importMode === 'place' && (
-        <p id="manual-trade-import-error" role="alert" className="mb-2 text-xs text-red-400">{importError}</p>
+        <StatusAlert id="manual-trade-import-error" tone="error" variant="inline" className="mb-2 text-xs">{importError}</StatusAlert>
       )}
       <div className="flex gap-2">
         <Button

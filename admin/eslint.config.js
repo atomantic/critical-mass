@@ -62,6 +62,29 @@ const RAW_BUTTON_SELECTORS = [
   { selector: "JSXOpeningElement[name.name='button']", message: 'Use components/ui/Button' },
 ];
 
+const RAW_PRIMITIVE_SELECTORS = [
+  {
+    selector: "JSXOpeningElement[name.name='input']:has(JSXAttribute[name.name='type'][value.value='checkbox'])",
+    message: 'Use FormCheckbox from components/ui/FormControls',
+  },
+  {
+    selector: "JSXOpeningElement:has(JSXAttribute[name.name='role'][value.value='switch'])",
+    message: 'Use components/ui/ToggleSwitch',
+  },
+  {
+    selector: 'JSXText[raw=/(&#9654;|&#x25b6;|▶)/i]',
+    message: 'Use Chevron from components/ui/CollapsibleSection',
+  },
+  {
+    selector: 'Literal[value=/▶/]',
+    message: 'Use Chevron from components/ui/CollapsibleSection',
+  },
+  {
+    selector: 'TemplateElement[value.raw=/▶/]',
+    message: 'Use Chevron from components/ui/CollapsibleSection',
+  },
+];
+
 export default [
   { ignores: ['dist/**', 'node_modules/**'] },
   js.configs.recommended,
@@ -110,7 +133,7 @@ export default [
     files: ['src/**/*.jsx'],
     ignores: ['src/components/ui/**'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS, ...RAW_BUTTON_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS, ...RAW_BUTTON_SELECTORS, ...RAW_PRIMITIVE_SELECTORS],
     },
   },
   {

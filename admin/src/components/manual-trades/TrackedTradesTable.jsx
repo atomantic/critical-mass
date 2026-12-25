@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
@@ -53,7 +54,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
       </h3>
 
       {error && (
-        <p role="alert" className="mb-2 text-xs text-red-400">{error}</p>
+        <StatusAlert tone="error" variant="inline" className="mb-2 text-xs">{error}</StatusAlert>
       )}
       {trades.length === 0 ? (
         // Before a successful read the list is unknown, not empty.
@@ -187,7 +188,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
                           </div>
                         )}
-                        {!formOpen && notice?.error && <div role="alert" className="text-red-400">{notice.error}</div>}
+                        {!formOpen && notice?.error && <StatusAlert tone="error" variant="inline">{notice.error}</StatusAlert>}
                         {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
                         {formOpen && (
                           <div className="mt-1 flex flex-wrap items-end gap-2">

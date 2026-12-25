@@ -5,6 +5,7 @@ import LoadingState from '../ui/LoadingState'
 import StatusBadge from '../ui/StatusBadge'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
+import { Chevron } from '../ui/CollapsibleSection'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -307,7 +308,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                           aria-expanded={isExpanded} aria-controls={detailsId}
                           className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
                           onClick={() => toggleFill(group.key)}>
-                          <span aria-hidden="true" className={`inline-block transition-transform ${isExpanded ? 'rotate-90' : ''}`}>&#9654;</span>
+                          <Chevron open={isExpanded} />
                         </button>
                       )}
                     </td>
@@ -475,7 +476,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                       }}
                     >
                       <span className="flex items-center gap-2">
-                        <span aria-hidden="true" className={`inline-block transition-transform text-xs text-gray-400 ${expandedCycles.has('orphans') ? 'rotate-90' : ''}`}>&#9654;</span>
+                        <Chevron open={expandedCycles.has('orphans')} />
                         <span className="px-2 py-0.5 rounded-sm text-xs bg-yellow-900/50 text-yellow-400">Orphaned</span>
                         <span className="text-xs text-gray-400">{plural(orphanedBuys.length, "buy")} not linked to any sell</span>
                       </span>
@@ -553,7 +554,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         }}
                       >
                         <span className="flex items-center gap-2">
-                          <span aria-hidden="true" className={`inline-block transition-transform text-xs text-gray-400 ${isCycleExpanded ? 'rotate-90' : ''}`}>&#9654;</span>
+                          <Chevron open={isCycleExpanded} />
                           <StatusBadge
                             tone={cycle.cycleId === 'unknown' ? 'muted' : isCurrentCycle ? 'info' : 'running'}
                             appearance="soft"
