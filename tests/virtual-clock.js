@@ -14,9 +14,17 @@ const DEFAULT_NOW = 1_700_000_000_000;
 const DEFAULT_STEP_MS = 50;
 const DEFAULT_MAX_MS = 120_000;
 
+const PLACEMENT_INTENT_STORAGE_PATH = require.resolve('../src/storage/placement-intent-storage');
+
 /** Let every promise continuation that is already runnable finish. */
 const settle = async (rounds = 3) => {
-  for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < rounds; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    const storage = require.cache[PLACEMENT_INTENT_STORAGE_PATH]?.exports;
+    if (typeof storage?.waitForPendingPlacementIntentIo === 'function') {
+      await storage.waitForPendingPlacementIntentIo();
+    }
+  }
 };
 
 /**
