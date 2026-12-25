@@ -459,6 +459,23 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
     expect(current.getAttribute('aria-invalid')).toBeNull()
   })
 
+  it('sends GatewayAccess 403 rejection to a toast rather than the currentPassword inline error', async () => {
+    mockApi({
+      'PUT /api/auth/password': Response.json({ error: 'Cross-origin request rejected' }, { status: 403 }),
+    })
+    renderWithToasts(<BrowserRouter><GatewayAccess /></BrowserRouter>)
+
+    const current = screen.getByLabelText('Current password')
+    fireEvent.change(current, { target: { value: 'old-secret' } })
+    fireEvent.change(screen.getByLabelText('New password (min 8 characters)'), { target: { value: 'new-secret' } })
+    fireEvent.change(screen.getByLabelText('Confirm'), { target: { value: 'new-secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Cross-origin request rejected')
+    expect(current.getAttribute('aria-invalid')).toBeNull()
+    expect(document.getElementById('current-password-error')).toBeNull()
+  })
+
   it('binds PositionTracker validation errors to entry-price and contracts FormInputs and clears on edit', () => {
     render(<PositionTracker initialPosition={null} currentPrice={100000} priceFresh />)
     const entry = screen.getByLabelText('Entry Price ($)')

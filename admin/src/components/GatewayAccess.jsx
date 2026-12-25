@@ -53,7 +53,7 @@ export default function GatewayAccess() {
         setCurrentPassword('')
         setFieldErrors({})
         notify('success', 'Password changed.')
-      } else if (result.status === 401 || result.status === 403) {
+      } else if (result.status === 401) {
         setFieldErrors({ currentPassword: result.error || 'Current password was not accepted.' })
       } else if (result.status === 400) {
         setFieldErrors({ password: result.error || 'Could not save password.' })
