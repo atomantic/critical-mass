@@ -3,7 +3,10 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { fetchFixture } = require('./helpers/fetch-fixture');
-const { createExchangeRequester, withAbortTimeout, createNetworkError, createPublicNetworkError, DEFAULT_REQUEST_TIMEOUT_MS } = require('../src/adapters/http');
+const {
+  createExchangeRequester, withAbortTimeout, createNetworkError, createPublicNetworkError,
+  DEFAULT_REQUEST_TIMEOUT_MS, isCancelOrderStateRefusal, withErrorPrefix,
+} = require('../src/adapters/http');
 
 describe('withAbortTimeout', () => {
   it('uses a 30s default deadline', () => {
@@ -92,6 +95,66 @@ describe('createPublicNetworkError', () => {
     assert.equal(
       createPublicNetworkError('Crypto.com', 'public/get-tickers', 'weird').message,
       'Crypto.com public request failed for public/get-tickers: weird',
+    );
+  });
+});
+
+describe('isCancelOrderStateRefusal', () => {
+  const pattern = /no[_\s-]*active[_\s-]*order|order[_\s-]*(?:not[_\s-]*(?:found|live)|already[_\s-]*filled)/i;
+
+  it('returns false for falsy, auth-denied, rate-limit, and network errors even when message matches', () => {
+    assert.equal(isCancelOrderStateRefusal(null, pattern), false);
+    assert.equal(isCancelOrderStateRefusal(undefined, pattern), false);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('order not found'), { status: 401 }), pattern), false);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('order already filled'), { status: 403 }), pattern), false);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('order not found'), { status: 429 }), pattern), false);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('order not found'), { status: 'network' }), pattern), false);
+  });
+
+  it('returns true for orderNotFound errors regardless of message text', () => {
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('gone'), { orderNotFound: true }), pattern), true);
+  });
+
+  it('matches exchange pattern across responseData.reason, responseData.message, and err.message', () => {
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('bad request'), { responseData: { reason: 'OrderNotLive' } }), pattern), true);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('bad request'), { responseData: { message: 'NO_ACTIVE_ORDER' } }), pattern), true);
+    assert.equal(isCancelOrderStateRefusal(new Error('order already filled'), pattern), true);
+    assert.equal(isCancelOrderStateRefusal(Object.assign(new Error('internal server error'), { status: 500 }), pattern), false);
+  });
+});
+
+describe('withErrorPrefix', () => {
+  it('returns the resolved value on success', async () => {
+    assert.equal(await withErrorPrefix('prefix', async () => 'ok'), 'ok');
+  });
+
+  it('prefixes err.message in place while preserving structured metadata on the same error object', async () => {
+    const original = Object.assign(new Error('unauthorized'), {
+      status: 401,
+      code: 40101,
+      responseData: { reason: 'InvalidSignature' },
+    });
+    let caught;
+    try {
+      await withErrorPrefix('lookup failed', async () => { throw original; });
+    } catch (err) {
+      caught = err;
+    }
+    assert.equal(caught, original);
+    assert.equal(caught.message, 'lookup failed: unauthorized');
+    assert.equal(caught.status, 401);
+    assert.equal(caught.code, 40101);
+    assert.deepEqual(caught.responseData, { reason: 'InvalidSignature' });
+  });
+
+  it('rethrows non-object failures without throwing a TypeError', async () => {
+    await assert.rejects(
+      () => withErrorPrefix('lookup failed', async () => { throw 'raw-string-error'; }),
+      (err) => err === 'raw-string-error',
+    );
+    await assert.rejects(
+      () => withErrorPrefix('lookup failed', async () => { throw null; }),
+      (err) => err === null,
     );
   });
 });

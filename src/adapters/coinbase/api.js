@@ -6,7 +6,7 @@ const { getAuthHeaders } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder,
+  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult,
   toOrderFill, toReconciliationFill, toAccountFeeRates,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
@@ -404,13 +404,11 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     // Static increments for proper rounding (cached; no live price needed)
     const product = await adapter.getProductIncrements(productId);
 
-    const { size, price: limitPrice, roundedAmount, roundedPrice, rejected } = prepareLimitOrder(product, baseAmount, price);
-    if (rejected) {
-      return {
-        orderId: '', clientOrderId, status: ORDER_STATUS.REJECTED, success: false,
-        errorMessage: rejected, baseSize: roundedAmount, limitPrice: roundedPrice, postOnly,
-      };
+    const prepared = prepareLimitOrder(product, baseAmount, price);
+    if (prepared.rejected) {
+      return buildRejectedLimitOrderResult(prepared, clientOrderId, { postOnly });
     }
+    const { size, price: limitPrice, roundedAmount, roundedPrice } = prepared;
 
     const orderData = {
       client_order_id: clientOrderId,
