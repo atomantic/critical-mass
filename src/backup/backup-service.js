@@ -39,7 +39,7 @@ const {
   spawnAsync,
 } = require('./backup-common');
 const {
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   finalizeFundStateBackupAsync,
   getNewestFundStateBackupTimeAsync,
   listFundStateBackupsAsync,
@@ -425,7 +425,7 @@ module.exports = {
   restoreFundStateBackupAsync,
   stageRestore,
   applyStagedAsync,
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   inspectBackup,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,

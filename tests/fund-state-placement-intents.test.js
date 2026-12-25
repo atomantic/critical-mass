@@ -16,7 +16,7 @@ const placementIntents = require('../src/storage/placement-intent-storage');
 const { placeWithUnknownReconcile } = require('../src/storage/place-with-reconcile');
 const {
   listFundStateBackupsAsync,
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
 const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
@@ -167,10 +167,10 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       const backup = await makeLegacy();
       assert.equal((await listFundStateBackupsAsync({ paths }))[0].placementIntentsCaptured, false);
 
-      const preflight = checkFundStateRestorePreconditions(backup.snapshotId, EXCHANGE, PAIR, { paths });
+      const preflight = await checkFundStateRestorePreconditionsAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
       assert.equal(preflight.ok, false);
       assert.equal(preflight.code, 'placement-intents-not-captured');
-      assert.equal(checkFundStateRestorePreconditions(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true }).ok, true);
+      assert.equal((await checkFundStateRestorePreconditionsAsync(backup.snapshotId, EXCHANGE, PAIR, { paths, acceptMissingPlacementIntents: true })).ok, true);
 
       fs.rmSync(fundDir, { recursive: true, force: true });
       const refused = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });

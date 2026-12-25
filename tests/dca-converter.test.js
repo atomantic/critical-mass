@@ -1060,7 +1060,7 @@ describe('dca-converter fund routing (issue #414)', () => {
       assert.equal(refused.code, 'dca-import-pending');
       assert.deepEqual((await backup.listFundStateBackupsAsync({ paths })).map((s) => s.snapshotId), [preImport.snapshotId], 'nothing published or pruned');
 
-      const preflight = backup.checkFundStateRestorePreconditions(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
+      const preflight = await backup.checkFundStateRestorePreconditionsAsync(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths });
       assert.equal(preflight.ok, false);
       assert.equal(preflight.code, 'dca-import-pending');
       assert.equal((await backup.restoreFundStateBackupAsync(preImport.snapshotId, EXCHANGE, DEFAULT_PAIR, { paths })).code, 'dca-import-pending');

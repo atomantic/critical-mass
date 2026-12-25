@@ -30,7 +30,7 @@ const {
   inspectBackup,
   stageRestore,
   applyStagedAsync,
-  checkFundStateRestorePreconditions,
+  checkFundStateRestorePreconditionsAsync,
   restoreFundStateBackupAsync,
   MANIFEST_FILENAME,
 } = require('../src/backup/backup-service');
@@ -633,7 +633,7 @@ describe('full restore stages and validates before quiescence', () => {
       const before = tree(install.dataDir);
 
       const hourly = await restoreWith(snapshot.snapshotId,
-        () => checkFundStateRestorePreconditions(snapshot.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }));
+        () => checkFundStateRestorePreconditionsAsync(snapshot.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }));
       assert.equal(hourly.status, 400);
       assert.equal(hourly.body.code, 'dca-import-pending');
       assert.match(hourly.body.error, /coinbase\/ETH-USDC has an interrupted DCA import.*Finish import recovery first/);
@@ -1329,7 +1329,7 @@ describe('full restore stages and validates before quiescence', () => {
       filename: created.snapshotId,
       exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
       configuredExchanges: ['coinbase'],
-      preflight: () => checkFundStateRestorePreconditions(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }),
+      preflight: () => checkFundStateRestorePreconditionsAsync(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }),
       restore: () => assert.fail('incompatible snapshots must not reach restore'),
       logger: silentLogger,
     });
@@ -1342,11 +1342,11 @@ describe('full restore stages and validates before quiescence', () => {
     assert.equal(fs.readFileSync(liveLedger, 'utf8'), before);
   });
 
-  it('checks a fund-state snapshot without staging it', () => {
+  it('checks a fund-state snapshot without staging it', async () => {
     const install = makeInstall('dest', BASE);
-    const missing = checkFundStateRestorePreconditions('20260101T000000Z', 'coinbase', 'ETH-USDC', { paths: install.paths });
+    const missing = await checkFundStateRestorePreconditionsAsync('20260101T000000Z', 'coinbase', 'ETH-USDC', { paths: install.paths });
     assert.deepEqual(missing, { ok: false, error: 'Fund-state snapshot not found' });
-    assert.equal(checkFundStateRestorePreconditions('../x', 'coinbase', 'ETH-USDC', { paths: install.paths }).ok, false);
+    assert.equal((await checkFundStateRestorePreconditionsAsync('../x', 'coinbase', 'ETH-USDC', { paths: install.paths })).ok, false);
   });
 
   it('refuses an incomplete hourly snapshot before maintenance or stop-all (#1703)', async () => {
@@ -1361,7 +1361,7 @@ describe('full restore stages and validates before quiescence', () => {
       filename: created.snapshotId,
       exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['ETH-USDC'], calls) },
       configuredExchanges: ['coinbase'],
-      preflight: () => checkFundStateRestorePreconditions(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }),
+      preflight: () => checkFundStateRestorePreconditionsAsync(created.snapshotId, 'coinbase', 'ETH-USDC', { paths: install.paths }),
       restore: () => assert.fail('invalid snapshots must not reach restore'),
       logger: silentLogger,
     });
