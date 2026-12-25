@@ -63,7 +63,8 @@ beforeEach(() => {
     'GET /api/updown/config',
     'GET /api/updown/trades',
     'GET /api/btc-feed/seconds?seconds=300',
-    'GET /api/updown/candles',
+    'GET /api/updown/candles?tf=1m',
+    'GET /api/updown/candles?tf=5m',
     'GET /api/updown/providers',
     'GET /api/updown/up-dip',
   ], async (input, options) => {

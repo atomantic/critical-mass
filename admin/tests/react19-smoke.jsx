@@ -31,7 +31,7 @@ const candles = Array.from({ length: 180 }, (_, i) => ({
   timestamp: now - (179 - i) * 60000,
   open: 50000 + i * 5, close: 50002 + i * 5, high: 50010 + i * 5, low: 49990 + i * 5, volume: 10,
 }))
-mockApi({ 'GET /api/updown/candles': { candles: { '1m': candles } } })
+mockApi({ 'GET /api/updown/candles?tf=1m&overlay=false': { candles: { '1m': candles } } })
 const annotations = [{ timestamp: candles.at(-10).timestamp, type: 'OPEN' }]
 const data = [0, 1, 2, 3].map(chartIndex => ({
   chartIndex, label: '12:00', price: 105 + chartIndex,

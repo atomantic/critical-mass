@@ -16,6 +16,9 @@ const { parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision
 const {
   buildIndicatorTimeframeHeatmap,
 } = require('../updown/scorecard-analytics');
+const { TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
+
+const VALID_TIMEFRAME_KEYS = new Set(TIMEFRAME_KEYS);
 
 /**
  * Context logger for the UpDown routes. UpDown is a single paper-traded BTC
@@ -289,7 +292,25 @@ const registerUpdownRoutes = (app, deps) => {
 
   // Chart history on the selected venue, with the other venue's closes for the overlay.
   app.get('/api/updown/candles', (req, res) => {
-    res.json({ success: true, ...updownService.getCandleHistory() });
+    const query = req.query || {};
+    /** @type {string[] | undefined} */
+    let timeframes;
+    if (query.tf !== undefined) {
+      if (typeof query.tf !== 'string' || query.tf.trim() === '') {
+        return res.status(400).json({ success: false, error: `tf must be a comma-separated list of: ${TIMEFRAME_KEYS.join(', ')}` });
+      }
+      const parsed = query.tf.split(',').map((part) => part.trim());
+      if (parsed.some((tf) => !tf || !VALID_TIMEFRAME_KEYS.has(tf))) {
+        return res.status(400).json({ success: false, error: `tf must be a comma-separated list of: ${TIMEFRAME_KEYS.join(', ')}` });
+      }
+      timeframes = [...new Set(parsed)];
+    }
+
+    const overlayParam = query.overlay;
+    const normalizedOverlay = typeof overlayParam === 'string' ? overlayParam.toLowerCase() : null;
+    const includeOverlay = normalizedOverlay !== 'false' && normalizedOverlay !== '0';
+
+    res.json({ success: true, ...updownService.getCandleHistory({ timeframes, includeOverlay }) });
   });
 
   app.put('/api/updown/contract', (req, res) => {

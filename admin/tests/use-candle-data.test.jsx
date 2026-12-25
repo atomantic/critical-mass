@@ -42,7 +42,7 @@ function useCandleDataWithTicks(exchange, price, timestamp, options) {
 
 describe('useCandleData display limit and live candle preservation', () => {
   it('ignores invalid prices without corrupting live candle extrema', async () => {
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': [
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ] }))
     let props = { tickPrice: null, tickTimestamp: null }
@@ -67,7 +67,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
     const fetchMock = makeFetchMock({ '1m': historical })
-    mockApi(['GET /api/updown/candles'], fetchMock)
+    mockApi(['GET /api/updown/candles?tf=1m'], fetchMock)
 
     let props = {
       exchange: 'coinbase',
@@ -143,7 +143,7 @@ describe('useCandleData display limit and live candle preservation', () => {
     const historical = [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': historical }))
 
     let props = {
       exchange: 'coinbase',
@@ -196,7 +196,7 @@ describe('useCandleData display limit and live candle preservation', () => {
   it('does not replace newer live observations with older values on late historical reply', async () => {
     let resolveFetch
     const delayedFetch = new Promise(resolve => { resolveFetch = resolve })
-    mockApi(['GET /api/updown/candles'], () => delayedFetch)
+    mockApi(['GET /api/updown/candles?tf=1m'], () => delayedFetch)
 
     let props = {
       exchange: 'coinbase',
@@ -239,17 +239,24 @@ describe('useCandleData display limit and live candle preservation', () => {
   })
 
   it('keeps timeframe/endpoint changes isolated without mixing instruments or candle widths', async () => {
-    const fetchMock = vi.fn(async (url, opts) => {
-      if (url === HISTORY_URL) {
+    const fetchMock = vi.fn(async (url) => {
+      if (url === `${HISTORY_URL}?tf=1m`) {
         return Response.json({
             success: true,
             candles: {
               '1m': [{ timestamp: 60_000, open: 100, high: 101, low: 99, close: 100 }],
+            },
+          }, { headers: new Headers({ 'content-type': 'application/json' }) })
+      }
+      if (url === `${HISTORY_URL}?tf=5m`) {
+        return Response.json({
+            success: true,
+            candles: {
               '5m': [{ timestamp: 300_000, open: 500, high: 505, low: 495, close: 500 }],
             },
           }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
-      if (url === '/api/test/alternate-history') {
+      if (url === '/api/test/alternate-history?tf=5m') {
         return Response.json({
             success: true,
             candles: {
@@ -258,7 +265,11 @@ describe('useCandleData display limit and live candle preservation', () => {
           }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
     })
-    mockApi(['GET /api/updown/candles', 'GET /api/test/alternate-history'], fetchMock)
+    mockApi([
+      'GET /api/updown/candles?tf=1m',
+      'GET /api/updown/candles?tf=5m',
+      'GET /api/test/alternate-history?tf=5m',
+    ], fetchMock)
 
     let props = {
       exchange: 'coinbase',
@@ -309,7 +320,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       close: 102 + i,
       volume: 100,
     }))
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': historical }))
 
     const { result } = renderHook(() =>
       useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '1m', maxBucketsOverride: 30 })
@@ -336,7 +347,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       low: 95 + i,
       close: 102 + i,
     }))
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': historical }))
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': historical }))
 
     let props = {
       exchange: 'coinbase',
@@ -368,7 +379,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 102, volume: 40 },
       { timestamp: 60_000, open: 102, high: 108, low: 101, close: 106, volume: 60 },
     ]
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '5m': historical }))
+    mockApi(['GET /api/updown/candles?tf=5m'], makeFetchMock({ '5m': historical }))
 
     const { result } = renderHook(() =>
       useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '5m', maxBucketsOverride: 10 })
@@ -391,7 +402,7 @@ describe('useCandleData display limit and live candle preservation', () => {
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
     ]
     let fetchCount = 0
-    mockApi(['GET /api/updown/candles'], async () => {
+    mockApi(['GET /api/updown/candles?tf=1m'], async () => {
       fetchCount++
       if (fetchCount === 1) {
         return Response.json({ success: true, candles: { '1m': historicalInitial } }, { headers: new Headers({ 'content-type': 'application/json' }) })
@@ -446,7 +457,7 @@ describe('useCandleData display limit and live candle preservation', () => {
 
   it('preserves live close for unfinished source candles even if refresh occurs after live ticks', async () => {
     let fetchCount = 0
-    mockApi(['GET /api/updown/candles'], async () => {
+    mockApi(['GET /api/updown/candles?tf=1m'], async () => {
       fetchCount++
       if (fetchCount === 1) {
         return Response.json({
@@ -503,7 +514,7 @@ describe('useCandleData display limit and live candle preservation', () => {
   it('preserves live close when refresh was requested during an unfinished candle even if reply arrives after next candle opens', async () => {
     let resolveRefreshFetch
     let fetchCount = 0
-    mockApi(['GET /api/updown/candles'], async () => {
+    mockApi(['GET /api/updown/candles?tf=1m'], async () => {
       fetchCount++
       if (fetchCount === 1) {
         return Response.json({
@@ -566,7 +577,7 @@ describe('useCandleData display limit and live candle preservation', () => {
 
   it('does not overwrite finalized historical close when display dependencies change without new tick', async () => {
     let fetchCount = 0
-    mockApi(['GET /api/updown/candles'], async () => {
+    mockApi(['GET /api/updown/candles?tf=1m'], async () => {
       fetchCount++
       if (fetchCount === 1) {
         return Response.json({
@@ -641,7 +652,7 @@ describe('silent history re-reads', () => {
 
   const mount = async (fetchMock) => {
     const realtime = fakeRealtime({ shared: true })
-    mockApi(['GET /api/updown/candles'], fetchMock)
+    mockApi(['GET /api/updown/candles?tf=1m'], fetchMock)
     const loading = []
     const view = renderHook(tick => {
       const data = useCandleDataWithTicks('coinbase', tick?.price, tick?.timestamp, { defaultInterval: '1m' })
@@ -727,28 +738,47 @@ describe('silent history re-reads', () => {
   })
 })
 
-it('shares one history read and one missing-timeframe retry across 11 charts', async () => {
+it('shares one history read and one missing-timeframe retry across concurrent charts with the same filtered URL', async () => {
   vi.useFakeTimers()
   try {
     const bar = { timestamp: 0, open: 100, high: 105, low: 95, close: 100 }
-    const first = makeFetchMock({ '1m': [bar] })
-    const retry = makeFetchMock({ '5m': [bar], '1w': [bar] })
-    const transport = vi.fn()
-      .mockImplementationOnce(first)
-      .mockImplementationOnce(retry)
-    mockApi(['GET /api/updown/candles'], transport)
+    let fiveMinCalls = 0
+    let weeklyCalls = 0
+    const transport = vi.fn(async (url) => {
+      if (url === `${HISTORY_URL}?tf=1m`) return Response.json({ success: true, candles: { '1m': [bar] } })
+      if (url === `${HISTORY_URL}?tf=5m`) {
+        fiveMinCalls += 1
+        return Response.json({ success: true, candles: { '5m': fiveMinCalls === 1 ? [] : [bar] } })
+      }
+      if (url === `${HISTORY_URL}?tf=1w`) {
+        weeklyCalls += 1
+        return Response.json({ success: true, candles: { '1w': weeklyCalls === 1 ? [] : [bar] } })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    mockApi([
+      'GET /api/updown/candles?tf=1m',
+      'GET /api/updown/candles?tf=5m',
+      'GET /api/updown/candles?tf=1w',
+    ], transport)
 
     const ready = renderHook(() => useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '1m' }))
     const missing = Array.from({ length: 10 }, (_, i) => renderHook(() =>
       useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: i === 9 ? '1w' : '5m' })))
     await act(async () => {})
-    expect(transport).toHaveBeenCalledTimes(1)
+    // 1m, 9x 5m (coalesced into 1), and 1w -> 3 distinct filtered URLs
+    expect(transport).toHaveBeenCalledTimes(3)
+    expect(fiveMinCalls).toBe(1)
+    expect(weeklyCalls).toBe(1)
     expect(ready.result.current.chartData).toHaveLength(1)
     expect(missing.every(hook => hook.result.current.isLoading)).toBe(true)
 
     missing[0].unmount()
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(transport).toHaveBeenCalledTimes(2)
+    // Remaining 8x 5m coalesce into 1 retry + 1w retry -> 5 total calls
+    expect(transport).toHaveBeenCalledTimes(5)
+    expect(fiveMinCalls).toBe(2)
+    expect(weeklyCalls).toBe(2)
     expect(missing.slice(1).every(hook => hook.result.current.chartData.length === 1)).toBe(true)
   } finally {
     vi.useRealTimers()
@@ -759,7 +789,7 @@ it('keeps idle chart data stable and flushes buffered ticks when the tab returns
   vi.useFakeTimers()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   try {
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': [
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': [
       { timestamp: 0, open: 100, high: 105, low: 95, close: 100 },
     ] }))
     const { result, rerender } = renderHook(({ tick }) => useCandleDataWithTicks('coinbase', tick, 1000, { defaultInterval: '1m' }), {
@@ -795,7 +825,7 @@ it.each(['coinbase', 'cryptocom'])('loads %s history, overlay and live ticks fro
       '5m': [{ timestamp: 0, close: 99 }],
     } },
   }))
-  mockApi(['GET /api/updown/candles'], fetchMock)
+  mockApi(['GET /api/updown/candles?tf=1m'], fetchMock)
   const { result, rerender } = renderHook(
     tick => useCandleDataWithTicks('coinbase', tick?.price, tick?.timestamp, { defaultInterval: '1m', expectedSource: source }),
     { initialProps: null },
@@ -804,7 +834,7 @@ it.each(['coinbase', 'cryptocom'])('loads %s history, overlay and live ticks fro
   expect(result.current.chartData[0].price).toBe(201)
   expect(result.current.historySource).toBe(source)
   expect(result.current.overlayCloses).toEqual([{ timestamp: 0, close: 101 }])
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([HISTORY_URL])
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`${HISTORY_URL}?tf=1m`])
 
   rerender({ price: 202, timestamp: 60_000 })
   expect(result.current.chartData.map(c => c.price)).toEqual([201, 202])
@@ -821,7 +851,7 @@ describe('history source check', () => {
   it('refetches once when the history is on another venue than the chart expects', async () => {
     const sources = ['coinbase', 'cryptocom']
     const fetchMock = vi.fn(async () => answer(sources.shift()))
-    mockApi(['GET /api/updown/candles'], fetchMock)
+    mockApi(['GET /api/updown/candles?tf=1m'], fetchMock)
     const { result } = renderHook(() =>
       useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '1m', expectedSource: 'cryptocom' })
     )
@@ -834,7 +864,7 @@ describe('history source check', () => {
 
   it('shows an error, and draws nothing, when the refetch is still on the other venue', async () => {
     const fetchMock = vi.fn(async () => answer('coinbase'))
-    mockApi(['GET /api/updown/candles'], fetchMock)
+    mockApi(['GET /api/updown/candles?tf=1m'], fetchMock)
     const { result } = renderHook(() =>
       useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '1m', expectedSource: 'cryptocom' })
     )
@@ -858,7 +888,7 @@ describe('live observation eviction', () => {
 
   it('computes optional indicator series only when requested', async () => {
     const candles = Array.from({ length: 120 }, (_, i) => ({ timestamp: i * 60_000, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 }))
-    mockApi(['GET /api/updown/candles'], makeFetchMock({ '1m': candles }))
+    mockApi(['GET /api/updown/candles?tf=1m'], makeFetchMock({ '1m': candles }))
     const { result } = renderHook(() => useCandleData('coinbase', { historyUrl: HISTORY_URL, defaultInterval: '1m', maxBucketsOverride: 30, overlays: ['rsi', 'atomoku'] }))
     await vi.waitFor(() => expect(result.current.chartData.length).toBe(30))
     const latest = result.current.chartData.at(-1)
@@ -866,5 +896,89 @@ describe('live observation eviction', () => {
     expect(latest.atomokuConv).not.toBeNull()
     expect(latest.stochK).toBeNull()
     expect(latest.macdLine).toBeNull()
+  })
+})
+
+describe('timeframe and overlay query filtering', () => {
+  const bar = (timestamp, close, volume = 10) => ({ timestamp, open: close, high: close + 5, low: close - 5, close, volume })
+
+  it('sends tf and overlay=false on mount, rollover, reconnect, and fetches overlay closes on toggle without clearing primary candles', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(605_000)
+    try {
+      const realtime = fakeRealtime({ shared: true })
+      const requestedUrls = []
+      const fetchMock = vi.fn(async (url) => {
+        requestedUrls.push(url)
+        const withOverlay = !url.includes('overlay=false')
+        return Response.json({
+          success: true,
+          source: 'coinbase',
+          candles: { '1m': [bar(540_000, 100, 10)] },
+          overlay: {
+            source: 'cryptocom',
+            closes: withOverlay ? { '1m': [{ timestamp: 540_000, close: 101 }] } : {},
+          },
+        })
+      })
+      mockApi([
+        'GET /api/updown/candles?tf=1m&overlay=false',
+        'GET /api/updown/candles?tf=1m',
+      ], fetchMock)
+
+      const loadingStates = []
+      const { result, rerender } = renderHook(
+        ({ tick, includeOverlay }) => {
+          const data = useCandleDataWithTicks('coinbase', tick?.price, tick?.timestamp, {
+            defaultInterval: '1m',
+            includeOverlay,
+          })
+          loadingStates.push(data.isLoading)
+          return data
+        },
+        { initialProps: { tick: null, includeOverlay: false } },
+      )
+      await act(async () => {})
+
+      expect(requestedUrls).toEqual(['/api/updown/candles?tf=1m&overlay=false'])
+      expect(result.current.chartData.map(c => c.price)).toEqual([100])
+      expect(result.current.overlayCloses).toEqual([])
+      const settledLoadingIndex = loadingStates.length
+
+      // 60-second rollover while overlay is hidden keeps overlay=false
+      vi.setSystemTime(610_000)
+      rerender({ tick: { price: 105, timestamp: 610_000 }, includeOverlay: false })
+      vi.setSystemTime(661_000)
+      rerender({ tick: { price: 110, timestamp: 661_000 }, includeOverlay: false })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(requestedUrls).toEqual([
+        '/api/updown/candles?tf=1m&overlay=false',
+        '/api/updown/candles?tf=1m&overlay=false',
+      ])
+
+      // WebSocket reconnect while overlay is hidden keeps overlay=false
+      await act(async () => { realtime.reconnect() })
+      expect(requestedUrls.at(-1)).toBe('/api/updown/candles?tf=1m&overlay=false')
+
+      // Enable overlay on already-mounted chart: fetches overlay closes without clearing primary candles or flashing loading
+      const primaryPricesBefore = result.current.chartData.map(c => c.price)
+      rerender({ tick: { price: 110, timestamp: 661_000 }, includeOverlay: true })
+      await act(async () => {})
+      expect(requestedUrls.at(-1)).toBe('/api/updown/candles?tf=1m')
+      expect(result.current.overlayCloses).toEqual([{ timestamp: 540_000, close: 101 }])
+      expect(result.current.chartData.map(c => c.price)).toEqual(primaryPricesBefore)
+      expect(loadingStates.slice(settledLoadingIndex)).not.toContain(true)
+
+      // Disabling overlay does not trigger an immediate fetch, and next reconnect omits overlay closes again
+      const callsBeforeDisable = requestedUrls.length
+      rerender({ tick: { price: 110, timestamp: 661_000 }, includeOverlay: false })
+      await act(async () => {})
+      expect(requestedUrls).toHaveLength(callsBeforeDisable)
+
+      await act(async () => { realtime.reconnect() })
+      expect(requestedUrls.at(-1)).toBe('/api/updown/candles?tf=1m&overlay=false')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
