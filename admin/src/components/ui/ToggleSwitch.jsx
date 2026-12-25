@@ -1,10 +1,11 @@
 import { useId } from 'react'
+import { DARK_BOUNDARY_TOKENS } from './contrastTokens.mjs'
 
 const BRIGHT_TRACK_RE = /\bbg-(?:yellow|amber|lime)-[2-5]00\b/
 
 // Accessible on/off switch (44px tap target). `onChange` receives the next value.
 export default function ToggleSwitch({
-  name, label, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint, error,
+  name, label, hideLabel = false, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint, error,
 }) {
   const labelId = useId()
   const hintId = `${labelId}-hint`
@@ -13,8 +14,8 @@ export default function ToggleSwitch({
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
   return (
     <div className="flex flex-col items-start gap-1 text-sm">
-      <div className="flex items-center gap-2">
-        <span id={labelId} className="text-gray-400">{label}</span>
+      <div className={hideLabel ? 'flex items-center' : 'flex items-center gap-2'}>
+        <span id={labelId} className={hideLabel ? 'sr-only' : 'text-gray-400'}>{label}</span>
         <button
           type="button"
           role="switch"
@@ -28,7 +29,7 @@ export default function ToggleSwitch({
           className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
         >
           <span className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${
-            checked ? `${colorOn} border-transparent` : 'bg-gray-700 border-gray-500'
+            checked ? `${colorOn} border-transparent` : `bg-gray-700 ${DARK_BOUNDARY_TOKENS.inactiveControl}`
           }`}>
             <span className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
               checked ? `translate-x-4.5 ${checkedThumbColor}` : 'translate-x-1 bg-white'

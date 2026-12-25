@@ -1,6 +1,7 @@
 import { quoteFormatters } from '../utils/format.mjs'
 import { Link } from '../lib/router'
 import { plural } from '../utils/plural.mjs'
+import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import StatusBadge from './ui/StatusBadge'
 
 // Closed fund summary link. Flex-wrap + min-w-0/break-words keep identity and
@@ -25,7 +26,7 @@ function ClosedFundCard({ card, icon, iconClass }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs min-w-0">
         <span className="text-gray-400">{plural(card.cyclesCompleted, "cycle")}</span>
         {card.reservesPriceUnknown ? <span className="text-amber-400">Price unavailable</span> : card.realizedPnL !== 0 && (
-          <span className={`font-mono ${card.realizedPnL >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+          <span className={`font-mono ${pnlColorClass(card.realizedPnL)}`}>
             {formatMoney(card.realizedPnL, { signed: true })}
           </span>
         )}

@@ -1,15 +1,16 @@
 import Card from '../ui/Card'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 
 const ACCENT_STYLES = {
   purple: {
     box: 'bg-purple-900/20 border border-purple-700/30',
-    title: 'text-purple-400/70',
+    title: DARK_TEXT_TOKENS.purpleAccent,
     value: 'text-purple-400',
   },
   cyan: {
     box: 'bg-cyan-900/20 border border-cyan-700/30',
-    title: 'text-cyan-400/70',
+    title: DARK_TEXT_TOKENS.cyanAccent,
     value: 'text-cyan-400',
   },
 }
