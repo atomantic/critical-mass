@@ -97,6 +97,10 @@ describe('candle seed retry', () => {
   });
 
   it('fetches all 6 timeframe/page requests with bounded concurrency 3 and preserves seeded1mAsOf and derived timeframes', async () => {
+    // Pin Date.now() mid-minute so pre-seed (fetched1mAt - 5) and post-seed (fetched1mAt + 100)
+    // trades stay inside the same 1m bucket and strictly on either side of seeded1mAsOf.
+    const fixedNow = Date.UTC(2026, 8, 9, 12, 0, 30);
+    mock.method(Date, 'now', () => fixedNow);
     let inFlight = 0;
     let maxInFlight = 0;
     let calls = 0;
@@ -126,9 +130,8 @@ describe('candle seed retry', () => {
         );
       }
       // Verify seeded1mAsOf suppresses volume for trades older than the 1m fetch
-      assert.ok(fetched1mAt > 0);
-      const currentBucket = Math.floor(fetched1mAt / 60_000) * 60_000;
-      cache.processTrade('coinbase', 100, Math.max(currentBucket, fetched1mAt - 5), 50);
+      assert.equal(fetched1mAt, fixedNow);
+      cache.processTrade('coinbase', 100, fetched1mAt - 5, 50);
       assert.equal(cache.getCurrentCandle('coinbase', '1m')?.volume ?? 0, 0, 'pre-seed trade volume suppressed');
       cache.processTrade('coinbase', 101, fetched1mAt + 100, 12);
       assert.equal(cache.getCurrentCandle('coinbase', '1m')?.volume, 12, 'post-seed trade volume booked');

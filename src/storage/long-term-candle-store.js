@@ -156,14 +156,14 @@ const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent)
   /** @type {Array<Candle[]|undefined>} */
   const results = new Array(chunks.length);
   let nextIndex = 0;
-  let failed = false;
+  let firstFailedIndex = chunks.length;
   const workerCount = Math.min(DAILY_WINDOW_CONCURRENCY, chunks.length);
 
   await Promise.all(Array.from({ length: workerCount }, async (_, workerIdx) => {
     // Yield a microtask for secondary workers so a synchronous stop() right after
     // start() cancels queued pages before they dispatch.
     if (workerIdx > 0) await Promise.resolve();
-    while (nextIndex < chunks.length && !failed && isCurrent()) {
+    while (nextIndex < firstFailedIndex && isCurrent()) {
       const idx = nextIndex++;
       const { start, end } = chunks[idx];
       try {
@@ -172,14 +172,15 @@ const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent)
           results[idx] = page;
         }
       } catch (err) {
-        failed = true;
+        if (idx < firstFailedIndex) firstFailedIndex = idx;
         storeLogger(adapter?.name, productId).warn(`⚠️ 🗓️ long-term page fetch failed (${start}→${end}): ${err.message}`, {
           action: 'page-fetch',
           startSec: start,
           endSec: end,
           error: err.message,
         });
-        // Bail on launching further pages — return whatever completed
+        // Bail on launching further pages — only the contiguous prefix before the
+        // first failed chunk is merged so no multi-hundred-day gap is persisted.
         break;
       }
     }
@@ -187,7 +188,8 @@ const fetchDailyWindow = async (adapter, productId, startSec, endSec, isCurrent)
 
   /** @type {Candle[]} */
   const out = [];
-  for (const page of results) {
+  for (let i = 0; i < firstFailedIndex; i++) {
+    const page = results[i];
     if (page) out.push(...page);
   }
   return dedupeAndSort(out);

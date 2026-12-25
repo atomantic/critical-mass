@@ -291,12 +291,17 @@ describe('createLongTermCandleStore', () => {
     }
   });
 
-  it('refresh() stops launching queued chunks after a page error and retains completed partial candles', async () => {
+  it('refresh() stops launching queued chunks after a page error and keeps only the contiguous prefix', async (t) => {
+    t.mock.method(Date, 'now', () => Date.UTC(2026, 8, 9, 12));
     let calls = 0;
+    let failChunk2 = true;
+    /** @type {number[]} */
+    const chunkStarts = [];
     const adapter = {
       getCandles: async (_product, start) => {
         const call = ++calls;
-        if (call === 2) {
+        chunkStarts.push(start);
+        if (failChunk2 && call === 2) {
           await new Promise((r) => setTimeout(r, 10));
           throw new Error('503 page error');
         }
@@ -315,8 +320,17 @@ describe('createLongTermCandleStore', () => {
     await store.refresh();
     assert.equal(calls, 3, 'stops launching queued chunks 4..6 after chunk 2 fails');
     const out = store.getCandles();
-    assert.equal(out.length, 2, 'retains completed candles from the other in-flight chunks');
-    assert.ok(out[0].timestamp < out[1].timestamp);
+    assert.equal(out.length, 1, 'keeps only the contiguous prefix before the failed chunk');
+    assert.equal(out[0].timestamp, (chunkStarts[0] + 86400) * 1000, 'retains chunk 1 and discards chunk 3');
+
+    // A subsequent refresh heals from chunk 2 onward with no persisted gap.
+    failChunk2 = false;
+    await store.refresh();
+    const healed = store.getCandles();
+    assert.equal(healed.length, 6, 'subsequent refresh heals all 6 chunks');
+    for (let i = 1; i < healed.length; i++) {
+      assert.ok(healed[i].timestamp > healed[i - 1].timestamp, 'healed candles sorted oldest-first');
+    }
   });
 });
 
