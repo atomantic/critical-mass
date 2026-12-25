@@ -103,7 +103,7 @@ describe('readouts', () => {
   it('blanks the index, gap and bounds when only the index is stale', async () => {
     api.held = held()
     await show({ ages: { coinbase: 400, index: 11_000 } })
-    expect(text('second-index')).toBe('Index --- (proxy) gap ---')
+    expect(text('second-index')).toBe('Index --- (proxy) gap --- · stale')
     expect(text('second-bounds')).toBe('floor index --- / Coinbase -$596 · ceiling index --- / Coinbase +$1,404 (your contract)')
     expect(text('second-freshness')).toContain('live')
     expect(text('second-moves')).toContain('10s -$38')
@@ -155,10 +155,12 @@ describe('chart', () => {
     expect(priceSvg.getAttribute('tabindex')).toBe('0')
     expect(priceSvg.hasAttribute('aria-hidden')).toBe(false)
 
-    const volumeSvg = screen.getByRole('img', { name: 'BTC 1s volume chart' })
+    const volumeSvg = screen.getByRole('application', {
+      name: 'BTC 1s volume chart: use the left and right arrow keys to inspect samples and Escape to dismiss',
+    })
     expect(volumeSvg).toBe(container.querySelector('.volume-buy').closest('svg'))
     expect(volumeSvg.hasAttribute('aria-hidden')).toBe(false)
-    expect(volumeSvg.hasAttribute('tabindex')).toBe(false)
+    expect(volumeSvg.getAttribute('tabindex')).toBe('0')
 
     const priceSummary = document.getElementById(priceSvg.getAttribute('aria-describedby'))
     expect(priceSummary.textContent).toContain('300 1s slots')
@@ -189,7 +191,7 @@ describe('chart', () => {
 
     fireEvent.click(button('5s'))
     expect(screen.getByRole('application', { name: /^BTC 5s price chart:/ })).toBeTruthy()
-    expect(screen.getByRole('img', { name: 'BTC 5s volume chart' })).toBeTruthy()
+    expect(screen.getByRole('application', { name: /^BTC 5s volume chart:/ })).toBeTruthy()
   })
 
   it('draws a candle per traded slot and none in a gap', async () => {
@@ -205,7 +207,9 @@ describe('chart', () => {
     const px = (el, name) => Number(el.getAttribute(name))
     const perDollar = (px(lower, 'y2') - px(upper, 'y1')) / 30
     expect(px(body, 'height') / perDollar).toBeCloseTo(10, 1)
-    expect(body.getAttribute('fill')).toBe('#10b981')
+    expect(body.getAttribute('fill')).toBe('transparent')
+    expect(body.getAttribute('stroke')).toBe('#10b981')
+    expect(body.getAttribute('stroke-width')).toBe('1.5')
   })
 
   it('draws a bound only when it is inside the visible prices', async () => {
