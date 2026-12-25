@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import Button from '../ui/Button'
 import ModalDialog from '../ui/ModalDialog'
 import LoadingState from '../ui/LoadingState'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { formatAsset, formatQuote, formatQuotePrice } from '../../utils/format.mjs'
 import { plural } from '../../utils/plural.mjs'
@@ -102,8 +103,16 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
             data-dialog-initial-focus
           />
 
-          <div className="max-h-40 overflow-y-auto border border-gray-700 rounded-sm mb-3">
+          <ScrollableTableRegion overflow="y" aria-label="Buys in split preview" className="max-h-40 border border-gray-700 mb-3">
             <table className="w-full text-xs font-mono">
+              <caption className="sr-only">Buys in split preview</caption>
+              <thead className="sticky top-0 bg-gray-800 text-gray-400 font-sans">
+                <tr className="border-b border-gray-700">
+                  <th scope="col" className="px-2 py-1 text-left font-medium">Price</th>
+                  <th scope="col" className="px-2 py-1 text-right font-medium">{asset ? `Size (${asset})` : 'Size'}</th>
+                  <th scope="col" className="px-2 py-1 text-right font-medium">Cost</th>
+                </tr>
+              </thead>
               <tbody>
                 {units.map((u, i) => (
                   <tr key={u.orderId} className={`${i < cut ? 'bg-cyan-950/40 text-cyan-200' : 'text-gray-300'} ${i === cut - 1 ? 'border-b-2 border-cyan-500' : ''}`}>
@@ -114,7 +123,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
 
           <div className="flex gap-2">
             <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />

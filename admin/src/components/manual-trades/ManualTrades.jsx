@@ -5,8 +5,9 @@ import Button from '../ui/Button'
 import { FormInput } from '../ui/FormControls'
 import StatusAlert from '../ui/StatusAlert'
 import IconButton from '../ui/IconButton'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { TOUCH_TARGET } from '../ui/touchTarget'
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useId } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { plural } from '../../utils/plural.mjs'
 import { apiGet, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
@@ -23,6 +24,7 @@ import { useFundConnectivity, useRegisterFundRetry } from '../shell/FundConnecti
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 function ManualTrades({ exchange = 'coinbase', pair }) {
+  const unaccountedHeadingId = useId()
   const [expanded, setExpanded] = useState(false)
   // The operator's edit, tied to the fund it was typed for; otherwise the last
   // sweep's start applies.
@@ -208,7 +210,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
         <div id="manual-trades-content" className="space-y-4">
           {/* Unaccounted Fills Section */}
           <div className="bg-gray-900/40 rounded-lg p-3">
-            <h3 className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
+            <h3 id={unaccountedHeadingId} className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
             <div className="flex flex-wrap items-end gap-2 mb-3">
               <FormInput
                 label="Start Date"
@@ -269,8 +271,8 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
             )}
 
             {unaccountedOrders.length > 0 && (
-              <div className="overflow-x-auto max-h-64 overflow-y-auto">
-                <table className="w-full text-xs">
+              <ScrollableTableRegion overflow="both" aria-labelledby={unaccountedHeadingId} className="max-h-64">
+                <table aria-labelledby={unaccountedHeadingId} className="w-full text-xs">
                   <thead className="sticky top-0 bg-gray-800">
                     <tr className="text-gray-400 text-left">
                       <th scope="col" className="px-2 py-1">Order ID</th>
@@ -312,7 +314,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             )}
           </div>
 
