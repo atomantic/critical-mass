@@ -8,13 +8,13 @@ import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
 describe('EntryStatusCard', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('shows the minimum buy countdown and what was bought in 24 hours', () => {
+  it('shows the minimum buy countdown and what was bought in 24 hours and not sold', () => {
     vi.useFakeTimers()
     render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" quoteCurrency="USDC"
       minimumBuy={{ dueAt: Date.now() + 120_000, shortfallUsdc: 58, hold: null }}
-      dailyBuy={{ boughtUsdc: 1900, limitUsdc: 5000, reached: false }} />)
+      dailyBuy={{ heldUsdc: 1900, limitUsdc: 5000, reached: false }} />)
     expect(screen.getByText('Minimum buy: $58 due in 2m')).toBeTruthy()
-    expect(screen.getByText('Bought in 24h: $1,900 of $5,000')).toBeTruthy()
+    expect(screen.getByText('Bought in 24h, unsold: $1,900 of $5,000')).toBeTruthy()
     act(() => vi.advanceTimersByTime(120_000))
     expect(screen.getByText('Minimum buy: $58 due now')).toBeTruthy()
   })
@@ -27,7 +27,7 @@ describe('EntryStatusCard', () => {
 
   it('shows neither line while both features are off', () => {
     render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" minimumBuy={null} dailyBuy={null} />)
-    expect(screen.queryByText(/Minimum buy:|Bought in 24h:/)).toBeNull()
+    expect(screen.queryByText(/Minimum buy:|Bought in 24h/)).toBeNull()
   })
 
   it('names the block instead of Ready for a drawdown-paused status', () => {

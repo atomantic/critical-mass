@@ -178,7 +178,9 @@ describe('repairHistoricalFillAnnotations', () => {
       celestialHierarchy.createNewBody({ assetQty: 0.01, costBasis: 500, avgPrice: 50000 }, 'body-buy'),
       { createdAt: T0, tpPrice: 50500, tpOrderId: null },
     );
-    const recordsOf = ({ minimumBuy, recentBuys }) => structuredClone({ minimumBuy, recentBuys });
+    const recordsOf = ({ minimumBuy, celestialBodies }) => structuredClone({
+      minimumBuy, filledAt: celestialBodies.flatMap((body) => (body.buyOrders ?? []).slice(1).map((buy) => buy.filledAt)),
+    });
 
     it('adds only the part of a partly booked order that no body booked, once', () => {
       const { ledger } = makeLedger();
@@ -189,11 +191,10 @@ describe('repairHistoricalFillAnnotations', () => {
       const positionState = {
         celestialBodies: [makeBody()],
         minimumBuy: { startedAt: T0, boughtUsdc: 500.5, lastBuyAt: T0 + HOUR },
-        recentBuys: [{ at: T0 + HOUR, usdc: 500.5 }],
       };
       const repaired = {
         minimumBuy: { startedAt: T0, boughtUsdc: 1001, lastBuyAt: T0 + 2 * HOUR },
-        recentBuys: [{ at: T0 + HOUR, usdc: 500.5 }, { at: T0 + 2 * HOUR, usdc: 500.5 }],
+        filledAt: [T0 + 2 * HOUR],
       };
 
       run(ledger, positionState, [], { celestialHierarchy });
@@ -204,23 +205,23 @@ describe('repairHistoricalFillAnnotations', () => {
       assert.deepEqual(recordsOf(positionState), repaired, 'a second repair adds nothing');
     });
 
-    it('counts a buy filled before the window started for the day only', () => {
+    it('keeps a buy filled before the window started out of the window, dated by its fill', () => {
       const { ledger } = makeLedger();
       ingestBuy(ledger, 'early', 'early', 1);
       const minimumBuy = { startedAt: T0 + 3 * HOUR, boughtUsdc: 0, lastBuyAt: null };
-      const positionState = { celestialBodies: [makeBody()], minimumBuy: { ...minimumBuy }, recentBuys: [] };
+      const positionState = { celestialBodies: [makeBody()], minimumBuy: { ...minimumBuy } };
       run(ledger, positionState, [], { celestialHierarchy });
-      assert.deepEqual(recordsOf(positionState), { minimumBuy, recentBuys: [{ at: T0 + HOUR, usdc: 500.5 }] });
+      assert.deepEqual(recordsOf(positionState), { minimumBuy, filledAt: [T0 + HOUR] });
     });
 
     it('does not count an orphan buy that no body could take', () => {
       const { ledger } = makeLedger();
       ingestBuy(ledger, 'homeless', 'homeless', 1);
       const minimumBuy = { startedAt: T0, boughtUsdc: 0, lastBuyAt: null };
-      const positionState = { celestialBodies: [], minimumBuy: { ...minimumBuy }, recentBuys: [] };
+      const positionState = { celestialBodies: [], minimumBuy: { ...minimumBuy } };
       run(ledger, positionState, [], { celestialHierarchy });
       assert.equal(byTrade(ledger, 'homeless').bodyId, undefined);
-      assert.deepEqual(recordsOf(positionState), { minimumBuy, recentBuys: [] });
+      assert.deepEqual(recordsOf(positionState), { minimumBuy, filledAt: [] });
     });
   });
 

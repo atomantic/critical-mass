@@ -339,13 +339,15 @@ const bookExecutedSells = (fillLedger, order, body) => {
  * @returns {import('../regime/celestial-hierarchy').CelestialBody|null} null when nothing is left unsold
  */
 const createPendingOrderBody = (fillLedger, order, maxUsdcDeployed) => {
+  const boughtAt = Date.parse(order.createdAt) || Date.now();
   const body = createNewBody({
     totalSize: order.buyQuantity,
     totalValue: order.buyUSDC,
     totalFees: (order.buyFees || 0) - (order.buyRebates || 0),
     avgPrice: order.buyPrice,
+    filledAt: boughtAt,
   }, order.buyOrderId);
-  body.createdAt = Date.parse(order.createdAt) || Date.now();
+  body.createdAt = boughtAt;
   body.tier = classifyTier(body.costBasis, maxUsdcDeployed).name;
 
   if (/** @type {number} */ (order.executedSellQuantity) > 0) {

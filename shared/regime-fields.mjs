@@ -97,7 +97,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'dailyBuyLimitUsdc', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE,
     card: 'volatilityClock', group: 'minimumBuy', input: 'number', editable: true, label: 'Daily Buy Limit ({quoteCurrency})',
-    hint: 'Most to buy in any 24 hours, at every level. Sales do not add room back. Ladder buys count toward it, but a ladder is not stopped by it (0 = off).',
+    hint: 'Most that can be bought in any 24 hours and still be held, at every level. When a buy sells, its room comes back. Ladder buys count toward it, but a ladder is not stopped by it (0 = off).',
     errorLabel: 'Daily Buy Limit',
   },
 

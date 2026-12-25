@@ -42,7 +42,7 @@ export function minimumBuyCostNote(regimeConfig, quoteCurrency) {
   return {
     text: `${money(amount, quoteCurrency)} every ${intervalLabel(intervalMs)} is up to ${money(perDay, quoteCurrency)} a day, plus fees.`,
     warning: limit > 0 && limit < perDay
-      ? `The Daily Buy Limit of ${money(limit, quoteCurrency)} is lower, so buying stops there each day.`
+      ? `The Daily Buy Limit of ${money(limit, quoteCurrency)} is lower, so buying waits once that much is unsold.`
       : null,
   }
 }
@@ -68,13 +68,13 @@ export function minimumBuyStatus(minimumBuy, entryBlock, now, quoteCurrency) {
 }
 
 /**
- * What was bought in the last 24 hours against the Daily Buy Limit, or null
- * while there is no limit.
+ * What was bought in the last 24 hours and is still held, against the Daily Buy
+ * Limit, or null while there is no limit.
  *
- * @param {{boughtUsdc: number, limitUsdc: number}|null|undefined} dailyBuy - status.entryGate.dailyBuy
+ * @param {{heldUsdc: number, limitUsdc: number}|null|undefined} dailyBuy - status.entryGate.dailyBuy
  * @returns {string|null}
  */
 export function dailyBuyStatus(dailyBuy, quoteCurrency) {
   if (!dailyBuy) return null
-  return `Bought in 24h: ${money(dailyBuy.boughtUsdc, quoteCurrency)} of ${money(dailyBuy.limitUsdc, quoteCurrency)}`
+  return `Bought in 24h, unsold: ${money(dailyBuy.heldUsdc, quoteCurrency)} of ${money(dailyBuy.limitUsdc, quoteCurrency)}`
 }

@@ -777,6 +777,8 @@ describe('dca-converter fund routing (issue #414)', () => {
       // restorePersistedCycleId to restore the right cycle.
       const mergedRegimeState = JSON.parse(fs.readFileSync(regimeStatePath, 'utf8'));
       assert.equal(mergedRegimeState.position.activeCycleId, 'cycle-5');
+      const [converted] = mergedRegimeState.position.celestialBodies;
+      assert.equal(converted.buyOrders[0].filledAt, Date.parse(mergeOrders()[1].createdAt), 'an old buy keeps its own date');
     });
 
     // Third codex review finding: a completed DCA order can legitimately

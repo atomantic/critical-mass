@@ -100,10 +100,8 @@ const createInitialRegimePositionState = () => ({
   // The newest buy order that filled, for the entryUnsoldWaitMs setting. Unlike
   // lastEntryTime, a bid cancelled unfilled never moves it.
   lastFilledBuy: null,
-  // What the fund bought lately; see minimum-buy-rules.js. Null = no Minimum
-  // Buy window, and a 24-hour list not yet read from the fill ledger.
+  // The running Minimum Buy window; see minimum-buy-rules.js. Null = none.
   minimumBuy: null,
-  recentBuys: null,
   anchorPrice: 0,
   cyclesCompleted: 0,
   unrealizedPnL: 0,
@@ -275,6 +273,8 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger, le
   delete position.satellitesCompleted;
   delete position.satelliteRealizedPnL;
   delete position.satelliteRealizedBtcPnL;
+  // The Daily Buy Limit reads the open bodies; its own list of buys is retired.
+  delete position.recentBuys;
 
   // The legacy single take-profit is retired (#2576): every sell belongs to a
   // body. A body that owns the saved order keeps it through its own tpOrderId

@@ -75,6 +75,7 @@ describe('planBodyGrowthFromRecoveredBuyRows (#752)', () => {
     assert.equal(plans.length, 1);
     assert.equal(plans[0].buyOrderId, 'a-buy');
     assert.equal(plans[0].shortfall.assetQty, 0.005);
+    assert.equal(plans[0].shortfall.filledAt, Date.parse(at(1.1)), 'the added part is dated by the latest fill');
     assert.equal(plans[0].totals.assetQty, 0.015, 'totals are the order\'s FULL fills (extendBody contract)');
   });
 

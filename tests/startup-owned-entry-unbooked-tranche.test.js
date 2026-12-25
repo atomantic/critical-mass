@@ -38,7 +38,6 @@ const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { saveFundRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
-const { boughtInLastDay } = require('../src/regime/minimum-buy-rules');
 const { tradeEvents } = require('../src/trade-events');
 const fs = require('fs');
 const path = require('path');
@@ -97,7 +96,7 @@ const legacyBody = (qty, extra = {}) => ({
  * the given bodies and the persisted pending entry.
  * @param {string} pair
  * @param {{ ledger: (seed: ReturnType<typeof createFillLedger>) => void, bodies: Object[], entry: Object, rung?: Object, records?: Object }} spec
- *   `records`: the saved purchase records (minimumBuy, recentBuys).
+ *   `records`: the saved purchase records (minimumBuy).
  */
 const writePreFixFund = (pair, { ledger, bodies, entry, rung = null, records = {} }) => {
   const seed = createFillLedger(EXCHANGE, pair, pair, { quiet: true });
@@ -318,12 +317,10 @@ describe('startup recovery of an unbooked tranche of a body-owned entry (issue #
     // The live run recorded t1 ($200) when it booked it; t2 ($300) is in the ledger alone.
     writeSplitFund(pair, { records: {
       minimumBuy: { startedAt, boughtUsdc: 200, lastBuyAt: t1At },
-      recentBuys: [{ at: Math.ceil(t1At / 300_000) * 300_000, usdc: 200 }],
     } });
     const exchange = { openOrders: [OPEN_ENTRY], orders: {}, fills: [T1, T2] };
     const assertRecords = (position, usdc, lastBuyAt, message) => {
       assert.deepEqual(position.minimumBuy, { startedAt, boughtUsdc: usdc, lastBuyAt }, message);
-      assert.equal(boughtInLastDay(position.recentBuys, Date.now()), usdc, message);
     };
 
     const { eng } = await bootEngine(pair, exchange);
@@ -352,13 +349,15 @@ describe('startup recovery of an unbooked tranche of a body-owned entry (issue #
       },
       bodies: [legacyBody(0.004)],
       entry: { orderId: ORDER_ID, price: PRICE, assetQty: 0.016, sizeUsdc: 800, placedAt: Date.now() - 60000 },
-      records: { minimumBuy: { startedAt, boughtUsdc: 0, lastBuyAt: null }, recentBuys: [] },
+      records: { minimumBuy: { startedAt, boughtUsdc: 0, lastBuyAt: null } },
     });
     const { eng } = await bootEngine(pair, { openOrders: [OPEN_ENTRY], orders: {}, fills: undated });
-    const { minimumBuy, recentBuys } = eng._getPositionState();
+    const { minimumBuy, celestialBodies } = eng._getPositionState();
     assert.equal(minimumBuy.boughtUsdc, 300);
     assert.ok(minimumBuy.lastBuyAt >= startedAt);
-    assert.equal(boughtInLastDay(recentBuys, Date.now()), 300);
+    const recovered = celestialBodies.flatMap((body) => body.buyOrders ?? []).filter((buy) => Math.abs(buy.sizeUsdc - 300) < 0.01);
+    assert.equal(recovered.length, 1);
+    assert.ok(recovered[0].filledAt >= startedAt, 'the Daily Buy Limit counts it from now too');
   });
 
   it('recovers the tranche when the entry filled completely while the engine was down', async () => {

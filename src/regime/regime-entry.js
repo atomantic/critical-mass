@@ -35,7 +35,7 @@
  * episode state.
  */
 
-const { getBaseCurrency, getQuoteCurrency } = require('../config/config-utils');
+const { getQuoteCurrency } = require('../config/config-utils');
 const { boostLimitedMult, uptrendMacroMult, stretchedInterval, pacedEntryRequest } = require('./cash-pacing');
 const { NO_CASH_PACING } = require('./aggressiveness-controller');
 const { isDefiniteRejectionError } = require('../engine/health-monitor');
@@ -44,7 +44,7 @@ const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
 const { computeAdaptiveStaleMs } = require('./volatility-utils');
-const { boughtInLastDay, dailyBuyAllowance, seedRecentBuys } = require('./minimum-buy-rules');
+const { heldFromLastDay, dailyBuyAllowance } = require('./minimum-buy-rules');
 const { createMinimumBuy } = require('./regime-minimum-buy');
 const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
 const {
@@ -55,6 +55,9 @@ const {
 
 /** Dwell with the auto-switch trigger false before an unfilled auto ladder is cancelled (~5 metrics ticks). */
 const AUTO_LADDER_CALM_MS = 5 * 60 * 1000;
+
+/** Least time between two Daily Buy Limit alerts. */
+const DAILY_LIMIT_ALERT_GAP_MS = 24 * 60 * 60 * 1000;
 
 /** Pause after the exchange cleanly rejects an entry, so the next ticker does not send it again. */
 const ENTRY_REJECTION_COOLDOWN_MS = 30 * 1000;
@@ -136,6 +139,7 @@ const createEntryEvaluator = ({
   let loggedEntryBlockKinds = new Set();
   let budgetExhaustedWarningLogged = false;
   let announcedCaps = new Set();
+  let dailyLimitAlertAt = 0;
   let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
   let rejectionCooldownUntil = 0; // Cooldown after any other clean rejection
@@ -150,12 +154,6 @@ const createEntryEvaluator = ({
     // Prevent concurrent entry evaluations (race condition from rapid ticker updates)
     if (engineLocks.isEntryInProgress()) return;
 
-    // Only while the list is missing: a new fund, a reset paper run, or a state
-    // saved before the list existed. Later buys are added as they are booked.
-    if (!positionState.recentBuys) {
-      positionState.recentBuys = isDryRun ? []
-        : seedRecentBuys(fillLedger.getAllFills(), getBaseCurrency(productId), Date.now());
-    }
     minimumBuy.settle(Date.now());
 
     // A placement whose outcome we could not establish (ambiguous response we
@@ -556,13 +554,18 @@ const createEntryEvaluator = ({
 
   /**
    * The Daily Buy Limit's alert, when it was sent and its episode still runs:
-   * until a tenth of the limit, and at least a minimum order, is free again.
-   * Old buys pass 24 hours a few at a time, so at the limit a little room keeps
-   * opening and filling. A new cycle does not end the episode, and a ladder,
-   * which never checks the limit, does not either.
+   * for a day, and until a tenth of the limit, and at least a minimum order, is
+   * free again. At the limit, room keeps opening and filling: a little as buys
+   * pass 24 hours, and a lot with each sale. A new cycle does not end the
+   * episode, and a ladder, which never checks the limit, does not either.
    */
-  const announcedDailyLimit = () => [...announcedCaps].filter((key) => key === 'daily_buy_limit_reached'
-    && dailyBuyAllowance(positionState, config.dailyBuyLimitUsdc, Date.now()) < Math.max(minOrderSize(), config.dailyBuyLimitUsdc / 10));
+  const announcedDailyLimit = () => {
+    const now = Date.now();
+    const { dailyBuyLimitUsdc: limitUsdc } = config;
+    const runs = now - dailyLimitAlertAt < DAILY_LIMIT_ALERT_GAP_MS
+      || dailyBuyAllowance(positionState, limitUsdc, now) < Math.max(minOrderSize(), limitUsdc / 10);
+    return [...announcedCaps].filter((key) => key === 'daily_buy_limit_reached' && runs);
+  };
 
   /**
    * Publish cap_reached once per cap-block episode (issue #1030). The risk
@@ -583,6 +586,7 @@ const createEntryEvaluator = ({
     for (const [capKey, { current, limit }] of blocking) {
       if (!announcedCaps.has(capKey)) {
         tradeEvents.capReached(exchange, CAP_ALERT_LABELS[capKey], current, limit, fundEventData);
+        if (capKey === 'daily_buy_limit_reached') dailyLimitAlertAt = Date.now();
       }
     }
     announcedCaps = new Set([...blocking.keys(), ...announcedDailyLimit()]);
@@ -941,12 +945,12 @@ const createEntryEvaluator = ({
   const dailyBuyStatus = () => {
     const { dailyBuyLimitUsdc: limitUsdc } = config;
     if (!(limitUsdc > 0)) return null;
-    const { recentBuys } = positionState;
+    const { celestialBodies } = positionState;
     const now = Date.now();
     return {
-      boughtUsdc: boughtInLastDay(recentBuys, now),
+      heldUsdc: heldFromLastDay(celestialBodies, now),
       limitUsdc,
-      reached: dailyBuyAllowance({ recentBuys }, limitUsdc, now) < minOrderSize(),
+      reached: dailyBuyAllowance({ celestialBodies }, limitUsdc, now) < minOrderSize(),
     };
   };
 
@@ -999,6 +1003,7 @@ const createEntryEvaluator = ({
     announcedCaps = new Set(Array.isArray(saved)
       ? saved.filter(key => Object.hasOwn(CAP_ALERT_LABELS, key))
       : []);
+    dailyLimitAlertAt = Date.now(); // not saved, so a restored alert's day starts now
   };
 
   const clearAnnouncedCaps = () => { announcedCaps.clear(); };

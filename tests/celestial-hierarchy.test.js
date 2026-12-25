@@ -11,6 +11,7 @@ const {
   createNewBody,
   findMergeTarget,
   mergeIntoBody,
+  computeBuyOrderShortfall,
   mergeBodies,
   calculateBodyTpPercent,
   checkPromotions,
@@ -367,6 +368,21 @@ describe('findMergeTarget', () => {
 // mergeIntoBody
 // ============================================================================
 describe('mergeIntoBody', () => {
+  it('dates a buy by its fill, or by now when the fill time is unknown', () => {
+    const before = Date.now();
+    const body = createNewBody({ ...makeNewBuy(), filledAt: 1000 }, 'dated-1');
+    mergeIntoBody(body, { ...makeNewBuy(), filledAt: 2000 }, 10000, 'dated-2');
+    mergeIntoBody(body, makeNewBuy(), 10000, 'undated');
+    assert.deepEqual(body.buyOrders.slice(0, 2).map((buy) => buy.filledAt), [1000, 2000]);
+    assert.ok(body.buyOrders[2].filledAt >= before);
+  });
+
+  it('dates the missing part of an order by its latest fill, not by the part the body already lists', () => {
+    const body = createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100, filledAt: 1000 }, 'grown');
+    const { shortfall } = computeBuyOrderShortfall(body, { assetQty: 1.5, costBasis: 150, avgPrice: 100, filledAt: 2000 }, 'grown');
+    assert.deepEqual(shortfall, { assetQty: 0.5, costBasis: 50, avgPrice: 100, filledAt: 2000 });
+  });
+
   it('combines BTC and cost basis', () => {
     const body = makeBody({ assetQty: 0.001, costBasis: 100 });
     const newBuy = makeNewBuy({ totalSize: 0.002, totalValue: 200, totalFees: 0.20 });

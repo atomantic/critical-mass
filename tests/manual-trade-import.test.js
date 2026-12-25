@@ -2169,7 +2169,7 @@ describe('Manual Trade Import', () => {
   describe('importBuy', () => {
     const buyFills = [
       makeFill({ tradeId: 'imp-buy-1', side: 'buy', price: 90000, size: 0.002, commission: 0.5, totalCommission: 0.5 }),
-      makeFill({ tradeId: 'imp-buy-2', side: 'buy', price: 92000, size: 0.001, commission: 0.25, totalCommission: 0.25 }),
+      makeFill({ tradeId: 'imp-buy-2', side: 'buy', price: 92000, size: 0.001, commission: 0.25, totalCommission: 0.25, tradeTime: '2026-09-01T13:00:00.000Z' }),
     ];
 
     it('refuses a converted DCA buy before fetching fills or changing its body', async () => {
@@ -2222,6 +2222,8 @@ describe('Manual Trade Import', () => {
       // Cost basis includes fees: 90000*0.002 + 92000*0.001 + 0.75
       assert.ok(Math.abs(body.costBasis - (180 + 92 + 0.75)) < 1e-9);
       assert.equal(body.sourceOrderIds[0], 'buy-1');
+      // Dated by its fills: an old trade imported today uses no room of today's Daily Buy Limit.
+      assert.equal(body.buyOrders[0].filledAt, Math.max(...buyFills.map((fill) => Date.parse(fill.tradeTime))));
       // A freshly imported body has no take-profit yet — the engine places it.
       assert.equal(body.tpOrderId, null);
       assert.equal(body.assetOnOrder, 0);
@@ -2406,6 +2408,7 @@ describe('Manual Trade Import', () => {
         Math.abs(extendCalls[0].totals.costBasis - expectedFullCostBasis) < 1e-9,
         'the full total cost basis must include both fills\' fees'
       );
+      assert.equal(extendCalls[0].totals.filledAt, Date.parse(buyFills[1].tradeTime), 'the added part is dated by the latest fill');
       assert.ok(Math.abs(bodies[0].assetQty - (buyFills[0].size + buyFills[1].size)) < 1e-9, 'the body grew to include the new fill');
       // Both fill rows — old and new — must be linked to the body, not left
       // dangling (the whole point of this fix: no unmanaged, unlinked asset).

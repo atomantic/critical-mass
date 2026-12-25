@@ -1,10 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  settleMinimumBuyWindow, minimumBuyShortfall, recordFilledBuy, seedRecentBuys, boughtInLastDay, dailyBuyAllowance,
+  settleMinimumBuyWindow, minimumBuyShortfall, recordFilledBuy, heldFromLastDay, dailyBuyUsed, dailyBuyAllowance,
 } = require('../src/regime/minimum-buy-rules');
+const { heldBody } = require('./helpers/held-body');
 
-const T = 1_800_000_000_000; // on a 5-minute boundary
+const T = 1_800_000_000_000;
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -52,94 +53,70 @@ test('a fill slightly under the limit price meets a large amount (0.5% tolerance
   assert.equal(settleMinimumBuyWindow(window(9950), large)?.startedAt, T);
 });
 
-test('filled buys add up in the window and in the 24-hour total', () => {
-  const state = { minimumBuy: { startedAt: T, boughtUsdc: 0, lastBuyAt: null }, recentBuys: [], pendingEntryOrders: [] };
+test('filled buys add up in the window', () => {
+  const state = { minimumBuy: { startedAt: T, boughtUsdc: 0, lastBuyAt: null } };
   recordFilledBuy(state, { usdc: 30, at: T + 1000 });
   recordFilledBuy(state, { usdc: 12, at: T + 2000 });
-  assert.equal(state.recentBuys.length, 1);
-  assert.equal(boughtInLastDay(state.recentBuys, T + HOUR), 42);
-  assert.equal(boughtInLastDay(state.recentBuys, T + DAY + 600_000), 0);
   assert.deepEqual(state.minimumBuy, { startedAt: T, boughtUsdc: 42, lastBuyAt: T + 2000 });
 
-  // An old offline fill counts for the day, not the window.
+  // An old offline fill belongs to an earlier window.
   recordFilledBuy(state, { usdc: 9, at: T - DAY / 2 });
   assert.deepEqual(state.minimumBuy, { startedAt: T, boughtUsdc: 42, lastBuyAt: T + 2000 });
-  assert.equal(boughtInLastDay(state.recentBuys, T + HOUR), 51);
-
-  assert.equal(dailyBuyAllowance({ ...state, pendingEntryOrders: [{ sizeUsdc: 20 }] }, 100, T + HOUR), 29);
-  assert.equal(dailyBuyAllowance(state, 0, T), Infinity);
-  assert.equal(dailyBuyAllowance(state, 10, T + HOUR), 0);
-});
-
-test('a buy counts for a full 24 hours, and for at most 5 minutes more', () => {
-  const state = { recentBuys: [] };
-  const at = T + 1000;
-  recordFilledBuy(state, { usdc: 10, at });
-  assert.equal(boughtInLastDay(state.recentBuys, at + DAY - 1), 10);
-  assert.equal(boughtInLastDay(state.recentBuys, at + DAY + 5 * MINUTE), 0);
-});
-
-test('only the last 24 hours are kept, whatever order the fills arrive in', () => {
-  const state = { recentBuys: [] };
-  for (let at = T; at <= T + 3 * DAY; at += MINUTE) recordFilledBuy(state, { usdc: 1, at });
-  assert.equal(state.recentBuys.length, 289);
-
-  // A late fill inside the day joins; it does not become the newest one and push others out.
-  recordFilledBuy(state, { usdc: 7, at: T + 3 * DAY - HOUR });
-  assert.equal(state.recentBuys.length, 289);
-  // One older than the day leaves the list alone.
-  const before = structuredClone(state.recentBuys);
-  recordFilledBuy(state, { usdc: 7, at: T + DAY });
-  assert.deepEqual(state.recentBuys, before);
-
-  // Newest is the largest time, not the last one recorded.
-  const late = { recentBuys: [] };
-  recordFilledBuy(late, { usdc: 1, at: T });
-  recordFilledBuy(late, { usdc: 2, at: T - 20 * HOUR });
-  recordFilledBuy(late, { usdc: 4, at: T - 30 * HOUR });
-  assert.equal(late.recentBuys.reduce((sum, bucket) => sum + bucket.usdc, 0), 3);
 });
 
 test('a late fill does not move the time of the last buy back', () => {
-  const state = { minimumBuy: { startedAt: T, boughtUsdc: 0, lastBuyAt: null }, recentBuys: null };
+  const state = { minimumBuy: { startedAt: T, boughtUsdc: 0, lastBuyAt: null } };
   recordFilledBuy(state, { usdc: 30, at: T + HOUR });
   recordFilledBuy(state, { usdc: 12, at: T + MINUTE });
   assert.deepEqual(state.minimumBuy, { startedAt: T, boughtUsdc: 42, lastBuyAt: T + HOUR });
 });
 
-test('missing records stay missing: the list waits for its seed, the window for its setting', () => {
-  const state = { minimumBuy: null, recentBuys: null };
+test('a buy is not recorded while Minimum Buy is off', () => {
+  const state = { minimumBuy: null };
   recordFilledBuy(state, { usdc: 30, at: T });
-  assert.deepEqual(state, { minimumBuy: null, recentBuys: null });
-  assert.equal(boughtInLastDay(null, T), 0);
-  assert.equal(dailyBuyAllowance(state, 100, T), 100);
+  assert.deepEqual(state, { minimumBuy: null });
+});
+
+test('the daily total is what open bodies still hold of the last 24 hours of buys', () => {
+  const held = (...bodies) => heldFromLastDay(bodies, T);
+  assert.equal(held(heldBody(60, T - HOUR), heldBody(40, T - 2 * HOUR)), 100);
+  assert.equal(held(heldBody(60, T - HOUR)), 60, 'a body that sold is gone, and its buys with it');
+  assert.equal(held(heldBody(60, T - HOUR, 0.25)), 45, 'a partial sale takes its share off');
+  assert.equal(held(heldBody(60, T - HOUR, 1)), 0);
+  assert.equal(held(), 0);
+  assert.equal(heldFromLastDay(undefined, T), 0);
+});
+
+test('a buy counts for exactly 24 hours, also inside an older body', () => {
+  const body = heldBody(60, T - DAY);
+  assert.equal(heldFromLastDay([body], T - 1), 60);
+  assert.equal(heldFromLastDay([body], T), 0);
+  body.buyOrders.push(...heldBody(40, T - HOUR).buyOrders);
+  assert.equal(heldFromLastDay([body], T), 40, 'only the new buy of a merged body');
+});
+
+test('old or damaged entries of a body do not count, and never add room', () => {
+  const [entry] = heldBody(60, T - HOUR).buyOrders;
+  const held = (patch) => heldFromLastDay([/** @type {any} */ ({ buyOrders: [{ ...entry, ...patch }] })], T);
+  assert.equal(held({ filledAt: undefined }), 0, 'saved before buys were dated');
+  assert.equal(held({ sizeUsdc: undefined }), 0);
+  assert.equal(held({ consumedQty: undefined }), 60, 'no sale recorded');
+  assert.equal(held({ consumedQty: 1.5 }), 0, 'sold more than it holds');
+  assert.equal(held({ assetQty: 0 }), 60, 'a size of 0 cannot be shared out');
+  assert.equal(heldFromLastDay([/** @type {any} */ ({ id: 'no-buys' })], T), 0);
+});
+
+test('the allowance is the limit less what is held and what rests', () => {
+  const state = { celestialBodies: [heldBody(51, T - HOUR)], pendingEntryOrders: [{ sizeUsdc: 20 }] };
+  assert.equal(dailyBuyUsed(state, T), 71);
+  assert.equal(dailyBuyAllowance(state, 100, T), 29);
+  assert.equal(dailyBuyAllowance(state, 10, T), 0);
+  assert.equal(dailyBuyAllowance(state, 0, T), Infinity);
+  assert.equal(dailyBuyAllowance({}, 100, T), 100);
 });
 
 test('the daily allowance is rounded down to the cent', () => {
-  const state = { recentBuys: [{ at: T, usdc: 70.004 }], pendingEntryOrders: [] };
-  assert.equal(dailyBuyAllowance(state, 100, T), 29.99);
+  assert.equal(dailyBuyAllowance({ celestialBodies: [heldBody(70.004, T)] }, 100, T), 29.99);
   // Float dust in the sum does not cost a cent.
-  assert.equal(dailyBuyAllowance({ recentBuys: [{ at: T, usdc: 0.1 }, { at: T - HOUR, usdc: 0.2 }] }, 100, T), 99.7);
-});
-
-test('seedRecentBuys counts what the fund bought in the last 24 hours', () => {
-  const buy = { side: 'buy', isBodyOwned: true, bodyId: 'b1', quoteAmount: 40, netFee: 0.06, feeAsset: 'USDC', timestamp: T - HOUR };
-  const total = (fills) => boughtInLastDay(seedRecentBuys(fills, 'BTC', T), T);
-  assert.deepEqual(seedRecentBuys([buy], 'BTC', T), [{ at: T - HOUR, usdc: 40.06 }]);
-  assert.equal(total([{ ...buy, isBodyOwned: undefined }]), 40.06, 'a body id alone marks it as the fund\'s');
-  assert.equal(total([{ ...buy, bodyId: undefined }]), 40.06, 'so does the ownership flag alone');
-  assert.equal(total([{ ...buy, netFee: 0.001, feeAsset: 'BTC' }]), 40, 'a fee charged in the asset is not dollars');
-  assert.deepEqual(seedRecentBuys([
-    { ...buy, side: 'sell' },
-    { ...buy, timestamp: T - 25 * HOUR },
-    { ...buy, isBodyOwned: undefined, bodyId: undefined },
-  ], 'BTC', T), []);
-});
-
-test('a seeded list and a recorded one are the same', () => {
-  const times = [T - 23 * HOUR, T - HOUR, T - HOUR + MINUTE, T - 1];
-  const state = { recentBuys: [] };
-  for (const at of times) recordFilledBuy(state, { usdc: 10, at });
-  const fills = times.map((timestamp) => ({ side: 'buy', bodyId: 'b1', quoteAmount: 10, netFee: 0, feeAsset: 'USDC', timestamp }));
-  assert.deepEqual(seedRecentBuys(fills, 'BTC', T), state.recentBuys);
+  assert.equal(dailyBuyAllowance({ celestialBodies: [heldBody(0.1, T), heldBody(0.2, T - HOUR)] }, 100, T), 99.7);
 });

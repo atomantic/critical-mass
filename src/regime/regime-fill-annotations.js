@@ -90,6 +90,7 @@ const recoverOrphanBuys = (deps, cycleFills) => {
       costBasis: summary.totalValue + (summary.totalFees || 0),
       avgPrice: summary.avgPrice,
       buyOrderId: orderId,
+      filledAt: fillTime,
     };
     const candidateTpPrice = roundPrice(summary.avgPrice * (1 + calculateDynamicTpPercent() / 100), priceIncrement);
 
@@ -105,12 +106,8 @@ const recoverOrphanBuys = (deps, cycleFills) => {
 
     const merged = celestialHierarchy.mergeIntoBody(target, newBuy, config.maxUsdcDeployed, orderId, logger);
     markReshaped(merged, Date.now());
-    // Overwrite mergeIntoBody's Date.now() lastMergedAt with the orphan's
-    // actual fill time, and the appended buyOrder's filledAt likewise.
+    // Overwrite mergeIntoBody's Date.now() with the orphan's actual fill time.
     merged.lastMergedAt = fillTime;
-    if (merged.buyOrders && merged.buyOrders.length > 0) {
-      merged.buyOrders[merged.buyOrders.length - 1].filledAt = fillTime;
-    }
     // The booking that never finished did not record this purchase either.
     recordFilledBuy(positionState, { usdc: newBuy.costBasis, at: fillTime });
 
@@ -458,7 +455,7 @@ const PSEUDO_FILL_TRADE_ID = /^(synthetic-|consolidated-sell-)/;
  * @param {Object} params.fillLedger - Fill ledger instance
  * @param {Object[]} params.celestialBodies - Live bodies
  * @param {string} [params.baseCurrency] - Fund base asset; a fee charged in it is not quote dollars
- * @returns {{ plans: Array<{body: Object, buyOrderId: string, totals: {assetQty: number, costBasis: number, avgPrice: number}, shortfall: {assetQty: number, costBasis: number, avgPrice: number}}>, skipped: Array<{buyOrderId: string, reason: string}> }}
+ * @returns {{ plans: Array<{body: Object, buyOrderId: string, totals: {assetQty: number, costBasis: number, avgPrice: number}, shortfall: {assetQty: number, costBasis: number, avgPrice: number, filledAt?: number}}>, skipped: Array<{buyOrderId: string, reason: string}> }}
  */
 const planBodyGrowthFromRecoveredBuyRows = ({ fillLedger, celestialBodies, baseCurrency }) => {
   const plans = [];
@@ -502,6 +499,7 @@ const planBodyGrowthFromRecoveredBuyRows = ({ fillLedger, celestialBodies, baseC
       assetQty: roundAsset(qty),
       costBasis: roundUSDC(rows.reduce((sum, r) => sum + (r.quoteAmount || 0) + quoteFeeOf(r, baseCurrency), 0)),
       avgPrice: qty > 0 ? quote / qty : 0,
+      filledAt: Math.max(...rows.map(r => r.timestamp || 0)),
     };
     const { shortfall } = celestialHierarchy.computeBuyOrderShortfall(body, totals, buyOrderId);
     if (!shortfall) continue;

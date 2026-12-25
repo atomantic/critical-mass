@@ -10,9 +10,9 @@ describe('minimumBuyCostNote', () => {
     expect(note({})).toEqual({ text: '$100 every hour is up to $2,400 a day, plus fees.', warning: null })
   })
 
-  it('warns when the Daily Buy Limit stops buying first', () => {
+  it('warns when the Daily Buy Limit can hold a minimum buy', () => {
     expect(note({ dailyBuyLimitUsdc: 1000 }).warning)
-      .toBe('The Daily Buy Limit of $1,000 is lower, so buying stops there each day.')
+      .toBe('The Daily Buy Limit of $1,000 is lower, so buying waits once that much is unsold.')
   })
 
   it('does not warn for no limit or a limit equal to a day of buying', () => {
@@ -29,7 +29,7 @@ describe('minimumBuyCostNote', () => {
     ['a week', 604_800_000, 50, '$100 every 168hr is up to $100 a day, plus fees.', '$50'],
   ])('counts every buy that 24 hours can hold at %s', (_, minBuyIntervalMs, dailyBuyLimitUsdc, text, limit) => {
     expect(note({ minBuyIntervalMs, dailyBuyLimitUsdc })).toEqual({
-      text, warning: `The Daily Buy Limit of ${limit} is lower, so buying stops there each day.`,
+      text, warning: `The Daily Buy Limit of ${limit} is lower, so buying waits once that much is unsold.`,
     })
   })
 
@@ -94,9 +94,9 @@ describe('minimumBuyStatus', () => {
 })
 
 describe('dailyBuyStatus', () => {
-  it('shows what was bought against the limit', () => {
-    expect(dailyBuyStatus({ boughtUsdc: 1900, limitUsdc: 5000, reached: false }, 'USDC'))
-      .toBe('Bought in 24h: $1,900 of $5,000')
+  it('shows what was bought and is still held against the limit', () => {
+    expect(dailyBuyStatus({ heldUsdc: 1900, limitUsdc: 5000, reached: false }, 'USDC'))
+      .toBe('Bought in 24h, unsold: $1,900 of $5,000')
   })
 
   it('says nothing without a limit', () => {

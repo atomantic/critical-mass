@@ -187,14 +187,11 @@ const createEntryTrancheRecovery = ({
      */
     const bookMissedTranche = ({ list, orderId, qty, unitCost, buyRows }) => {
       const costBasis = roundUSDC(unitCost * qty);
-      const body = celestialHierarchy.createNewBody({ assetQty: qty, costBasis, avgPrice: costBasis / qty }, orderId);
       // Date the tranche by the order's latest fill (the missed tranche is
       // not identifiable row by row), not by this startup.
       const lastFillAt = Math.max(...buyRows.map(f => f.timestamp || 0));
-      if (lastFillAt > 0) {
-        body.lastMergedAt = lastFillAt;
-        /** @type {NonNullable<typeof body.buyOrders>} */ (body.buyOrders)[0].filledAt = lastFillAt;
-      }
+      const body = celestialHierarchy.createNewBody({ assetQty: qty, costBasis, avgPrice: costBasis / qty, filledAt: lastFillAt }, orderId);
+      if (lastFillAt > 0) body.lastMergedAt = lastFillAt;
       positionState.celestialBodies = positionState.celestialBodies || [];
       positionState.celestialBodies.push(body);
       recordFilledBuy(positionState, { usdc: costBasis, at: lastFillAt || Date.now() });

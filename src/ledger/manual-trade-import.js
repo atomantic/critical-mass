@@ -1095,7 +1095,8 @@ const createManualTradeImporter = ({
       // could absorb that mismatch and go negative on a tiny extra fill.
       const fullQuote = orderRows.reduce((sum, r) => sum + r.quoteAmount, 0);
       const fullCostBasis = orderRows.reduce((sum, r) => sum + r.quoteAmount + quoteFeeOf(r, baseCurrency), 0);
-      const totals = { assetQty: fullQty, costBasis: fullCostBasis, avgPrice: averagePrice(fullQuote, fullQty) };
+      const filledAt = Math.max(...orderRows.map((row) => row.timestamp || 0));
+      const totals = { assetQty: fullQty, costBasis: fullCostBasis, avgPrice: averagePrice(fullQuote, fullQty), filledAt };
       const growthQty = fullQty - priorRecordedQty; // for logging only
 
       // Attempt the extend BEFORE linking anything: linking
@@ -1172,6 +1173,7 @@ const createManualTradeImporter = ({
       assetQty: totalSize,
       costBasis,
       avgPrice: avgBuyPrice,
+      filledAt: Math.max(...createdRows.map((row) => row.timestamp || 0)),
     }, buyOrderId);
 
     // Durable intent FIRST (issue #1022): from here on every interruption —
