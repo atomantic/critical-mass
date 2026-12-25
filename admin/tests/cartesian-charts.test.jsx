@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BrowserRouter } from '../src/lib/router'
 import { TooltipContent } from '../src/components/charts/primitives/Tooltip'
@@ -169,6 +169,7 @@ describe('CartesianChart', () => {
     fireEvent.mouseMove(overlay, { clientX: 0, clientY: 10 })
     expect(container.querySelector('.chart-tooltip')).toBeTruthy()
     expect(container.querySelector('line.cursor')).toBeTruthy()
+    expect(container.querySelector('[aria-live="polite"]').className).toContain('pointer-events-none')
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(container.querySelector('.chart-tooltip')).toBeNull()
@@ -190,50 +191,6 @@ describe('CartesianChart', () => {
     expect(xAxis.querySelector('.tick text').getAttribute('fill')).toBe('#9ca3af')
     expect(yAxis.querySelector('path.domain').getAttribute('stroke')).toBe('#9ca3af')
     expect(yAxis.querySelector('.tick text').getAttribute('fill')).toBe('#9ca3af')
-  })
-
-  it('keeps the tooltip visible and frozen while hovered and dismisses after leaving both plot and tooltip', () => {
-    vi.useFakeTimers()
-    try {
-      stubBox(400, 200)
-      const data = [{ t: 'a', v: 1 }, { t: 'b', v: 2 }]
-      const { container } = render(<CartesianChart data={data} height={200} xAxis={{ dataKey: 't' }} tooltip={{}} series={[{ dataKey: 'v' }]} />)
-      const overlay = container.querySelector('rect.overlay')
-      const liveRegion = container.querySelector('[aria-live="polite"]')
-
-      // Inactive tooltip wrapper stays non-interactive.
-      expect(liveRegion.className).toContain('pointer-events-none')
-
-      fireEvent.mouseMove(overlay, { clientX: 0, clientY: 10 })
-      expect(liveRegion.className).not.toContain('pointer-events-none')
-      expect(container.querySelector('.chart-tooltip p').textContent).toBe('a')
-
-      // Leaving the plot starts a grace timer; entering the tooltip cancels dismissal and keeps the active sample frozen.
-      fireEvent.mouseLeave(overlay)
-      act(() => { vi.advanceTimersByTime(100) })
-      expect(container.querySelector('.chart-tooltip')).toBeTruthy()
-
-      fireEvent.mouseEnter(liveRegion)
-      act(() => { vi.advanceTimersByTime(500) })
-      expect(container.querySelector('.chart-tooltip p').textContent).toBe('a')
-
-      // Escape dismisses immediately even while the tooltip is hovered.
-      fireEvent.keyDown(window, { key: 'Escape' })
-      expect(container.querySelector('.chart-tooltip')).toBeNull()
-
-      // Re-hovering, entering tooltip, then leaving tooltip dismisses after the grace timer.
-      fireEvent.mouseMove(overlay, { clientX: 330, clientY: 15 })
-      expect(container.querySelector('.chart-tooltip p').textContent).toBe('b')
-      fireEvent.mouseLeave(overlay)
-      fireEvent.mouseEnter(liveRegion)
-      fireEvent.mouseLeave(liveRegion)
-      act(() => { vi.advanceTimersByTime(100) })
-      expect(container.querySelector('.chart-tooltip')).toBeTruthy()
-      act(() => { vi.advanceTimersByTime(150) })
-      expect(container.querySelector('.chart-tooltip')).toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('links aria-describedby to the ChartDataAlternative summary and renders its table disclosure', () => {
@@ -397,7 +354,7 @@ describe('BTCPriceChart', () => {
     expect(names()).toEqual(['1m', '1W'].map(label))
   })
 
-  it('renders price ticks, a positioned reference line and a hovered-index tooltip', async () => {
+  it('renders price ticks, a positioned reference line and a hovered-index tooltip', () => {
     const { container } = render(
       <BTCPriceChart
         exchange="coinbase" historyUrl="/api/updown/candles"
@@ -424,7 +381,7 @@ describe('BTCPriceChart', () => {
     expect(container.querySelector('.chart-tooltip p').textContent).toBe('12:00')
     expect(tooltipRows(container)).toEqual(['Price : $50,300'])
     fireEvent.mouseLeave(container.querySelector('rect.overlay'))
-    await waitFor(() => expect(container.querySelector('.chart-tooltip')).toBeNull())
+    expect(container.querySelector('.chart-tooltip')).toBeNull()
   })
 
   it('exposes a linked text summary and OHLC/overlay data table', () => {
