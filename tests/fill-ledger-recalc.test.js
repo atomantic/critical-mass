@@ -227,6 +227,17 @@ describe('fill-ledger-recalc (issue #1335)', () => {
       assert.equal('realizedAssetPnL' in result, false);
     }
   });
+
+  it('exports only its five public symbols', () => {
+    const recalcModule = require('../src/ledger/fill-ledger-recalc');
+    assert.deepStrictEqual(Object.keys(recalcModule).sort(), [
+      'LEGACY_CONSUMPTION_KEY',
+      'ORDER_LEVEL_FIELDS',
+      'isCompletedCycle',
+      'planCycleRecalculation',
+      'planLegacyCycleLinks',
+    ].sort());
+  });
 });
 
 // Issue #2603: the Completed Cycles rows are priced by cycle pairing, like the
