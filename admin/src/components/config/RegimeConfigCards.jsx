@@ -2,6 +2,7 @@ import { FormFieldset, FormInput } from '../ui/FormControls'
 import { SectionCard } from '../ui/SectionCard'
 import DisclosureCard from '../ui/DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
+import { minimumBuyCostNote } from '../../utils/minimumBuyCopy.mjs'
 import RegimeField from './RegimeField'
 import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierCapitalRange } from '../../../../shared/celestial-tiers.mjs'
@@ -16,14 +17,20 @@ function fieldsFor(card, { regimeConfig, handleRegimeChange, baseCurrency, quote
 }
 
 export function VolatilityClockCard(props) {
-  const { config, handleChange, productIdLocked = false } = props
+  const { config, handleChange, regimeConfig, quoteCurrency, productIdLocked = false } = props
   const fields = fieldsFor('volatilityClock', props)
+  const cost = fieldValue(regimeConfig, 'minBuyEnabled') ? minimumBuyCostNote(regimeConfig, quoteCurrency) : null
   return (
     <SectionCard as="h3" title="Volatility Clock">
       <div className="grid grid-cols-2 gap-3">
         <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
         {fields()}
       </div>
+      <div className="grid grid-cols-2 gap-3 mt-3">
+        {fields('minimumBuy')}
+      </div>
+      {cost?.text && <div className="mt-2 text-xs text-gray-400">{cost.text}</div>}
+      {cost?.warning && <div className="mt-1 text-xs text-amber-300">{cost.warning}</div>}
     </SectionCard>
   )
 }

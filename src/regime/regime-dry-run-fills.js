@@ -12,6 +12,8 @@
  * start/reset paths, not mid-fill).
  */
 
+const { recordFilledBuy } = require('./minimum-buy-rules');
+
 /**
  * @typedef {Pick<import('./regime-engine-context').FundContext,
  *   'exchange'|'pair'|'baseCurrency'|'logger'|'positionState'|'getPriceIncrement'|'placeBodyTp'> & {
@@ -69,6 +71,7 @@ const createDryRunFillHandlers = ({
     positionState.lastEntryPrice = price;
     positionState.lastEntryTime = Date.now();
     positionState.lastFilledBuy = { orderId, at: positionState.lastEntryTime };
+    recordFilledBuy(positionState, { usdc: costBasis, at: positionState.lastEntryTime });
 
     if (positionState.pendingLadderOrders?.length > 0) {
       positionState.pendingLadderOrders = positionState.pendingLadderOrders.filter(o => o.orderId !== orderId);

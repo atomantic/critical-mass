@@ -78,6 +78,28 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     card: 'volatilityClock', input: 'duration', editable: true, label: 'Wait Unless Last Buy Sold',
     hint: 'After a buy fills, wait this long before the next single buy, unless the position holding it sells first. Ladder rungs are not affected (0 = off).',
   },
+  {
+    key: 'minBuyEnabled', default: false, type: 'boolean',
+    card: 'volatilityClock', group: 'minimumBuy', input: 'toggle', editable: true, label: 'Minimum Buy',
+    hint: 'Buy at the market price when limit bids have not bought the amount below within the interval. Pays the higher taker fee. Single orders only; paused while a ladder is in use.',
+  },
+  {
+    key: 'minBuyUsdc', default: 100, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
+    card: 'volatilityClock', group: 'minimumBuy', input: 'number', editable: true, label: 'Minimum Buy Amount ({quoteCurrency})',
+    hint: 'Least to buy in every interval. Limit bids that fill count toward it.',
+    errorLabel: 'Minimum Buy Amount',
+  },
+  {
+    key: 'minBuyIntervalMs', default: 3600000, type: 'number', min: 300000, max: 604800000,
+    card: 'volatilityClock', group: 'minimumBuy', input: 'duration', editable: true, label: 'Minimum Buy Interval',
+    hint: 'Restarts each time the fund has bought the amount. Missed intervals are not made up.',
+  },
+  {
+    key: 'dailyBuyLimitUsdc', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE,
+    card: 'volatilityClock', group: 'minimumBuy', input: 'number', editable: true, label: 'Daily Buy Limit ({quoteCurrency})',
+    hint: 'Most to buy in any 24 hours, at every level. Sales do not add room back. Ladder buys count toward it, but a ladder is not stopped by it (0 = off).',
+    errorLabel: 'Daily Buy Limit',
+  },
 
   // Regime scaling
   {

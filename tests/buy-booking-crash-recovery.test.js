@@ -23,11 +23,11 @@ websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
-const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');
 const { describePlacementIntents } = require('../src/storage/placement-intent-storage');
+const { near, statusOf, fillOrder, buyOrder, createBookAdapter } = require('./helpers/in-memory-exchange');
+const { useVirtualClock } = require('./virtual-clock');
 
 const PAIR = 'CRSH-USD';
-const near = (a, b) => Math.abs(a - b) < 1e-7;
 const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
 
 // Each run reads and writes its own copy of the fund directory.
@@ -43,52 +43,9 @@ after(() => {
   isolated.cleanup();
 });
 
-const statusOf = (o) => ({
-  orderId: o.orderId, clientOrderId: o.clientOrderId, side: o.side, status: o.status, price: o.price,
-  originalSize: o.size, size: o.size - o.filledSize, filledSize: o.filledSize, filledValue: o.filledSize * o.price,
-  averageFilledPrice: o.price, totalFees: 0, completionPercentage: (o.filledSize / o.size) * 100,
-});
-
-const fillOrder = (order, size) => {
-  order.filledSize += size;
-  order.fills.push({
-    tradeId: `${order.orderId}-t${order.fills.length + 1}`, orderId: order.orderId, side: order.side.toLowerCase(),
-    price: String(order.price), size: String(size), totalCommission: '0', rebate: '0',
-    liquidityIndicator: 'MAKER', tradeTime: new Date().toISOString(),
-  });
-  if (near(order.filledSize, order.size)) order.status = 'FILLED';
-};
-
-const buyOrder = (orderId, size, price) => ({
-  orderId, side: 'BUY', status: 'OPEN', size, price, filledSize: 0, fills: [],
-  clientOrderId: createEngineClientOrderId('coinbase', PAIR),
-});
-
 /** An engine on `dataRoot`, trading against the in-memory exchange `book`. */
-const openFund = (book, onAccepted = () => {}) => {
-  const find = (id) => book.find((o) => o.orderId === id);
-  const adapter = /** @type {any} */ ({
-    name: 'coinbase',
-    getOrder: async (id) => { const o = find(id); return o ? statusOf(o) : null; },
-    getOpenOrders: async () => book.filter((o) => o.status === 'OPEN').map(statusOf),
-    findOrderByClientOrderId: async (id) => { const o = book.find((x) => x.clientOrderId === id); return o ? statusOf(o) : null; },
-    cancelOrder: async (id) => { find(id).status = 'CANCELLED'; return { success: true }; },
-    placeLimitSell: async (_pair, size, price, { clientOrderId }) => {
-      const orderId = `tp-${book.length}`;
-      book.push({ orderId, side: 'SELL', status: 'OPEN', size, price, filledSize: 0, fills: [], clientOrderId });
-      onAccepted();
-      return { success: true, orderId, baseSize: size, limitPrice: price };
-    },
-    getOrderFills: async (id) => find(id).fills,
-    getFills: async () => [],
-    getReconciliationFills: async () => [],
-    getAllFills: async () => [],
-    getCurrentPrice: async () => 50000,
-    getCandles: async () => { throw new Error('offline'); },
-    getAccountBalance: async () => ({ available: 100000, hold: 0, total: 100000 }),
-    getProductIncrements: async () => ({ baseMinSize: '0.0001', baseIncrement: '0.00000001', quoteIncrement: '0.01' }),
-    loadCredentials: () => ({}),
-  });
+const openFund = (book, onAccepted = (_order) => {}) => {
+  const adapter = createBookAdapter(book, { onAccepted });
   const engine = createRegimeEngine('coinbase', PAIR, { dryRun: false, productId: PAIR }, {});
   const position = engine._getPositionState();
   const executor = createOrderExecutor('coinbase', { orderStaleMs: 1e9, entryOffsetBps: 5 }, adapter, PAIR, {
@@ -103,11 +60,11 @@ const openFund = (book, onAccepted = () => {}) => {
 };
 
 /**
- * Book `passes` in order and copy the fund at every kill point
- * of the last pass.
- * @returns {Promise<{killPoints: {label: string, root: string, book: any[]}[], position: any}>}
+ * A running fund whose files and exchange book can be copied at every durable
+ * write and every accepted order.
+ * @returns {{engine: any, position: any, killPoints: {label: string, root: string, book: any[]}[], startCopying: () => void, close: () => void}}
  */
-const bookAndCopyAtEveryStep = async (name, book, passes) => {
+const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
   const liveRoot = path.join(isolated.root, name, 'live');
   dataRoot = liveRoot;
   const killPoints = [];
@@ -123,7 +80,10 @@ const bookAndCopyAtEveryStep = async (name, book, passes) => {
     }
     killPoints.push({ label, root, book: structuredClone(book) });
   };
-  const { engine, position } = openFund(book, () => copyFund('exchange accepted the take-profit'));
+  const { engine, position } = openFund(book, (order) => {
+    onAccepted(order);
+    copyFund(`exchange accepted the ${order.side === 'BUY' ? 'buy' : 'take-profit'}`);
+  });
   engine._test.setRunning(true);
   engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
 
@@ -132,6 +92,19 @@ const bookAndCopyAtEveryStep = async (name, book, passes) => {
     originalRename(from, to);
     if (String(to).endsWith('.json')) copyFund(`wrote ${path.basename(String(to))}`);
   });
+  return {
+    engine, position, killPoints,
+    startCopying: () => { copying = true; },
+    close: () => { rename.mock.restore(); engine._test.clearTimers(); },
+  };
+};
+
+/**
+ * Book `passes` in order and copy the fund at every kill point
+ * of the last pass.
+ */
+const bookAndCopyAtEveryStep = async (name, book, passes) => {
+  const { engine, position, killPoints, startCopying, close } = openFundToKill(name, book);
   for (const [index, { order, size }] of passes.entries()) {
     if (!position.pendingEntryOrders?.some((e) => e.orderId === order.orderId)) {
       position.pendingEntryOrders = [...(position.pendingEntryOrders || []), {
@@ -140,30 +113,38 @@ const bookAndCopyAtEveryStep = async (name, book, passes) => {
     }
     engine._test.saveLiveStateGuarded('seed');
     fillOrder(order, size);
-    copying = index === passes.length - 1;
+    if (index === passes.length - 1) startCopying();
     await engine._test.handleOrderFill({ ...statusOf(order), side: 'buy', isPartialFill: order.status === 'OPEN' });
   }
-  rename.mock.restore();
-  engine._test.clearTimers();
+  close();
   return { killPoints, position };
 };
 
-/** Restart on a copied fund and let reconciliation settle any dead placement. */
-const restart = async ({ root, book }) => {
+/**
+ * Restart on a copied fund and let reconciliation settle any dead placement.
+ * With a virtual clock its timers run too, as they do in the 36 minutes the
+ * passes cover; otherwise only the date moves. `tick` runs once the fund is
+ * started and after every pass, as price updates would.
+ */
+const restart = async ({ root, book }, { clock = null, tick = async (_engine) => {} } = {}) => {
   dataRoot = root;
   const { engine, position } = openFund(book);
+  const finish = (promise) => (clock ? clock.run(promise) : promise);
   let offset = 0;
   const realNow = Date.now;
-  const clock = mock.method(Date, 'now', () => realNow() + offset);
+  const date = clock ? null : mock.method(Date, 'now', () => realNow() + offset);
   try {
-    assert.equal((await engine.start()).success, true);
+    assert.equal((await finish(engine.start())).success, true);
+    await finish(tick(engine));
     for (let pass = 0; pass < 6; pass++) {
-      offset += 6 * 60_000;
-      await engine._test.reconcileThenEnsureTp();
+      if (clock) await clock.advance(6 * 60_000);
+      else offset += 6 * 60_000;
+      await finish(engine._test.reconcileThenEnsureTp());
+      await finish(tick(engine));
     }
   } finally {
-    clock.mock.restore();
-    await engine.stop();
+    date?.mock.restore();
+    await finish(engine.stop());
   }
   return position;
 };
@@ -184,9 +165,22 @@ const assertBookedOnce = (position, book, label) => {
   assert.deepEqual(position.pendingEntryOrders ?? [], [], `${label}: entry retired`);
 };
 
+/** A price update on a fund that buys at least $100 a week: longer than any restart below, and it places no normal bids. */
+const WEEK = 7 * 86_400_000;
+const tickMinimumBuyFund = async (engine) => {
+  Object.assign(engine._getConfig(), {
+    entryMode: 'reactive', ladderAutoSwitch: false, macroEnabled: false, maxUsdcDeployed: 10_000, maxAssetExposure: 0, maxCycleBuys: 100,
+    minIntervalMs: 1e13, minBuyEnabled: true, minBuyUsdc: 100, minBuyIntervalMs: WEEK,
+  });
+  Object.assign(engine._getMarketState(), { lastPrice: 50_000, bid: 49_999, ask: 50_001 });
+  Object.assign(engine._test.getHealth(), { mode: 'ACTIVE', reason: null });
+  await engine._test.evaluateEntryTrigger();
+};
+const DUE_WINDOW = () => ({ startedAt: Date.now() - WEEK, boughtUsdc: 0, lastBuyAt: null });
+
 describe('a kill at any step of a buy booking restarts to one body and one take-profit (#3165)', () => {
   it('new body from a filled buy', async () => {
-    const buy = buyOrder('buy-1', 0.01, 50000);
+    const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
     const { killPoints } = await bookAndCopyAtEveryStep('new', [buy], [{ order: buy, size: 0.01 }]);
     const labels = killPoints.map((k) => k.label);
     assert.ok(labels.indexOf('wrote regime-state.json') < labels.indexOf('wrote placement-intents.json'),
@@ -200,7 +194,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
   });
 
   it('a partly filled buy that fills further while the engine is down', async () => {
-    const buy = buyOrder('buy-1', 0.01, 50000);
+    const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
     const { killPoints } = await bookAndCopyAtEveryStep('partial', [buy], [{ order: buy, size: 0.004 }]);
     for (const [i, kill] of killPoints.entries()) {
       fillOrder(kill.book[0], 0.006);
@@ -209,7 +203,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
   });
 
   it('a take-profit that sells while the engine is down', async () => {
-    const buy = buyOrder('buy-1', 0.01, 50000);
+    const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
     const { killPoints } = await bookAndCopyAtEveryStep('sold', [buy], [{ order: buy, size: 0.01 }]);
     const sold = killPoints.filter((k) => k.book.length > 1);
     assert.ok(sold.length > 0);
@@ -224,7 +218,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
   });
 
   it('the second tranche of a buy a body already holds', async () => {
-    const buy = buyOrder('buy-1', 0.01, 50000);
+    const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
     const { killPoints } = await bookAndCopyAtEveryStep('advance', [buy], [{ order: buy, size: 0.004 }, { order: buy, size: 0.006 }]);
     for (const [i, kill] of killPoints.entries()) {
       assertBookedOnce(await restart(kill), kill.book, `kill ${i} (${kill.label})`);
@@ -232,13 +226,79 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
   });
 
   it('a buy merged into an existing body', async () => {
-    const first = buyOrder('buy-1', 0.01, 50000);
-    const second = buyOrder('buy-2', 0.01, 50000);
+    const first = buyOrder(PAIR, 'buy-1', 0.01, 50000);
+    const second = buyOrder(PAIR, 'buy-2', 0.01, 50000);
     const book = [first, second];
     const { killPoints, position } = await bookAndCopyAtEveryStep('merge', book, [{ order: first, size: 0.01 }, { order: second, size: 0.01 }]);
     assert.equal(position.celestialBodies.length, 1, 'the scenario merges');
     for (const [i, kill] of killPoints.entries()) {
       assertBookedOnce(await restart(kill), kill.book, `kill ${i} (${kill.label})`);
     }
+  });
+
+  it('a minimum buy that fills at once', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 1000 });
+    /** @type {any[]} */
+    const book = [];
+    // Every step from the moment the exchange has the filled buy.
+    const fund = openFundToKill('minimum', book, (order) => {
+      if (order.side !== 'BUY') return;
+      fillOrder(order, order.size);
+      fund.startCopying();
+    });
+    const { engine, position, killPoints, close } = fund;
+    Object.assign(position, { minimumBuy: DUE_WINDOW(), recentBuys: [] });
+    engine._test.saveLiveStateGuarded('seed');
+    await clock.run(tickMinimumBuyFund(engine));
+    close();
+
+    const labels = killPoints.map((k) => k.label);
+    assert.equal(labels[0], 'exchange accepted the buy');
+    assert.ok(labels.includes('wrote regime-state.json') && labels.includes('wrote placement-intents.json') && labels.includes('exchange accepted the take-profit'),
+      `the scenario covers saving, the intent and the take-profit: ${labels.join(', ')}`);
+    const spent = book[0].filledSize * book[0].price;
+    for (const [i, kill] of killPoints.entries()) {
+      const label = `kill ${i} (${kill.label})`;
+      const restarted = await restart(kill, { clock, tick: tickMinimumBuyFund });
+      assertBookedOnce(restarted, kill.book, label);
+      assert.equal(restarted.celestialBodies.length, 1, label);
+      assert.equal(kill.book.filter((o) => o.side === 'BUY').length, 1, `${label}: nothing is bought again`);
+      assert.ok(restarted.minimumBuy.startedAt >= position.minimumBuy.startedAt, `${label}: the buy ended its week`);
+      assert.equal(restarted.minimumBuy.boughtUsdc, 0, `${label}: and counts toward no other`);
+      assert.ok(Math.abs(sum(restarted.recentBuys, (b) => b.usdc) - spent) < 0.02, `${label}: the buy counts toward the day once`);
+    }
+  });
+
+  it('a minimum buy the fund cannot save when the exchange accepts it', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 1000 });
+    /** @type {any[]} */
+    const book = [];
+    let diskFull = false;
+    dataRoot = path.join(isolated.root, 'unsaved');
+    const { engine, position } = openFund(book, (order) => {
+      if (order.side !== 'BUY') return;
+      fillOrder(order, order.size);
+      diskFull = true;
+    });
+    engine._test.setRunning(true);
+    engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+    Object.assign(position, { minimumBuy: DUE_WINDOW(), recentBuys: [] });
+    const originalRename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (diskFull && String(to).endsWith('regime-state.json')) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      originalRename(from, to);
+    });
+    await clock.run(tickMinimumBuyFund(engine));
+    assert.deepEqual(position.pendingEntryOrders, [], 'the order has one owner');
+    assert.equal(describePlacementIntents('coinbase', PAIR).length, 1, 'its placement intent');
+    assert.deepEqual(position.celestialBodies, []);
+    diskFull = false;
+    for (let pass = 0; pass < 3; pass++) {
+      await clock.run(tickMinimumBuyFund(engine));
+      await clock.advance(6 * 60_000);
+      await clock.run(engine._test.reconcileThenEnsureTp());
+    }
+    assertBookedOnce(position, book, 'after the disk recovered');
+    assert.equal(book.filter((o) => o.side === 'BUY').length, 1, 'nothing is bought again');
   });
 });

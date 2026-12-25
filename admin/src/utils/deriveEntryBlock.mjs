@@ -34,6 +34,8 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (maxCycleBuys != null && position?.cycleBuys >= maxCycleBuys) return 'cycle buy limit'
   if (entryGate?.assetCapReached) return 'asset cap'
   if (entryGate?.capitalCapReached) return 'capital cap'
+  // A ladder is not stopped by the daily limit.
+  if (reactive && entryGate?.dailyBuy?.reached) return 'daily buy limit'
   if (stuckPlacement) return stuckPlacement
   const mode = health?.mode
   if (mode && mode !== 'ACTIVE') return HEALTH_COLORS[mode]?.label || mode

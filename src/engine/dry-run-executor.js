@@ -15,10 +15,10 @@
 const { roundAsset, roundPrice } = require('../regime/volatility-utils');
 const { getBaseCurrency } = require('../config/config-utils');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils');
-const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
+const { DEFAULT_FEE_RATE_PER_SIDE, DEFAULT_TAKER_FEE_RATE } = require('../../shared/fee-defaults.mjs');
 const { createContextLogger } = require('../logger');
 const { createExecutorOrderState } = require('./executor-order-state');
-const { computeEntryBid } = require('./executor-order-math');
+const { TAKER_BUY_STALE_MS, computeEntryBid, computeTakerBuy } = require('./executor-order-math');
 
 /**
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -92,7 +92,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     mode: 'dry-run',
   });
   const { pendingOrders, bodyTpOrders, orderLookups, getPendingCounts, getPendingEntries,
-    getPendingLadderOrders, isBodyTpOrder,
+    getPendingLadderOrders, getLowestBodyTpPrice, isBodyTpOrder,
     getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill } = orderState;
   /** @param {string} orderId */
   const handleOrderCancel = (orderId) => orderState.handleOrderCancel(orderId);
@@ -182,6 +182,48 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
   };
 
   /**
+   * Buy at the best ask in this call (simulated). Priced and sized like the
+   * live order; `options.onAccepted` has nothing to record here.
+   * @param {number} sizeUsdc - Order size in USDC
+   * @param {number} bestAsk - Current best ask
+   * @param {import('../types').TakerBuyOptions} [options]
+   * @returns {ReturnType<import('../types').OrderExecutor['placeTakerBuy']>}
+   */
+  const placeTakerBuy = async (sizeUsdc, bestAsk, options = {}) => {
+    if (options.isAdmitted && !options.isAdmitted()) {
+      return { success: false, notAdmitted: true, errorMessage: ENTRY_NOT_ADMITTED };
+    }
+    const buy = computeTakerBuy({ bestAsk, lowestOwnSell: getLowestBodyTpPrice(), priceIncrement });
+    if ('rejected' in buy) {
+      return { success: false, errorMessage: buy.rejected, ...(buy.ownSell ? { ownSell: true } : {}) };
+    }
+
+    const { price } = buy;
+    const assetQty = roundAsset(sizeUsdc / price);
+    const orderId = generateOrderId();
+    pendingOrders.set(orderId, {
+      orderId,
+      type: 'entry',
+      side: 'buy',
+      price,
+      size: assetQty,
+      sizeUsdc,
+      placedAt: Date.now(),
+      status: 'open',
+      filledAt: null,
+      fillPrice: null,
+      staleMs: TAKER_BUY_STALE_MS,
+    });
+    logger.info(
+      `🧪 [${exchange}] [DRY-RUN] Buy at the ask placed: ${assetQty} ${baseCurrency} up to ${fmtPrice(price)} (size $${sizeUsdc})`,
+      { orderId, orderType: 'entry', side: 'buy', assetQty, sizeUsdc, price, bestAsk }
+    );
+    simulateFill(orderId, bestAsk, config.feeRate ?? DEFAULT_TAKER_FEE_RATE);
+
+    return { success: true, filled: true, orderId, price, assetQty };
+  };
+
+  /**
    * Check all pending entry orders for fills based on current price
    * Also cancels stale entries that haven't filled within orderStaleMs
    * Called periodically from regime engine alongside checkTpFills
@@ -233,8 +275,9 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
    * Simulate a fill
    * @param {string} orderId - Order ID
    * @param {number} fillPrice - Fill price
+   * @param {number} [feeRate] - Fee rate charged; `??` so an explicit 0 (zero-fee dry run) is honored
    */
-  const simulateFill = (orderId, fillPrice) => {
+  const simulateFill = (orderId, fillPrice, feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE) => {
     const order = pendingOrders.get(orderId);
     if (!order) return;
 
@@ -252,7 +295,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       // Hardcoding 0 (assuming free maker fills) systematically inflated dry-run
       // P&L vs live and was wrong for Gemini/Crypto.com, which charge maker fees
       // — the dry-run executor is shared across exchanges (#109).
-      const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? so an explicit 0 (zero-fee dry run) is honored, not replaced
       const estimatedFee = order.size * fillPrice * feeRate;
       const costBasis = (order.size * fillPrice) + estimatedFee;
 
@@ -279,7 +321,6 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
       // avgBuyPrice already carries the buy-side fee. We can therefore fee-adjust
       // the sell proceeds too — mirroring live's `proceeds = quoteAmount - netFee`
       // — for full round-trip fee parity (both legs accounted).
-      const feeRate = config.feeRate ?? DEFAULT_FEE_RATE_PER_SIDE; // ?? honors an explicit 0 (zero-fee dry run)
       const bodyInfo = getBodyByTpOrderId(orderId);
       const avgBuyPrice = bodyInfo ? (bodyInfo.costBasis / bodyInfo.assetQty) : getAverageEntryPrice();
       // A filled TP closes its body, so it pays back the body's whole cost —
@@ -723,6 +764,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     },
     // Standard executor interface
     placeEntryBid,
+    placeTakerBuy,
     cancelAllEntries,
     handleOrderFill,
     handleOrderCancel,
@@ -741,6 +783,7 @@ const createDryRunExecutor = (exchange, config, marketStateRef, callbacks, produ
     // Body TP functions
     placeBodyTpOrder,
     cancelBodyTpOrder,
+    getLowestBodyTpPrice,
     isBodyTpOrder,
     restoreBodyTpOrder,
     removeBodyTracking,

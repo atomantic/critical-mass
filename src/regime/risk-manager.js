@@ -7,6 +7,7 @@
  * - USDC deployment caps
  * - Maximum drawdown tracking (fund-level equity — see computeFundEquity)
  * - Ladder step limits
+ * - Daily Buy Limit (single buys only; a ladder does not check it)
  *
  * All checks return structured results for consistent handling.
  */
@@ -15,6 +16,7 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { getBaseCurrency } = require('../config/config-utils');
 const { createContextLogger } = require('../logger');
 const { resolveDepositedCapital } = require('../ledger/deposited-capital');
+const { dailyBuyAllowance, dailyBuyUsed } = require('./minimum-buy-rules');
 
 /**
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -25,7 +27,8 @@ const { resolveDepositedCapital } = require('../ledger/deposited-capital');
  * Create risk manager instance
  * @param {string} exchange - Exchange name
  * @param {Pick<RegimeStrategyConfig, 'maxAssetExposure' | 'maxUsdcDeployed' | 'maxCycleBuys' |
- *   'cycleResetHours' | 'maxDrawdownPercent' | 'drawdownResetHours'>} config - Configuration
+ *   'cycleResetHours' | 'maxDrawdownPercent' | 'drawdownResetHours'> &
+ *   Partial<Pick<RegimeStrategyConfig, 'dailyBuyLimitUsdc'>>} config - Configuration
  * @param {string} [productId] - Product ID (e.g. BTC-USDC, CRO_USD)
  * @returns {Object} Risk manager instance
  */
@@ -102,6 +105,22 @@ const createRiskManager = (exchange, config, productId) => {
       currentUsdc: currentDeployed,
       maxUsdc: config.maxUsdcDeployed,
     };
+  };
+
+  /**
+   * Check if entry is larger than what the Daily Buy Limit still allows
+   * @param {RegimePositionState} position - Current position state
+   * @param {number} entryUsdc - USDC amount to add
+   * @returns {{allowed: boolean, reason: string|null}}
+   */
+  const checkDailyBuyLimit = (position, entryUsdc) => {
+    const limit = config.dailyBuyLimitUsdc ?? 0;
+    const now = Date.now();
+    // Never bought + size against the limit: float dust would refuse an order trimmed to the allowance.
+    if (entryUsdc > dailyBuyAllowance(position, limit, now)) {
+      return { allowed: false, reason: `daily_buy_limit_reached:${roundUSDC(dailyBuyUsed(position, now))}>=${limit}` };
+    }
+    return { allowed: true, reason: null };
   };
 
   /**
@@ -324,10 +343,15 @@ const createRiskManager = (exchange, config, productId) => {
       reasons.push(usdcCheck.reason);
     }
 
+    const dailyCheck = checkDailyBuyLimit(position, entryUsdc);
+    if (!dailyCheck.allowed) {
+      reasons.push(dailyCheck.reason);
+    }
+
     // Do not auto-reset cycleBuys while drawdown pause or another cap is
     // blocking entries: otherwise the timer consumes its reset and clears
     // cycleBuysLimitReachedAt even though no entry can proceed.
-    const otherBlocked = !btcCheck.allowed || !usdcCheck.allowed || isDrawdownPaused;
+    const otherBlocked = !btcCheck.allowed || !usdcCheck.allowed || !dailyCheck.allowed || isDrawdownPaused;
     const ladderCheck = checkCycleBuysLimit(position.cycleBuys, { allowAutoReset: !otherBlocked });
     if (!ladderCheck.allowed) {
       reasons.push(ladderCheck.reason);

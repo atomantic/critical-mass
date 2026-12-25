@@ -277,6 +277,10 @@ way, and Convert DCA reads their older state fields.
 | `minIntervalMs` / `maxIntervalMs` | Bounds for adaptive trade interval |
 | `entryMinGapPct` | Skip a single buy priced within this percentage of the average cost of a position that has not sold yet (0 = off, the default). Ladder rungs are not affected |
 | `entryUnsoldWaitMs` | After a buy fills, wait this long before the next single buy, unless the position holding it sells first (0 = off, the default). Ladder rungs are not affected |
+| `minBuyEnabled` | Buy at the market price when limit bids have not bought `minBuyUsdc` within `minBuyIntervalMs` (off by default). Pays the higher taker fee. Single orders only; paused while a ladder is in use |
+| `minBuyUsdc` | Least to buy in every interval, in quote currency (default 100). Limit bids that fill count toward it. Must be at least `minOrderSizeUsdc` while Minimum Buy is on |
+| `minBuyIntervalMs` | Minimum Buy interval, 5 minutes to 7 days (default 1 hour). Restarts each time the fund has bought the amount; missed intervals are not made up |
+| `dailyBuyLimitUsdc` | Most to buy in any 24 hours, in quote currency (0 = off, the default). Sales do not add room back. Ladder buys count toward it, but a ladder is not stopped by it |
 | `tpMinPercent` / `tpMaxPercent` | Take-profit range |
 | `holdbackRatio` | Base share of gross TP profit allocated to retained asset (0–1, default 0.5); tier-adjusted and capped at 0.95 |
 | `tpFeeBasis` | Which account fee rate a take-profit must clear: `maker` (default) or `taker`. The rate is the one the exchange charges the account on the fund's pair |

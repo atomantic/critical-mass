@@ -201,6 +201,59 @@ describe('dry-run entry fills only at or below the limit price (#154)', () => {
   });
 });
 
+describe('dry-run buy that fills at once', () => {
+  const setup = (configOverrides) => {
+    const buys = [];
+    const exec = createDryRunExecutor('coinbase', baseConfig(configOverrides), marketState(), {
+      onBuyFill: (orderId, assetQty, price, costBasis) => buys.push({ orderId, assetQty, price, costBasis }),
+    }, 'BTC-USD');
+    exec.setPriceIncrement(0.01);
+    return { exec, buys };
+  };
+
+  it('fills once, at the ask, with the taker fee of 0.15% when the fund sets no fee', async () => {
+    const { exec, buys } = setup({ feeRate: undefined });
+
+    const result = await exec.placeTakerBuy(100, 50_000);
+
+    assert.equal(result.success, true);
+    assert.equal(result.filled, true);
+    assert.equal(buys.length, 1);
+    assert.equal(buys[0].orderId, result.orderId);
+    assert.equal(buys[0].price, 50_000);
+    assert.equal(buys[0].assetQty, result.assetQty);
+    assert.ok(Math.abs(buys[0].costBasis - result.assetQty * 50_000 * 1.0015) < 1e-9, `cost basis ${buys[0].costBasis}`);
+    assert.equal(exec.getPendingCounts().total, 0, 'nothing is left resting');
+
+    exec.checkEntryFills(49_000);
+    assert.equal(buys.length, 1, 'a later price drop does not fill it again');
+    assert.equal(exec.getFilledOrders().length, 1);
+  });
+
+  it('uses the fund\'s own fee rate when it sets one, zero included', async () => {
+    for (const feeRate of [0, 0.004]) {
+      const { exec, buys } = setup({ feeRate });
+      const { assetQty } = await exec.placeTakerBuy(100, 50_000);
+      assert.ok(assetQty);
+      assert.ok(Math.abs(buys[0].costBasis - assetQty * 50_000 * (1 + feeRate)) < 1e-9, `fee rate ${feeRate}`);
+    }
+  });
+
+  it('buys nothing when entries are closed, the ask is missing or the ask is its own take-profit', async () => {
+    const { exec, buys } = setup();
+    const closed = await exec.placeTakerBuy(100, 50_000, { isAdmitted: () => false });
+    assert.equal(closed.notAdmitted, true);
+    assert.deepEqual(await exec.placeTakerBuy(100, 0), { success: false, errorMessage: 'invalid ask' });
+
+    await exec.placeBodyTpOrder(0.001, 50_000, 'body-1', 49_000);
+    const own = await exec.placeTakerBuy(100, 50_000);
+    assert.equal(own.success, false);
+    assert.equal(own.ownSell, true);
+    assert.equal(buys.length, 0);
+    assert.equal(exec.getPendingCounts().entries, 0);
+  });
+});
+
 describe('dry-run per-order adaptive stale timeout', () => {
   it('checkEntryFills honors order.staleMs over config.orderStaleMs', async () => {
     const config = baseConfig(); // orderStaleMs: 60_000

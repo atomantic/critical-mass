@@ -618,6 +618,104 @@ describe('cancelAllEntries — refused-cancel fill handling (issue #209 A)', () 
   });
 });
 
+describe('cancelAllEntries — a caller that needs the cancel confirmed', () => {
+  /**
+   * Bids whose cancel is acknowledged at once but still reads OPEN.
+   * @param {import('node:test').TestContext} t
+   * @param {{showsAfterMs?: number, bids?: number, shows?: Record<string, any>}} [options]
+   */
+  const setup = (t, { showsAfterMs = Infinity, bids = 1, shows = { status: 'CANCELLED', filledSize: 0 } } = {}) => {
+    const clock = useVirtualClock(t);
+    const startedAt = clock.now();
+    const cancels = [];
+    const fills = [];
+    const cancelledEntries = [];
+    let lookups = 0;
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: async (id) => { cancels.push(id); return { success: true }; },
+      getOrder: async () => {
+        lookups++;
+        return { side: 'BUY', ...(clock.now() - startedAt >= showsAfterMs ? shows : { status: 'OPEN', filledSize: 0 }) };
+      },
+    }), 'ETH-USD', {
+      onFillDetected: (id, status) => { fills.push([id, status.filledSize]); },
+      onEntryCancelled: (id, info) => { cancelledEntries.push([id, info.filledSize]); },
+    });
+    t.after(() => exec.clearTimers());
+    for (let i = 1; i <= bids; i++) exec.restorePendingOrder(`bid-${i}`, { type: 'entry', price: 2300, size: 0.1, sizeUsdc: 230, placedAt: clock.now() });
+    return { clock, exec, cancels, fills, cancelledEntries, lookups: () => lookups, waited: () => clock.now() - startedAt };
+  };
+
+  it('reads the status once and does not wait for any other caller', async (t) => {
+    const { exec, lookups, waited } = setup(t, { showsAfterMs: 300 });
+    assert.equal(await exec.cancelAllEntries(), 0); // the clock stands still, so a wait would never end
+    assert.equal(lookups(), 1);
+    assert.equal(waited(), 0);
+    assert.equal(exec.getPendingCounts().entries, 1);
+  });
+
+  for (const showsAfterMs of [300, 3000]) {
+    it(`waits for a cancel that shows after ${showsAfterMs} ms`, async (t) => {
+      const { clock, exec, cancels, cancelledEntries, waited } = setup(t, { showsAfterMs });
+      assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => true })), 1);
+      assert.ok(waited() < showsAfterMs + 600, `waited ${waited()} ms`);
+      assert.deepEqual(cancels, ['bid-1'], 'the cancel is not sent again');
+      assert.deepEqual(cancelledEntries, [['bid-1', 0]]);
+      assert.equal(exec.getPendingCounts().entries, 0);
+    });
+  }
+
+  it('gives up after about 5 seconds in all, however many bids rest', async (t) => {
+    const { clock, exec, waited } = setup(t, { bids: 3 });
+    assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => true })), 0);
+    assert.ok(waited() >= 4500 && waited() <= 5600, `waited ${waited()} ms`);
+    assert.equal(exec.getPendingCounts().entries, 3, 'still tracked for the polling backstop');
+  });
+
+  it('ends the wait as soon as the caller no longer needs it', async (t) => {
+    const { clock, exec, waited } = setup(t);
+    assert.equal(await clock.run(exec.cancelAllEntries({ confirmWhile: () => waited() < 1000 })), 0);
+    assert.ok(waited() >= 1000 && waited() < 1600, `waited ${waited()} ms`);
+  });
+
+  it('ends the wait when the bid is settled elsewhere while its status still reads open', async (t) => {
+    const { clock, exec, cancelledEntries, waited } = setup(t);
+    const cancelling = exec.cancelAllEntries({ confirmWhile: () => true });
+    await clock.advance(1100);
+    exec.handleOrderCancel('bid-1'); // what the engine does once the WebSocket reports the cancel
+    assert.equal(await clock.run(cancelling), 0);
+    assert.ok(waited() < 1600, `waited ${waited()} ms`);
+    assert.deepEqual(cancelledEntries, [], 'and leaves it to whoever settled it');
+  });
+
+  for (const [name, shows, settled] of /** @type {[string, Record<string, any>, any[]][]} */ ([
+    ['a fill', { status: 'FILLED', filledSize: 0.1 }, []],
+    ['a part fill', { status: 'CANCELLED', filledSize: 0.04 }, [['bid-1', 0.04]]],
+  ])) {
+    it(`books ${name} found during the wait once, also when the regular poll finds it first`, async (t) => {
+      const { clock, exec, fills, cancelledEntries, waited } = setup(t, { showsAfterMs: 1100, shows });
+      const cancelling = exec.cancelAllEntries({ confirmWhile: () => true });
+      await clock.advance(1200); // between two checks of the wait
+      await exec.checkPendingOrderFills();
+      assert.equal(fills.length, 1, 'the poll booked it');
+      await clock.run(cancelling);
+      assert.deepEqual(fills, [['bid-1', shows.filledSize]]);
+      assert.deepEqual(cancelledEntries, settled);
+      assert.ok(waited() < 1600, 'and stops waiting for a bid that is settled');
+      assert.equal(exec.getPendingCounts().entries, 0);
+    });
+
+    it(`books ${name} it finds itself once`, async (t) => {
+      const { clock, exec, fills, cancelledEntries, waited } = setup(t, { showsAfterMs: 1000, shows });
+      await clock.run(exec.cancelAllEntries({ confirmWhile: () => true }));
+      assert.ok(waited() < 1600, `waited ${waited()} ms`);
+      await exec.checkPendingOrderFills();
+      assert.deepEqual(fills, [['bid-1', shows.filledSize]]);
+      assert.deepEqual(cancelledEntries, settled);
+    });
+  }
+});
+
 describe('getPendingCounts — ladder_entry visibility (issue #107 M5)', () => {
   const adapter = makeAdapter({ status: 'OPEN' });
 
@@ -2469,3 +2567,252 @@ describe('checkPendingOrderFills bounded concurrency', () => {
   });
 });
 
+
+describe('placeTakerBuy — a buy that fills at once, never above a set price', () => {
+  const { loadPlacementIntents, getBlockingPlacementIntents } = require('../src/storage/placement-intent-storage');
+
+  const EXCHANGE = 'coinbase';
+  const BOUGHT = 0.001998; // $100 at the 50,050 limit
+  const filled = { status: 'FILLED', side: 'BUY', completionPercentage: 100, filledSize: BOUGHT, filledValue: 99.9, averageFilledPrice: 50_000, totalFees: 0.15 };
+  const resting = (filledSize = 0) => ({ status: 'OPEN', side: 'BUY', completionPercentage: filledSize / BOUGHT * 100, filledSize });
+  const cancelledWith = (filledSize) => ({ status: 'CANCELLED', side: 'BUY', completionPercentage: filledSize / BOUGHT * 100, filledSize });
+
+  // One fund per test: an unresolved placement leaves its intent blocking that fund.
+  let fundSeq = 0;
+  /**
+   * @param {import('node:test').TestContext} t
+   * @param {import('./helpers/exchange-adapter-fixture').AdapterFixture} [adapter]
+   */
+  const setup = (t, adapter = {}) => {
+    const clock = useVirtualClock(t);
+    const pair = `TAKER-BUY-TEST-${++fundSeq}`;
+    const placed = [];
+    const fills = [];
+    const cancelledEntries = [];
+    const exec = createOrderExecutor(EXCHANGE, baseConfig(), exchangeAdapterFixture({
+      getOrder: async () => filled,
+      placeLimitBuy: async (_productId, size, price, options = {}) => {
+        placed.push({ size, price, postOnly: options.postOnly, clientOrderId: options.clientOrderId });
+        return { success: true, orderId: `taker-${placed.length}` };
+      },
+      ...adapter,
+    }), 'BTC-USDC', {
+      onFillDetected: (orderId, status) => { fills.push({ orderId, filledSize: status.filledSize }); },
+      onEntryCancelled: (orderId, info) => { cancelledEntries.push({ orderId, ...info }); },
+    }, pair);
+    t.after(() => exec.clearTimers());
+    return { clock, pair, placed, fills, cancelledEntries, exec, intents: () => loadPlacementIntents(EXCHANGE, pair) };
+  };
+
+  it('places one crossing limit buy and books its fill once', async (t) => {
+    const { clock, placed, fills, exec, intents } = setup(t);
+
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+
+    assert.equal(placed.length, 1);
+    assert.equal(placed[0].price, 50_050);
+    assert.ok(Math.abs(placed[0].size - 100 / 50_050) < 1e-8);
+    assert.equal(placed[0].postOnly, false);
+    assert.deepEqual(result, { success: true, filled: true, orderId: 'taker-1', price: 50_050, assetQty: BOUGHT });
+    assert.deepEqual(fills, [{ orderId: 'taker-1', filledSize: BOUGHT }]);
+    assert.equal(exec.getPendingCounts().entries, 0);
+    assert.deepEqual(intents(), []);
+
+    await clock.advance(11_000);
+    assert.equal(fills.length, 1, 'the 10 second check finds nothing left to book');
+  });
+
+  it('hands the accepted order over while its placement intent is on disk and the order is tracked', async (t) => {
+    const { clock, placed, exec, intents } = setup(t);
+    const handOffs = [];
+
+    await clock.run(exec.placeTakerBuy(100, 50_000, {
+      onAccepted: (accepted) => {
+        handOffs.push({ accepted, intents: intents(), tracked: exec.getPendingEntries().has(accepted.orderId) });
+      },
+    }));
+
+    assert.equal(handOffs.length, 1);
+    const [{ accepted, intents: [intent, ...others], tracked }] = handOffs;
+    assert.deepEqual(accepted, { orderId: 'taker-1', price: 50_050, assetQty: BOUGHT, staleMs: 10_000 });
+    assert.equal(tracked, true, 'a fill reported while the intent is being cleared must find the order');
+    assert.deepEqual(others, []);
+    assert.equal(intent.action, 'entry_bid');
+    assert.equal(intent.side, 'buy');
+    assert.equal(intent.staleMs, 10_000);
+    assert.equal(intent.sizeUsdc, 100);
+    assert.equal(intent.clientOrderId, placed[0].clientOrderId);
+    assert.deepEqual(intents(), [], 'released once the order has an owner');
+  });
+
+  it('leaves a fill the WebSocket already booked during the wait alone', async (t) => {
+    const { clock, fills, exec } = setup(t);
+    const pending = exec.placeTakerBuy(100, 50_000);
+    await clock.advance(300);
+    assert.equal(exec.getPendingCounts().entries, 1);
+    exec.handleOrderFill('taker-1'); // what the engine does once it has booked the WebSocket fill
+
+    const result = await clock.run(pending);
+
+    assert.equal(result.success, true);
+    assert.equal(result.filled, true);
+    assert.deepEqual(fills, []);
+    await clock.advance(11_000);
+    assert.deepEqual(fills, []);
+  });
+
+  it('cancels the unfilled rest after 10 seconds, not before, and books the filled half', async (t) => {
+    const half = BOUGHT / 2;
+    const cancels = [];
+    const { clock, placed, fills, cancelledEntries, exec } = setup(t, {
+      getOrder: async () => (cancels.length ? cancelledWith(half) : resting(half)),
+      cancelOrder: async (orderId) => { cancels.push(orderId); return { success: true }; },
+    });
+
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+    assert.equal(result.success, true);
+    assert.equal(result.filled, undefined);
+    assert.equal(exec.getPendingCounts().entries, 1);
+
+    await clock.advance(8_250); // 9 s after placement
+    assert.deepEqual(cancels, []);
+    await clock.advance(1_000);
+    assert.deepEqual(cancels, ['taker-1']);
+    await clock.advance(600); // the cancel is confirmed by a second read
+    assert.deepEqual(fills, [{ orderId: 'taker-1', filledSize: half }]);
+    assert.deepEqual(cancelledEntries, [{ orderId: 'taker-1', filledSize: half }]);
+    assert.equal(exec.getPendingCounts().entries, 0);
+    assert.equal(placed.length, 1, 'the rest is not bought again');
+  });
+
+  it('keeps tracking an order it could not look up, and books it at the 10 second check', async (t) => {
+    let readable = false;
+    const { clock, fills, exec } = setup(t, {
+      getOrder: async () => { if (!readable) throw new Error('order lookup down'); return filled; },
+    });
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+    assert.equal(result.success, true);
+    assert.equal(result.filled, undefined);
+    assert.equal(exec.getPendingCounts().entries, 1);
+
+    readable = true;
+    await clock.advance(10_000);
+    assert.deepEqual(fills, [{ orderId: 'taker-1', filledSize: BOUGHT }]);
+  });
+
+  it('books what an order bought before the exchange cancelled its rest', async (t) => {
+    const { clock, fills, exec } = setup(t, { getOrder: async () => cancelledWith(0.0005) });
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+    assert.equal(result.success, true, 'an order that bought something is not a failed one');
+    await clock.advance(10_000);
+    assert.deepEqual(fills, [{ orderId: 'taker-1', filledSize: 0.0005 }]);
+    assert.equal(exec.getPendingCounts().entries, 0);
+  });
+
+  it('reports an order cancelled before it bought anything, and does not try again', async (t) => {
+    const { clock, placed, fills, cancelledEntries, exec } = setup(t, { getOrder: async () => cancelledWith(0) });
+
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+
+    assert.equal(result.success, false);
+    assert.ok(result.errorMessage);
+    assert.equal(result.pending, undefined);
+    assert.deepEqual(cancelledEntries, [{ orderId: 'taker-1', filledSize: 0 }]);
+    assert.equal(exec.getPendingCounts().entries, 0);
+    await clock.advance(11_000);
+    assert.equal(placed.length, 1);
+    assert.deepEqual(fills, []);
+    assert.equal(cancelledEntries.length, 1);
+  });
+
+  it('never buys from the fund\'s own take-profit', async (t) => {
+    const { clock, placed, exec } = setup(t);
+    exec.restoreBodyTpOrder('body-far', 'tp-far', 0.002, 60_000);
+    exec.restoreBodyTpOrder('body-near', 'tp-near', 0.002, 50_000);
+
+    const refused = await clock.run(exec.placeTakerBuy(100, 50_000));
+    assert.equal(refused.success, false);
+    assert.equal(refused.ownSell, true);
+    assert.equal(placed.length, 0);
+
+    exec.restoreBodyTpOrder('body-near', 'tp-near', 0.002, 50_020);
+    const below = await clock.run(exec.placeTakerBuy(100, 50_000));
+    assert.equal(below.success, true);
+    assert.equal(placed[0].price, 50_019.99, 'one tick below the take-profit');
+  });
+
+  it('sends nothing when entries are closed or there is no ask', async (t) => {
+    const { exec, placed, intents } = setup(t);
+    const closed = await exec.placeTakerBuy(100, 50_000, { isAdmitted: () => false });
+    assert.equal(closed.success, false);
+    assert.equal(closed.notAdmitted, true);
+    assert.deepEqual(await exec.placeTakerBuy(100, 0), { success: false, errorMessage: 'invalid ask' });
+    assert.equal(placed.length, 0);
+    assert.deepEqual(intents(), []);
+  });
+
+  it('reports a clean rejection once, leaving nothing tracked and nothing blocking', async (t) => {
+    let calls = 0;
+    const { clock, exec, intents } = setup(t, {
+      placeLimitBuy: async () => { calls++; return { success: false, errorMessage: 'INSUFFICIENT_FUND' }; },
+    });
+    const handedOff = [];
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000, { onAccepted: ({ orderId }) => { handedOff.push(orderId); } }));
+    assert.deepEqual(result, { success: false, errorMessage: 'INSUFFICIENT_FUND' });
+    assert.equal(calls, 1);
+    assert.deepEqual(handedOff, []);
+    assert.equal(exec.getPendingCounts().total, 0);
+    assert.deepEqual(intents(), []);
+  });
+
+  describe('when the exchange\'s answer is lost', () => {
+    /** @type {NonNullable<import('./helpers/exchange-adapter-fixture').AdapterFixture['placeLimitBuy']>} */
+    const lost = async (_productId, _size, _price, options) => {
+      throw Object.assign(new Error('socket disconnected'), { status: 'unknown', unknownOutcome: true, clientOrderId: options?.clientOrderId });
+    };
+
+    it('stays pending behind a blocking intent when the order cannot be looked up', async (t) => {
+      const { clock, pair, fills, exec } = setup(t, {
+        placeLimitBuy: lost,
+        findOrderByClientOrderId: async () => { throw new Error('lookup down'); },
+      });
+      const result = await clock.run(exec.placeTakerBuy(100, 50_000));
+      assert.equal(result.success, false);
+      assert.equal(result.pending, true);
+      const [blocking, ...others] = getBlockingPlacementIntents(EXCHANGE, pair);
+      assert.equal(blocking.id, result.intentId);
+      assert.deepEqual(others, []);
+      assert.equal(exec.getPendingCounts().total, 0);
+      assert.deepEqual(fills, []);
+    });
+
+    it('hands over and books an order found by its client order id', async (t) => {
+      const { clock, fills, exec, intents } = setup(t, {
+        placeLimitBuy: lost,
+        findOrderByClientOrderId: async () => ({ orderId: 'found-1', status: 'FILLED', filledSize: BOUGHT, originalSize: BOUGHT }),
+      });
+      const handedOff = [];
+      const result = await clock.run(exec.placeTakerBuy(100, 50_000, { onAccepted: (accepted) => { handedOff.push(accepted); } }));
+      assert.deepEqual(result, { success: true, filled: true, orderId: 'found-1', price: 50_050, assetQty: BOUGHT });
+      assert.deepEqual(handedOff, [{ orderId: 'found-1', price: 50_050, assetQty: BOUGHT, staleMs: 10_000 }]);
+      assert.deepEqual(fills, [{ orderId: 'found-1', filledSize: BOUGHT }]);
+      assert.deepEqual(intents(), []);
+    });
+  });
+
+  it('leaves an order its owner could not record to placement recovery alone', async (t) => {
+    const { clock, pair, placed, fills, cancelledEntries, exec } = setup(t);
+    const result = await clock.run(exec.placeTakerBuy(100, 50_000, { onAccepted: () => { throw new Error('disk full'); } }));
+
+    assert.equal(result.success, false);
+    assert.equal(result.pending, true);
+    const [blocking] = getBlockingPlacementIntents(EXCHANGE, pair);
+    assert.equal(blocking.id, result.intentId);
+    assert.equal(blocking.orderId, 'taker-1', 'recovery adopts the accepted order from its intent');
+    assert.equal(exec.getPendingCounts().total, 0);
+    await clock.advance(11_000);
+    assert.equal(placed.length, 1);
+    assert.deepEqual(fills, [], 'no second path books it');
+    assert.deepEqual(cancelledEntries, []);
+  });
+});

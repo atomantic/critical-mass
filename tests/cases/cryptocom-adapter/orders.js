@@ -60,6 +60,22 @@ describe('Crypto.com shared limit-order placement', () => {
     assert.match(params[1].client_oid, /^[0-9a-f]{32}$/);
   });
 
+  it('sends a limit buy that may fill at once without POST_ONLY', async () => {
+    const adapter = createCryptocomAdapter(keysPath);
+    stubProduct(adapter);
+    const params = [];
+    global.fetch = fetchFixture(async (_url, options) => {
+      params.push(parseFixtureJson(options.body).params);
+      return { ok: true, text: async () => JSON.stringify({ code: 0, result: { order_id: '12345678901234567' } }) };
+    });
+
+    const buy = await adapter.placeLimitBuy('BTC-USD', 0.02, 100, { postOnly: false });
+
+    assert.equal(buy.success, true);
+    assert.equal(params[0].side, 'BUY');
+    assert.deepEqual(params[0].exec_inst, []);
+  });
+
   it('keeps a non-object placement acknowledgement reconcilable by client order ID', async () => {
     const adapter = createCryptocomAdapter(keysPath);
     stubProduct(adapter);

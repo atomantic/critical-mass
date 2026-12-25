@@ -1,6 +1,11 @@
 // @ts-check
-const { BASIS_POINTS_DIVISOR } = require('../shared-utils');
+const { BASIS_POINTS_DIVISOR, floorToIncrement, incrementToDecimals } = require('../shared-utils');
 const { roundPrice } = require('../regime/volatility-utils');
+
+/** How far above the best ask a buy that fills at once may be priced. */
+const TAKER_BUY_MAX_ABOVE_ASK_BPS = 10;
+/** How long such a buy may rest before its unfilled part is cancelled. */
+const TAKER_BUY_STALE_MS = 10_000;
 
 /**
  * Compute the maker-preferred entry price from a valid book.
@@ -18,6 +23,36 @@ const computeEntryBid = ({ bestBid, bestAsk, offsetBps, priceIncrement }) => {
 
   // Back off from the ask to keep the entry maker-preferred.
   return { price: roundPrice(bidPrice >= bestAsk ? bestAsk * 0.999 : bidPrice, priceIncrement) };
+};
+
+/**
+ * Highest tick at or below a price, without the float dust `ticks * increment`
+ * leaves (82 * 0.1 is 8.200000000000001), so it compares exactly with a quote.
+ * @param {number} price
+ * @param {number} priceIncrement
+ * @returns {number}
+ */
+const tickAtOrBelow = (price, priceIncrement) =>
+  Number(floorToIncrement(price, priceIncrement).toFixed(incrementToDecimals(priceIncrement)));
+
+/**
+ * Limit price for a buy that fills at once: up to 10 bps above the best ask,
+ * so a small move does not leave it resting, and at least one tick below the
+ * fund's own lowest resting sell, so it never buys from itself.
+ * @param {{bestAsk: number, lowestOwnSell: number|null, priceIncrement: number}} input
+ * @returns {{price: number, ownSell?: undefined} | {rejected: string, ownSell?: true}} `ownSell`: only the fund's own sell stands in the way
+ */
+const computeTakerBuy = ({ bestAsk, lowestOwnSell, priceIncrement }) => {
+  if (!(bestAsk > 0 && Number.isFinite(bestAsk))) return { rejected: 'invalid ask' };
+
+  const ceiling = bestAsk * (1 + TAKER_BUY_MAX_ABOVE_ASK_BPS / BASIS_POINTS_DIVISOR);
+  let price = Math.max(tickAtOrBelow(ceiling, priceIncrement), bestAsk);
+  if (lowestOwnSell !== null) {
+    price = Math.min(price, tickAtOrBelow(lowestOwnSell - priceIncrement, priceIncrement));
+  }
+  // Negated so an unreadable own sell price (NaN) refuses the buy.
+  if (!(price >= bestAsk)) return { rejected: 'best ask is at or above the fund\'s own take-profit', ownSell: true };
+  return { price };
 };
 
 /**
@@ -61,4 +96,7 @@ const newFillCost = (order, result, alreadyBooked) => {
   return Math.max(prorated, limitBound);
 };
 
-module.exports = { computeEntryBid, fillUnitCost, newFillCost };
+module.exports = {
+  TAKER_BUY_MAX_ABOVE_ASK_BPS, TAKER_BUY_STALE_MS,
+  computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost,
+};

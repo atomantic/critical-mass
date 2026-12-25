@@ -143,6 +143,21 @@ it('sends the supplied limit-buy client order id and generates one when omitted'
   assert.deepEqual(sentIds, [suppliedId, generated.clientOrderId]);
 });
 
+it('sends a limit buy as post-only unless the caller turns that off', async () => {
+  const adapter = createCoinbaseAdapter(keysPath);
+  adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' });
+  const sent = [];
+  global.fetch = fetchFixture(async (_url, options) => {
+    sent.push(parseFixtureJson(options.body).order_configuration.limit_limit_gtc);
+    return { ok: true, status: 200, json: async () => ({ success: true, order_id: 'buy-1' }) };
+  });
+
+  await adapter.placeLimitBuy('BTC-USDC', 1, 100);
+  await adapter.placeLimitBuy('BTC-USDC', 1, 100, { postOnly: false });
+
+  assert.deepEqual(sent.map(order => order.post_only), [true, false]);
+});
+
 // ---------------------------------------------------------------------------
 // #199 — order-placement POSTs are not blind-retried on a network error
 // ---------------------------------------------------------------------------

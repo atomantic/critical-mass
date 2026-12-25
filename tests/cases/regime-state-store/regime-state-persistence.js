@@ -121,6 +121,8 @@ describe('createEngineStatePersistence (issue #1604)', () => {
       const restored = applied.at(-1);
       assert.equal(restored.totalAsset, 0);
       assert.equal(restored.cyclesCompleted, 0);
+      assert.equal(restored.minimumBuy, null);
+      assert.equal(restored.recentBuys, null);
       for (const [field, value] of Object.entries(position)) assert.deepEqual(restored[field], value);
     }
   });

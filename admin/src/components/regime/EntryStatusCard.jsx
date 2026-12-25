@@ -2,8 +2,16 @@ import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { HEALTH_COLORS } from './regimeStyles'
+import { useNow } from '../../hooks/useNow'
+import { dailyBuyStatus, minimumBuyStatus } from '../../utils/minimumBuyCopy.mjs'
 
-export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock }) {
+// Its own component so only this line re-renders with the countdown.
+function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
+  const now = useNow()
+  return <div className="text-xs text-gray-400">{minimumBuyStatus(minimumBuy, entryBlock, now, quoteCurrency)}</div>
+}
+
+export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
@@ -55,6 +63,8 @@ export default function EntryStatusCard({ healthMode, regimeMode, celestial, mac
                 </span>
               </div>
             )}
+            {minimumBuy && <MinimumBuyLine minimumBuy={minimumBuy} entryBlock={entryBlock} quoteCurrency={quoteCurrency} />}
+            {dailyBuy && <div className="text-xs text-gray-400">{dailyBuyStatus(dailyBuy, quoteCurrency)}</div>}
           </div>
         </div>
       </div>

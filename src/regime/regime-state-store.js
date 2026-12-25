@@ -100,6 +100,10 @@ const createInitialRegimePositionState = () => ({
   // The newest buy order that filled, for the entryUnsoldWaitMs setting. Unlike
   // lastEntryTime, a bid cancelled unfilled never moves it.
   lastFilledBuy: null,
+  // What the fund bought lately; see minimum-buy-rules.js. Null = no Minimum
+  // Buy window, and a 24-hour list not yet read from the fill ledger.
+  minimumBuy: null,
+  recentBuys: null,
   anchorPrice: 0,
   cyclesCompleted: 0,
   unrealizedPnL: 0,

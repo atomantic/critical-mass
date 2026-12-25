@@ -22,10 +22,12 @@ sizerModule.createPositionSizer = (...args) => {
   return sizer;
 };
 const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { loadFundRegimeState } = require('../src/regime/regime-state-store');
 
-let engine;
+/** @type {ReturnType<typeof createRegimeEngine>[]} */
+const engines = [];
 after(() => {
-  engine?._test.clearTimers();
+  for (const engine of engines) engine._test.clearTimers();
   configUtils.updateRegimeConfig = originalUpdate;
   sizerModule.createPositionSizer = originalCreateSizer;
   isolatedData.cleanup();
@@ -40,13 +42,22 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
     tradeTime: '2026-01-01T00:00:00.000Z' };
   let placements = 0;
   let acknowledgements = 0;
-  engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+  const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+  engines.push(engine);
   engine._test.setRunning(true);
   engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
   engine._test.setAdapter({ getOrderFills: async () => [fill] });
   const position = engine._getPositionState();
   const ledger = engine.getFillLedger();
   position.pendingEntryOrders = [{ orderId, assetQty: 0.01, sizeUsdc: 20.02 }];
+  const filledAt = Date.parse(fill.tradeTime);
+  position.minimumBuy = { startedAt: filledAt, boughtUsdc: 0, lastBuyAt: null };
+  position.recentBuys = [];
+  const recorded = {
+    minimumBuy: { startedAt: filledAt, boughtUsdc: 20.02, lastBuyAt: filledAt },
+    recentBuys: [{ at: filledAt, usdc: 20.02 }],
+  };
+  const purchaseRecord = () => ({ minimumBuy: position.minimumBuy, recentBuys: position.recentBuys });
   engine._test.setOrderExecutor({
     getOrderPlacedAt: () => null,
     getPendingCounts: () => ({ total: 0 }),
@@ -69,6 +80,7 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
     assert.equal(position.lastEntryPrice, 2000);
     assert.equal(position.lastFilledBuy?.orderId, position.celestialBodies?.[0].sourceOrderIds[0], 'the newest filled buy is remembered');
     assert.ok(position.lastEntryTime > 0);
+    assert.deepEqual(purchaseRecord(), recorded, 'the purchase is recorded before TP');
     throw failure;
   };
   const status = { orderId, side: 'buy', status: 'FILLED', filledSize: 0.01,
@@ -80,7 +92,70 @@ it('commits new-body ownership, rows and cycle accounting before TP rejection, t
   assert.equal(placements, 1, 'retry leaves TP repair to reconciliation');
   assert.equal(position.cycleBuys, 1);
   assert.deepEqual(position.celestialBodies, [committedBody]);
+  assert.deepEqual(purchaseRecord(), recorded, 'the retry does not record the purchase again');
   assert.deepEqual(position.pendingEntryOrders, []);
   assert.equal(acknowledgements, 1, 'terminal recommit retires and acknowledges the entry');
   assert.equal(ledger.getFillsForOrder(orderId).length, 1);
+});
+
+/** A live fund with a running Minimum Buy window and an empty 24-hour list, both starting at `startedAt`. */
+const startRecordingFund = (pair, startedAt, getFills) => {
+  const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+  engines.push(engine);
+  beforeTpSizing = () => {};
+  engine._test.setRunning(true);
+  engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+  engine._test.setAdapter({ getOrderFills: async () => getFills(), getOrder: async () => ({ status: 'OPEN', filledSize: 0 }) });
+  engine._test.setOrderExecutor({
+    getOrderPlacedAt: () => null,
+    getPendingCounts: () => ({ total: 0 }),
+    isLadderOrder: () => false,
+    handleOrderFill: () => {},
+    cancelBodyTpOrder: async () => ({ cancelled: true }),
+    placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-1' }),
+  });
+  const position = engine._getPositionState();
+  position.minimumBuy = { startedAt, boughtUsdc: 0, lastBuyAt: null };
+  position.recentBuys = [];
+  return { engine, position };
+};
+
+it('records a partial fill and the rest of its order once each, and a replay adds nothing', async () => {
+  const pair = 'TSTA-USD';
+  const orderId = 'partial-then-full';
+  const startedAt = Date.parse('2026-01-01T00:00:00.000Z');
+  const minute = 60_000;
+  const row = (tradeId, size, fee, at) => ({ tradeId, orderId, side: 'buy', price: '100', size,
+    totalCommission: fee, rebate: '0', tradeTime: new Date(at).toISOString() });
+  let fills = [row('t1', '0.4', '1', startedAt + minute)];
+  const { engine, position } = startRecordingFund(pair, startedAt, () => fills);
+  position.pendingEntryOrders = [{ orderId, price: 100, assetQty: 1, sizeUsdc: 100, placedAt: startedAt }];
+
+  await engine._test.handleOrderFill({ orderId, side: 'buy', status: 'PARTIALLY_FILLED', isPartialFill: true,
+    filledSize: 0.4, averageFilledPrice: 100 });
+  assert.deepEqual(position.minimumBuy, { startedAt, boughtUsdc: 41, lastBuyAt: startedAt + minute });
+  assert.deepEqual(position.recentBuys, [{ at: startedAt + 5 * minute, usdc: 41 }]);
+
+  fills = [...fills, row('t2', '0.6', '2', startedAt + 2 * minute)];
+  const filled = { orderId, side: 'buy', status: 'FILLED', filledSize: 1, averageFilledPrice: 100 };
+  const full = {
+    minimumBuy: { startedAt, boughtUsdc: 103, lastBuyAt: startedAt + 2 * minute },
+    recentBuys: [{ at: startedAt + 5 * minute, usdc: 103 }],
+  };
+  await engine._test.handleOrderFill(filled);
+  await engine._test.handleOrderFill(filled);
+  assert.equal(position.celestialBodies?.reduce((sum, body) => sum + body.costBasis, 0), 103);
+  assert.deepEqual({ minimumBuy: position.minimumBuy, recentBuys: position.recentBuys }, full);
+  const { minimumBuy, recentBuys } = loadFundRegimeState('coinbase', pair).position;
+  assert.deepEqual({ minimumBuy, recentBuys }, full, 'a restart keeps them');
+});
+
+it('does not record a fee charged in the bought asset as dollars', async () => {
+  const orderId = 'base-fee';
+  const startedAt = Date.parse('2026-01-01T00:00:00.000Z');
+  const { engine, position } = startRecordingFund('TSTB-USD', startedAt, () => [{ tradeId: 'b1', orderId, side: 'buy',
+    price: '100', size: '1', totalCommission: '0.5', commissionAsset: 'TSTB', rebate: '0', tradeTime: '2026-01-01T00:01:00.000Z' }]);
+  await engine._test.handleOrderFill({ orderId, side: 'buy', status: 'FILLED', filledSize: 1, averageFilledPrice: 100 });
+  assert.equal(position.minimumBuy?.boughtUsdc, 100);
+  assert.equal(position.recentBuys?.[0]?.usdc, 100);
 });

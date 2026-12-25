@@ -324,6 +324,8 @@
  * @property {number} lastEntryPrice - Price of last entry
  * @property {number} lastEntryTime - Timestamp of last entry
  * @property {{orderId: string, at: number}|null} [lastFilledBuy] - Newest buy order that filled and when it was first booked (entryUnsoldWaitMs)
+ * @property {import('./regime/minimum-buy-rules').MinimumBuyWindow|null} [minimumBuy] - Buys filled since the Minimum Buy window last started; null while the setting is off
+ * @property {import('./regime/minimum-buy-rules').BuyBucket[]|null} [recentBuys] - Buys filled in the last 24 hours, in 5-minute buckets (at most 289); null until read from the fill ledger
  * @property {number} anchorPrice - Price anchor for volatility clock
  * @property {number} cyclesCompleted - Number of completed inventory cycles
  * @property {number} unrealizedPnL - Current unrealized P&L
@@ -611,11 +613,19 @@
 /** @typedef {Map<string, OrderDetails | {lookupError: Error} | null>} PolledOrderStatuses */
 
 /**
+ * Options of an executor's `placeTakerBuy`.
+ * @typedef {Object} TakerBuyOptions
+ * @property {() => boolean} [isAdmitted] - Entry admission, checked before the order is sent
+ * @property {((accepted: {orderId: string, price: number, assetQty: number, staleMs: number}) => void|Promise<void>)|null} [onAccepted] - Live only: records who owns the accepted order, before its placement intent is cleared
+ */
+
+/**
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
  * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
+ * @property {(sizeUsdc: number, bestAsk: number, options?: TakerBuyOptions) => Promise<{success: boolean, filled?: boolean, ownSell?: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeTakerBuy - `price` is the limit, the most the buy can pay. An exchange's definite rejection is returned or thrown, depending on the exchange: handle both
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
- * @property {() => Promise<number>} cancelAllEntries
+ * @property {(options?: {confirmWhile?: () => boolean}) => Promise<number>} cancelAllEntries - `confirmWhile`: while it returns true, keep checking for a few seconds a cancel the exchange does not report yet. Without it each status is read once
  * @property {(orderId: string, size?: number) => void} handleOrderFill
  * @property {(orderId: string) => void} handleOrderCancel
  * @property {() => {entries: number, ladderEntries: number, bodies: number, total: number}} getPendingCounts
@@ -625,6 +635,7 @@
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number, postOnly?: boolean}) => Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string, postOnlyRejected?: boolean}>} placeBodyTpOrder
  * @property {(bodyId: string, tpOrderId?: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime/regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
+ * @property {() => number|null} getLowestBodyTpPrice
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
  * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders

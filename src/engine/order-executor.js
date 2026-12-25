@@ -4,6 +4,7 @@
  *
  * Handles order placement with maker-preference:
  * - Places post-only limit orders below current bid
+ * - Places a price-capped buy that fills at once when the engine asks for one
  * - Manages order lifecycle (timeout, refresh, cancel)
  * - Implements atomic order replacement
  * - Anti-churn logic for TP updates
@@ -17,7 +18,7 @@ const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-st
 const { placeWithUnknownReconcile } = require('../storage/place-with-reconcile');
 const { createContextLogger } = require('../logger');
 const { createExecutorOrderState } = require('./executor-order-state');
-const { computeEntryBid, fillUnitCost, newFillCost } = require('./executor-order-math');
+const { TAKER_BUY_STALE_MS, computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 const { isAuthDeniedError } = require('./health-monitor');
 
@@ -59,7 +60,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * while an earlier one is unresolved — across restarts (#472).
    * @param {string} action - What is being placed, e.g. 'entry_bid'
    * @param {'buy'|'sell'} side - Order side
-   * @param {{price?: number, size?: number, sizeUsdc?: number, bodyId?: string, ladderIndex?: number, clientOrderId?: string}} [details] - Requested order parameters
+   * @param {{price?: number, size?: number, sizeUsdc?: number, bodyId?: string, ladderIndex?: number, clientOrderId?: string, staleMs?: number}} [details] - Requested order parameters
    * @returns {{intent: Object}} Options bag for placeWithUnknownReconcile
    */
   const intentFor = (action, side, details = {}) => ({
@@ -84,7 +85,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     },
   });
   const { pendingOrders, bodyTpOrders, orderLookups, getPendingCounts, getPendingEntries,
-    getPendingLadderOrders, isBodyTpOrder,
+    getPendingLadderOrders, getLowestBodyTpPrice, isBodyTpOrder,
     getBodyByTpOrderId, removeBodyTracking, markSettled, handleOrderFill, handleOrderCancel } = orderState;
   const baseCurrency = getBaseCurrency(productId);
   const withStaleCheckFence = callbacks.withStaleCheckFence || ((run) => run());
@@ -165,6 +166,9 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const RESTORED_STALE_MIN_MS = 5_000;
   // Fixed delay before re-running a stale check that left its entry resting (#2911).
   const STALE_RETRY_MS = 15_000;
+  // How long, and how often, cancelAllEntries checks for a caller that needs its cancels confirmed.
+  const ENTRY_CANCEL_CONFIRM_MS = 5_000;
+  const ENTRY_CANCEL_POLL_MS = 500;
   // Bumped by clearTimers so a stale check still in flight cannot re-arm afterwards.
   let timerGeneration = 0;
 
@@ -328,6 +332,46 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     return { cancelled: false, filled: false, filledSize: 0 };
   };
 
+  /** Track an accepted entry and arm its stale timer. */
+  const trackPlacedEntry = (orderId, { price, size, sizeUsdc, staleMs }) => {
+    pendingOrders.set(orderId, {
+      type: 'entry',
+      price,
+      size,
+      sizeUsdc,
+      placedAt: Date.now(),
+      staleMs: staleMs ?? null,
+    });
+    scheduleStaleOrderTimeout(orderId, staleMs);
+  };
+
+  /** Drop an accepted entry that has nothing to book here, with its stale timer. */
+  const untrackPlacedEntry = (orderId) => {
+    pendingOrders.delete(orderId);
+    const timer = staleTimerByOrder.get(orderId);
+    clearTimeout(timer);
+    staleTimerByOrder.delete(orderId);
+    staleTimers.delete(timer);
+  };
+
+  /**
+   * An unresolved outcome is NOT a clean failure: a real buy may be live on
+   * the exchange. Surface it as pending so the engine reports it and stops
+   * entering, instead of retrying into a double position.
+   * @param {{intentId?: string|null, blockedByIntentId?: string, errorMessage?: string}} result
+   * @param {string} label - What was placed, for the log line
+   */
+  const unresolvedEntryResult = (result, label) => {
+    const intentId = result.intentId ?? result.blockedByIntentId ?? null;
+    logger.error(`⏸️ [${exchange}] ${label} outcome unresolved — placements are blocked for this fund until an operator reconciles: ${result.errorMessage}`, {
+      orderType: 'entry',
+      pending: true,
+      intentId,
+      error: result.errorMessage,
+    });
+    return { success: false, pending: true, intentId, errorMessage: result.errorMessage };
+  };
+
   /**
    * Place entry bid (maker-prefer post-only)
    * @param {number} sizeUsdc - Order size in USDC
@@ -385,18 +429,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       return { success: false, errorMessage: err.message };
     });
 
-    // An unresolved outcome is NOT a clean failure: a real bid may be resting
-    // live on the exchange. Surface it as pending so the engine reports it and
-    // stops entering, instead of retrying into a double position.
-    if (result.pending) {
-      logger.error(`⏸️ [${exchange}] Entry bid outcome unresolved — placements are blocked for this fund until an operator reconciles: ${result.errorMessage}`, {
-        orderType: 'entry',
-        pending: true,
-        intentId: result.intentId ?? result.blockedByIntentId ?? null,
-        error: result.errorMessage,
-      });
-      return { success: false, pending: true, intentId: result.intentId ?? result.blockedByIntentId ?? null, errorMessage: result.errorMessage };
-    }
+    if (result.pending) return unresolvedEntryResult(result, 'Entry bid');
 
     if (result.success) {
       logger.info(`✅ [${exchange}] Entry bid placed: orderId=${result.orderId} ${assetQty} ${baseCurrency} @ ${fmtPrice(bidPrice)}`, {
@@ -410,15 +443,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       // Track first so WS fills/cancels can match even if the verify check below races
       // exchange propagation. Without this, getOrder returning 404 (eventual consistency)
       // or a stale CANCELLED would drop tracking and orphan any later fill.
-      pendingOrders.set(result.orderId, {
-        type: 'entry',
-        price: bidPrice,
-        size: assetQty,
-        sizeUsdc,
-        placedAt: Date.now(),
-        staleMs: staleMs ?? null,
-      });
-      scheduleStaleOrderTimeout(result.orderId, staleMs);
+      trackPlacedEntry(result.orderId, { price: bidPrice, size: assetQty, sizeUsdc, staleMs });
 
       // Verify order is actually open on exchange (post-only orders can be immediately cancelled).
       // Retry only a confirmed empty cancellation. An unavailable status or a fill needs tracking.
@@ -427,11 +452,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
       if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
         logger.warn(`⚠️ [${exchange}] Order ${result.orderId} was immediately cancelled by exchange`, { orderId: result.orderId });
-        pendingOrders.delete(result.orderId);
-        const timer = staleTimerByOrder.get(result.orderId);
-        clearTimeout(timer);
-        staleTimerByOrder.delete(result.orderId);
-        staleTimers.delete(timer);
+        untrackPlacedEntry(result.orderId);
 
         const maxRetries = config.entryMaxRetries ?? 3;
         if (retryCount < maxRetries) {
@@ -488,6 +509,82 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       success: false,
       errorMessage: result.errorMessage || 'Order placement failed',
     };
+  };
+
+  /**
+   * Buy at once: one limit buy just above the best ask, with post-only off, so
+   * it fills immediately but never above that limit. Whatever does not fill is
+   * cancelled after TAKER_BUY_STALE_MS. Never retries.
+   * @param {number} sizeUsdc - Order size in USDC
+   * @param {number} bestAsk - Current best ask
+   * @param {import('../types').TakerBuyOptions} [options]
+   * @returns {ReturnType<import('../types').OrderExecutor['placeTakerBuy']>} `filled`: the whole order filled and its fill has been routed
+   */
+  const placeTakerBuy = async (sizeUsdc, bestAsk, { isAdmitted, onAccepted } = {}) => {
+    if (isAdmitted && !isAdmitted()) {
+      return { success: false, notAdmitted: true, errorMessage: ENTRY_NOT_ADMITTED };
+    }
+    const buy = computeTakerBuy({ bestAsk, lowestOwnSell: getLowestBodyTpPrice(), priceIncrement });
+    if ('rejected' in buy) {
+      return { success: false, errorMessage: buy.rejected, ...(buy.ownSell ? { ownSell: true } : {}) };
+    }
+
+    const { price } = buy;
+    const assetQty = roundAsset(sizeUsdc / price);
+    const staleMs = TAKER_BUY_STALE_MS;
+    const details = { orderType: 'entry', assetQty, baseCurrency, price, sizeUsdc, bestAsk };
+    logger.info(`📝 [${exchange}] Placing buy at the ask: ${assetQty} ${baseCurrency} up to ${fmtPrice(price)} (size $${sizeUsdc}, ask ${fmtPrice(bestAsk)})`, details);
+
+    const clientOrderId = newClientOrderId();
+    const result = await placeWithUnknownReconcile(
+      adapter,
+      productId,
+      () => adapter.placeLimitBuy(productId, assetQty, price, { postOnly: false, clientOrderId }),
+      {
+        ...intentFor('entry_bid', 'buy', { price, size: assetQty, sizeUsdc, clientOrderId, staleMs }),
+        // The fill can be reported before this call returns, while the intent
+        // is still being cleared: track the order first.
+        onAccepted: async ({ orderId }) => {
+          trackPlacedEntry(orderId, { price, size: assetQty, sizeUsdc, staleMs });
+          await onAccepted?.({ orderId, price, assetQty, staleMs });
+        },
+      },
+    );
+
+    if (result.pending) {
+      // Accepted, but its owner could not record it: recovery adopts the order
+      // from its intent, so nothing here may settle it as well.
+      if (result.orderId) untrackPlacedEntry(result.orderId);
+      return unresolvedEntryResult(result, 'Buy at the ask');
+    }
+    if (!result.success) {
+      const errorMessage = result.errorMessage || 'Order placement failed';
+      logger.error(`❌ [${exchange}] Buy at the ask failed: ${errorMessage} (${assetQty} ${baseCurrency} up to ${fmtPrice(price)})`, { ...details, error: errorMessage });
+      return { success: false, errorMessage };
+    }
+
+    const { orderId } = result;
+    const accepted = { success: true, orderId, price, assetQty };
+    logger.info(`✅ [${exchange}] Buy at the ask placed: orderId=${orderId} ${assetQty} ${baseCurrency} up to ${fmtPrice(price)}`, { ...details, orderId });
+
+    await sleep(750);
+    const status = await lookupOrderOrNull(orderId, 'buy at the ask verify');
+    // Gone from tracking: the WebSocket or a cancel sweep settled it meanwhile.
+    const order = pendingOrders.get(orderId);
+
+    if (isFilledStatus(status)) {
+      if (order) await settleFilledOrder(orderId, order, status, 'Buy at the ask');
+      return { ...accepted, filled: true };
+    }
+    if (isEmptyPlacementCancel(orderId, status, result.filledSize)) {
+      logger.warn(`⚠️ [${exchange}] Buy at the ask ${orderId} was cancelled by the exchange before it filled`, { ...details, orderId });
+      if (order) {
+        untrackPlacedEntry(orderId);
+        callbacks.onEntryCancelled?.(orderId, { filledSize: 0 });
+      }
+      return { success: false, errorMessage: 'Order cancelled by exchange before it filled' };
+    }
+    return accepted;
   };
 
   /**
@@ -842,9 +939,14 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * the next restart's catch-up (issue #209 A).
    *
    * Continues on individual failures so every order is attempted.
+   *
+   * Each status is read once, unless `confirmWhile` is given: a cancel the
+   * exchange does not report yet is then checked again, for
+   * ENTRY_CANCEL_CONFIRM_MS over all orders and only while it returns true.
+   * @param {{confirmWhile?: () => boolean}} [options]
    * @returns {Promise<number>} Number of orders actually cancelled
    */
-  const cancelAllEntries = async () => {
+  const cancelAllEntries = async ({ confirmWhile } = {}) => {
     let cancelled = 0;
     let filled = 0;
     let failed = 0;
@@ -855,6 +957,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const results = await Promise.allSettled(
       entryOrders.map(([orderId]) => adapter.cancelOrder(orderId))
     );
+    const confirmBy = Date.now() + ENTRY_CANCEL_CONFIRM_MS;
 
     for (let index = 0; index < results.length; index++) {
       const result = results[index];
@@ -869,7 +972,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
       // Both acknowledged and refused cancels can race a fill. Only a
       // terminal status proves that this order can leave tracking.
-      const status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      let status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      while (confirmWhile?.() && Date.now() < confirmBy && pendingOrders.get(orderId) === order
+        && !isFilledStatus(status) && !isCancelledStatus(status)) {
+        await sleep(ENTRY_CANCEL_POLL_MS);
+        status = await lookupOrderOrNull(orderId, 'SAFE-mode cancel verify');
+      }
       if (pendingOrders.get(orderId) !== order) continue;
 
       if (isFilledStatus(status)) {
@@ -1450,6 +1558,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       liveReconciliation: true,
     },
     placeEntryBid,
+    placeTakerBuy,
     cancelAllEntries,
     // Bounded cancel-and-confirm for an order this executor does not track
     // (startup's orphaned-order rectification).
@@ -1475,6 +1584,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     // Body TP functions (celestial hierarchy)
     placeBodyTpOrder,
     cancelBodyTpOrder,
+    getLowestBodyTpPrice,
     isBodyTpOrder,
     restoreBodyTpOrder,
     removeBodyTracking,

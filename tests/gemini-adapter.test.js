@@ -614,6 +614,19 @@ describe('Gemini shared limit-order placement', () => {
     assert.match(orders[1].client_order_id, /^[0-9a-f]{32}$/);
   });
 
+  it('sends a limit buy that may fill at once without maker-or-cancel', async () => {
+    const adapter = createGeminiAdapter(keysPath);
+    adapter.getProductIncrements = async () => ({ baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.01' });
+    const { calls } = installFetchMock(() => ({ order_id: '123', is_cancelled: false }));
+
+    const buy = await adapter.placeLimitBuy('BTC-USD', 0.02, 100, { postOnly: false });
+
+    assert.equal(buy.success, true);
+    const [order] = calls.filter(call => call.endpoint === '/v1/order/new');
+    assert.equal(order.payload.side, 'buy');
+    assert.deepEqual(order.payload.options, []);
+  });
+
   it('keeps zero-fill cancellations rejected and labels the fallback by order mode', async (t) => {
     const clock = useVirtualClock(t);
     const adapter = createGeminiAdapter(keysPath);
