@@ -96,7 +96,7 @@ const classifyByKeywords = (item, keywords = SENTINEL_DEFAULTS.keywords) => {
   const matched = { critical: [], warning: [], info: [] };
 
   for (const [severity, patterns] of Object.entries(keywords)) {
-    if (!Object.prototype.hasOwnProperty.call(matched, severity) || !Array.isArray(patterns)) continue;
+    if (!Object.hasOwn(matched, severity) || !Array.isArray(patterns)) continue;
     for (const pattern of patterns) {
       if (typeof pattern !== 'string' || !pattern.trim()) continue;
       const escaped = pattern.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

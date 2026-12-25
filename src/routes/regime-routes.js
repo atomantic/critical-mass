@@ -268,7 +268,7 @@ module.exports = (app, deps) => {
       .request(IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, { intentId, action }, exchange, pair, BODY_TP_REPLACE_TIMEOUT_MS)
       .catch((err) => { transportFailed = true; return engineError(err); });
     const disconnected = transportFailed && (
-      !Object.prototype.hasOwnProperty.call(exchangeIPCMap, exchange)
+      !Object.hasOwn(exchangeIPCMap, exchange)
       || (typeof ipc.isConnected === 'function' && !ipc.isConnected())
     );
 

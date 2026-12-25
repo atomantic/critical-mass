@@ -121,7 +121,7 @@ const createSentinelService = (io, deps) => {
     legacyCutoff = Number.isFinite(v1Cutoff) ? v1Cutoff : null;
     if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) return;
     for (const rawGuid in persisted) {
-      if (!Object.prototype.hasOwnProperty.call(persisted, rawGuid)) continue;
+      if (!Object.hasOwn(persisted, rawGuid)) continue;
       const value = persisted[rawGuid];
       const rawTimestamp = typeof value === 'number' ? value : Number(value?.ts);
       const ts = Number.isFinite(rawTimestamp) ? rawTimestamp : 0;
