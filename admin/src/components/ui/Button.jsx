@@ -76,7 +76,6 @@ export default function Button({
     isInlineText
       ? 'inline rounded-sm transition-colors disabled:cursor-not-allowed'
       : 'min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm transition-colors disabled:cursor-not-allowed',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400',
     loading ? 'relative' : '',
     !isInlineText && touchTarget !== 'always' ? TOUCH_TARGET_RESET : '',
     VARIANTS[variant] ?? VARIANTS.primary,
