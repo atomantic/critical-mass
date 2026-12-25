@@ -42,7 +42,7 @@ const CameraFit = ({ fit, controlsRef }) => {
  * Bodies are sorted largest-first; the largest sits at center and each
  * subsequent body orbits the next-larger one in a nested chain.
  */
-const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, active = true, fitCamera = false, livePrice, onBodySelect, activeBodyId: controlledActiveBodyId, onActiveBodyChange }) => {
+const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, controlsRef, reducedMotion = false, active = true, fitCamera = false, compact = false, livePrice, onBodySelect, activeBodyId: controlledActiveBodyId, onActiveBodyChange }) => {
   const sortedBodies = useMemo(() => sortCelestialBodies(bodies), [bodies])
 
   // A price tick changes only what frame callbacks read; a visible
@@ -171,7 +171,7 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
       ))}
 
       {/* Bloom post-processing */}
-      <BloomEffect threshold={0.75} strength={0.25} radius={0.45} smoothWidth={0.18} />
+      <BloomEffect threshold={0.75} strength={0.25} radius={0.45} smoothWidth={0.18} samples={compact ? 0 : 4} />
     </>
   )
 }

@@ -34,12 +34,16 @@ vi.mock('../src/hooks/useCanvasActive', () => ({
 }))
 vi.mock('../src/hooks/useReducedMotion', () => ({ default: () => state.reducedMotion }))
 const empty = vi.hoisted(() => () => ({ default: () => null }))
-vi.mock('../src/components/celestial/CelestialScene', empty)
+vi.mock('../src/components/celestial/CelestialScene', () => ({
+  default: ({ compact }) => <div data-testid="celestial-scene" data-compact={String(Boolean(compact))} />,
+}))
 vi.mock('../src/components/celestial/CelestialBody', empty)
 vi.mock('../src/components/celestial/BlackHole', empty)
 vi.mock('../src/components/celestial/GalaxyBody', empty)
 vi.mock('../src/components/celestial/NebulaBody', empty)
-vi.mock('../src/components/celestial/BloomEffect', empty)
+vi.mock('../src/components/celestial/BloomEffect', () => ({
+  default: ({ samples = 4 }) => <div data-testid="bloom-effect" data-samples={String(samples)} />,
+}))
 vi.mock('../src/components/celestial/OrbitControlsLite', empty)
 
 import Systems from '../src/components/Systems'
@@ -66,7 +70,22 @@ it('animates each body type in its own card once seen, at low power', () => {
     expect(canvas.dataset.frameloop).toBe('always')
     expect(canvas.dataset.dpr).toBe('[1,1]')
     expect(canvas.dataset.power).toBe('low-power')
+    expect(within(preview).getByTestId('bloom-effect').dataset.samples).toBe('0')
   }
+})
+
+it('keeps full DPR and 4x MSAA bloom on the Systems showcase while TierPreview cards use 0 samples', () => {
+  render(<Systems />)
+  const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })
+  const showcaseCanvas = within(showcaseRegion).getByTestId('canvas-host')
+  expect(showcaseCanvas.dataset.dpr).toBe('[1,1.5]')
+  expect(showcaseCanvas.dataset.power).toBe('')
+  expect(within(showcaseRegion).getByTestId('celestial-scene').dataset.compact).toBe('false')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Preview sun' }))
+  const sunShowcaseRegion = screen.getByRole('region', { name: 'sun preview' })
+  expect(within(sunShowcaseRegion).getByTestId('canvas-host').dataset.dpr).toBe('[1,1.5]')
+  expect(within(sunShowcaseRegion).getByTestId('bloom-effect').dataset.samples).toBe('4')
 })
 
 it('mounts no card canvas while the card is far from the viewport', () => {
@@ -195,4 +214,29 @@ it('handles WebGL context loss, Reload 3D view remount, and unmount cleanup in C
   unmount()
   expect(removeSpy).toHaveBeenCalledWith('webglcontextlost', expect.any(Function), false)
   expect(removeSpy).toHaveBeenCalledWith('webglcontextrestored', expect.any(Function), false)
+})
+
+it('applies compact preview settings in CelestialCanvas only when compact is enabled', () => {
+  const baseProps = {
+    label: 'Celestial system: 1 sun',
+    frameloop: 'always',
+    canvasActive: true,
+    bodies: [],
+    buyOrders: [],
+    maxUsdcDeployed: 1000,
+    baseCurrency: 'BTC',
+    quoteCurrency: 'USDC',
+    motionPaused: false,
+  }
+  const { rerender } = render(<CelestialCanvas {...baseProps} />)
+  let host = screen.getByTestId('canvas-host')
+  expect(host.dataset.dpr).toBe('[1,1.5]')
+  expect(host.dataset.power).toBe('')
+  expect(screen.getByTestId('celestial-scene').dataset.compact).toBe('false')
+
+  rerender(<CelestialCanvas {...baseProps} compact />)
+  host = screen.getByTestId('canvas-host')
+  expect(host.dataset.dpr).toBe('[1,1]')
+  expect(host.dataset.power).toBe('low-power')
+  expect(screen.getByTestId('celestial-scene').dataset.compact).toBe('true')
 })

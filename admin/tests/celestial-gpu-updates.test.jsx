@@ -4,6 +4,7 @@ import { act, createRoot, extend, flushSync } from '@react-three/fiber'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import BloomEffect from '../src/components/celestial/BloomEffect'
+import Starfield from '../src/components/celestial/Starfield'
 
 // Issue #3007: these run the real R3F reconciler (only the WebGL renderer is a
 // stub), because the bugs were in how R3F applies props to live three objects.
@@ -97,6 +98,37 @@ it('renders the bloom pass into multisampled targets', async () => {
   addPass.mockRestore()
   expect(composer.renderTarget1.samples).toBe(4)
   expect(composer.renderTarget2.samples).toBe(4)
+})
+
+it('renders the bloom pass with 0 samples when configured for compact previews', async () => {
+  const addPass = vi.spyOn(EffectComposer.prototype, 'addPass')
+  await show(<BloomEffect samples={0} />)
+  const composer = addPass.mock.contexts[0]
+  addPass.mockRestore()
+  expect(composer.renderTarget1.samples).toBe(0)
+  expect(composer.renderTarget2.samples).toBe(0)
+})
+
+it('reuses cached Starfield position and color buffers across mounts with identical props', async () => {
+  await show(<Starfield radius={60} depth={50} count={120} factor={3.2} saturation={0.15} seed={1} />)
+  const [firstGeometry] = vertexGeometries()
+  const firstPositions = firstGeometry.attributes.position.array
+  const firstColors = firstGeometry.attributes.color.array
+  expect(firstPositions).toBeInstanceOf(Float32Array)
+  expect(firstColors).toBeInstanceOf(Float32Array)
+  expect(firstPositions).toHaveLength(360)
+  expect(firstColors).toHaveLength(360)
+
+  await show(null)
+  await show(<Starfield radius={60} depth={50} count={120} factor={1.5} saturation={0.15} seed={1} />)
+  const [secondGeometry] = vertexGeometries()
+  expect(secondGeometry.attributes.position.array).toBe(firstPositions)
+  expect(secondGeometry.attributes.color.array).toBe(firstColors)
+
+  await show(<Starfield radius={60} depth={50} count={120} factor={3.2} saturation={0.15} seed={2} />)
+  const [differentGeometry] = vertexGeometries()
+  expect(differentGeometry.attributes.position.array).not.toBe(firstPositions)
+  expect(differentGeometry.attributes.color.array).not.toBe(firstColors)
 })
 
 it('advances the accretion disk and rebuilds vertex buffers when bodies are resized', async () => {

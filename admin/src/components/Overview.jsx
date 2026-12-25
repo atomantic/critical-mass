@@ -788,6 +788,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
                   baseCurrency={card.baseCurrency}
                   quoteCurrency={card.quoteCurrency}
                   livePrice={celestialPrice}
+                  compact
                 />
               </Suspense>
             </div>
