@@ -1,5 +1,5 @@
-import Button from '../ui/Button'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { TablePaginationNav, useTablePagination } from '../ui/TablePagination'
 import { TABLE_PAGE_SIZE } from './chartDataText'
 
 const identity = row => row
@@ -11,14 +11,8 @@ const EMPTY = []
  * page is clamped (never reset) when live data shrinks the row count.
  */
 function DataTable({ caption, columns, rows, pageSize, page, setPage, formatRow }) {
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
-  const safePage = Math.min(page, pageCount - 1)
-  useEffect(() => {
-    if (page !== safePage) setPage(safePage)
-  }, [page, safePage, setPage])
-
-  const from = safePage * pageSize
-  const visible = rows.slice(from, from + pageSize).map(formatRow ?? identity)
+  const { pageCount, safePage, from, visibleRows } = useTablePagination(rows, pageSize, page, setPage)
+  const visible = visibleRows.map(formatRow ?? identity)
 
   return (
     <div className="mt-2">
@@ -47,27 +41,15 @@ function DataTable({ caption, columns, rows, pageSize, page, setPage, formatRow 
           </tbody>
         </table>
       </div>
-      {pageCount > 1 && (
-        <nav aria-label={`${caption} pages`} className="flex items-center gap-2 mt-1 text-xs text-gray-400">
-          <Button
-            type="button"
-            variant="secondary" size="xs"
-            disabled={safePage === 0}
-            onClick={() => setPage(safePage - 1)}
-          >
-            Previous
-          </Button>
-          <span>Rows {from + 1} to {from + visible.length} of {rows.length}</span>
-          <Button
-            type="button"
-            variant="secondary" size="xs"
-            disabled={safePage >= pageCount - 1}
-            onClick={() => setPage(safePage + 1)}
-          >
-            Next
-          </Button>
-        </nav>
-      )}
+      <TablePaginationNav
+        caption={caption}
+        page={safePage}
+        setPage={setPage}
+        pageCount={pageCount}
+        from={from}
+        visibleLength={visible.length}
+        total={rows.length}
+      />
     </div>
   )
 }

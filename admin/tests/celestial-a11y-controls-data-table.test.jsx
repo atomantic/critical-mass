@@ -295,15 +295,60 @@ describe('CelestialDataTable', () => {
     fireEvent.click(within(bodiesTable).getByRole('button', { name: 'Filter Open Orders by sun' }))
     expect(onBodySelect).toHaveBeenCalledWith(bodies[0])
 
-    // Pagination moves to second body
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // Pagination moves to second body and applies explicit focus-visible classes
+    const bodiesNav = screen.getByRole('navigation', { name: 'Celestial bodies (2) pages' })
+    const bodiesPrev = within(bodiesNav).getByRole('button', { name: 'Previous' })
+    const bodiesNext = within(bodiesNav).getByRole('button', { name: 'Next' })
+    for (const btn of [bodiesPrev, bodiesNext]) {
+      expect(btn.className).toContain('focus-visible:outline-solid')
+      expect(btn.className).toContain('focus-visible:outline-2')
+      expect(btn.className).toContain('focus-visible:outline-blue-400')
+    }
+    fireEvent.click(bodiesNext)
     expect(within(bodiesTable).getByRole('rowheader').textContent).toContain('moon')
     expect(within(bodiesTable).getByText('No sell order')).toBeTruthy()
     expect(within(bodiesTable).getByText('Recovery (stranded)')).toBeTruthy()
 
-    // Incoming buy orders table
+    // Incoming buy orders table (single page hides pagination nav)
     const ordersTable = screen.getByRole('table', { name: 'Incoming buy orders (1)' })
     expect(within(ordersTable).getByRole('rowheader', { name: 'buy-1' }).getAttribute('scope')).toBe('row')
+    expect(screen.queryByRole('navigation', { name: 'Incoming buy orders (1) pages' })).toBeNull()
+  })
+
+  it('clamps the active page when bodies shrink below the current page', () => {
+    const { container, rerender } = render(
+      <CelestialDataTable
+        summaryId="celestial-summary-clamp"
+        bodies={bodies}
+        buyOrders={buyOrders}
+        maxUsdcDeployed={10000}
+        baseCurrency="BTC"
+        livePrice={createLivePrice(61000)}
+        pageSize={1}
+      />,
+    )
+
+    const details = container.querySelector('details')
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('rowheader', { name: /moon/ })).toBeTruthy()
+
+    rerender(
+      <CelestialDataTable
+        summaryId="celestial-summary-clamp"
+        bodies={[bodies[0]]}
+        buyOrders={buyOrders}
+        maxUsdcDeployed={10000}
+        baseCurrency="BTC"
+        livePrice={createLivePrice(61000)}
+        pageSize={1}
+      />,
+    )
+
+    expect(screen.getByRole('rowheader', { name: /sun/ })).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: /Celestial bodies/ })).toBeNull()
   })
 })
 
