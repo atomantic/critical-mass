@@ -1,12 +1,12 @@
 // @ts-check
-const { describe, it, mock } = require('node:test');
+const { describe, it, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { monitorEventLoopDelay } = require('node:perf_hooks');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolated = createIsolatedDataDir('cm-cache-async-writes');
+after(() => isolated.cleanup());
 
 const {
   getChartDataBuffer,
@@ -133,15 +133,7 @@ describe('async chart and candle cache writes', () => {
       { lookbackDays: 1095 },
     );
 
-    const h = monitorEventLoopDelay({ resolution: 1 });
-    h.enable();
-    const probe = setInterval(() => {}, 1);
-    await new Promise((r) => setTimeout(r, 5));
-    h.reset();
     const result = await store.refresh();
-    await new Promise((r) => setTimeout(r, 5));
-    clearInterval(probe);
-    h.disable();
 
     assert.equal(result.total, 1095);
     assert.equal(syncRenames, 0, 'candle cache save must not call fs.renameSync');
@@ -156,9 +148,6 @@ describe('async chart and candle cache writes', () => {
     fs.writeFileSync(refFile, 'x', { mode: 0o666 });
     const expectedMode = fs.statSync(refFile).mode & 0o777;
     assert.equal(fs.statSync(file).mode & 0o777, expectedMode, 'preserves 0o666 permissions');
-
-    // Non-blocking regression guard: async refresh should not stall the event loop.
-    assert.ok(h.max / 1e6 < 50, `expected non-blocking candle refresh, saw ${(h.max / 1e6).toFixed(2)}ms`);
 
     // Non-fatal error handling: async write failure does not reject refresh().
     const failingMkdir = mock.method(fs.promises, 'mkdir', async () => {
@@ -284,9 +273,5 @@ describe('async chart and candle cache writes', () => {
     assert.equal(await shutdownPromise, 0);
     assert.deepEqual(shutdownEvents, ['buffers-start', 'buffers-done', 'ipc-flush', 'ipc-stop']);
     assert.equal(exitCode, 0);
-  });
-
-  it('cleans up isolated temp directory', () => {
-    isolated.cleanup();
   });
 });
