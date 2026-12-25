@@ -30,9 +30,9 @@ const REGIME_COLORS = {
 const VOL_AMBER = '#f59e0b'
 const formatHourMinute = formatTime('%H:%M')
 const LEGEND_ITEMS = [
-  { label: 'ATR 1m', color: '#3b82f6' },
-  { label: 'ATR 5m', color: '#8b5cf6' },
-  { label: 'Real Vol', color: VOL_AMBER, dashed: true },
+  { label: 'ATR 1m', color: '#3b82f6', dashArray: undefined },
+  { label: 'ATR 5m', color: '#8b5cf6', dashArray: '8,3' },
+  { label: 'Real Vol', color: VOL_AMBER, dashArray: '4,2' },
 ]
 
 /**
@@ -168,7 +168,7 @@ function VolatilityChart({
             <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
             <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
             <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
-            <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} />
+            <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="8,3" />
             <path d={chart.volLine} fill="none" stroke={VOL_AMBER} strokeWidth={1.5} strokeDasharray="4,2" />
             {Boolean(chart.baseline) && (
               <line
@@ -204,7 +204,7 @@ function VolatilityChart({
               <rect x={-4} y={-8} width={75} height={50} fill="rgba(31, 41, 55, 0.9)" rx={4} />
               {LEGEND_ITEMS.map((item, i) => (
                 <g key={item.label} transform={`translate(0, ${i * 14})`}>
-                  <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashed ? '4,2' : 'none'} />
+                  <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashArray ?? 'none'} />
                   <text x={20} y={4} fill={CHART_CONTRAST.axisText} fontSize="10px">{item.label}</text>
                 </g>
               ))}

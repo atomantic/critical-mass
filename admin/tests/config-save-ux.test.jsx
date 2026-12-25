@@ -348,12 +348,12 @@ describe('config save response handling', () => {
       ['minIntervalMs', 'Min Interval', '3min'],
       ['maxIntervalMs', 'Max Interval', '2hr'],
       ['entryOffsetBps', 'Entry Offset (bps)', '25bps'],
-      ['entryOffsetUpBps', 'Entry Offset Up (bps)', '13bps'],
-      ['entryOffsetDownBps', 'Entry Offset Down (bps)', '38bps'],
-      ['orderStaleMs', 'Order Stale Floor (ms)', '5min'],
+      ['entryOffsetUpBps', 'Entry Offset Up (bps)', '10bps → 13bps'],
+      ['entryOffsetDownBps', 'Entry Offset Down (bps)', '40bps → 38bps'],
+      ['orderStaleMs', 'Order Stale Floor (ms)', '7.5min → 5min'],
       ['cautionScale', 'Caution Scale', '0.15'],
       ['trendScale', 'Trend Scale', '0'],
-      ['mergeProximityScale', 'Merge Proximity Scale', '0.5'],
+      ['mergeProximityScale', 'Merge Proximity Scale', '0.75 → 0.5'],
     ]
     for (const [key, label, value] of expected) {
       const valueElement = screen.getByText(label).nextElementSibling

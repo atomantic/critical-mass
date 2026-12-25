@@ -52,6 +52,11 @@ export const STATUS_BADGE_TONES = {
     soft: 'bg-blue-900/50 text-blue-300 border-blue-700/60',
     dot: 'bg-blue-300',
   },
+  indigo: {
+    solid: 'bg-indigo-800 text-indigo-100 border-indigo-600/70',
+    soft: 'bg-indigo-900/50 text-indigo-200 border-indigo-600/60',
+    dot: 'bg-indigo-300',
+  },
 }
 
 /**

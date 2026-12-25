@@ -75,9 +75,10 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   expect(screen.getByText('27.16%')).toBeTruthy()
   // A matching gateway shows no stale-build warning.
   expect(screen.queryByText(/This page is older than the gateway/)).toBeNull()
-  // A pair with no on-venue conversion is badged and greyed, its edge uncolored.
+  // A pair with no on-venue conversion uses a muted surface and StatusBadge without opacity dimming, its edge uncolored.
   const eurRow = screen.getByText('BTC/EUR', { selector: 'td' }).closest('tr')
-  expect(eurRow.className).toContain('opacity-60')
+  expect(eurRow.className).not.toContain('opacity-60')
+  expect(eurRow.className).toContain('bg-gray-900/40')
   expect(eurRow.textContent).toContain('no round trip')
   expect(screen.getByText('+741 bps sell').className).toContain('text-gray-400')
   expect(screen.getByText('+9,800 bps buy').className).toContain('text-green-300')

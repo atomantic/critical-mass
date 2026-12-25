@@ -112,7 +112,7 @@ describe('ConfigEditor workspace tabs and UX improvements', () => {
     await setupConfig({ aggressiveness: 'moderate', aggressivenessAutoFollow: true })
     expect(screen.getByText('Preset:').textContent).toContain('Moderate')
     expect(screen.getByRole('button', { name: 'Conservative' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Moderate' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Moderate.*Active/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Aggressive' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Maximum' })).toBeTruthy()
     expect(screen.getByText('Auto-follow:').textContent).toContain('On')

@@ -18,6 +18,7 @@ export function serializeSvg(container) {
   const walk = (el) => {
     if (SKIP_CLASS.test(el.getAttribute('class') || '')) return
     const tag = el.tagName.toLowerCase()
+    if (tag === 'pattern') return
     if (TAGS.has(tag)) {
       const attrs = {}
       for (const name of GEOMETRY) {

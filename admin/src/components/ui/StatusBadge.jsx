@@ -13,6 +13,7 @@ export default function StatusBadge({
   size = 'default',
   dot = false,
   pulse = false,
+  icon = null,
   className = '',
   children,
   ...rest
@@ -21,8 +22,8 @@ export default function StatusBadge({
   const surface = palette[appearance] ?? palette.solid
   const sizeClass = SIZES[size] ?? SIZES.default
   const classes = [
-    'inline-flex items-center border',
-    dot ? 'gap-1.5' : '',
+    'inline-flex items-center border forced-colors:border-[CanvasText]',
+    dot ? 'gap-1.5' : icon ? 'gap-1' : '',
     sizeClass,
     surface,
     pulse ? 'animate-pulse' : '',
@@ -32,6 +33,7 @@ export default function StatusBadge({
   return (
     <span className={classes} {...rest}>
       {dot && <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${palette.dot}`} />}
+      {icon && <span aria-hidden="true" className="shrink-0 inline-flex items-center">{icon}</span>}
       {children}
     </span>
   )

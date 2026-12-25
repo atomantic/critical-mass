@@ -75,7 +75,7 @@ async function main() {
       const host = document.querySelector('#layers');
       return {
         xs: [...host.querySelectorAll('rect[stroke]')].map(el => Number(el.getAttribute('x'))),
-        cloudCount: host.querySelectorAll('polygon[stroke-width="0"]').length,
+        cloudCount: host.querySelectorAll('polygon.cloud-bullish, polygon.cloud-bearish').length,
         markers: [...host.querySelectorAll('text[font-weight="bold"]')].map(el => el.textContent),
         invalid: /NaN|Infinity/.test(host.innerHTML),
       };

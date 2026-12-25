@@ -5,6 +5,7 @@ import PageHeader from './ui/PageHeader'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
+import { DARK_TEXT_TOKENS } from './ui/contrastTokens.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -782,7 +783,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               : '-'}
           </div>
           {card.totalAssetQty > 0 && card.lastPrice > 0 && (
-            <div className={`text-xs ${card.unrealizedPct >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+            <div className={`text-xs ${pnlColorClass(card.unrealizedPct)}`}>
               {signedPrefix(card.unrealizedPct)}{card.unrealizedPct.toFixed(2)}%
             </div>
           )}
@@ -828,7 +829,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
           </div>
           {card.projectionReady && !card.priceUnknown && <div className="grid grid-cols-2 gap-2">
             <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0 overflow-hidden">
-              <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
+              <div className={`${DARK_TEXT_TOKENS.greenAccent} text-2xs`}>Daily realized run rate</div>
               <div className="font-mono text-xs text-green-400 truncate">
                 {formatMoney(card.estimatedDailyUsdc + (card.estimatedDailyAsset * card.lastPrice))}
               </div>
@@ -840,7 +841,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
               )}
             </div>
             <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0 overflow-hidden">
-              <div className="text-cyan-400/70 text-2xs truncate">Annual realized run rate</div>
+              <div className={`${DARK_TEXT_TOKENS.cyanAccent} text-2xs truncate`}>Annual realized run rate</div>
               <div className="font-mono text-xs text-cyan-400 truncate">
                 {formatMoney((card.estimatedDailyUsdc * 365) + (card.estimatedDailyAsset * 365 * card.lastPrice))}/yr
               </div>

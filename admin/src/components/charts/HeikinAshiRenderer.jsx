@@ -47,15 +47,16 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
         <line x1={x} x2={x} y1={yHigh} y2={bodyTop} stroke={color} strokeWidth={1} />
         {/* Lower wick */}
         <line x1={x} x2={x} y1={bodyTop + bodyHeight} y2={yLow} stroke={color} strokeWidth={1} />
-        {/* Body */}
+        {/* Body: hollow outline for bullish, solid fill for bearish (WCAG 2.2 SC 1.4.1 / G111) */}
         <rect
           x={x - halfBody}
           y={bodyTop}
           width={bodyWidth}
           height={bodyHeight}
-          fill={color}
+          fill={bullish ? 'transparent' : color}
           stroke={color}
-          strokeWidth={0.5}
+          strokeWidth={bullish ? 1.5 : 1}
+          data-direction={bullish ? 'bullish' : 'bearish'}
         />
       </g>
     )

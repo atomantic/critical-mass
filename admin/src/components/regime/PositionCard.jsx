@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import CapitalAdjust from './CapitalAdjust'
@@ -129,14 +130,14 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
             return (
               <div className="grid grid-cols-2 gap-2">
                 <div className="bg-green-900/20 border border-green-700/30 rounded-sm p-1.5 min-w-0">
-                  <div className="text-green-400/70 text-2xs">Daily realized run rate</div>
+                  <div className={`${DARK_TEXT_TOKENS.greenAccent} text-2xs`}>Daily realized run rate</div>
                   <div className="flex flex-col font-mono text-xs min-w-0">
                     <span className="text-green-400">{formatMoney(dailyUsdc)} {dailyOp} <span className={assetClass}>{formatAsset(absDailyAsset, asset)}</span></span>
                     <span className="text-green-400">= {formatMoney(dailyUsdc + dailyAsset * (market.lastPrice || 0))}</span>
                   </div>
                 </div>
                 <div className="bg-cyan-900/20 border border-cyan-700/30 rounded-sm p-1.5 min-w-0">
-                  <div className="text-cyan-400/70 text-2xs">Annual realized run rate</div>
+                  <div className={`${DARK_TEXT_TOKENS.cyanAccent} text-2xs`}>Annual realized run rate</div>
                   <div className="flex flex-col font-mono text-xs min-w-0">
                     <span className="text-green-400">{formatMoney(dailyUsdc * 365)} {dailyOp} <span className={assetClass}>{formatAsset(absDailyAsset * 365, asset)}</span></span>
                     <span className="text-cyan-400">= {formatMoney((dailyUsdc + dailyAsset * (market.lastPrice || 0)) * 365)}</span>

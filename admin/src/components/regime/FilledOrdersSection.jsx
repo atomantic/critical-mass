@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import StatusBadge from '../ui/StatusBadge'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
@@ -48,7 +49,7 @@ function GrandTotalsBar({ shownSellCount, shownCycleCount, totalPnl, totalHoldba
             {markUnavailable && <span className="ml-1 text-amber-400">(price unavailable)</span>}
             {!markUnavailable && Number.isFinite(reservesUsd) && reservesUsd !== 0 && (
               <>
-                <span className={`ml-1 ${totalHoldback < 0 ? 'text-amber-400/70' : 'text-cyan-400/70'}`}>({formatMoney(reservesUsd)})</span>
+                <span className={`ml-1 ${totalHoldback < 0 ? DARK_TEXT_TOKENS.amberAccent : DARK_TEXT_TOKENS.cyanAccent}`}>({formatMoney(reservesUsd)})</span>
                 <span className={`ml-2 font-bold ${grandTotal >= 0 ? 'text-green-300' : 'text-red-300'}`}>
                   = {formatMoney(grandTotal, { signed: true })}
                 </span>
@@ -313,8 +314,8 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     <td className="py-1.5 pr-2 font-mono text-xs text-gray-400">
                       {sell.orderId}
                       {buys.length > 0 && <span className="text-gray-400 ml-1">({plural(buys.length, 'buy')})</span>}
-                      {buys.length === 0 && sell.duplicateTpNote && <span className="text-yellow-600/70 ml-1" title={sell.duplicateTpNote}>(dup TP)</span>}
-                      {buys.length === 0 && sell.untrackedSell && !sell.duplicateTpNote && <span className="text-yellow-600/70 ml-1">(orphan)</span>}
+                      {buys.length === 0 && sell.duplicateTpNote && <span className={`${DARK_TEXT_TOKENS.yellowNote} ml-1`} title={sell.duplicateTpNote}>(dup TP)</span>}
+                      {buys.length === 0 && sell.untrackedSell && !sell.duplicateTpNote && <span className={`${DARK_TEXT_TOKENS.yellowNote} ml-1`}>(orphan)</span>}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">
                       {formatAsset(sell.size)}
@@ -341,7 +342,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                   {isExpanded && buys.length === 0 && (sell.duplicateTpNote || sell.untrackedSell) && (
                     <tr className="border-b border-gray-700/30 bg-gray-700/20">
                       <td className="py-1 pr-1"></td>
-                      <td colSpan={6} className="py-1.5 pl-5 text-xs text-yellow-600/70 italic">
+                      <td colSpan={6} className={`py-1.5 pl-5 text-xs ${DARK_TEXT_TOKENS.yellowNote} italic`}>
                         {sell.duplicateTpNote || 'Untracked sell — buy orders linked to original TP'}
                         {(sell.bodyCostBasis ?? sell.satelliteCostBasis) > 0 && <span className="ml-2 text-gray-400">Cost basis: {formatMoney(sell.bodyCostBasis ?? sell.satelliteCostBasis)}</span>}
                       </td>
@@ -355,7 +356,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         {' − '}cost <span className="text-gray-300">{formatMoney(costOfSold)}</span>
                         {' = '}<span className={pnlColorClass(sellPnl)}>{formatMoney(sellPnl, { signed: true })}</span>
                         {buys.length === 0 && !sell.duplicateTpNote && !sell.untrackedSell && (
-                          <span className="ml-2 font-sans italic text-yellow-600/70">No linked buys are available for this sale.</span>
+                          <span className={`ml-2 font-sans italic ${DARK_TEXT_TOKENS.yellowNote}`}>No linked buys are available for this sale.</span>
                         )}
                       </td>
                     </tr>
@@ -373,7 +374,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                       >
                         <td className="py-1 pr-1"></td>
                         <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-5">
-                          <span className="text-green-400/70 mr-1">BUY</span>
+                          <span className={`${DARK_TEXT_TOKENS.greenAccent} mr-1`}>BUY</span>
                           {buy.orderId}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
@@ -503,7 +504,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                               return (
                                 <tr key={`orphan-${buy.orderId}-${idx}`} className="border-b border-gray-700/30">
                                   <td className="py-1 pr-1"></td>
-                                  <td className="py-1 pr-2 font-mono text-xs text-yellow-400/70">
+                                  <td className={`py-1 pr-2 font-mono text-xs ${DARK_TEXT_TOKENS.yellowNote}`}>
                                     {buy.orderId}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">

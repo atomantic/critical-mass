@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import { DARK_BOUNDARY_TOKENS } from '../ui/contrastTokens.mjs'
 import { FormSelect } from '../ui/FormControls'
 import { ScreenshotQuote } from './AppQuoteForm'
 import { recordAppQuote } from './app-quote-api'
@@ -276,7 +277,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 ? 'border-purple-400 bg-purple-900/20'
                 : analyzing
                   ? 'border-yellow-500/50 bg-yellow-900/10'
-                  : 'border-gray-600 hover:border-gray-500 hover:bg-gray-700/30'
+                  : `${DARK_BOUNDARY_TOKENS.inactiveControl} ${DARK_BOUNDARY_TOKENS.inactiveControlHover} hover:bg-gray-700/30`
             }`}
           >
             {analyzing ? (

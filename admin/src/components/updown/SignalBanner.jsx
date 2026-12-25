@@ -1,8 +1,21 @@
 import { formatUsd, formatDuration } from '../../utils/format.mjs'
 import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, CircleDot, Clock } from '../icons'
+import StatusBadge from '../ui/StatusBadge'
 import { resolveDisplayAction } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
+
+const CONFLUENCE_META = {
+  selective: { tone: 'running', label: 'Selective' },
+  moderate: { tone: 'draining', label: 'Moderate' },
+  broad: { tone: 'closed', label: 'Broad' },
+}
+
+const getVolatilityMeta = (ratio) => {
+  if (ratio > 1.5) return { tone: 'unreachable', label: 'High' }
+  if (ratio < 0.7) return { tone: 'info', label: 'Low' }
+  return { tone: 'muted', label: 'Normal' }
+}
 
 const BANNER_COLORS = {
   OPEN: 'bg-green-900/40 border-green-600/50',
@@ -154,18 +167,21 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
         )}
 
         {/* Confluence pill */}
-        {confluence && (
-          <div
-            className={`px-2 py-1 rounded text-xs font-bold ${
-              confluence.quality === 'selective' ? 'bg-green-900/40 text-green-400'
-              : confluence.quality === 'moderate' ? 'bg-yellow-900/40 text-yellow-400'
-              : 'bg-red-900/40 text-red-400'
-            }`}
-            title={`Confluence: ${confluence.agreeing} of ${confluence.totalDirectional} directional timeframes agree — ${confluence.quality} (fewer agreeing = higher quality signal)`}
-          >
-            {confluence.agreeing <= 5 ? `${confluence.agreeing} TF` : confluence.agreeing === 6 ? '6 TF' : '7+ TF'}
-          </div>
-        )}
+        {confluence && (() => {
+          const meta = CONFLUENCE_META[confluence.quality] ?? CONFLUENCE_META.broad
+          const tfLabel = confluence.agreeing <= 5 ? `${confluence.agreeing} TF` : confluence.agreeing === 6 ? '6 TF' : '7+ TF'
+          return (
+            <StatusBadge
+              tone={meta.tone}
+              appearance="soft"
+              size="default"
+              className="py-1 font-bold whitespace-nowrap"
+              title={`Confluence: ${confluence.agreeing} of ${confluence.totalDirectional} directional timeframes agree — ${confluence.quality} (fewer agreeing = higher quality signal)`}
+            >
+              {tfLabel} · {meta.label}
+            </StatusBadge>
+          )
+        })()}
 
         {/* Trend bias pill */}
         {trendFilter?.trendBias && trendFilter.trendBias !== 'neutral' && (
@@ -206,18 +222,20 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
         )}
 
         {/* Volatility regime pill */}
-        {volatility?.ratio != null && (
-          <div
-            className={`px-2 py-1 rounded text-xs font-mono ${
-              volatility.ratio > 1.5 ? 'bg-orange-900/40 text-orange-400'
-              : volatility.ratio < 0.7 ? 'bg-blue-900/40 text-blue-400'
-              : 'bg-gray-700/40 text-gray-400'
-            }`}
-            title={`Volatility: ATR / baseline = ${volatility.ratio.toFixed(2)}x — ${volatility.ratio > 1.5 ? 'High vol: tighter signal thresholds' : volatility.ratio < 0.7 ? 'Low vol: wider signal thresholds' : 'Normal volatility'}`}
-          >
-            {volatility.ratio.toFixed(1)}x
-          </div>
-        )}
+        {volatility?.ratio != null && (() => {
+          const meta = getVolatilityMeta(volatility.ratio)
+          return (
+            <StatusBadge
+              tone={meta.tone}
+              appearance="soft"
+              size="default"
+              className="py-1 font-mono whitespace-nowrap"
+              title={`Volatility: ATR / baseline = ${volatility.ratio.toFixed(2)}x — ${volatility.ratio > 1.5 ? 'High vol: tighter signal thresholds' : volatility.ratio < 0.7 ? 'Low vol: wider signal thresholds' : 'Normal volatility'}`}
+            >
+              {volatility.ratio.toFixed(1)}x {meta.label}
+            </StatusBadge>
+          )
+        })()}
 
         {/* Right: Time remaining */}
         {hasTime && (

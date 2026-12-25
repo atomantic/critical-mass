@@ -73,7 +73,7 @@ export default function EngineConnectivityBanner({
       {technicalDetail && showDetails && (
         <div
           id={detailsId}
-          className="mt-3 rounded border border-amber-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-amber-200/90 break-words"
+          className="mt-3 rounded border border-amber-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-amber-200 break-words"
         >
           {technicalDetail}
         </div>
