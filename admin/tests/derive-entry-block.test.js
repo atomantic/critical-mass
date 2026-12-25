@@ -31,6 +31,10 @@ describe('deriveEntryBlock', () => {
     [{ position: { cycleBuys: 10 } }, 'cycle buy limit'],
     [{ entryGate: { assetCapReached: true } }, 'asset cap'],
     [{ entryGate: { capitalCapReached: true } }, 'capital cap'],
+    [{ entryGate: { dailyBuy: { reached: true } } }, 'daily buy limit'],
+    [{ entryMode: 'ladder', entryGate: { dailyBuy: { reached: true } } }, null],
+    [{ entryGate: { dailyBuy: { reached: false } } }, null],
+    [{ entryGate: { capitalCapReached: true, dailyBuy: { reached: true } } }, 'capital cap'],
     [{ placementIntents: [{ needsAttention: true }] },'unresolved order placement'],
     [{ health: { mode: 'SAFE' } }, 'Safe mode'],
     [{ health: { mode: 'AUTH_DENIED' } }, 'API access denied'],
@@ -49,6 +53,7 @@ describe('deriveEntryBlock', () => {
   })
 
   it('returns the first reason when several apply', () => {
+    expect(derive({ entryGate: { dailyBuy: { reached: true }, macroPaused: true } })).toBe('daily buy limit')
     expect(derive({ risk: { isDrawdownPaused: true }, health: { mode: 'SAFE' } })).toBe('drawdown pause')
   })
 

@@ -254,3 +254,28 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   expect(fieldset.disabled).toBe(false)
   for (const control of controls) expect(control.matches(':disabled')).toBe(false)
 })
+
+it('shows what Minimum Buy can cost while it is on, following the draft, and saves all four settings', async () => {
+  await setup({})
+  const cost = () => screen.queryByText(/is up to .* a day/)
+  expect(cost()).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'Minimum Buy' }))
+  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day.')
+
+  const amount = screen.getByLabelText('Minimum Buy Amount (USD)')
+  // An empty field is not committed to the draft, so the note keeps the last amount.
+  fireEvent.change(amount, { target: { value: '' } })
+  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day.')
+  fireEvent.change(amount, { target: { value: '0' } })
+  expect(cost()).toBeNull()
+  expect(screen.queryByText(/NaN/)).toBeNull()
+  fireEvent.change(amount, { target: { value: '50' } })
+  fireEvent.change(screen.getByLabelText('Minimum Buy Interval'), { target: { value: '30' } })
+  expect(cost().textContent).toBe('$50 every 30min is up to $2,400 a day.')
+  fireEvent.change(screen.getByLabelText('Daily Buy Limit (USD)'), { target: { value: '1000' } })
+  expect(screen.getByText('The Daily Buy Limit of $1,000 is lower, so buying stops there each day.')).toBeTruthy()
+
+  const regime = { minBuyEnabled: true, minBuyUsdc: 50, minBuyIntervalMs: 1_800_000, dailyBuyLimitUsdc: 1000 }
+  await save({ regime })
+  expect(validateAndSanitizeRegimeConfig(regime, REGIME_DEFAULTS)).toMatchObject({ valid: true, droppedKeys: [], value: regime })
+})

@@ -1,11 +1,35 @@
 import React from 'react'
-import { describe, expect, it } from 'vitest'
-import { render, screen, cleanup as unmountRendered } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard'
 import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
 
 
 describe('EntryStatusCard', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('shows the minimum buy countdown and what was bought in 24 hours', () => {
+    vi.useFakeTimers()
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" quoteCurrency="USDC"
+      minimumBuy={{ dueAt: Date.now() + 120_000, shortfallUsdc: 58, hold: null }}
+      dailyBuy={{ boughtUsdc: 1900, limitUsdc: 5000, reached: false }} />)
+    expect(screen.getByText('Minimum buy: $58 due in 2m')).toBeTruthy()
+    expect(screen.getByText('Bought in 24h: $1,900 of $5,000')).toBeTruthy()
+    act(() => vi.advanceTimersByTime(120_000))
+    expect(screen.getByText('Minimum buy: $58 due now')).toBeTruthy()
+  })
+
+  it('names the block that holds a due minimum buy', () => {
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" quoteCurrency="USDC" entryBlock="drawdown pause"
+      minimumBuy={{ dueAt: Date.now() - 1, shortfallUsdc: 58, hold: 'blocked' }} />)
+    expect(screen.getByText('Minimum buy: $58 waiting, drawdown pause')).toBeTruthy()
+  })
+
+  it('shows neither line while both features are off', () => {
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" minimumBuy={null} dailyBuy={null} />)
+    expect(screen.queryByText(/Minimum buy:|Bought in 24h:/)).toBeNull()
+  })
+
   it('names the block instead of Ready for a drawdown-paused status', () => {
     const entryBlock = deriveEntryBlock({ health: { mode: 'ACTIVE' }, risk: { isDrawdownPaused: true } })
     render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" entryBlock={entryBlock} />)
