@@ -28,7 +28,7 @@ const {
   computeDailySummaryDelay,
   CRITICAL_EVENTS,
 } = require('../src/gateway/notifier');
-const { STATE_FILE } = require('../src/gateway/daily-summary');
+const { STATE_FILE, readNotifierState, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
 
 const { existsSync: realExistsSync, readFileSync: realReadFileSync } = fs;
 
@@ -412,6 +412,8 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   afterEach(async () => {
     if (notifier) await notifier.stop();
     notifier = null;
+    await flushNotifierState().catch(() => {});
+    resetNotifierStateCache();
     global.fetch = originalFetch;
     mock.restoreAll();
     configUtils._resetConfigCacheForTests();
@@ -1083,6 +1085,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     setupFsMocks({ ...QUIET_CONFIG, enabled: false });
     keepStateFileReal();
     notifier.updateConfig();
+    await flushNotifierState();
     assert.deepEqual(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held, []);
     assert.equal(notifier.getStats().queueDepth, 0);
   });
@@ -1095,7 +1098,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     const calls = stubFetch(async () => (down
       ? { ok: false, status: 400, statusText: 'Bad Request', json: async () => ({}) }
       : { ok: true, status: 200, statusText: 'OK', json: async () => ({}) }));
-    const saved = () => JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held.map((entry) => entry.text);
+    const saved = async () => {
+      await flushNotifierState();
+      return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held.map((entry) => entry.text);
+    };
     notifier = createNotifier();
     notifier.start();
     emit('buy_filled', 'RETRIED');
@@ -1103,7 +1109,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     t.mock.timers.tick(5 * HOUR_MS);
     for (let i = 0; i < 5; i++) await flushMicrotasks();
     assert.equal(calls.length, 1);
-    assert.equal(saved().length, 1);
+    assert.equal((await saved()).length, 1);
 
     emit('buy_filled', 'live');
     for (let i = 0; i < 5; i++) await flushMicrotasks();
@@ -1114,7 +1120,84 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     for (let i = 0; i < 5; i++) await flushMicrotasks();
     const texts = calls.slice(1).map((call) => call.body.text);
     assert.equal(texts.filter((text) => text.includes('RETRIED')).length, 1);
-    assert.deepEqual(saved(), []);
+    assert.deepEqual(await saved(), []);
+  });
+
+  it('coalesces a burst of quiet-hours holds into fewer disk writes and flushes final state on stop', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    stubFetch();
+
+    let stateWrites = 0;
+    const realRename = fs.promises.rename;
+    mock.method(fs.promises, 'rename', async (oldPath, newPath) => {
+      if (newPath === STATE_FILE) stateWrites += 1;
+      return realRename.call(fs.promises, oldPath, newPath);
+    });
+
+    notifier = createNotifier();
+    notifier.start();
+
+    const burstCount = 210;
+    for (let i = 0; i < burstCount; i += 1) emit('buy_filled', `BURST-${i}`);
+    await notifier.stop();
+
+    assert.ok(stateWrites >= 1, 'at least one durable write persisted the burst');
+    assert.ok(stateWrites < burstCount, `expected coalesced writes (< ${burstCount}), got ${stateWrites}`);
+
+    const persisted = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    assert.equal(persisted.held.length, 200);
+    assert.equal(persisted.heldDropped, 10);
+    assert.match(persisted.held[0].text, /BURST-10/);
+    assert.match(persisted.held[199].text, /BURST-209/);
+
+    // Verify a cold restart reloads the persisted snapshot from disk.
+    resetNotifierStateCache();
+    notifier = createNotifier();
+    notifier.start();
+    assert.equal(notifier.getStats().queueDepth, 200);
+  });
+
+  it('clones the held array when updating cached notifier state so later holds do not mutate snapshots', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    stubFetch();
+
+    notifier = createNotifier();
+    notifier.start();
+
+    emit('buy_filled', 'FIRST');
+    const firstSnapshot = readNotifierState().held;
+    assert.equal(firstSnapshot.length, 1);
+
+    emit('buy_filled', 'SECOND');
+    const secondSnapshot = readNotifierState().held;
+    assert.notEqual(secondSnapshot, firstSnapshot);
+    assert.equal(firstSnapshot.length, 1, 'prior snapshot must not be mutated by later holds');
+    assert.equal(secondSnapshot.length, 2);
+  });
+
+  it('handles async disk write errors during quiet-hours hold without crashing stop()', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    stubFetch();
+
+    mock.method(fs.promises, 'open', async (filePath, ...rest) => {
+      if (String(filePath).startsWith(STATE_FILE)) {
+        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      }
+      throw new Error(`unexpected open: ${filePath} (${rest.length})`);
+    });
+
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', 'DISK-FULL');
+
+    const stopped = await notifier.stop();
+    assert.equal(stopped, true);
   });
 
   it('releases held events when quiet hours are switched off', async (t) => {

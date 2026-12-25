@@ -3,6 +3,7 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
+import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import SegmentedControl from './ui/SegmentedControl'
@@ -249,8 +250,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
       {/* Table */}
       <div className="bg-gray-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableRegion aria-label="Transactions">
           <table className="w-full text-sm">
+            <caption className="sr-only">Transactions</caption>
             <thead>
               <tr className="bg-gray-700 text-gray-300 text-left">
                 {[
@@ -354,7 +356,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
         {pageInfo.total > 0 && (
           <nav aria-label="Transactions pagination" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-700 text-sm text-gray-400">
             <span aria-live="polite">

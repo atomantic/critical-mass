@@ -1,4 +1,4 @@
-import { CHART_PATTERN_KEYS } from './chartPatterns'
+import { CHART_PATTERN_KEYS } from './chartPatternIds'
 
 /**
  * Shared SVG `<defs><pattern>` definitions for color-independent chart encoding (WCAG 2.2 SC 1.4.1 / G111).

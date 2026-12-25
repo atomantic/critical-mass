@@ -1,3 +1,4 @@
+import { CHART_CONTRAST } from './chartStyles'
 import usePriceChartCoordinates from './usePriceChartCoordinates'
 
 /**
@@ -11,9 +12,9 @@ const MARKER_COLORS = {
   STRONG_BUY: '#10b981',
   BUY: '#10b981',
   OPEN: '#10b981',
-  STRONG_SELL: '#ef4444',
-  SELL: '#ef4444',
-  CLOSE: '#ef4444',
+  STRONG_SELL: CHART_CONTRAST.bearishText,
+  SELL: CHART_CONTRAST.bearishText,
+  CLOSE: CHART_CONTRAST.bearishText,
 }
 
 const MARKER_LABELS = {

@@ -1,7 +1,7 @@
 import usePriceChartCoordinates from './usePriceChartCoordinates'
 import { colors } from './chartStyles'
 import { ChartPatterns } from './primitives/ChartPatterns'
-import { useChartPatternIds } from './primitives/chartPatterns'
+import { useChartPatternIds } from './primitives/chartPatternIds'
 
 const SELL_PATTERN_NAMES = ['sellVolume']
 

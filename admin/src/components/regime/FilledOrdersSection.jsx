@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import StatusBadge from '../ui/StatusBadge'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -182,20 +183,6 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
   const visibleFillCount = showAllCycles
     ? (fillAggregates?.fillCount ?? filteredFills.length)
     : (selectedCycle ? selectedCycle.entryCount + selectedCycle.exitCount : filteredFills.length)
-
-  // Handle keyboard scrolling in expanded table containers
-  const handleTableScrollKeydown = (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault()
-      const scrollDistance = 40
-      const target = e.currentTarget
-      if (e.key === 'ArrowLeft') {
-        target.scrollLeft -= scrollDistance
-      } else {
-        target.scrollLeft += scrollDistance
-      }
-    }
-  }
 
   return (
     <Card>
@@ -416,13 +403,13 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
 
             const tableHeader = (
               <tr className="text-gray-400 text-xs border-b border-gray-700">
-                <th className="text-left py-1.5 pr-1 w-6"></th>
-                <th className="text-left py-1.5 pr-2">Order ID</th>
-                <th className="text-right py-1.5 pr-2">Size ({asset})</th>
-                <th className="text-right py-1.5 pr-2">Price</th>
-                <th className="text-right py-1.5 pr-2">Value</th>
-                <th className="text-right py-1.5 pr-2">P&L</th>
-                <th className="text-right py-1.5">Filled</th>
+                <th scope="col" className="text-left py-1.5 pr-1 w-6"><span className="sr-only">Details</span></th>
+                <th scope="col" className="text-left py-1.5 pr-2">Order ID</th>
+                <th scope="col" className="text-right py-1.5 pr-2">Size ({asset})</th>
+                <th scope="col" className="text-right py-1.5 pr-2">Price</th>
+                <th scope="col" className="text-right py-1.5 pr-2">Value</th>
+                <th scope="col" className="text-right py-1.5 pr-2">P&L</th>
+                <th scope="col" className="text-right py-1.5">Filled</th>
               </tr>
             )
 
@@ -430,8 +417,9 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             if (isDryRun) {
               const { totalHoldback } = searchedDryRunFillGroups
               return (
-                <div className="overflow-x-auto">
+                <ScrollableTableRegion aria-label="Filled orders">
                   <table className="w-full text-sm">
+                    <caption className="sr-only">Filled orders</caption>
                     <thead>
                       {tableHeader}
                     </thead>
@@ -450,7 +438,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     </tbody>
                     {sellGroups.map(renderSellRow)}
                   </table>
-                </div>
+                </ScrollableTableRegion>
               )
             }
 
@@ -463,7 +451,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               ? fillAggregates?.fillCycleCount ?? cycleGroups.length : cycleGroups.length
 
             return (
-              <div className="overflow-x-auto space-y-2">
+              <div className="space-y-2">
                 {/* Grand totals bar */}
                 {cycleGroups.length > 0 && (
                   <GrandTotalsBar shownSellCount={shownSellCount} shownCycleCount={shownCycleCount}
@@ -492,19 +480,20 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                       </span>
                       <span className="font-mono text-xs text-yellow-400">{formatAsset(orphanedBuys.reduce((s, b) => s + (b.size || 0), 0))} {asset}</span>
                     </button>
-                    <div id={`${disclosureId}-orphans`} hidden={!expandedCycles.has('orphans')} className="overflow-x-auto" tabIndex={0} onKeyDown={handleTableScrollKeydown} role="region" aria-label="Orphaned buys scrollable table">
+                    <ScrollableTableRegion id={`${disclosureId}-orphans`} hidden={!expandedCycles.has('orphans')} aria-label="Orphaned buys scrollable table">
                     {expandedCycles.has('orphans') && (
                       <div className="border-t border-gray-700">
                         <table className="w-full text-sm">
+                          <caption className="sr-only">Orphaned buys</caption>
                           <thead>
                             <tr className="text-gray-400 text-xs border-b border-gray-700">
-                              <th className="text-left py-1.5 pr-1 w-6"></th>
-                              <th className="text-left py-1.5 pr-2">Order ID</th>
-                              <th className="text-right py-1.5 pr-2">Size ({asset})</th>
-                              <th className="text-right py-1.5 pr-2">Price</th>
-                              <th className="text-right py-1.5 pr-2">Value</th>
-                              <th className="text-right py-1.5 pr-2">Cycle</th>
-                              <th className="text-right py-1.5">Filled</th>
+                              <th scope="col" className="text-left py-1.5 pr-1 w-6"><span className="sr-only">Details</span></th>
+                              <th scope="col" className="text-left py-1.5 pr-2">Order ID</th>
+                              <th scope="col" className="text-right py-1.5 pr-2">Size ({asset})</th>
+                              <th scope="col" className="text-right py-1.5 pr-2">Price</th>
+                              <th scope="col" className="text-right py-1.5 pr-2">Value</th>
+                              <th scope="col" className="text-right py-1.5 pr-2">Cycle</th>
+                              <th scope="col" className="text-right py-1.5">Filled</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -539,7 +528,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         </table>
                       </div>
                     )}
-                    </div>
+                    </ScrollableTableRegion>
                   </div>
                 )}
                 {cycleGroups.map(cycle => {
@@ -586,10 +575,11 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         </span>
                       </button>
                       <CycleCostLine cost={cycleCosts.get(cycle.cycleId)} quoteCurrency={quoteCurrency} />
-                      <div id={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`} hidden={!isCycleExpanded} className="overflow-x-auto" tabIndex={0} onKeyDown={handleTableScrollKeydown} role="region" aria-label={`Cycle ${cycle.cycleId.replace('cycle-', '#')} scrollable table`}>
+                      <ScrollableTableRegion id={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`} hidden={!isCycleExpanded} aria-label={`Cycle ${cycle.cycleId.replace('cycle-', '#')} scrollable table`}>
                       {isCycleExpanded && (
                         <div className="border-t border-gray-700">
                           <table className="w-full text-sm">
+                            <caption className="sr-only">Cycle {cycleLabel} filled orders</caption>
                             <thead>
                               {tableHeader}
                             </thead>
@@ -613,7 +603,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                           </table>
                         </div>
                       )}
-                      </div>
+                      </ScrollableTableRegion>
                     </div>
                   )
                 })}

@@ -246,7 +246,7 @@ const createEngineShutdown = ({
       // 9. Flush chart data buffers
       if (shutdownAllBuffers) {
         try {
-          shutdownAllBuffers();
+          await shutdownAllBuffers();
         } catch (err) {
           shutdownLogger?.error?.(`❌ Buffer shutdown failed: ${err.message}`, { error: err.message });
         }

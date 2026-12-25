@@ -1,6 +1,6 @@
 import usePriceChartCoordinates from './usePriceChartCoordinates'
 import { ChartPatterns } from './primitives/ChartPatterns'
-import { useChartPatternIds } from './primitives/chartPatterns'
+import { useChartPatternIds } from './primitives/chartPatternIds'
 
 const CLOUD_PATTERN_NAMES = ['bearishCloud', 'bearishCloudInner']
 

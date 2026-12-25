@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { CartesianChart } from '../src/components/charts/primitives/CartesianChart'
 import { ChartPatterns } from '../src/components/charts/primitives/ChartPatterns'
-import { useChartPatternIds } from '../src/components/charts/primitives/chartPatterns'
+import { useChartPatternIds } from '../src/components/charts/primitives/chartPatternIds'
 import HeikinAshiRenderer from '../src/components/charts/HeikinAshiRenderer'
 import VolumeRenderer from '../src/components/charts/VolumeRenderer'
 import AtomokuCloudRenderer from '../src/components/charts/AtomokuCloudRenderer'
@@ -428,7 +428,7 @@ describe('TpSplitDialog table headers, Target column, and divider row (Requireme
     const dialog = await screen.findByRole('dialog', { name: 'Split TP' })
     const table = await within(dialog).findByRole('table')
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Price', 'Qty', 'Cost', 'Target',
+      'Price', 'Size', 'Cost', 'Target',
     ])
     expect(within(table).getAllByText('New TP')).toHaveLength(1)
     expect(within(table).getAllByText('Kept')).toHaveLength(2)

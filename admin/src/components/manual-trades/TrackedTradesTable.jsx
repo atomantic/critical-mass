@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -60,8 +61,9 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           ? <p className="text-xs text-gray-400">No manual trades tracked yet.</p>
           : !error && <LoadingState as="p" message="Loading manual trades..." className="text-xs" />
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollableTableRegion aria-label="Tracked manual trades">
           <table className="w-full text-xs">
+            <caption className="sr-only">Tracked manual trades</caption>
             <thead>
               <tr className="text-gray-400 text-left">
                 <th scope="col" className="px-2 py-1">Status</th>
@@ -225,7 +227,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       )}
     </div>
   )

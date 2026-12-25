@@ -2,7 +2,8 @@ import { memo, useId, useMemo } from 'react'
 import { formatTime, timeScale } from '../../lib/chart-math'
 import ChartDataAlternative from './ChartDataAlternative'
 import { ChartPatterns } from './primitives/ChartPatterns'
-import { useChartPatternIds } from './primitives/chartPatterns'
+import { useChartPatternIds } from './primitives/chartPatternIds'
+import { CHART_CONTRAST } from './chartStyles'
 import { useElementSize } from './primitives/chartMeasurement'
 import {
   REGIME_INTERVAL_COLUMNS,
@@ -148,7 +149,7 @@ function RegimeTimeline({
                       x={segment.left + segment.width / 2}
                       y={chart.innerHeight / 2 + 4}
                       textAnchor="middle"
-                      fill={REGIME_COLORS[segment.mode] || '#fff'}
+                      fill={CHART_CONTRAST.regimeSegmentText}
                       fontSize="10px"
                       fontWeight="600"
                     >
@@ -158,7 +159,7 @@ function RegimeTimeline({
                 </g>
               )
             }) : (
-              <text x={chart.innerWidth / 2} y={chart.innerHeight / 2 + 4} textAnchor="middle" fill="#6b7280" fontSize="10px">
+              <text x={chart.innerWidth / 2} y={chart.innerHeight / 2 + 4} textAnchor="middle" fill={CHART_CONTRAST.regimeSegmentText} fontSize="10px">
                 No regime history
               </text>
             )}
@@ -171,13 +172,13 @@ function RegimeTimeline({
               stroke="#fff"
               strokeWidth={2}
             />
-            <text x={0} y={chart.innerHeight + 12} fill="#6b7280" fontSize="9px">{formatHourMinute(new Date(chart.timeStart))}</text>
-            <text x={chart.innerWidth} y={chart.innerHeight + 12} textAnchor="end" fill="#6b7280" fontSize="9px">Now</text>
-            <text x={0} y={-6} fill="#9ca3af" fontSize="11px" fontWeight="500">Regime Timeline (1 hour)</text>
+            <text x={0} y={chart.innerHeight + 12} fill={CHART_CONTRAST.axisText} fontSize="9px">{formatHourMinute(new Date(chart.timeStart))}</text>
+            <text x={chart.innerWidth} y={chart.innerHeight + 12} textAnchor="end" fill={CHART_CONTRAST.axisText} fontSize="9px">Now</text>
+            <text x={0} y={-6} fill={CHART_CONTRAST.axisText} fontSize="11px" fontWeight="500">Regime Timeline (1 hour)</text>
           </g>
         )}
       </svg>
-      <div className="flex flex-wrap items-center gap-3 mt-1.5 text-2xs text-gray-300" aria-label="Regime legend">
+      <div role="group" className="flex flex-wrap items-center gap-3 mt-1.5 text-2xs text-gray-300" aria-label="Regime legend">
         {REGIME_LEGEND_MODES.map((mode) => (
           <span key={mode} className="inline-flex items-center gap-1.5">
             <svg width={14} height={10} aria-hidden="true" className="shrink-0">

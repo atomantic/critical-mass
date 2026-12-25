@@ -237,3 +237,51 @@ describe('GET /api/backups async fund-state listing', () => {
     assert.deepEqual(res.body.fundStateBackups, expected);
   });
 });
+
+describe('POST /api/backups/:filename/restore notifier cache invalidation', () => {
+  const { STATE_FILE, readNotifierState, updateNotifierState, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
+
+  afterEach(async () => {
+    await flushNotifierState().catch(() => {});
+    resetNotifierStateCache();
+    fs.rmSync(STATE_FILE, { force: true });
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('reloads restored notifier-state.json from disk after restore invalidates caches', async () => {
+    resetNotifierStateCache();
+    updateNotifierState({ held: [{ text: 'stale-before-restore' }], heldDropped: 2 });
+    await flushNotifierState();
+    assert.deepEqual(readNotifierState(), { held: [{ text: 'stale-before-restore' }], heldDropped: 2 });
+
+    const restoredState = {
+      held: [{ text: 'restored-from-backup' }],
+      heldDropped: 0,
+      funds: { 'coinbase/BTC-USDC': { date: '2026-01-01T00:00:00.000Z', realizedPnL: 42, dryRun: false } },
+    };
+
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+      createRecoveryPoint: async () => ({ success: true, filename: 'recovery.zip' }),
+      stageRestore: async () => ({ ok: true, handle: { discard() {} } }),
+      applyStaged: async () => {
+        await fs.promises.mkdir(path.dirname(STATE_FILE), { recursive: true });
+        await fs.promises.writeFile(STATE_FILE, JSON.stringify(restoredState, null, 2));
+        return { success: true, filesRestored: 1 };
+      },
+    });
+
+    const res = await invoke(app, 'POST /api/backups/:filename/restore', {
+      params: { filename: 'backup-old.zip' },
+      body: {},
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.deepEqual(readNotifierState(), restoredState);
+  });
+});

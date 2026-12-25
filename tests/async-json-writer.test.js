@@ -452,4 +452,32 @@ describe('overlapping gateway state changes', () => {
     assert.equal(service.getStatus().running, true);
     assert.equal(service.getStatus().contract.target, 200);
   });
+
+  it('supports compact JSON serialization and custom file mode while keeping defaults unchanged', async (t) => {
+    const dir = makeTempDir(t);
+    const defaultFile = path.join(dir, 'default.json');
+    const compactFile = path.join(dir, 'compact.json');
+    const refModeFile = path.join(dir, 'ref-0666.json');
+
+    const defaultWriter = createAsyncJsonWriter();
+    const compactWriter = createAsyncJsonWriter({ space: 0, mode: 0o666 });
+
+    defaultWriter.enqueue(defaultFile, { a: 1, nested: { b: 2 } });
+    compactWriter.enqueue(compactFile, { a: 1, nested: { b: 2 } });
+    await Promise.all([defaultWriter.flush(defaultFile), compactWriter.flush(compactFile)]);
+
+    const defaultRaw = fs.readFileSync(defaultFile, 'utf8');
+    const compactRaw = fs.readFileSync(compactFile, 'utf8');
+    assert.equal(defaultRaw, JSON.stringify({ a: 1, nested: { b: 2 } }, null, 2));
+    assert.equal(compactRaw, JSON.stringify({ a: 1, nested: { b: 2 } }));
+    assert.equal(compactRaw.includes('\n'), false);
+
+    // Compare against a reference file created with mode 0o666 under the same process umask.
+    fs.writeFileSync(refModeFile, 'x', { mode: 0o666 });
+    const expected0666 = fs.statSync(refModeFile).mode & 0o777;
+    const defaultMode = fs.statSync(defaultFile).mode & 0o777;
+    const compactMode = fs.statSync(compactFile).mode & 0o777;
+    assert.equal(defaultMode, 0o600, 'default mode remains 0o600');
+    assert.equal(compactMode, expected0666, 'custom mode 0o666 is preserved');
+  });
 });

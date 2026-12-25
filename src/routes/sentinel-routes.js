@@ -33,6 +33,53 @@ const validateConfig = (body, logger) => {
   return { value };
 };
 
+const VALID_ALERT_SEVERITIES = new Set(['critical', 'warning', 'info']);
+
+/**
+ * Extract a single string value from an Express query parameter without throwing on objects/arrays.
+ * @param {unknown} value
+ * @returns {string}
+ */
+const firstQueryString = (value) => {
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0].trim();
+  return '';
+};
+
+/**
+ * Parse optional Sentinel alert query filters while ignoring malformed inputs cleanly.
+ * @param {import('express').Request['query']} [query]
+ * @returns {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean}}
+ */
+const parseAlertFilter = (query = {}) => {
+  /** @type {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean}} */
+  const filter = {};
+  if (typeof query?.severity === 'string' && query.severity) {
+    filter.severity = query.severity;
+  }
+
+  if (query?.severities !== undefined) {
+    const rawValues = Array.isArray(query.severities) ? query.severities : [query.severities];
+    const parsed = [...new Set(
+      rawValues
+        .filter((entry) => typeof entry === 'string')
+        .flatMap((entry) => entry.split(','))
+        .map((entry) => entry.trim().toLowerCase())
+        .filter((entry) => VALID_ALERT_SEVERITIES.has(entry)),
+    )];
+    if (parsed.length > 0) filter.severities = parsed;
+  }
+
+  const activeOnly = firstQueryString(query?.activeOnly).toLowerCase();
+  if (activeOnly === 'true') filter.activeOnly = true;
+
+  const dismissed = firstQueryString(query?.dismissed).toLowerCase();
+  if (dismissed === 'false') filter.dismissed = false;
+  else if (dismissed === 'true') filter.dismissed = true;
+
+  return filter;
+};
+
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app
  * @param {{sentinelService: import('./route-utils').MonitorRouteService, getSentinelConfig: () => ({enabled?: boolean} & Record<string, unknown>), updateSentinelConfig: (value: object) => unknown}} deps
@@ -43,7 +90,7 @@ module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfi
     getConfig: getSentinelConfig,
     updateConfig: updateSentinelConfig,
     validateConfig,
-    getAlertFilter: ({ severity }) => severity ? { severity } : {},
+    getAlertFilter: parseAlertFilter,
     // Feed acquisition can fail even when the force-poll request completes.
     getPollResponse: (status) => ({ acquisition: status.feedState, ...status }),
     disabledPollError: 'Sentinel is disabled',
