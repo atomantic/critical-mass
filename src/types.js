@@ -613,9 +613,17 @@
 /** @typedef {Map<string, OrderDetails | {lookupError: Error} | null>} PolledOrderStatuses */
 
 /**
+ * Options of an executor's `placeTakerBuy`.
+ * @typedef {Object} TakerBuyOptions
+ * @property {() => boolean} [isAdmitted] - Entry admission, checked before the order is sent
+ * @property {((accepted: {orderId: string, price: number, assetQty: number, staleMs: number}) => void|Promise<void>)|null} [onAccepted] - Live only: records who owns the accepted order, before its placement intent is cleared
+ */
+
+/**
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
  * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
+ * @property {(sizeUsdc: number, bestAsk: number, options?: TakerBuyOptions) => Promise<{success: boolean, filled?: boolean, ownSell?: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeTakerBuy
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
  * @property {() => Promise<number>} cancelAllEntries
  * @property {(orderId: string, size?: number) => void} handleOrderFill
@@ -627,6 +635,7 @@
  * @property {(orderId: string) => number|null} getOrderPlacedAt
  * @property {(assetQty: number, tpPrice: number, bodyId: string, avgBuyPrice?: number, options?: {onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null, bodyAssetQty?: number, bodyCostBasis?: number, postOnly?: boolean}) => Promise<{success: boolean, orderId?: string, baseSize?: number, limitPrice?: number, errorMessage?: string, postOnlyRejected?: boolean}>} placeBodyTpOrder
  * @property {(bodyId: string, tpOrderId?: string) => Promise<{cancelled: boolean, filled: boolean} & import('./regime/regime-engine-context').TpCancelExecution>} cancelBodyTpOrder
+ * @property {() => number|null} getLowestBodyTpPrice
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
  * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders

@@ -65,6 +65,20 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
     }
     return orders.sort((a, b) => b.price - a.price);
   };
+  /**
+   * Price of the fund's lowest resting sell, or null when none rests. Every
+   * tracked order that is not a buy counts, like the `side` the live executor
+   * reports. One without a readable price may be at any price, so it reads 0.
+   */
+  const getLowestBodyTpPrice = () => {
+    /** @type {number|null} */
+    let lowest = null;
+    for (const order of pendingOrders.values()) {
+      if (order.type === 'entry' || order.type === 'ladder_entry' || !visible(order)) continue;
+      lowest = Math.min(lowest ?? Infinity, Number(order.price) || 0);
+    }
+    return lowest;
+  };
 
   const trackBodyTp = (bodyId, body) => {
     bodyTpOrders.set(bodyId, body);
@@ -123,7 +137,7 @@ const createExecutorOrderState = ({ mode, onUntrackedFill = () => {} }) => {
 
   return {
     pendingOrders, bodyTpOrders, orderLookups: createOrderLookups(pendingOrders),
-    getPendingCounts, getPendingEntries, getPendingLadderOrders,
+    getPendingCounts, getPendingEntries, getPendingLadderOrders, getLowestBodyTpPrice,
     isBodyTpOrder, getBodyByTpOrderId, removeBodyTracking,
     trackBodyTp, deleteBodyTp, markSettled, handleOrderFill, handleOrderCancel,
   };

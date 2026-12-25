@@ -9,3 +9,10 @@
  * honored consistently.
  */
 export const DEFAULT_FEE_RATE_PER_SIDE = 0.001;
+
+/**
+ * Fallback fee rate (15 bps) for a paper buy that fills at once, used when
+ * `config.feeRate` is not set. Such a buy takes liquidity, which exchanges
+ * charge more for than a resting bid.
+ */
+export const DEFAULT_TAKER_FEE_RATE = 0.0015;

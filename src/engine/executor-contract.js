@@ -10,6 +10,7 @@
 // Keep this list aligned with required OrderExecutor properties in types.js.
 const REQUIRED_EXECUTOR_METHODS = [
   'placeEntryBid',
+  'placeTakerBuy',
   'cancelAllEntries',
   'handleOrderFill',
   'handleOrderCancel',
@@ -20,6 +21,7 @@ const REQUIRED_EXECUTOR_METHODS = [
   'getOrderPlacedAt',
   'placeBodyTpOrder',
   'cancelBodyTpOrder',
+  'getLowestBodyTpPrice',
   'restoreBodyTpOrder',
   'removeBodyTracking',
   'placeLadderOrders',

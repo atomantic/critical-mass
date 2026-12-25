@@ -133,6 +133,26 @@ describe('Order Executor Contract - Interface Parity', () => {
     });
   }
 
+  it('sizes and prices a buy that fills at once the same way on both executors', async (t) => {
+    const clock = useVirtualClock(t);
+    const placeLimitBuy = mock.fn(async (_pair, _size, _price) => ({ success: true, orderId: 'live-taker-1' }));
+    const adapter = makeMockAdapter({
+      placeLimitBuy,
+      getOrder: async () => ({ status: 'FILLED', side: 'BUY', filledSize: 0.001998, completionPercentage: 100 }),
+    });
+    const live = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR);
+    const dry = createDryRunExecutor('coinbase', baseConfig(), { lastPrice: 50_000, regime: 'NEUTRAL' }, {}, TEST_PAIR);
+    t.after(() => live.clearTimers());
+
+    const { orderId: liveId, ...liveResult } = await clock.run(live.placeTakerBuy(100, 50_000));
+    const { orderId: dryId, ...dryResult } = await dry.placeTakerBuy(100, 50_000);
+
+    assert.equal(liveId, 'live-taker-1');
+    assert.ok(dryId);
+    assert.deepEqual(liveResult, { success: true, filled: true, price: 50_050, assetQty: 0.001998 });
+    assert.deepEqual(dryResult, liveResult);
+  });
+
   it('test-only accessors live under _test, not on the executor contract (issue #1611)', () => {
     const adapter = makeMockAdapter();
     const liveExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), TEST_PAIR, {}, TEST_PAIR);
@@ -311,7 +331,9 @@ describe('Required methods stay live-called (issue #678)', () => {
   // this test loudly instead of silently drifting. Pin the exact (now empty)
   // set; growing it silently defeats the guard — a new entry should first be
   // wired into regime-engine.js, or handled the way #725 handled these six.
-  const ALLOWED_UNCALLED_BY_ENGINE = new Set([]);
+  // Minimum Buy calls the two below. The change that wires it up empties this
+  // set again: the last test here fails while a called method stays listed.
+  const ALLOWED_UNCALLED_BY_ENGINE = new Set(['placeTakerBuy', 'getLowestBodyTpPrice']);
 
   it('every REQUIRED_EXECUTOR_METHODS entry is called by regime-engine.js or explicitly allowlisted', () => {
     const unexplained = REQUIRED_EXECUTOR_METHODS.filter(
@@ -498,6 +520,31 @@ describe('Order Executor Contract - Order state policies', () => {
       assert.equal(orders[0].status, mode === 'live' ? 'open' : 'cancelled');
     });
 
+    it(`${mode} reports the lowest of its resting sells, however each came to be tracked`, async () => {
+      const exec = mode === 'live'
+        ? createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(makeMockAdapter({
+          placeLimitSell: async () => ({ success: true, orderId: 'placed-tp', limitPrice: 51_000 }),
+        })), TEST_PAIR, {}, TEST_PAIR)
+        : makeExecutor(mode);
+      engines.push({ _test: { clearTimers: exec.clearTimers } });
+      assert.equal(exec.getLowestBodyTpPrice(), null, 'no sell rests');
+
+      const buys = [order('entry-a', 'entry', 'open', 40_000), order('rung-a', 'ladder_entry', 'open', 39_000)];
+      if (mode === 'live') for (const buy of buys) exec.restorePendingOrder(buy.orderId, buy);
+      else exec.importState({ pendingOrders: [...buys, order('sold-tp', 'body_tp', 'filled', 41_000)] });
+      assert.equal(exec.getLowestBodyTpPrice(), null, 'buys and finished sells do not count');
+
+      exec.restoreBodyTpOrder('body-a', 'restored-tp', 0.002, 52_000);
+      assert.equal(exec.getLowestBodyTpPrice(), 52_000, 'tracked again after a restart');
+      const placed = await exec.placeBodyTpOrder(0.002, 51_000, 'body-b', 50_000);
+      assert.equal(exec.getLowestBodyTpPrice(), 51_000, 'placed or re-priced');
+      exec.handleOrderCancel(placed.orderId);
+      assert.equal(exec.getLowestBodyTpPrice(), 52_000, 'a cancelled sell stops counting');
+
+      exec.restoreBodyTpOrder('body-c', 'unpriced-tp', 0.002, NaN);
+      assert.equal(exec.getLowestBodyTpPrice(), 0, 'a sell whose price is unknown may be at any price');
+    });
+
     it(`${mode} restores and removes body TP tracking with duplicate cancels and cleanup`, () => {
       const exec = makeExecutor(mode);
       exec.restoreBodyTpOrder('body-a', 'body-tp-a', 0.002, 52000, 1234);
@@ -520,6 +567,15 @@ describe('Order Executor Contract - Order state policies', () => {
       assert.equal(exec.getPendingCounts().total, 0);
     });
   }
+
+  it('live counts a take-profit adopted from an unresolved placement, and one of a retired type', () => {
+    const exec = makeExecutor('live');
+    assert.ok(exec.adoptPlacement);
+    exec.restorePendingOrder('legacy-tp', order('legacy-tp', 'take_profit', 'open', 53_000));
+    assert.equal(exec.getLowestBodyTpPrice(), 53_000);
+    exec.adoptPlacement({ orderId: 'adopted-tp', originalSize: 0.002 }, { action: 'body_tp', bodyId: 'body-d', price: 51_500 });
+    assert.equal(exec.getLowestBodyTpPrice(), 51_500);
+  });
 
   it('live remembers settled orders through duplicate fills without warning', (t) => {
     const errors = [];
