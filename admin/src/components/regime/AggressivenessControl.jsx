@@ -2,10 +2,28 @@ import { formatDuration } from '../../utils/format.mjs'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import { Check } from '../icons'
 import { CONFIG_FIELD_LABELS, describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import React, { useState, useMemo } from 'react'
 import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams } from './aggressiveness'
+
+const formatInterval = (value) => formatDuration(value, 'interval')
+const formatBps = (value) => `${value}bps`
+const formatRaw = (value) => String(value)
+
+const PREVIEW_PARAMS = [
+  { key: 'kFactor', format: formatRaw },
+  { key: 'minIntervalMs', format: formatInterval },
+  { key: 'maxIntervalMs', format: formatInterval },
+  { key: 'orderStaleMs', format: formatInterval },
+  { key: 'entryOffsetBps', format: formatBps },
+  { key: 'entryOffsetUpBps', format: formatBps },
+  { key: 'entryOffsetDownBps', format: formatBps },
+  { key: 'cautionScale', format: formatRaw },
+  { key: 'trendScale', format: formatRaw },
+  { key: 'mergeProximityScale', format: formatRaw },
+]
 
 export default function AggressivenessControl({ config, exchange, pairQuery, onConfigUpdate, presets, presetsLoading = false, presetsError, retryPresets, addToast }) {
   const [updating, setUpdating] = useState(false)
@@ -111,13 +129,18 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
               name="aggressiveness"
               type="button"
               onClick={() => setPreviewLevel(level.id)}
+              aria-current={isActive ? 'true' : undefined}
               aria-pressed={previewLevel === level.id}
               disabled={updating || !presets}
               className={`min-w-11 min-h-11 w-full px-2 py-1.5 text-xs font-medium rounded border transition-all ${
                 isActive ? classes.active : classes.inactive
               } ${previewLevel === level.id && !isActive ? 'underline underline-offset-4 text-white border-gray-300' : ''} ${updating ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
             >
-              {level.label}
+              <span className="inline-flex flex-wrap items-center justify-center gap-1">
+                {isActive && <Check size={12} className="shrink-0" />}
+                <span>{level.label}</span>
+                {isActive && <span className="text-2xs uppercase tracking-wide opacity-90">Active</span>}
+              </span>
             </button>
           )
         })}
@@ -127,66 +150,23 @@ export default function AggressivenessControl({ config, exchange, pairQuery, onC
       {previewParams && (
         <div className="bg-gray-900 rounded-sm p-2 text-xs">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-1">
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.kFactor}</span>
-              <span className={config?.kFactor !== previewParams.kFactor ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.kFactor}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.minIntervalMs}</span>
-              <span className={config?.minIntervalMs !== previewParams.minIntervalMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatDuration(previewParams.minIntervalMs, 'interval')}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.maxIntervalMs}</span>
-              <span className={config?.maxIntervalMs !== previewParams.maxIntervalMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatDuration(previewParams.maxIntervalMs, 'interval')}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.orderStaleMs}</span>
-              <span className={config?.orderStaleMs !== previewParams.orderStaleMs ? 'text-yellow-400' : 'text-gray-300'}>
-                {formatDuration(previewParams.orderStaleMs, 'interval')}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetBps}</span>
-              <span className={config?.entryOffsetBps !== previewParams.entryOffsetBps ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.entryOffsetBps}bps
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetUpBps}</span>
-              <span className={config?.entryOffsetUpBps !== previewParams.entryOffsetUpBps ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.entryOffsetUpBps}bps
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.entryOffsetDownBps}</span>
-              <span className={config?.entryOffsetDownBps !== previewParams.entryOffsetDownBps ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.entryOffsetDownBps}bps
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.cautionScale}</span>
-              <span className={config?.cautionScale !== previewParams.cautionScale ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.cautionScale}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.trendScale}</span>
-              <span className={config?.trendScale !== previewParams.trendScale ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.trendScale}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-gray-400">{CONFIG_FIELD_LABELS.mergeProximityScale}</span>
-              <span className={config?.mergeProximityScale !== previewParams.mergeProximityScale ? 'text-yellow-400' : 'text-gray-300'}>
-                {previewParams.mergeProximityScale}
-              </span>
-            </div>
+            {PREVIEW_PARAMS.map(({ key, format }) => {
+              const currentVal = config?.[key]
+              const previewVal = previewParams[key]
+              const isChanged = currentVal !== previewVal
+              const formattedPreview = format(previewVal)
+              const displayValue = isChanged
+                ? (currentVal != null ? `${format(currentVal)} → ${formattedPreview}` : `${formattedPreview} (Changed)`)
+                : formattedPreview
+              return (
+                <div key={key} className="flex justify-between gap-2">
+                  <span className="text-gray-400">{CONFIG_FIELD_LABELS[key]}</span>
+                  <span className={isChanged ? 'text-yellow-400 font-medium' : 'text-gray-300'}>
+                    {displayValue}
+                  </span>
+                </div>
+              )
+            })}
           </div>
           {canApply && autoFollowOn && (
             <div className="mt-2 text-yellow-400">Applying a level turns Auto-follow off.</div>

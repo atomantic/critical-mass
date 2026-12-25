@@ -303,7 +303,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               </svg>
               <span>Coinbase Advanced API Required</span>
             </div>
-            <p className="mb-2 text-amber-200/90">{config.notice}</p>
+            <p className="mb-2 text-amber-200">{config.notice}</p>
             {config.portalUrl && (
               <a
                 href={config.portalUrl}

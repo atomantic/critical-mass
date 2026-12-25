@@ -24,7 +24,7 @@ describe('ClosedFundCard layout', () => {
   it('keeps cycles, P&L and Closed text visible', () => {
     const html = render({ exchange: 'gemini', pair: 'BTCUSD', cyclesCompleted: 3, realizedPnL: -5 })
     assert.match(html, /3 cycles/)
-    assert.match(html, /text-red-500/)
+    assert.match(html, /text-red-400/)
     assert.match(html, />Closed</)
   })
 })

@@ -45,6 +45,8 @@ const CONTRAST_PATTERNS = [
   'text-gray-(500|600)',
   'placeholder-gray-(500|600)',
   'bg-(green|yellow|red)-600',
+  'text-red-500',
+  'text-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+\\/[0-9]+',
 ];
 // ESLint replaces rule options across config blocks instead of merging them, so the
 // .jsx block repeats INTERVAL_SELECTORS and adds the class-string selectors. The

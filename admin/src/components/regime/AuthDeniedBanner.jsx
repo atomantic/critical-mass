@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import React from 'react'
 
 function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
@@ -16,7 +17,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
                 The exchange rejected the API key (commonly the server IP is not on the key's allowlist). New orders are halted; existing orders are left untouched. Allowlist the IP, then resume — the engine also auto-resumes once an API call succeeds again.
               </div>
               {health.reason && (
-                <div className="text-red-400/80 text-2xs mt-1 font-mono break-all">{health.reason}</div>
+                <div className={`${DARK_TEXT_TOKENS.redDetail} text-2xs mt-1 font-mono break-all`}>{health.reason}</div>
               )}
             </div>
           </div>

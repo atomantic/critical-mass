@@ -1,5 +1,6 @@
 import { memo, useMemo, useState, useSyncExternalStore } from 'react'
 import Button from '../ui/Button'
+import { AlertTriangle } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
 import VolumeRenderer from '../charts/VolumeRenderer'
@@ -17,6 +18,10 @@ const SERIES = [
   { dataKey: 'indexValue', name: 'Index (proxy)', stroke: colors.yellow, strokeWidth: 1 },
   // Transparent: the candles draw the price, this only feeds the tooltip.
   { dataKey: 'close', name: 'Coinbase', stroke: 'transparent' },
+]
+const VOLUME_SERIES = [
+  { dataKey: 'buyVolume', name: 'Buy', stroke: 'transparent' },
+  { dataKey: 'sellVolume', name: 'Sell', stroke: 'transparent' },
 ]
 const MAIN_MARGIN = { top: 5, right: 5, bottom: 0, left: 5 }
 const VOLUME_MARGIN = { top: 2, right: 5, bottom: 0, left: 5 }
@@ -71,6 +76,12 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
     contentStyle: BTC_TOOLTIP_STYLE,
     labelStyle: { color: '#9ca3af' },
     formatter: (value, name) => [formatBTCPrice(value), name],
+  }), [slots])
+  const volumeTooltip = useMemo(() => ({
+    labelFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''),
+    contentStyle: BTC_TOOLTIP_STYLE,
+    labelStyle: { color: '#9ca3af' },
+    formatter: (value, name) => [`${Number(value).toFixed(4)} BTC`, name],
   }), [slots])
   // ReferenceLine itself draws nothing for a level outside the axis.
   const referenceLines = useMemo(() => floor == null ? [] : [
@@ -175,7 +186,8 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
       />
       <CartesianChart
         ariaLabel={`BTC ${interval}s volume chart`}
-        data={slots} height={60} margin={VOLUME_MARGIN} xAxis={VOLUME_X_AXIS} yAxes={volumeYAxes} underlay={<VolumeRenderer data={slots} />}
+        data={slots} height={60} margin={VOLUME_MARGIN} xAxis={VOLUME_X_AXIS} yAxes={volumeYAxes}
+        tooltip={volumeTooltip} series={VOLUME_SERIES} underlay={<VolumeRenderer data={slots} />}
         dataAlternative={volumeDataAlternative}
       />
     </>
@@ -235,7 +247,11 @@ function SecondChart({ contract, held }) {
           {usd0(price)}{moves[10] !== null && (moves[10] < 0 ? ' ▼' : ' ▲')}
         </span>
         <span data-testid="second-moves" className="text-gray-300">{MOVE_SECONDS.map(s => `${s}s ${signed(moves[s])}`).join(' ')}</span>
-        <span data-testid="second-index" className={indexStale ? 'text-red-400' : 'text-yellow-500'}>Index {usd0(indexValue)} (proxy) gap {signed(gap)}</span>
+        <span data-testid="second-index" className={`inline-flex items-center gap-1 ${indexStale ? 'text-red-400' : 'text-yellow-500'}`}>
+          {indexStale && <AlertTriangle size={12} className="shrink-0" />}
+          <span>Index {usd0(indexValue)} (proxy) gap {signed(gap)}</span>
+          {indexStale && <span className="font-semibold uppercase tracking-wide"> · stale</span>}
+        </span>
       </div>
 
       {error && <div role="alert" className="text-red-400 text-xs mb-2">1-second feed: {error}</div>}

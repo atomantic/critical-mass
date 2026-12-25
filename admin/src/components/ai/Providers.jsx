@@ -1,6 +1,7 @@
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
+import StatusBadge from '../ui/StatusBadge'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
@@ -286,22 +287,20 @@ export default function AIProviders() {
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold text-white">{provider.name}</h2>
-                  <span className={`text-xs px-2 py-0.5 rounded ${
-                    provider.type === 'cli' ? 'bg-blue-500/20 text-blue-400' : 'bg-purple-500/20 text-purple-400'
-                  }`}>
+                  <StatusBadge tone={provider.type === 'cli' ? 'info' : 'dryRun'} appearance="soft">
                     {PROVIDER_TYPES[provider.type] || provider.type}
-                  </span>
+                  </StatusBadge>
                   {provider.id === activeProviderId && (
-                    <span className="text-xs px-2 py-0.5 rounded-sm bg-indigo-500/20 text-indigo-400">DEFAULT</span>
+                    <StatusBadge tone="indigo" appearance="soft">DEFAULT</StatusBadge>
                   )}
                   {provider.type === 'cli' && (
-                    <span className="text-xs px-2 py-0.5 rounded-sm bg-yellow-500/20 text-yellow-300">UNAVAILABLE</span>
+                    <StatusBadge tone="draining" appearance="soft">UNAVAILABLE</StatusBadge>
                   )}
                   {provider.type === 'api' && !provider.enabled && (
-                    <span className="text-xs px-2 py-0.5 rounded-sm bg-gray-500/20 text-gray-400">DISABLED</span>
+                    <StatusBadge tone="stopped" appearance="soft">DISABLED</StatusBadge>
                   )}
                   {provider.type === 'api' && !provider.apiKey && !isLocalEndpoint(provider.endpoint) && (
-                    <span className="text-xs px-2 py-0.5 rounded-sm bg-red-500/20 text-red-300">No key</span>
+                    <StatusBadge tone="closed" appearance="soft">No key</StatusBadge>
                   )}
                 </div>
 

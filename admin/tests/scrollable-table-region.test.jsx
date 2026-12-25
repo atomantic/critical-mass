@@ -426,7 +426,7 @@ describe('Retrofitted table views and semantic table markup', () => {
     expect(region.className).toContain('overflow-y-auto')
     const table = within(region).getByRole('table', { name: 'Buys in split preview' })
     const headers = [...table.querySelectorAll('thead th')]
-    expect(headers.map((th) => th.textContent)).toEqual(['Price', 'Size (BTC)', 'Cost'])
+    expect(headers.map((th) => th.textContent)).toEqual(['Price', 'Size (BTC)', 'Cost', 'Target'])
     for (const th of headers) {
       expect(th.getAttribute('scope')).toBe('col')
     }

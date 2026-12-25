@@ -36,8 +36,8 @@ it.each(['503', 'network', 'malformed', 'unreadable', 'empty'])('rejects an inco
 it('keeps a visible global warning for the 501st active alert when its page fails, then recovers on Retry', async () => {
   let down = true
   mockApi([
-    'GET /api/sentinel/alerts',
-    'GET /api/sentinel/alerts?offset=500',
+    'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning',
+    'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning&offset=500',
     'GET /api/sentinel/status',
   ], async url => {
     if (url.endsWith('/status')) return ok({ criticalAlerts: 1, warningAlerts: 0 })

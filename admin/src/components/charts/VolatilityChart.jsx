@@ -1,7 +1,8 @@
 import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, timeScale } from '../../lib/chart-math'
-import { priceTickFormatter, solidAxis } from './chartUtils'
+import { AXIS_STROKE, priceTickFormatter, solidAxis } from './chartUtils'
+import { CHART_CONTRAST } from './chartStyles'
 import { regimeZones } from './chartSeries'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
@@ -26,13 +27,12 @@ const REGIME_COLORS = {
   TREND: 'rgba(239, 68, 68, 0.1)',
 }
 
-const AXIS_GRAY = '#6b7280'
 const VOL_AMBER = '#f59e0b'
 const formatHourMinute = formatTime('%H:%M')
 const LEGEND_ITEMS = [
-  { label: 'ATR 1m', color: '#3b82f6' },
-  { label: 'ATR 5m', color: '#8b5cf6' },
-  { label: 'Real Vol', color: VOL_AMBER, dashed: true },
+  { label: 'ATR 1m', color: '#3b82f6', dashArray: undefined },
+  { label: 'ATR 5m', color: '#8b5cf6', dashArray: '8,3' },
+  { label: 'Real Vol', color: VOL_AMBER, dashArray: '4,2' },
 ]
 
 /**
@@ -164,11 +164,11 @@ function VolatilityChart({
               <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
             ))}
             {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
-            {!isUsdQuote(quoteCurrency) && <text x={-chart.margin.left} y={-8} fill="#9ca3af" fontSize="10px">ATR ({quoteLabel})</text>}
+            {!isUsdQuote(quoteCurrency) && <text x={-chart.margin.left} y={-8} fill={CHART_CONTRAST.axisText} fontSize="10px">ATR ({quoteLabel})</text>}
             <path d={chart.atr5mArea} fill="rgba(139, 92, 246, 0.2)" />
             <path d={chart.atr1mArea} fill="rgba(59, 130, 246, 0.3)" />
             <path d={chart.atr1mLine} fill="none" stroke="#3b82f6" strokeWidth={2} />
-            <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} />
+            <path d={chart.atr5mLine} fill="none" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="8,3" />
             <path d={chart.volLine} fill="none" stroke={VOL_AMBER} strokeWidth={1.5} strokeDasharray="4,2" />
             {Boolean(chart.baseline) && (
               <line
@@ -188,9 +188,9 @@ function VolatilityChart({
               scale={chart.xScale}
               ticks={chart.xScale.ticks(6)}
               format={formatHourMinute}
-              {...solidAxis(AXIS_GRAY)}
+              {...solidAxis(AXIS_STROKE)}
             />
-            <Axis orient="left" scale={chart.yAtr} ticks={chart.yAtr.ticks(5)} format={formatTick} {...solidAxis(AXIS_GRAY)} />
+            <Axis orient="left" scale={chart.yAtr} ticks={chart.yAtr.ticks(5)} format={formatTick} {...solidAxis(AXIS_STROKE)} />
             <Axis
               orient="right"
               transform={`translate(${chart.innerWidth},0)`}
@@ -204,8 +204,8 @@ function VolatilityChart({
               <rect x={-4} y={-8} width={75} height={50} fill="rgba(31, 41, 55, 0.9)" rx={4} />
               {LEGEND_ITEMS.map((item, i) => (
                 <g key={item.label} transform={`translate(0, ${i * 14})`}>
-                  <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashed ? '4,2' : 'none'} />
-                  <text x={20} y={4} fill="#9ca3af" fontSize="10px">{item.label}</text>
+                  <line x1={0} x2={16} y1={0} y2={0} stroke={item.color} strokeWidth={2} strokeDasharray={item.dashArray ?? 'none'} />
+                  <text x={20} y={4} fill={CHART_CONTRAST.axisText} fontSize="10px">{item.label}</text>
                 </g>
               ))}
             </g>

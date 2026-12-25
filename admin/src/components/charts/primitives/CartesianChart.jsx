@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, pointScale } from '../../../lib/chart-math'
 import ChartDataAlternative from '../ChartDataAlternative'
+import { AXIS_STROKE } from '../chartUtils'
 import { Axis } from './Axis'
 import { ChartContext } from './chartContext'
 import { ClipRect, Grid } from './Grid'
@@ -15,7 +16,6 @@ const X_AXIS_HEIGHT = 30
 const Y_AXIS_WIDTH = 60
 // Legend height assumed until the wrapped legend has been measured.
 const LEGEND_HEIGHT = 24
-const AXIS_STROKE = '#666'
 const DEFAULT_COLOR = '#3182bd'
 const TICK_COUNT = 5
 const TICK_GAP = 5

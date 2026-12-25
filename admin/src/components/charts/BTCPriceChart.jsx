@@ -7,7 +7,7 @@ import useCandleData from '../../hooks/useCandleData'
 import { buildOverlayByBucket, buildBaseDisplayData, patchFormingOverlay } from './btcOverlayHelpers.mjs'
 import { AXIS_TICK, GRID } from './chartUtils'
 import { describeSeries, isNum, summarizeSeries } from './chartDataText'
-import { BTC_TOOLTIP_STYLE } from './chartStyles'
+import { BTC_TOOLTIP_STYLE, CHART_CONTRAST } from './chartStyles'
 import { CartesianChart } from './primitives/CartesianChart'
 import AtomokuCloudRenderer from './AtomokuCloudRenderer'
 import HeikinAshiRenderer from './HeikinAshiRenderer'
@@ -17,6 +17,17 @@ import SignalAnnotationRenderer from './SignalAnnotationRenderer'
 const EMPTY_ARRAY = []
 
 const MAIN_MARGIN = { top: 5, right: 5, bottom: 0, left: 5 }
+
+const SIGNAL_ACTION_LABELS = {
+  STRONG_BUY: 'OPEN',
+  BUY: 'OPEN',
+  OPEN: 'OPEN',
+  STRONG_SELL: 'CLOSE',
+  SELL: 'CLOSE',
+  CLOSE: 'CLOSE',
+}
+
+const getSignalAction = (signalChange) => (signalChange?.type ? SIGNAL_ACTION_LABELS[signalChange.type] ?? null : null)
 
 const SERIES_LABELS = {
   price: 'Price', bollingerUpper: 'BB Upper', bollingerLower: 'BB Lower',
@@ -28,8 +39,8 @@ const SERIES_LABELS = {
 
 const ATOMOKU_SERIES = [
   { dataKey: 'atomokuConv', stroke: '#0496ff', strokeWidth: 2, connectNulls: true },
-  { dataKey: 'atomokuBase', stroke: '#991515', strokeWidth: 2, connectNulls: true },
-  { dataKey: 'atomokuLead1', stroke: 'green', strokeWidth: 1, strokeDasharray: '4 3', connectNulls: true },
+  { dataKey: 'atomokuBase', stroke: CHART_CONTRAST.atomokuBaseStroke, strokeWidth: 2, connectNulls: true },
+  { dataKey: 'atomokuLead1', stroke: CHART_CONTRAST.atomokuLead1Stroke, strokeWidth: 1, strokeDasharray: '4 3', connectNulls: true },
   { dataKey: 'atomokuLead2', stroke: 'red', strokeWidth: 1, strokeDasharray: '4 3', connectNulls: true },
   { dataKey: 'atomokuLagging', stroke: '#459915', strokeWidth: 1, connectNulls: true },
 ]
@@ -179,9 +190,14 @@ function BTCPriceChart({
     const labels = { ...SERIES_LABELS }
     if (hasOverlay) labels.overlayPrice = overlayLabel
     return {
-      labelFormatter: index => displayData[index]?.label ?? '',
+      labelFormatter: index => {
+        const point = displayData[index]
+        if (!point) return ''
+        const signalLabel = getSignalAction(point.signalChange)
+        return signalLabel ? `${point.label ?? ''} · Signal: ${signalLabel}` : (point.label ?? '')
+      },
       contentStyle: BTC_TOOLTIP_STYLE,
-      labelStyle: { color: '#9ca3af' },
+      labelStyle: { color: CHART_CONTRAST.axisText },
       formatter: (value, name) => (value == null || value <= 0 ? [null, null] : [formatBTCPrice(value), labels[name] || name]),
     }
   }, [displayData, hasOverlay, overlayLabel])
@@ -224,6 +240,22 @@ function BTCPriceChart({
       const levels = referenceLines.map(ref => (ref.label ? `${ref.label} (${formatBTCPrice(ref.y)})` : formatBTCPrice(ref.y)))
       summary.push(`Reference levels: ${levels.join(', ')}.`)
     }
+    let openCount = 0
+    let closeCount = 0
+    for (const d of displayData) {
+      const sig = getSignalAction(d.signalChange)
+      if (sig === 'OPEN') openCount++
+      else if (sig === 'CLOSE') closeCount++
+    }
+    const signalCount = openCount + closeCount
+    const includeSignalColumn = Boolean(signalAnnotations?.length) || signalCount > 0
+    if (includeSignalColumn) {
+      summary.push(
+        signalCount > 0
+          ? `Signal changes: ${signalCount} (${openCount} OPEN, ${closeCount} CLOSE).`
+          : 'Signal changes: 0.',
+      )
+    }
     const overlayColumns = [
       ...(hasOverlay ? [{ key: 'overlayPrice', label: overlayLabel }] : []),
       ...(showVwap ? [{ key: 'vwap', label: SERIES_LABELS.vwap }] : []),
@@ -246,6 +278,7 @@ function BTCPriceChart({
       { key: 'high', label: 'High' },
       { key: 'low', label: 'Low' },
       { key: 'close', label: 'Close' },
+      ...(includeSignalColumn ? [{ key: 'signal', label: 'Signal' }] : []),
       ...overlayColumns,
     ]
     return {
@@ -262,6 +295,9 @@ function BTCPriceChart({
             low: formatPriceCell(d.low ?? d.haLow),
             close: formatPriceCell(d.price ?? d.haClose),
           }
+          if (includeSignalColumn) {
+            row.signal = getSignalAction(d.signalChange) ?? '—'
+          }
           for (const col of overlayColumns) {
             row[col.key] = formatPriceCell(d[col.key])
           }
@@ -269,7 +305,7 @@ function BTCPriceChart({
         },
       }],
     }
-  }, [displayData, defaultInterval, hasOverlay, overlayLabel, showVwap, showBollinger, showAtomoku, referenceLines])
+  }, [displayData, defaultInterval, hasOverlay, overlayLabel, showVwap, showBollinger, showAtomoku, referenceLines, signalAnnotations])
 
   return (
     <div className={`bg-gray-800 rounded-lg p-4 border border-gray-700 ${className || ''}`}>

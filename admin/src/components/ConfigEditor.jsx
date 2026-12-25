@@ -4,7 +4,7 @@ import LoadingState from './ui/LoadingState'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import SafeLink from './ui/SafeLink'
 import { SectionCard } from './ui/SectionCard'
-import { FormInput, inputClassName } from './ui/FormControls'
+import { FormFieldset, FormInput, inputClassName } from './ui/FormControls'
 import {
   VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard,
   RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard,
@@ -340,7 +340,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               Manage presets
             </SafeLink>
           </div>
-          <fieldset disabled={locked} className="min-w-0">
+          <FormFieldset legend="Aggressiveness presets" legendClassName="sr-only" disabled={locked}>
             <AggressivenessControl
               config={regimeConfig}
               exchange={exchange}
@@ -355,7 +355,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               retryPresets={retryPresets}
               addToast={addToast}
             />
-          </fieldset>
+          </FormFieldset>
         </div>
 
         {/* Horizontal four-tab bar + collapsed engine help toggle */}
@@ -414,7 +414,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         )}
 
         {/* Settings content: cross-tab search results OR four task-based tab panels */}
-        <fieldset disabled={locked} className="min-w-0">
+        <FormFieldset legend="Regime engine settings" legendClassName="sr-only" disabled={locked}>
           {trimmedSearch ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
@@ -510,7 +510,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               </div>
             </>
           )}
-        </fieldset>
+        </FormFieldset>
       </Card>
 
       {/* Warning - more compact */}

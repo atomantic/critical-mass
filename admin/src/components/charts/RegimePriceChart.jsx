@@ -1,7 +1,8 @@
 import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { memo, useId, useMemo } from 'react'
 import { areaPath, extent, formatTime, linePath, linearScale, max, min, timeScale } from '../../lib/chart-math'
-import { priceTickFormatter, solidAxis } from './chartUtils'
+import { AXIS_STROKE, priceTickFormatter, solidAxis } from './chartUtils'
+import { CHART_CONTRAST } from './chartStyles'
 import { regimeZones } from './chartSeries'
 import InfoTooltip from '../ui/InfoTooltip'
 import ChartDataAlternative from './ChartDataAlternative'
@@ -27,7 +28,6 @@ const REGIME_COLORS = {
   TREND: 'rgba(239, 68, 68, 0.08)',
 }
 
-const AXIS_GRAY = '#6b7280'
 const PRICE_BLUE = '#60a5fa'
 const formatHourMinute = formatTime('%H:%M')
 
@@ -172,7 +172,7 @@ function RegimePriceChart({
           'Anchor price: the reference price used to calculate ATR trigger bands')}
         {label(yScale(upperTrigger) - 4, '#22c55e', `+${kFactor}x ATR`,
           `Upper trigger: ${formatTick(upperTrigger)}${tickUnit} — price ${kFactor}× ATR above anchor signals bullish momentum`)}
-        {label(yScale(lowerTrigger) + 12, '#ef4444', `-${kFactor}x ATR`,
+        {label(yScale(lowerTrigger) + 12, CHART_CONTRAST.bearishText, `-${kFactor}x ATR`,
           `Lower trigger: ${formatTick(lowerTrigger)}${tickUnit} — price ${kFactor}× ATR below anchor signals bearish pressure`)}
       </>
     )
@@ -212,7 +212,7 @@ function RegimePriceChart({
               </clipPath>
             </defs>
             {/* Ticks are bare for non-USD quotes, so the axis names the currency. */}
-            {tickUnit && <text x={-chart.margin.left} y={-8} fill="#9ca3af" fontSize="10px">Price ({quoteLabel})</text>}
+            {tickUnit && <text x={-chart.margin.left} y={-8} fill={CHART_CONTRAST.axisText} fontSize="10px">Price ({quoteLabel})</text>}
             {chart.zones.map(({ mode, x, width }, i) => (
               <rect key={i} x={x} y={0} width={width} height={chart.innerHeight} fill={REGIME_COLORS[mode] || 'transparent'} />
             ))}
@@ -248,9 +248,9 @@ function RegimePriceChart({
               scale={chart.xScale}
               ticks={chart.xScale.ticks(6)}
               format={formatHourMinute}
-              {...solidAxis(AXIS_GRAY)}
+              {...solidAxis(AXIS_STROKE)}
             />
-            <Axis orient="left" scale={chart.yScale} ticks={chart.yScale.ticks(6)} format={formatTick} {...solidAxis(AXIS_GRAY)} />
+            <Axis orient="left" scale={chart.yScale} ticks={chart.yScale.ticks(6)} format={formatTick} {...solidAxis(AXIS_STROKE)} />
             <Axis
               orient="right"
               transform={`translate(${chart.innerWidth},0)`}

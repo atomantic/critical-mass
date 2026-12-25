@@ -69,7 +69,7 @@ describe('ToggleSwitch', () => {
     const track = button.firstElementChild
     const thumb = track.firstElementChild
     expect(tokens(track.className)).toContain('bg-gray-700')
-    expect(tokens(track.className)).toContain('border-gray-500')
+    expect(tokens(track.className)).toContain('border-gray-400')
     expect(tokens(thumb.className)).toContain('bg-white')
 
     rerender(<ToggleSwitch label="Auto mode" checked={true} onChange={() => {}} />)
@@ -99,6 +99,29 @@ describe('FormInput and FormSelect', () => {
     for (const c of ['w-full', 'min-h-11', 'font-mono', ...tokens(inputClassName('standard'))]) expect(input).toContain(c)
     const select = tokens(screen.getByLabelText('Pick').className)
     for (const c of ['w-full', 'min-h-11', ...tokens(inputClassName('compact'))]) expect(select).toContain(c)
+  })
+
+  it('supports layout="inline" for compact toolbar headers without forcing w-full', () => {
+    render(
+      <FormSelect
+        id="inline-filter"
+        label="Alert filter"
+        layout="inline"
+        value="all"
+        onChange={() => {}}
+        error="Invalid filter."
+        errorRole="alert"
+        options={[{ value: 'all', label: 'All' }, { value: 'critical', label: 'Critical' }]}
+      />,
+    )
+    const select = screen.getByLabelText('Alert filter')
+    const label = document.querySelector('label[for="inline-filter"]')
+    expect(label?.textContent).toBe('Alert filter')
+    expect(label?.parentElement?.className).toContain('flex')
+    expect(tokens(select.className)).not.toContain('w-full')
+    expect(select.getAttribute('aria-invalid')).toBe('true')
+    expect(select.getAttribute('aria-describedby')).toBe('inline-filter-error')
+    expect(screen.getByRole('alert').textContent).toBe('Invalid filter.')
   })
 })
 

@@ -3,29 +3,30 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import StatusBadge from '../ui/StatusBadge'
+import ToggleSwitch from '../ui/ToggleSwitch'
+import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import { CHECKBOX_TARGET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef } from 'react'
-import { DurationInput, FormInput, inputClassName } from '../ui/FormControls'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
-import { useOwnedResource } from '../../hooks/useOwnedResource'
-import { completePagedItems } from '../../utils/pagedList.mjs'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
+import { useSentinelContext } from './SentinelContext'
+import SentinelProvider from './SentinelProvider'
 import {
   sentinel as sentinelSection,
   SENTINEL_POLL_INTERVAL_BOUNDS,
   SENTINEL_MAX_ALERTS_BOUNDS,
 } from '../../../../shared/settings-sections.mjs'
-
-const TOUCH_BTN = 'min-h-11 min-w-11 shrink-0 inline-flex items-center justify-center'
 
 const SEVERITY_COLORS = {
   critical: 'bg-red-900/50 border-red-700 text-red-200',
@@ -59,7 +60,7 @@ function settingsDraft(config) {
 }
 
 function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErrorAt, aiLastSuccessAt }) {
-  const [error, setError] = useState('')
+  const [pollIntervalError, setPollIntervalError] = useState('')
   const saved = settingsDraft(config)
 
   const save = async (draft, baseline) => {
@@ -84,7 +85,7 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
 
   const { draft, setField, dirty, saving, reset, submit } = useDraftConfig({ saved, save })
   const edit = (key, value) => {
-    setError('')
+    if (key === 'pollIntervalMs') setPollIntervalError('')
     setField(key, value)
   }
 
@@ -95,10 +96,10 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
     if (interval !== saved.pollIntervalMs && (
       !Number.isInteger(interval) || interval < pollBounds.min || interval > pollBounds.max
     )) {
-      setError('Poll Interval must be between 1 minute and 24 hours.')
+      setPollIntervalError('Poll Interval must be between 1 minute and 24 hours.')
       return
     }
-    setError('')
+    setPollIntervalError('')
     return submit()
   }
 
@@ -115,11 +116,18 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
       )}
     >
       <form onSubmit={handleSubmit} className="pt-1">
-        <fieldset disabled={blocked || saving} className="min-w-0 space-y-4 disabled:opacity-70">
+        <FormFieldset
+          legend="Sentinel settings"
+          legendClassName="sr-only"
+          disabled={blocked || saving}
+          className="space-y-4 disabled:opacity-70"
+        >
           <div className="grid gap-3 sm:grid-cols-2">
             <DurationInput
               label="Poll Interval"
               hint="1 minute to 24 hours"
+              error={pollIntervalError}
+              errorRole="alert"
               value={draft.pollIntervalMs}
               onChange={value => edit('pollIntervalMs', value)}
             />
@@ -175,20 +183,30 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
             saving={saving}
             disabled={blocked}
             saveLabel="Save Settings"
-            onDiscard={() => { reset(); setError('') }}
+            onDiscard={() => { reset(); setPollIntervalError('') }}
             size="compact"
             touchTarget="always"
           />
-        </fieldset>
-        {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
+        </FormFieldset>
       </form>
     </CollapsibleSection>
   )
 }
 
-const SENTINEL_EVENTS = ['sentinel:alert', 'sentinel:status']
-
-export default function SentinelDashboard() {
+function SentinelDashboardContent() {
+  const {
+    status,
+    statusError,
+    reloadStatus: fetchStatus,
+    setStatus,
+    invalidateStatus,
+    allAlerts,
+    alertsError,
+    reloadAlerts: fetchAlerts,
+    setAlerts,
+    registerDashboard,
+    subscribeStatusData,
+  } = useSentinelContext()
   const connected = useRealtimeConnection()
   const [filter, setFilter] = useState('all')
   const [polling, setPolling] = useState(false)
@@ -209,40 +227,22 @@ export default function SentinelDashboard() {
   const [newFeedUrl, setNewFeedUrl] = useState('')
   const [dismissingIds, setDismissingIds] = useState(() => new Set())
 
-  const { data: status, error: statusError, reload: fetchStatus, setData: setStatus, invalidate: invalidateStatus } = useOwnedResource(async options => {
-    const result = await apiGet('/api/sentinel/status', options)
-    return { ...result, ok: result.ok && Array.isArray(result.data?.config?.feeds) }
-  }, {
-    key: '/api/sentinel/status',
-    events: SENTINEL_EVENTS,
-    rooms: ['sentinel'],
-    minIntervalMs: 2000,
-    errorMessage: 'Could not load Sentinel status.',
-    onData: data => {
-      confirmedConfig.current = data.config
-      if (configReadbackRequired.current) {
-        configReadbackRequired.current = false
-        setConfigUncertain(false)
-      }
-    },
-  })
-  // The severity filter is applied client-side, so changing it never refetches.
-  const alertsUrl = '/api/sentinel/alerts'
-  const { data: allAlerts, error: alertsError, reload: fetchAlerts, setData: setAlerts } = useOwnedResource(async options => {
-    const result = await apiGet(alertsUrl, options)
-    if (!result.ok || !Array.isArray(result.data?.items)) return { ...result, ok: false }
-    try {
-      return { ok: true, data: await completePagedItems(alertsUrl, result.data, options) }
-    } catch {
-      return { ok: false }
+  useLayoutEffect(() => registerDashboard(), [registerDashboard])
+
+  useEffect(() => {
+    if (status?.config && !configReadbackRequired.current) {
+      confirmedConfig.current = status.config
     }
-  }, {
-    key: alertsUrl,
-    events: SENTINEL_EVENTS,
-    rooms: ['sentinel'],
-    minIntervalMs: 2000,
-    errorMessage: 'Could not load alerts.',
-  })
+  }, [status])
+
+  useEffect(() => subscribeStatusData(data => {
+    confirmedConfig.current = data.config
+    if (configReadbackRequired.current) {
+      configReadbackRequired.current = false
+      setConfigUncertain(false)
+    }
+  }), [subscribeStatusData])
+
   const alerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
@@ -258,9 +258,17 @@ export default function SentinelDashboard() {
   const handleForcePoll = async () => {
     setPolling(true)
     try {
-      if (await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))) {
+      const pollData = await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))
+      if (pollData) {
         await fetchAlerts()
-        await fetchStatus()
+        const hasStatusFields = typeof pollData === 'object' && pollData !== null
+          && (typeof pollData.running === 'boolean' || typeof pollData.pollCount === 'number' || typeof pollData.totalAlerts === 'number')
+        if (status && hasStatusFields) {
+          const { success: _success, acquisition: _acquisition, config: _config, ...pollStatus } = pollData
+          setStatus(prev => (prev ? { ...prev, ...pollStatus, config: prev.config } : prev))
+        } else {
+          await fetchStatus()
+        }
       }
     } finally {
       setPolling(false)
@@ -364,14 +372,19 @@ export default function SentinelDashboard() {
 
   const requestClearAll = async () => {
     if (loadingClearCounts) return
-    setLoadingClearCounts(true)
     setConfirmationError('')
     // Clear deletes every severity, so count the unfiltered collection.
+    // Reuse loaded `allAlerts` when available and current; fall back to a fresh
+    // fetch if alerts are missing or the latest refresh failed.
+    if (Array.isArray(allAlerts) && !alertsError) {
+      setConfirmation({ kind: 'alerts', count: allAlerts.length, active: allAlerts.filter(alert => !alert.dismissed).length })
+      return
+    }
+    setLoadingClearCounts(true)
     try {
-      const { ok, data } = await apiGet('/api/sentinel/alerts')
-      if (!ok) throw new Error('Unable to load alerts. Please try again.')
-      const all = await completePagedItems('/api/sentinel/alerts', data)
-      setConfirmation({ kind: 'alerts', count: all.length, active: all.filter(alert => !alert.dismissed).length })
+      const refreshed = await fetchAlerts()
+      if (!Array.isArray(refreshed)) throw new Error('Unable to load alerts. Please try again.')
+      setConfirmation({ kind: 'alerts', count: refreshed.length, active: refreshed.filter(alert => !alert.dismissed).length })
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
     } finally {
@@ -484,20 +497,14 @@ export default function SentinelDashboard() {
         <div className="space-y-2 mb-4">
           {(status?.config?.feeds || []).map((feed, i) => (
             <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-              {/* eslint-disable-next-line no-restricted-syntax -- feed switch */}
-              <button
-                role="switch"
-                aria-checked={feed.enabled}
-                aria-label={`Enable ${feed.name} feed`}
-                onClick={() => handleToggleFeed(i)}
+              <ToggleSwitch
+                label={`Enable ${feed.name} feed`}
+                hideLabel
+                checked={feed.enabled}
+                onChange={() => handleToggleFeed(i)}
                 disabled={configWriteBlocked}
-                className={`${TOUCH_BTN}`}
-              >
-                {/* eslint-disable-next-line no-restricted-syntax -- toggle knob with no text */}
-                <span className={`block w-8 h-5 rounded-full relative transition-colors ${feed.enabled ? 'bg-green-600' : 'bg-gray-600'}`}>
-                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${feed.enabled ? 'left-3.5' : 'left-0.5'}`} />
-                </span>
-              </button>
+                colorOn="bg-green-700"
+              />
               <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
               {failedFeeds.get(feed.name) && (
                 <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
@@ -508,24 +515,24 @@ export default function SentinelDashboard() {
           ))}
         </div>
         <form
-          className="flex flex-col sm:flex-row gap-2"
+          className="flex flex-col sm:flex-row sm:items-end gap-2"
           onSubmit={e => { e.preventDefault(); handleAddFeed() }}
         >
-          <input
-            aria-label="Feed name"
+          <FormInput
+            label="Feed name"
             type="text"
             value={newFeedName}
-            onChange={e => setNewFeedName(e.target.value)}
+            onChange={setNewFeedName}
             placeholder="Feed name"
-            className={`${inputClassName('compact')} w-full min-w-0 sm:w-40`}
+            className="w-full min-w-0 sm:w-40"
           />
-          <input
-            aria-label="RSS feed URL"
+          <FormInput
+            label="RSS feed URL"
             type="text"
             value={newFeedUrl}
-            onChange={e => setNewFeedUrl(e.target.value)}
+            onChange={setNewFeedUrl}
             placeholder="RSS feed URL"
-            className={`${inputClassName('compact')} w-full min-w-0 sm:flex-1`}
+            className="w-full min-w-0 sm:flex-1"
           />
           <Button
             type="submit"
@@ -545,17 +552,18 @@ export default function SentinelDashboard() {
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-semibold text-white">Alerts</h2>
           <div className="flex items-center gap-2">
-            <select
-              aria-label="Alert filter"
+            <FormSelect
+              label="Alert filter"
+              layout="inline"
               value={filter}
-              onChange={e => setFilter(e.target.value)}
-              className={inputClassName('compact')}
-            >
-              <option value="all">All</option>
-              <option value="critical">Critical</option>
-              <option value="warning">Warning</option>
-              <option value="info">Info</option>
-            </select>
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'critical', label: 'Critical' },
+                { value: 'warning', label: 'Warning' },
+                { value: 'info', label: 'Info' },
+              ]}
+            />
             {allAlerts?.length > 0 && (
               <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
                 {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
@@ -585,7 +593,7 @@ export default function SentinelDashboard() {
             {alerts.map(alert => (
               <div
                 key={alert.id}
-                className={`rounded-lg p-4 border ${SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info} ${alert.dismissed ? 'opacity-50' : ''}`}
+                className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
@@ -593,6 +601,9 @@ export default function SentinelDashboard() {
                       <span className={`px-2 py-0.5 rounded-sm text-xs font-bold ${SEVERITY_BADGES[alert.severity] || SEVERITY_BADGES.info}`}>
                         {alert.severity?.toUpperCase()}
                       </span>
+                      {alert.dismissed && (
+                        <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
+                      )}
                       {alert.category && alert.category !== 'unknown' && (
                         <span className="px-2 py-0.5 rounded-sm text-xs bg-gray-700 text-gray-300">
                           {alert.category.replace(/_/g, ' ')}
@@ -608,7 +619,7 @@ export default function SentinelDashboard() {
                         </a>
                       ) : alert.title}
                     </h3>
-                    {alert.summary && <p className="text-sm opacity-80 mb-1">{alert.summary}</p>}
+                    {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
                     {alert.suggestedAction && (
                       <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
                     )}
@@ -638,4 +649,16 @@ export default function SentinelDashboard() {
       </Card>
     </div>
   )
+}
+
+export default function SentinelDashboard() {
+  const context = useSentinelContext()
+  if (!context) {
+    return (
+      <SentinelProvider isSentinelRoute>
+        <SentinelDashboardContent />
+      </SentinelProvider>
+    )
+  }
+  return <SentinelDashboardContent />
 }
