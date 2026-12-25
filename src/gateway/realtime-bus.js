@@ -69,6 +69,7 @@ const pathnameOf = (url) => {
  *   pingInterval?: number,
  *   pingTimeout?: number,
  *   maxPayload?: number,
+ *   maxFragments?: number,
  *   maxBufferedBytes?: number,
  *   log?: (level: string, message: string) => void,
  * }} [options]
@@ -82,6 +83,7 @@ const createRealtimeBus = ({
   pingInterval = PING_INTERVAL_MS,
   pingTimeout = PING_TIMEOUT_MS,
   maxPayload = MAX_CLIENT_PAYLOAD,
+  maxFragments,
   maxBufferedBytes = MAX_BUFFERED_BYTES,
   log = () => {},
 } = {}) => {
@@ -375,7 +377,7 @@ const createRealtimeBus = ({
       .then((allowed) => {
         if (refusing()) return refuseUpgrade(socket, 503);
         if (!allowed || revision !== credentialRevision) return refuseUpgrade(socket, 401);
-        acceptUpgrade(req, socket, head, { maxPayload }, (connection) => register(connection, req));
+        acceptUpgrade(req, socket, head, { maxPayload, maxFragments }, (connection) => register(connection, req));
       }, (err) => {
         // Rate-limited or busy credential checks carry their HTTP status.
         const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 401;
