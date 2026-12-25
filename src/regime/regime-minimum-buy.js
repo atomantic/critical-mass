@@ -119,7 +119,7 @@ const createMinimumBuy = ({
    * @returns {Held | {sizeUsdc: number}}
    */
   const judge = (window, position, now) => {
-    const { ask } = ctx.marketState;
+    const { bid, ask, lastPrice } = ctx.marketState;
     /** @param {string|null} why @returns {Held} */
     const blocked = (why) => ({ hold: 'blocked', why: String(why) });
 
@@ -132,6 +132,12 @@ const createMinimumBuy = ({
     if (!health.allowed) return blocked(health.reason);
     const tail = tailEvents.canPlaceEntry(position.cycleBuys);
     if (!tail.allowed) return blocked(tail.reason);
+    // The monitor lets one evaluation through whenever a spread pause runs out,
+    // and holds only later buys after a flash move. Both are harmless to a bid,
+    // but this buy pays the ask. A missing or crossed quote fails here too.
+    const spreadBps = ((ask - bid) / lastPrice) * 10_000;
+    if (!(bid > 0 && spreadBps >= 0 && spreadBps <= config.maxSpreadBps)) return blocked('the spread is too wide or unknown');
+    if (tailEvents.isScalingDisabled().disabled) return blocked('the price has just moved sharply');
     if (!regimeDetector.allowsEntries()) return blocked('the market regime allows no buys');
     if (!allowsMacroEntries() || !(planReactiveEntry().request.sizeUsdc > 0)) {
       return blocked('the market regime or the capital cap leaves a normal buy no size');

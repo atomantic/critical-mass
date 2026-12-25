@@ -19,6 +19,7 @@ const { recordFilledBuy } = require('../src/regime/minimum-buy-rules');
 const { NO_CASH_PACING } = require('../src/regime/aggressiveness-controller');
 const { createPositionSizer } = require('../src/regime/position-sizer');
 const { createRiskManager } = require('../src/regime/risk-manager');
+const { createTailEventsMonitor } = require('../src/regime/tail-events');
 const { ENTRY_REJECTION_COOLDOWN_MS } = require('../src/regime/regime-entry');
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { LIFECYCLE } = require('../src/regime/regime-state-store');
@@ -67,8 +68,9 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
     minOrderSizeUsdc: 1, maxOpenOrders: 50, minBuyEnabled: true, minBuyUsdc: 100, minBuyIntervalMs: HOUR, ...configOver,
   };
   const riskManager = createRiskManager('coinbase', /** @type {any} */ (config), 'BTC-USD');
+  const flashMove = { disabled: false };
   const fund = make({ config, riskManager, positionSizer: createPositionSizer('coinbase', /** @type {any} */ (config)),
-    tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: false }) }, ...deps });
+    tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => flashMove }, ...deps });
   const { api, calls, positionState, live } = fund;
   const startedAt = Date.now() - minutesIn * MINUTE;
   Object.assign(positionState, { minimumBuy: { startedAt, boughtUsdc, lastBuyAt: null }, recentBuys: [], lastEntryTime: bids ? 0 : Date.now() });
@@ -116,7 +118,30 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
   const orderCalls = () => calls.filter((call) => ['cancelAllEntries', 'placeTakerBuy', 'placeEntryBid'].includes(call));
   const tick = () => api.evaluateEntryTrigger();
   const minimumBuy = () => api.getEntryGate().minimumBuy;
-  return { ...fund, clock, config, riskManager, startedAt, counts, takerBuys, normalBids, exchange, rest, unrest, orderCalls, tick, minimumBuy };
+  return { ...fund, clock, config, riskManager, flashMove, startedAt, counts, takerBuys, normalBids, exchange, rest, unrest, orderCalls, tick, minimumBuy };
+};
+
+/**
+ * `startFund` behind the real tail-event monitor. `quote` is one market tick:
+ * as in the engine, the monitor sees it before the entry evaluation does.
+ * @param {import('node:test').TestContext} t
+ * @param {Parameters<typeof startFund>[1]} options
+ */
+const startWatchedFund = (t, options) => {
+  const tailEvents = createTailEventsMonitor('coinbase', REGIME_DEFAULTS);
+  t.after(() => tailEvents.cleanup());
+  const fund = startFund(t, { ...options, deps: { tailEvents } });
+  /** @type {number[]} */
+  const paid = [];
+  const { onTakerBuy } = fund.exchange;
+  fund.exchange.onTakerBuy = (sizeUsdc, bestAsk, sent) => { paid.push(bestAsk); return onTakerBuy(sizeUsdc, bestAsk, sent); };
+  const quote = async (bid, ask) => {
+    const price = (bid + ask) / 2;
+    Object.assign(fund.live.marketState, { bid, ask, lastPrice: price });
+    tailEvents.processTicker({ price, bid, ask }, 1);
+    await fund.tick();
+  };
+  return { ...fund, paid, quote };
 };
 
 describe('a due minimum buy', () => {
@@ -253,7 +278,7 @@ describe('a due minimum buy', () => {
     const { tick, live, exchange, takerBuys } = startFund(t);
     const asks = [];
     exchange.onTakerBuy = async (_size, bestAsk) => { asks.push(bestAsk); return { success: false, pending: true }; };
-    live.adapter = { getAccountBalance: async () => { live.marketState.ask = 101; return { available: 50 }; } };
+    live.adapter = { getAccountBalance: async () => { Object.assign(live.marketState, { bid: 100.9, ask: 101 }); return { available: 50 }; } };
     await tick();
     assert.deepEqual(asks, [101]);
     assert.ok(takerBuys[0] < 50 && takerBuys[0] > 49, `trimmed to the wallet less fees: ${takerBuys[0]}`);
@@ -343,6 +368,11 @@ const body = { id: 'body-1', avgPrice: 100, assetQty: 1, costBasis: 100, sourceO
 const HOLDS = {
   'SAFE mode': { hold: 'blocked', options: { deps: { healthMonitor: { canPlaceEntry: () => ({ allowed: false, reason: 'system_safe' }) } } } },
   'a spread pause': { hold: 'blocked', options: { deps: { tailEvents: { canPlaceEntry: () => ({ allowed: false, reason: 'spread_pause' }), isScalingDisabled: () => ({ disabled: false }) } } } },
+  'a spread wider than the limit': { hold: 'blocked', arrange: ({ live }) => { live.marketState.bid = 99; } },
+  'a bid above the ask': { hold: 'blocked', arrange: ({ live }) => { live.marketState.bid = 100.5; } },
+  'a missing bid, whatever spread is allowed': { hold: 'blocked', options: { config: { maxSpreadBps: 10_000 } }, arrange: ({ live }) => { Object.assign(live.marketState, { bid: 0, lastPrice: 200 }); } },
+  'a missing last price': { hold: 'blocked', arrange: ({ live }) => { live.marketState.lastPrice = NaN; } },
+  'a flash move on a flat fund': { hold: 'blocked', arrange: ({ flashMove }) => { flashMove.disabled = true; } },
   'a regime that takes no entries': { hold: 'blocked', options: { deps: { regimeDetector: { allowsEntries: () => false, getMode: () => 'HARVEST' } } } },
   'a drawdown pause': { hold: 'blocked', arrange: ({ riskManager }) => riskManager.restoreState({ isDrawdownPaused: true, drawdownPausedAt: Date.now(), maxDrawdownSeen: 30, peakEquity: 100, capitalBase: 100 }) },
   'the capital cap': { hold: 'blocked', arrange: ({ positionState }) => { positionState.totalCostBasis = 10_000; } },
@@ -401,6 +431,45 @@ describe('a due minimum buy that is held places nothing and keeps the resting bi
     });
   }
 
+  it('goes out at exactly the widest spread allowed', async (t) => {
+    const { tick, live, takerBuys } = startFund(t);
+    Object.assign(live.marketState, { bid: 99.75, ask: 100.25, lastPrice: 100 }); // 50 bps
+    await tick();
+    assert.deepEqual(takerBuys, [100]);
+  });
+
+  it('never pays across a wide spread, also when the spread pause runs out', async (t) => {
+    const { quote, clock, paid, orderCalls, minimumBuy, logs } = startWatchedFund(t, { restingUsdc: 60, config: { minBuyIntervalMs: 5 * MINUTE } });
+    for (let second = 0; second < 17 * 60; second++) {
+      await quote(98.5, 101.5);
+      await clock.advance(1000);
+    }
+    assert.deepEqual(paid, []);
+    assert.deepEqual(orderCalls(), [], 'and the resting bid stays');
+    assert.equal(minimumBuy()?.hold, 'blocked');
+    assert.ok(logs.filter(([, line]) => line.includes('Minimum buy')).length <= 2, 'the pause and the spread are each logged once');
+    for (let second = 0; second < 6 * 60 && paid.length === 0; second++) {
+      await quote(99.95, 100.05);
+      await clock.advance(1000);
+    }
+    assert.deepEqual(paid, [100.05], 'bought once the spread is normal and the last pause is over');
+  });
+
+  it('does not buy into a sudden price move on a flat fund, until its pause is over', async (t) => {
+    const { quote, clock, paid, orderCalls, minimumBuy, positionState } = startWatchedFund(t, { restingUsdc: 60, minutesIn: 59 });
+    await quote(99.99, 100.01);
+    await clock.advance(MINUTE);
+    assert.equal(positionState.cycleBuys, 0);
+    for (let second = 0; second < 10 * 60; second++) {
+      await quote(111.99, 112.01); // 12 times the ATR on the first of these ticks
+      assert.deepEqual(orderCalls(), [], `after ${second} s`);
+      await clock.advance(1000);
+    }
+    assert.equal(minimumBuy()?.hold, 'blocked');
+    await quote(111.99, 112.01);
+    assert.deepEqual(paid, [112.01]);
+  });
+
   it('goes out on the next tick once the hold clears', async (t) => {
     let paused = true;
     const { tick, takerBuys, minimumBuy } = startFund(t, {
@@ -419,7 +488,8 @@ describe('a due minimum buy that is held places nothing and keeps the resting bi
     positionState.celestialBodies = /** @type {any} */ ([body]);
     const holds = new Set();
     for (let i = 0; i < 20; i++) {
-      live.marketState.ask = i % 2 ? 100.9 : 101.1; // in and out of the 1% gap above 100
+      const ask = i % 2 ? 100.9 : 101.1; // in and out of the 1% gap above 100
+      Object.assign(live.marketState, { bid: ask - 0.1, ask });
       await tick();
       holds.add(minimumBuy()?.hold);
     }
@@ -521,6 +591,8 @@ describe('what can change while a minimum buy waits on the exchange', () => {
     ['the fund stops taking entries', (_fund, admission) => { admission.open = false; }],
     ['the macro regime pauses entries', ({ live }) => { live.macroRegime = /** @type {any} */ ({ getMultipliers: () => ({ sizeMult: 0, tpMult: 1, offsetMult: 1 }), getMode: () => 'MARKDOWN' }); }],
     ['a merge or reconcile starts', ({ locks }) => { locks._test.setReconcileInProgress(true); }],
+    ['the spread widens', ({ live }) => { live.marketState.bid = 99; }],
+    ['the price jumps', ({ flashMove }) => { flashMove.disabled = true; }],
     ['a take-profit is being placed', ({ tpPlacementInFlight }) => { tpPlacementInFlight.add('body-1'); }],
     ['a ladder rung starts resting', ({ counts }) => { counts.ladderEntries = 1; }],
     ['a ladder is being placed', ({ locks }) => { locks.withLadderLock(() => new Promise(() => {})); }],
