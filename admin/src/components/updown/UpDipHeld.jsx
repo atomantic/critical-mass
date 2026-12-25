@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
@@ -48,7 +49,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   return (
     <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mt-3 text-xs">
       <div className="text-gray-400 text-2xs mb-1">Your contract</div>
-      {error && <div role="alert" className="text-red-400 mb-1">{error}</div>}
+      {error && <StatusAlert tone="error" variant="inline" className="mb-1">{error}</StatusAlert>}
       {held ? (
         <div data-testid="up-dip-held">
           <div className={`border rounded-sm px-2 py-1 mb-1 ${ACTION_STYLE[held.decision.action] || 'text-gray-300 border-gray-600'}`}>

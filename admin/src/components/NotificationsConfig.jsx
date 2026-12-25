@@ -1,12 +1,11 @@
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
-import SaveBar from './ui/SaveBar'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
@@ -17,7 +16,7 @@ import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
 import { notifications } from '../../../shared/settings-sections.mjs'
-import { formatDurationBound, validateFields } from '../utils/formValidation.mjs'
+import { formatDurationBound, validateFields, validateNumericField } from '../utils/formValidation.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
@@ -76,12 +75,23 @@ function NotificationsConfig() {
   useRealtimeRefresh({ onRefresh: reload })
   const savedConfig = useMemo(() => data && { ...data, rawToken: '' }, [data])
 
-  const saveConfig = async ({ rawToken, ...config }) => {
+  const saveConfig = async ({ rawToken, ...config }, baseline) => {
     const events = Object.fromEntries(
       Object.entries(config.events || {}).filter(([key]) => !LEGACY_NOTIFICATION_EVENT_KEYS.includes(key)),
     )
     const { botToken: _maskedToken, ...telegram } = config.telegram || {}
-    const payload = { ...config, events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
+    let quietHours = config.quietHours
+    if (quietHours && !quietHours.enabled) {
+      const fallback = baseline?.quietHours ?? savedConfig?.quietHours
+      quietHours = {
+        ...quietHours,
+        ...(quietHours.start !== undefined && validateNumericField(quietHours.start, QUIET_HOURS.start) && fallback?.start !== undefined
+          ? { start: fallback.start } : {}),
+        ...(quietHours.end !== undefined && validateNumericField(quietHours.end, QUIET_HOURS.end) && fallback?.end !== undefined
+          ? { end: fallback.end } : {}),
+      }
+    }
+    const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
     const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
     if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
@@ -123,47 +133,42 @@ function NotificationsConfig() {
   // never swaps loaded settings out.
   if (!config && error) {
     return (
-      <>
-        <PageHeader title="Telegram Notifications" />
+      <SettingsPageLayout title="Telegram Notifications">
         <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
-      </>
+      </SettingsPageLayout>
     )
   }
 
   if (!config) {
     return (
-      <>
-        <PageHeader title="Telegram Notifications" />
+      <SettingsPageLayout title="Telegram Notifications">
         <div className="flex items-center justify-center h-32">
           <LoadingState />
         </div>
-      </>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="space-y-6">
-      {/* Status banner + actions */}
-      <PageHeader
-        title="Telegram Notifications"
-        actions={<>
-          {stats && (
-            <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
-              {stats.isRunning ? 'Running' : 'Stopped'}
-            </StatusBadge>
-          )}
-          <Button
-            onClick={handleTest}
-            disabled={testing || saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
-            title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
-            variant="secondary" size="md" className="font-medium"
-          >
-            {testing ? 'Sending...' : 'Send Test'}
-          </Button>
-        </>}
-      />
-
-      {error && (
+    <SettingsPageLayout
+      title="Telegram Notifications"
+      actions={<>
+        {stats && (
+          <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
+            {stats.isRunning ? 'Running' : 'Stopped'}
+          </StatusBadge>
+        )}
+        <Button
+          onClick={handleTest}
+          loading={testing}
+          disabled={saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
+          title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
+          variant="secondary" size="md" className="font-medium"
+        >
+          Send Test
+        </Button>
+      </>}
+      alert={error && (
         <StatusAlert
           tone="warning"
           action={
@@ -179,6 +184,14 @@ function NotificationsConfig() {
           Settings may be out of date: {error}
         </StatusAlert>
       )}
+      saveBar={{
+        dirty,
+        saving,
+        saveDisabled: hasValidationErrors,
+        onSave: handleSave,
+        onDiscard: reset,
+      }}
+    >
 
       {/* Stats bar */}
       {stats && (
@@ -257,6 +270,7 @@ function NotificationsConfig() {
               <div className="grid grid-cols-2 gap-4">
                 <DurationInput
                   label="Batch Window"
+                  density="standard"
                   hint={BATCH_WINDOW_HINT}
                   value={config.rateLimitMs}
                   error={validationErrors.rateLimitMs}
@@ -290,7 +304,18 @@ function NotificationsConfig() {
                     name="quiet-hours-enabled"
                     label="Quiet Hours"
                     checked={config.quietHours.enabled}
-                    onChange={next => setField('quietHours', prev => ({ ...prev, enabled: next }))}
+                    onChange={next => setField('quietHours', prev => {
+                      if (next) return { ...prev, enabled: true }
+                      const fallback = savedConfig?.quietHours
+                      const nextQuiet = { ...prev, enabled: false }
+                      if (prev.start !== undefined && validateNumericField(prev.start, QUIET_HOURS.start) && fallback?.start !== undefined) {
+                        nextQuiet.start = fallback.start
+                      }
+                      if (prev.end !== undefined && validateNumericField(prev.end, QUIET_HOURS.end) && fallback?.end !== undefined) {
+                        nextQuiet.end = fallback.end
+                      }
+                      return nextQuiet
+                    })}
                   />
                   <span className="text-xs text-gray-400">(other events arrive in one digest afterwards; enabled critical events are sent at once)</span>
                 </div>
@@ -354,15 +379,7 @@ function NotificationsConfig() {
           </div>
         </Card>
       </fieldset>
-      <SaveBar
-        className="pt-4 border-t border-gray-700 justify-end"
-        dirty={dirty}
-        saving={saving}
-        saveDisabled={hasValidationErrors}
-        onSave={handleSave}
-        onDiscard={reset}
-      />
-    </div>
+    </SettingsPageLayout>
   )
 }
 

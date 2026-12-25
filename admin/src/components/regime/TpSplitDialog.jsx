@@ -1,5 +1,6 @@
 import { Fragment, memo, useState } from 'react'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import ModalDialog from '../ui/ModalDialog'
 import LoadingState from '../ui/LoadingState'
 import StatusBadge from '../ui/StatusBadge'
@@ -66,7 +67,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
       </p>
 
       {loading && !data && <LoadingState message="Planning split…" className="text-sm text-center py-4" />}
-      {loadError && !data && <p role="alert" className="text-red-300 text-sm mb-3">{loadError}</p>}
+      {loadError && !data && <StatusAlert tone="error" variant="inline" className="text-sm mb-3">{loadError}</StatusAlert>}
 
       {data && (
         <>
@@ -155,7 +156,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
         </>
       )}
 
-      {error && <p role="alert" className="mt-3 text-red-300 text-sm">{error}</p>}
+      {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button variant="accent" disabled={!canSplit} onClick={() => onConfirm(units.slice(0, cut).map(u => u.orderId))}>

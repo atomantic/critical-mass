@@ -36,6 +36,8 @@ describe('formValidation', () => {
     expect(describeNumberRule({ min: 1, integer: true })).toBe('Enter a whole number of at least 1.')
     expect(describeNumberRule({ min: 0, max: Number.MAX_VALUE, exclusiveMin: true })).toBe('Enter a number greater than 0.')
     expect(describeNumberRule({ min: 0.01, max: 10, allowZero: true })).toBe('Enter 0 or a number from 0.01 to 10.')
+    expect(describeNumberRule({ type: 'number', min: 0, allowZero: true })).toBe('Enter a number of at least 0.')
+    expect(describeNumberRule({ type: 'number', min: 0, exclusiveMin: true, allowZero: true })).toBe('Enter 0 or a number greater than 0.')
   })
 
   it('validates numeric bounds, integers, exclusiveMin, allowZero, and required fields', () => {

@@ -250,11 +250,11 @@ describe('NotificationsConfig', () => {
     render(<NotificationsConfig />)
     const summaryHour = await screen.findByRole('spinbutton', { name: 'Daily Summary Hour' })
     const startHour = screen.getByRole('spinbutton', { name: 'Start Hour' })
-    const save = screen.getByRole('button', { name: 'Save' })
-    const discard = screen.getByRole('button', { name: 'Discard' })
 
     fireEvent.change(summaryHour, { target: { value: '25' } })
     fireEvent.blur(summaryHour)
+    const save = screen.getByRole('button', { name: 'Save' })
+    const discard = screen.getByRole('button', { name: 'Discard' })
     expect(summaryHour.value).toBe('25')
     expect(summaryHour.getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByText('Enter a whole number from 0 to 23.')).toBeTruthy()
@@ -273,6 +273,34 @@ describe('NotificationsConfig', () => {
     expect(startHour.getAttribute('aria-invalid')).toBeNull()
     expect(save.disabled).toBe(false)
   })
+
+  it('restores valid baseline quiet hours when toggling Quiet Hours off after an invalid hour edit', async () => {
+    const initial = { ...savedConfig(), quietHours: { enabled: true, start: 23, end: 7 } }
+    const fetchMock = vi.fn(async (url, options) => {
+      if (options?.method === 'PUT') return ok({ success: true, config: JSON.parse(options.body) })
+      return ok(url === '/api/notifications/config' ? initial : { isRunning: true })
+    })
+    mockApi([
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+      'PUT /api/notifications/config',
+    ], fetchMock)
+    render(<NotificationsConfig />)
+
+    const startHour = await screen.findByRole('spinbutton', { name: 'Start Hour' })
+    fireEvent.change(startHour, { target: { value: '25' } })
+    fireEvent.blur(startHour)
+    expect(screen.getByRole('button', { name: 'Save' }).disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Quiet Hours' }))
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    const [, request] = fetchMock.mock.calls.find(([url, options]) => url === '/api/notifications/config' && options?.method === 'PUT')
+    expect(JSON.parse(request.body).quietHours).toEqual({ enabled: false, start: 23, end: 7 })
+  })
 })
 
 describe('BackupRestore validation', () => {
@@ -285,11 +313,11 @@ describe('BackupRestore validation', () => {
     render(<BackupRestore />)
     const maxBackups = await screen.findByLabelText('Max Backups')
     const snapshots = screen.getByLabelText('Fund-State Snapshots')
-    const save = screen.getByRole('button', { name: 'Save Settings' })
-    const discard = screen.getByRole('button', { name: 'Discard' })
 
     fireEvent.change(maxBackups, { target: { value: '0' } })
     fireEvent.blur(maxBackups)
+    const save = screen.getByRole('button', { name: 'Save Settings' })
+    const discard = screen.getByRole('button', { name: 'Discard' })
     expect(maxBackups.value).toBe('0')
     expect(maxBackups.getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByText('Enter a whole number of at least 1.')).toBeTruthy()

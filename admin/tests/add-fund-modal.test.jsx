@@ -77,7 +77,7 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('enforces a consistent Initial Capital minimum of 100 and renders pair and capital errors inline', async () => {
+it('enforces positive Initial Capital (> 0), accepts small positive values, and renders pair and capital errors inline', async () => {
   const fetchMock = vi.fn(async () => Response.json({ success: false, error: 'Duplicate fund' }, { status: 409 }))
   mockApi(['POST /api/coinbase/funds'], fetchMock)
   render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} />)
@@ -86,30 +86,37 @@ it('enforces a consistent Initial Capital minimum of 100 and renders pair and ca
   const capitalInput = screen.getByLabelText('Initial Capital (quote currency)')
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })
 
-  expect(capitalInput.getAttribute('min')).toBe('100')
-  expect(screen.getByText(/Minimum 100\./)).toBeTruthy()
+  expect(capitalInput.getAttribute('min')).toBe('0')
+  expect(screen.queryByText(/Minimum 100/)).toBeNull()
 
-  // Invalid pair and below-minimum capital show inline errors and do not call API or show bottom StatusAlert.
+  // Invalid pair and non-positive capital show inline errors and do not call API or show bottom StatusAlert.
   fireEvent.change(pairInput, { target: { value: '' } })
-  fireEvent.change(capitalInput, { target: { value: '50' } })
+  fireEvent.change(capitalInput, { target: { value: '0' } })
   fireEvent.click(submitButton)
 
   expect(fetchMock).not.toHaveBeenCalled()
   expect(pairInput.getAttribute('aria-invalid')).toBe('true')
   expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
   expect(screen.getByText('Pair is required.')).toBeTruthy()
-  expect(screen.getByText('Enter a number of at least 100.')).toBeTruthy()
+  expect(screen.getByText('Enter a number greater than 0.')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 
-  // Fixing both fields clears inline errors; server errors render in bottom StatusAlert.
-  fireEvent.change(pairInput, { target: { value: 'ETH-USDC' } })
-  fireEvent.change(capitalInput, { target: { value: '100' } })
+  // Negative capital remains invalid.
+  fireEvent.change(capitalInput, { target: { value: '-50' } })
+  expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
+
+  // Small positive capital (e.g. BTC-quoted pairs like ETH-BTC with 0.5 BTC) clears inline errors and submits.
+  fireEvent.change(pairInput, { target: { value: 'ETH-BTC' } })
+  fireEvent.change(capitalInput, { target: { value: '0.5' } })
   expect(pairInput.getAttribute('aria-invalid')).toBeNull()
   expect(capitalInput.getAttribute('aria-invalid')).toBeNull()
 
   fireEvent.click(submitButton)
   expect((await screen.findByRole('alert')).textContent).toContain('Duplicate fund')
-  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ pair: 'ETH-BTC', productId: 'ETH-BTC', totalAllocation: 0.5, dryRun: true }),
+  }))
 })
 
 it('closes immediately on Escape or backdrop click when unmodified, and prompts when dirty', () => {

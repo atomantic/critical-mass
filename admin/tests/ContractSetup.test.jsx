@@ -199,14 +199,12 @@ function mockFetchForSave(saveResponse) {
   })
 }
 
-const VALID_CONTRACT = { target: 68000, stop: 66000, range: 500, direction: 'up', expiry: '' }
-
 describe('ContractSetup save feedback', () => {
   it('keeps a second save\'s "Saved" for its full two seconds', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
-      render(<ContractSetup initialContract={VALID_CONTRACT} />)
+      render(<ContractSetup />)
       const save = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: /Save Contract|Saved/ })) })
 
       await save()
@@ -223,7 +221,7 @@ describe('ContractSetup save feedback', () => {
 
   it('shows the server validation error and re-enables Save', async () => {
     mockFetchForSave(() => Promise.resolve(Response.json({ error: 'stop must be a positive number' }, { status: 500 })))
-    render(<ContractSetup initialContract={VALID_CONTRACT} />)
+    render(<ContractSetup />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
@@ -233,7 +231,7 @@ describe('ContractSetup save feedback', () => {
 
   it('shows a network error and re-enables Save when fetch rejects', async () => {
     mockFetchForSave(() => Promise.reject(new Error('gateway unavailable')))
-    render(<ContractSetup initialContract={VALID_CONTRACT} />)
+    render(<ContractSetup />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
@@ -243,7 +241,7 @@ describe('ContractSetup save feedback', () => {
 
   it('keeps the Saved confirmation on success', async () => {
     mockFetchForSave(() => Promise.resolve(Response.json({ success: true })))
-    render(<ContractSetup initialContract={VALID_CONTRACT} />)
+    render(<ContractSetup />)
     const status = screen.getAllByRole('status').filter(el => !el.hasAttribute('data-route-announcer')).at(-1)
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.textContent).toBe('')
@@ -255,7 +253,7 @@ describe('ContractSetup save feedback', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('uses a native datetime-local Expiry input without stale placeholders and blocks invalid PUTs inline', async () => {
+  it('uses a native datetime-local Expiry input, allows optional target/stop, and validates invalid values on blur/submit', async () => {
     const putMock = vi.fn(() => Promise.resolve(Response.json({ success: true })))
     mockFetchForSave(putMock)
     render(<ContractSetup />)
@@ -269,30 +267,37 @@ describe('ContractSetup save feedback', () => {
     expect(targetInput.getAttribute('placeholder')).not.toBe('100000')
     expect(stopInput.getAttribute('placeholder')).not.toBe('95000')
 
-    // Attempting to save empty required target/stop shows inline errors and blocks PUT.
+    // Optional empty target/stop can be saved cleanly (matches server null handling).
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
-    expect(putMock).not.toHaveBeenCalled()
-    expect(targetInput.getAttribute('aria-invalid')).toBe('true')
-    expect(stopInput.getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Save Contract' }).disabled).toBe(true)
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(putMock.mock.calls[0][1].body)).toMatchObject({ target: null, stop: null, range: 500 })
 
-    // Non-numeric and non-positive values keep typed text and keep PUT blocked.
+    // Typing invalid non-empty numbers does not prematurely flash red before blur.
     fireEvent.change(targetInput, { target: { value: 'abc' } })
     fireEvent.change(stopInput, { target: { value: '-5' } })
     expect(targetInput.value).toBe('abc')
     expect(stopInput.value).toBe('-5')
+    expect(targetInput.getAttribute('aria-invalid')).toBeNull()
+    expect(stopInput.getAttribute('aria-invalid')).toBeNull()
+
+    // Blurring marks fields touched, surfaces inline errors, and disables Save.
+    fireEvent.blur(targetInput)
+    fireEvent.blur(stopInput)
     expect(targetInput.getAttribute('aria-invalid')).toBe('true')
     expect(stopInput.getAttribute('aria-invalid')).toBe('true')
-    expect(putMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Save Contract' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
+    expect(putMock).toHaveBeenCalledTimes(1)
 
-    // Fixing both fields clears inline errors and allows saving.
+    // Fixing target and clearing optional stop clears inline errors on change and allows saving.
     fireEvent.change(targetInput, { target: { value: '68000' } })
-    fireEvent.change(stopInput, { target: { value: '66000' } })
+    fireEvent.change(stopInput, { target: { value: '' } })
     expect(targetInput.getAttribute('aria-invalid')).toBeNull()
     expect(stopInput.getAttribute('aria-invalid')).toBeNull()
     expect(screen.getByRole('button', { name: 'Save Contract' }).disabled).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
-    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(putMock.mock.calls[1][1].body)).toMatchObject({ target: 68000, stop: null })
   })
 })
 
@@ -391,7 +396,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
     // Save is now held (pending)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Contract' }).getAttribute('aria-busy')).toBe('true'))
 
     // Edit target/stop/expiry/direction while save is held
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '120000' } })
@@ -462,7 +467,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000 }} />)
 
     // Edit target and save
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
@@ -519,17 +524,19 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000 }} />)
 
     // Start Save
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
     expect(putCalls).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy()
+    const savingButton = screen.getByRole('button', { name: 'Save Contract' })
+    expect(savingButton.getAttribute('aria-busy')).toBe('true')
+    expect(savingButton.disabled).toBe(true)
 
     // Attempt second Save while first is pending -> write guard blocks overlap
-    fireEvent.click(screen.getByRole('button', { name: 'Saving...' }))
+    fireEvent.click(savingButton)
     expect(putCalls).toHaveLength(1)
 
     // Save fails
@@ -568,7 +575,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
       throw new Error(`unexpected ${url}`)
     })
 
-    render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
+    render(<ContractSetup initialContract={{ target: 100000 }} />)
 
     // Upload screenshot to get preview
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
@@ -579,7 +586,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     fireEvent.change(screen.getByLabelText(/Target/), { target: { value: '110000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Saving...' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Contract' }).getAttribute('aria-busy')).toBe('true'))
     expect(putCalls).toHaveLength(1)
     // Apply button is disabled while saving
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply contract only' }).disabled).toBe(true))

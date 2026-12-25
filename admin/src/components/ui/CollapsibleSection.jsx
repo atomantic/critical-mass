@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-function Chevron({ open, className = '' }) {
+export function Chevron({ open, className = '' }) {
   return (
     <svg
       aria-hidden="true"

@@ -28,7 +28,7 @@ export default function RegimeField({ field, value, onChange, quoteCurrency, bas
   const format = text => text?.replace(/\{(\w+)\}/g, (_, key) => String(tokens[key]))
   const label = format(field.label) + (field.labelDetail && !preset ? ` (${field.labelDetail})` : '')
   const hint = [punctuateHint(format(field.hint)), boundsHint(field)].filter(Boolean).join(' ')
-  const clientError = field.type === 'number'
+  const clientError = preset && field.type === 'number'
     ? validateNumericField(value, field.input === 'duration'
       ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
       : field)

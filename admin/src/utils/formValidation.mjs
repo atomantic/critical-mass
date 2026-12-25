@@ -68,7 +68,7 @@ export function describeNumberRule(rule = {}) {
   const noun = rule.noun ?? (rule.integer ? 'whole number' : 'number')
   const hasMin = rule.min !== undefined && Number.isFinite(rule.min)
   const hasMax = rule.max !== undefined && Number.isFinite(rule.max) && rule.max < Number.MAX_VALUE
-  const zeroPrefix = rule.allowZero ? '0 or ' : ''
+  const zeroPrefix = rule.allowZero && hasMin && (rule.exclusiveMin || rule.min > 0) ? '0 or ' : ''
 
   if (hasMin && hasMax) {
     if (rule.exclusiveMin) {

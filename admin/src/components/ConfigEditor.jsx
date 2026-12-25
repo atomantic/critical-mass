@@ -32,18 +32,25 @@ import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/a
 import { PRESET_FIELDS, REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
 
-const EDITABLE_NUMERIC_REGIME_FIELDS = REGIME_FIELDS.filter(field => field.editable !== false && field.type === 'number')
+const EDITABLE_NUMERIC_REGIME_FIELDS_BY_KEY = new Map(
+  REGIME_FIELDS
+    .filter(field => field.editable !== false && field.type === 'number')
+    .map(field => [field.key, field]),
+)
 
-function validateRegimeDraft(regimeConfig) {
-  if (!regimeConfig) return {}
+function validateRegimeDraft(draft, baseline, resend) {
+  if (!draft) return {}
+  const pendingRegime = buildSavePayload(draft, baseline, resend).regime
+  if (!pendingRegime) return {}
   const errors = {}
-  for (const field of EDITABLE_NUMERIC_REGIME_FIELDS) {
-    const value = fieldValue(regimeConfig, field.key)
+  for (const [key, value] of Object.entries(pendingRegime)) {
+    const field = EDITABLE_NUMERIC_REGIME_FIELDS_BY_KEY.get(key)
+    if (!field) continue
     const rule = field.input === 'duration'
       ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
       : field
     const error = validateNumericField(value, rule)
-    if (error) errors[field.key] = error
+    if (error) errors[key] = error
   }
   return errors
 }
@@ -124,9 +131,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     () => (draft && { ...draft, dryRun: optimisticDryRun ?? savedConfig?.dryRun }),
     [draft, optimisticDryRun, savedConfig?.dryRun],
   )
+  const unappliedPayload = unapplied.current.get(configUrl)
   const clientFieldErrors = useMemo(
-    () => (config ? validateRegimeDraft(config.regime || {}) : {}),
-    [config],
+    () => (draft ? validateRegimeDraft(draft, baseline, unappliedPayload) : {}),
+    [draft, baseline, unappliedPayload],
   )
   const activeFieldErrors = useMemo(
     () => ({ ...fieldErrors, ...clientFieldErrors }),

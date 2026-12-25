@@ -142,7 +142,9 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   poll()
   await waitFor(() => expect(finishRead).toBeTypeOf('function'))
   save()
-  expect(screen.getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
+  const saveBtn = screen.getByRole('button', { name: 'Save settings' })
+  expect(saveBtn.disabled).toBe(true)
+  expect(saveBtn.getAttribute('aria-busy')).toBe('true')
   expect(input.matches(':disabled')).toBe(true)
   expect(writes).toHaveBeenCalledExactlyOnceWith({ alertMinNetBps: 75 })
 
@@ -375,7 +377,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
   })
 })
 
-it('preserves out-of-range inputs, shows inline range errors, blocks PUT, and keeps Discard active', async () => {
+it('preserves out-of-range inputs, shows inline range errors on blur without flashing while typing, blocks PUT, and keeps Discard active', async () => {
   render(<ArbitrageDashboard />)
   const netEdge = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   const confirmPolls = screen.getByLabelText('Polls to confirm')
@@ -383,9 +385,18 @@ it('preserves out-of-range inputs, shows inline range errors, blocks PUT, and ke
   const save = screen.getByRole('button', { name: 'Save settings' })
   const discard = screen.getByRole('button', { name: 'Discard' })
 
+  // Typing out-of-range values does not flash red prematurely before blur.
   fireEvent.change(netEdge, { target: { value: '-5' } })
   fireEvent.change(confirmPolls, { target: { value: '0' } })
   fireEvent.change(takerFee, { target: { value: '1500' } })
+  expect(netEdge.getAttribute('aria-invalid')).toBeNull()
+  expect(confirmPolls.getAttribute('aria-invalid')).toBeNull()
+  expect(takerFee.getAttribute('aria-invalid')).toBeNull()
+
+  // Blurring surfaces inline errors and disables Save while keeping Discard active.
+  fireEvent.blur(netEdge)
+  fireEvent.blur(confirmPolls)
+  fireEvent.blur(takerFee)
 
   expect(netEdge.value).toBe('-5')
   expect(confirmPolls.value).toBe('0')

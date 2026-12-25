@@ -223,6 +223,32 @@ describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
     expect(mergeInput.value).toBe('1')
     expect(mergeInput.getAttribute('aria-invalid')).toBeNull()
   })
+
+  it('ignores untouched legacy out-of-range regime fields so unrelated edits can still save', async () => {
+    const putBodies = []
+    mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, options = {}) => {
+      if (options.method === 'PUT') {
+        putBodies.push(JSON.parse(options.body))
+        return Response.json({ success: true, applied: true })
+      }
+      return Response.json({ presets: {} })
+    })
+    await renderFundConfig(renderWithToasts, {
+      productId: 'BTC-USD',
+      regime: { cautionTpMult: 0.1, maxOpenOrders: 5 },
+    })
+
+    const cautionTp = screen.getByLabelText('Caution TP Multiplier')
+    expect(cautionTp.getAttribute('aria-invalid')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Engine & Health/ }))
+    fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '7' } })
+    const saveButton = screen.getByRole('button', { name: /Save Configuration/ })
+    expect(saveButton.disabled).toBe(false)
+    fireEvent.click(saveButton)
+
+    await waitFor(() => expect(putBodies).toEqual([{ regime: { maxOpenOrders: 7 } }]))
+  })
 })
 
 describe('Arbitrage Dashboard venue fieldsets', () => {

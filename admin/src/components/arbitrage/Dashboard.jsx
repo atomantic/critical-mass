@@ -3,10 +3,10 @@ import LoadingState from '../ui/LoadingState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
-import { DurationInput, FormFieldset, FormInput } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import Button from '../ui/Button'
-import { CHECKBOX_TARGET } from '../ui/touchTarget'
+import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
@@ -151,7 +151,7 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
-      {status.enabled && status.ok === false && <p role="alert" className="text-sm text-red-300">Unavailable: {status.error}</p>}
+      {status.enabled && status.ok === false && <StatusAlert tone="error" variant="inline" className="text-sm">Unavailable: {status.error}</StatusAlert>}
       {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
       {analysis && (
         <>
@@ -275,6 +275,8 @@ export default function ArbitrageDashboard() {
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
   const [dismissingIds, setDismissingIds] = useState(() => new Set())
+  const [touched, setTouched] = useState(() => new Set())
+  const [attemptedSave, setAttemptedSave] = useState(false)
 
   const { data, error: loadError, reload: refresh, setData } = useOwnedResource(readMonitor, {
     events: EVENTS,
@@ -385,17 +387,56 @@ export default function ArbitrageDashboard() {
       if (Object.keys(patch).length) venues[id] = patch
     }
     if (Object.keys(venues).length) updates.venues = venues
-    if (Object.keys(updates).length) return settingsDraft(await saveConfig(updates))
+    if (Object.keys(updates).length) {
+      const saved = settingsDraft(await saveConfig(updates))
+      setTouched(new Set())
+      setAttemptedSave(false)
+      return saved
+    }
   }
 
   const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
-  const validationErrors = validateArbitrageDraft(draft, baseline)
-  const hasValidationErrors = Object.keys(validationErrors).length > 0
+  const allValidationErrors = validateArbitrageDraft(draft, baseline)
+  const validationErrors = Object.fromEntries(
+    Object.entries(allValidationErrors).filter(([key]) => (
+      key === 'pollIntervalMs' || attemptedSave || touched.has(key)
+    )),
+  )
+  const hasVisibleErrors = Object.keys(validationErrors).length > 0
+  const markTouched = key => {
+    setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
+  }
+  const clearTouchedIfValid = (key, nextDraft) => {
+    setTouched(prev => {
+      if (!prev.has(key)) return prev
+      if (validateArbitrageDraft(nextDraft, baseline)[key]) return prev
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
+  }
   const handleSaveSettings = () => {
-    if (!hasValidationErrors) return submit()
+    setAttemptedSave(true)
+    if (Object.keys(allValidationErrors).length) return
+    return submit()
+  }
+  const handleDiscardSettings = () => {
+    reset()
+    setTouched(new Set())
+    setAttemptedSave(false)
+  }
+  const editSetting = (key, value) => {
+    setField(key, value)
+    if (draft) clearTouchedIfValid(key, { ...draft, [key]: value })
   }
   const editVenue = (id, key, value) => {
     setField('venues', venues => ({ ...venues, [id]: { ...venues[id], [key]: value } }))
+    if (draft && key === 'takerFeeBps') {
+      clearTouchedIfValid(`venues.${id}.takerFeeBps`, {
+        ...draft,
+        venues: { ...draft.venues, [id]: { ...draft.venues[id], [key]: value } },
+      })
+    }
   }
 
   // Dismissed alerts drop out of both lists; one collapsed toggle brings them back.
@@ -415,12 +456,12 @@ export default function ArbitrageDashboard() {
       />
 
       {status?.dashboardVersion > DASHBOARD_VERSION && (
-        <div role="alert" className="rounded-lg border border-yellow-700 bg-yellow-900/30 p-3 text-sm text-yellow-200">
+        <StatusAlert tone="warning" className="text-sm">
           This page is older than the gateway. Reload the page to pick up the latest version; if this persists, the admin UI needs to be updated.
-        </div>
+        </StatusAlert>
       )}
 
-      {configWarning && <p role="alert" className="text-yellow-300">{configWarning}</p>}
+      {configWarning && <StatusAlert tone="warning" variant="inline">{configWarning}</StatusAlert>}
 
       {loadError && (
         <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={refresh} touchTarget="always" size="compact" />
@@ -511,7 +552,8 @@ export default function ArbitrageDashboard() {
                   {SETTINGS_FIELDS.map(({ key, label }) => (
                     <FormInput key={key} label={label} type="text" inputMode="decimal" value={draft[key]}
                       error={validationErrors[key]}
-                      onChange={value => setField(key, value)} />
+                      onChange={value => editSetting(key, value)}
+                      onBlur={() => markTouched(key)} />
                   ))}
                   <DurationInput
                     label="Poll every"
@@ -532,13 +574,16 @@ export default function ArbitrageDashboard() {
                         className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
                         legendClassName="text-white"
                       >
-                        <label className="flex items-center gap-2 min-h-11 md:pointer-fine:min-h-6 cursor-pointer">
-                          <input type="checkbox" className={CHECKBOX_TARGET} checked={Boolean(v.enabled)} onChange={event => editVenue(id, 'enabled', event.target.checked)} />
-                          <span className="text-white">Enabled</span>
-                        </label>
+                        <FormCheckbox
+                          label="Enabled"
+                          labelClassName="text-white"
+                          checked={Boolean(v.enabled)}
+                          onChange={checked => editVenue(id, 'enabled', checked)}
+                        />
                         <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
                           error={validationErrors[`venues.${id}.takerFeeBps`]}
                           onChange={value => editVenue(id, 'takerFeeBps', value)}
+                          onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
                           className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
                       </FormFieldset>
                     )
@@ -546,8 +591,8 @@ export default function ArbitrageDashboard() {
                 </div>
                 <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
               </fieldset>
-              <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasValidationErrors} onSave={handleSaveSettings}
-                onDiscard={reset} saveLabel="Save settings" size="compact" touchTarget="always" />
+              <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
+                onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
             </>
           ) : (
             <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

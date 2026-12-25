@@ -7,8 +7,7 @@ import { apiPost } from '../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
 
-const MIN_INITIAL_CAPITAL = 100
-const INITIAL_CAPITAL_RULE = { type: 'number', min: MIN_INITIAL_CAPITAL }
+const INITIAL_CAPITAL_RULE = { type: 'number', min: 0, exclusiveMin: true }
 
 /**
  * AddFundModal — create a new (exchange, pair) fund.
@@ -267,12 +266,12 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           controlClassName="min-h-11 font-mono"
           type="number"
           rawNumber
-          min={MIN_INITIAL_CAPITAL}
+          min="0"
           step="any"
           value={totalAllocation}
           error={fieldErrors.totalAllocation}
           onChange={handleAllocationChange}
-          hint={`Minimum ${MIN_INITIAL_CAPITAL}. Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config.`}
+          hint="Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config."
           disabled={submitting}
         />
 
@@ -301,10 +300,10 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           </Button>
           <Button
             type="submit"
-            disabled={submitting}
+            loading={submitting}
             variant="primary" size="md" touchTarget="always" className="font-medium"
           >
-            {submitting ? 'Creating...' : 'Create Fund'}
+            Create Fund
           </Button>
         </div>
       </form>

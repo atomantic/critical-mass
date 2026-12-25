@@ -1,6 +1,7 @@
 import { formatUsd } from '../../utils/format.mjs'
 import { memo, useCallback, useState } from 'react'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
@@ -83,10 +84,10 @@ function PriceSourceControl({ status, onSwitched }) {
         )}
       </div>
       {pauseReason === 'setting-unreadable' && (
-        <div role="alert" className="text-red-400">
+        <StatusAlert tone="error" variant="inline">
           <div>UpDown price source setting can&apos;t be read</div>
           {settingError && <div className="text-xs font-mono break-words">{settingError}</div>}
-        </div>
+        </StatusAlert>
       )}
       <div role="status" className={seedingCandles ? 'text-yellow-400' : 'sr-only'}>
         {seedingCandles && 'Seeding Crypto.com candles'}
@@ -110,7 +111,7 @@ function PriceSourceControl({ status, onSwitched }) {
           </div>
         </div>
       )}
-      {error && <div role="alert" className="text-red-400">{error}</div>}
+      {error && <StatusAlert tone="error" variant="inline">{error}</StatusAlert>}
 
       {lastArchive && <div className="text-xs text-gray-400">{archiveLine(lastArchive)}</div>}
     </div>

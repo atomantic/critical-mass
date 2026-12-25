@@ -1,6 +1,7 @@
 import ContractScreenshot from './ContractScreenshot'
 import UpDipHeld from './UpDipHeld'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -12,16 +13,16 @@ import { parseStrictNumber, validateFields } from '../../utils/formValidation.mj
 
 const CONTRACT_RULES = {
   expiry: { type: 'datetime', required: false },
-  target: { type: 'number', min: 0, exclusiveMin: true },
-  stop: { type: 'number', min: 0, exclusiveMin: true },
-  range: { type: 'number', min: 1, integer: true },
+  target: { type: 'number', min: 0, exclusiveMin: true, required: false },
+  stop: { type: 'number', min: 0, exclusiveMin: true, required: false },
+  range: { type: 'number', min: 1, integer: true, required: false },
 }
 
 const pad2 = n => String(n).padStart(2, '0')
 
 function toDateTimeLocal(value) {
   if (value == null || value === '') return ''
-  const d = typeof value === 'number' ? new Date(value) : new Date(value)
+  const d = new Date(value)
   if (!Number.isFinite(d.getTime())) return String(value)
   const base = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
   return d.getSeconds() ? `${base}:${pad2(d.getSeconds())}` : base
@@ -139,15 +140,22 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   const { expiry, target, stop, range, direction } = draft
   const allErrors = validateFields(draft, CONTRACT_RULES)
   const visibleErrors = Object.fromEntries(
-    Object.entries(allErrors).filter(([key]) => (
-      attemptedSave || touched.has(key) || (draft[key] != null && String(draft[key]).trim() !== '')
-    )),
+    Object.entries(allErrors).filter(([key]) => attemptedSave || touched.has(key)),
   )
   const hasVisibleErrors = Object.keys(visibleErrors).length > 0
+  const markTouched = key => {
+    setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
+  }
   const editField = (key, value) => {
     if (draft[key] !== value) clearConfirmation()
-    setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
     setField(key, value)
+    setTouched(prev => {
+      if (!prev.has(key)) return prev
+      if (validateFields({ ...draft, [key]: value }, CONTRACT_RULES)[key]) return prev
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
   }
 
   useEffect(() => {
@@ -256,19 +264,24 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
       <div className="border-t border-gray-700 pt-3 space-y-3">
         <FormInput label="Expiry" type="datetime-local" step="1" value={expiry}
           error={visibleErrors.expiry}
-          onChange={value => editField('expiry', value)} />
+          onChange={value => editField('expiry', value)}
+          onBlur={() => markTouched('expiry')} />
 
         <div className="grid grid-cols-2 gap-3">
           <FormInput label="Target Price ($)" type="text" inputMode="decimal" value={target} placeholder="Enter target price"
             error={visibleErrors.target}
-            onChange={value => editField('target', value)} />
+            onChange={value => editField('target', value)}
+            onBlur={() => markTouched('target')} />
           <FormInput label="Stop Price ($)" type="text" inputMode="decimal" value={stop} placeholder="Enter stop price"
             error={visibleErrors.stop}
-            onChange={value => editField('stop', value)} />
+            onChange={value => editField('stop', value)}
+            onBlur={() => markTouched('stop')} />
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-          <FormSelect label="Range" value={range} error={visibleErrors.range} onChange={value => editField('range', value)}
+          <FormSelect label="Range" value={range} error={visibleErrors.range}
+            onChange={value => editField('range', value)}
+            onBlur={() => markTouched('range')}
             options={[{ value: '500', label: '$500' }, { value: '2000', label: '$2,000' }]} />
           <div>
             <span id={directionId} className="text-xs text-gray-400 block mb-1">Direction</span>
@@ -301,7 +314,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           saveWhenClean
         />
         <div role="status" aria-live="polite" className="sr-only">{recentSave && !dirty ? 'Contract saved' : ''}</div>
-        {saveError && <div className="text-xs text-red-400" role="alert">{saveError}</div>}
+        {saveError && <StatusAlert tone="error" variant="inline" className="text-xs">{saveError}</StatusAlert>}
       </div>
       {held !== undefined && (
         <UpDipHeld held={held} contract={savedContract} onChange={reloadHeld} disabled={dirty || saving} />
