@@ -32,6 +32,10 @@ const REGIME_REQUIRED_PARTNERS = /** @type {const} */ ([
   ['recoveryTargetsEnabled', 'macroEnabled', 'Recovery Targets needs Macro Regime: turn on Macro Regime, or turn off Recovery Targets first.'],
 ]);
 
+// While Minimum Buy is on, its amount must be an order the fund may place. A
+// save that changes any of these is checked against the stored values of the rest.
+const MIN_BUY_AMOUNT_KEYS = /** @type {const} */ (['minBuyEnabled', 'minBuyUsdc', 'minOrderSizeUsdc']);
+
 /**
  * Validate regime strategy configuration.
  * @param {unknown} config - Untrusted regime config to validate
@@ -57,6 +61,11 @@ const validateRegimeConfig = (config) => {
     if (value[featureKey] === true && required !== undefined && required !== true) {
       errors.push(message);
     }
+  }
+
+  const { minBuyEnabled, minBuyUsdc, minOrderSizeUsdc } = value;
+  if (minBuyEnabled === true && minBuyUsdc !== undefined && minOrderSizeUsdc !== undefined && minBuyUsdc < minOrderSizeUsdc) {
+    errors.push('Minimum Buy Amount must be at least the Min Order Size.');
   }
 
   return errors.length > 0
@@ -127,6 +136,11 @@ const validateAndSanitizeRegimeConfig = (rawUpdate, currentConfig = {}) => {
     }
     if (Object.hasOwn(value, requiredKey) && !Object.hasOwn(value, featureKey) && currentConfig?.[featureKey] !== undefined) {
       validationSubset[featureKey] = currentConfig[featureKey];
+    }
+  }
+  if (MIN_BUY_AMOUNT_KEYS.some(key => Object.hasOwn(value, key))) {
+    for (const key of MIN_BUY_AMOUNT_KEYS) {
+      if (!Object.hasOwn(value, key) && currentConfig?.[key] !== undefined) validationSubset[key] = currentConfig[key];
     }
   }
   const result = validateRegimeConfig(validationSubset);

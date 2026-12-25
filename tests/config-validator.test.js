@@ -381,3 +381,51 @@ describe('recovery targets settings', () => {
       { kind: 'rejected', message: NEEDS_MACRO });
   });
 });
+
+describe('minimum buy settings', () => {
+  const { REGIME_DEFAULTS } = require('../src/config/config-schema');
+  const { validateRegimeConfig, validateAndSanitizeRegimeConfig } = require('../src/config/config-validator');
+
+  const KEYS = ['minBuyEnabled', 'minBuyUsdc', 'minBuyIntervalMs', 'dailyBuyLimitUsdc'];
+  const TOO_SMALL = 'Minimum Buy Amount must be at least the Min Order Size.';
+
+  it('ships off: $100 an hour when turned on, and no daily limit', () => {
+    assert.deepEqual(KEYS.map(key => REGIME_DEFAULTS[key]), [false, 100, 3_600_000, 0]);
+  });
+
+  it('is not changed by any aggressiveness preset', async () => {
+    const { PRESET_FIELDS } = await import('../shared/regime-fields.mjs');
+    for (const key of KEYS) assert.equal(PRESET_FIELDS.some(f => f.key === key), false, key);
+  });
+
+  it('refuses an amount below Min Order Size, whichever setting the save changes', () => {
+    for (const [update, current] of [
+      [{ minBuyEnabled: true }, { minBuyUsdc: 5, minOrderSizeUsdc: 10 }],
+      [{ minBuyUsdc: 5 }, { minBuyEnabled: true, minOrderSizeUsdc: 10 }],
+      [{ minOrderSizeUsdc: 10 }, { minBuyEnabled: true, minBuyUsdc: 5 }],
+    ]) {
+      const result = validateAndSanitizeRegimeConfig(update, current);
+      assert.equal(result.valid, false, JSON.stringify(update));
+      assert.deepEqual(result.errors, [TOO_SMALL], JSON.stringify(update));
+    }
+  });
+
+  it('accepts an amount equal to Min Order Size and returns only the requested update', () => {
+    const result = validateAndSanitizeRegimeConfig({ minBuyEnabled: true }, { minBuyUsdc: 10, minOrderSizeUsdc: 10 });
+    assert.equal(result.valid, true);
+    assert.deepEqual(result.value, { minBuyEnabled: true });
+  });
+
+  it('ignores the amount while Minimum Buy is off', () => {
+    assert.equal(validateAndSanitizeRegimeConfig({ minOrderSizeUsdc: 200 }, { minBuyEnabled: false, minBuyUsdc: 100 }).valid, true);
+  });
+
+  it('bounds the amount, the interval and the daily limit', () => {
+    for (const bad of [{ minBuyUsdc: 0 }, { minBuyIntervalMs: 299_999 }, { minBuyIntervalMs: 604_800_001 }, { dailyBuyLimitUsdc: -1 }]) {
+      assert.equal(validateRegimeConfig(bad).valid, false, JSON.stringify(bad));
+    }
+    for (const good of [{ minBuyIntervalMs: 300_000 }, { minBuyIntervalMs: 604_800_000 }, { dailyBuyLimitUsdc: 0 }]) {
+      assert.deepEqual(validateRegimeConfig(good).errors, [], JSON.stringify(good));
+    }
+  });
+});

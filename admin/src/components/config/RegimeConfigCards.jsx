@@ -24,6 +24,9 @@ export function VolatilityClockCard(props) {
         <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
         {fields()}
       </div>
+      <div className="grid grid-cols-2 gap-3 mt-3">
+        {fields('minimumBuy')}
+      </div>
     </SectionCard>
   )
 }
