@@ -1374,7 +1374,6 @@ module.exports = {
   createScorecard,
   SCORECARD_DIR,
   recordSource,
-  evaluateContractOutcome,
   buildContractOutcomeRecord,
   pendingContractEntry,
   tallyHistory,
@@ -1385,9 +1384,7 @@ module.exports = {
   collectRecoveryJournal,
   classifyUnsettledWindows,
   planContractRecovery,
-  PRIMARY_WINDOWS,
   WINDOW_MS,
-  ALL_TFS,
   scorecardDirection,
   JOURNAL_WRITE_LABEL,
 }

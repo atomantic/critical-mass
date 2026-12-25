@@ -210,7 +210,6 @@ module.exports = {
   stabilizeSignal,
   preventTickCreatedSignal,
   clampScoreToExistingType,
-  neutralThresholdFor,
   dynamicThresholdsFor,
   MIN_ENTER_MS,
   MIN_EXIT_MS,

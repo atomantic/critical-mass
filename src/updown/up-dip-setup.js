@@ -232,5 +232,5 @@ const targetFor = (pos, params, halfSpread) => {
 };
 
 module.exports = {
-  UP_DIP_PARAMS, ASSUMED_LISTING_REASON, nextExpiryMs, pickContract, computeUpDipFeatures, decideUpDip, markPosition, ema, rsi,
+  UP_DIP_PARAMS, ASSUMED_LISTING_REASON, nextExpiryMs, pickContract, computeUpDipFeatures, decideUpDip, markPosition,
 };

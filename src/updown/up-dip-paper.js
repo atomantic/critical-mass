@@ -544,4 +544,4 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   return { step, getStatus, getPosition, start, stop, reload, reset, isRunning: () => timer !== null };
 };
 
-module.exports = { createUpDipPaper, UP_DIP_RULE, emptyState, hasTraded, isStamped };
+module.exports = { createUpDipPaper, UP_DIP_RULE };
