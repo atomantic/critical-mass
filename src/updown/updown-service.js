@@ -908,19 +908,23 @@ const createUpDownService = (io, deps) => {
    * Chart history: one venue's candles and the other venue's closes for the overlay.
    * The active source, else (setting unreadable) the paper history's stamp, else
    * Coinbase; `source` says which. The two are never mixed.
+   * @param {{timeframes?: string[], includeOverlay?: boolean}} [options]
    * @returns {{source: string, candles: Record<string, Array<Object>>, overlay: {source: string, closes: Record<string, Array<{timestamp: number, close: number}>>}}}
    */
-  const getCandleHistory = () => {
+  const getCandleHistory = ({ timeframes, includeOverlay = true } = {}) => {
+    const keys = timeframes ?? TIMEFRAME_KEYS;
     const fallback = stateSource && Object.hasOwn(OTHER_SOURCE, stateSource) ? stateSource : 'coinbase';
     const source = active ?? /** @type {import('./price-source').PriceSource} */ (priceSources.get(fallback));
     const otherName = OTHER_SOURCE[source.name];
     const other = /** @type {import('./price-source').PriceSource} */ (priceSources.get(otherName));
     return {
       source: source.name,
-      candles: Object.fromEntries(TIMEFRAME_KEYS.map((tf) => [tf, source.getCandles(tf)])),
+      candles: Object.fromEntries(keys.map((tf) => [tf, source.getCandles(tf)])),
       overlay: {
         source: otherName,
-        closes: Object.fromEntries(TIMEFRAME_KEYS.map((tf) => [tf, other.getCandles(tf).map(({ timestamp, close }) => ({ timestamp, close }))])),
+        closes: includeOverlay
+          ? Object.fromEntries(keys.map((tf) => [tf, other.getCandles(tf).map(({ timestamp, close }) => ({ timestamp, close }))]))
+          : {},
       },
     };
   };

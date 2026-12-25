@@ -94,11 +94,10 @@ function BTCPriceChart({
   headerLabel,
   ariaLabel,
 }) {
-  const { chartData, overlayCloses, isLoading, error, retry, bucketMs } = useCandleData(exchange, {
-    defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource, overlays,
-  })
-
   const hasOverlay = Boolean(overlay)
+  const { chartData, overlayCloses, isLoading, error, retry, bucketMs } = useCandleData(exchange, {
+    defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource, overlays, includeOverlay: hasOverlay,
+  })
   const overlayLabel = overlay?.label
   const overlayStroke = overlay?.stroke
   const overlayLiveCloses = overlay?.closes

@@ -95,6 +95,13 @@ const stampHistory = () => ({ startedAt: Date.now(), seq: ++observationSeq })
 const readHistory = createSharedGet({ stamp: stampHistory })
 const retryHistory = createSharedGet({ stamp: stampHistory, delay: SYNC_INTERVAL_MS })
 
+const buildHistoryUrl = (baseUrl, tf, includeOverlay) => {
+  const sep = baseUrl.includes('?') ? '&' : '?'
+  return includeOverlay
+    ? `${baseUrl}${sep}tf=${encodeURIComponent(tf)}`
+    : `${baseUrl}${sep}tf=${encodeURIComponent(tf)}&overlay=false`
+}
+
 /**
  * Create an empty bucket at a given time key
  */
@@ -188,6 +195,7 @@ const NO_ATOMOKU = { conversionLine: NO_SERIES, baseLine: NO_SERIES, laggingSpan
  * @param {string} options.historyUrl - Candle history endpoint
  * @param {string[]} [options.overlays] - Optional indicator series to compute: rsi, stochastic, macd, atomoku
  * @param {string} [options.expectedSource] - Refetch once if history arrives from another venue
+ * @param {boolean} [options.includeOverlay] - Include other-venue overlay closes in history requests (default true)
  */
 export default function useCandleData(exchange, options) {
   const candleTf = Object.hasOwn(BAR_INTERVAL_MS, options.defaultInterval) ? options.defaultInterval : '5m'
@@ -504,8 +512,10 @@ export default function useCandleData(exchange, options) {
   const mergeHistoricalCandlesRef = useRef(mergeHistoricalCandles)
   mergeHistoricalCandlesRef.current = mergeHistoricalCandles
 
-  const { historyUrl, expectedSource } = options
+  const { historyUrl, expectedSource, includeOverlay = true } = options
   const seriesKey = `${historyUrl}:${candleTf}`
+  const includeOverlayRef = useRef(includeOverlay)
+  includeOverlayRef.current = includeOverlay
 
   // Tick-built candles carry no volume (and a dropped socket leaves gaps), so
   // history is re-read silently as new buckets open and after a reconnect.
@@ -539,7 +549,8 @@ export default function useCandleData(exchange, options) {
     lastReadBucketRef.current = floorBucketTimestamp(getNow(), bucketMs)
     const read = async (get) => {
       const clockOffset = getNow() - Date.now()
-      const result = await get(historyUrl, { signal })
+      const requestUrl = buildHistoryUrl(historyUrl, candleTf, includeOverlayRef.current)
+      const result = await get(requestUrl, { signal })
       if (!result.ok) throw new Error(result.status >= 400 ? `Candle history request failed (${result.status})` : result.error)
       // Translate the shared transport's start time to this chart's live clock
       // as observed at subscription time. Later ticks cannot move that boundary.
@@ -563,7 +574,9 @@ export default function useCandleData(exchange, options) {
     rereadHistoryRef.current = async (get) => {
       try {
         const result = await read(get)
-        if (signal.aborted || offSource(result) || !result.data?.candles?.[candleTf]?.length) return
+        const hasCandles = Boolean(result.data?.candles?.[candleTf]?.length)
+        const hasOverlayCloses = Boolean(includeOverlayRef.current && result.data?.overlay?.closes?.[candleTf]?.length)
+        if (signal.aborted || offSource(result) || (!hasCandles && !hasOverlayCloses)) return
         apply(result)
         setError(null)
         // The chart is usable even if the initial read is still pending.
@@ -599,6 +612,17 @@ export default function useCandleData(exchange, options) {
       controller.abort()
     }
   }, [historyUrl, expectedSource, candleTf, bucketMs, retryNonce, seriesKey, getNow])
+
+  // When the operator enables the overlay on an already-mounted chart, load historical
+  // overlay closes for the active timeframe without resetting primary candles.
+  const prevOverlayFetchRef = useRef({ seriesKey, includeOverlay })
+  useEffect(() => {
+    const prev = prevOverlayFetchRef.current
+    prevOverlayFetchRef.current = { seriesKey, includeOverlay }
+    if (prev.seriesKey === seriesKey && !prev.includeOverlay && includeOverlay) {
+      rereadHistoryRef.current?.(readHistory)
+    }
+  }, [includeOverlay, seriesKey])
 
   // Derive projection on display limit / range / bucket aggregation / annotations change
   useEffect(() => {

@@ -19,28 +19,44 @@ const createFakeApp = () => {
   return { handlers, get: register('GET'), put: register('PUT'), patch: register('PATCH'), post: register('POST'), delete: register('DELETE') };
 };
 
-const invoke = async (app, key) => {
+const invoke = async (app, key, { query = {} } = {}) => {
   const res = {
     statusCode: 200,
     body: null,
     status(code) { this.statusCode = code; return this; },
     json(payload) { this.body = payload; return this; },
   };
-  await app.handlers[key]({ body: {}, params: {}, query: {} }, res, (err) => { throw err; });
+  await app.handlers[key]({ body: {}, params: {}, query }, res, (err) => { throw err; });
   return res;
 };
 
 const candle = (timestamp, close) => ({ timestamp, open: close - 1, high: close + 1, low: close - 2, close, volume: 3 });
 
 /** Coinbase closes at 100s, Crypto.com at 200s, so every value names its venue. */
-const routesFor = ({ selected, saved = null }) => {
+const routesFor = ({ selected, saved = null, calls = null }) => {
   const priceSources = createPriceSources({
     candleCache: {
-      getCandles: (exchange, tf) => (exchange === 'coinbase' && tf === '1m' ? [candle(60_000, 101), candle(120_000, 102)] : []),
+      getCandles: (exchange, tf) => {
+        calls?.coinbase.push(tf);
+        return exchange === 'coinbase' && tf === '1m'
+          ? [candle(60_000, 101), candle(120_000, 102)]
+          : exchange === 'coinbase' && tf === '5m'
+            ? [candle(300_000, 105)]
+            : [];
+      },
       isSeeded: () => true,
     },
     cryptocomCandles: {
-      getCandles: (tf) => (tf === '1m' ? [candle(60_000, 201), candle(120_000, 202)] : tf === '1h' ? [candle(0, 250)] : []),
+      getCandles: (tf) => {
+        calls?.cryptocom.push(tf);
+        return tf === '1m'
+          ? [candle(60_000, 201), candle(120_000, 202)]
+          : tf === '5m'
+            ? [candle(300_000, 205)]
+            : tf === '1h'
+              ? [candle(0, 250)]
+              : [];
+      },
       isSeeded: () => true,
       isSubstituteLatest: () => false,
       getStatus: () => ({ substitutesLastHour: 0 }),
@@ -90,5 +106,63 @@ describe('UpDown candle history', () => {
     assert.deepEqual(fresh.body.candles['1m'].map(c => c.close), [101, 102]);
     assert.equal(fresh.body.overlay.source, 'cryptocom');
     assert.deepEqual(fresh.body.overlay.closes['1m'].map(c => c.close), [201, 202]);
+  });
+
+  it('GET /api/updown/candles?tf=1m filters candles and overlay closes to only 1m', async () => {
+    const calls = { coinbase: [], cryptocom: [] };
+    const res = await invoke(routesFor({ selected: 'cryptocom', calls }), 'GET /api/updown/candles', {
+      query: { tf: '1m' },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.source, 'cryptocom');
+    assert.deepEqual(Object.keys(res.body.candles), ['1m']);
+    assert.deepEqual(res.body.candles['1m'], [candle(60_000, 201), candle(120_000, 202)]);
+    assert.equal(res.body.overlay.source, 'coinbase');
+    assert.deepEqual(Object.keys(res.body.overlay.closes), ['1m']);
+    assert.deepEqual(res.body.overlay.closes['1m'], [{ timestamp: 60_000, close: 101 }, { timestamp: 120_000, close: 102 }]);
+    assert.deepEqual(calls.cryptocom, ['1m']);
+    assert.deepEqual(calls.coinbase, ['1m']);
+  });
+
+  it('GET /api/updown/candles?tf=1m,5m&overlay=false skips overlay getCandles calls', async () => {
+    for (const overlayVal of ['false', '0']) {
+      const calls = { coinbase: [], cryptocom: [] };
+      const res = await invoke(routesFor({ selected: 'cryptocom', calls }), 'GET /api/updown/candles', {
+        query: { tf: '1m,5m', overlay: overlayVal },
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.success, true);
+      assert.equal(res.body.source, 'cryptocom');
+      assert.deepEqual(Object.keys(res.body.candles), ['1m', '5m']);
+      assert.deepEqual(res.body.candles['1m'].map(c => c.close), [201, 202]);
+      assert.deepEqual(res.body.candles['5m'].map(c => c.close), [205]);
+      assert.equal(res.body.overlay.source, 'coinbase');
+      assert.deepEqual(res.body.overlay.closes, {});
+      assert.deepEqual(calls.cryptocom, ['1m', '5m']);
+      assert.deepEqual(calls.coinbase, []);
+    }
+  });
+
+  it('GET /api/updown/candles deduplicates repeated tf values', async () => {
+    const calls = { coinbase: [], cryptocom: [] };
+    const res = await invoke(routesFor({ selected: 'coinbase', calls }), 'GET /api/updown/candles', {
+      query: { tf: '1m,1m,5m' },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(Object.keys(res.body.candles), ['1m', '5m']);
+    assert.deepEqual(calls.coinbase, ['1m', '5m']);
+    assert.deepEqual(calls.cryptocom, ['1m', '5m']);
+  });
+
+  it('GET /api/updown/candles rejects invalid or empty tf values with HTTP 400', async () => {
+    const app = routesFor({ selected: 'coinbase' });
+    for (const badTf of ['99m', '', '   ', '1m,', ',1m', '1m,,5m', '1m,99m', ['1m', '5m']]) {
+      const res = await invoke(app, 'GET /api/updown/candles', { query: { tf: badTf } });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body.success, false);
+      assert.equal(typeof res.body.error, 'string');
+      assert.match(res.body.error, /tf must be/i);
+    }
   });
 });
