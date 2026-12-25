@@ -555,12 +555,14 @@ const createEntryEvaluator = ({
   const minOrderSize = () => config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
 
   /**
-   * The Daily Buy Limit's alert, when it was sent and the limit still leaves no
-   * room for a minimum order. A new cycle does not end that episode, and a
-   * ladder, which never checks the limit, does not either.
+   * The Daily Buy Limit's alert, when it was sent and its episode still runs:
+   * until a tenth of the limit, and at least a minimum order, is free again.
+   * Old buys pass 24 hours a few at a time, so at the limit a little room keeps
+   * opening and filling. A new cycle does not end the episode, and a ladder,
+   * which never checks the limit, does not either.
    */
   const announcedDailyLimit = () => [...announcedCaps].filter((key) => key === 'daily_buy_limit_reached'
-    && dailyBuyAllowance(positionState, config.dailyBuyLimitUsdc, Date.now()) < minOrderSize());
+    && dailyBuyAllowance(positionState, config.dailyBuyLimitUsdc, Date.now()) < Math.max(minOrderSize(), config.dailyBuyLimitUsdc / 10));
 
   /**
    * Publish cap_reached once per cap-block episode (issue #1030). The risk

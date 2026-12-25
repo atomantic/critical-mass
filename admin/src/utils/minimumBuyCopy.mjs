@@ -40,7 +40,7 @@ export function minimumBuyCostNote(regimeConfig, quoteCurrency) {
   const perDay = Math.round(amount * Math.ceil(DAY_MS / intervalMs) * 100) / 100
   const limit = Number(fieldValue(regimeConfig, 'dailyBuyLimitUsdc'))
   return {
-    text: `${money(amount, quoteCurrency)} every ${intervalLabel(intervalMs)} is up to ${money(perDay, quoteCurrency)} a day.`,
+    text: `${money(amount, quoteCurrency)} every ${intervalLabel(intervalMs)} is up to ${money(perDay, quoteCurrency)} a day, plus fees.`,
     warning: limit > 0 && limit < perDay
       ? `The Daily Buy Limit of ${money(limit, quoteCurrency)} is lower, so buying stops there each day.`
       : null,

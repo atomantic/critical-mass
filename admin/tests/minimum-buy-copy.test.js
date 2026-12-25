@@ -7,7 +7,7 @@ const note = (patch, quote = 'USDC') => minimumBuyCostNote({ ...hourly, ...patch
 
 describe('minimumBuyCostNote', () => {
   it('says what a day can cost', () => {
-    expect(note({})).toEqual({ text: '$100 every hour is up to $2,400 a day.', warning: null })
+    expect(note({})).toEqual({ text: '$100 every hour is up to $2,400 a day, plus fees.', warning: null })
   })
 
   it('warns when the Daily Buy Limit stops buying first', () => {
@@ -21,12 +21,12 @@ describe('minimumBuyCostNote', () => {
   })
 
   it('names other intervals by their length', () => {
-    expect(note({ minBuyIntervalMs: 300_000 }).text).toBe('$100 every 5min is up to $28,800 a day.')
+    expect(note({ minBuyIntervalMs: 300_000 }).text).toBe('$100 every 5min is up to $28,800 a day, plus fees.')
   })
 
   it.each([
-    ['5 hours', 18_000_000, 490, '$100 every 5hr is up to $500 a day.', '$490'],
-    ['a week', 604_800_000, 50, '$100 every 168hr is up to $100 a day.', '$50'],
+    ['5 hours', 18_000_000, 490, '$100 every 5hr is up to $500 a day, plus fees.', '$490'],
+    ['a week', 604_800_000, 50, '$100 every 168hr is up to $100 a day, plus fees.', '$50'],
   ])('counts every buy that 24 hours can hold at %s', (_, minBuyIntervalMs, dailyBuyLimitUsdc, text, limit) => {
     expect(note({ minBuyIntervalMs, dailyBuyLimitUsdc })).toEqual({
       text, warning: `The Daily Buy Limit of ${limit} is lower, so buying stops there each day.`,
@@ -43,15 +43,15 @@ describe('minimumBuyCostNote', () => {
 
   it('reads the text a field holds while it is edited', () => {
     expect(note({ minBuyUsdc: '12.5', dailyBuyLimitUsdc: '' }))
-      .toEqual({ text: '$12.50 every hour is up to $300 a day.', warning: null })
+      .toEqual({ text: '$12.50 every hour is up to $300 a day, plus fees.', warning: null })
   })
 
   it('uses the shared defaults for settings never saved', () => {
-    expect(minimumBuyCostNote({}, 'USDC').text).toBe('$100 every hour is up to $2,400 a day.')
+    expect(minimumBuyCostNote({}, 'USDC').text).toBe('$100 every hour is up to $2,400 a day, plus fees.')
   })
 
   it('names a quote currency that is not dollars', () => {
-    expect(note({}, 'EUR').text).toBe('100 EUR every hour is up to 2,400 EUR a day.')
+    expect(note({}, 'EUR').text).toBe('100 EUR every hour is up to 2,400 EUR a day, plus fees.')
   })
 
   it.each([

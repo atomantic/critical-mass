@@ -14,6 +14,7 @@ const { createEngineLocks } = require('../src/engine/engine-locks');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
+const { recordFilledBuy } = require('../src/regime/minimum-buy-rules');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 
@@ -636,7 +637,7 @@ describe('Daily Buy Limit', () => {
       return harness.calls.find((call) => call[0] === 'placeEntryBid')?.[1] ?? null;
     };
     const blockedLogs = () => harness.logs.filter(([, message]) => message.includes('Entry blocked')).length;
-    return { ...harness, evaluate, capAlerts, blockedLogs };
+    return { ...harness, config, evaluate, capAlerts, blockedLogs };
   };
   const bought = (usdc, at = NOW) => [{ at, usdc }];
 
@@ -687,6 +688,75 @@ describe('Daily Buy Limit', () => {
     await evaluate();
     assert.equal(capAlerts.length, 1);
   });
+
+  it('alerts a handful of times in six days of uneven buying at the limit', async (t) => {
+    const { evaluate, capAlerts, positionState } = limited(t, { recentBuys: [], config: { dailyBuyLimitUsdc: 5000 } });
+    const waits = [4, 17, 2, 31, 9, 1, 22, 6, 13]; // minutes from one bid to the next, filled at once
+    let bids = 0;
+    let nextBid = 0;
+    let refused = 0;
+    for (let minute = 0; minute < 6 * 24 * 60; minute++) {
+      t.mock.timers.setTime(NOW + minute * 60_000);
+      if (minute < nextBid) continue;
+      const usdc = await evaluate();
+      if (usdc === null) { refused++; continue; }
+      recordFilledBuy(positionState, { usdc, at: Date.now() });
+      nextBid = minute + waits[bids++ % waits.length];
+    }
+    assert.ok(bids > 500 && refused > 1000, `control: ${bids} bids filled and ${refused} were refused at the limit`);
+    assert.ok(capAlerts.length >= 1 && capAlerts.length <= 5, `${capAlerts.length} alerts`);
+  });
+
+  it('alerts again only after a tenth of the limit was free', async (t) => {
+    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(97) });
+    /** @param {number} usdc - Bought in the last day, then the limit is hit again */
+    const freeThenHit = async (usdc) => {
+      positionState.recentBuys = bought(usdc);
+      assert.ok(await evaluate(), 'control: a bid goes out');
+      positionState.recentBuys = bought(98);
+      assert.equal(await evaluate(), null);
+      return capAlerts.length;
+    };
+    await evaluate();
+    assert.equal(await freeThenHit(94), 1);
+    assert.equal(await freeThenHit(90.01), 1);
+    positionState.recentBuys = bought(94);
+    api.resetCycleLatches(); // a new cycle does not end the episode either
+    assert.equal(await freeThenHit(94), 1);
+    assert.equal(await freeThenHit(90), 2);
+    assert.equal(await freeThenHit(94), 2);
+  });
+
+  it('never alerts again for less than a minimum order of room', async (t) => {
+    const { api, evaluate, capAlerts, positionState } = limited(t, { recentBuys: bought(39), config: { dailyBuyLimitUsdc: 40 } });
+    for (const usdc of [39, 35.5, 39]) { // $4.50 free is over a tenth, but buys nothing
+      positionState.recentBuys = bought(usdc);
+      assert.equal(await evaluate(), null);
+      api.resetCycleLatches();
+    }
+    assert.equal(capAlerts.length, 1);
+    positionState.recentBuys = bought(35);
+    assert.equal(await evaluate(), 5);
+    positionState.recentBuys = bought(39);
+    await evaluate();
+    assert.equal(capAlerts.length, 2);
+  });
+
+  for (const [name, change, alerts] of /** @type {[string, number[], number][]} */ ([
+    ['raised a little', [106, 98], 1],
+    ['raised by more than a tenth', [200, 98], 2],
+    ['switched off and on', [0, 98], 2],
+  ])) {
+    it(`a limit ${name} follows the same rule`, async (t) => {
+      const fund = limited(t, { recentBuys: bought(97), config: { dailyBuyLimitUsdc: 98 } });
+      await fund.evaluate();
+      for (const limit of change) {
+        fund.config.dailyBuyLimitUsdc = limit;
+        await fund.evaluate();
+      }
+      assert.equal(fund.capAlerts.length, alerts);
+    });
+  }
 
   it('at 0 it changes nothing', async (t) => {
     const { api, evaluate, capAlerts } = limited(t, { recentBuys: bought(1_000_000), config: { dailyBuyLimitUsdc: 0 } });

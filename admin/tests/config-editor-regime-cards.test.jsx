@@ -260,18 +260,18 @@ it('shows what Minimum Buy can cost while it is on, following the draft, and sav
   const cost = () => screen.queryByText(/is up to .* a day/)
   expect(cost()).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: 'Minimum Buy' }))
-  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day.')
+  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day, plus fees.')
 
   const amount = screen.getByLabelText('Minimum Buy Amount (USD)')
   // An empty field is not committed to the draft, so the note keeps the last amount.
   fireEvent.change(amount, { target: { value: '' } })
-  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day.')
+  expect(cost().textContent).toBe('$100 every hour is up to $2,400 a day, plus fees.')
   fireEvent.change(amount, { target: { value: '0' } })
   expect(cost()).toBeNull()
   expect(screen.queryByText(/NaN/)).toBeNull()
   fireEvent.change(amount, { target: { value: '50' } })
   fireEvent.change(screen.getByLabelText('Minimum Buy Interval'), { target: { value: '30' } })
-  expect(cost().textContent).toBe('$50 every 30min is up to $2,400 a day.')
+  expect(cost().textContent).toBe('$50 every 30min is up to $2,400 a day, plus fees.')
   fireEvent.change(screen.getByLabelText('Daily Buy Limit (USD)'), { target: { value: '1000' } })
   expect(screen.getByText('The Daily Buy Limit of $1,000 is lower, so buying stops there each day.')).toBeTruthy()
 
