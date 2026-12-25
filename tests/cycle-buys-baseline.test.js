@@ -124,6 +124,7 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
         placeEntryBid: async () => ({ success: true, orderId: 'entry-1', price: 99.9, assetQty: 0.1 }),
         cancelAllEntries: async () => assert.fail('unexpected cancel'),
         placeTakerBuy: async () => assert.fail('unexpected minimum buy'),
+        getPendingEntries: () => new Map(),
         getLowestBodyTpPrice: () => null,
       }),
       tpPlacementInFlight: new Set(),

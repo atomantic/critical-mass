@@ -28,6 +28,7 @@ const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { make } = require('./helpers/entry-evaluator-harness');
 const { statusOf, fillOrder, createBookAdapter } = require('./helpers/in-memory-exchange');
+const { deferred } = require('./helpers/deferred');
 const { useVirtualClock, settle } = require('./virtual-clock');
 
 const MINUTE = 60_000;
@@ -78,11 +79,13 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
   const takerBuys = [];
   /** @type {number[]} */
   const normalBids = [];
+  // The normal bid is always 'bid-1': resting while `counts.entries` is 1, with its own saved row.
+  const otherRows = () => (positionState.pendingEntryOrders ?? []).filter((row) => row.orderId !== 'bid-1');
   const rest = (sizeUsdc) => {
     counts.entries = 1;
-    positionState.pendingEntryOrders = [{ orderId: 'bid-1', price: 99.9, assetQty: sizeUsdc / 99.9, sizeUsdc, placedAt: Date.now() }];
+    positionState.pendingEntryOrders = [...otherRows(), { orderId: 'bid-1', price: 99.9, assetQty: sizeUsdc / 99.9, sizeUsdc, placedAt: Date.now() }];
   };
-  const unrest = () => { counts.entries = 0; positionState.pendingEntryOrders = []; };
+  const unrest = () => { counts.entries = 0; positionState.pendingEntryOrders = otherRows(); };
   if (restingUsdc) rest(restingUsdc);
 
   const exchange = {
@@ -96,6 +99,7 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
   };
   Object.assign(live.orderExecutor, {
     getPendingCounts: () => ({ ...counts }),
+    getPendingEntries: () => new Map(counts.entries ? [['bid-1', {}]] : []),
     cancelAllEntries: async () => { calls.push('cancelAllEntries'); await exchange.onCancel(); return 1; },
     placeTakerBuy: async (sizeUsdc, bestAsk, options) => {
       calls.push('placeTakerBuy');
@@ -105,7 +109,7 @@ const startFund = (t, { boughtUsdc = 0, minutesIn = 61, restingUsdc = 0, bids = 
     placeEntryBid: async (sizeUsdc) => {
       calls.push('placeEntryBid');
       normalBids.push(sizeUsdc);
-      rest(sizeUsdc);
+      counts.entries = 1; // the evaluator saves the row
       return { success: true, orderId: 'bid-1', price: 99.9, assetQty: sizeUsdc / 99.9 };
     },
   });
@@ -211,6 +215,26 @@ describe('a due minimum buy', () => {
     await Promise.all([tick(), tick()]);
     assert.deepEqual(takerBuys, [100]);
   });
+
+  for (const during of ['cancel', 'wallet read', 'order call']) {
+    it(`sends one order, and no normal bid beside it, when more ticks arrive during the ${during}`, async (t) => {
+      const { tick, takerBuys, normalBids, exchange, live, unrest, orderCalls } = startFund(t, { restingUsdc: 60, bids: true });
+      const { promise: answered, resolve: answer } = deferred();
+      const { onTakerBuy } = exchange;
+      if (during === 'cancel') exchange.onCancel = async () => { unrest(); await answered; };
+      else if (during === 'wallet read') live.adapter = { getAccountBalance: async () => { await answered; return { available: 100_000 }; } };
+      else exchange.onTakerBuy = async (...args) => { await answered; return onTakerBuy(...args); };
+      const ticks = [tick()];
+      await settle();
+      for (let i = 0; i < 5; i++) ticks.push(tick());
+      await settle();
+      assert.deepEqual(orderCalls(), during === 'order call' ? ['cancelAllEntries', 'placeTakerBuy'] : ['cancelAllEntries'], 'the buy is still waiting');
+      answer();
+      await Promise.all(ticks);
+      assert.deepEqual(takerBuys, [100]);
+      assert.deepEqual(normalBids, []);
+    });
+  }
 
   it('is not scaled by macro, regime or Cash Pacing', async (t) => {
     const { tick, takerBuys, live } = startFund(t, {
@@ -389,6 +413,20 @@ describe('a due minimum buy that is held places nothing and keeps the resting bi
     assert.deepEqual(takerBuys, [100]);
   });
 
+  it('logs each of two holds that take turns once', async (t) => {
+    const { tick, positionState, live, logs, minimumBuy } = startFund(t, { config: { maxCycleBuys: 3, cycleResetHours: 0, entryMinGapPct: 1 } });
+    positionState.cycleBuys = 3;
+    positionState.celestialBodies = /** @type {any} */ ([body]);
+    const holds = new Set();
+    for (let i = 0; i < 20; i++) {
+      live.marketState.ask = i % 2 ? 100.9 : 101.1; // in and out of the 1% gap above 100
+      await tick();
+      holds.add(minimumBuy()?.hold);
+    }
+    assert.deepEqual([...holds], ['blocked', 'spacing'], 'the two holds took turns');
+    assert.equal(logs.filter(([, line]) => line.includes('Minimum buy')).length, 2);
+  });
+
   it('is logged again when the next interval is held too', async (t) => {
     const { tick, positionState, logs, clock, minimumBuy } = startFund(t, { config: { maxAssetExposure: 0.5 } });
     const holdLines = () => logs.filter(([, line]) => line.includes('Minimum buy')).length;
@@ -529,9 +567,37 @@ describe('what can change while a minimum buy waits on the exchange', () => {
     assert.deepEqual(takerBuys, [100]);
   });
 
+  it('leaves normal bids alone while a buy is waiting for repair, and goes out once it is repaired', async (t) => {
+    const { tick, takerBuys, normalBids, orderCalls, minimumBuy, positionState, clock, logs } = startFund(t, { bids: true });
+    // Known to have filled, gone from the exchange: kept until the operator imports the fill.
+    positionState.pendingEntryOrders = [{ orderId: 'stuck-1', price: 99, assetQty: 1, sizeUsdc: 99, placedAt: 1, knownFilledSize: 1 }];
+    for (let elapsed = 0; elapsed < 12 * MINUTE; elapsed += 5000) {
+      await tick();
+      await clock.advance(5000);
+    }
+    assert.deepEqual(orderCalls(), ['placeEntryBid'], 'the normal bid is placed once and never cancelled');
+    assert.equal(minimumBuy()?.hold, 'unrecorded_buy');
+    assert.equal(logs.filter(([, line]) => line.includes('Minimum buy')).length, 1);
+    positionState.pendingEntryOrders = positionState.pendingEntryOrders.filter((row) => row.orderId !== 'stuck-1');
+    await tick();
+    assert.deepEqual(orderCalls(), ['placeEntryBid', 'cancelAllEntries', 'placeTakerBuy']);
+    assert.deepEqual(takerBuys, [100]);
+    assert.equal(normalBids.length, 1);
+  });
+
+  it('does not cancel a paper bid for daily room that a row from a live run still uses', async (t) => {
+    const { tick, live, positionState, orderCalls, minimumBuy, rest } = startFund(t, { config: { dailyBuyLimitUsdc: 100 }, deps: { isDryRun: true } });
+    Object.assign(live.orderExecutor, { getPendingLadderOrders: () => [] });
+    positionState.pendingEntryOrders = [{ orderId: 'live-1', price: 99, assetQty: 1, sizeUsdc: 99.5, placedAt: 1 }];
+    rest(10);
+    await tick();
+    assert.deepEqual(orderCalls(), []);
+    assert.equal(minimumBuy()?.hold, 'blocked');
+  });
+
   it('does not wait on a paper fund for rows a live run left behind', async (t) => {
     const { tick, takerBuys, live, positionState } = startFund(t, { deps: { isDryRun: true } });
-    Object.assign(live.orderExecutor, { getPendingEntries: () => new Map(), getPendingLadderOrders: () => [] });
+    Object.assign(live.orderExecutor, { getPendingLadderOrders: () => [] });
     positionState.pendingEntryOrders = [{ orderId: 'live-1', price: 99, assetQty: 1, sizeUsdc: 99, placedAt: 1 }];
     await tick();
     assert.deepEqual(takerBuys, [100]);

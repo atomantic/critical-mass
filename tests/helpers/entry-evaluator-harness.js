@@ -43,6 +43,7 @@ const make = (overrides = {}) => {
         calls.push(['placeTakerBuy', sizeUsdc]);
         return { success: true, filled: true, orderId: 'taker-1', price: 100.15, assetQty: sizeUsdc / 100.15 };
       },
+      getPendingEntries: () => new Map(),
       getLowestBodyTpPrice: () => null,
     }),
     marketState: { spread: 0, atr5m: 0, vwap: 100, vwapDistance: 0, recentSwing: 0, tradeImbalance: 0,

@@ -75,7 +75,7 @@ const CAP_ALERT_LABELS = {
 /**
  * @typedef {import('./regime-engine-context').FundContext} FundContext
  * @typedef {Pick<import('../types').OrderExecutor, 'getPendingCounts'|'placeEntryBid'|'placeLadderOrders'|
- *   'cancelAllEntries'|'placeTakerBuy'|'getLowestBodyTpPrice'>} EntryExecutor
+ *   'cancelAllEntries'|'getPendingEntries'|'placeTakerBuy'|'getLowestBodyTpPrice'>} EntryExecutor
  * @typedef {{orderId: string, price: number, assetQty: number}} AcceptedEntry
  * @typedef {Pick<FundContext, 'exchange'|'productId'|'isDryRun'|'config'|'logger'|'positionState'|
  *   'marketState'|'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'fillLedger'|

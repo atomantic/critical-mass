@@ -30,6 +30,9 @@ const MINIMUM_BUY_RETRY_MS = 60_000;
 /** @type {Held} One hold for the empty wallet and the pause it starts, so the two do not take turns in the log. */
 const ENTRIES_PAUSED = { hold: 'blocked', why: 'entries are paused after insufficient funds or a rejected order' };
 
+/** @type {Held} */
+const UNRECORDED_BUY = { hold: 'unrecorded_buy', why: 'an earlier buy is still being recorded' };
+
 /**
  * @typedef {Pick<EntryEvaluatorDeps, 'ctx'|'healthMonitor'|'tailEvents'|'regimeDetector'|'blockingPlacementIntents'> & {
  *   cashPacing: import('./aggressiveness-controller').CashPacing,
@@ -60,7 +63,8 @@ const createMinimumBuy = ({
   let retryAt = 0;
   /** @type {MinimumBuyHold|null} */
   let heldBy = null;
-  let loggedHold = '';
+  /** @type {Set<string>} */
+  const loggedHolds = new Set();
 
   /** @param {number} now */
   const currentWindow = (now) => settleMinimumBuyWindow(positionState.minimumBuy, {
@@ -88,21 +92,22 @@ const createMinimumBuy = ({
   const isPositionBusy = () => engineLocks.isMutatingPosition() || engineLocks.isLadderBusy() || tpPlacementInFlight.size > 0;
 
   /**
-   * Log a hold once, until another one takes its place. The figures in a risk
-   * check's reason move from tick to tick, so they do not make it another hold.
+   * Log each hold once, until the buy goes out or its next interval begins. The
+   * figures in a risk check's reason move from tick to tick, so they do not make
+   * it another hold.
    * @param {Held} held
    */
   const noteHold = ({ hold, why }) => {
     heldBy = hold;
     const kind = `${hold} ${why.replace(/:[^,]*/g, '')}`;
-    if (kind === loggedHold) return;
-    loggedHold = kind;
+    if (loggedHolds.has(kind)) return;
+    loggedHolds.add(kind);
     logger.info(`⏳ [${exchange}] Minimum buy is waiting: ${why}`);
   };
 
   const clearHold = () => {
     heldBy = null;
-    loggedHold = '';
+    loggedHolds.clear();
   };
 
   /**
@@ -159,8 +164,13 @@ const createMinimumBuy = ({
     }
     if (now < retryAt || isPositionBusy()) return null;
     // Judged before any cancel, so a held buy never costs the fund its resting
-    // bid. That bid would be gone by the time this buys, so it uses no room.
-    const verdict = judge(window, { ...positionState, pendingEntryOrders: [] }, now);
+    // bid. A bid the executor tracks would be gone by the time this buys, so it
+    // uses no room. Any other saved row may stay for days, until its fill is imported.
+    const tracked = getOrderExecutor().getPendingEntries();
+    const untracked = (positionState.pendingEntryOrders ?? []).filter((row) => !tracked.has(row.orderId));
+    const verdict = !isDryRun && untracked.length > 0
+      ? UNRECORDED_BUY
+      : judge(window, { ...positionState, pendingEntryOrders: untracked }, now);
     if ('why' in verdict) {
       noteHold(verdict);
       return null;
@@ -190,7 +200,7 @@ const createMinimumBuy = ({
     if (isPositionBusy()) return;
     // A paper fund keeps no such rows; one left by a live run says nothing about it.
     if (!isDryRun && (positionState.pendingEntryOrders?.length ?? 0) > 0) {
-      noteHold({ hold: 'unrecorded_buy', why: 'an earlier buy is still being recorded' });
+      noteHold(UNRECORDED_BUY);
       return;
     }
     const now = Date.now();
