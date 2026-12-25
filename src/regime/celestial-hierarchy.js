@@ -209,16 +209,16 @@ const findMergeTarget = (bodies, newBuy, { candidateTpPrice, maxBodies, bodyCoun
  * (issues #726, #752). Compares `totals` against what the body's own
  * `buyOrders` bookkeeping records for `buyOrderId`, so repeated calls for the
  * same order converge on exactly `totals` — never more — however many times a
- * caller retries or more fills arrive in between. The shortfall is dated like
- * the part of the order the body already lists. Pure.
+ * caller retries or more fills arrive in between. Pure.
  * @param {CelestialBody} body
- * @param {{assetQty: number, costBasis: number, avgPrice: number}} totals - The order's FULL current totals (not a delta)
+ * @param {{assetQty: number, costBasis: number, avgPrice: number, filledAt?: number}} totals - The order's FULL current totals (not a delta); `filledAt` is its latest fill
  * @param {string} buyOrderId
  * @returns {{recordedQty: number, shortfall: {assetQty: number, costBasis: number, avgPrice: number, filledAt?: number}|null}} shortfall is null when already covered
  */
 const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
-  const listed = (body.buyOrders || []).filter((bo) => bo.orderId === buyOrderId);
-  const recorded = listed.reduce((acc, bo) => ({ qty: acc.qty + (bo.assetQty || 0), cost: acc.cost + (bo.sizeUsdc || 0) }), { qty: 0, cost: 0 });
+  const recorded = (body.buyOrders || [])
+    .filter((bo) => bo.orderId === buyOrderId)
+    .reduce((acc, bo) => ({ qty: acc.qty + (bo.assetQty || 0), cost: acc.cost + (bo.sizeUsdc || 0) }), { qty: 0, cost: 0 });
   const shortfallQty = roundAsset(totals.assetQty - recorded.qty);
   if (shortfallQty <= 0.00000001) return { recordedQty: recorded.qty, shortfall: null };
   return {
@@ -227,7 +227,7 @@ const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
       assetQty: shortfallQty,
       costBasis: roundUSDC(totals.costBasis - recorded.cost),
       avgPrice: totals.avgPrice,
-      filledAt: listed.at(-1)?.filledAt,
+      filledAt: totals.filledAt,
     },
   };
 };

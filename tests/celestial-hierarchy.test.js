@@ -377,11 +377,10 @@ describe('mergeIntoBody', () => {
     assert.ok(body.buyOrders[2].filledAt >= before);
   });
 
-  it('dates the missing part of an order like the part the body already lists', () => {
+  it('dates the missing part of an order by its latest fill, not by the part the body already lists', () => {
     const body = createNewBody({ assetQty: 1, costBasis: 100, avgPrice: 100, filledAt: 1000 }, 'grown');
-    const { shortfall } = computeBuyOrderShortfall(body, { assetQty: 1.5, costBasis: 150, avgPrice: 100 }, 'grown');
-    assert.deepEqual(shortfall, { assetQty: 0.5, costBasis: 50, avgPrice: 100, filledAt: 1000 });
-    assert.equal(computeBuyOrderShortfall(body, { assetQty: 1, costBasis: 100, avgPrice: 100 }, 'other').shortfall?.filledAt, undefined);
+    const { shortfall } = computeBuyOrderShortfall(body, { assetQty: 1.5, costBasis: 150, avgPrice: 100, filledAt: 2000 }, 'grown');
+    assert.deepEqual(shortfall, { assetQty: 0.5, costBasis: 50, avgPrice: 100, filledAt: 2000 });
   });
 
   it('combines BTC and cost basis', () => {

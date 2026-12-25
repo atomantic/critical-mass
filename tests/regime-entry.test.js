@@ -651,7 +651,8 @@ describe('Daily Buy Limit', () => {
   const bought = (usdc, at = NOW) => [heldBody(usdc, at)];
 
   it('trims a bid to what the limit still allows', async (t) => {
-    const { api, evaluate, capAlerts, positionState } = limited(t, { held: bought(70) });
+    // The last one is a day old: held, but no part of today.
+    const { api, evaluate, capAlerts, positionState } = limited(t, { held: [...bought(70), ...bought(500, NOW - DAY)] });
     assert.equal(await evaluate(), 30);
     assert.equal(capAlerts.length, 0);
     // The bid now resting uses the last room, but nothing more has been bought.
@@ -716,20 +717,44 @@ describe('Daily Buy Limit', () => {
     assert.ok(capAlerts.length >= 1 && capAlerts.length <= 5, `${capAlerts.length} alerts`);
   });
 
-  it('alerts again only after a tenth of the limit was free', async (t) => {
+  it('alerts once a day at most while each sale frees room that is bought again', async (t) => {
+    const { evaluate, capAlerts, positionState } = limited(t, { held: [], config: { dailyBuyLimitUsdc: 500 } });
+    let sales = 0;
+    for (let minute = 0; minute < 3 * 24 * 60; minute += 5) {
+      t.mock.timers.setTime(NOW + minute * 60_000);
+      const usdc = await evaluate();
+      if (usdc !== null) positionState.celestialBodies.push(heldBody(usdc, Date.now()));
+      else if (minute % 30 === 0) { positionState.celestialBodies.splice(0, 2); sales++; } // $100 of $500
+    }
+    assert.ok(sales > 100, `control: ${sales} sales at the limit`);
+    assert.equal(capAlerts.length, 3);
+  });
+
+  it('a restart does not alert again the same day', async (t) => {
+    const { api, evaluate, capAlerts, positionState } = limited(t, { held: [] });
+    api.restoreAnnouncedCaps(['daily_buy_limit_reached']);
+    assert.equal(await evaluate(), 50);
+    positionState.celestialBodies = bought(97);
+    assert.equal(await evaluate(), null);
+    assert.equal(capAlerts.length, 0);
+  });
+
+  it('after a day, alerts again only after a tenth of the limit was free', async (t) => {
     const { api, evaluate, capAlerts, positionState } = limited(t, { held: bought(97) });
-    /** @param {number} usdc - Bought in the last day, then the limit is hit again */
+    let day = 0;
+    /** @param {number} usdc - Bought in the last day, a day later; then the limit is hit again */
     const freeThenHit = async (usdc) => {
-      positionState.celestialBodies = bought(usdc);
+      t.mock.timers.setTime(NOW + ++day * DAY);
+      positionState.celestialBodies = bought(usdc, Date.now());
       assert.ok(await evaluate(), 'control: a bid goes out');
-      positionState.celestialBodies = bought(98);
+      positionState.celestialBodies = bought(98, Date.now());
       assert.equal(await evaluate(), null);
       return capAlerts.length;
     };
     await evaluate();
     assert.equal(await freeThenHit(94), 1);
     assert.equal(await freeThenHit(90.01), 1);
-    positionState.celestialBodies = bought(94);
+    positionState.celestialBodies = bought(94, Date.now());
     api.resetCycleLatches(); // a new cycle does not end the episode either
     assert.equal(await freeThenHit(94), 1);
     assert.equal(await freeThenHit(90), 2);
@@ -744,14 +769,20 @@ describe('Daily Buy Limit', () => {
       api.resetCycleLatches();
     }
     assert.equal(capAlerts.length, 1);
-    positionState.celestialBodies = bought(35);
+    t.mock.timers.setTime(NOW + DAY);
+    positionState.celestialBodies = bought(35.5, Date.now());
+    assert.equal(await evaluate(), null);
+    positionState.celestialBodies = bought(39, Date.now());
+    await evaluate();
+    assert.equal(capAlerts.length, 1, 'not after a day either');
+    positionState.celestialBodies = bought(35, Date.now());
     assert.equal(await evaluate(), 5);
-    positionState.celestialBodies = bought(39);
+    positionState.celestialBodies = bought(39, Date.now());
     await evaluate();
     assert.equal(capAlerts.length, 2);
   });
 
-  for (const [name, change, alerts] of /** @type {[string, number[], number][]} */ ([
+  for (const [name, change, nextDay] of /** @type {[string, number[], number][]} */ ([
     ['raised a little', [106, 98], 1],
     ['raised by more than a tenth', [200, 98], 2],
     ['switched off and on', [0, 98], 2],
@@ -759,11 +790,15 @@ describe('Daily Buy Limit', () => {
     it(`a limit ${name} follows the same rule`, async (t) => {
       const fund = limited(t, { held: bought(97), config: { dailyBuyLimitUsdc: 98 } });
       await fund.evaluate();
-      for (const limit of change) {
-        fund.config.dailyBuyLimitUsdc = limit;
-        await fund.evaluate();
+      for (const alerts of [1, nextDay]) {
+        for (const limit of change) {
+          fund.config.dailyBuyLimitUsdc = limit;
+          await fund.evaluate();
+        }
+        assert.equal(fund.capAlerts.length, alerts);
+        t.mock.timers.setTime(NOW + DAY);
+        fund.positionState.celestialBodies = bought(97, Date.now());
       }
-      assert.equal(fund.capAlerts.length, alerts);
     });
   }
 
