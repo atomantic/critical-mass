@@ -423,7 +423,7 @@ export default function UpDownDashboard() {
           <LiveTick subscribe={subscribeTicks} running={isRunning}>
             {tick => {
               const { currentPrice, priceFresh } = liveMarket(tick, status)
-              return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} />
+              return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
             }}
           </LiveTick>
           <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />

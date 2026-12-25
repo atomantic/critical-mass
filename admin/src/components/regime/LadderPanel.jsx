@@ -15,6 +15,7 @@ import { apiGet, apiPost } from '../../utils/apiClient'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
+import { PlaceLadderConfirmation } from './RegimeActionConfirmations'
 
 const LADDER_FIELDS = REGIME_FIELDS.filter(({ key }) => [
   'ladderMaxAthDropPct', 'ladderSpacingMode', 'ladderSizeMode', 'ladderMinSpacingPct', 'maxCycleBuys',
@@ -133,6 +134,7 @@ function LadderPanel({
   const [previewError, setPreviewError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [placingLadder, setPlacingLadder] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const placing = useRef(false)
   const [target, setTarget] = useState('')
   const targetRef = useRef('')
@@ -196,6 +198,7 @@ function LadderPanel({
 
   const clearPreview = () => {
     previewRequest.invalidate()
+    setConfirmOpen(false)
     setPreview(null)
     setPreviewLoading(false)
     setPreviewError('')
@@ -281,7 +284,13 @@ function LadderPanel({
     } finally {
       placing.current = false
       setPlacingLadder(false)
+      setConfirmOpen(false)
     }
+  }
+
+  const openPlaceConfirmation = () => {
+    if (placing.current || !canPlace) return
+    setConfirmOpen(true)
   }
 
   const handleToggle = () => {
@@ -298,8 +307,30 @@ function LadderPanel({
     if (mode === 'ladder') { if (!open) handleToggle() } else onSingleOrders?.()
   }
 
+  const previewPrices = useMemo(() => {
+    const levels = ladderPreview?.levels ?? []
+    const prices = levels.map(level => level?.price).filter(Number.isFinite)
+    if (!prices.length) return { high: null, low: null }
+    return {
+      high: formatPrice(Math.max(...prices)),
+      low: formatPrice(Math.min(...prices)),
+    }
+  }, [ladderPreview, formatPrice])
+
   return (
     <>
+      <PlaceLadderConfirmation
+        open={confirmOpen && hasLadderLevels}
+        busy={placingLadder}
+        exchange={exchange}
+        orderCount={ladderPreview?.levelCount ?? 0}
+        highPrice={previewPrices.high}
+        lowPrice={previewPrices.low}
+        totalBudget={formatMoney(ladderPreview?.totalBudget)}
+        targetPrice={floorPrice !== null && !Number.isNaN(floorPrice) ? formatPrice(floorPrice) : null}
+        onClose={() => { if (!placing.current) setConfirmOpen(false) }}
+        onConfirm={handlePlaceLadder}
+      />
       {(running || open) && (
         <div className="mb-3 flex flex-wrap items-center gap-3">
           {running && (
@@ -403,13 +434,20 @@ function LadderPanel({
                       </tbody>
                     </table>
                   </ScrollableTableRegion>
-                  <Button
-                    onClick={handlePlaceLadder}
-                    disabled={placingLadder || !canPlace}
-                    variant="primary" size="compact-xs"
-                  >
-                    {placingLadder ? 'Placing...' : `Place ${plural(ladderPreview.levelCount, 'Order')}`}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      onClick={openPlaceConfirmation}
+                      disabled={placingLadder || !canPlace}
+                      variant="primary" size="compact-xs"
+                    >
+                      {placingLadder ? 'Placing...' : `Place ${plural(ladderPreview.levelCount, 'Order')}`}
+                    </Button>
+                    {dirty && (
+                      <p role="status" className="text-xs text-amber-300">
+                        Save or discard draft edits before placing orders.
+                      </p>
+                    )}
+                  </div>
                 </>
               ) : (
                 !ladderPreview.trim && <p role="status" className="text-xs text-gray-400">

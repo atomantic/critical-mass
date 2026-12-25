@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import {
-  CancelLadderConfirmation, CollapseAllConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
+  CancelLadderConfirmation, CollapseAllConfirmation, PlaceLadderConfirmation, ResumeDrawdownConfirmation, RollUpConfirmation,
 } from '../src/components/regime/RegimeActionConfirmations'
 import TpEditDialog from '../src/components/regime/TpEditDialog'
 import DcaConvertDialog from '../src/components/regime/DcaConvertDialog'
@@ -16,6 +16,7 @@ const confirmations = [
   ['Cancel Ladder', 'Cancel ladder orders?', (h, busy) => <CancelLadderConfirmation open busy={busy} orderCount={3} {...h} />, 'Cancel ladder orders', 'Cancelling orders…', 'Keep ladder'],
   ['Collapse All', 'Collapse All Bodies', (h, busy) => <CollapseAllConfirmation open busy={busy} bodyCount={2} {...h} />, 'Collapse All', 'Collapsing…', 'Keep bodies'],
   ['Roll Up', 'Roll Up Body', (h, busy) => <RollUpConfirmation rollUp={rollUp} busy={busy} {...h} />, 'Roll Up', 'Merging...', 'Keep separate'],
+  ['Place Ladder', 'Place 5 ladder orders?', (h, busy) => <PlaceLadderConfirmation open busy={busy} exchange="coinbase" orderCount={5} highPrice="$84,200.00" lowPrice="$76,400.00" totalBudget="$2,500.00" {...h} />, 'Place 5 Orders', 'Placing...', 'Cancel'],
   ['DCA conversion', 'Upgrade DCA Orders', (h, busy) => <DcaConvertDialog preview={preview} busy={busy} {...h} />, 'Confirm Upgrade', 'Upgrading…', 'Cancel'],
 ]
 
@@ -44,8 +45,31 @@ for (const [name, title, ui, confirm, busyLabel, dismiss] of confirmations) {
 }
 
 it('confirmations render nothing while closed', () => {
-  const { container } = render(<><CancelLadderConfirmation open={false} /><RollUpConfirmation rollUp={null} /><DcaConvertDialog preview={null} /></>)
+  const { container } = render(<><CancelLadderConfirmation open={false} /><PlaceLadderConfirmation open={false} orderCount={5} /><RollUpConfirmation rollUp={null} /><DcaConvertDialog preview={null} /></>)
   expect(container.querySelector('dialog')).toBeNull()
+})
+
+it('Place Ladder shows order summary, optional target floor, and focuses Cancel initially', () => {
+  render(
+    <PlaceLadderConfirmation
+      open
+      exchange="coinbase"
+      orderCount={5}
+      highPrice="$84,200.00"
+      lowPrice="$76,400.00"
+      totalBudget="$2,500.00"
+      targetPrice="$75,000.00"
+      onClose={vi.fn()}
+      onConfirm={vi.fn()}
+    />,
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Place 5 ladder orders?' })
+  expect(dialog.textContent).toContain('Coinbase')
+  expect(dialog.textContent).toContain('$84,200.00')
+  expect(dialog.textContent).toContain('$76,400.00')
+  expect(dialog.textContent).toContain('$2,500.00')
+  expect(dialog.textContent).toContain('$75,000.00')
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
 })
 
 it('Roll Up confirms with the body id', () => {

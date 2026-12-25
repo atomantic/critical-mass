@@ -1,5 +1,7 @@
 import { memo } from 'react'
 import { plural } from '../../utils/plural.mjs'
+import { formatExchangeName } from '../../utils/formatOperatorError.mjs'
+import { AlertTriangle } from '../icons'
 import ConfirmDialog from '../ui/ConfirmDialog'
 
 // The confirmations for the actions owned by useRegimeDashboardActions. Each is
@@ -96,6 +98,68 @@ export const RollUpConfirmation = memo(function RollUpConfirmation({ rollUp, bus
       <p className="text-gray-400 text-xs mb-4">
         Both TP orders will be cancelled, buys combined, and a new TP placed for the merged body.
       </p>
+    </ConfirmDialog>
+  )
+})
+
+export const PlaceLadderConfirmation = memo(function PlaceLadderConfirmation({
+  open,
+  busy = false,
+  exchange,
+  orderCount,
+  highPrice,
+  lowPrice,
+  totalBudget,
+  targetPrice = null,
+  onClose,
+  onConfirm,
+}) {
+  if (!open) return null
+  const exchangeName = formatExchangeName(exchange)
+  const hasRange = Boolean(highPrice && lowPrice && highPrice !== lowPrice)
+  const singlePrice = highPrice || lowPrice || null
+  const rangeText = hasRange ? `${highPrice} – ${lowPrice}` : singlePrice
+
+  return (
+    <ConfirmDialog
+      id="place-ladder"
+      title={`Place ${plural(orderCount, 'ladder order')}?`}
+      description={<>
+        Places {plural(orderCount, 'live buy limit order')} on {exchangeName}
+        {hasRange ? (
+          <> from <span className="font-mono text-white tabular-nums">{highPrice}</span> to <span className="font-mono text-white tabular-nums">{lowPrice}</span></>
+        ) : singlePrice ? (
+          <> at <span className="font-mono text-white tabular-nums">{singlePrice}</span></>
+        ) : null}
+        {' '}using <span className="font-mono text-white tabular-nums">{totalBudget}</span> budget.
+      </>}
+      cancelLabel="Cancel"
+      confirmLabel={`Place ${plural(orderCount, 'Order')}`}
+      busyLabel="Placing..."
+      variant="default"
+      busy={busy}
+      onClose={onClose}
+      onConfirm={onConfirm}
+    >
+      <div className="bg-amber-500/10 border-l-2 border-amber-400 rounded-r p-3 mb-4 flex items-start gap-2.5 text-xs text-gray-200">
+        <AlertTriangle size={16} className="text-amber-400 mt-0.5 shrink-0" />
+        <p>
+          Existing resting ladder buys will be replaced. Draft settings are saved and match the live engine.
+        </p>
+      </div>
+      <div className="bg-gray-900 border border-gray-700 rounded-lg px-3.5 py-2.5 mb-5 space-y-1.5 text-xs font-mono tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-white">{plural(orderCount, 'order')}</span>
+          {rangeText && <span className="text-gray-300">{rangeText}</span>}
+          <span className="text-white">Budget {totalBudget}</span>
+        </div>
+        {targetPrice && (
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-gray-800 text-gray-300">
+            <span>Target floor (this ladder only)</span>
+            <span className="text-amber-300">{targetPrice}</span>
+          </div>
+        )}
+      </div>
     </ConfirmDialog>
   )
 })

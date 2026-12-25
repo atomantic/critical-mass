@@ -1,5 +1,7 @@
 import { formatUsd } from '../../utils/format.mjs'
+import { plural } from '../../utils/plural.mjs'
 import Button from '../ui/Button'
+import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { FormInput } from '../ui/FormControls'
 import { memo, useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
@@ -7,13 +9,14 @@ import { calculateManualPositionPnl } from './position-tracker-math'
 import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
-function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
+function PositionTracker({ initialPosition, currentPrice, priceFresh, onPositionChange }) {
   const [entryPrice, setEntryPrice] = useState('')
   const [amount, setAmount] = useState('')
   const [direction, setDirection] = useState('Up') // long-only perp
   const [saving, setSaving] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const [hasPosition, setHasPosition] = useState(false)
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false)
+  const [savedPosition, setSavedPosition] = useState(null)
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [confirmation, setConfirmation] = useState('')
@@ -31,18 +34,22 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
         setDirection('Up')
       }
       prevPositionRef.current = null
-      setHasPosition(false)
+      setSavedPosition(null)
       return
     }
     const key = `${initialPosition.entryPrice}-${initialPosition.contracts}-${initialPosition.direction}`
     if (prevPositionRef.current === key) return
     prevPositionRef.current = key
+    const dir = initialPosition.direction || 'up'
+    setSavedPosition({
+      entryPrice: initialPosition.entryPrice,
+      contracts: initialPosition.contracts,
+      direction: dir,
+    })
     setEntryPrice(initialPosition.entryPrice.toString())
     setAmount(initialPosition.contracts?.toString() || '')
     setFieldErrors({})
-    const dir = initialPosition.direction || 'up'
     setDirection(dir.charAt(0).toUpperCase() + dir.slice(1))
-    setHasPosition(true)
   }, [initialPosition])
 
   const clearFieldError = (key) => {
@@ -74,14 +81,20 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
     setError('')
     setConfirmation('')
     try {
-      const res = await apiPut('/api/updown/position', {
+      const nextPosition = {
         entryPrice: parsedEntry,
         contracts: parsedContracts,
         direction: 'up',
-      })
+      }
+      const res = await apiPut('/api/updown/position', nextPosition)
       if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to save tracker'))
-      setHasPosition(true)
+      prevPositionRef.current = `${nextPosition.entryPrice}-${nextPosition.contracts}-${nextPosition.direction}`
+      setSavedPosition(nextPosition)
+      setEntryPrice(String(parsedEntry))
+      setAmount(String(parsedContracts))
+      setDirection('Up')
       setConfirmation('Position tracker saved.')
+      onPositionChange?.()
     } catch (err) {
       setError(err.message || 'Failed to save tracker')
     } finally {
@@ -98,24 +111,29 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
       const res = await apiDelete('/api/updown/position')
       if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to clear tracker'))
       prevPositionRef.current = null
+      setSavedPosition(null)
       setEntryPrice('')
       setAmount('')
       setDirection('Up')
-      setHasPosition(false)
       setConfirmation('Position tracker cleared.')
+      onPositionChange?.()
     } catch (err) {
-      setError(err.message || 'Failed to clear tracker')
+      const message = err.message || 'Failed to clear tracker'
+      setError(message)
+      throw new Error(message, { cause: err })
     } finally {
       setClearing(false)
     }
   }
 
+  const hasPosition = Boolean(savedPosition?.entryPrice)
+
   // The headline P&L is the saved position. Edits in the form are only a preview until Save.
-  const savedPnl = priceFresh && hasPosition && initialPosition?.entryPrice
-    ? calculateManualPositionPnl({ currentPrice, entryPrice: initialPosition.entryPrice, contracts: initialPosition.contracts, direction: 'Up' })
+  const savedPnl = priceFresh && hasPosition
+    ? calculateManualPositionPnl({ currentPrice, entryPrice: savedPosition.entryPrice, contracts: savedPosition.contracts, direction: 'Up' })
     : null
   const draftDiffers = hasPosition && (
-    entryPrice !== String(initialPosition?.entryPrice ?? '') || amount !== String(initialPosition?.contracts ?? '')
+    entryPrice !== String(savedPosition.entryPrice ?? '') || amount !== String(savedPosition.contracts ?? '')
   )
   const draftPnl = priceFresh && draftDiffers
     ? calculateManualPositionPnl({ currentPrice, entryPrice, contracts: amount, direction })
@@ -123,6 +141,20 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      {confirmClearOpen && (
+        <DestructiveConfirmation
+          id="clear-position-tracker"
+          title="Clear position tracker?"
+          confirmLabel="Clear tracker"
+          busyLabel="Clearing..."
+          onClose={() => setConfirmClearOpen(false)}
+          onConfirm={handleClear}
+        >
+          Removes the tracked long position at{' '}
+          <span className="font-mono text-white">{formatUsd(savedPosition?.entryPrice)}</span>{' '}
+          ({plural(savedPosition?.contracts ?? 0, 'contract')}) from UpDown. This deletes the saved tracker entry on the server and cannot be undone.
+        </DestructiveConfirmation>
+      )}
       <div className="flex items-center gap-2 mb-3">
         <Crosshair size={16} className="text-purple-400" />
         <h2 className="text-sm font-semibold">Perp Long Position</h2>
@@ -193,7 +225,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || clearing}
             variant="primary" size="md" className="flex-auto whitespace-nowrap font-medium gap-2"
           >
             <Save size={14} className="shrink-0" />
@@ -201,12 +233,12 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh }) {
           </Button>
           {hasPosition && (
             <Button
-              onClick={handleClear}
-              disabled={clearing}
+              onClick={() => setConfirmClearOpen(true)}
+              disabled={clearing || saving}
               variant="soft-danger" size="md" className="gap-1 whitespace-nowrap"
             >
               <Trash2 size={14} className="shrink-0" />
-              {clearing ? '...' : 'Clear tracker'}
+              {clearing ? 'Clearing...' : 'Clear tracker'}
             </Button>
           )}
         </div>
