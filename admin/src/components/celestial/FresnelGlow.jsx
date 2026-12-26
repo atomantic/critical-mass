@@ -54,7 +54,7 @@ const FresnelGlow = ({
   intensityScale,
   interactive = true,
 }) => {
-  const materialRef = useRef()
+  const materialRef = useRef(null)
   // A new object on prop change makes R3F re-apply it, which also requests a
   // frame when the loop is demand-driven.
   const uniforms = useMemo(() => ({

@@ -162,11 +162,11 @@ const buildDustGeometry = (size) => {
  */
 const GalaxyBody = memo(({ body, showTooltip, onHover, onCloseTooltip, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const tpGlowScale = useTpGlowScale(body, livePrice)
-  const mainRef = useRef()
-  const dustRef = useRef()
-  const discGlow1Ref = useRef()
-  const discGlow2Ref = useRef()
-  const discGlow3Ref = useRef()
+  const mainRef = useRef(null)
+  const dustRef = useRef(null)
+  const discGlow1Ref = useRef(null)
+  const discGlow2Ref = useRef(null)
+  const discGlow3Ref = useRef(null)
 
   const size = getBodySize(body.costBasis, maxUsdcDeployed)
   const hasTP = body.tpPrice > 0

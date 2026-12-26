@@ -18,7 +18,7 @@ import { splitOrbitChain, getSiblingOrbitRadius } from './orbitLayout'
 const ChildOrbitRing = ({ radius, tier, color: colorOverride, opacity: opacityOverride, dashed = false }) => {
   const color = colorOverride || TIER_COLORS[tier] || TIER_COLORS.satellite
   const opacity = opacityOverride ?? (RING_OPACITY[tier] || 0.08)
-  const lineRef = useRef()
+  const lineRef = useRef(null)
 
   const points = useMemo(() => {
     const segments = 128
@@ -73,7 +73,7 @@ const TargetModeMarker = ({ body, maxUsdcDeployed }) => {
  * Depth 0 (center body) stays stationary.
  */
 const OrbitingGroup = ({ radius, speed, angleOffset = 0, children }) => {
-  const groupRef = useRef()
+  const groupRef = useRef(null)
 
   useFrame((state) => {
     if (!groupRef.current || radius === 0) return
