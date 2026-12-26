@@ -6,6 +6,7 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import App from '../src/App'
 import Overview from '../src/components/Overview'
 import { useFundStatus } from '../src/hooks/useFundStatus'
+import { getRealtimeClient } from '../src/lib/realtime'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -123,13 +124,14 @@ describe('Overview cards', () => {
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/gemini/regime/status?pair=BTC-USDC',
     ], () => jsonReply({ status: runningStatus() }))
-    render(
+    const { unmount } = render(
       <BrowserRouter>
         <Overview funds={funds} fundsLoaded refreshFunds={async () => funds} onAddFund={() => {}} />
       </BrowserRouter>,
     )
     await settle()
     await screen.findAllByText(/60,000/)
+    expect(getRealtimeClient().listeners('regime:status')).toHaveLength(1)
     const before = { ...renders.cards }
     vi.useFakeTimers()
     try {
@@ -142,5 +144,8 @@ describe('Overview cards', () => {
     expect(screen.getByText(/61,000/)).toBeTruthy()
     expect(renders.cards['/coinbase/BTC-USDC']).toBeGreaterThan(before['/coinbase/BTC-USDC'])
     expect(renders.cards['/gemini/BTC-USDC']).toBe(before['/gemini/BTC-USDC'])
+    unmount()
+    await settle()
+    expect(getRealtimeClient().listeners('regime:status')).toHaveLength(0)
   })
 })

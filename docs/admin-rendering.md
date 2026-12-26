@@ -73,10 +73,10 @@ secret or password is inherited from the caller. Aggregate reads use the actual 
 
 The browser uses the real operator sign-in form with a randomly generated fixture-only password. After
 sign-in, a cache-disabled cold Transactions navigation measures time until 100 real DOM rows and pagination
-are ready, followed by two animation frames. The status-telemetry window then holds Transactions open for 6.5 seconds.
+are ready, followed by two animation frames. The scenario holds Transactions idle across the former 10-second polling cadence and clicks Next to verify a bounded second page.
 The scenario then clicks Config, settles its initial reads, and records at least 60 seconds of idle activity.
 It tests the oversized server page cap, edits synthetic config through the authenticated API and checks a
-remount reads the new value. It then visits a fund dashboard and Overview, forces a transport reconnect in
+Config remount reads the new value. It then visits a fund dashboard and Overview, forces a transport reconnect in
 each, verifies listener counts and visible telemetry, and checks Overview removes its consumer on unmount.
 
 Reports contain only aggregate redacted fetch/XHR endpoint patterns and websocket event patterns, request
@@ -89,10 +89,9 @@ response parsing retains only page counts, projection checks and config-invalida
 
 Assertions cover bounded page/DOM rows and compact projection, no eager detail transfer, no fill-history
 hydration or Transactions reads after Config navigation, stable reference reads, and exact visible consumer
-listener recovery. The current admin uses client-side listeners and subscribes to per-fund or all-fund
-status rooms on the shared websocket. Transactions and Config have no status listeners and receive no
-unneeded status frames in the fixture; Dashboard and Overview each have one visible status listener and
-its corresponding subscription, including after reconnect. The shell no longer polls `/regime/status`:
+listener recovery. The dashboard and Overview share one status dispatcher on the websocket. It routes
+frames by fund and restores delivery through the per-fund room subscriptions after reconnect.
+Transactions and Config have no status listeners and receive no full status frames in the fixture. The shell no longer polls `/regime/status`:
 the gateway sends a compact `regime:state` frame (running, dry-run, lifecycle) to every socket only when
 a fund's state changes (or its engine connection is lost, which reports its running funds as stopped), and the
 shell re-reads status once per fund, on socket reconnect and when the tab becomes visible. On the last two it

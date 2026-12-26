@@ -36,10 +36,12 @@ describe('browser audit evidence', () => {
     metrics.phase = 'idle';
     const payload = JSON.stringify({ t: 'event', e: 'regime:status', p: { secret: 'never-store-this' } });
     browser.emit('Network.webSocketFrameReceived', { timestamp: 1, response: { opcode: 1, payloadData: payload } });
+    browser.emit('Network.webSocketFrameReceived', { timestamp: 1, response: { opcode: 1, payloadData: '{"t":"event","e":"regime:state"}' } });
     browser.emit('Network.webSocketFrameSent', { timestamp: 2, response: { opcode: 1, payloadData: '{"t":"pong"}' } });
     browser.emit('Network.webSocketFrameReceived', { timestamp: 3, response: { opcode: 1, payloadData: '{"t":"event","e":"private-event-name","p":{}}' } });
     const report = aggregate(metrics.collector, 'idle', 60000);
     assert.equal(report.ws['in regime:status'].bytes, Buffer.byteLength(payload));
+    assert.equal(report.ws['in regime:state'].count, 1);
     assert.equal(report.ws['out protocol'].count, 1);
     assert.equal(report.ws['in other'].count, 1);
     assert.ok(!JSON.stringify(report).includes('never-store-this'));
@@ -120,7 +122,7 @@ describe('real disposable browser fixture', () => {
         assert.equal(rows.length, options.fills);
         assert.equal(new Set(rows.map(row => row.tradeId)).size, rows.length);
         assert.ok(rows.every(row => typeof row.tradeId === 'string' && row.tradeId && Number.isFinite(row.timestamp)));
-        for (const route of ['fills?paged=true&limit=100', 'fills/cycles?', 'status?', 'manual-trades?']) {
+        for (const route of ['fills?paged=true&limit=100', 'fills/cycles?', 'fills/cycles?revision=synthetic-1', 'status?', 'manual-trades?', 'chart-data?']) {
           const response = await fetch(`${fixture.baseUrl}/api/${exchange}/regime/${route}&pair=${encodeURIComponent(pair)}`, { headers: { cookie } });
           assert.equal(response.status, 200, `${exchange}/${pair}/${route}`);
           const body = await response.json();
@@ -131,7 +133,8 @@ describe('real disposable browser fixture', () => {
           }
           if (route.startsWith('fills/cycles')) {
             const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
-            const expected = createTransactionsReadView(() => rows, () => 'synthetic-1').aggregates();
+            const revision = new URLSearchParams(route.split('?')[1]).get('revision');
+            const expected = createTransactionsReadView(() => rows, () => 'synthetic-1').aggregates(revision ? { revision } : {});
             for (const key of Object.keys(expected)) assert.deepEqual(body[key], expected[key]);
           }
         }

@@ -47,8 +47,8 @@ function instrument(browser, baseUrl) {
       if (new URL(row.url).pathname.endsWith('/regime/fills') && new URL(row.url).searchParams.get('paged') === 'true') {
         const body = await browser.call('Network.getResponseBody', { requestId: msg.requestId });
         const parsed = JSON.parse(body.base64Encoded ? Buffer.from(body.body, 'base64').toString() : body.body);
-        metrics.pages.push({ rows: parsed.fills?.length, total: parsed.pageInfo?.total, compact: parsed.fills?.every(fill => !('rawExchangeResponse' in fill)), bytes: row.decodedBytes });
-      } else if (new URL(row.url).pathname.endsWith('/config') && row.method === 'GET' && row.phase === 'validation') {
+        metrics.pages.push({ phase: row.phase, index: parsed.pageInfo?.page, rows: parsed.fills?.length, total: parsed.pageInfo?.total, compact: parsed.fills?.every(fill => !('rawExchangeResponse' in fill)), bytes: row.decodedBytes });
+      } else if (new URL(row.url).pathname.endsWith('/config') && row.method === 'GET' && row.phase === 'config-remount') {
         const body = await browser.call('Network.getResponseBody', { requestId: msg.requestId });
         metrics.changedConfigRead = JSON.parse(body.body).regime?.baseSizeUsdc === 51;
       }
@@ -67,7 +67,7 @@ function instrument(browser, baseUrl) {
       try {
         const parsed = JSON.parse(payload);
         if (parsed?.t === 'event') {
-          event = ['regime:status', 'regime:health', 'trade:event'].includes(parsed.e) ? parsed.e : 'other';
+          event = ['regime:status', 'regime:state', 'regime:health', 'trade:event'].includes(parsed.e) ? parsed.e : 'other';
         }
       } catch { event = 'unparsed'; }
     }
