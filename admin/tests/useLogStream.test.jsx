@@ -395,4 +395,82 @@ describe('useLogStream logs:batch events', () => {
     act(() => result.current.retry())
     expect(result.current.evictedCount).toBe(0)
   })
+
+  it('tracks high-water maxLineChars across logs:line, logs:batch, and eviction, and resets on clear, tail change, reconnect, and retry', () => {
+    const { result, rerender } = renderHook(
+      ({ lines }) => useLogStream('gateway', { lines }),
+      { initialProps: { lines: 500 } },
+    )
+    expect(result.current.maxLineChars).toBe(0)
+
+    const ts = '2026-12-24T19:00:02.250Z'
+    const timeLen = formatDateTime(ts, 'logTime').length
+
+    // Single line ingest
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts, line: 'A'.repeat(40) })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.maxLineChars).toBe(timeLen + 40)
+
+    // Batch ingest with a wider line advances high-water mark
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: ts,
+        lines: ['short', 'W'.repeat(250), 'medium line'],
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.maxLineChars).toBe(timeLen + 250)
+
+    // Evicting the 250-char line with 2,000 shorter lines keeps the high-water mark
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: ts,
+        lines: Array.from({ length: 2000 }, (_, i) => `short-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.logs).toHaveLength(2000)
+    expect(result.current.maxLineChars).toBe(timeLen + 250)
+
+    // clear() resets maxLineChars and drops pending wide lines before flush
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts, line: 'Z'.repeat(400) })
+    })
+    act(() => result.current.clear())
+    act(() => vi.advanceTimersByTime(100))
+    expect(result.current.maxLineChars).toBe(0)
+
+    // Tail change resets maxLineChars
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts, line: 'B'.repeat(80) })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.maxLineChars).toBe(timeLen + 80)
+    rerender({ lines: 1000 })
+    expect(result.current.maxLineChars).toBe(0)
+
+    // Reconnect resets maxLineChars
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts, line: 'C'.repeat(90) })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.maxLineChars).toBe(timeLen + 90)
+    act(() => socket.reconnect())
+    expect(result.current.maxLineChars).toBe(0)
+
+    // Retry resets maxLineChars
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts, line: 'D'.repeat(70) })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.maxLineChars).toBe(timeLen + 70)
+    act(() => result.current.retry())
+    expect(result.current.maxLineChars).toBe(0)
+  })
 })
