@@ -85,20 +85,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   },
   {
     key: 'minBuyUsdc', default: 100, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
-    card: 'volatilityClock', group: 'minimumBuy', input: 'number', editable: true, label: 'Minimum Buy Amount ({quoteCurrency})',
+    card: 'volatilityClock', group: 'minimumBuyTuning', input: 'number', editable: true, label: 'Minimum Buy Amount ({quoteCurrency})',
     hint: 'Least to buy in every interval. Limit bids that fill count toward it.',
     errorLabel: 'Minimum Buy Amount',
   },
   {
     key: 'minBuyIntervalMs', default: 3600000, type: 'number', min: 300000, max: 604800000,
-    card: 'volatilityClock', group: 'minimumBuy', input: 'duration', editable: true, label: 'Minimum Buy Interval',
+    card: 'volatilityClock', group: 'minimumBuyTuning', input: 'duration', editable: true, label: 'Minimum Buy Interval',
     hint: 'Restarts each time the fund has bought the amount. Missed intervals are not made up.',
-  },
-  {
-    key: 'dailyBuyLimitUsdc', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE,
-    card: 'volatilityClock', group: 'minimumBuy', input: 'number', editable: true, label: 'Daily Buy Limit ({quoteCurrency})',
-    hint: 'Most that can be bought in any 24 hours and still be held, at every level. When a buy sells, its room comes back. Ladder buys count toward it, but a ladder is not stopped by it (0 = off).',
-    errorLabel: 'Daily Buy Limit',
   },
 
   // Regime scaling
@@ -537,6 +531,12 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     card: 'riskCaps', input: 'number', editable: true, label: 'Max Deployed ({quoteCurrency})',
     hint: 'Max {quoteCurrency} deployed across open positions and pending buys',
     errorLabel: 'Max Deployed',
+  },
+  {
+    key: 'dailyBuyLimitUsdc', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE,
+    card: 'riskCaps', input: 'number', editable: true, label: 'Daily Buy Limit ({quoteCurrency})',
+    hint: 'Most that can be bought in any 24 hours and still be held, at every level. When a buy sells, its room comes back. Ladder buys count toward it, but a ladder is not stopped by it (0 = off).',
+    errorLabel: 'Daily Buy Limit',
   },
   {
     key: 'maxDrawdownPercent', default: 20, type: 'number', min: 0, max: 100, exclusiveMin: true,

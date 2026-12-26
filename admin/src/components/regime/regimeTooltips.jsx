@@ -8,6 +8,8 @@ export const CONFIG_TOOLTIPS = {
   cautionScale: 'Scales down order size during high-volatility regimes. Lower values = more cautious sizing when markets are volatile',
   trendScale: 'Size multiplier for buys while the micro regime is TREND (strong up or down moves). 0 = no buys in TREND.',
   maxCycleBuys: 'Maximum buy orders in a single accumulation cycle before the bot waits for corresponding sells to complete',
+  minimumBuy: 'Minimum quote-currency amount bought per interval at market price when limit bids fall short. Paused while a ladder is in use.',
+  dailyBuyLimit: 'Maximum quote-currency amount that can be bought in any 24 hours and still be held. Room frees up when a buy sells (0 = off).',
 }
 
 // Tooltip descriptions for the regime/entry status panels
