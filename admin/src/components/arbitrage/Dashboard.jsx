@@ -29,6 +29,7 @@ const ROOM = 'arbitrage'
 // the API change together, so a stale admin build says so instead of quietly
 // rendering the old table.
 const DASHBOARD_VERSION = 4
+const ALERT_PAGE_LIMIT = 500
 const EVENTS = ['arbitrage:status', 'arbitrage:alert']
 
 const fmtPrice = (value) => Number.isFinite(value)
@@ -61,20 +62,40 @@ const SETTINGS_FIELDS = [
   { key: 'notionalUsd', label: 'Quote routes at ($)', step: 100 },
   { key: 'confirmPolls', label: 'Polls to confirm', step: 1 },
   { key: 'closeAfterPolls', label: 'Polls to close', step: 1 },
+  { key: 'bookDepth', label: 'Order book depth (levels)', hint: 'Crypto.com caps depth at 50 levels.' },
+  { key: 'maxAlerts', label: 'Max alerts retained' },
 ]
 
-async function readMonitor(options) {
+async function readAlertPages(options, pageCount) {
+  const alertsById = new Map()
+  let total = 0
+  let offset = 0
+  for (let page = 0; page < pageCount; page++) {
+    const url = `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}`
+    const result = await apiGet(offset ? `${url}&offset=${offset}` : url, options)
+    if (!result.ok) return result
+    const items = Array.isArray(result.data?.items) ? result.data.items : []
+    total = result.data?.total ?? items.length
+    for (const alert of items) alertsById.set(alert.id, alert)
+    offset += items.length
+    if (!items.length || offset >= total) break
+  }
+  return { ok: true, data: { alerts: [...alertsById.values()], alertTotal: total } }
+}
+
+async function readMonitor(options, pageCount) {
   const [status, snapshot, alerts] = await Promise.all([
     apiGet('/api/arbitrage/status', options),
     apiGet('/api/arbitrage/snapshot', options),
-    apiGet('/api/arbitrage/alerts?limit=200', options),
+    readAlertPages(options, pageCount),
   ])
   return {
     ok: status.ok && snapshot.ok && alerts.ok,
+    error: alerts.error,
     data: {
       status: status.data,
       snapshot: snapshot.data,
-      alerts: Array.isArray(alerts.data?.items) ? alerts.data.items : [],
+      ...alerts.data,
     },
   }
 }
@@ -231,6 +252,14 @@ const POLL_INTERVAL_RULE = {
   formatValue: formatDurationBound,
   noun: 'duration',
 }
+const FX_REFRESH_RULE = {
+  ...arbitrageSection.schema.referenceFx.fields.refreshMs,
+  formatValue: formatDurationBound,
+  noun: 'duration',
+}
+const QUOTE_CURRENCIES_RULE = arbitrageSection.schema.quoteCurrencies
+const parseQuoteCurrencies = text => [...new Set(text.toUpperCase().split(/[,\n]/).map(code => code.trim()).filter(Boolean))]
+
 const DEFAULT_TAKER_FEE_RULE = { type: 'number', min: 0, max: 1000 }
 
 function validateArbitrageDraft(draft, baseline) {
@@ -241,7 +270,15 @@ function validateArbitrageDraft(draft, baseline) {
     activeRules[key] = rule
   }
   if (draft.pollIntervalMs !== undefined) activeRules.pollIntervalMs = POLL_INTERVAL_RULE
+  if (draft.referenceFxEnabled) activeRules.referenceFxRefreshMs = FX_REFRESH_RULE
   const errors = validateFields(draft, activeRules)
+  const codes = parseQuoteCurrencies(draft.quoteCurrencies)
+  const { minLength, maxLength, of } = QUOTE_CURRENCIES_RULE
+  if (codes.length < minLength || codes.length > maxLength) {
+    errors.quoteCurrencies = `Enter ${minLength} to ${maxLength} currency codes.`
+  } else if (!codes.every(code => of.pattern.test(code))) {
+    errors.quoteCurrencies = 'Use currency codes with 2 to 6 letters.'
+  }
   for (const [id, venue] of Object.entries(draft.venues || {})) {
     if (venue?.takerFeeBps === '' && baseline?.venues?.[id]?.takerFeeBps === '') continue
     const rule = arbitrageSection.schema.venues.fields[id]?.fields?.takerFeeBps ?? DEFAULT_TAKER_FEE_RULE
@@ -256,6 +293,9 @@ function settingsDraft(config) {
   return {
     ...Object.fromEntries(SETTINGS_FIELDS.map(({ key }) => [key, String(config[key] ?? '')])),
     pollIntervalMs: config.pollIntervalMs,
+    quoteCurrencies: (config.quoteCurrencies ?? arbitrageSection.defaults.quoteCurrencies).join(', '),
+    referenceFxEnabled: config.referenceFx?.enabled ?? arbitrageSection.defaults.referenceFx.enabled,
+    referenceFxRefreshMs: config.referenceFx?.refreshMs ?? arbitrageSection.defaults.referenceFx.refreshMs,
     venues: Object.fromEntries(Object.entries(config.venues ?? {}).map(([id, venue]) => [
       id, { enabled: venue.enabled, takerFeeBps: String(venue.takerFeeBps ?? '') },
     ])),
@@ -280,14 +320,21 @@ export default function ArbitrageDashboard() {
   const [touched, setTouched] = useState(() => new Set())
   const [attemptedSave, setAttemptedSave] = useState(false)
 
-  const { data, error: loadError, reload: refresh, setData } = useOwnedResource(readMonitor, {
-    events: EVENTS,
-    rooms: [ROOM],
-    minIntervalMs: 2000,
-    errorMessage: 'Could not load the arbitrage monitor.',
-    onData: monitor => { confirmedConfig.current = monitor.status?.config },
-  })
-  const { status, snapshot, alerts } = data ?? {}
+  // Refresh the loaded window together because new alerts can shift offset boundaries.
+  const [alertPages, setAlertPages] = useState(1)
+  const { data, error: loadError, loading, reload: refresh, setData } = useOwnedResource(
+    options => readMonitor(options, alertPages),
+    {
+      key: ROOM,
+      refreshKey: alertPages,
+      events: EVENTS,
+      rooms: [ROOM],
+      minIntervalMs: 2000,
+      errorMessage: 'Could not load the arbitrage monitor.',
+      onData: monitor => { confirmedConfig.current = monitor.status?.config },
+    },
+  )
+  const { status, snapshot, alerts, alertTotal } = data ?? {}
 
   const config = status?.config
   const saveConfig = async updates => {
@@ -380,6 +427,16 @@ export default function ArbitrageDashboard() {
     if (draft.pollIntervalMs !== baseline.pollIntervalMs) {
       updates.pollIntervalMs = Math.round(parseStrictNumber(draft.pollIntervalMs))
     }
+    const codes = parseQuoteCurrencies(draft.quoteCurrencies)
+    if (codes.join(', ') !== parseQuoteCurrencies(baseline.quoteCurrencies).join(', ')) {
+      updates.quoteCurrencies = codes
+    }
+    const referenceFx = {}
+    if (draft.referenceFxEnabled !== baseline.referenceFxEnabled) referenceFx.enabled = draft.referenceFxEnabled
+    if (draft.referenceFxEnabled && draft.referenceFxRefreshMs !== baseline.referenceFxRefreshMs) {
+      referenceFx.refreshMs = parseStrictNumber(draft.referenceFxRefreshMs)
+    }
+    if (Object.keys(referenceFx).length) updates.referenceFx = referenceFx
     const venues = {}
     for (const [id, venue] of Object.entries(draft.venues)) {
       const saved = baseline.venues[id]
@@ -395,13 +452,14 @@ export default function ArbitrageDashboard() {
       setAttemptedSave(false)
       return saved
     }
+    return baseline
   }
 
   const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
   const allValidationErrors = validateArbitrageDraft(draft, baseline)
   const validationErrors = Object.fromEntries(
     Object.entries(allValidationErrors).filter(([key]) => (
-      key === 'pollIntervalMs' || attemptedSave || touched.has(key)
+      key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
     )),
   )
   const hasVisibleErrors = Object.keys(validationErrors).length > 0
@@ -601,6 +659,15 @@ export default function ArbitrageDashboard() {
             {!alerts && !loadError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
             {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
             {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+            {alerts && alertTotal > alerts.length && (
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
+                <Button variant="quiet" size="xs" touchTarget="always" disabled={loading}
+                  onClick={() => loadError ? refresh() : setAlertPages(count => count + 1)}>
+                  Load more
+                </Button>
+              </div>
+            )}
           </section>
 
           {dismissed.length > 0 && (
@@ -635,8 +702,8 @@ export default function ArbitrageDashboard() {
                 <>
                   <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {SETTINGS_FIELDS.map(({ key, label }) => (
-                        <FormInput key={key} label={label} type="text" inputMode="decimal" value={draft[key]}
+                      {SETTINGS_FIELDS.map(({ key, label, hint }) => (
+                        <FormInput key={key} label={label} hint={hint} type="text" inputMode="decimal" value={draft[key]}
                           error={validationErrors[key]}
                           onChange={value => editSetting(key, value)}
                           onBlur={() => markTouched(key)} />
@@ -647,6 +714,20 @@ export default function ArbitrageDashboard() {
                         error={validationErrors.pollIntervalMs}
                         onChange={value => setField('pollIntervalMs', value)}
                       />
+                      <FormInput label="Quote currencies" multiline rows={2} value={draft.quoteCurrencies}
+                        hint="Separate currency codes with commas or new lines."
+                        error={validationErrors.quoteCurrencies}
+                        onChange={value => editSetting('quoteCurrencies', value)}
+                        onBlur={() => markTouched('quoteCurrencies')} />
+                      <FormFieldset legend="Reference FX" className="space-y-2">
+                        <FormCheckbox label="Enable Reference FX" checked={draft.referenceFxEnabled}
+                          onChange={value => setField('referenceFxEnabled', value)} />
+                        {draft.referenceFxEnabled && (
+                          <DurationInput label="Refresh Reference FX every" value={draft.referenceFxRefreshMs}
+                            error={validationErrors.referenceFxRefreshMs}
+                            onChange={value => setField('referenceFxRefreshMs', value)} />
+                        )}
+                      </FormFieldset>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       {Object.entries(draft.venues || {}).map(([id, v]) => {
