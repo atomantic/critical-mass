@@ -35,7 +35,7 @@ beforeEach(() => {
   pairErrors.length = 0
   selectedPair = null
   mockApi([
-    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/alerts?limit=500',
     'GET /api/arbitrage/snapshot',
     'GET /api/arbitrage/status',
     'GET /api/auth/session',

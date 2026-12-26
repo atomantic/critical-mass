@@ -275,7 +275,7 @@ describe('Arbitrage Dashboard venue fieldsets', () => {
         },
       },
       'GET /api/arbitrage/snapshot': { success: true, venues: {} },
-      'GET /api/arbitrage/alerts?limit=200': { success: true, items: [] },
+      'GET /api/arbitrage/alerts?limit=500': { success: true, items: [] },
     })
     renderWithToasts(<ArbitrageDashboard />)
     fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
