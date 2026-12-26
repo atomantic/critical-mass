@@ -23,8 +23,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { fsyncDir } = require('../storage/fsync-dir');
-const { fsyncFile } = require('../storage/durable-write');
+const { fsyncDirAsync } = require('../storage/fsync-dir');
+const { fsyncFileAsync } = require('../storage/durable-write');
 const { buildConfigSnapshot } = require('../config/config-snapshot');
 const { GLOBAL_DEFAULTS } = require('../config/config-utils');
 const {
@@ -229,35 +229,35 @@ const finalizeBackup = async (snapshot) => {
     const appended = await appendManifest(zipPath, manifest);
     if (!appended.success) {
       // A manifest-less archive is exactly the bug #430 fixes — don't keep one.
-      fs.rmSync(zipPath, { force: true });
+      await fs.promises.rm(zipPath, { force: true });
       return { success: false, error: appended.error };
     }
 
     const validation = await validateBackupArchiveAsync(zipPath);
     if (!validation.ok) {
-      fs.rmSync(zipPath, { force: true });
+      await fs.promises.rm(zipPath, { force: true });
       return { success: false, error: `Backup validation failed: ${validation.error}` };
     }
 
     try {
-      fs.chmodSync(zipPath, 0o600);
-      fsyncFile(zipPath);
-      fs.renameSync(zipPath, publishedPath);
+      await fs.promises.chmod(zipPath, 0o600);
+      await fsyncFileAsync(zipPath);
+      await fs.promises.rename(zipPath, publishedPath);
       published = true;
-      fsyncDir(paths.backupsDir);
+      await fsyncDirAsync(paths.backupsDir);
       // backups/ may have been created by this call.
-      fsyncDir(paths.dataDir);
+      await fsyncDirAsync(paths.dataDir);
     } catch (error) {
-      fs.rmSync(published ? publishedPath : zipPath, { force: true });
+      await fs.promises.rm(published ? publishedPath : zipPath, { force: true });
       return { success: false, error: `Failed to publish backup archive: ${error.message}` };
     }
 
-    const stats = fs.statSync(publishedPath);
+    const stats = await fs.promises.stat(publishedPath);
     // Validated just above (the async check) — listing must not re-test it.
     archiveValidityCache.set(archiveValidityKey(publishedPath, stats), true);
     return { success: true, filename, sizeBytes: stats.size };
   } catch (error) {
-    fs.rmSync(published ? publishedPath : zipPath, { force: true });
+    await fs.promises.rm(published ? publishedPath : zipPath, { force: true });
     return { success: false, error: `Failed to finalize backup archive: ${error.message}` };
   }
 };
