@@ -2,7 +2,7 @@ import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost } from '../../utils/apiClient'
@@ -11,8 +11,16 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
+  const recalculatingRef = useRef(false)
+
+  const closePreview = () => {
+    if (recalculatingRef.current) return
+    setRecalcPreview(null)
+  }
 
   const handleRecalculatePreview = async () => {
+    if (recalculatingRef.current) return
+    recalculatingRef.current = true
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: false })
@@ -26,11 +34,14 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     } catch (err) {
       addToast?.({ type: 'error', title: 'Recalculate failed', message: err.message })
     } finally {
+      recalculatingRef.current = false
       setRecalculating(false)
     }
   }
 
   const handleRecalculateApply = async () => {
+    if (recalculatingRef.current) return
+    recalculatingRef.current = true
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: true })
@@ -46,6 +57,7 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     } catch (err) {
       addToast?.({ type: 'error', title: 'Recalculate failed', message: err.message })
     } finally {
+      recalculatingRef.current = false
       setRecalculating(false)
     }
   }
@@ -56,7 +68,7 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
       {!recalcPreview && (
         <Button
           onClick={handleRecalculatePreview}
-          disabled={recalculating}
+          loading={recalculating}
           variant="secondary" size="compact-xs" className="mt-2 w-full"
         >
           {recalculating ? 'Calculating...' : 'Recalculate from Fills'}
@@ -70,7 +82,8 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
             <span className="text-sm font-medium text-yellow-400">Recalculate Preview</span>
             <IconButton
               label="Close recalculate preview"
-              onClick={() => setRecalcPreview(null)}
+              onClick={closePreview}
+              disabled={recalculating}
               variant="quiet"
               size="icon"
             >
@@ -141,13 +154,14 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
           <div className="flex gap-2">
             <Button
               onClick={handleRecalculateApply}
-              disabled={recalculating}
+              loading={recalculating}
               variant="warning" size="compact-xs" className="flex-1"
             >
               {recalculating ? 'Applying...' : 'Apply Changes'}
             </Button>
             <Button
-              onClick={() => setRecalcPreview(null)}
+              onClick={closePreview}
+              disabled={recalculating}
               variant="secondary" size="compact-xs"
             >
               Cancel
