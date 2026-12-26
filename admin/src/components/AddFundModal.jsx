@@ -247,7 +247,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           label="Pair"
           density="standard"
           controlClassName="min-h-11 font-mono"
-          autoFocus
+          data-dialog-initial-focus
           onFocus={(e) => e.target.select()}
           type="text"
           value={pair}

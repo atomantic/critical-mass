@@ -16,7 +16,8 @@ const mount = (position) => render(<LiveStatusBar
 const tile = () => screen.getByText('Since Last Entry').parentElement
 
 it.each([[0], [null], [undefined]])('shows a dash and "No entries yet" for lastEntryTime %s, keeping the tile mounted', (lastEntryTime) => {
-  mount({ lastEntryTime })
+  const { container } = mount({ lastEntryTime })
+  expect(container.querySelector('.col-span-1:empty')).toBeNull()
   expect(tile().textContent).toContain('—')
   expect(tile().textContent).toContain('No entries yet')
   expect(tile().textContent).not.toMatch(/\d{4,}h/)

@@ -1,5 +1,6 @@
 import Card from '../ui/Card'
 import SafeLink from '../ui/SafeLink'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import React from 'react'
 import { formatDuration, isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
@@ -48,7 +49,7 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
         {configHref && (
           <SafeLink
             to={configHref}
-            className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
+            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors`}
           >
             Edit configuration
           </SafeLink>

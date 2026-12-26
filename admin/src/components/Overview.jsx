@@ -590,14 +590,15 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 {projectedCards.some(c => c.apyBasis === 'simple') && <div className="text-xs text-gray-400">Blends in simple annualised returns (under 30 days)</div>}
                 {(annualPriceUnknown || totalAnnualLiquid !== 0) && (
                   <div className="mt-1">
-                    <div className={`text-xs sm:text-sm font-mono font-semibold truncate ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
-                      Realized run rate: {annualPriceUnknown ? 'Price unavailable' : `${formatMoney(totalAnnualLiquid)}/yr`}
+                    <div className="text-xs text-gray-400">Realized run rate</div>
+                    <div className={`text-xs sm:text-sm font-mono font-semibold ${annualPriceUnknown ? 'text-amber-400' : pnlColorClass(totalAnnualLiquid)}`}>
+                      {annualPriceUnknown ? 'Price unavailable' : `${formatMoney(totalAnnualLiquid)}/yr`}
                     </div>
                     {Object.entries(quoteBreakdown).map(([quote, amounts]) => (
                       <div key={quote} className="text-xs text-white font-mono truncate">{formatQuote(amounts.annual, quote, { includeUnit: true })}</div>
                     ))}
                     {Object.entries(annualAssetBreakdown).map(([asset, { qty, usd, priceUnknown }]) => (
-                      <div key={asset} className="text-xs text-orange-400 font-mono truncate">
+                      <div key={asset} className="text-xs text-orange-400 font-mono">
                         {signedPrefix(qty)}{formatAsset(qty)} {asset} ({priceUnknown ? 'price unavailable' : formatMoney(usd)})
                       </div>
                     ))}
