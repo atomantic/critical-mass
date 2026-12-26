@@ -12,6 +12,7 @@ const FLUSH_INTERVAL_MS = 100
 export function useLogStream(processName, { lines = 500 } = {}) {
   const [logs, setLogs] = useState([])
   const [errorCount, setErrorCount] = useState(0)
+  const [evictedCount, setEvictedCount] = useState(0)
   const [subscribed, setSubscribed] = useState(false)
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState(null)
@@ -25,6 +26,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   const [terminal, setTerminal] = useState(null)
   const logsRef = useRef([])
   const errorCountRef = useRef(0)
+  const evictedCountRef = useRef(0)
   // Lines received since the last flush, plus the pending flush timer. Both are
   // dropped by resetLogs so a reset can never be followed by stale lines.
   const pendingRef = useRef([])
@@ -46,8 +48,10 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     pendingRef.current = []
     logsRef.current = []
     errorCountRef.current = 0
+    evictedCountRef.current = 0
     setLogs([])
     setErrorCount(0)
+    setEvictedCount(0)
   }, [])
 
   const flushPending = useCallback(() => {
@@ -68,6 +72,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
         if (combined[i].type === 'stderr') deltaErrors -= 1
       }
       logsRef.current = combined.slice(evictCount)
+      evictedCountRef.current += evictCount
+      setEvictedCount(evictedCountRef.current)
     } else {
       logsRef.current = combined
     }
@@ -256,5 +262,5 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     socket.emit('logs:subscribe', { processName, lines })
   }, [processName, lines, resetLogs])
 
-  return { logs, errorCount, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
+  return { logs, errorCount, evictedCount, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
 }
