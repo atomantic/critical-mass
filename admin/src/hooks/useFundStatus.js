@@ -51,8 +51,8 @@ function createEntry(exchange, pair) {
     },
   })
 
-  // Consumers that need silence detection share the same stream and watchdog.
-  // The shell on its own continues to follow compact state events.
+  // Live views share the stream and its silence watchdog. Header-only views
+  // follow compact state events, including the gateway's engine-down notice.
   entry.openStream = () => {
     if (entry.closeStream) return
     const socket = getRealtimeClient()

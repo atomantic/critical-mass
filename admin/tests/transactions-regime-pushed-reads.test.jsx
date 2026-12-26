@@ -2,6 +2,7 @@ import React, { Profiler } from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -26,7 +27,7 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
     if (url.includes('/regime/fills?')) {
       return response({ fills: [], summary: { totalBuys: 0, totalSells: 0 }, pageInfo: { page: 0, pageSize: 100, total: 0, totalPages: 1 }, cycleIds: [], revision: 'r1' })
     }
-    if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
+    if (url.includes('/regime/status')) return response({ status: { isRunning: true, isDryRun: false } })
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
@@ -38,8 +39,9 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
   expect(new URL(fillsReads()[0], 'http://localhost').searchParams.get('pageSize')).toBe('100')
   const before = fillsReads().length
 
-  // Idle: no short-interval timer re-read (longer intervals are barred by admin ESLint).
-  await act(() => vi.advanceTimersByTimeAsync(2300))
+  // An idle Transactions view does not arm the live status watchdog or poll fills.
+  await act(() => vi.advanceTimersByTimeAsync(STATUS_STALE_MS))
+  expect(urls.filter(u => u.includes('/regime/status'))).toHaveLength(1)
   expect(fillsReads().length).toBe(before)
 
   await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
