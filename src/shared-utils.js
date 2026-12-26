@@ -214,18 +214,6 @@ const floorToIncrement = (value, increment) => {
 };
 
 /**
- * Format a price for display: >= $1 shows 2 decimals, < $1 shows up to 6 significant digits
- * @param {number} p
- * @returns {string}
- */
-const fmtPrice = (p) => {
-  if (p == null || isNaN(p)) return '?.??';
-  if (p >= 1) return p.toFixed(2);
-  const s = p.toPrecision(6);
-  return parseFloat(s).toString();
-};
-
-/**
  * Format a price as a currency string with magnitude-scaled precision.
  * Used by the order executors for log lines: large prices show 2 decimals,
  * sub-dollar prices show more digits. Returns '-' for missing/NaN values.
@@ -403,7 +391,6 @@ module.exports = {
   shouldAutoResumeRegime,
   incrementToDecimals,
   floorToIncrement,
-  fmtPrice,
   fmtCurrency,
   readBooleanFlag,
   finiteFloat,
