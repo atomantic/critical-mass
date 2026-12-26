@@ -62,7 +62,7 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
 });
 
 describe('regime:status runtime behavior', () => {
-  const makeStatusHandler = ({ engine, startup, state, stateError, dryRun = true, getManualTradeStore } = {}) => {
+  const makeStatusHandler = ({ engine, startup, state, stateError, configuredDryRun = true, getManualTradeStore, guards } = {}) => {
     const handlers = new Map();
     const writes = [];
     const emitted = [];
@@ -73,7 +73,7 @@ describe('regime:status runtime behavior', () => {
       fundLabel: () => 'test fund',
       logger: () => ({ info() {}, error() {} }),
       ioProxy: { emit: (...args) => emitted.push(args) },
-      getFundConfig: () => ({ dryRun }),
+      getFundConfig: () => ({ dryRun: configuredDryRun }),
       isDryRunFund: () => false,
       getStartStatus: () => startup,
       loadRegimeStateSafe: () => ({ state, error: stateError }),
@@ -83,6 +83,7 @@ describe('regime:status runtime behavior', () => {
       LIFECYCLE,
       saveFundRegimeState: (...args) => writes.push(['state', ...args]),
       saveRegimeRunningFlag: (...args) => writes.push(['running', ...args]),
+      ...guards,
     };
     registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, deps);
     return { read: () => handlers.get(IPC_CHANNELS.REGIME_STATUS)({}, 'coinbase', 'BTC-USD'), writes, emitted };
@@ -103,7 +104,7 @@ describe('regime:status runtime behavior', () => {
 
   it('emits false for an auto-closed live fund', async () => {
     const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
-    const { read, emitted } = makeStatusHandler({ state, dryRun: false });
+    const { read, emitted } = makeStatusHandler({ state, configuredDryRun: false });
     await read();
     assert.deepEqual(emitted, [['regime:closed', { exchange: 'coinbase', pair: 'BTC-USD', isDryRun: false }]]);
   });
@@ -127,13 +128,29 @@ describe('regime:status runtime behavior', () => {
   it('leaves a stopped live fund draining while a placement is unresolved (#3168)', async () => {
     const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
     const trades = [{ status: 'buy_pending' }];
-    const { read, writes } = makeStatusHandler({ state, dryRun: false, getManualTradeStore: () => ({ getAll: () => trades }) });
+    const { read, writes } = makeStatusHandler({ state, configuredDryRun: false, getManualTradeStore: () => ({ getAll: () => trades }) });
     await read();
     assert.deepEqual(writes, []);
     trades.length = 0;
     await read();
     assert.deepEqual(writes.map(([kind]) => kind), ['state', 'running']);
   });
+
+  for (const [reason, guards] of Object.entries({
+    'DCA import recovery': { isDcaImportPending: (ex, pair) => ex === 'coinbase' && pair === 'BTC-USD' },
+    'a stopped-fund write': { stoppedFundWrites: { isWriting: (key) => key === 'coinbase:BTC-USD' } },
+    'startup': { isStartInFlight: (ex, pair) => ex === 'coinbase' && pair === 'BTC-USD' },
+    'restore recovery': { hasRestoreForExchange: (ex) => ex === 'coinbase' },
+  })) {
+    it(`reports a draining fund without auto-closing during ${reason}`, async () => {
+      const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
+      const { read, writes, emitted } = makeStatusHandler({ state, guards });
+      assert.equal((await read()).success, true);
+      assert.equal(state.position.lifecycle, LIFECYCLE.DRAINING);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(emitted, []);
+    });
+  }
 
   it('returns corrupt-state details without writing', async () => {
     const startup = { state: 'stopped' };
