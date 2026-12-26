@@ -9,6 +9,7 @@ import { DARK_TEXT_TOKENS } from './ui/contrastTokens.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
+import EmptyState from './ui/EmptyState'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
 import { Link } from '../lib/router'
@@ -18,10 +19,22 @@ import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
+import FleetTriageToolbar from './FleetTriageToolbar'
+import FleetComparisonTable from './FleetComparisonTable'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import {
+  DEFAULT_FLEET_PREFS,
+  countTriageBuckets,
+  getActiveExchanges,
+  getDefaultSortDir,
+  loadFleetPreferences,
+  matchesTriageFilter,
+  saveFleetPreferences,
+  sortFleetCards,
+} from '../utils/fleetTriage.mjs'
 import { useLivePrice } from './celestial/livePrice'
 
 // Summary-bar figures for the funds of one quote label (USD-pegged quotes share
@@ -167,6 +180,50 @@ function FundCardSkeletonBody({ className = '' }) {
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const [snapshotMap, setSnapshotMap] = useState({})
+  const [fleetPrefs, setFleetPrefs] = useState(loadFleetPreferences)
+  const { viewMode, triageFilter, exchangeFilter, sortField, sortDir } = fleetPrefs
+  const updateFleetPrefs = useCallback((updater) => {
+    setFleetPrefs((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater }
+      saveFleetPreferences(next)
+      return next
+    })
+  }, [])
+  const handleTriageFilterChange = useCallback((nextFilter) => {
+    updateFleetPrefs({ triageFilter: nextFilter })
+  }, [updateFleetPrefs])
+  const handleExchangeFilterChange = useCallback((nextExchange) => {
+    updateFleetPrefs({ exchangeFilter: nextExchange })
+  }, [updateFleetPrefs])
+  const handleSortFieldChange = useCallback((nextField) => {
+    updateFleetPrefs((prev) => ({
+      ...prev,
+      sortField: nextField,
+      sortDir: getDefaultSortDir(nextField),
+    }))
+  }, [updateFleetPrefs])
+  const handleToggleSortDir = useCallback(() => {
+    updateFleetPrefs((prev) => ({
+      ...prev,
+      sortDir: prev.sortDir === 'asc' ? 'desc' : 'asc',
+    }))
+  }, [updateFleetPrefs])
+  const handleColumnSort = useCallback((columnId) => {
+    updateFleetPrefs((prev) => (
+      prev.sortField === columnId
+        ? { ...prev, sortDir: prev.sortDir === 'asc' ? 'desc' : 'asc' }
+        : { ...prev, sortField: columnId, sortDir: getDefaultSortDir(columnId) }
+    ))
+  }, [updateFleetPrefs])
+  const handleViewModeChange = useCallback((nextViewMode) => {
+    updateFleetPrefs({ viewMode: nextViewMode })
+  }, [updateFleetPrefs])
+  const handleResetFilters = useCallback(() => {
+    updateFleetPrefs((prev) => ({
+      ...DEFAULT_FLEET_PREFS,
+      viewMode: prev.viewMode,
+    }))
+  }, [updateFleetPrefs])
   const lastStatusRefresh = useRef(-Infinity)
   const pending = useRef({})
   const tickTimer = useRef(null)
@@ -405,6 +462,16 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const pendingCount = cards.filter(c => c.statusPending).length
   const closedCards = cards.filter(c => c.lifecycle === 'closed' && !c.statusPending && !c.statusUnavailable)
   const activeCards = cards.filter(c => c.lifecycle !== 'closed' || c.statusPending || c.statusUnavailable)
+  const activeExchanges = getActiveExchanges(activeCards)
+  const exchangeFilteredCards = exchangeFilter === 'all'
+    ? activeCards
+    : activeCards.filter(c => c.exchange === exchangeFilter)
+  const triageCounts = countTriageBuckets(exchangeFilteredCards)
+  const visibleActiveCards = sortFleetCards(
+    exchangeFilteredCards.filter(c => matchesTriageFilter(c, triageFilter)),
+    sortField,
+    sortDir,
+  )
   const cardsByQuote = availableCards.reduce((groups, card) => {
     const { quoteLabel } = quoteFormatters(card.quoteCurrency)
     return groups.set(quoteLabel, [...(groups.get(quoteLabel) ?? []), card])
@@ -581,77 +648,115 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </div>
       )}
 
-      {/* Active fund cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {activeCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
-          <Card
-            key={key}
-            border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
-            className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
-                  >
-                    {EXCHANGE_ICONS[card.exchange] || '?'}
-                  </span>
-                  <Link
-                    to={`/${card.exchange}/${card.pair}`}
-                    className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
-                  >
-                    <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
-                    <span className="text-gray-400">/</span>
-                    <span className="text-sm text-gray-300 truncate">{card.pair}</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                  </Link>
+      {/* Fleet triage toolbar */}
+      {activeCards.length > 0 && (
+        <FleetTriageToolbar
+          triageFilter={triageFilter}
+          onTriageFilterChange={handleTriageFilterChange}
+          triageCounts={triageCounts}
+          exchangeFilter={exchangeFilter}
+          onExchangeFilterChange={handleExchangeFilterChange}
+          activeExchanges={activeExchanges}
+          sortField={sortField}
+          sortDir={sortDir}
+          onSortFieldChange={handleSortFieldChange}
+          onToggleSortDir={handleToggleSortDir}
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
+        />
+      )}
+
+      {/* Active funds: empty filter state, Table mode, or Cards mode */}
+      {activeCards.length > 0 && visibleActiveCards.length === 0 ? (
+        <Card className="mb-4">
+          <EmptyState
+            title="No funds match the active filters"
+            description="Adjust or reset your triage and exchange filters to view all active funds."
+            actionLabel="Reset filters"
+            onAction={handleResetFilters}
+          />
+        </Card>
+      ) : viewMode === 'table' && visibleActiveCards.length > 0 ? (
+        <FleetComparisonTable
+          cards={visibleActiveCards}
+          sortField={sortField}
+          sortDir={sortDir}
+          onColumnSort={handleColumnSort}
+          onRetryFund={retryFund}
+          onRetryAll={load}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {visibleActiveCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
+            <Card
+              key={key}
+              border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
+              className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
+                    >
+                      {EXCHANGE_ICONS[card.exchange] || '?'}
+                    </span>
+                    <Link
+                      to={`/${card.exchange}/${card.pair}`}
+                      className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
+                    >
+                      <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
+                      <span className="text-gray-400">/</span>
+                      <span className="text-sm text-gray-300 truncate">{card.pair}</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                    </Link>
+                  </div>
+                  {card.statusUnavailable ? (
+                    <span
+                      className="bg-amber-900/40 text-amber-300 border border-amber-700/60 text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
+                      role="status"
+                    >
+                      Status unavailable
+                    </span>
+                  ) : (
+                    <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
+                  )}
                 </div>
-                {card.statusUnavailable ? (
-                  <span
-                    className="bg-amber-900/40 text-amber-300 border border-amber-700/60 text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
-                    role="status"
-                  >
-                    Status unavailable
-                  </span>
-                ) : (
-                  <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
+                {card.statusUnavailable && (
+                  <p className="text-xs text-gray-400 mt-3 mb-4 leading-relaxed">
+                    Engine offline. Check configuration or logs, then retry.
+                  </p>
+                )}
+                {card.statusPending && !card.statusUnavailable && (
+                  <FundCardSkeletonBody className="mt-4" />
                 )}
               </div>
               {card.statusUnavailable && (
-                <p className="text-xs text-gray-400 mt-3 mb-4 leading-relaxed">
-                  Engine offline. Check configuration or logs, then retry.
-                </p>
-              )}
-              {card.statusPending && !card.statusUnavailable && (
-                <FundCardSkeletonBody className="mt-4" />
-              )}
-            </div>
-            {card.statusUnavailable && (
-              <div className="border-t border-gray-700 pt-3 flex items-center justify-between gap-2">
-                <Button variant="secondary" size="compact" onClick={load}>
-                  Retry
-                </Button>
-                <div className="flex items-center gap-3 text-xs font-medium">
-                  <Link
-                    to={`/${card.exchange}/${card.pair}/config`}
-                    className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
-                  >
-                    Config
-                  </Link>
-                  <Link
-                    to={`/${card.exchange}/${card.pair}/logs`}
-                    className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
-                  >
-                    Logs
-                  </Link>
+                <div className="border-t border-gray-700 pt-3 flex items-center justify-between gap-2">
+                  <Button variant="secondary" size="compact" onClick={load}>
+                    Retry
+                  </Button>
+                  <div className="flex items-center gap-3 text-xs font-medium">
+                    <Link
+                      to={`/${card.exchange}/${card.pair}/config`}
+                      className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+                    >
+                      Config
+                    </Link>
+                    <Link
+                      to={`/${card.exchange}/${card.pair}/logs`}
+                      className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+                    >
+                      Logs
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            )}
-          </Card>
-        ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
-      </div>
+              )}
+            </Card>
+          ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
+        </div>
+      )}
 
       {/* Closed funds section */}
       {closedCards.length > 0 && (
@@ -897,12 +1002,28 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         </div>
       )}
 
-      {/* Footer: cycles + celestial */}
-      <div className="flex items-center justify-between text-xs text-gray-400 border-t border-gray-700 pt-2">
-        <span>Cycles: {card.cyclesCompleted}</span>
-        {card.bodiesActive > 0 && (
-          <span>{card.bodiesActive} active {card.tierSummary ? `(${card.tierSummary})` : ''}</span>
-        )}
+      {/* Footer: cycles + celestial + quick links */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 border-t border-gray-700 pt-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>Cycles: {card.cyclesCompleted}</span>
+          {card.bodiesActive > 0 && (
+            <span>{card.bodiesActive} active {card.tierSummary ? `(${card.tierSummary})` : ''}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-3 font-medium">
+          <Link
+            to={`/${card.exchange}/${card.pair}/config`}
+            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+          >
+            Config
+          </Link>
+          <Link
+            to={`/${card.exchange}/${card.pair}/transactions`}
+            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+          >
+            Transactions
+          </Link>
+        </div>
       </div>
     </Card>
   )
