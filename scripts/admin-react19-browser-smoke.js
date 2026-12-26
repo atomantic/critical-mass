@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { createRequire } = require('node:module');
+const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { startChrome } = require('./lib/perf-cdp');
 
@@ -43,7 +44,7 @@ async function main() {
       for (let i = 0; i < 300; i++) {
         assert.deepEqual(errors, []);
         if (await browser.evaluate(expression)) return;
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await delay(50);
       }
       throw new Error('Rendering assertion timed out: ' + expression);
     };

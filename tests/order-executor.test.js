@@ -869,14 +869,20 @@ describe('safeCancelOrder — surfaces cancelled-with-partials filledSize (issue
   });
 
   const withImmediateTimeouts = async (run) => {
-    const timer = mock.method(global, 'setTimeout', (callback) => {
-      queueMicrotask(callback);
-      return 0;
-    });
+    mock.timers.enable({ apis: ['setTimeout'] });
+    let running = true;
+    const pump = (async () => {
+      while (running) {
+        mock.timers.tick(50);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
     try {
       return await run();
     } finally {
-      timer.mock.restore();
+      running = false;
+      await pump;
+      mock.timers.reset();
     }
   };
 

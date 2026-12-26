@@ -10,6 +10,7 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { setTimeout: delay } = require('node:timers/promises')
 const { DATA_DIR } = require('../src/config/paths')
 const { coinbaseAdvancedCandlesUrl } = require('../src/updown/coinbase-candles')
 
@@ -63,7 +64,7 @@ async function fetchBatch(startMs, endMs) {
       }))
     } catch (err) {
       if (attempt === 4) throw err
-      await new Promise(r => setTimeout(r, 1000 * 2 ** attempt))
+      await delay(1000 * 2 ** attempt)
     }
   }
   return []
@@ -102,7 +103,7 @@ async function main(argv) {
         writeCache(out, [...byTs.values()].sort((a, b) => a.timestamp - b.timestamp))
         console.log(`${requests} requests, ${byTs.size} candles, at ${new Date(cursor).toISOString().slice(0, 16)}`)
       }
-      await new Promise(r => setTimeout(r, 120))
+      await delay(120)
     }
   }
   const rows = [...byTs.values()].sort((a, b) => a.timestamp - b.timestamp)

@@ -21,11 +21,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const timersPromises = require('node:timers/promises');
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms) => Atomics.wait(sleeper, 0, 0, ms);
 /** @param {number} ms @returns {Promise<void>} */
-const sleepAsync = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleepAsync = (ms) => timersPromises.setTimeout(ms);
 const isOccupied = (error) => ['EEXIST', 'ENOTEMPTY'].includes(error.code);
 const OWNER_IDENTITY = /^([1-9]\d*)-[0-9a-f-]{36}$/;
 const EMPTY_LOCK_GRACE_MS = 10_000;

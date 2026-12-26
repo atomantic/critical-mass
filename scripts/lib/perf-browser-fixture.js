@@ -7,6 +7,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const { setTimeout: pause } = require('node:timers/promises');
 const exchanges = require('../../src/config/exchanges');
 const ROOT = path.resolve(__dirname, '../..');
 const FUNDS = [['coinbase', 'BTC-USDC'], ['coinbase', 'ETH-USDC'], ['gemini', 'BTCUSD'], ['cryptocom', 'CRO_USD']];
@@ -32,7 +33,6 @@ function syntheticFills(count, startMs = Date.UTC(2025, 0, 1)) {
   return fills;
 }
 
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const freePort = async () => {
   const server = net.createServer();
   server.listen(0, '127.0.0.1');

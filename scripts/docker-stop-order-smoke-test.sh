@@ -55,7 +55,7 @@ chmod 755 "$TMP_ROOT/bin/pm2-runtime"
 
 # Stub pm2-stack: the delays make a concurrent (unordered) stop observable.
 cat > "$TMP_ROOT/scripts/pm2-stack.js" <<'STUB'
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const { setTimeout: wait } = require('node:timers/promises');
 (async () => {
   await wait(1000);
   console.log('gateway stopped');

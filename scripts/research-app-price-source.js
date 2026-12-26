@@ -30,6 +30,7 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { setTimeout: pause } = require('node:timers/promises')
 const { APP_SOURCE } = require('../src/updown/app-order-history')
 
 const SOURCES = /** @type {const} */ (['coinbase', 'index', 'btcUsd'])
@@ -403,7 +404,6 @@ const fetchCandles = async (source, minutes, fetchJson) => {
 
 /** Public GET with a generic User-Agent, a short pause between requests and a few retries. */
 const defaultFetchJson = async (url) => {
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   for (let attempt = 1; ; attempt++) {
     await pause(250)
     try {

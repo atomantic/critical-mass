@@ -23,33 +23,32 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-10-03T12:00:00.000Z');
 
 let originalFetch;
-let originalDateNow;
-let originalSetTimeout;
-let virtualNow;
+let stopClock = async () => {};
 let tempDir;
 
 beforeEach(() => {
   originalFetch = global.fetch;
-  originalDateNow = Date.now;
-  originalSetTimeout = global.setTimeout;
-  virtualNow = NOW;
-  Date.now = () => virtualNow;
-  // Pacing (200ms) and retry (750ms × n) waits advance the virtual clock and
-  // resolve on the next tick; the 30s request-abort timer stays real.
-  mock.method(global, 'setTimeout', (fn, ms = 0, ...args) => {
-    if (ms > 0 && ms <= 5000) {
-      virtualNow += ms;
-      return originalSetTimeout(fn, 0, ...args);
+  // Pacing (200ms) and retry (750ms × n) waits advance the virtual clock on
+  // each tick; AbortSignal.timeout stays real.
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  let running = true;
+  const pump = (async () => {
+    while (running) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (running) mock.timers.tick(50);
     }
-    return originalSetTimeout(fn, ms, ...args);
-  });
+  })();
+  stopClock = async () => {
+    running = false;
+    await pump;
+    mock.timers.reset();
+  };
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdc-recon-resume-'));
 });
 
-afterEach(() => {
+afterEach(async () => {
   global.fetch = originalFetch;
-  Date.now = originalDateNow;
-  mock.restoreAll();
+  await stopClock();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -72,7 +71,7 @@ const installTrades = (respond) => {
   global.fetch = async (_url, options = {}) => {
     const body = JSON.parse(options.body);
     assert.equal(body.method, 'private/get-trades');
-    const w = { startNs: BigInt(body.params.start_time), endNs: BigInt(body.params.end_time), at: virtualNow };
+    const w = { startNs: BigInt(body.params.start_time), endNs: BigInt(body.params.end_time), at: Date.now() };
     requests.push(w);
     const out = await respond(w, requests.length - 1);
     if (out && typeof out.text === 'function') return out;
