@@ -51,8 +51,8 @@ beforeEach(() => {
 
 async function openSettings() {
   render(<SentinelDashboard />)
-  const summary = await screen.findByText('Sentinel Settings')
-  fireEvent.click(summary)
+  fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
+  await screen.findByRole('heading', { name: 'Sentinel Settings' })
 }
 
 const field = name => screen.getByLabelText(name)
@@ -84,8 +84,7 @@ describe('Sentinel dashboard settings', () => {
 
     change('Poll Interval', '30')
     change('Max Alerts Retained', '5000')
-    fireEvent.click(field('AI Classification'))
-    change('Max AI Classifications / Hour', '0')
+    change('Max AI Classifications / Hour', '25')
     change('Critical', ' court ruling, ,bank closure\n emergency ')
     change('Warning', ' ')
     change('Info', 'Treasury, CPI')
@@ -97,10 +96,54 @@ describe('Sentinel dashboard settings', () => {
     expect(write).toHaveBeenCalledExactlyOnceWith({
       pollIntervalMs: 1_800_000,
       maxAlerts: 5000,
-      aiClassification: { enabled: false, maxPerHour: 0 },
+      aiClassification: { maxPerHour: 25 },
       keywords: { critical: ['court ruling', 'bank closure', 'emergency'], warning: [], info: ['Treasury', 'CPI'] },
     })
     expect(field('Critical').value).toBe('court ruling\nbank closure\nemergency')
+  })
+
+  it('hides Max AI Classifications / Hour when AI Classification is unchecked and preserves its draft value on toggle', async () => {
+    await openSettings()
+    expect(field('AI Classification').checked).toBe(true)
+    expect(field('Max AI Classifications / Hour').value).toBe('10')
+
+    change('Max AI Classifications / Hour', '25')
+    fireEvent.click(field('AI Classification'))
+    expect(field('AI Classification').checked).toBe(false)
+    expect(screen.queryByLabelText('Max AI Classifications / Hour')).toBeNull()
+
+    // Re-checking reveals the input with the unsaved draft value intact.
+    fireEvent.click(field('AI Classification'))
+    expect(field('AI Classification').checked).toBe(true)
+    expect(field('Max AI Classifications / Hour').value).toBe('25')
+
+    // Saving with AI Classification unchecked sends enabled: false without overwriting maxPerHour.
+    fireEvent.click(field('AI Classification'))
+    save()
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      aiClassification: { enabled: false },
+    })
+  })
+
+  it('retains unsaved settings draft and shows Modified badge when switching between Alerts and Feeds & Settings', async () => {
+    await openSettings()
+    const settingsTab = screen.getByRole('tab', { name: /Feeds & Settings/ })
+    expect(settingsTab.textContent).not.toContain('Modified')
+
+    change('Max Alerts Retained', '350')
+    expect(settingsTab.textContent).toContain('Modified')
+
+    fireEvent.click(screen.getByRole('tab', { name: /Alerts/ }))
+    expect(screen.queryByLabelText('Max Alerts Retained')).toBeNull()
+    expect(screen.getByRole('tab', { name: /Feeds & Settings/ }).textContent).toContain('Modified')
+
+    fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+    expect(field('Max Alerts Retained').value).toBe('350')
+    expect(button('Save Settings').disabled).toBe(false)
+
+    fireEvent.click(button('Discard'))
+    expect(screen.getByRole('tab', { name: /Feeds & Settings/ }).textContent).not.toContain('Modified')
   })
 
   it('validates bounds, keeps edits on server rejection, and resets to saved values', async () => {

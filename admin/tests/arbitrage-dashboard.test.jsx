@@ -83,6 +83,12 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   expect(screen.getByText('+741 bps sell').className).toContain('text-gray-400')
   expect(screen.getByText('+9,800 bps buy').className).toContain('text-green-300')
 
+  // Alert settings live on the Settings tab, not inline between Venues and History.
+  expect(screen.getByRole('tab', { name: /Monitor/ }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', { name: /Monitor/ }).textContent).toContain('1')
+  expect(screen.queryByRole('heading', { name: 'Alert settings' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
   const pollInput = screen.getByLabelText('Poll every')
@@ -126,6 +132,7 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
     return defaultRead(url, options)
   })
   render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   const notional = screen.getByLabelText('Quote routes at ($)')
   const poll = () => fireEvent.click(screen.getByRole('button', { name: 'Poll now' }))
@@ -173,6 +180,7 @@ it('keeps confirmed settings and shows the persistence warning when readback fai
     return defaultRead(url, options)
   })
   render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
@@ -192,6 +200,7 @@ it('shows every validation issue when a settings save fails', async () => {
     return read(url, options)
   })
   render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
@@ -310,6 +319,7 @@ it('discards a slow monitor snapshot when a newer realtime refresh finishes firs
     act(() => realtime.emit('arbitrage:status', {}))
     await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(6))
     await act(async () => newerRead.resolve(ok({ ...status, config: { ...config, alertMinNetBps: 75 } })))
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
     const field = await screen.findByLabelText('Alert at net edge (bps, after fees)')
     expect(field.value).toBe('75')
     await act(async () => olderRead.resolve(ok({ ...status, config: { ...config, alertMinNetBps: 5 } })))
@@ -332,8 +342,10 @@ it('renders Loading status and section skeletons before initial data resolves', 
   expect(screen.getByText('Loading')).toBeTruthy()
   expect(screen.getByText('Loading open opportunities...')).toBeTruthy()
   expect(screen.getByText('Loading venues...')).toBeTruthy()
-  expect(screen.getByText('Loading alert settings...')).toBeTruthy()
   expect(screen.getByText('Loading alert history...')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  expect(screen.getByText('Loading alert settings...')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: /Monitor/ }))
 
   await act(async () => {
     pendingStatus.resolve(ok(status))
@@ -379,6 +391,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
 
 it('preserves out-of-range inputs, shows inline range errors on blur without flashing while typing, blocks PUT, and keeps Discard active', async () => {
   render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const netEdge = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   const confirmPolls = screen.getByLabelText('Polls to confirm')
   const takerFee = screen.getByLabelText('Taker fee (bps)')
@@ -437,6 +450,7 @@ it('clears a prior configWarning banner on a subsequent clean save', async () =>
     return defaultRead(url, options)
   })
   render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
 
   fireEvent.change(input, { target: { value: '75' } })
@@ -446,4 +460,26 @@ it('clears a prior configWarning banner on a subsequent clean save', async () =>
   fireEvent.change(input, { target: { value: '80' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
   await waitFor(() => expect(screen.queryByText(warningText)).toBeNull())
+})
+
+it('retains unsaved settings draft and shows Modified badge when switching between Monitor and Settings tabs', async () => {
+  render(<ArbitrageDashboard />)
+  await screen.findByText('Opportunity')
+  const settingsTab = screen.getByRole('tab', { name: /Settings/ })
+  expect(settingsTab.textContent).not.toContain('Modified')
+
+  fireEvent.click(settingsTab)
+  const netEdge = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+  fireEvent.change(netEdge, { target: { value: '125' } })
+  expect(settingsTab.textContent).toContain('Modified')
+
+  fireEvent.click(screen.getByRole('tab', { name: /Monitor/ }))
+  expect(screen.queryByLabelText('Alert at net edge (bps, after fees)')).toBeNull()
+  expect(screen.getByRole('tab', { name: /Settings/ }).textContent).toContain('Modified')
+
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  expect(screen.getByLabelText('Alert at net edge (bps, after fees)').value).toBe('125')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  expect(screen.getByRole('tab', { name: /Settings/ }).textContent).not.toContain('Modified')
 })

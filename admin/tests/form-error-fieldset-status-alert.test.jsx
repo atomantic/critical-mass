@@ -275,6 +275,7 @@ describe('Arbitrage Dashboard venue fieldsets', () => {
       'GET /api/arbitrage/alerts?limit=200': { success: true, items: [] },
     })
     renderWithToasts(<ArbitrageDashboard />)
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
 
     const coinbaseGroup = await screen.findByRole('group', { name: 'Coinbase' })
     expect(coinbaseGroup.tagName).toBe('FIELDSET')
@@ -572,9 +573,14 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
       'GET /api/sentinel/alerts': { items: [] },
     })
     renderWithToasts(<SentinelDashboard />)
-    fireEvent.click(await screen.findByText('Sentinel Settings'))
+    const filterControl = await screen.findByLabelText('Alert filter')
+    expect(filterControl.id).toBeTruthy()
+    expect(document.querySelector(`label[for="${filterControl.id}"]`)?.textContent).toBe('Alert filter')
 
-    for (const labelText of ['Feed name', 'RSS feed URL', 'Alert filter']) {
+    fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+    await screen.findByRole('heading', { name: 'Sentinel Settings' })
+
+    for (const labelText of ['Feed name', 'RSS feed URL']) {
       const control = screen.getByLabelText(labelText)
       expect(control.id).toBeTruthy()
       const label = document.querySelector(`label[for="${control.id}"]`)
