@@ -258,6 +258,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
       // sizeUsdc, bid, ask, stepIndex, offsetBps, staleMs (the orderStaleMs floor: no ATR)
       ['placeEntryBid', 10, 99.95, 100.05, 0, 5, 30000],
       'saveLiveState',
+      'saveLiveState',
     ]);
     assert.equal(locks.isEntryInProgress(), false);
     assert.equal(positionState.anchorPrice, 100);
@@ -265,6 +266,45 @@ describe('createEntryEvaluator (issue #1980)', () => {
     const { placedAt, ...saved } = positionState.pendingEntryOrders[0];
     assert.deepEqual(saved, { orderId: 'entry-1', price: 99.9, assetQty: 0.1, sizeUsdc: 10, staleMs: 30000 });
     assert.equal(typeof placedAt, 'number');
+  });
+
+  it('removes a bid that verifies as an empty cancellation and persists its removal', async () => {
+    const { api, calls, live, positionState } = make();
+    live.orderExecutor.placeEntryBid = async (...args) => {
+      const ownership = args[6];
+      ownership.onAccepted({ orderId: 'empty', price: 99.9, assetQty: 0.1 });
+      assert.equal(positionState.pendingEntryOrders[0].orderId, 'empty');
+      assert.equal(calls.at(-1), 'saveLiveState');
+      ownership.onEmptyCancel('empty');
+      assert.equal(calls.at(-1), 'saveLiveState');
+      return { success: false, errorMessage: 'Order immediately cancelled' };
+    };
+    await api.evaluateEntryTrigger();
+    assert.deepEqual(positionState.pendingEntryOrders, []);
+    assert.equal(positionState.ladderFallbackOpened, false);
+    assert.equal(calls.filter(call => call === 'saveLiveState').length, 2);
+  });
+
+  it('rolls back the accepted bid when saving ownership fails', async () => {
+    const { api, live, positionState } = make({
+      saveLiveState: () => { throw new Error('ENOSPC'); },
+    });
+    const originalOrders = positionState.pendingEntryOrders;
+    const originalFallback = positionState.ladderFallbackOpened;
+    const originalEntryTime = positionState.lastEntryTime;
+    live.orderExecutor.placeEntryBid = async (...args) => {
+      assert.throws(
+        () => args[6].onAccepted({ orderId: 'accepted', price: 99.9, assetQty: 0.1 }),
+        /ENOSPC/,
+      );
+      return { success: false, pending: true };
+    };
+
+    await api.evaluateEntryTrigger();
+    assert.equal(positionState.pendingEntryOrders, originalOrders);
+    assert.deepEqual(positionState.pendingEntryOrders, []);
+    assert.equal(positionState.ladderFallbackOpened, originalFallback);
+    assert.equal(positionState.lastEntryTime, originalEntryTime);
   });
 
   it('holds every new entry while the entry lock is taken or a placement intent is unresolved', async () => {
@@ -444,6 +484,8 @@ describe('createEntryEvaluator (issue #1980)', () => {
       ['getAccountBalance', 'USD'],
       ['buildLadderFromMarket', 100, 500, 0.5],
       ['placeLadderOrders', 2],
+      'saveLiveState',
+      'saveLiveState',
       ['abandonLadderPlacedAcrossReset', 7, 'Ladder placement'],
       'saveLiveState',
     ]);

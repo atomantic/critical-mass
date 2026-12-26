@@ -100,13 +100,17 @@ const setup = async ({
     getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
     getPendingEntries: () => new Map(state.trackHolds ? bids.map((sizeUsdc, i) => [`bid-${i + 1}`, { sizeUsdc }]) : []),
     getPendingLadderOrders: () => (state.trackHolds ? ladders.flat() : []),
-    placeEntryBid: async (/** @type {number} */ sizeUsdc) => {
+    placeEntryBid: async (sizeUsdc, _bid, _ask, _retry, _offset, _staleMs, options) => {
       bids.push(sizeUsdc);
-      return { success: true, orderId: `bid-${bids.length}`, price: 99.9, assetQty: sizeUsdc / 99.9 };
+      const accepted = { orderId: `bid-${bids.length}`, price: 99.9, assetQty: sizeUsdc / 99.9 };
+      options?.onAccepted?.(accepted);
+      return { success: true, ...accepted };
     },
-    placeLadderOrders: async (/** @type {any[]} */ levels) => {
+    placeLadderOrders: async (levels, options) => {
       ladders.push(levels);
-      return { orders: levels.map((l, i) => ({ ...l, orderId: `rung-${ladders.length}-${i}` })), failedCount: 0 };
+      const orders = levels.map((level, i) => ({ ...level, orderId: `rung-${ladders.length}-${i}`, ladderIndex: level.index, placedAt: Date.now() }));
+      for (const rung of orders) options?.onAccepted?.(rung);
+      return { orders, failedCount: 0 };
     },
     cancelAllLadderOrders: async () => {
       cancels++;
@@ -776,9 +780,9 @@ describe('a fund that would ladder keeps ladder mode after a Cash Pacing single 
     const fund = await fallbackFund();
     const executor = fund.eng._test.getOrderExecutor();
     const place = executor.placeEntryBid;
-    executor.placeEntryBid = async (/** @type {number} */ sizeUsdc) => {
-      const result = await place(sizeUsdc);
-      fill(fund, sizeUsdc);
+    executor.placeEntryBid = async (...args) => {
+      const result = await place(...args);
+      fill(fund, args[0]);
       return result;
     };
     assert.equal(await fund.enter(), 60);
