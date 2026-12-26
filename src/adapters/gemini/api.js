@@ -621,10 +621,10 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * window is reachable even when it holds far more than one page of trades.
    * @param {string|null} symbol - Gemini symbol (e.g., 'ethusd'), or null for all symbols
    * @param {number} sinceTimestampMs - Start timestamp in milliseconds
-   * @param {{ signal?: AbortSignal, shouldStop?: (byTid: Map<string, any>) => boolean, scanState?: { byTid: Map<string, any>, sinceMs: number } }} [options]
+   * @param {{ signal?: AbortSignal, shouldStop?: (byTid: Map<string, any>) => boolean, holdCursorAt?: (trade: any) => boolean, scanState?: { byTid: Map<string, any>, sinceMs: number } }} [options]
    * @returns {Promise<Array>} Raw trade rows since the timestamp (deduped by tid)
    */
-  const fetchTradesSince = async (symbol, sinceTimestampMs, { signal, shouldStop, scanState } = {}) => {
+  const fetchTradesSince = async (symbol, sinceTimestampMs, { signal, shouldStop, holdCursorAt, scanState } = {}) => {
     const PAGE_SIZE = 500;
 
     // /v1/mytrades treats `timestamp` as a SINCE lower bound and, when more
@@ -675,8 +675,23 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
         if (ts > newestMs) newestMs = ts;
       }
 
-      if (scanState && newestMs > scanState.sinceMs) {
-        scanState.sinceMs = newestMs;
+      if (scanState) {
+        // Never advance the retry resume cursor past a target trade that still
+        // needs a later retry to refresh it (e.g. fee_amount not yet populated).
+        let resumeCeilingMs = Infinity;
+        if (holdCursorAt) {
+          for (const trade of byTid.values()) {
+            if (holdCursorAt(trade)) {
+              const ts = getTimestampMs(trade);
+              const effectiveTs = ts != null ? ts : -Infinity;
+              if (effectiveTs < resumeCeilingMs) resumeCeilingMs = effectiveTs;
+            }
+          }
+        }
+        const nextResumeMs = Math.min(newestMs, resumeCeilingMs);
+        if (nextResumeMs > scanState.sinceMs) {
+          scanState.sinceMs = nextResumeMs;
+        }
       }
 
       if (shouldStop?.(byTid)) { complete = true; break; }
@@ -770,6 +785,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     const targetOrderId = orderId.toString();
     const isCountedOrderTrade = (trade) =>
       trade.order_id?.toString() === targetOrderId && hasValidFeeAmount(trade);
+    const isUnpricedOrderTrade = (trade) =>
+      trade.order_id?.toString() === targetOrderId && !hasValidFeeAmount(trade);
     const shouldStop = (byTid) => {
       if (!(executedAmount > 0)) return false;
       let matched = 0;
@@ -789,7 +806,11 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       sumOf: (trade) => trade.size,
       sleep,
       fetchMatching: async () => {
-        const trades = await fetchTradesSince(symbol, sinceMs, { shouldStop, scanState });
+        const trades = await fetchTradesSince(symbol, sinceMs, {
+          shouldStop,
+          holdCursorAt: isUnpricedOrderTrade,
+          scanState,
+        });
         return trades
           .filter(isCountedOrderTrade)
           .map(raw => parseTrade(raw));

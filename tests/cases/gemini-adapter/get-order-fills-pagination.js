@@ -205,6 +205,50 @@ describe('Gemini getOrderFills early-stop pagination and retry cursor resume', (
     assert.equal(fills.reduce((sum, f) => sum + f.size, 0), 0.5);
   });
 
+  it('holds the retry resume cursor at an unpriced target trade so a later retry refreshes its fee_amount', async (t) => {
+    const clock = useVirtualClock(t, { now: BASE_MS + 3600_000 });
+    let attempt = 1;
+    const adapter = createGeminiAdapter(keysPath, {
+      sleep: async () => { attempt++; },
+    });
+
+    const unpricedTs = BASE_MS + 50_000;
+    const baseTrades = buildMultiPageTrades(3, 50);
+    // Trade at index 50 (Page 1, timestamp unpricedTs) matches order 777 but lacks fee_amount on Attempt 1,
+    // while later trades on Pages 1–3 have newer timestamps.
+    baseTrades[50] = makeTrade({
+      tid: '905001',
+      order_id: '777',
+      amount: '0.5',
+      fee_amount: undefined,
+      timestampms: unpricedTs,
+    });
+
+    const { calls } = installFetchMock((endpoint, payload) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: '777', symbol: 'ETHUSD', timestampms: BASE_MS, executed_amount: '0.5' };
+      }
+      if (endpoint === '/v1/mytrades') {
+        const sinceMs = payload.timestamp * 1000;
+        const pool = attempt >= 2
+          ? baseTrades.map((tr) => (tr.tid === '905001' ? { ...tr, fee_amount: '1.25' } : tr))
+          : baseTrades;
+        return pool.filter(tr => tr.timestampms >= sinceMs).slice(0, PAGE_SIZE);
+      }
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const fills = await clock.run(adapter.getOrderFills('777'));
+    const mt = mytradesCalls(calls);
+
+    // Attempt 1 scans 3 pages; Attempt 2 resumes at unpricedTs (not the Page 3 tail) and stops on 1 page.
+    assert.equal(mt.length, 4);
+    assert.equal(mt[3].payload.timestamp, Math.floor(unpricedTs / 1000));
+    assert.equal(fills.length, 1);
+    assert.equal(fills[0].tradeId, '905001');
+    assert.equal(fills[0].netFee, 1.25);
+  });
+
   it('still throws { incompleteFills: true } when fills remain short after all retries', async (t) => {
     const clock = useVirtualClock(t, { now: BASE_MS + 3600_000 });
     const adapter = createGeminiAdapter(keysPath);
