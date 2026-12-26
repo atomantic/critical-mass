@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const { setTimeout: delay } = require('node:timers/promises');
 const { startBrowserFixture } = require('./lib/perf-browser-fixture');
 const { startChrome } = require('./lib/perf-cdp');
 const { createCollector, verdict } = require('./lib/perf-metrics');
@@ -19,7 +20,7 @@ function instrument(browser, baseUrl) {
   const metrics = { collector, pages: [], phase: 'auth', runtimeErrors: 0, incomplete: 0,
     flush: async (timeoutMs = 10000) => {
       const deadline = performance.now() + timeoutMs;
-      while ((requests.size || tasks.size) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+      while ((requests.size || tasks.size) && performance.now() < deadline) await delay(10);
       for (const row of requests.values()) {
         if (row.recorded) continue;
         row.recorded = true;

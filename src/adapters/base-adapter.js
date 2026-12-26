@@ -4,6 +4,7 @@
  * All exchange adapters must implement these methods
  */
 const { AsyncLocalStorage } = require('async_hooks');
+const timersPromises = require('node:timers/promises');
 
 /**
  * @typedef {import('../types').OrderFill} OrderFill
@@ -170,7 +171,7 @@ const awaitAndAccountQueuedTime = async (waitPromise) => {
  * @param {number} ms
  * @returns {Promise<void>}
  */
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const defaultSleep = (ms) => timersPromises.setTimeout(ms);
 
 const FILL_SCAN_RETRIES = 2;
 const FILL_SCAN_RETRY_DELAY_MS = 750;

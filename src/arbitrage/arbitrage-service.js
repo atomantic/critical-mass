@@ -14,6 +14,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
+const timersPromises = require('node:timers/promises');
 const { planVenue, analyzeVenue, evaluateRoute } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');
 const { createContextLogger } = require('../logger');
@@ -35,7 +36,8 @@ const MAX_CONFIRM_ROUTES = 3;
 /** Maximum concurrent in-flight order-book fetches per venue when paced. */
 const MAX_IN_FLIGHT_BOOKS = 4;
 
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** @param {number} ms @returns {Promise<void>} */
+const defaultSleep = (ms) => timersPromises.setTimeout(ms);
 
 const fmtUsd = (value) => Number.isFinite(value) ? `$${Math.round(value).toLocaleString('en-US')}` : 'n/a';
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : 'n/a';

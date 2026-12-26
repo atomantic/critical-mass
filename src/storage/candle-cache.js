@@ -6,6 +6,7 @@
  * seeds Coinbase BTC history from the public Exchange API, and feeds live IPC ticks.
  */
 
+const timersPromises = require('node:timers/promises');
 const { createCandleAggregator, floorTimestamp } = require('./candle-aggregator');
 const { createContextLogger } = require('../logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
@@ -412,7 +413,7 @@ const createCandleCache = ({
         retryInMs: retryIntervalMs,
         missing: [...missing],
       });
-      await new Promise(r => setTimeout(r, retryIntervalMs).unref());
+      await timersPromises.setTimeout(retryIntervalMs, undefined, { ref: false });
       if (gen !== generation) return;
     }
 

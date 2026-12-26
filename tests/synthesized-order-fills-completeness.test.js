@@ -27,33 +27,22 @@ const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
 const { restQueueTiming } = require('../src/adapters/base-adapter');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/engine/health-monitor');
+const { skipRealDelays } = require('./virtual-clock');
 
 let originalFetch;
 let keysPaths;
-const realNow = Date.now;
-const realSetTimeout = global.setTimeout;
 
 // Virtual clock for every test in this file: timers advance Date.now() instead
 // of sleeping, so adapter request pacing and fill-scan retry delays cost no
 // wall time and the recorded timings reflect the pacing slots exactly.
-const installVirtualClock = () => {
-  let virtualNow = realNow();
-  Date.now = () => virtualNow;
-  Object.defineProperty(global, 'setTimeout', { value: (fn, ms = 0, ...args) => realSetTimeout(() => {
-    virtualNow += ms;
-    fn(...args);
-  }, 0, ...args) });
-};
+skipRealDelays();
 
 beforeEach(() => {
   originalFetch = global.fetch;
   keysPaths = [];
-  installVirtualClock();
 });
 
 afterEach(() => {
-  Date.now = realNow;
-  global.setTimeout = realSetTimeout;
   global.fetch = originalFetch;
   for (const keysPath of keysPaths) {
     fs.rmSync(keysPath, { force: true });
