@@ -9,6 +9,8 @@ const os = require('os');
 const path = require('path');
 const {
   createBackup,
+  snapshotBackup,
+  finalizeBackup,
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
   listFundStateBackupsAsync,
@@ -35,30 +37,6 @@ afterEach(() => {
   mock.restoreAll();
   fs.rmSync(root, { recursive: true, force: true });
 });
-
-/** Observe actual fsync/rename calls while still performing the real I/O. */
-const observePublication = (fail = (_file) => false) => {
-  const descriptors = new Map();
-  const events = [];
-  const open = fs.openSync, close = fs.closeSync, sync = fs.fsyncSync, rename = fs.renameSync;
-  mock.method(fs, 'openSync', function (file, ...args) {
-    const fd = open.call(fs, file, ...args);
-    descriptors.set(fd, String(file));
-    return fd;
-  });
-  mock.method(fs, 'closeSync', (fd) => { descriptors.delete(fd); return close(fd); });
-  mock.method(fs, 'fsyncSync', (fd) => {
-    const file = descriptors.get(fd);
-    events.push({ kind: 'sync', file });
-    if (fail(file)) throw Object.assign(new Error('Synthetic backup flush failure'), { code: 'EIO' });
-    return sync(fd);
-  });
-  mock.method(fs, 'renameSync', (from, to) => {
-    events.push({ kind: 'rename', file: String(from), to: String(to) });
-    return rename(from, to);
-  });
-  return events;
-};
 
 /** Observe async fs.promises open/sync/rename calls while still performing real I/O. */
 const observeAsyncPublication = (fail = (_file) => false) => {
@@ -91,7 +69,7 @@ describe('durable full archive publication', () => {
       const original = fs.readFileSync(path.join(backupsDir, previous.filename));
       const matches = (file) => point === 'archive bytes' ? file.endsWith('.tmp.zip')
         : file === (point === 'backups directory' ? backupsDir : paths.dataDir);
-      const events = observePublication(matches);
+      const events = observeAsyncPublication(matches);
       const result = await createBackup({ paths });
       assert.equal(result.success, false, 'failure must prevent callers from pruning prior backups');
       assert.match(result.error, /Synthetic backup flush failure/);
@@ -109,7 +87,7 @@ describe('durable full archive publication', () => {
     const journal = path.join(fundDir, '.dca-import-journal.json');
     fs.writeFileSync(journal, '{"version":1,"status":"publishing","entries":[]}');
     const ledgerBefore = fs.readFileSync(path.join(fundDir, 'fill-ledger.json'));
-    const events = observePublication();
+    const events = observeAsyncPublication();
 
     const result = await createBackup({ paths });
     assert.equal(result.success, false);
@@ -122,7 +100,7 @@ describe('durable full archive publication', () => {
   });
 
   it('flushes the validated archive before rename and its ancestors before returning success', async () => {
-    const events = observePublication();
+    const events = observeAsyncPublication();
     const result = await createBackup({ paths });
     assert.equal(result.success, true, result.error);
     const publication = events.findIndex(({ kind, to }) => kind === 'rename' && to === path.join(backupsDir, result.filename));
@@ -134,6 +112,22 @@ describe('durable full archive publication', () => {
     mock.restoreAll();
     const restored = await restoreBackup(result.filename, { paths });
     assert.equal(restored.success, true, restored.error);
+  });
+
+  it('finalizes full archives without invoking synchronous fs.fsyncSync', async () => {
+    const snapped = await snapshotBackup({ paths });
+    assert.equal(snapped.success, true);
+    if (!snapped.success) return;
+
+    const fsyncSyncSpy = mock.method(fs, 'fsyncSync');
+    const events = observeAsyncPublication();
+
+    const finalized = await finalizeBackup(snapped.snapshot);
+    assert.equal(finalized.success, true, finalized.error);
+    assert.equal(fsyncSyncSpy.mock.callCount(), 0, 'finalizeBackup must not call synchronous fs.fsyncSync');
+    assert.ok(events.some(({ kind, file }) => kind === 'sync' && file.endsWith('.tmp.zip')));
+    assert.ok(events.some(({ kind, file }) => kind === 'sync' && file === backupsDir));
+    assert.ok(events.some(({ kind, file }) => kind === 'sync' && file === paths.dataDir));
   });
 });
 
