@@ -69,6 +69,29 @@ const planAbsentFundState = (stageDir, funds) => funds.flatMap(({ exchange, pair
 });
 
 /**
+ * Async counterpart of `planAbsentFundState` that checks staged file presence
+ * via `fs.promises.access` without blocking the event loop.
+ * @param {string} stageDir
+ * @param {Array<{exchange: string, pair: string}>} funds
+ * @returns {Promise<Array<{dest: string, operation: string}>>}
+ */
+const planAbsentFundStateAsync = async (stageDir, funds) => {
+  const absent = [];
+  for (const { exchange, pair } of funds) {
+    if ([exchange, pair].some((segment) => !isSafeFundStateSegment(segment) || segment === '.' || segment === '..')) {
+      throw new Error('Unsafe fund identity in restore plan');
+    }
+    for (const name of FUND_STATE_SNAPSHOT_FILENAMES) {
+      const dest = path.join(exchange, pair, name);
+      if (!(await pathExistsAsync(path.join(stageDir, dest)))) {
+        absent.push({ dest, operation: 'remove' });
+      }
+    }
+  }
+  return absent;
+};
+
+/**
  * Full archives can include retired funds and pre-manifest layouts. After layout
  * translation, discover only directories carrying authoritative accounting files;
  * also include the archive's configured funds, including entirely empty ones.
@@ -209,6 +232,27 @@ const listStagedPayloadPaths = (root) => {
     }
   };
   walk(root, []);
+  return found;
+};
+
+/**
+ * Async counterpart of `listStagedPayloadPaths`.
+ * @param {string} root
+ * @returns {Promise<Array<string>>}
+ */
+const listStagedPayloadPathsAsync = async (root) => {
+  const found = [];
+  const walk = async (dir, segments) => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const next = [...segments, entry.name];
+      if (entry.isFile() && classifyPayloadPath(next.join('/'))) found.push(next.join('/'));
+      else if (entry.isDirectory() && next.length < 3 && !(next.length === 1 && NON_EXCHANGE_DIRS.has(entry.name))) {
+        await walk(path.join(dir, entry.name), next);
+      }
+    }
+  };
+  await walk(root, []);
   return found;
 };
 
@@ -761,6 +805,22 @@ const mergePlacementIntentsForRestore = (snapshotFile, destinationFile) => {
 };
 
 /**
+ * Async counterpart of `mergePlacementIntentsForRestore`.
+ * @param {string} snapshotFile
+ * @param {string} destinationFile
+ * @returns {Promise<string>} Serialized intents document
+ */
+const mergePlacementIntentsForRestoreAsync = async (snapshotFile, destinationFile) => {
+  const snapshotRaw = await fs.promises.readFile(snapshotFile, 'utf8');
+  const snapshotRows = assertPlacementIntentRows(parsePlacementIntentsDocument(snapshotRaw, snapshotFile), snapshotFile);
+  const destinationRows = (await pathExistsAsync(destinationFile))
+    ? parsePlacementIntentsDocument(await fs.promises.readFile(destinationFile, 'utf8'), destinationFile)
+    : [];
+  const destinationIds = new Set(destinationRows.map((row) => row?.id));
+  return JSON.stringify({ version: 1, intents: [...snapshotRows.filter((row) => !destinationIds.has(row.id)), ...destinationRows] }, null, 2);
+};
+
+/**
  * Replace every staged fund's placement-intents.json with its union against the
  * destination's, so a full-archive restore adds blockers but never clears one
  * (the same rule restoreFundStateBackupAsync applies). Throws on an unreadable
@@ -774,6 +834,21 @@ const stageMergedPlacementIntents = (stageDir, dataDir) => {
     if (classifyPayloadPath(rel) !== 'placement-intents') continue;
     const staged = path.join(stageDir, ...rel.split('/'));
     fs.writeFileSync(staged, mergePlacementIntentsForRestore(staged, path.join(dataDir, ...rel.split('/'))));
+  }
+};
+
+/**
+ * Async counterpart of `stageMergedPlacementIntents` using `fs.promises`.
+ * @param {string} stageDir - extracted, layout-translated staging tree
+ * @param {string} dataDir - destination data root
+ * @returns {Promise<void>}
+ */
+const stageMergedPlacementIntentsAsync = async (stageDir, dataDir) => {
+  for (const rel of await listStagedPayloadPathsAsync(stageDir)) {
+    if (classifyPayloadPath(rel) !== 'placement-intents') continue;
+    const staged = path.join(stageDir, ...rel.split('/'));
+    const merged = await mergePlacementIntentsForRestoreAsync(staged, path.join(dataDir, ...rel.split('/')));
+    await fs.promises.writeFile(staged, merged);
   }
 };
 
@@ -793,19 +868,20 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
   const { paths, resolved } = prepared;
   const { snapshotDir } = resolved;
 
-  const stageDir = fs.mkdtempSync(path.join(paths.dataDir, STAGE_PREFIX));
+  const stageDir = await fs.promises.mkdtemp(path.join(paths.dataDir, STAGE_PREFIX));
   try {
     for (const name of resolved.files) {
       const source = path.join(snapshotDir, exchange, pair, name);
-      const sourceStat = fs.lstatSync(source);
+      const sourceStat = await fs.promises.lstat(source);
       if (!sourceStat.isFile()) throw new Error(`Snapshot state file is not a regular file: ${name}`);
       const target = path.join(stageDir, exchange, pair, name);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
       if (name === PLACEMENT_INTENTS_FILENAME) {
         // Staged with the accounting files so one journal commits or rolls back both.
-        fs.writeFileSync(target, mergePlacementIntentsForRestore(source, path.join(paths.dataDir, exchange, pair, name)));
+        const merged = await mergePlacementIntentsForRestoreAsync(source, path.join(paths.dataDir, exchange, pair, name));
+        await fs.promises.writeFile(target, merged);
       } else {
-        fs.copyFileSync(source, target);
+        await fs.promises.copyFile(source, target);
       }
     }
     const validated = await validateFundStateSnapshotAsync(stageDir, snapshotId, {
@@ -816,16 +892,16 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
     // The source may have changed since preflight: re-check what will be applied.
     const compatible = await checkPersistedPayloadsAsync(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
     if (!compatible.ok) throw new Error(compatible.error);
-    const absent = planAbsentFundState(stageDir, [{ exchange, pair }]);
+    const absent = await planAbsentFundStateAsync(stageDir, [{ exchange, pair }]);
     return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
   } catch (error) {
-    fs.rmSync(stageDir, { recursive: true, force: true });
+    await fs.promises.rm(stageDir, { recursive: true, force: true });
     return { ok: /** @type {const} */ (false), response: { success: false, error: `Fund-state restore staging failed: ${error.message}` } };
   }
 };
 
-const finalizeFundStateRestore = (applied, { snapshotId, exchange, pair, stageDir, resolved }) => {
-  if (!applied.success && applied.rolledBack !== false) fs.rmSync(stageDir, { recursive: true, force: true });
+const finalizeFundStateRestoreAsync = async (applied, { snapshotId, exchange, pair, stageDir, resolved }) => {
+  if (!applied.success && applied.rolledBack !== false) await fs.promises.rm(stageDir, { recursive: true, force: true });
   if (applied.success && resolved.manifest.placementIntentsCaptured !== true) {
     return { ...applied, warnings: [`Snapshot ${snapshotId} predates placement-intent capture: any unresolved order POST on ${exchange}/${pair} is NOT recovered. Check the exchange for open or duplicate orders before restarting this fund.`] };
   }
@@ -848,7 +924,7 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
   const applied = await applyStagedFilesAsync({
     dataDir: paths.dataDir, stageDir, filename: `${snapshotId}/${exchange}/${pair}`, logger, absent,
   });
-  return finalizeFundStateRestore(applied, { snapshotId, exchange, pair, stageDir, resolved });
+  return finalizeFundStateRestoreAsync(applied, { snapshotId, exchange, pair, stageDir, resolved });
 };
 
 module.exports = {
@@ -867,5 +943,6 @@ module.exports = {
   finalizeFundStateBackupAsync,
   checkFundStateRestorePreconditionsAsync,
   stageMergedPlacementIntents,
+  stageMergedPlacementIntentsAsync,
   restoreFundStateBackupAsync,
 };

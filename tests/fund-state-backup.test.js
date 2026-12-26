@@ -313,11 +313,11 @@ describe('complete snapshot validation (#1703)', () => {
     const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
-    const copy = fs.copyFileSync;
+    const copy = fs.promises.copyFile;
     let copied = 0;
-    t.mock.method(fs, 'copyFileSync', (source, target) => {
+    t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
       if (++copied === 2) fs.unlinkSync(source);
-      return copy(source, target);
+      return copy(source, target, ...args);
     });
     const result = await restoreFundStateBackupAsync(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
     assert.equal(result.success, false);
@@ -331,9 +331,9 @@ describe('complete snapshot validation (#1703)', () => {
     const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'dry-run-state.json'), ['live-sidecar']);
     const before = fs.readdirSync(fixture.liveDir).map((name) => [name, fs.readFileSync(path.join(fixture.liveDir, name))]);
-    const copy = fs.copyFileSync;
-    t.mock.method(fs, 'copyFileSync', (source, target) => {
-      if (path.basename(source) !== 'fill-ledger.json') copy(source, target);
+    const copy = fs.promises.copyFile;
+    t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      if (path.basename(String(source)) !== 'fill-ledger.json') await copy(source, target, ...args);
     });
     const result = await restoreFundStateBackupAsync(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
     assert.equal(result.success, false);

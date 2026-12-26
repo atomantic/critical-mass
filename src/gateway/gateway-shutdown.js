@@ -1,5 +1,7 @@
 // Own gateway work independently of HTTP socket lifetime: a disconnected
 // caller can still have an exchange operation completing its durable booking.
+const { hasActiveRestores, waitForActiveRestores } = require('../backup/restore-apply');
+
 const SHUTDOWN_TIMEOUT_MS = 30_000;
 
 const createGatewayShutdown = ({
@@ -11,6 +13,8 @@ const createGatewayShutdown = ({
   log,
   exit = (code) => process.exit(code),
   timeoutMs = SHUTDOWN_TIMEOUT_MS,
+  hasActiveRestoreWork = hasActiveRestores,
+  waitForRestoreWork = waitForActiveRestores,
 }) => {
   const pending = new Set();
   let stopping = false;
@@ -53,7 +57,9 @@ const createGatewayShutdown = ({
   );
 
   const drain = async () => {
-    while (pending.size) await Promise.allSettled([...pending]);
+    while (pending.size || hasActiveRestoreWork()) {
+      await Promise.allSettled([...pending, waitForRestoreWork()]);
+    }
   };
 
   const shutdown = (signal) => {

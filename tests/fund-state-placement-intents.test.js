@@ -19,6 +19,7 @@ const {
   checkFundStateRestorePreconditionsAsync,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
+const { setRestoreWorkerEnabled } = require('../src/backup/restore-apply');
 const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 
 const EXCHANGE = 'coinbase';
@@ -225,7 +226,13 @@ describe('fund-state snapshots preserve placement intents (#1810)', () => {
       if (String(to) === path.join(fundDir, 'fill-ledger.json') && String(from).includes('.restore-')) throw new Error('disk full');
       return rename(from, to);
     });
-    const result = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
+    setRestoreWorkerEnabled(false);
+    let result;
+    try {
+      result = await restoreFundStateBackupAsync(backup.snapshotId, EXCHANGE, PAIR, { paths });
+    } finally {
+      setRestoreWorkerEnabled(true);
+    }
     mock.restoreAll();
     mock.method(fundPaths, 'getExchangeDataDir', (exchange) => path.join(dataDir, exchange));
 

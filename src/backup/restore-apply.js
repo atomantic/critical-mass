@@ -39,6 +39,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
+const { Worker } = require('node:worker_threads');
 const { acquireLock, acquireLockAsync } = require('../storage/file-lock');
 const { DATA_DIR } = require('../config/paths');
 const { fsyncDir } = require('../storage/fsync-dir');
@@ -124,6 +125,19 @@ const attempt = (fn) => {
 };
 
 /**
+ * Async counterpart of `attempt`.
+ * @param {() => any} fn - Sync or async operation to run
+ * @returns {Promise<AttemptResult>} Outcome
+ */
+const attemptAsync = async (fn) => {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+};
+
+/**
  * Restore ownership uses the shared owner-directory lock (src/storage/file-lock.js):
  * ESRCH is the only proof of death, and live or reused PIDs never expire with
  * time. Candidates use the restore bookkeeping prefix so archives skip them.
@@ -192,7 +206,7 @@ const withRestoreOwnership = (dataDir, waitMs, operation) => {
 const withRestoreOwnershipAsync = async (dataDir, waitMs, operation) => {
   const owner = await acquireRestoreOwnershipAsync(dataDir, waitMs);
   if (owner.ok === false) return owner;
-  const result = attempt(operation);
+  const result = await attemptAsync(operation);
   const released = attempt(owner.release);
   if (!released.ok) return { ok: false, error: `Could not release restore ownership: ${released.error.message}` };
   if (!result.ok) return { ok: false, error: `Restore operation could not establish coherent state: ${result.error.message}` };
@@ -702,9 +716,217 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
   return { success: true, filesRestored: files.length };
 };
 
+const DEFAULT_WORKER_SCRIPT = path.join(__dirname, 'restore-apply-worker.js');
+
+/** @type {Set<Promise<unknown>>} */
+const activeRestoreWorkers = new Set();
+
+/** Test seam: fault-injection tests that mock `fs.*Sync` in the calling isolate can disable worker offload. */
+let restoreWorkerEnabled = true;
+
+/**
+ * Enable or disable worker-thread offloading for `applyStagedFilesAsync`.
+ * Intended as a test seam for main-thread `fs.*Sync` fault-injection tests.
+ * @param {boolean} enabled
+ * @returns {boolean} Previous value
+ */
+const setRestoreWorkerEnabled = (enabled) => {
+  const previous = restoreWorkerEnabled;
+  restoreWorkerEnabled = Boolean(enabled);
+  return previous;
+};
+
+/** @returns {boolean} True while at least one restore worker thread is running */
+const hasActiveRestores = () => activeRestoreWorkers.size > 0;
+
+/** Wait for all in-flight restore worker threads to settle before shutdown. */
+const waitForActiveRestores = async () => {
+  while (activeRestoreWorkers.size > 0) {
+    await Promise.allSettled([...activeRestoreWorkers]);
+  }
+};
+
+/**
+ * Pre-evaluate a non-cloneable `skip` predicate asynchronously on the main
+ * thread so only a plain `string[]` crosses into the worker isolate.
+ * @param {string} stageDir
+ * @param {(name: string, isRoot: boolean, rel: string) => boolean} skip
+ * @returns {Promise<string[]>}
+ */
+const collectSkippedPathsAsync = async (stageDir, skip) => {
+  const skipped = [];
+  const walk = async (relDir) => {
+    const entries = await fs.promises.readdir(path.join(stageDir, relDir), { withFileTypes: true });
+    for (const entry of entries) {
+      const isRoot = relDir === '';
+      const rel = isRoot ? entry.name : path.join(relDir, entry.name);
+      if (isRestoreBookkeeping(entry.name, isRoot)) continue;
+      if (skip(entry.name, isRoot, rel)) {
+        skipped.push(rel);
+        continue;
+      }
+      if (entry.isDirectory()) await walk(rel);
+    }
+  };
+  await walk('');
+  return skipped;
+};
+
+/**
+ * Forward a structured log message emitted by the restore worker to the caller logger.
+ * @param {{info?: Function, warn?: Function, error?: Function}} logger
+ * @param {{level?: string, message?: string, meta?: Object}} msg
+ */
+const forwardWorkerLog = (logger, msg) => {
+  const level = msg?.level;
+  if (level !== 'info' && level !== 'warn' && level !== 'error') return;
+  const fn = logger?.[level];
+  if (typeof fn !== 'function') return;
+  if (msg.meta !== undefined) fn.call(logger, msg.message, msg.meta);
+  else fn.call(logger, msg.message);
+};
+
+/**
+ * Build a fail-closed result when the worker thread terminates abnormally.
+ * Ownership is still held here so reading the journal is safe.
+ * @param {string} dataDir
+ * @param {string} filename
+ * @param {string} reason
+ * @param {{info?: Function, warn?: Function, error?: Function}} logger
+ */
+const buildWorkerCrashResult = (dataDir, filename, reason, logger) => {
+  const read = readJournal(dataDir);
+  logger.error?.(`❌ 💾 Restore worker terminated unexpectedly while applying ${filename}: ${reason}`, {
+    action: 'restore-apply', filename, error: reason,
+  });
+  return {
+    success: false,
+    code: 'restore-worker-failed',
+    error: `Restore worker terminated unexpectedly (${reason}). Writers remain stopped; the rollback journal will recover the data directory on next start.`,
+    rolledBack: false,
+    ...(read.present && read.ok ? { recovery: describeArtifacts(read.journal) } : {}),
+  };
+};
+
+/**
+ * Execute `applyStagedFilesOwned` inside a dedicated short-lived worker thread.
+ * Resolves only after the worker exits so restore ownership is never released
+ * while worker I/O could still be running.
+ * @param {Object} params
+ * @param {string} params.dataDir
+ * @param {string} params.stageDir
+ * @param {string} [params.filename]
+ * @param {(name: string, isRoot: boolean, rel: string) => boolean} [params.skip]
+ * @param {{legacy: boolean, restoresConfig: boolean}} [params.skipOptions]
+ * @param {Array<{dest: string, operation: string}>} [params.absent]
+ * @param {{info: Function, warn: Function, error: Function}} [params.logger]
+ * @param {string} [params.workerScript]
+ */
+const runApplyInWorker = async ({
+  dataDir,
+  stageDir,
+  filename = 'archive',
+  skip,
+  skipOptions = null,
+  absent = [],
+  logger = NOOP_LOGGER,
+  workerScript = DEFAULT_WORKER_SCRIPT,
+}) => {
+  let skippedPaths = null;
+  if (!skipOptions && typeof skip === 'function') {
+    try {
+      skippedPaths = await collectSkippedPathsAsync(stageDir, skip);
+    } catch (error) {
+      logger.error(`❌ 💾 Restore refused before any write: could not read the staged set: ${error.message}`, {
+        action: 'restore-apply', filename, error: error.message,
+      });
+      return {
+        success: false,
+        code: 'staged-set-unreadable',
+        error: `Could not read the extracted archive: ${error.message}. No files were changed.`,
+        rolledBack: true,
+      };
+    }
+  }
+
+  const workerData = {
+    dataDir,
+    stageDir,
+    filename,
+    absent: Array.isArray(absent)
+      ? absent.map((entry) => ({ dest: entry?.dest, operation: entry?.operation }))
+      : [],
+    skippedPaths,
+    skipOptions: skipOptions
+      ? { legacy: Boolean(skipOptions.legacy), restoresConfig: Boolean(skipOptions.restoresConfig) }
+      : null,
+  };
+
+  const runPromise = new Promise((resolve) => {
+    let worker;
+    try {
+      // Clear execArgv so test-runner flags or preloads do not interfere with the worker isolate.
+      worker = new Worker(workerScript, { workerData, execArgv: [] });
+    } catch (error) {
+      resolve(buildWorkerCrashResult(dataDir, filename, error.message, logger));
+      return;
+    }
+
+    let workerResult = null;
+    let hasResult = false;
+    let workerError = null;
+    let settled = false;
+
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      resolve(outcome);
+    };
+
+    worker.on('message', (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'log') {
+        forwardWorkerLog(logger, msg);
+      } else if (msg.type === 'result') {
+        workerResult = msg.value;
+        hasResult = true;
+      }
+    });
+
+    worker.on('error', (error) => {
+      workerError = error;
+    });
+
+    worker.on('messageerror', (error) => {
+      workerError = error;
+    });
+
+    worker.on('exit', (code) => {
+      if (hasResult && code === 0 && !workerError) {
+        finish(workerResult);
+        return;
+      }
+      const reason = workerError?.message || `exit code ${code}`;
+      finish(buildWorkerCrashResult(dataDir, filename, reason, logger));
+    });
+  });
+
+  activeRestoreWorkers.add(runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    activeRestoreWorkers.delete(runPromise);
+  }
+};
+
 /** Apply a staged tree, acquiring restore ownership without blocking the event loop. */
 const applyStagedFilesAsync = async (params) => {
-  const result = await withRestoreOwnershipAsync(params.dataDir, params.ownershipWaitMs ?? OWNER_WAIT_MS, () => applyStagedFilesOwned(params));
+  const useWorker = params.useWorker ?? restoreWorkerEnabled;
+  const result = await withRestoreOwnershipAsync(
+    params.dataDir,
+    params.ownershipWaitMs ?? OWNER_WAIT_MS,
+    () => (useWorker ? runApplyInWorker(params) : applyStagedFilesOwned(params)),
+  );
   return result.ok ? result.value : { success: false, code: 'restore-ownership-unavailable', error: result.error, rolledBack: false };
 };
 
@@ -860,6 +1082,10 @@ const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, owne
 
 module.exports = {
   applyStagedFilesAsync,
+  applyStagedFilesOwned,
+  hasActiveRestores,
+  waitForActiveRestores,
+  setRestoreWorkerEnabled,
   isRestoreBookkeeping,
   RESTORE_BOOKKEEPING_PREFIXES,
   RESTORE_TMP_SUFFIX,
