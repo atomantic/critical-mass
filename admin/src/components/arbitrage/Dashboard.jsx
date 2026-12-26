@@ -11,6 +11,7 @@ import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
+import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import useServiceAction from '../../hooks/useServiceAction'
@@ -264,6 +265,7 @@ function settingsDraft(config) {
 export default function ArbitrageDashboard() {
   const connected = useRealtimeConnection()
   const notify = useNotify()
+  const [activeTab, setActiveTab] = useState('monitor')
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearingHistory, setClearingHistory] = useState(false)
@@ -447,6 +449,27 @@ export default function ArbitrageDashboard() {
   const openDislocations = openAlerts.filter(a => a.type === 'dislocation')
   const history = visible.filter(a => a.status !== 'open')
   const enabled = Boolean(config?.enabled)
+  const openOpportunityCount = alerts ? openOpportunities.length : (status?.openOpportunities || 0)
+  const arbitrageTabs = [
+    {
+      id: 'monitor',
+      label: 'Monitor',
+      badge: openOpportunityCount > 0
+        ? {
+          count: openOpportunityCount,
+          tone: 'info',
+          ariaLabel: plural(openOpportunityCount, 'open opportunity', 'open opportunities'),
+        }
+        : null,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      badge: dirty
+        ? { label: 'Modified', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
+        : null,
+    },
+  ]
 
   return (
     <div className="space-y-6">
@@ -500,144 +523,177 @@ export default function ArbitrageDashboard() {
         </ServiceStatusBar>
       </Card>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
-        {!alerts && !loadError && <LoadingState variant="card" message="Loading open opportunities..." />}
-        {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
-        {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
-      </section>
+      <WorkspaceTabs
+        label="Arbitrage sections"
+        idPrefix="arbitrage-tab"
+        tabs={arbitrageTabs}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-white">Venues</h2>
-        {!status && !loadError ? (
-          <div role="status" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <span className="sr-only">Loading venues...</span>
-            {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                  <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
-                </div>
-                <div className="space-y-2.5">
-                  <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
-                  <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-                </div>
+      {activeTab === 'monitor' && (
+        <div
+          id="arbitrage-tab-panel-monitor"
+          role="tabpanel"
+          aria-labelledby="arbitrage-tab-monitor"
+          className="space-y-6"
+        >
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
+            {!alerts && !loadError && <LoadingState variant="card" message="Loading open opportunities..." />}
+            {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
+            {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-lg font-semibold text-white">Venues</h2>
+            {!status && !loadError ? (
+              <div role="status" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <span className="sr-only">Loading venues...</span>
+                {Array.from({ length: 4 }, (_, index) => (
+                  <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                    </div>
+                    <div className="space-y-2.5">
+                      <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {(status?.venues || []).map(v => (
-              <VenueCard key={v.id} status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
-            ))}
-          </div>
-        )}
-      </section>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {(status?.venues || []).map(v => (
+                  <VenueCard key={v.id} status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+                ))}
+              </div>
+            )}
+          </section>
 
-      {openDislocations.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
-          <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-          {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
-        </section>
-      )}
-
-      {(draft || (!status && !loadError)) && (
-        <Card as="section">
-          <h2 className="text-lg font-semibold text-white mb-4">Alert settings</h2>
-          {draft ? (
-            <>
-              <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {SETTINGS_FIELDS.map(({ key, label }) => (
-                    <FormInput key={key} label={label} type="text" inputMode="decimal" value={draft[key]}
-                      error={validationErrors[key]}
-                      onChange={value => editSetting(key, value)}
-                      onBlur={() => markTouched(key)} />
-                  ))}
-                  <DurationInput
-                    label="Poll every"
-                    value={draft.pollIntervalMs}
-                    error={validationErrors.pollIntervalMs}
-                    onChange={value => setField('pollIntervalMs', value)}
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {Object.entries(draft.venues || {}).map(([id, v]) => {
-                    const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
-                    return (
-                      <FormFieldset
-                        key={id}
-                        variant="card"
-                        padding="p-2"
-                        legend={venueLabel}
-                        className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
-                        legendClassName="text-white"
-                      >
-                        <FormCheckbox
-                          label="Enabled"
-                          labelClassName="text-white"
-                          checked={Boolean(v.enabled)}
-                          onChange={checked => editVenue(id, 'enabled', checked)}
-                        />
-                        <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
-                          error={validationErrors[`venues.${id}.takerFeeBps`]}
-                          onChange={value => editVenue(id, 'takerFeeBps', value)}
-                          onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
-                          className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
-                      </FormFieldset>
-                    )
-                  })}
-                </div>
-                <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
-              </fieldset>
-              <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
-                onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
-            </>
-          ) : (
-            <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <span className="sr-only">Loading alert settings...</span>
-              {Array.from({ length: 8 }, (_, index) => (
-                <div key={index} aria-hidden="true" className="space-y-2">
-                  <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                  <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
-                </div>
-              ))}
-            </div>
+          {openDislocations.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
+              <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
+              {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+            </section>
           )}
-        </Card>
-      )}
 
-      {clearHistoryOpen && (
-        <ConfirmDialog
-          title="Clear Alert History"
-          description="Permanently remove historical arbitrage alerts? Open alerts will remain."
-          confirmLabel="Clear History"
-          busyLabel="Clearing…"
-          touchTarget="always"
-          busy={clearingHistory}
-          error={clearHistoryError}
-          onConfirm={handleClearHistory}
-          onClose={() => setClearHistoryOpen(false)}
-        />
-      )}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-white">History</h2>
-          {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+          {clearHistoryOpen && (
+            <ConfirmDialog
+              title="Clear Alert History"
+              description="Permanently remove historical arbitrage alerts? Open alerts will remain."
+              confirmLabel="Clear History"
+              busyLabel="Clearing…"
+              touchTarget="always"
+              busy={clearingHistory}
+              error={clearHistoryError}
+              onConfirm={handleClearHistory}
+              onClose={() => setClearHistoryOpen(false)}
+            />
+          )}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">History</h2>
+              {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+            </div>
+            {!alerts && !loadError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
+            {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
+            {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+          </section>
+
+          {dismissed.length > 0 && (
+            <section className="space-y-3">
+              <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
+                {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
+              </Button>
+              {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+            </section>
+          )}
         </div>
-        {!alerts && !loadError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
-        {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-        {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
-      </section>
+      )}
 
-      {dismissed.length > 0 && (
-        <section className="space-y-3">
-          <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
-            {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
-          </Button>
-          {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
-        </section>
+      {activeTab === 'settings' && (
+        <div
+          id="arbitrage-tab-panel-settings"
+          role="tabpanel"
+          aria-labelledby="arbitrage-tab-settings"
+          className="space-y-6"
+        >
+          {(draft || (!status && !loadError)) && (
+            <Card as="section" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <h2 className="text-lg font-semibold text-white">Alert settings</h2>
+                {dirty && (
+                  <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+                    Modified
+                  </span>
+                )}
+              </div>
+              {draft ? (
+                <>
+                  <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {SETTINGS_FIELDS.map(({ key, label }) => (
+                        <FormInput key={key} label={label} type="text" inputMode="decimal" value={draft[key]}
+                          error={validationErrors[key]}
+                          onChange={value => editSetting(key, value)}
+                          onBlur={() => markTouched(key)} />
+                      ))}
+                      <DurationInput
+                        label="Poll every"
+                        value={draft.pollIntervalMs}
+                        error={validationErrors.pollIntervalMs}
+                        onChange={value => setField('pollIntervalMs', value)}
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {Object.entries(draft.venues || {}).map(([id, v]) => {
+                        const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
+                        return (
+                          <FormFieldset
+                            key={id}
+                            variant="card"
+                            padding="p-2"
+                            legend={venueLabel}
+                            className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
+                            legendClassName="text-white"
+                          >
+                            <FormCheckbox
+                              label="Enabled"
+                              labelClassName="text-white"
+                              checked={Boolean(v.enabled)}
+                              onChange={checked => editVenue(id, 'enabled', checked)}
+                            />
+                            <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
+                              error={validationErrors[`venues.${id}.takerFeeBps`]}
+                              onChange={value => editVenue(id, 'takerFeeBps', value)}
+                              onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
+                              className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
+                          </FormFieldset>
+                        )
+                      })}
+                    </div>
+                    <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
+                  </fieldset>
+                  <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
+                    onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
+                </>
+              ) : (
+                <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <span className="sr-only">Loading alert settings...</span>
+                  {Array.from({ length: 8 }, (_, index) => (
+                    <div key={index} aria-hidden="true" className="space-y-2">
+                      <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
       )}
     </div>
   )

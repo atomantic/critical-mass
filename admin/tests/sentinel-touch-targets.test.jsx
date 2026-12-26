@@ -30,15 +30,22 @@ it('keeps every operational control at a 44px target and the feed switch operabl
   render(<SentinelDashboard />)
   await screen.findByText('Test alert')
 
-  const controls = [
+  const alertsTabControls = [
     screen.getByRole('button', { name: 'Disable service' }),
-    screen.getByRole('button', { name: 'Remove Market News feed' }),
-    screen.getByRole('button', { name: 'Add Feed' }),
+    screen.getByRole('tab', { name: /Alerts/ }),
+    screen.getByRole('tab', { name: /Feeds & Settings/ }),
     screen.getByRole('button', { name: 'Dismiss' }),
     screen.getByRole('button', { name: /Clear all alerts/ }),
+  ]
+  for (const control of alertsTabControls) expect(control.className, control.textContent).toContain('min-h-11')
+
+  fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+  const feedsTabControls = [
+    screen.getByRole('button', { name: 'Remove Market News feed' }),
+    screen.getByRole('button', { name: 'Add Feed' }),
     screen.getByRole('switch', { name: 'Enable Market News feed' }),
   ]
-  for (const control of controls) expect(control.className, control.textContent).toContain('min-h-11')
+  for (const control of feedsTabControls) expect(control.className, control.textContent).toContain('min-h-11')
 
   const toggle = screen.getByRole('switch', { name: 'Enable Market News feed' })
   expect(toggle.getAttribute('aria-checked')).toBe('true')
@@ -49,6 +56,7 @@ it('keeps every operational control at a 44px target and the feed switch operabl
 it('submits a new feed on Enter', async () => {
   render(<SentinelDashboard />)
   await screen.findByText('Test alert')
+  fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
   fireEvent.change(screen.getByLabelText('Feed name'), { target: { value: 'Other' } })
   fireEvent.change(screen.getByLabelText('RSS feed URL'), { target: { value: 'https://other.example/rss' } })
   fireEvent.submit(screen.getByLabelText('Feed name').closest('form'))

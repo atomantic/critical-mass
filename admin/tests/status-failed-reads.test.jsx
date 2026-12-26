@@ -34,6 +34,7 @@ describe('Sentinel dashboard failed reads', () => {
     expect(await screen.findByText('Sentinel status store is unavailable')).toBeTruthy()
     expect(screen.getByText('Status unavailable')).toBeTruthy()
     expect(screen.queryByText('Disabled')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Feed name' }), { target: { value: 'Second feed' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'RSS feed URL' }), { target: { value: 'https://second.example/rss' } })
     expect(screen.getByRole('button', { name: 'Add Feed' }).disabled).toBe(true)

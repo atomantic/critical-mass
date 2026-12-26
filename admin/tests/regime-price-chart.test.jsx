@@ -35,4 +35,35 @@ describe('RegimePriceChart layout', () => {
     expect(triggerGroup).not.toBeNull()
     expect(triggerGroup.querySelectorAll('rect').length).toBe(2)
   })
+
+  it('preserves card padding, heading, plot height, and reserved footer slot when empty', () => {
+    const { container } = render(<RegimePriceChart priceData={[]} regimeData={[]} height={280} />)
+    const card = container.firstElementChild
+    expect(card.className).toContain('p-4')
+    const heading = card.querySelector('h2')
+    expect(heading).not.toBeNull()
+    expect(heading.textContent).toContain('Price & ATR Triggers')
+    expect(card.textContent).toContain('Collecting price data...')
+    const plotSlot = Array.from(card.children).find(el => el.style.height === '280px')
+    expect(plotSlot).not.toBeUndefined()
+    const footerSlot = card.querySelector('[aria-hidden="true"].invisible')
+    expect(footerSlot).not.toBeNull()
+  })
+
+  it('never renders negative Y-axis ticks on flat sub-$50 price series', () => {
+    for (const flatPrice of [0.5, 10, 49]) {
+      const flatData = [
+        { timestamp: now - 10 * 60 * 1000, price: flatPrice },
+        { timestamp: now, price: flatPrice },
+      ]
+      const { container } = render(<RegimePriceChart priceData={flatData} regimeData={[]} height={280} />)
+      const tickTexts = Array.from(container.querySelectorAll('svg[role="img"] g.axis text, svg[role="img"] text'))
+        .map(el => el.textContent.trim())
+        .filter(text => /^-?\$/.test(text))
+      expect(tickTexts.length).toBeGreaterThan(0)
+      for (const label of tickTexts) {
+        expect(label.startsWith('-')).toBe(false)
+      }
+    }
+  })
 })

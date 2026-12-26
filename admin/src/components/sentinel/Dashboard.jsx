@@ -10,8 +10,8 @@ import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
-import CollapsibleSection from '../ui/CollapsibleSection'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
+import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
@@ -48,6 +48,7 @@ const pollBounds = SENTINEL_POLL_INTERVAL_BOUNDS
 const alertBounds = SENTINEL_MAX_ALERTS_BOUNDS
 const aiRule = sentinelSection.schema.aiClassification.fields.maxPerHour
 function settingsDraft(config) {
+  if (!config?.aiClassification || !config.keywords) return null
   return {
     pollIntervalMs: config.pollIntervalMs,
     maxAlerts: String(config.maxAlerts),
@@ -60,36 +61,20 @@ function settingsDraft(config) {
   }
 }
 
-function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErrorAt, aiLastSuccessAt }) {
-  const [pollIntervalError, setPollIntervalError] = useState('')
-  const saved = settingsDraft(config)
-
-  const save = async (draft, baseline) => {
-    const updates = {}
-    if (draft.pollIntervalMs !== baseline.pollIntervalMs) updates.pollIntervalMs = draft.pollIntervalMs
-    if (draft.maxAlerts !== baseline.maxAlerts) updates.maxAlerts = Number(draft.maxAlerts)
-    if (draft.aiEnabled !== baseline.aiEnabled || draft.maxPerHour !== baseline.maxPerHour) {
-      updates.aiClassification = {
-        ...(draft.aiEnabled !== baseline.aiEnabled && { enabled: draft.aiEnabled }),
-        ...(draft.maxPerHour !== baseline.maxPerHour && { maxPerHour: Number(draft.maxPerHour) }),
-      }
-    }
-    const keywords = Object.keys(KEYWORD_LEVELS)
-      .filter(key => draft[key] !== baseline[key])
-      .map(key => [key, draft[key].split(/[,\n]/).map(word => word.trim()).filter(Boolean)])
-    if (keywords.length) updates.keywords = Object.fromEntries(keywords)
-
-    const confirmed = await saveConfig(updates, { throwOnError: true })
-    if (!confirmed) throw new Error('Configuration changes are paused. Try again once status is available.')
-    return settingsDraft(confirmed)
-  }
-
-  const { draft, setField, dirty, saving, reset, submit } = useDraftConfig({ saved, save })
-  const edit = (key, value) => {
-    if (key === 'pollIntervalMs') setPollIntervalError('')
-    setField(key, value)
-  }
-
+function SentinelSettings({
+  draft,
+  saved,
+  dirty,
+  saving,
+  blocked,
+  pollIntervalError,
+  onEdit,
+  onReset,
+  onSubmit,
+  aiLastError,
+  aiLastErrorAt,
+  aiLastSuccessAt,
+}) {
   const handleSubmit = event => {
     event.preventDefault()
     if (blocked || !dirty) return
@@ -97,26 +82,23 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
     if (interval !== saved.pollIntervalMs && (
       !Number.isInteger(interval) || interval < pollBounds.min || interval > pollBounds.max
     )) {
-      setPollIntervalError('Poll Interval must be between 1 minute and 24 hours.')
+      onSubmit({ pollIntervalError: 'Poll Interval must be between 1 minute and 24 hours.' })
       return
     }
-    setPollIntervalError('')
-    return submit()
+    return onSubmit()
   }
 
   return (
-    <CollapsibleSection
-      className={`bg-gray-800 border rounded-lg ${dirty ? 'border-amber-500/60' : 'border-gray-700'}`}
-      summaryClassName="min-h-11 px-4 py-3 text-lg font-semibold text-white"
-      contentClassName="px-4 pb-4"
-      title="Sentinel Settings"
-      badge={dirty && (
-        <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
-          Modified
-        </span>
-      )}
-    >
-      <form onSubmit={handleSubmit} className="pt-1">
+    <Card as="section" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <h2 className="text-lg font-semibold text-white">Sentinel Settings</h2>
+        {dirty && (
+          <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+            Modified
+          </span>
+        )}
+      </div>
+      <form onSubmit={handleSubmit}>
         <FormFieldset
           legend="Sentinel settings"
           legendClassName="sr-only"
@@ -130,19 +112,27 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
               error={pollIntervalError}
               errorRole="alert"
               value={draft.pollIntervalMs}
-              onChange={value => edit('pollIntervalMs', value)}
+              onChange={value => onEdit('pollIntervalMs', value)}
             />
             <FormInput
               label="Max Alerts Retained"
               type="number" min={alertBounds.min} max={alertBounds.max} step={1} required rawNumber
               value={draft.maxAlerts}
-              onChange={value => edit('maxAlerts', value)}
+              onChange={value => onEdit('maxAlerts', value)}
             />
             <FormCheckbox
               label="AI Classification"
               checked={draft.aiEnabled}
-              onChange={checked => edit('aiEnabled', checked)}
+              onChange={checked => onEdit('aiEnabled', checked)}
             />
+            {draft.aiEnabled && (
+              <FormInput
+                label="Max AI Classifications / Hour"
+                type="number" min={aiRule.min} max={aiRule.max} step={1} required rawNumber
+                value={draft.maxPerHour}
+                onChange={value => onEdit('maxPerHour', value)}
+              />
+            )}
             {aiLastError ? (
               <p className="text-xs text-yellow-300 sm:col-span-full">
                 Last AI classification failed ({aiLastError}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
@@ -152,12 +142,6 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
                 Last AI classification succeeded at {new Date(aiLastSuccessAt).toLocaleString()}.
               </p>
             ) : null}
-            <FormInput
-              label="Max AI Classifications / Hour"
-              type="number" min={aiRule.min} max={aiRule.max} step={1} required rawNumber
-              value={draft.maxPerHour}
-              onChange={value => edit('maxPerHour', value)}
-            />
           </div>
           <fieldset className="min-w-0">
             <legend className="text-sm font-medium text-gray-300">Keywords</legend>
@@ -169,7 +153,7 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
                   label={label}
                   multiline rows={3}
                   value={draft[severity]}
-                  onChange={value => edit(severity, value)}
+                  onChange={value => onEdit(severity, value)}
                 />
               ))}
             </div>
@@ -180,13 +164,13 @@ function SentinelSettings({ config, blocked, saveConfig, aiLastError, aiLastErro
             saving={saving}
             disabled={blocked}
             saveLabel="Save Settings"
-            onDiscard={() => { reset(); setPollIntervalError('') }}
+            onDiscard={onReset}
             size="compact"
             touchTarget="always"
           />
         </FormFieldset>
       </form>
-    </CollapsibleSection>
+    </Card>
   )
 }
 
@@ -205,8 +189,10 @@ function SentinelDashboardContent() {
     subscribeStatusData,
   } = useSentinelContext()
   const connected = useRealtimeConnection()
+  const [activeTab, setActiveTab] = useState('alerts')
   const [filter, setFilter] = useState('all')
   const [polling, setPolling] = useState(false)
+  const [pollIntervalError, setPollIntervalError] = useState('')
   const notify = useNotify()
   const [configWritePending, setConfigWritePending] = useState(false)
   const configWriteActive = useRef(false)
@@ -335,6 +321,54 @@ function SentinelDashboardContent() {
     }
   }
 
+  const saveSentinelSettings = async (draft, baseline) => {
+    const updates = {}
+    if (draft.pollIntervalMs !== baseline.pollIntervalMs) updates.pollIntervalMs = draft.pollIntervalMs
+    if (draft.maxAlerts !== baseline.maxAlerts) updates.maxAlerts = Number(draft.maxAlerts)
+    if (draft.aiEnabled !== baseline.aiEnabled || (draft.aiEnabled && draft.maxPerHour !== baseline.maxPerHour)) {
+      updates.aiClassification = {
+        ...(draft.aiEnabled !== baseline.aiEnabled && { enabled: draft.aiEnabled }),
+        ...(draft.aiEnabled && draft.maxPerHour !== baseline.maxPerHour && { maxPerHour: Number(draft.maxPerHour) }),
+      }
+    }
+    const keywords = Object.keys(KEYWORD_LEVELS)
+      .filter(key => draft[key] !== baseline[key])
+      .map(key => [key, draft[key].split(/[,\n]/).map(word => word.trim()).filter(Boolean)])
+    if (keywords.length) updates.keywords = Object.fromEntries(keywords)
+    if (!Object.keys(updates).length) return baseline
+
+    const confirmed = await saveConfig(updates, { throwOnError: true })
+    if (!confirmed) throw new Error('Configuration changes are paused. Try again once status is available.')
+    return settingsDraft(confirmed)
+  }
+
+  const savedSettings = settingsDraft(status?.config)
+  const {
+    draft: settingsDraftState,
+    setField: setSettingsField,
+    dirty: settingsDirty,
+    saving: settingsSaving,
+    reset: resetSettings,
+    submit: submitSettings,
+  } = useDraftConfig({ saved: savedSettings, save: saveSentinelSettings })
+
+  const editSettings = (key, value) => {
+    if (key === 'pollIntervalMs') setPollIntervalError('')
+    setSettingsField(key, value)
+  }
+  const handleResetSettings = () => {
+    resetSettings()
+    setPollIntervalError('')
+  }
+  const handleSubmitSettings = ({ pollIntervalError: errorMessage } = {}) => {
+    if (errorMessage) {
+      setPollIntervalError(errorMessage)
+      return
+    }
+    setPollIntervalError('')
+    return submitSettings()
+  }
+
   const { run: toggleEnabled, busy: toggling } = useServiceAction(
     () => saveConfig({ enabled: !status?.config?.enabled }),
   )
@@ -400,6 +434,30 @@ function SentinelDashboardContent() {
       : status?.running ? 'Running' : 'Stopped'
   // Feed name -> failure category from the last poll, so each feed row can say which one failed.
   const failedFeeds = new Map((status?.failedFeedDetails || []).map(f => [f.feed, f.category]))
+  const activeAlertCount = status?.activeAlerts || 0
+  const failedFeedCount = status?.failedFeeds || 0
+  const sentinelTabs = [
+    {
+      id: 'alerts',
+      label: 'Alerts',
+      badge: activeAlertCount > 0
+        ? { count: activeAlertCount, tone: 'info', ariaLabel: plural(activeAlertCount, 'active alert') }
+        : null,
+    },
+    {
+      id: 'settings',
+      label: 'Feeds & Settings',
+      badge: settingsDirty
+        ? { label: 'Modified', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
+        : failedFeedCount > 0
+          ? {
+            count: failedFeedCount,
+            tone: status?.feedState === 'unavailable' ? 'error' : 'warning',
+            ariaLabel: plural(failedFeedCount, 'failed feed'),
+          }
+          : null,
+    },
+  ]
 
   return (
     <div className="space-y-6">
@@ -478,191 +536,226 @@ function SentinelDashboardContent() {
         </StatusAlert>
       )}
 
-      {status?.config?.aiClassification && status.config.keywords && (
-        <SentinelSettings
-          config={status.config}
-          blocked={configWriteBlocked}
-          saveConfig={saveConfig}
-          aiLastError={status.aiLastError}
-          aiLastErrorAt={status.aiLastErrorAt}
-          aiLastSuccessAt={status.aiLastSuccessAt}
-        />
+      <WorkspaceTabs
+        label="News Sentinel sections"
+        idPrefix="sentinel-tab"
+        tabs={sentinelTabs}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
+
+      {activeTab === 'alerts' && (
+        <div
+          id="sentinel-tab-panel-alerts"
+          role="tabpanel"
+          aria-labelledby="sentinel-tab-alerts"
+          className="space-y-6"
+        >
+          {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
+          {confirmationError && <StatusAlert tone="error" variant="inline">{confirmationError}</StatusAlert>}
+
+          {/* Alerts */}
+          <Card>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-lg font-semibold text-white">Alerts</h2>
+              <div className="flex items-center gap-2">
+                <FormSelect
+                  label="Alert filter"
+                  layout="inline"
+                  value={filter}
+                  onChange={setFilter}
+                  options={[
+                    { value: 'all', label: 'All' },
+                    { value: 'critical', label: 'Critical' },
+                    { value: 'warning', label: 'Warning' },
+                    { value: 'info', label: 'Info' },
+                  ]}
+                />
+                {allAlerts?.length > 0 && (
+                  <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
+                    {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {alertsError && (
+              <RetryBanner
+                variant="inline"
+                className="justify-between mb-3"
+                message={alerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
+                onRetry={fetchAlerts}
+                touchTarget="always"
+                size="compact"
+              />
+            )}
+            {!alerts ? (
+              !alertsError && <LoadingState className="text-center py-8" />
+            ) : alerts.length === 0 ? (
+              allAlerts.length > 0 ? (
+                <EmptyState title={`No ${filter} alerts.`} />
+              ) : feeds.length === 0 ? (
+                <EmptyState
+                  title="No alerts yet"
+                  description="Add at least one RSS feed in Feeds & Settings and enable the service to start monitoring."
+                  actionLabel="Go to Feeds & Settings"
+                  actionVariant="primary"
+                  onAction={() => setActiveTab('settings')}
+                />
+              ) : !serviceEnabled ? (
+                <EmptyState
+                  title="No alerts yet — service is disabled"
+                  description={`${plural(feeds.length, 'RSS feed')} configured. Enable the service to start polling for alerts.`}
+                  actionLabel="Enable service"
+                  actionVariant="success"
+                  actionDisabled={!status?.config || configWriteBlocked || serviceBusy}
+                  onAction={toggleEnabled}
+                />
+              ) : (
+                <EmptyState
+                  title="No alerts yet"
+                  description="News Sentinel is monitoring your configured feeds. Matching alerts will appear here."
+                />
+              )
+            ) : (
+              <div className="space-y-3">
+                {alerts.map(alert => (
+                  <div
+                    key={alert.id}
+                    className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1 flex-wrap">
+                          <span className={`px-2 py-0.5 rounded-sm text-xs font-bold ${SEVERITY_BADGES[alert.severity] || SEVERITY_BADGES.info}`}>
+                            {alert.severity?.toUpperCase()}
+                          </span>
+                          {alert.dismissed && (
+                            <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
+                          )}
+                          {alert.category && alert.category !== 'unknown' && (
+                            <span className="px-2 py-0.5 rounded-sm text-xs bg-gray-700 text-gray-300">
+                              {alert.category.replace(/_/g, ' ')}
+                            </span>
+                          )}
+                          <span className="text-xs text-gray-400">{alert.source}</span>
+                          <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
+                        </div>
+                        <h3 className="font-medium mb-1">
+                          {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
+                            <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                              {alert.title}
+                            </a>
+                          ) : alert.title}
+                        </h3>
+                        {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
+                        {alert.suggestedAction && (
+                          <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
+                        )}
+                        {alert.matchedKeywords?.length > 0 && (
+                          <div className="flex gap-1 mt-1 flex-wrap">
+                            {alert.matchedKeywords.map((kw, i) => (
+                              <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      {!alert.dismissed && (
+                        <Button
+                          onClick={() => handleDismiss(alert.id)}
+                          loading={dismissingIds.has(alert.id)}
+                          variant="quiet" size="xs" touchTarget="always" className="shrink-0"
+                          title="Dismiss"
+                        >
+                          Dismiss
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
-      {/* Feed Configuration */}
-      <Card>
-        <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
-        <div className="space-y-2 mb-4">
-          {(status?.config?.feeds || []).map((feed, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-              <ToggleSwitch
-                label={`Enable ${feed.name} feed`}
-                hideLabel
-                checked={feed.enabled}
-                onChange={() => handleToggleFeed(i)}
-                disabled={configWriteBlocked}
-              />
-              <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
-              {failedFeeds.get(feed.name) && (
-                <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
-              )}
-              <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
-              <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
-            </div>
-          ))}
-        </div>
-        <form
-          className="flex flex-col sm:flex-row sm:items-end gap-2"
-          onSubmit={e => { e.preventDefault(); handleAddFeed() }}
+      {activeTab === 'settings' && (
+        <div
+          id="sentinel-tab-panel-settings"
+          role="tabpanel"
+          aria-labelledby="sentinel-tab-settings"
+          className="space-y-6"
         >
-          <FormInput
-            label="Feed name"
-            type="text"
-            value={newFeedName}
-            onChange={setNewFeedName}
-            placeholder="Feed name"
-            className="w-full min-w-0 sm:w-40"
-          />
-          <FormInput
-            label="RSS feed URL"
-            type="text"
-            value={newFeedUrl}
-            onChange={setNewFeedUrl}
-            placeholder="RSS feed URL"
-            className="w-full min-w-0 sm:flex-1"
-          />
-          <Button
-            type="submit"
-            disabled={configWriteBlocked || !status?.config || !newFeedName.trim() || !newFeedUrl.trim()}
-            variant="success" size="compact" touchTarget="always"
-          >
-            Add Feed
-          </Button>
-        </form>
-      </Card>
-
-      {loadingClearCounts && <span role="status" className="sr-only">Loading alert counts</span>}
-      {confirmationError && <StatusAlert tone="error" variant="inline">{confirmationError}</StatusAlert>}
-
-      {/* Alerts */}
-      <Card>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-lg font-semibold text-white">Alerts</h2>
-          <div className="flex items-center gap-2">
-            <FormSelect
-              label="Alert filter"
-              layout="inline"
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'critical', label: 'Critical' },
-                { value: 'warning', label: 'Warning' },
-                { value: 'info', label: 'Info' },
-              ]}
-            />
-            {allAlerts?.length > 0 && (
-              <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
-                {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {alertsError && (
-          <RetryBanner
-            variant="inline"
-            className="justify-between mb-3"
-            message={alerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
-            onRetry={fetchAlerts}
-            touchTarget="always"
-            size="compact"
-          />
-        )}
-        {!alerts ? (
-          !alertsError && <LoadingState className="text-center py-8" />
-        ) : alerts.length === 0 ? (
-          allAlerts.length > 0 ? (
-            <EmptyState title={`No ${filter} alerts.`} />
-          ) : feeds.length === 0 ? (
-            <EmptyState
-              title="No alerts yet"
-              description="Add at least one RSS feed above and enable the service to start monitoring."
-            />
-          ) : !serviceEnabled ? (
-            <EmptyState
-              title="No alerts yet — service is disabled"
-              description={`${plural(feeds.length, 'RSS feed')} configured. Enable the service to start polling for alerts.`}
-              actionLabel="Enable service"
-              actionVariant="success"
-              actionDisabled={!status?.config || configWriteBlocked || serviceBusy}
-              onAction={toggleEnabled}
-            />
-          ) : (
-            <EmptyState
-              title="No alerts yet"
-              description="News Sentinel is monitoring your configured feeds. Matching alerts will appear here."
-            />
-          )
-        ) : (
-          <div className="space-y-3">
-            {alerts.map(alert => (
-              <div
-                key={alert.id}
-                className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className={`px-2 py-0.5 rounded-sm text-xs font-bold ${SEVERITY_BADGES[alert.severity] || SEVERITY_BADGES.info}`}>
-                        {alert.severity?.toUpperCase()}
-                      </span>
-                      {alert.dismissed && (
-                        <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
-                      )}
-                      {alert.category && alert.category !== 'unknown' && (
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-gray-700 text-gray-300">
-                          {alert.category.replace(/_/g, ' ')}
-                        </span>
-                      )}
-                      <span className="text-xs text-gray-400">{alert.source}</span>
-                      <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
-                    </div>
-                    <h3 className="font-medium mb-1">
-                      {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
-                        <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                          {alert.title}
-                        </a>
-                      ) : alert.title}
-                    </h3>
-                    {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
-                    {alert.suggestedAction && (
-                      <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
-                    )}
-                    {alert.matchedKeywords?.length > 0 && (
-                      <div className="flex gap-1 mt-1 flex-wrap">
-                        {alert.matchedKeywords.map((kw, i) => (
-                          <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {!alert.dismissed && (
-                    <Button
-                      onClick={() => handleDismiss(alert.id)}
-                      loading={dismissingIds.has(alert.id)}
-                      variant="quiet" size="xs" touchTarget="always" className="shrink-0"
-                      title="Dismiss"
-                    >
-                      Dismiss
-                    </Button>
+          {/* Feed Configuration */}
+          <Card>
+            <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
+            <div className="space-y-2 mb-4">
+              {(status?.config?.feeds || []).map((feed, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
+                  <ToggleSwitch
+                    label={`Enable ${feed.name} feed`}
+                    hideLabel
+                    checked={feed.enabled}
+                    onChange={() => handleToggleFeed(i)}
+                    disabled={configWriteBlocked}
+                  />
+                  <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
+                  {failedFeeds.get(feed.name) && (
+                    <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
                   )}
+                  <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
+                  <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+              ))}
+            </div>
+            <form
+              className="flex flex-col sm:flex-row sm:items-end gap-2"
+              onSubmit={e => { e.preventDefault(); handleAddFeed() }}
+            >
+              <FormInput
+                label="Feed name"
+                type="text"
+                value={newFeedName}
+                onChange={setNewFeedName}
+                placeholder="Feed name"
+                className="w-full min-w-0 sm:w-40"
+              />
+              <FormInput
+                label="RSS feed URL"
+                type="text"
+                value={newFeedUrl}
+                onChange={setNewFeedUrl}
+                placeholder="RSS feed URL"
+                className="w-full min-w-0 sm:flex-1"
+              />
+              <Button
+                type="submit"
+                disabled={configWriteBlocked || !status?.config || !newFeedName.trim() || !newFeedUrl.trim()}
+                variant="success" size="compact" touchTarget="always"
+              >
+                Add Feed
+              </Button>
+            </form>
+          </Card>
+
+          {settingsDraftState && (
+            <SentinelSettings
+              draft={settingsDraftState}
+              saved={savedSettings}
+              dirty={settingsDirty}
+              saving={settingsSaving}
+              blocked={configWriteBlocked}
+              pollIntervalError={pollIntervalError}
+              onEdit={editSettings}
+              onReset={handleResetSettings}
+              onSubmit={handleSubmitSettings}
+              aiLastError={status.aiLastError}
+              aiLastErrorAt={status.aiLastErrorAt}
+              aiLastSuccessAt={status.aiLastSuccessAt}
+            />
+          )}
+        </div>
+      )}
     </div>
   )
 }

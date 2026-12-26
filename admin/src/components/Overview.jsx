@@ -694,7 +694,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       aria-hidden="true"
