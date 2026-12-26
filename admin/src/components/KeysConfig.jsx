@@ -2,7 +2,8 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import SettingsPageLayout from './ui/SettingsPageLayout'
+import SaveBar from './ui/SaveBar'
+import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
@@ -231,66 +232,29 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
   if (loading && !stored) {
     return (
-      <SettingsPageLayout title={config.title} documentTitle={`${exchangeName} API Keys`}>
-        <div className="flex items-center justify-center h-32">
-          <LoadingState message="Loading keys..." />
-        </div>
-      </SettingsPageLayout>
+      <div className="w-full space-y-6">
+        <Card padding="p-0">
+          <div className="px-6 py-4 border-b border-gray-700/80 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-medium text-white">{config.title}</h2>
+          </div>
+          <div className="p-6 flex items-center justify-center h-32">
+            <LoadingState message="Loading keys..." />
+          </div>
+        </Card>
+      </div>
     )
   }
 
+  const showStickySaveBar = hasTypedKeys || saving
+
   return (
-    <SettingsPageLayout
-      title={config.title}
-      documentTitle={`${exchangeName} API Keys`}
-      actions={<>
-        {configured ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-900/50 border border-green-700 text-green-200">
-            Configured
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-gray-700 border border-gray-600 text-gray-300">
-            Not configured
-          </span>
-        )}
-        <Button
-          onClick={() => setShowSecrets(!showSecrets)}
-          variant="quiet" size="bare" className="gap-1"
-        >
-          {showSecrets ? (
-            <>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-              </svg>
-              Hide Secrets
-            </>
-          ) : (
-            <>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-              </svg>
-              Show Secrets
-            </>
-          )}
-        </Button>
-      </>}
-      alert={loadError && (
+    <div className="w-full space-y-6">
+      {loadError && (
         <StatusAlert tone="error">
           {loadError}
         </StatusAlert>
       )}
-      saveBar={{
-        dirty: hasTypedKeys,
-        saving,
-        disabled: writePending || !hasAllFields,
-        discardDisabled: writePending,
-        onSave: handleSave,
-        onDiscard: handleDiscard,
-        saveLabel: 'Save Keys',
-        touchTarget: 'always',
-      }}
-    >
+
       {/* Live regions for screen reader announcements */}
       <div
         role="status"
@@ -309,7 +273,38 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         {alertAnnouncement}
       </div>
 
-      <Card padding="p-6">
+      <Card padding="p-0">
+        <div className="px-6 py-4 border-b border-gray-700/80 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-medium text-white">{config.title}</h2>
+          <div className="flex items-center gap-4">
+            <StatusBadge tone={configured ? 'running' : 'muted'} appearance="soft">
+              {configured ? 'Configured' : 'Not configured'}
+            </StatusBadge>
+            <Button
+              onClick={() => setShowSecrets(!showSecrets)}
+              variant="quiet" size="bare" className="gap-1.5"
+            >
+              {showSecrets ? (
+                <>
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                  </svg>
+                  Hide Secrets
+                </>
+              ) : (
+                <>
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                  Show Secrets
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+
+        <div className="p-6">
 
         {config.notice && (
           <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
@@ -369,9 +364,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
                 <span className="inline-flex items-center gap-2">
                   {field.label}
                   {isStored && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-green-900/50 border border-green-700 text-green-200">
+                    <StatusBadge tone="running" appearance="soft" size="compact" className="text-2xs font-medium">
                       configured
-                    </span>
+                    </StatusBadge>
                   )}
                 </span>
               )}
@@ -458,6 +453,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             Exchanges show the secret only once, so reconnecting usually means creating a new key.
           </DestructiveConfirmation>
         )}
+        </div>
       </Card>
 
       {/* Security Warning */}
@@ -467,7 +463,28 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         If you enable "Requires Heartbeat", Gemini cancels this key's open orders about 5 minutes after the last Gemini fund stops.
         Crypto.com: Trade permission (leave withdrawals off).
       </div>
-    </SettingsPageLayout>
+
+      {showStickySaveBar && (
+        <div
+          data-settings-save-bar=""
+          className="sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
+          style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
+        >
+          <SaveBar
+            dirty={hasTypedKeys}
+            saving={saving}
+            disabled={writePending || !hasAllFields}
+            discardDisabled={writePending}
+            onSave={handleSave}
+            onDiscard={handleDiscard}
+            saveLabel="Save Keys"
+            touchTarget="always"
+            className="w-full"
+            actionsClassName="ml-auto"
+          />
+        </div>
+      )}
+    </div>
   )
 }
 

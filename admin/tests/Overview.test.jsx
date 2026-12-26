@@ -498,7 +498,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     })
 
     renderOverview(exchangeList, { refresh: async () => [exchangeList[0]] })
-    expect(await screen.findByText(/coinbase/i)).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /coinbase/i })).toBeTruthy()
     const unavailableCard = await screen.findByText('Status unavailable')
     const retryBtn = within(unavailableCard.closest('.bg-gray-800')).getByRole('button', { name: 'Retry' })
 
@@ -507,7 +507,7 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
 
     // Gemini card is removed and not resurrected
     await waitFor(() => expect(screen.queryByText(/gemini/i)).toBeNull())
-    expect(screen.getByText(/coinbase/i)).toBeTruthy()
+    expect(screen.getByRole('link', { name: /coinbase/i })).toBeTruthy()
   })
 })
 

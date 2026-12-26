@@ -6,7 +6,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
   return (
     <>
       {health.mode === 'AUTH_DENIED' && (
-        <div className="bg-red-900/40 border border-red-600/60 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+        <div className="bg-red-900/40 border border-red-600/60 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="text-red-400 text-xl" aria-hidden="true">🔑</span>
             <div>
@@ -24,7 +24,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
           <Button
             onClick={handleResumeFromAuthDenied}
             disabled={resumingAuth}
-            variant="destructive" size="compact-xs" className="shrink-0 font-medium"
+            variant="destructive" size="compact-xs" className="shrink-0 self-start sm:self-auto font-medium"
           >
             {resumingAuth ? 'Resuming…' : 'Resume'}
           </Button>

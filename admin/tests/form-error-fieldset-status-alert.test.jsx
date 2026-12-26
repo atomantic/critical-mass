@@ -108,7 +108,11 @@ describe('FormFieldset primitive', () => {
     const group = screen.getByRole('group', { name: 'Accumulation' })
     expect(group.tagName).toBe('FIELDSET')
     expect(group.className).toContain('min-w-0')
-    expect(group.querySelector('legend')?.textContent).toBe('Accumulation')
+    expect(group.className).toContain('[&>*:not(legend)]:clear-both')
+    const legend = group.querySelector('legend')
+    expect(legend?.textContent).toBe('Accumulation')
+    expect(legend?.className).toContain('float-left')
+    expect(legend?.className).toContain('w-full')
     expect(within(group).getByLabelText('Size')).toBeTruthy()
   })
 })
@@ -275,6 +279,7 @@ describe('Arbitrage Dashboard venue fieldsets', () => {
       'GET /api/arbitrage/alerts?limit=200': { success: true, items: [] },
     })
     renderWithToasts(<ArbitrageDashboard />)
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
 
     const coinbaseGroup = await screen.findByRole('group', { name: 'Coinbase' })
     expect(coinbaseGroup.tagName).toBe('FIELDSET')
@@ -572,9 +577,14 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
       'GET /api/sentinel/alerts': { items: [] },
     })
     renderWithToasts(<SentinelDashboard />)
-    fireEvent.click(await screen.findByText('Sentinel Settings'))
+    const filterControl = await screen.findByLabelText('Alert filter')
+    expect(filterControl.id).toBeTruthy()
+    expect(document.querySelector(`label[for="${filterControl.id}"]`)?.textContent).toBe('Alert filter')
 
-    for (const labelText of ['Feed name', 'RSS feed URL', 'Alert filter']) {
+    fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+    await screen.findByRole('heading', { name: 'Sentinel Settings' })
+
+    for (const labelText of ['Feed name', 'RSS feed URL']) {
       const control = screen.getByLabelText(labelText)
       expect(control.id).toBeTruthy()
       const label = document.querySelector(`label[for="${control.id}"]`)

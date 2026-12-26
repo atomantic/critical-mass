@@ -279,3 +279,43 @@ it('shows what Minimum Buy can cost while it is on, following the draft, and sav
   await save({ regime })
   expect(validateAndSanitizeRegimeConfig(regime, REGIME_DEFAULTS)).toMatchObject({ valid: true, droppedKeys: [], value: regime })
 })
+
+it('separates Daily Buy Limit into Risk Caps, hides disabled Minimum Buy fields, and warns in ladder mode', async () => {
+  await setup({ minBuyEnabled: false, entryMode: 'reactive' })
+
+  const volatilityHeading = screen.getByRole('heading', { name: 'Volatility Clock' })
+  const volatilityCard = within(volatilityHeading.parentElement)
+  const controlsWhenOff = volatilityHeading.parentElement.querySelectorAll('input, button[role="switch"]')
+  // Product ID + 7 volatility fields (2 duration fields have 2 controls? Check by field labels)
+  expect(volatilityCard.queryByLabelText('Minimum Buy Amount (USD)')).toBeNull()
+  expect(volatilityCard.queryByLabelText('Minimum Buy Interval')).toBeNull()
+  expect(volatilityCard.queryByLabelText('Daily Buy Limit (USD)')).toBeNull()
+  expect(volatilityCard.queryByText('Paused in Ladder mode')).toBeNull()
+  expect(volatilityCard.queryByText('Minimum Buy is paused while Entry Mode is set to Ladder.')).toBeNull()
+
+  // Exactly 9 controls in VolatilityClockCard when minBuyEnabled is false:
+  // Product ID, Base Size, k Factor, ATR Period, Min Interval, Max Interval,
+  // Min Gap From Open Positions %, Wait Unless Last Buy Sold, Minimum Buy toggle.
+  // Duration inputs render a numeric input + unit <select>, so count primary labeled controls:
+  expect(controlsWhenOff).toHaveLength(9)
+
+  // Toggling Minimum Buy on immediately reveals Minimum Buy Amount and Minimum Buy Interval.
+  fireEvent.click(volatilityCard.getByRole('switch', { name: 'Minimum Buy' }))
+  expect(volatilityCard.getByLabelText('Minimum Buy Amount (USD)')).toBeTruthy()
+  expect(volatilityCard.getByLabelText('Minimum Buy Interval')).toBeTruthy()
+
+  // Switching to Ladder mode shows the inline pause notice and pill in VolatilityClockCard.
+  fireEvent.change(screen.getByLabelText('Entry Mode'), { target: { value: 'ladder' } })
+  expect(volatilityCard.getByText('Paused in Ladder mode')).toBeTruthy()
+  expect(volatilityCard.getByText('Minimum Buy is paused while Entry Mode is set to Ladder.')).toBeTruthy()
+
+  // Daily Buy Limit lives inside RiskCapsCard on the Risk & Safety tab.
+  openTab('Risk & Safety')
+  const riskCapsCard = within(screen.getByRole('heading', { name: 'Risk Caps' }).parentElement)
+  expect(riskCapsCard.getByLabelText('Daily Buy Limit (USD)')).toBeTruthy()
+
+  // Search filtering finds Daily Buy Limit under Risk & Safety · Risk Caps.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter settings' }), { target: { value: 'Daily Buy Limit' } })
+  expect(screen.getByRole('heading', { name: 'Risk & Safety · Risk Caps' })).toBeTruthy()
+  expect(screen.getByLabelText('Daily Buy Limit (USD)')).toBeTruthy()
+})

@@ -96,8 +96,8 @@ function RegimePriceChart({
     const prices = chartData.map(d => d.price)
     const minPrice = min(prices)
     const maxPrice = max(prices)
-    const padding = (maxPrice - minPrice) * 0.15 || 50
-    const yScale = linearScale([minPrice - padding, maxPrice + padding], [innerHeight, 0])
+    const padding = (maxPrice - minPrice) * 0.15 || Math.max(maxPrice * 0.05, 0.01)
+    const yScale = linearScale([Math.max(0, minPrice - padding), maxPrice + padding], [innerHeight, 0])
 
     const atX = d => xScale(d.timestamp)
     return {

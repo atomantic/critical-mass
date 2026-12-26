@@ -106,7 +106,7 @@ it('scorecard analysis shows a failed read as an error with Retry, not "No score
   expect(screen.queryByText('No scorecard data found for this date range.')).toBeNull()
 })
 
-it('AI Providers keeps the newest sample read when an older one resolves last', async () => {
+it('AI Providers disables Load Samples while a sample read is in flight instead of firing duplicate requests', async () => {
   const samples = []
   mockApi([
     'GET /api/providers',
@@ -118,10 +118,11 @@ it('AI Providers keeps the newest sample read when an older one resolves last', 
   render(<AIProviders />)
   const load = await screen.findByRole('button', { name: 'Load Samples' })
   fireEvent.click(load)
+  expect(load.disabled).toBe(true)
+  expect(load.getAttribute('aria-busy')).toBe('true')
   fireEvent.click(load)
-  const [older, newer] = samples
-  await act(async () => { newer(ok({ providers: [{ id: 's1', name: 'Newer Sample', type: 'api', endpoint: 'https://api.example.com' }] })) })
-  await act(async () => { older(unavailable) })
+  expect(samples).toHaveLength(1)
+  await act(async () => { samples[0](ok({ providers: [{ id: 's1', name: 'Newer Sample', type: 'api', endpoint: 'https://api.example.com' }] })) })
   expect(screen.getByText('Newer Sample')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 })

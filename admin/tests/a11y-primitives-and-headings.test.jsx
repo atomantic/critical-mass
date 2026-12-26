@@ -130,7 +130,7 @@ describe('ConfigTooltip unique topic-specific accessible names', () => {
     errorSpy.mockRestore()
   })
 
-  it('renders 14 unique Help for <topic> labels across all regime cards', () => {
+  it('renders 16 unique Help for <topic> labels across all regime cards', () => {
     render(
       <>
         <ConfigurationSummary
@@ -155,9 +155,9 @@ describe('ConfigTooltip unique topic-specific accessible names', () => {
       </>,
     )
     const helpButtons = screen.getAllByRole('button', { name: /^Help for / })
-    expect(helpButtons).toHaveLength(14)
+    expect(helpButtons).toHaveLength(16)
     const labels = helpButtons.map((btn) => btn.getAttribute('aria-label'))
-    expect(new Set(labels).size).toBe(14)
+    expect(new Set(labels).size).toBe(16)
   })
 })
 

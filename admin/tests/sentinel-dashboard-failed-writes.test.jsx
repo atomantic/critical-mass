@@ -43,9 +43,14 @@ async function renderDashboard() {
   await screen.findByText('Test alert')
 }
 
+function openFeedsTab() {
+  fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+}
+
 describe('Sentinel dashboard failed writes', () => {
   it('shows a rejected feed error and preserves the typed name and URL', async () => {
     await renderDashboard()
+    openFeedsTab()
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config' && options?.method === 'PUT') return failure(400, { errors: ['Feed URL resolves to a private address', 'Feed name is already used'] })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
@@ -137,6 +142,7 @@ describe('Sentinel dashboard failed writes', () => {
 
   it('disables feed writes until the previous config write and refresh finish', async () => {
     await renderDashboard()
+    openFeedsTab()
     let resolveWrite
     replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/config') return new Promise(resolve => { resolveWrite = resolve })
@@ -155,6 +161,7 @@ describe('Sentinel dashboard failed writes', () => {
 
   it('keeps an accepted feed change as the source for the next write when refresh fails', async () => {
     await renderDashboard()
+    openFeedsTab()
     let refreshFails = false
     const writes = []
     replyToApi.mockImplementation(async (url, options) => {
@@ -219,6 +226,7 @@ async function writesUnlocked() {
 describe('Sentinel configuration partial persistence', () => {
   it.each([false, true])('preserves Feed A when immediately adding Feed B after a saved write with a warning (refresh fails: %s)', async refreshFails => {
     await renderDashboard()
+    openFeedsTab()
     const server = mockSavedConfig({ refreshFails })
     addFeed('Feed A')
     await screen.findByRole('button', { name: 'Remove Feed A feed' })
@@ -239,6 +247,7 @@ describe('Sentinel configuration partial persistence', () => {
 
   it('adopts saved feed toggles and removes, closes the confirmed removal, and uses the saved list for the next add', async () => {
     await renderDashboard()
+    openFeedsTab()
     const server = mockSavedConfig({ refreshFails: true })
     fireEvent.click(screen.getByRole('switch', { name: 'Enable Market News feed' }))
     await waitFor(() => expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false'))
@@ -272,6 +281,7 @@ describe('Sentinel configuration partial persistence', () => {
 
   it('preserves prior values and keeps the removal dialog open for validation rejections', async () => {
     await renderDashboard()
+    openFeedsTab()
     const writes = []
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config') { writes.push(JSON.parse(options.body)); return failure(400, { errors: ['Invalid configuration'] }) }
@@ -293,6 +303,7 @@ describe('Sentinel configuration partial persistence', () => {
 
   it.each(['network', 'legacy-500', 'aborted'])('blocks replacement-list writes after an unknown %s outcome until an owned readback succeeds', async outcome => {
     await renderDashboard()
+    openFeedsTab()
     let config = structuredClone(sentinelStatus.config)
     let readbackFails = true
     let malformedReadback = false

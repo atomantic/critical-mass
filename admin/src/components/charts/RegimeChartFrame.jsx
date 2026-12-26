@@ -29,24 +29,33 @@ export default function RegimeChartFrame({
   afterAxes,
   children,
 }) {
+  const headingClass = headingClassName
+    ? `text-sm font-medium text-gray-400 mb-2 ${headingClassName}`
+    : 'text-sm font-medium text-gray-400 mb-2'
+
   if (!hasData) {
     return (
-      <div
-        ref={containerRef}
-        className={`flex items-center justify-center bg-gray-800 rounded-lg ${className}`}
-        style={{ height }}
-      >
-        <span className="text-sm text-gray-400">{emptyMessage}</span>
+      <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
+        <h2 id={headingId} className={headingClass}>
+          {heading}
+        </h2>
+        <div
+          data-chart-empty
+          className="flex items-center justify-center"
+          style={{ height }}
+        >
+          <span className="text-sm text-gray-400">{emptyMessage}</span>
+        </div>
+        <div aria-hidden="true" className="mt-1.5 text-xs leading-4 invisible select-none">
+          &nbsp;
+        </div>
       </div>
     )
   }
 
   return (
     <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
-      <h2
-        id={headingId}
-        className={headingClassName ? `text-sm font-medium text-gray-400 mb-2 ${headingClassName}` : 'text-sm font-medium text-gray-400 mb-2'}
-      >
+      <h2 id={headingId} className={headingClass}>
         {heading}
       </h2>
       <svg

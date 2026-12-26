@@ -1,0 +1,403 @@
+import React, { useCallback, useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import Overview from '../src/components/Overview'
+import { FLEET_PREFS_STORAGE_KEY } from '../src/utils/fleetTriage.mjs'
+import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+
+let socket
+beforeEach(() => {
+  localStorage.clear()
+  window.history.replaceState({}, '', '/')
+  socket = fakeRealtime({ shared: true, startConnected: true })
+})
+afterEach(() => {
+  localStorage.clear()
+  window.history.replaceState({}, '', '/')
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+})
+
+vi.mock('../src/lib/router', () => ({
+  Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
+}))
+vi.mock('../src/lib/routerContext', async (importOriginal) => ({
+  ...await importOriginal(),
+  useNavigate: () => vi.fn(),
+}))
+vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
+vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
+vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({
+  default: ({ celestial }) => (
+    <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />
+  ),
+}))
+
+const FLEET = [
+  { name: 'coinbase', pair: 'BTC-USDC' },
+  { name: 'gemini', pair: 'BTCUSD' },
+  { name: 'coinbase', pair: 'ETH-USDC' },
+  { name: 'cryptocom', pair: 'SOL_USD' },
+  { name: 'cryptocom', pair: 'CRO_USD' },
+]
+
+function makeStatus({
+  isRunning = true,
+  healthMode = 'ACTIVE',
+  regimeMode = 'HARVEST',
+  deployed = 1000,
+  unrealized = 50,
+  realized = 100,
+  totalReturn = 150,
+  estimatedApy = 25,
+  cyclesCompleted = 10,
+  capitalCapReached = false,
+  hasLedgerGap = false,
+  withCelestial = true,
+} = {}) {
+  return {
+    isRunning,
+    health: { mode: healthMode },
+    regime: { mode: regimeMode },
+    entryGate: capitalCapReached ? { capitalCapReached: true } : {},
+    positionCoverage: { hasLedgerGap },
+    position: {
+      totalAsset: 1,
+      totalCostBasis: deployed,
+      unrealizedPnL: unrealized,
+      realizedPnL: realized,
+      cyclesCompleted,
+    },
+    market: { lastPrice: 100 },
+    apy: {
+      deployedInPosition: deployed,
+      availableCapital: 200,
+      capitalBasis: deployed + 200,
+      realizedReturn: realized,
+      totalReturn,
+      estimatedApy,
+      elapsedDays: 35,
+      projectionReady: true,
+    },
+    celestial: withCelestial
+      ? { bodiesActive: 1, bodies: [{ id: 'sun-1', tier: 'sun', costBasis: deployed }] }
+      : { bodiesActive: 0, bodies: [] },
+  }
+}
+
+function setupFleetApi({ croOffline = true } = {}) {
+  const reply = vi.fn(async (url) => {
+    if (url.includes('/coinbase/') && url.includes('BTC-USDC')) {
+      return Response.json({
+        status: makeStatus({
+          deployed: 18400,
+          unrealized: 642.1,
+          realized: 1890.5,
+          totalReturn: 2532.6,
+          estimatedApy: 34.2,
+          cyclesCompleted: 48,
+        }),
+      })
+    }
+    if (url.includes('/gemini/') && url.includes('BTCUSD')) {
+      return Response.json({
+        status: makeStatus({
+          regimeMode: 'CAUTION',
+          deployed: 12000,
+          unrealized: -185.4,
+          realized: 1120.0,
+          totalReturn: 934.6,
+          estimatedApy: 22.8,
+          cyclesCompleted: 31,
+          capitalCapReached: true,
+        }),
+      })
+    }
+    if (url.includes('/coinbase/') && url.includes('ETH-USDC')) {
+      return Response.json({
+        status: makeStatus({
+          deployed: 9500,
+          unrealized: 310.2,
+          realized: 615.8,
+          totalReturn: 926.0,
+          estimatedApy: 26.4,
+          cyclesCompleted: 27,
+        }),
+      })
+    }
+    if (url.includes('/cryptocom/') && url.includes('SOL_USD')) {
+      return Response.json({
+        status: makeStatus({
+          healthMode: 'SAFE',
+          regimeMode: 'TREND',
+          deployed: 6200,
+          unrealized: -412.0,
+          realized: 520.0,
+          totalReturn: 108.0,
+          estimatedApy: 8.1,
+          cyclesCompleted: 19,
+          hasLedgerGap: true,
+        }),
+      })
+    }
+    if (url.includes('/cryptocom/') && url.includes('CRO_USD')) {
+      if (croOffline) return Response.json({}, { status: 503 })
+      return Response.json({
+        status: makeStatus({
+          deployed: 500,
+          unrealized: 10,
+          realized: 20,
+          totalReturn: 30,
+          estimatedApy: 10,
+          cyclesCompleted: 3,
+        }),
+      })
+    }
+    return Response.json({})
+  })
+
+  mockApi([
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/gemini/regime/status?pair=BTCUSD',
+    'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/cryptocom/regime/status?pair=SOL_USD',
+    'GET /api/cryptocom/regime/status?pair=CRO_USD',
+  ], reply)
+
+  return reply
+}
+
+function OverviewHost({ initial = FLEET, refresh }) {
+  const [funds, setFunds] = useState(initial)
+  const refreshFunds = useCallback(async () => {
+    const next = refresh ? await refresh() : initial
+    setFunds(next)
+    return next
+  }, [initial, refresh])
+  return <Overview funds={funds} fundsLoaded refreshFunds={refreshFunds} />
+}
+
+describe('Fleet triage toolbar and card/table view switcher', () => {
+  it('filters active funds by triage chips and exchange with accurate live counts', async () => {
+    setupFleetApi()
+    render(<OverviewHost />)
+
+    // Wait for all 5 statuses to settle (4 loaded + 1 unavailable)
+    await screen.findByText('Status unavailable')
+    await screen.findByText('Buys blocked: capital cap')
+    await screen.findByText('Ledger gap')
+
+    const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+    const filtersGroup = within(toolbar).getByRole('group', { name: 'Fund status filters' })
+
+    // All (5), Attention (3: BTCUSD blocked, SOL_USD safe+gap, CRO_USD unavailable),
+    // Degraded (2: SOL_USD safe, CRO_USD unavailable),
+    // Blocked buys (2: BTCUSD capital cap + SOL_USD Safe mode via deriveEntryBlock),
+    // Ledger gaps (1: SOL_USD)
+    expect(within(filtersGroup).getByRole('button', { name: /All\s*\(5\)/ })).toBeTruthy()
+    expect(within(filtersGroup).getByRole('button', { name: /Attention\s*\(3\)/ })).toBeTruthy()
+    expect(within(filtersGroup).getByRole('button', { name: /Degraded\s*\(2\)/ })).toBeTruthy()
+    expect(within(filtersGroup).getByRole('button', { name: /Blocked buys\s*\(2\)/ })).toBeTruthy()
+    expect(within(filtersGroup).getByRole('button', { name: /Ledger gaps\s*\(1\)/ })).toBeTruthy()
+
+    // Click Attention -> narrows to BTCUSD, SOL_USD, CRO_USD
+    fireEvent.click(within(filtersGroup).getByRole('button', { name: /Attention/ }))
+    expect(screen.queryByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Coinbase.*ETH-USDC/i })).toBeNull()
+    expect(screen.getByRole('link', { name: /Gemini.*BTCUSD/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*SOL_USD/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*CRO_USD/i })).toBeTruthy()
+
+    // Click Degraded -> narrows to SOL_USD and CRO_USD (unavailable remains visible!)
+    fireEvent.click(within(filtersGroup).getByRole('button', { name: /Degraded/ }))
+    expect(screen.queryByRole('link', { name: /Gemini.*BTCUSD/i })).toBeNull()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*SOL_USD/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*CRO_USD/i })).toBeTruthy()
+
+    // Click Blocked buys -> narrows to BTCUSD (capital cap) and SOL_USD (Safe mode)
+    fireEvent.click(within(filtersGroup).getByRole('button', { name: /Blocked buys/ }))
+    expect(screen.getByRole('link', { name: /Gemini.*BTCUSD/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*SOL_USD/i })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Crypto\.com.*CRO_USD/i })).toBeNull()
+
+    // Click Ledger gaps -> narrows to SOL_USD
+    fireEvent.click(within(filtersGroup).getByRole('button', { name: /Ledger gaps/ }))
+    expect(screen.getByRole('link', { name: /Crypto\.com.*SOL_USD/i })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Gemini.*BTCUSD/i })).toBeNull()
+
+    // Filter by Exchange = Coinbase while Ledger gaps is active -> 0 matches -> Empty state + Reset filters
+    fireEvent.change(within(toolbar).getByLabelText('Filter by exchange'), { target: { value: 'coinbase' } })
+    expect(within(filtersGroup).getByRole('button', { name: /All\s*\(2\)/ })).toBeTruthy()
+    expect(within(filtersGroup).getByRole('button', { name: /Ledger gaps\s*\(0\)/ })).toBeTruthy()
+    expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+
+    // Clicking Reset filters restores all 5 active funds
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(screen.queryByText('No funds match the active filters')).toBeNull()
+    expect(within(filtersGroup).getByRole('button', { name: /All\s*\(5\)/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Crypto\.com.*CRO_USD/i })).toBeTruthy()
+  })
+
+  it('switches to Table mode, unmounts all CelestialVisualization canvases, and supports column header sorting', async () => {
+    setupFleetApi()
+    render(<OverviewHost />)
+
+    // In default Cards mode, 4 active funds with bodies mount CelestialVisualization
+    await waitFor(() => {
+      expect(screen.getAllByTestId('celestial-visualization')).toHaveLength(4)
+    })
+
+    // Switch to Table mode via SegmentedControl
+    const viewGroup = screen.getByRole('group', { name: 'View mode' })
+    fireEvent.click(within(viewGroup).getByRole('button', { name: 'Table' }))
+
+    // Zero CelestialVisualization instances should remain mounted
+    expect(screen.queryAllByTestId('celestial-visualization')).toHaveLength(0)
+
+    // Scrollable table region and 5 rows should render
+    const tableRegion = screen.getByRole('region', { name: 'Active funds comparison table' })
+    const rows = within(tableRegion).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(5)
+
+    // Sort by Total Return via column header (descending by default)
+    fireEvent.click(within(tableRegion).getByRole('button', { name: /Total Return/i }))
+    const sortedRowsDesc = within(tableRegion).getAllByRole('row').slice(1)
+    expect(sortedRowsDesc[0].textContent).toContain('BTC-USDC')
+    expect(sortedRowsDesc[1].textContent).toContain('BTCUSD')
+    expect(sortedRowsDesc[2].textContent).toContain('ETH-USDC')
+    expect(sortedRowsDesc[3].textContent).toContain('SOL_USD')
+    expect(sortedRowsDesc[4].textContent).toContain('CRO_USD') // unavailable stays at bottom
+
+    // Clicking Total Return again toggles to ascending (unavailable still at bottom)
+    fireEvent.click(within(tableRegion).getByRole('button', { name: /Total Return/i }))
+    const sortedRowsAsc = within(tableRegion).getAllByRole('row').slice(1)
+    expect(sortedRowsAsc[0].textContent).toContain('SOL_USD')
+    expect(sortedRowsAsc[3].textContent).toContain('BTC-USDC')
+    expect(sortedRowsAsc[4].textContent).toContain('CRO_USD')
+
+    // Verify unavailable row in Table mode has working Retry, Config, and Logs actions
+    const croRow = sortedRowsAsc[4]
+    expect(within(croRow).getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(within(croRow).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/config')
+    expect(within(croRow).getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/logs')
+
+    // Verify healthy row in Table mode has Dashboard (Fund link), Config, Transactions, and Logs links
+    const btcRow = sortedRowsAsc[3]
+    expect(within(btcRow).getByRole('link', { name: /Coinbase.*BTC-USDC/i }).getAttribute('href')).toBe('/coinbase/BTC-USDC')
+    expect(within(btcRow).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(btcRow).getByRole('link', { name: 'Transactions' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(within(btcRow).getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+
+    // Switch back to Cards mode -> CelestialVisualization remounts
+    fireEvent.click(within(viewGroup).getByRole('button', { name: 'Cards' }))
+    await waitFor(() => {
+      expect(screen.getAllByTestId('celestial-visualization')).toHaveLength(4)
+    })
+  })
+
+  it('sorts by Attention first, Estimated APY, Deployed Capital, Unrealized P&L, and Pair in Cards mode', async () => {
+    setupFleetApi()
+    render(<OverviewHost />)
+    await screen.findByText('Status unavailable')
+
+    const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+    const sortSelect = within(toolbar).getByLabelText('Sort funds')
+
+    const cardPairsInOrder = () => screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => /^\/(coinbase|gemini|cryptocom)\/[^/]+$/.test(href || ''))
+
+    // Sort by Attention first (default desc): CRO_USD (unavailable=8), SOL_USD (safe=4 + gap=1 = 5), BTCUSD (blocked=2), then healthy
+    fireEvent.change(sortSelect, { target: { value: 'attention' } })
+    expect(cardPairsInOrder().slice(0, 3)).toEqual([
+      '/cryptocom/CRO_USD',
+      '/cryptocom/SOL_USD',
+      '/gemini/BTCUSD',
+    ])
+
+    // Sort by Estimated APY (desc): BTC-USDC (34.2), ETH-USDC (26.4), BTCUSD (22.8), SOL_USD (8.1), CRO_USD (unavailable)
+    fireEvent.change(sortSelect, { target: { value: 'estimatedApy' } })
+    expect(cardPairsInOrder()).toEqual([
+      '/coinbase/BTC-USDC',
+      '/coinbase/ETH-USDC',
+      '/gemini/BTCUSD',
+      '/cryptocom/SOL_USD',
+      '/cryptocom/CRO_USD',
+    ])
+
+    // Toggle sort direction to ascending
+    fireEvent.click(within(toolbar).getByRole('button', { name: /Sort descending/i }))
+    expect(cardPairsInOrder()).toEqual([
+      '/cryptocom/SOL_USD',
+      '/gemini/BTCUSD',
+      '/coinbase/ETH-USDC',
+      '/coinbase/BTC-USDC',
+      '/cryptocom/CRO_USD',
+    ])
+
+    // Sort by Pair (default asc)
+    fireEvent.change(sortSelect, { target: { value: 'pair' } })
+    expect(cardPairsInOrder()).toEqual([
+      '/coinbase/BTC-USDC',
+      '/gemini/BTCUSD',
+      '/cryptocom/CRO_USD',
+      '/coinbase/ETH-USDC',
+      '/cryptocom/SOL_USD',
+    ])
+  })
+
+  it('exposes direct Config and Transactions links in active FundCard footers', async () => {
+    setupFleetApi()
+    render(<OverviewHost initial={[FLEET[0]]} />)
+    await screen.findByText('Cycles: 48')
+
+    const card = screen.getByText('Cycles: 48').closest('.bg-gray-800')
+    expect(within(card).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(card).getByRole('link', { name: 'Transactions' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+  })
+
+  it('persists view and filter preferences across remounts and preserves them during live socket ticks', async () => {
+    setupFleetApi()
+    const { unmount } = render(<OverviewHost />)
+    await screen.findByText('Status unavailable')
+
+    // Switch to Table mode + Attention filter + Deployed Capital sort
+    const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Table' }))
+    fireEvent.click(within(toolbar).getByRole('button', { name: /Attention/ }))
+    fireEvent.change(within(toolbar).getByLabelText('Sort funds'), { target: { value: 'deployedCapital' } })
+
+    // Emit a live socket tick -> controls must NOT reset
+    act(() => {
+      socket.emit('regime:status', {
+        exchange: 'coinbase',
+        pair: 'BTC-USDC',
+        status: makeStatus({ deployed: 18500, totalReturn: 2600 }),
+      })
+    })
+    expect(screen.getByRole('region', { name: 'Active funds comparison table' })).toBeTruthy()
+    expect(within(toolbar).getByRole('button', { name: /Attention/ }).getAttribute('aria-pressed')).toBe('true')
+
+    // Verify localStorage saved the preferences
+    const saved = JSON.parse(localStorage.getItem(FLEET_PREFS_STORAGE_KEY))
+    expect(saved).toMatchObject({
+      viewMode: 'table',
+      triageFilter: 'attention',
+      sortField: 'deployedCapital',
+      sortDir: 'desc',
+    })
+
+    // Unmount and remount -> preferences restore
+    unmount()
+    render(<OverviewHost />)
+    await screen.findByText('Status unavailable')
+    expect(screen.getByRole('region', { name: 'Active funds comparison table' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Attention/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryAllByTestId('celestial-visualization')).toHaveLength(0)
+  })
+})
