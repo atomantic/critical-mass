@@ -28,13 +28,20 @@ const ROOM = 'arbitrage'
 // Bumped with the gateway's ARBITRAGE_DASHBOARD_VERSION whenever the page and
 // the API change together, so a stale admin build says so instead of quietly
 // rendering the old table.
-const DASHBOARD_VERSION = 4
+const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
 const EVENTS = ['arbitrage:status', 'arbitrage:alert']
 
 const fmtPrice = (value) => Number.isFinite(value)
   ? value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 2 : 6 })
   : '-'
+const formatHome = (value, home, options) => {
+  const amount = formatUsd(value, options)
+  if (!Number.isFinite(value) || home === 'USD') return amount
+  return `${amount.replace(/^(-?)\$/, '$1')} ${home}`
+}
+const HOME_CURRENCY_PATTERN = arbitrageSection.schema.homeCurrency.pattern
+const DEFAULT_HOME_CURRENCY = arbitrageSection.defaults.homeCurrency
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : '-'
 // Colored by the executable edge (bid/ask through real depth, fees on every
 // leg), never by mid: a wide book's mid can look 28% rich while its bid loses.
@@ -56,10 +63,10 @@ const SOURCE_LABELS = {
 
 const SETTINGS_FIELDS = [
   { key: 'alertMinNetBps', label: 'Alert at net edge (bps, after fees)', step: 1 },
-  { key: 'minAlertNotionalUsd', label: 'Minimum executable size ($)', step: 100 },
+  { key: 'minAlertNotionalUsd', label: 'Minimum executable size', step: 100, inHomeCurrency: true },
   { key: 'dislocationAlertBps', label: 'Watch-only alert (bps, pairs with no round trip)', step: 10 },
   { key: 'dislocationMaxSpreadBps', label: 'Watch-only max spread (bps)', step: 10 },
-  { key: 'notionalUsd', label: 'Quote routes at ($)', step: 100 },
+  { key: 'notionalUsd', label: 'Quote routes at', step: 100, inHomeCurrency: true },
   { key: 'confirmPolls', label: 'Polls to confirm', step: 1 },
   { key: 'closeAfterPolls', label: 'Polls to close', step: 1 },
   { key: 'bookDepth', label: 'Order book depth (levels)', hint: 'Crypto.com caps depth at 50 levels.' },
@@ -102,6 +109,7 @@ async function readMonitor(options, pageCount) {
 
 function OpportunityCard({ alert, onDismiss, dismissing = false }) {
   const m = alert.current || {}
+  const home = m.home ?? DEFAULT_HOME_CURRENCY
   const isOpportunity = alert.type === 'opportunity'
   const open = alert.status === 'open'
   const tone = isOpportunity
@@ -138,14 +146,14 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
         {isOpportunity ? (
           <>
             <div><span className="text-gray-400">Net edge </span><span className="text-green-300 font-semibold">{fmtBps(m.netBps)}</span></div>
-            <div><span className="text-gray-400">Est. profit </span><span className="text-white">{formatUsd(m.profitUsd, { decimals: 0 })}</span><span className="text-gray-400"> at {formatUsd(m.notionalUsd, { decimals: 0 })}</span></div>
-            <div><span className="text-gray-400">Profitable up to </span><span className="text-white">{formatUsd(m.largestProfitableUsd, { decimals: 0 })}</span></div>
-            <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.netBps)} / {formatUsd(alert.peak?.profitUsd, { decimals: 0 })}</span></div>
+            <div><span className="text-gray-400">Est. profit </span><span className="text-white">{formatHome(m.profitUsd, home, { decimals: 0 })}</span><span className="text-gray-400"> at {formatHome(m.notionalUsd, home, { decimals: 0 })}</span></div>
+            <div><span className="text-gray-400">Profitable up to </span><span className="text-white">{formatHome(m.largestProfitableUsd, home, { decimals: 0 })}</span></div>
+            <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.netBps)} / {formatHome(alert.peak?.profitUsd, alert.peak?.home ?? DEFAULT_HOME_CURRENCY, { decimals: 0 })}</span></div>
           </>
         ) : (
           <>
             <div><span className="text-gray-400">Top-of-book edge </span><span className="text-yellow-300 font-semibold">{fmtBps(m.edgeBps ?? m.deviationBps)}</span>{m.edgeSide && <span className="text-gray-400"> ({m.edgeSide} here)</span>}</div>
-            <div><span className="text-gray-400">Top of book </span><span className="text-white">{formatUsd(m.topBidHome, { compact: 'market' })} bid / {formatUsd(m.topAskHome, { compact: 'market' })} ask</span></div>
+            <div><span className="text-gray-400">Top of book </span><span className="text-white">{formatHome(m.topBidHome, home, { compact: 'market' })} bid / {formatHome(m.topAskHome, home, { compact: 'market' })} ask</span></div>
             <div><span className="text-gray-400">Spread </span><span className="text-white">{fmtBps(m.spreadBps)}</span></div>
             <div><span className="text-gray-400">Peak </span><span className="text-white">{fmtBps(alert.peak?.edgeBps ?? alert.peak?.deviationBps)}</span></div>
           </>
@@ -161,6 +169,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
 function VenueCard({ venue, status, alertBps }) {
   const headingId = useId()
   const analysis = venue?.analysis
+  const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
   const topRoute = analysis?.routes?.[0]
   return (
     <Card className="min-w-0">
@@ -168,7 +177,7 @@ function VenueCard({ venue, status, alertBps }) {
         <h3 id={headingId} className="text-white font-semibold">{status.label}</h3>
         <div className="text-xs text-gray-400 flex flex-wrap gap-x-3">
           <span>Fee {status.takerFeeBps} bps/leg</span>
-          {analysis && <span>Reference {formatUsd(analysis.medianImplied, { decimals: 0 })}</span>}
+          {analysis && <span>Reference {formatHome(analysis.medianImplied, home, { decimals: 0 })}</span>}
           {status.at && <span>{formatDateTime(status.at, 'local')}</span>}
         </div>
       </div>
@@ -185,7 +194,7 @@ function VenueCard({ venue, status, alertBps }) {
                   <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best ask, in the pair's quote currency: what a market buy pays first">Market buy (ask)</th>
                   <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best bid, in the pair's quote currency: what a market sell gets first">Market sell (bid)</th>
                   <th scope="col" className="py-1 pr-3 font-normal text-right" title="(ask - bid) / mid">Spread</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title={`Size available at the best price, in ${analysis.home}`}>Size at buy / sell</th>
+                  <th scope="col" className="py-1 pr-3 font-normal text-right" title={`Size available at the best price, in ${home}`}>Size at buy / sell</th>
                   <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg.">Exec. edge</th>
                   <th scope="col" className="py-1 font-normal">Conversion</th>
                 </tr>
@@ -211,7 +220,7 @@ function VenueCard({ venue, status, alertBps }) {
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.bid)}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums ${p.spreadBps > 100 ? 'text-yellow-300' : 'text-gray-300'}`}>{fmtSpread(p.spreadBps)}</td>
-                      <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{formatUsd(p.topAskHome, { compact: 'market' })} / {formatUsd(p.topBidHome, { compact: 'market' })}</td>
+                      <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{formatHome(p.topAskHome, home, { compact: 'market' })} / {formatHome(p.topBidHome, home, { compact: 'market' })}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
                         {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
                       </td>
@@ -235,7 +244,7 @@ function VenueCard({ venue, status, alertBps }) {
           )}
           {topRoute && (
             <p className="mt-2 text-xs text-gray-300">
-              Best loop: buy via {topRoute.buyPair}, sell via {topRoute.sellPair}: <span className={topRoute.atNotional.netBps > 0 ? 'text-green-300' : 'text-gray-400'}>{fmtBps(topRoute.atNotional.netBps)}</span> net at {formatUsd(analysis.notionalUsd, { decimals: 0 })} (gross {fmtBps(topRoute.grossBps)})
+              Best loop: buy via {topRoute.buyPair}, sell via {topRoute.sellPair}: <span className={topRoute.atNotional.netBps > 0 ? 'text-green-300' : 'text-gray-400'}>{fmtBps(topRoute.atNotional.netBps)}</span> net at {formatHome(analysis.notionalUsd, home, { decimals: 0 })} (gross {fmtBps(topRoute.grossBps)})
             </p>
           )}
         </>
@@ -272,6 +281,9 @@ function validateArbitrageDraft(draft, baseline) {
   if (draft.pollIntervalMs !== undefined) activeRules.pollIntervalMs = POLL_INTERVAL_RULE
   if (draft.referenceFxEnabled) activeRules.referenceFxRefreshMs = FX_REFRESH_RULE
   const errors = validateFields(draft, activeRules)
+  if (!HOME_CURRENCY_PATTERN.test(draft.homeCurrency)) {
+    errors.homeCurrency = 'Enter a currency code with 2–6 uppercase letters.'
+  }
   const codes = parseQuoteCurrencies(draft.quoteCurrencies)
   const { minLength, maxLength, of } = QUOTE_CURRENCIES_RULE
   if (codes.length < minLength || codes.length > maxLength) {
@@ -292,6 +304,7 @@ function settingsDraft(config) {
   if (!config) return null
   return {
     ...Object.fromEntries(SETTINGS_FIELDS.map(({ key }) => [key, String(config[key] ?? '')])),
+    homeCurrency: config.homeCurrency ?? DEFAULT_HOME_CURRENCY,
     pollIntervalMs: config.pollIntervalMs,
     quoteCurrencies: (config.quoteCurrencies ?? arbitrageSection.defaults.quoteCurrencies).join(', '),
     referenceFxEnabled: config.referenceFx?.enabled ?? arbitrageSection.defaults.referenceFx.enabled,
@@ -424,6 +437,7 @@ export default function ArbitrageDashboard() {
     for (const { key } of SETTINGS_FIELDS) {
       if (draft[key] !== baseline[key]) updates[key] = parseStrictNumber(draft[key])
     }
+    if (draft.homeCurrency !== baseline.homeCurrency) updates.homeCurrency = draft.homeCurrency
     if (draft.pollIntervalMs !== baseline.pollIntervalMs) {
       updates.pollIntervalMs = Math.round(parseStrictNumber(draft.pollIntervalMs))
     }
@@ -457,6 +471,8 @@ export default function ArbitrageDashboard() {
 
   const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
   const allValidationErrors = validateArbitrageDraft(draft, baseline)
+  const settingsHome = draft && !allValidationErrors.homeCurrency ? draft.homeCurrency : baseline?.homeCurrency
+  const settingsUnit = !settingsHome || settingsHome === 'USD' ? '$' : settingsHome
   const validationErrors = Object.fromEntries(
     Object.entries(allValidationErrors).filter(([key]) => (
       key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
@@ -702,8 +718,13 @@ export default function ArbitrageDashboard() {
                 <>
                   <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {SETTINGS_FIELDS.map(({ key, label, hint }) => (
-                        <FormInput key={key} label={label} hint={hint} type="text" inputMode="decimal" value={draft[key]}
+                      <FormInput label="Home currency" type="text" autoCapitalize="characters" value={draft.homeCurrency}
+                        error={validationErrors.homeCurrency}
+                        onChange={value => editSetting('homeCurrency', value.toUpperCase())}
+                        onBlur={() => markTouched('homeCurrency')} />
+                      {SETTINGS_FIELDS.map(({ key, label, hint, inHomeCurrency }) => (
+                        <FormInput key={key} label={inHomeCurrency ? `${label} (${settingsUnit})` : label}
+                          hint={hint} type="text" inputMode="decimal" value={draft[key]}
                           error={validationErrors[key]}
                           onChange={value => editSetting(key, value)}
                           onBlur={() => markTouched(key)} />
@@ -764,7 +785,7 @@ export default function ArbitrageDashboard() {
               ) : (
                 <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <span className="sr-only">Loading alert settings...</span>
-                  {Array.from({ length: 8 }, (_, index) => (
+                  {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
                     <div key={index} aria-hidden="true" className="space-y-2">
                       <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
                       <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />

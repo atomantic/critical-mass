@@ -21,7 +21,7 @@ Reference FX (indicative only) comes from `api.frankfurter.app` (ECB rates).
 ## How a poll works
 
 1. Each venue's market list (cached for an hour) is filtered to BTC pairs whose
-   quote is in `quoteCurrencies`.
+   quote is in `quoteCurrencies` or matches `homeCurrency`.
 2. For each quote currency the monitor finds the shortest on-venue conversion
    path from the home currency (at most two markets, parity links first).
 3. Only the books on those paths are fetched (`bookDepth` levels).
@@ -38,9 +38,9 @@ Reference FX (indicative only) comes from `api.frankfurter.app` (ECB rates).
    greyed out as "no round trip", and never becomes an opportunity.
 5. Per ordered pair (buy via A, sell via B): the full loop
    home → A quote → BTC → B quote → home is walked through real depth as a
-   taker, paying `takerFeeBps` on every non-parity leg. Sizes from $100 to $1M
-   are scanned for the most profitable size and the largest size that still
-   clears `alertMinNetBps`.
+   taker, paying `takerFeeBps` on every non-parity leg. The monitor scans sizes
+   from 100 to 1 million units of the home currency for the most profitable size
+   and the largest size that still clears `alertMinNetBps`.
 
 ## Book skew
 
@@ -70,3 +70,9 @@ events: `arbitrage_opportunity`, `arbitrage_dislocation` (watch only) and `arbit
 
 State lives in `data/arbitrage-state.json`; settings in `config.global.arbitrage`.
 The monitor is off by default; enable it from the page.
+
+Set **Home currency** in the Settings tab to choose the unit for route sizes,
+converted prices and profits. The dashboard and Telegram alerts use the currency
+recorded with each measurement. Older alerts without a recorded currency display
+in USD. If an opportunity continues after a home currency change, its peak starts
+again with the first measurement in the new currency.

@@ -107,6 +107,62 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   })
 })
 
+it('renders home-currency amounts, validates the code inline and saves it', async () => {
+  let current = { ...config, homeCurrency: 'EUR' }
+  const analysis = snapshot.venues.kraken.analysis
+  const euroAnalysis = {
+    ...analysis, home: 'EUR',
+    pairs: [{ ...analysis.pairs[0], topAskHome: 12_340, topBidHome: 1_200_000 }],
+  }
+  const euroAlert = {
+    ...opportunity,
+    current: { ...opportunity.current, home: 'EUR' },
+    peak: { ...opportunity.peak, home: 'EUR' },
+  }
+  replyToApi.mockImplementation(async (url, options = {}) => {
+    if (options.method === 'PUT') {
+      current = { ...current, ...JSON.parse(options.body) }
+      return ok({ config: current })
+    }
+    if (url === '/api/arbitrage/status') return ok({ ...status, config: current })
+    if (url === '/api/arbitrage/snapshot') {
+      return ok({ venues: { kraken: { ...snapshot.venues.kraken, analysis: euroAnalysis } } })
+    }
+    return ok({ items: [euroAlert, { ...opportunity, id: 'legacy', status: 'closed' }] })
+  })
+
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Reference 96,000 EUR')).toBeTruthy()
+  expect(screen.getByText('12.3k EUR / 1.2M EUR')).toBeTruthy()
+  expect(screen.getByText(/net at 1,000 EUR/)).toBeTruthy()
+  expect(screen.getByText('23,000 EUR')).toBeTruthy()
+  expect(screen.getByText('at 25,000 EUR')).toBeTruthy()
+  expect(screen.getByText('50,000 EUR')).toBeTruthy()
+  expect(screen.getByText('+9,900 bps / 23,500 EUR')).toBeTruthy()
+  expect(screen.getByText('+9,900 bps / $23,500')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  const home = screen.getByLabelText('Home currency')
+  expect(home.value).toBe('EUR')
+  expect(screen.getByLabelText('Minimum executable size (EUR)')).toBeTruthy()
+  expect(screen.getByLabelText('Quote routes at (EUR)')).toBeTruthy()
+  fireEvent.change(home, { target: { value: 'E2' } })
+  fireEvent.blur(home)
+  expect(home.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+
+  fireEvent.change(home, { target: { value: 'gbp' } })
+  expect(home.value).toBe('GBP')
+  expect(screen.getByLabelText('Quote routes at (GBP)')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  await waitFor(() => {
+    const put = replyToApi.mock.calls.find(([url, options]) => url === '/api/arbitrage/config' && options?.method === 'PUT')
+    expect(JSON.parse(put[1].body)).toEqual({ homeCurrency: 'GBP' })
+    expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+    expect(screen.queryByText('Modified')).toBeNull()
+  })
+})
+
 it('keeps dirty settings across refreshes and ignores a status read that predates the save', async () => {
   let current = config
   let holdRead = false

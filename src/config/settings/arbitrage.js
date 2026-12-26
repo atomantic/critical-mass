@@ -9,10 +9,7 @@
  * places orders.
  */
 
-const {
-  arbitrage,
-  isCurrencyCode,
-} = require('../../../shared/settings-sections.mjs');
+const { arbitrage } = require('../../../shared/settings-sections.mjs');
 const { createSection } = require('./section');
 
 const ARBITRAGE_DEFAULTS = arbitrage.defaults;
@@ -25,13 +22,7 @@ const ARBITRAGE_CONFIG_SCHEMA = arbitrage.schema;
 const createArbitrageSettings = (deps) => {
   const { get, updateAsync } = createSection({ key: 'arbitrage', ...arbitrage }, deps);
   return {
-    // homeCurrency is hand-edit only (the PUT schema does not declare it), so
-    // it is checked here rather than by the section's schema.
-    getArbitrageConfig: () => {
-      const config = get();
-      if (!isCurrencyCode(config.homeCurrency)) config.homeCurrency = ARBITRAGE_DEFAULTS.homeCurrency;
-      return config;
-    },
+    getArbitrageConfig: get,
     updateArbitrageConfigAsync: updateAsync,
   };
 };

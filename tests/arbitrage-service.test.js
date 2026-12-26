@@ -184,6 +184,39 @@ describe('arbitrage service episodes', () => {
     assert.equal(open[0].type, 'opportunity');
   });
 
+  it('uses the saved measure currency in opportunity and closed notifications', async (t) => {
+    capture = captureTradeEvents();
+    const { service, config, setBooks, writes } = makeService({
+      configOverrides: { homeCurrency: 'CAD', confirmPolls: 1, closeAfterPolls: 1 },
+    });
+    t.after(() => service.stop());
+    setBooks(SLIPPED);
+    await service.forcePoll();
+
+    const [opened] = service.getAlerts({ status: 'open' });
+    assert.equal(opened.current.home, 'CAD');
+    assert.equal(opened.peak.home, 'CAD');
+    const ping = capture.events.find((event) => event.type === 'arbitrage_opportunity');
+    assert.equal(ping.message.match(/ CAD\b/g)?.length, 4);
+    assert.doesNotMatch(ping.message, /\$/);
+
+    const savedState = writes.at(-1).state;
+    delete savedState.alerts[0].current.home;
+    delete savedState.alerts[0].peak.home;
+    const legacy = makeService({ savedState, configOverrides: { homeCurrency: 'GBP', closeAfterPolls: 1 } });
+    t.after(() => legacy.service.stop());
+
+    await configEndpoint(service, config)({ homeCurrency: 'GBP' });
+    setBooks(HEALTHY);
+    await service.forcePoll();
+    assert.match(capture.events.at(-1).message, /peak .* [\d,]+ CAD\)$/);
+    assert.doesNotMatch(capture.events.at(-1).message, /\$/);
+
+    await legacy.service.forcePoll();
+    assert.equal(capture.events.at(-1).type, 'arbitrage_closed');
+    assert.match(capture.events.at(-1).message, /peak .* \$[\d,]+\)$/);
+  });
+
   it('alerts at the configured minimum when a smaller size would make more profit', async () => {
     const { service, setBooks } = makeService({
       configOverrides: { confirmPolls: 1, minAlertNotionalUsd: 750 },
@@ -667,6 +700,37 @@ describe('arbitrage service episodes', () => {
     assert.equal(service.getStatus().openAlerts, 0);
   });
 
+  it('discovers Gemini home pairs outside quoteCurrencies and refreshes them on a home change', async (t) => {
+    let symbolRequests = 0;
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      const { hostname, pathname } = new URL(url);
+      assert.equal(hostname, 'api.gemini.com');
+      if (pathname === '/v1/symbols') {
+        symbolRequests++;
+        return Response.json(['btcusd', 'btceur', 'btcgbp']);
+      }
+      assert.match(pathname, /^\/v1\/book\/btc(?:usd|eur|gbp)$/);
+      return Response.json({ bids: [{ price: '95990', amount: '2' }], asks: [{ price: '96010', amount: '2' }] });
+    });
+    const { service, config } = makeService({
+      usePublicSources: true,
+      configOverrides: {
+        homeCurrency: 'EUR',
+        quoteCurrencies: ['USD'],
+        venues: { gemini: { enabled: true, takerFeeBps: 40 } },
+      },
+    });
+    t.after(() => service.stop());
+    const pairs = () => service.getSnapshot().venues.gemini.analysis.pairs.map(({ pair }) => pair).sort();
+    await service.forcePoll();
+    assert.deepEqual(pairs(), ['BTC/EUR', 'BTC/USD']);
+
+    await configEndpoint(service, config)({ homeCurrency: 'GBP' });
+    await service.forcePoll();
+    assert.deepEqual(pairs(), ['BTC/GBP', 'BTC/USD']);
+    assert.equal(symbolRequests, 2);
+  });
+
   it('rebuilds Gemini market discovery when quote currencies change through the config route', async (t) => {
     let symbolRequests = 0;
     const oldRequestStarted = Promise.withResolvers();
@@ -809,20 +873,36 @@ describe('arbitrage config', () => {
     assert.deepEqual(config.quoteCurrencies, ['CAD', 'USD']);
   });
 
+  it('accepts only uppercase 2–6 letter home currency codes via PUT', async () => {
+    const { service, config } = makeService({ configOverrides: { enabled: false } });
+    const update = configEndpoint(service, config);
+    for (const homeCurrency of ['EU', 'EUR', 'ABCDEF']) {
+      const response = await update({ homeCurrency });
+      assert.equal(response.config.homeCurrency, homeCurrency);
+    }
+    for (const homeCurrency of ['eur', 'E', 'TOOLONG', 'EU2', ' EUR', 'EUR\n', '', 123]) {
+      const response = await update({ homeCurrency }, 400);
+      assert.match(response.errors[0], /^homeCurrency:/);
+      assert.equal(config.homeCurrency, 'ABCDEF');
+    }
+  });
+
   it('merges per-venue updates and clamps hand-edited values', async () => {
-    let stored = { global: { arbitrage: { pollIntervalMs: 5, venues: { kraken: { takerFeeBps: -1 } } } } };
+    let stored = { global: { arbitrage: { homeCurrency: 'eur', pollIntervalMs: 5, venues: { kraken: { takerFeeBps: -1 } } } } };
     const { getArbitrageConfig, updateArbitrageConfigAsync } = createArbitrageSettings({
       loadConfig: () => stored,
       logger: { warn: () => {} },
       mutateConfigAsync: async (fn) => { const next = JSON.parse(JSON.stringify(stored)); fn(next); stored = next; return next; },
     });
     let config = getArbitrageConfig();
+    assert.equal(config.homeCurrency, 'USD');
     assert.equal(config.pollIntervalMs, ARBITRAGE_DEFAULTS.pollIntervalMs);
     assert.equal(config.venues.kraken.takerFeeBps, ARBITRAGE_DEFAULTS.venues.kraken.takerFeeBps);
 
-    await updateArbitrageConfigAsync({ venues: { kraken: { enabled: false } } });
+    await updateArbitrageConfigAsync({ homeCurrency: 'EUR', venues: { kraken: { enabled: false } } });
     await updateArbitrageConfigAsync({ venues: { kraken: { takerFeeBps: 26 } } });
     config = getArbitrageConfig();
+    assert.equal(config.homeCurrency, 'EUR');
     assert.equal(config.venues.kraken.enabled, false);
     assert.equal(config.venues.kraken.takerFeeBps, 26);
     assert.equal(config.venues.coinbase.enabled, true);
