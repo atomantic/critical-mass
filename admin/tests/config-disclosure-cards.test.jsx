@@ -6,7 +6,7 @@ import AggressivenessControl from '../src/components/regime/AggressivenessContro
 import { renderWithToasts as render } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
 import { DurationInput } from '../src/components/ui/FormControls'
-import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldKeys } from '../src/utils/regimeCardState.mjs'
+import { DISCLOSURE_CARD_FIELDS, countChangedFromDefault, errorFieldMap } from '../src/utils/regimeCardState.mjs'
 import { displayToMs, msToDisplay, pickDurationUnit } from '../src/utils/duration.mjs'
 import { REGIME_DEFAULTS } from '../../shared/regime-fields.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -140,8 +140,8 @@ describe('state helpers', () => {
     expect(countChangedFromDefault(['a'], { a: 1 }, undefined)).toBe(0)
   })
   it('finds field keys in server messages by whole name', () => {
-    expect(errorFieldKeys('regime.staleDataMs must be 1000-60000; maxOpenOrders too high')).toEqual(['maxOpenOrders', 'staleDataMs'])
-    expect(errorFieldKeys('maxOpenOrdersX bad')).toEqual([])
+    expect(Object.keys(errorFieldMap('regime.staleDataMs must be 1000-60000; maxOpenOrders too high'))).toEqual(['maxOpenOrders', 'staleDataMs'])
+    expect(Object.keys(errorFieldMap('maxOpenOrdersX bad'))).toEqual([])
   })
 })
 

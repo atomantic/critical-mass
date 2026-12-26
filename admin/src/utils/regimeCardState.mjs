@@ -149,11 +149,6 @@ export function errorFieldMap(messages) {
   return result
 }
 
-// Keys named in a rejected save's server messages (`regime.key must be ...`).
-export function errorFieldKeys(messages) {
-  return Object.keys(errorFieldMap(messages))
-}
-
 const storageKey = id => `critical-mass:config-card-open:${id}`
 
 export function readStoredOpen(id) {

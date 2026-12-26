@@ -10,7 +10,6 @@ export function useRouter(hookName) {
 
 export const useLocation = () => useRouter('useLocation').location
 export const useNavigate = () => useRouter('useNavigate').navigate
-export const useAnnounceRoute = () => useContext(RouterContext)?.announceRoute
 
 export function useUnsavedChanges(dirty) {
   const register = useContext(RouterContext)?.registerUnsavedChanges
