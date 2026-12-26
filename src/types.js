@@ -618,10 +618,23 @@
  * @property {((accepted: {orderId: string, price: number, assetQty: number, staleMs: number}) => void|Promise<void>)|null} [onAccepted] - Live only: records who owns the accepted order, before its placement intent is cleared
  */
 
+/** @typedef {{orderId: string, price: number, assetQty: number, sizeUsdc: number, ladderIndex: number, placedAt: number}} AcceptedLadderRung */
+
+/**
+ * @template Accepted
+ * @typedef {Object} PostOnlyBuyOptions
+ * @property {() => boolean} [isAdmitted] - Checked before each dispatch
+ * @property {(accepted: Accepted) => void} [onAccepted] - Persist the owner before the placement intent clears
+ * @property {(orderId: string) => void} [onEmptyCancel] - Remove the owner after a confirmed empty cancellation
+ */
+
+/** @typedef {PostOnlyBuyOptions<{orderId: string, price: number, assetQty: number}>} EntryBidOptions */
+/** @typedef {PostOnlyBuyOptions<AcceptedLadderRung>} LadderBuyOptions */
+
 /**
  * @typedef {Object} OrderExecutor
  * @property {{liveReconciliation: boolean}} [capabilities] - Executor feature metadata
- * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, admission?: {isAdmitted?: () => boolean}) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
+ * @property {(sizeUsdc: number, currentBid: number, currentAsk: number, retryCount?: number, effectiveOffsetBps?: number|null, staleMs?: number|null, options?: EntryBidOptions) => Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeEntryBid
  * @property {(sizeUsdc: number, bestAsk: number, options?: TakerBuyOptions) => Promise<{success: boolean, filled?: boolean, ownSell?: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>} placeTakerBuy - `price` is the limit, the most the buy can pay. An exchange's definite rejection is returned or thrown, depending on the exchange: handle both
  * @property {(orderId: string) => Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>} [safeCancelOrder]
  * @property {(options?: {confirmWhile?: () => boolean}) => Promise<number>} cancelAllEntries - `confirmWhile`: while it returns true, keep checking for a few seconds a cancel the exchange does not report yet. Without it each status is read once
@@ -637,7 +650,7 @@
  * @property {() => number|null} getLowestBodyTpPrice
  * @property {(bodyId: string, tpOrderId: string, assetQty: number, tpPrice: number, placedAt?: number) => void} restoreBodyTpOrder
  * @property {(tpOrderId: string) => void} removeBodyTracking
- * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, admission?: {isAdmitted?: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders
+ * @property {(levels: Array<{index: number, price: number, assetQty: number, sizeUsdc: number}>, options?: LadderBuyOptions) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>} placeLadderOrders
  * @property {() => Promise<{cancelled: number, remainingTracked: number, partialFills?: number, partialFillOrderIds?: string[], partialFillsCost?: number, partialFillReservations?: Array<{orderId: string, filledSize: number, unitCost: number}>, unbookedFills?: Array<{orderId: string, filledSize: number, unitCost: number, cost: number}>}>} cancelAllLadderOrders
  * @property {() => Array<{orderId: string, price: number, size: number, sizeUsdc: number, ladderIndex: number, placedAt: number}>} getPendingLadderOrders
  * @property {(orderId: string) => boolean} isLadderOrder

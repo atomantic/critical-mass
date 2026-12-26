@@ -345,34 +345,69 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
  * @param {{
  *   exchange: string, ctx: {positionState: import('../types').RegimePositionState, marketState: Pick<import('../types').MarketState, 'lastPrice'>, cycleResetGeneration: number},
  *   ladder: import('./ladder-calculator').LadderResult, ladderCalculator: {getSummary: (ladder: import('./ladder-calculator').LadderResult) => string},
- *   orderExecutor: {placeLadderOrders: (levels: any[], opts: {isAdmitted: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean}>},
+ *   orderExecutor: Pick<import('../types').OrderExecutor, 'placeLadderOrders'>,
  *   cashPacing: {noteCommitted: (amount: number) => void}, logger: {info: Function}, tradeEvents: {emitTradeEvent: Function},
  *   isAdmitted: () => boolean, abandonLadderPlacedAcrossReset: (generation: number, label: string) => Promise<boolean>,
  *   abandonLadderPlacedDuringDrain: (placedOrders: Array<any>, label: string) => Promise<boolean>, saveLiveState: () => void,
- *   label: string, logPrefix: string, placedPrefix: string, retainPendingOrders?: boolean, entryModeOverride?: 'ladder'|'reactive'|null, manual?: boolean,
+ *   label: string, logPrefix: string, placedPrefix: string, retainPendingOrders?: boolean, entryModeOverride?: 'ladder'|'reactive'|null, manual?: boolean, isDryRun?: boolean,
  * }} options
  * @returns {Promise<{status: 'placed'|'abandoned_reset'|'abandoned_drain'|'not_admitted'|'empty_orders', result: {orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean}, message?: string}>}
  */
 const placeAndCommitLadder = async ({
   exchange, ctx, ladder, ladderCalculator, orderExecutor, cashPacing, logger, tradeEvents, isAdmitted,
   abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-  label, logPrefix, placedPrefix, retainPendingOrders = false, entryModeOverride, manual = false,
+  label, logPrefix, placedPrefix, retainPendingOrders = false, entryModeOverride, manual = false, isDryRun = false,
 }) => {
   logger.info(`📊 [${exchange}] ${logPrefix}: ${ladderCalculator.getSummary(ladder)}`);
   const generationAtPlace = ctx.cycleResetGeneration;
-  const result = await orderExecutor.placeLadderOrders(ladder.levels, { isAdmitted });
+  const { positionState } = ctx;
+  const liveOwnership = {
+    onAccepted: (/** @type {import('../types').AcceptedLadderRung} */ rung) => {
+      const { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound } = positionState;
+      positionState.pendingLadderOrders = [...(pendingLadderOrders ?? []), rung];
+      positionState.ladderActive = true;
+      positionState.ladderPlacedAt = rung.placedAt;
+      positionState.ladderLowerBound = ladder.lowerBound;
+      try {
+        saveLiveState();
+      } catch (err) {
+        Object.assign(positionState, { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound });
+        throw err;
+      }
+    },
+    onEmptyCancel: (/** @type {string} */ orderId) => {
+      const orders = positionState.pendingLadderOrders ?? [];
+      const remaining = orders.filter(order => order.orderId !== orderId);
+      if (remaining.length === orders.length) return;
+      positionState.pendingLadderOrders = remaining;
+      if (remaining.length === 0 && !(positionState.totalAsset > 0)) {
+        positionState.ladderActive = false;
+        positionState.ladderPlacedAt = null;
+        positionState.ladderLowerBound = 0;
+      }
+      saveLiveState();
+    },
+  };
+  const result = await orderExecutor.placeLadderOrders(ladder.levels, { isAdmitted, ...(!isDryRun && liveOwnership) });
   if (await abandonLadderPlacedAcrossReset(generationAtPlace, label)) return { status: 'abandoned_reset', result };
-  if (await abandonLadderPlacedDuringDrain(result.orders, label)) return { status: 'abandoned_drain', result };
+  // A WebSocket fill or cancel can settle a live rung during verification.
+  // Only still-owned rungs belong in the drain sweep.
+  const pendingIds = new Set(positionState.pendingLadderOrders?.map(order => order.orderId));
+  const drainOrders = isDryRun ? result.orders : result.orders.filter(order => pendingIds.has(order.orderId));
+  if (await abandonLadderPlacedDuringDrain(drainOrders, label)) return { status: 'abandoned_drain', result };
   if (result.notAdmitted && result.orders.length === 0) return { status: 'not_admitted', result };
   if (result.orders.length === 0) return { status: 'empty_orders', result };
 
-  const { positionState } = ctx;
-  const placedIds = retainPendingOrders ? new Set(result.orders.map((o) => o.orderId)) : null;
-  const retained = placedIds ? (positionState.pendingLadderOrders || []).filter((o) => o?.orderId && !placedIds.has(o.orderId)) : [];
-  positionState.ladderActive = true;
-  positionState.ladderPlacedAt = Date.now();
-  positionState.ladderLowerBound = ladder.lowerBound;
-  positionState.pendingLadderOrders = retainPendingOrders ? [...retained, ...result.orders] : result.orders;
+  if (isDryRun) {
+    const placedIds = new Set(result.orders.map(order => order.orderId));
+    const retained = retainPendingOrders
+      ? (positionState.pendingLadderOrders ?? []).filter(order => order?.orderId && !placedIds.has(order.orderId))
+      : [];
+    positionState.ladderActive = true;
+    positionState.ladderPlacedAt = Date.now();
+    positionState.ladderLowerBound = ladder.lowerBound;
+    positionState.pendingLadderOrders = [...retained, ...result.orders];
+  }
   cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
   if (entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
 

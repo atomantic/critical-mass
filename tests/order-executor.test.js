@@ -1095,7 +1095,12 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       withStaleCheckFence: async run => { staleChecks++; await run(); },
       onEntryCancelled: id => cancelled.push(id),
     });
-    const result = await clock.run(exec.placeEntryBid(50, 100, 101, 0, null, 2_000));
+    const ownership = [];
+    const result = await clock.run(exec.placeEntryBid(50, 100, 101, 0, null, 2_000, {
+      onAccepted: ({ orderId }) => { ownership.push(['accepted', orderId, exec.getPendingCounts().entries]); },
+      onEmptyCancel: orderId => { ownership.push(['cancelled', orderId, exec.getPendingCounts().entries]); },
+    }));
+    assert.deepEqual(ownership, [['accepted', 'bid-1', 1], ['cancelled', 'bid-1', 0], ['accepted', 'bid-2', 1]]);
     assert.equal(result.orderId, 'bid-2');
     assert.deepEqual(exec.getPendingOrdersList().map(o => o.orderId), ['bid-2']);
     replacementExpired = true;
@@ -1113,10 +1118,18 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
     const captured = [];
     const exec = createOrderExecutor('gemini', configFor(), exchangeAdapterFixture({
       placeLimitBuy: async () => ({ success: true, orderId: `rung-${++placed}` }),
-      getOrder: async id => ({ status: 'EXPIRED', side: 'buy', filledSize: id === 'rung-2' && verifyingPlacement ? 0.001 : 0 }),
+      getOrder: async id => {
+        if (verifyingPlacement) assert.equal(exec.isLadderOrder(id), true);
+        return { status: 'EXPIRED', side: 'buy', filledSize: id === 'rung-2' && verifyingPlacement ? 0.001 : 0 };
+      },
     }), 'TEST-USD', { onFillDetected: (id, status) => captured.push([id, status.filledSize]) });
     const levels = [0, 1].map(index => ({ index, price: 100 - index, sizeUsdc: 10, assetQty: 0.1 }));
-    const result = await clock.run(exec.placeLadderOrders(levels));
+    const ownership = [];
+    const result = await clock.run(exec.placeLadderOrders(levels, {
+      onAccepted: ({ orderId }) => { ownership.push(['accepted', orderId, exec.isLadderOrder(orderId)]); },
+      onEmptyCancel: orderId => { ownership.push(['cancelled', orderId, exec.isLadderOrder(orderId)]); },
+    }));
+    assert.deepEqual(ownership, [['accepted', 'rung-1', true], ['cancelled', 'rung-1', false], ['accepted', 'rung-2', true]]);
     assert.equal(result.failedCount, 1);
     assert.deepEqual(result.orders.map(o => o.orderId), ['rung-2']);
     assert.deepEqual(exec.getPendingOrdersList().map(o => o.orderId), ['rung-2']);

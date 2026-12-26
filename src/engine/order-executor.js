@@ -380,8 +380,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {number} [retryCount=0] - Current retry attempt
    * @param {number} [effectiveOffsetBps] - Optional dynamic offset (defaults to config.entryOffsetBps)
    * @param {number} [staleMs] - Optional per-order stale timeout (ATR/offset-adaptive, computed by the engine); defaults to the regime-adjusted global timeout
-   * @param {Object} [options]
-   * @param {() => boolean} [options.isAdmitted] - Entry admission (#1009), checked before the first dispatch and every post-only retry
+   * @param {import('../types').EntryBidOptions} [options]
    * @returns {Promise<{success: boolean, notAdmitted?: boolean, pending?: boolean, intentId?: string|null, orderId?: string, price?: number, assetQty?: number, errorMessage?: string}>}
    */
   const placeEntryBid = async (sizeUsdc, currentBid, currentAsk, retryCount = 0, effectiveOffsetBps = null, staleMs = null, options = {}) => {
@@ -420,7 +419,18 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       adapter,
       productId,
       () => adapter.placeLimitBuy(productId, assetQty, bidPrice, { postOnly: true, clientOrderId }),
-      intentFor('entry_bid', 'buy', { price: bidPrice, size: assetQty, sizeUsdc, clientOrderId, ...(staleMs > 0 ? { staleMs } : {}) }),
+      {
+        ...intentFor('entry_bid', 'buy', { price: bidPrice, size: assetQty, sizeUsdc, clientOrderId, ...(staleMs > 0 ? { staleMs } : {}) }),
+        onAccepted: ({ orderId }) => {
+          trackPlacedEntry(orderId, { price: bidPrice, size: assetQty, sizeUsdc, staleMs });
+          try {
+            options.onAccepted?.({ orderId, price: bidPrice, assetQty });
+          } catch (err) {
+            untrackPlacedEntry(orderId);
+            throw err;
+          }
+        },
+      },
     ).catch(/** @returns {import('../storage/place-with-reconcile').PlaceResult} */ err => {
       // Crypto.com throws its post-only rejection instead of returning it. Only
       // definitive outcomes are thrown here (an ambiguous one resolves pending)
@@ -440,11 +450,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         bidPrice,
       });
 
-      // Track first so WS fills/cancels can match even if the verify check below races
-      // exchange propagation. Without this, getOrder returning 404 (eventual consistency)
-      // or a stale CANCELLED would drop tracking and orphan any later fill.
-      trackPlacedEntry(result.orderId, { price: bidPrice, size: assetQty, sizeUsdc, staleMs });
-
       // Verify order is actually open on exchange (post-only orders can be immediately cancelled).
       // Retry only a confirmed empty cancellation. An unavailable status or a fill needs tracking.
       await sleep(750);
@@ -453,6 +458,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
         logger.warn(`⚠️ [${exchange}] Order ${result.orderId} was immediately cancelled by exchange`, { orderId: result.orderId });
         untrackPlacedEntry(result.orderId);
+        options.onEmptyCancel?.(result.orderId);
 
         const maxRetries = config.entryMaxRetries ?? 3;
         if (retryCount < maxRetries) {
@@ -1329,9 +1335,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   /**
    * Place multiple ladder entry orders
    * @param {Array<{index: number, price: number, sizeUsdc: number, assetQty: number}>} levels - Ladder levels
-   * @param {Object} [options]
-   * @param {() => boolean} [options.isAdmitted] - Entry admission (#1009), checked before every rung; once it closes, no further rung is dispatched and rungs already placed stay tracked
-   * @returns {Promise<{orders: Array<{orderId: string, index: number, price: number, sizeUsdc: number, assetQty: number}>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>}
+   * @param {import('../types').LadderBuyOptions} [options]
+   * @returns {Promise<{orders: Array<{orderId: string, ladderIndex: number, price: number, sizeUsdc: number, assetQty: number}>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>}
    */
   const placeLadderOrders = async (levels, options = {}) => {
     const results = [];
@@ -1354,7 +1359,20 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         adapter,
         productId,
         () => adapter.placeLimitBuy(productId, level.assetQty, level.price, { postOnly: true, clientOrderId }),
-        intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
+        {
+          ...intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
+          onAccepted: ({ orderId }) => {
+            const { price, sizeUsdc, assetQty, index: ladderIndex } = level;
+            const placedAt = Date.now();
+            pendingOrders.set(orderId, { type: 'ladder_entry', price, size: assetQty, sizeUsdc, ladderIndex, placedAt });
+            try {
+              options.onAccepted?.({ orderId, price, sizeUsdc, assetQty, ladderIndex, placedAt });
+            } catch (err) {
+              pendingOrders.delete(orderId);
+              throw err;
+            }
+          },
+        },
       ).catch(/** @returns {LadderPlacementThrow} */ err => {
         // A thrown reconcile is NOT a clean failure — folding it into
         // {success:false} here is what let the next rung (and the next tick)
@@ -1390,6 +1408,8 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         // If we failed to fetch status (null), track the order and let later refresh reconcile.
         if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
           logger.warn(`⚠️ [${exchange}] Ladder order at $${level.price} was immediately cancelled`, { orderId: result.orderId, price: level.price });
+          pendingOrders.delete(result.orderId);
+          options.onEmptyCancel?.(result.orderId);
           failedCount++;
           continue;
         }
@@ -1397,15 +1417,6 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         if (!orderStatus) {
           logger.warn(`⚠️ [${exchange}] Could not verify ladder order at $${level.price}, tracking it for reconciliation`, { orderId: result.orderId, price: level.price });
         }
-
-        pendingOrders.set(result.orderId, {
-          type: 'ladder_entry',
-          price: level.price,
-          size: level.assetQty,
-          sizeUsdc: level.sizeUsdc,
-          ladderIndex: level.index,
-          placedAt: Date.now(),
-        });
 
         results.push({
           orderId: result.orderId,

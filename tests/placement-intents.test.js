@@ -324,6 +324,38 @@ describe('placement intent store', () => {
   });
 });
 
+describe('accepted post-only buy ownership', () => {
+  for (const kind of ['entry', 'ladder']) {
+    it(`keeps the accepted ${kind} intent blocking when its owner cannot save`, async () => {
+      let dispatches = 0;
+      let lookups = 0;
+      const executor = createOrderExecutor(EXCHANGE, executorConfig, exchangeAdapterFixture({
+        name: EXCHANGE,
+        placeLimitBuy: async () => { dispatches++; return placed('accepted-buy'); },
+        getOrder: async () => { lookups++; return { status: 'OPEN', filledSize: 0 }; },
+      }), PRODUCT, {}, PAIR);
+      const seen = [];
+      const options = {
+        onAccepted: ({ orderId }) => {
+          seen.push([orderId, readIntents().length, executor.getPendingCounts().total]);
+          throw new Error('ENOSPC');
+        },
+      };
+      const levels = [0, 1].map(index => ({ index, price: 100 - index, assetQty: 0.5, sizeUsdc: 50 }));
+      const result = kind === 'entry'
+        ? await executor.placeEntryBid(50, 100, 101, 0, null, null, options)
+        : await executor.placeLadderOrders(levels, options);
+
+      assert.deepEqual(seen, [['accepted-buy', 1, 1]]);
+      assert.equal(result.pending, true);
+      assert.equal(dispatches, 1);
+      assert.equal(lookups, 0);
+      assert.equal(executor.getPendingCounts().total, 0);
+      assert.deepEqual(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).map(intent => intent.orderId), ['accepted-buy']);
+    });
+  }
+});
+
 describe('ladder placement halts on an unresolved rung', () => {
   it('stops the ladder instead of reporting the rung as an ordinary failure', async () => {
     const dispatched = [];

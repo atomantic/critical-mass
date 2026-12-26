@@ -494,7 +494,7 @@ const createEntryEvaluator = ({
           exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
           cashPacing, logger, tradeEvents, isAdmitted,
           abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-          label: 'Ladder placement', logPrefix: 'Building ladder', placedPrefix: 'Ladder placed',
+          isDryRun, label: 'Ladder placement', logPrefix: 'Building ladder', placedPrefix: 'Ladder placed',
         });
         if (placement.status === 'not_admitted') {
           logger.info(`🚦 [${exchange}] Ladder not placed — ${ENTRY_NOT_ADMITTED}`);
@@ -853,36 +853,47 @@ const createEntryEvaluator = ({
     // that this order opened the position.
     const opensPosition = !(positionState.totalAsset > 0);
 
-    // Place entry with dynamic offset
+    const liveOwnership = {
+      onAccepted: (/** @type {{orderId: string, price: number, assetQty: number}} */ accepted) => {
+        const previousOrders = positionState.pendingEntryOrders;
+        const previousFallback = positionState.ladderFallbackOpened;
+        positionState.pendingEntryOrders = [
+          ...(previousOrders ?? []),
+          { ...accepted, sizeUsdc, placedAt: Date.now(), staleMs: entryStaleMs },
+        ];
+        // The order that opens the position determines the cycle mode, even
+        // when it fills during verification or after a restart.
+        if (opensPosition) positionState.ladderFallbackOpened = fallback;
+        try {
+          saveLiveState();
+        } catch (err) {
+          positionState.pendingEntryOrders = previousOrders;
+          positionState.ladderFallbackOpened = previousFallback;
+          throw err;
+        }
+      },
+      onEmptyCancel: (/** @type {string} */ orderId) => {
+        const orders = positionState.pendingEntryOrders ?? [];
+        const remaining = orders.filter(order => order.orderId !== orderId);
+        if (remaining.length === orders.length) return;
+        positionState.pendingEntryOrders = remaining;
+        if (opensPosition && remaining.length === 0 && !(positionState.totalAsset > 0)) {
+          positionState.ladderFallbackOpened = false;
+        }
+        saveLiveState();
+      },
+    };
+
     const result = await sendEntry(() => getOrderExecutor().placeEntryBid(
-      /** @type {number} */ (sizeUsdc), ctx.marketState.bid, ctx.marketState.ask, 0, effectiveOffsetBps, entryStaleMs, { isAdmitted }));
+      /** @type {number} */ (sizeUsdc), ctx.marketState.bid, ctx.marketState.ask, 0, effectiveOffsetBps, entryStaleMs,
+      { isAdmitted, ...(!isDryRun && liveOwnership) }));
     if (!result) return;
 
-    // An accepted bid is tracked even if admission closed while its response
-    // was pending: the order is live on the exchange and must reconcile.
     positionState.lastEntryTime = Date.now();
     positionState.anchorPrice = ctx.marketState.lastPrice;
     cashPacing.noteCommitted(sizeUsdc);
-    // The order that opens the position decides the cycle's mode: a single
-    // order in place of a ladder keeps it a ladder cycle (saved with the
-    // order below, so a fill booked after a restart still finds it).
-    if (opensPosition) positionState.ladderFallbackOpened = fallback;
-
-    // Persist entry order to state for recovery across restarts
-    if (!isDryRun) {
-      if (!positionState.pendingEntryOrders) positionState.pendingEntryOrders = [];
-      positionState.pendingEntryOrders.push({
-        orderId: result.orderId,
-        price: result.price,
-        assetQty: result.assetQty,
-        sizeUsdc: sizeUsdc,
-        placedAt: Date.now(),
-        // The adaptive window this bid was placed with, so a restart re-arms
-        // the same deadline instead of the orderStaleMs floor.
-        staleMs: entryStaleMs,
-      });
-      saveLiveState();
-    }
+    if (isDryRun && opensPosition) positionState.ladderFallbackOpened = fallback;
+    if (!isDryRun) saveLiveState();
 
     const macroLabel = macroRegime ? ` macro=${macroRegime.getMode()}(×${macroMult.sizeMult}${plan.sizeMult !== macroMult.sizeMult ? `→${plan.sizeMult.toFixed(2)}` : ''})` : '';
     const paceLabel = cashPacing.isPacing() ? ` pace=×${plan.paceMult.toFixed(2)}` : '';

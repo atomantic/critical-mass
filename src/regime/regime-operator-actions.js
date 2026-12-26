@@ -1515,7 +1515,7 @@ const createOperatorActions = ({
       exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
       cashPacing, logger, tradeEvents, isAdmitted,
       abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-      label: 'Ladder rebuild', logPrefix: 'Rebuilding ladder', placedPrefix: 'Ladder rebuilt',
+      isDryRun: ctx.isDryRun, label: 'Ladder rebuild', logPrefix: 'Rebuilding ladder', placedPrefix: 'Ladder rebuilt',
       retainPendingOrders: true,
       entryModeOverride: config.entryMode === 'ladder' ? null : 'ladder',
       manual: true,

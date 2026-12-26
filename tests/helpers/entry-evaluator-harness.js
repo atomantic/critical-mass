@@ -32,11 +32,15 @@ const make = (overrides = {}) => {
       getPendingCounts: () => ({ entries: 0, ladderEntries: 0, bodies: 0, total: 0 }),
       placeEntryBid: async (...args) => {
         calls.push(['placeEntryBid', ...args.slice(0, 6)]);
-        return { success: true, orderId: 'entry-1', price: 99.9, assetQty: 0.1 };
+        const accepted = { orderId: 'entry-1', price: 99.9, assetQty: 0.1 };
+        args[6]?.onAccepted?.(accepted);
+        return { success: true, ...accepted };
       },
-      placeLadderOrders: async (levels) => {
+      placeLadderOrders: async (levels, options) => {
         calls.push(['placeLadderOrders', levels.length]);
-        return { orders: levels.map((level, i) => ({ orderId: `rung-${i}`, ...level })), failedCount: 0 };
+        const orders = levels.map((level, i) => ({ orderId: `rung-${i}`, ...level, ladderIndex: level.index }));
+        for (const order of orders) options?.onAccepted?.({ ...order, placedAt: Date.now() });
+        return { orders, failedCount: 0 };
       },
       cancelAllEntries: async () => { calls.push('cancelAllEntries'); return 0; },
       placeTakerBuy: async (sizeUsdc) => {
