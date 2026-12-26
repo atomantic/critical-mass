@@ -31,10 +31,6 @@ const reportReloadFailure = (diagnostic, configFile) => {
 const BASE_CONFIG_FILE = path.join(__dirname, '..', '..', 'config.json');
 const EXAMPLE_CONFIG_FILE = path.join(__dirname, '..', '..', 'config.example.json');
 const getUserConfigFile = () => path.join(pathsModule.DATA_DIR, 'config.json');
-// Preserve the exported path snapshot for callers that use it as metadata;
-// file I/O below resolves the current centralized data root at call time so
-// isolated test processes can redirect user config without touching live data.
-const USER_CONFIG_FILE = getUserConfigFile();
 
 // Resolve the seed config. config.json is git-ignored (it holds the operator's
 // real allocations/capital), so a fresh clone won't have one — fall back to
@@ -310,7 +306,6 @@ const getDefaultPair = (exchange, onReloadFailed) => {
 };
 
 module.exports = {
-  USER_CONFIG_FILE,
   getUserConfigFile,
   resolveBaseConfigFile,
   LEGACY_BASE_SNAPSHOT_FILENAME,
