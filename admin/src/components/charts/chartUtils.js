@@ -9,7 +9,7 @@ export const formatHourMinute = formatTime('%H:%M')
 export const solidAxis = (color = AXIS_STROKE) => ({ stroke: color, domainFill: color, textFill: color, textStroke: color })
 
 // Compact price format for axes/charts
-export function formatPriceCompact(value) {
+function formatPriceCompact(value) {
   const absValue = Math.abs(value || 0)
   const sign = value < 0 ? '-' : ''
   if (absValue >= 1000000) return `${sign}$${(absValue / 1000000).toFixed(1)}M`

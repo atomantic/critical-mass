@@ -121,14 +121,14 @@ export function describeRegimeIntervals(intervals, endLabel = 'now') {
   return `${lead}${intervals.map(i => describeInterval(i, endLabel)).join('; ')}.`
 }
 
-export const REGIME_INTERVAL_COLUMNS = [
+const REGIME_INTERVAL_COLUMNS = [
   { key: 'mode', label: 'Regime' },
   { key: 'start', label: 'Start' },
   { key: 'end', label: 'End' },
   { key: 'duration', label: 'Duration' },
 ]
 
-export function regimeIntervalRows(intervals, endLabel = 'Now') {
+function regimeIntervalRows(intervals, endLabel = 'Now') {
   return intervals.map(i => ({
     mode: i.mode,
     start: `${formatStamp(i.start)}${i.beganBeforeWindow ? ' (clipped to window start)' : ''}`,
