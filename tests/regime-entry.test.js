@@ -291,6 +291,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
     });
     const originalOrders = positionState.pendingEntryOrders;
     const originalFallback = positionState.ladderFallbackOpened;
+    const originalEntryTime = positionState.lastEntryTime;
     live.orderExecutor.placeEntryBid = async (...args) => {
       assert.throws(
         () => args[6].onAccepted({ orderId: 'accepted', price: 99.9, assetQty: 0.1 }),
@@ -303,7 +304,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
     assert.equal(positionState.pendingEntryOrders, originalOrders);
     assert.deepEqual(positionState.pendingEntryOrders, []);
     assert.equal(positionState.ladderFallbackOpened, originalFallback);
-    assert.equal(positionState.lastEntryTime, null);
+    assert.equal(positionState.lastEntryTime, originalEntryTime);
   });
 
   it('holds every new entry while the entry lock is taken or a placement intent is unresolved', async () => {
