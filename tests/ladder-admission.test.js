@@ -106,6 +106,7 @@ describe('placeAndCommitLadder', () => {
   it('persists live rungs before verification, drops empty cancels and rolls back a failed handoff', async () => {
     const { opts, positionState } = makeFixture();
     opts.isDryRun = false;
+    opts.entryModeOverride = 'ladder';
     const snapshots = [];
     opts.saveLiveState = () => {
       const ids = positionState.pendingLadderOrders.map(rung => rung.orderId);
@@ -117,6 +118,7 @@ describe('placeAndCommitLadder', () => {
       options.onAccepted(rung);
       assert.equal(positionState.ladderActive, true);
       assert.equal(positionState.ladderPlacedAt, 123);
+      assert.equal(positionState.entryModeOverride, 'ladder');
       options.onEmptyCancel('empty');
       assert.throws(() => options.onAccepted({ ...rung, orderId: 'failed' }), /ENOSPC/);
       return { orders: [], failedCount: 2, pending: true };
@@ -128,6 +130,7 @@ describe('placeAndCommitLadder', () => {
     assert.equal(positionState.ladderActive, false);
     assert.equal(positionState.ladderPlacedAt, null);
     assert.equal(positionState.ladderLowerBound, 0);
+    assert.equal(positionState.entryModeOverride, 'reactive');
   });
 
   it('keeps a settled live rung out of the drain sweep and final pending state', async () => {

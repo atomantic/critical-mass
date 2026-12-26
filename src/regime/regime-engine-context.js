@@ -86,6 +86,7 @@
  * @property {() => number} getTakerFeeRate - Per-side fee rate a sell that crosses the book pays: configured, else the account's taker rate, else 10 bps
  * @property {() => number} getFeeRate - Per-side fee rate the fund prices with: configured, else the account's fee tier, else 10 bps
  * @property {<T>(label: string, subject: string, lookup: Promise<T>) => Promise<T|null>} lookupOrNull
+ * @property {(source: string) => boolean} [saveLiveStateGuarded]
  * @property {() => void} saveLiveState
  * @property {(body: CelestialBody) => Promise<boolean>} placeBodyTp
  * @property {(body: CelestialBody, context: string) => Promise<'cancelled'|'filled'|'unresolved'|'booked'|'booking_failed'>} cancelBodyTpForReplace

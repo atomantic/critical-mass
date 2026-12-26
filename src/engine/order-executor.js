@@ -421,10 +421,10 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       () => adapter.placeLimitBuy(productId, assetQty, bidPrice, { postOnly: true, clientOrderId }),
       {
         ...intentFor('entry_bid', 'buy', { price: bidPrice, size: assetQty, sizeUsdc, clientOrderId, ...(staleMs > 0 ? { staleMs } : {}) }),
-        onAccepted: ({ orderId }) => {
+        onAccepted: async ({ orderId }) => {
           trackPlacedEntry(orderId, { price: bidPrice, size: assetQty, sizeUsdc, staleMs });
           try {
-            options.onAccepted?.({ orderId, price: bidPrice, assetQty });
+            await options.onAccepted?.({ orderId, price: bidPrice, assetQty });
           } catch (err) {
             untrackPlacedEntry(orderId);
             throw err;
@@ -458,7 +458,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
         logger.warn(`⚠️ [${exchange}] Order ${result.orderId} was immediately cancelled by exchange`, { orderId: result.orderId });
         untrackPlacedEntry(result.orderId);
-        options.onEmptyCancel?.(result.orderId);
+        await options.onEmptyCancel?.(result.orderId);
 
         const maxRetries = config.entryMaxRetries ?? 3;
         if (retryCount < maxRetries) {
@@ -1361,12 +1361,12 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         () => adapter.placeLimitBuy(productId, level.assetQty, level.price, { postOnly: true, clientOrderId }),
         {
           ...intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
-          onAccepted: ({ orderId }) => {
+          onAccepted: async ({ orderId }) => {
             const { price, sizeUsdc, assetQty, index: ladderIndex } = level;
             const placedAt = Date.now();
             pendingOrders.set(orderId, { type: 'ladder_entry', price, size: assetQty, sizeUsdc, ladderIndex, placedAt });
             try {
-              options.onAccepted?.({ orderId, price, sizeUsdc, assetQty, ladderIndex, placedAt });
+              await options.onAccepted?.({ orderId, price, sizeUsdc, assetQty, ladderIndex, placedAt });
             } catch (err) {
               pendingOrders.delete(orderId);
               throw err;
@@ -1409,7 +1409,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
           logger.warn(`⚠️ [${exchange}] Ladder order at $${level.price} was immediately cancelled`, { orderId: result.orderId, price: level.price });
           pendingOrders.delete(result.orderId);
-          options.onEmptyCancel?.(result.orderId);
+          await options.onEmptyCancel?.(result.orderId);
           failedCount++;
           continue;
         }

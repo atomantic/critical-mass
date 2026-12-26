@@ -624,8 +624,8 @@
  * @template Accepted
  * @typedef {Object} PostOnlyBuyOptions
  * @property {() => boolean} [isAdmitted] - Checked before each dispatch
- * @property {(accepted: Accepted) => void} [onAccepted] - Persist the owner before the placement intent clears
- * @property {(orderId: string) => void} [onEmptyCancel] - Remove the owner after a confirmed empty cancellation
+ * @property {(accepted: Accepted) => void|Promise<void>} [onAccepted] - Persist the owner before the placement intent clears
+ * @property {(orderId: string) => void|Promise<void>} [onEmptyCancel] - Remove the owner after a confirmed empty cancellation
  */
 
 /** @typedef {PostOnlyBuyOptions<{orderId: string, price: number, assetQty: number}>} EntryBidOptions */

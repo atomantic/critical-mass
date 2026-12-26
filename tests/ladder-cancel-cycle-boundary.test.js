@@ -417,9 +417,11 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
       },
       executor: {
         cancelAllLadderOrders: cancel ? () => cancel(eng) : sweepBooking(() => eng, rungs),
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           placed.push(...levels);
-          return { orders: levels.map((l, i) => ({ orderId: `new-rung-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `new-rung-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });
@@ -561,9 +563,11 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
     executor.restorePendingOrder(orderId, {
       type: 'ladder_entry', price: 50000, size: 0.002, sizeUsdc: 100, ladderIndex: 0, placedAt: Date.now(),
     });
-    executor.placeLadderOrders = async (levels) => {
+    executor.placeLadderOrders = async (levels, options) => {
       placed.push(...levels);
-      return { orders: levels.map((level, i) => ({ orderId: `new-rung-${i}`, ...level })), failedCount: 0 };
+      const orders = levels.map((level, i) => ({ orderId: `new-rung-${i}`, ...level, ladderIndex: level.index, placedAt: Date.now() }));
+      for (const rung of orders) options?.onAccepted?.(rung);
+      return { orders, failedCount: 0 };
     };
     eng._test.setOrderExecutor(executor);
     eng._getPositionState().pendingLadderOrders = [{ orderId, price: 50000, sizeUsdc: 100, ladderIndex: 0 }];
@@ -622,9 +626,11 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
       },
       executor: {
         cancelAllLadderOrders: async () => ({ cancelled: 1, remainingTracked: 0, partialFills: 1, partialFillOrderIds: ['rung-z'], partialFillsCost: 50, unbookedFills: [] }),
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           placed.push(...levels);
-          return { orders: levels.map((l, i) => ({ orderId: `new-rung-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `new-rung-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });
@@ -780,11 +786,13 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
           if (hold) await hold.promise;
           return { cancelled: 1, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] };
         },
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           calls.place++;
           const hold = holdPlace.shift();
           if (hold) await hold.promise;
-          return { orders: levels.map((l, i) => ({ orderId: `new-rung-${calls.place}-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `new-rung-${calls.place}-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });
@@ -1223,10 +1231,12 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
           calls.cancel++;
           return { cancelled: 0, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] };
         },
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           // The reset gave up waiting on the ladder lock and ran mid-placement.
           await eng._test.resetCycleUnserialised();
-          return { orders: levels.map((l, i) => ({ orderId: `late-rung-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `late-rung-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });

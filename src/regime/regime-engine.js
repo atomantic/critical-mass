@@ -764,6 +764,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     placeBodyTp: (body) => placeBodyTp(body),
     cancelBodyTpForReplace: (body, context) => cancelBodyTpForReplace(body, context),
     clearDustWaitLog: (bodyId) => clearDustWaitLog(bodyId),
+    saveLiveStateGuarded: (source) => saveLiveStateGuarded(source),
   };
 
   // State persistence (dry-run + live save/load, SIGUSR1 reload, realized-P&L refresh).

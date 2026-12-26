@@ -341,7 +341,9 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
     }, {
       placeEntryBid: async (...args) => {
         placed.push(args);
-        return { success: true, orderId: 'e11', price: 99.9, assetQty: 0.5 };
+        const accepted = { orderId: 'e11', price: 99.9, assetQty: 0.5 };
+        args[6]?.onAccepted?.(accepted);
+        return { success: true, ...accepted };
       },
     });
     Object.assign(eng._getConfig(), {

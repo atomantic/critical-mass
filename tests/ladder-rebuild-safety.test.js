@@ -191,9 +191,11 @@ describe('rebuildLadderLocked — pre-cancel balance deadlock & post-cancel quot
         getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
         getPendingLadderOrders: () => [],
         cancelAllLadderOrders: async () => ({ cancelled: 2, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] }),
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           placed.push(...levels);
-          return { orders: levels.map((l, i) => ({ orderId: `new-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `new-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });
@@ -349,9 +351,11 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
           cancelCalls++;
           return { cancelled: 1, remainingTracked: 0, partialFills: 0, partialFillOrderIds: [], partialFillsCost: 0, unbookedFills: [] };
         },
-        placeLadderOrders: async (levels) => {
+        placeLadderOrders: async (levels, options) => {
           placed.push(levels);
-          return { orders: levels.map((l, i) => ({ orderId: `r-${placed.length}-${i}`, ...l })), failedCount: 0 };
+          const orders = levels.map((l, i) => ({ orderId: `r-${placed.length}-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
         },
       },
     });
@@ -765,10 +769,11 @@ describe('partial cancel failure retention (remainingTracked > 0) (#2812)', () =
           partialFillReservations: [{ orderId: partialId, filledSize: 0.5, unitCost: 100 }],
           unbookedFills: [],
         }),
-        placeLadderOrders: async (levels) => ({
-          orders: levels.map((l, i) => ({ orderId: `new-after-partial-${i}`, ...l })),
-          failedCount: 0,
-        }),
+        placeLadderOrders: async (levels, options) => {
+          const orders = levels.map((l, i) => ({ orderId: `new-after-partial-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+          for (const rung of orders) options?.onAccepted?.(rung);
+          return { orders, failedCount: 0 };
+        },
       },
     });
     const pos = eng._getPositionState();
@@ -839,7 +844,11 @@ describe('one-off entry mode from the fund page', () => {
     getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
     getPendingLadderOrders: () => [],
     cancelAllLadderOrders: async () => ({ cancelled: 0, remainingTracked: 0, unbookedFills: [] }),
-    placeLadderOrders: async (levels) => ({ orders: levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l })), failedCount: 0 }),
+    placeLadderOrders: async (levels, options) => {
+      const orders = levels.map((l, i) => ({ orderId: `one-off-${i}`, ...l, ladderIndex: l.index, placedAt: Date.now() }));
+      for (const rung of orders) options?.onAccepted?.(rung);
+      return { orders, failedCount: 0 };
+    },
   });
 
   const holdFirstBalance = ({ refuseCancel = false } = {}) => {

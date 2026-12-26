@@ -348,7 +348,7 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
  *   orderExecutor: Pick<import('../types').OrderExecutor, 'placeLadderOrders'>,
  *   cashPacing: {noteCommitted: (amount: number) => void}, logger: {info: Function}, tradeEvents: {emitTradeEvent: Function},
  *   isAdmitted: () => boolean, abandonLadderPlacedAcrossReset: (generation: number, label: string) => Promise<boolean>,
- *   abandonLadderPlacedDuringDrain: (placedOrders: Array<any>, label: string) => Promise<boolean>, saveLiveState: () => void,
+ *   abandonLadderPlacedDuringDrain: (placedOrders: Array<any>, label: string) => Promise<boolean>, saveLiveState: () => void, saveCancellation?: (source: string) => boolean,
  *   label: string, logPrefix: string, placedPrefix: string, retainPendingOrders?: boolean, entryModeOverride?: 'ladder'|'reactive'|null, manual?: boolean, isDryRun?: boolean,
  * }} options
  * @returns {Promise<{status: 'placed'|'abandoned_reset'|'abandoned_drain'|'not_admitted'|'empty_orders', result: {orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean}, message?: string}>}
@@ -356,36 +356,48 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
 const placeAndCommitLadder = async ({
   exchange, ctx, ladder, ladderCalculator, orderExecutor, cashPacing, logger, tradeEvents, isAdmitted,
   abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-  label, logPrefix, placedPrefix, retainPendingOrders = false, entryModeOverride, manual = false, isDryRun = false,
+  label, logPrefix, placedPrefix, retainPendingOrders = false, entryModeOverride, manual = false, isDryRun = false, saveCancellation,
 }) => {
   logger.info(`📊 [${exchange}] ${logPrefix}: ${ladderCalculator.getSummary(ladder)}`);
   const generationAtPlace = ctx.cycleResetGeneration;
   const { positionState } = ctx;
+  const previousOverride = positionState.entryModeOverride;
+  let acceptedRungs = 0;
   const liveOwnership = {
     onAccepted: (/** @type {import('../types').AcceptedLadderRung} */ rung) => {
-      const { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound } = positionState;
+      const { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound, entryModeOverride: priorMode } = positionState;
       positionState.pendingLadderOrders = [...(pendingLadderOrders ?? []), rung];
       positionState.ladderActive = true;
       positionState.ladderPlacedAt = rung.placedAt;
       positionState.ladderLowerBound = ladder.lowerBound;
+      if (entryModeOverride !== undefined && ctx.cycleResetGeneration === generationAtPlace) {
+        positionState.entryModeOverride = entryModeOverride;
+      }
       try {
         saveLiveState();
+        acceptedRungs++;
       } catch (err) {
-        Object.assign(positionState, { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound });
+        Object.assign(positionState, { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound, entryModeOverride: priorMode });
         throw err;
       }
     },
     onEmptyCancel: (/** @type {string} */ orderId) => {
       const orders = positionState.pendingLadderOrders ?? [];
       const remaining = orders.filter(order => order.orderId !== orderId);
-      if (remaining.length === orders.length) return;
+      acceptedRungs--;
+      const restoreOverride = acceptedRungs === 0 && entryModeOverride !== undefined
+        && ctx.cycleResetGeneration === generationAtPlace && positionState.entryModeOverride === entryModeOverride;
+      if (restoreOverride) positionState.entryModeOverride = previousOverride;
       positionState.pendingLadderOrders = remaining;
-      if (remaining.length === 0 && !(positionState.totalAsset > 0)) {
+      if (orders.length > 0 && remaining.length === 0 && !(positionState.totalAsset > 0)) {
         positionState.ladderActive = false;
         positionState.ladderPlacedAt = null;
         positionState.ladderLowerBound = 0;
       }
-      saveLiveState();
+      // The guarded save reports disk failures. The periodic state writer
+      // retries the current state, which already excludes the terminal order.
+      if (saveCancellation) saveCancellation('post-only-ladder-cancel');
+      else saveLiveState();
     },
   };
   const result = await orderExecutor.placeLadderOrders(ladder.levels, { isAdmitted, ...(!isDryRun && liveOwnership) });
@@ -409,7 +421,7 @@ const placeAndCommitLadder = async ({
     positionState.pendingLadderOrders = [...retained, ...result.orders];
   }
   cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
-  if (entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
+  if (isDryRun && entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
 
   const message = `${placedPrefix}: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
   logger.info(`📊 [${exchange}] ${message}`);

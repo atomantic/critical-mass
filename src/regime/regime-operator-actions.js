@@ -56,7 +56,7 @@ const {
  * @typedef {Pick<FundContext, 'exchange'|'pair'|'productId'|'baseCurrency'|'fundLabel'|'logger'|
  *   'positionState'|'marketState'|'fillLedger'|'engineLocks'|'pendingMergeTpOrders'|'tpPlacementInFlight'|
  *   'isRunning'|'cycleResetGeneration'|'getPriceIncrement'|
- *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'> & {
+ *   'lookupOrNull'|'cancelBodyTpForReplace'|'placeBodyTp'|'saveLiveState'|'saveLiveStateGuarded'> & {
  *   config: FundContext['config'],
  *   isDryRun?: boolean,
  *   macroRegime?: FundContext['macroRegime'],
@@ -1515,7 +1515,7 @@ const createOperatorActions = ({
       exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
       cashPacing, logger, tradeEvents, isAdmitted,
       abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-      isDryRun: ctx.isDryRun, label: 'Ladder rebuild', logPrefix: 'Rebuilding ladder', placedPrefix: 'Ladder rebuilt',
+      isDryRun: ctx.isDryRun, saveCancellation: ctx.saveLiveStateGuarded, label: 'Ladder rebuild', logPrefix: 'Rebuilding ladder', placedPrefix: 'Ladder rebuilt',
       retainPendingOrders: true,
       entryModeOverride: config.entryMode === 'ladder' ? null : 'ladder',
       manual: true,

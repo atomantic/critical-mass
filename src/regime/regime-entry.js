@@ -81,7 +81,7 @@ const CAP_ALERT_LABELS = {
  *   'cancelAllEntries'|'getPendingEntries'|'placeTakerBuy'|'getLowestBodyTpPrice'>} EntryExecutor
  * @typedef {{orderId: string, price: number, assetQty: number}} AcceptedEntry
  * @typedef {Pick<FundContext, 'exchange'|'productId'|'isDryRun'|'config'|'logger'|'positionState'|
- *   'marketState'|'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'fillLedger'|
+ *   'marketState'|'engineLocks'|'getPriceIncrement'|'lookupOrNull'|'saveLiveState'|'saveLiveStateGuarded'|'fillLedger'|
  *   'macroRegime'|'cycleResetGeneration'|'flashCancelSweep'|'tpPlacementInFlight'> & {
  *   getAdapter: () => {getAccountBalance: (currency: string) => Promise<{available: number}>},
  *   getOrderExecutor: () => EntryExecutor,
@@ -494,7 +494,7 @@ const createEntryEvaluator = ({
           exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
           cashPacing, logger, tradeEvents, isAdmitted,
           abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
-          isDryRun, label: 'Ladder placement', logPrefix: 'Building ladder', placedPrefix: 'Ladder placed',
+          isDryRun, saveCancellation: ctx.saveLiveStateGuarded, label: 'Ladder placement', logPrefix: 'Building ladder', placedPrefix: 'Ladder placed',
         });
         if (placement.status === 'not_admitted') {
           logger.info(`🚦 [${exchange}] Ladder not placed — ${ENTRY_NOT_ADMITTED}`);
@@ -875,12 +875,13 @@ const createEntryEvaluator = ({
       onEmptyCancel: (/** @type {string} */ orderId) => {
         const orders = positionState.pendingEntryOrders ?? [];
         const remaining = orders.filter(order => order.orderId !== orderId);
-        if (remaining.length === orders.length) return;
         positionState.pendingEntryOrders = remaining;
         if (opensPosition && remaining.length === 0 && !(positionState.totalAsset > 0)) {
           positionState.ladderFallbackOpened = false;
         }
-        saveLiveState();
+        // Keep the terminal removal in memory for the periodic save if this write fails.
+        if (ctx.saveLiveStateGuarded) ctx.saveLiveStateGuarded('post-only-entry-cancel');
+        else saveLiveState();
       },
     };
 
