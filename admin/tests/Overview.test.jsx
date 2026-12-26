@@ -8,18 +8,39 @@ import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
+import * as deriveEntryBlockModule from '../src/utils/deriveEntryBlock.mjs'
+
+const renderCounts = vi.hoisted(() => ({ links: {}, toolbar: 0 }))
 
 let socket
-beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
+beforeEach(() => {
+  socket = fakeRealtime({ shared: true, startConnected: true })
+  renderCounts.links = {}
+  renderCounts.toolbar = 0
+  localStorage.clear()
+  window.history.replaceState({}, '', '/')
+})
 const emit = (event, data) => socket.emit(event, data)
 const pushStatus = (value, exchange = 'coinbase', pair = 'BTC-USDC') =>
   emit('regime:status', { exchange, pair, status: value })
 vi.mock('../src/lib/router', () => ({
-  Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
+  Link: ({ to, children, ...props }) => {
+    renderCounts.links[to] = (renderCounts.links[to] || 0) + 1
+    return <a href={to} {...props}>{children}</a>
+  },
 }))
 vi.mock('../src/lib/routerContext', async (importOriginal) => ({ ...await importOriginal(), useNavigate: () => vi.fn() }))
 vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
-vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
+vi.mock('../src/components/ui/SegmentedControl', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    default: (props) => {
+      renderCounts.toolbar += 1
+      return actual.default(props)
+    },
+  }
+})
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
   default: ({ celestial, pendingOrders, livePrice, compact }) => {
@@ -72,6 +93,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })
@@ -907,3 +929,93 @@ it('renders offline fund cards with formatted exchange names, icon badges, guida
   expect(within(card).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/config')
   expect(within(card).getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/cryptocom/CRO_USD/logs')
 })
+
+describe('Overview 1 Hz tick memoization and layout read isolation', () => {
+  it('skips unchanged rows, closed cards, toolbar renders, and overflow layout reads on a single-fund tick in Table view', async () => {
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    window.history.replaceState({}, '', '/?view=table')
+
+    const funds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'gemini', pair: 'ETH-USDC' },
+      { name: 'coinbase', pair: 'BTC-EUR' },
+    ]
+    replyToApi.mockImplementation(async (url) => {
+      if (url.includes('BTC-EUR')) {
+        return Response.json({
+          status: {
+            ...status(0, 42),
+            isRunning: false,
+            lifecycle: { lifecycle: 'closed' },
+            health: { mode: 'STOPPED' },
+            position: { totalAsset: 0, totalCostBasis: 0, realizedPnL: 42, cyclesCompleted: 5 },
+          },
+        })
+      }
+      if (url.includes('/gemini/')) {
+        return Response.json({ status: status(900, 90) })
+      }
+      return Response.json({ status: status(100, 7) })
+    })
+
+    const deriveSpy = vi.spyOn(deriveEntryBlockModule, 'deriveEntryBlock')
+    renderOverview(funds)
+
+    const tableRegion = await screen.findByRole('region', { name: 'Active funds comparison table' })
+    await within(tableRegion).findByText('$100.00')
+    await within(tableRegion).findByText('$900.00')
+    await screen.findByRole('heading', { name: 'Closed Funds' })
+
+    // Instrument ScrollableTableRegion layout metric getters to detect forced layout reads
+    let layoutReads = 0
+    for (const [prop, val] of [
+      ['scrollWidth', 900],
+      ['clientWidth', 600],
+      ['scrollHeight', 200],
+      ['clientHeight', 200],
+    ]) {
+      Object.defineProperty(tableRegion, prop, {
+        configurable: true,
+        get() {
+          layoutReads += 1
+          return val
+        },
+      })
+    }
+
+    const beforeLinks = { ...renderCounts.links }
+    const beforeToolbar = renderCounts.toolbar
+    deriveSpy.mockClear()
+    layoutReads = 0
+
+    vi.useFakeTimers()
+    act(() => {
+      pushStatus(status(125, 9), 'coinbase', 'BTC-USDC')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    // Updated value is rendered for the ticking fund
+    expect(within(tableRegion).getByText('$125.00')).toBeTruthy()
+
+    // Only 1 card projection was recomputed
+    expect(deriveSpy).toHaveBeenCalledTimes(1)
+
+    // Only the ticking fund's row re-rendered; unchanged active row and closed card skipped
+    expect(renderCounts.links['/coinbase/BTC-USDC']).toBe(beforeLinks['/coinbase/BTC-USDC'] + 1)
+    expect(renderCounts.links['/gemini/ETH-USDC']).toBe(beforeLinks['/gemini/ETH-USDC'])
+    expect(renderCounts.links['/coinbase/BTC-EUR']).toBe(beforeLinks['/coinbase/BTC-EUR'])
+
+    // Toolbar skipped re-rendering because triageCounts and activeExchanges were unchanged
+    expect(renderCounts.toolbar).toBe(beforeToolbar)
+
+    // ScrollableTableRegion performed zero layout reads on the 1 Hz tick
+    expect(layoutReads).toBe(0)
+  })
+})
+

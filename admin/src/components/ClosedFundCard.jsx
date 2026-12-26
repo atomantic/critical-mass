@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { quoteFormatters } from '../utils/format.mjs'
 import { Link } from '../lib/router'
 import { plural } from '../utils/plural.mjs'
@@ -7,7 +8,7 @@ import { formatExchangeName } from './exchangeStyles'
 
 // Closed fund summary link. Flex-wrap + min-w-0/break-words keep identity and
 // result summary inside the card at any container width.
-function ClosedFundCard({ card, icon, iconClass }) {
+const ClosedFundCard = memo(function ClosedFundCard({ card, icon, iconClass }) {
   const { formatMoney } = quoteFormatters(card.quoteCurrency)
   return (
     <Link
@@ -35,6 +36,6 @@ function ClosedFundCard({ card, icon, iconClass }) {
       </div>
     </Link>
   )
-}
+})
 
 export default ClosedFundCard

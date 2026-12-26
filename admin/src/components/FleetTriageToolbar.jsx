@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import Button from './ui/Button'
 import SegmentedControl from './ui/SegmentedControl'
 import { formatExchangeName } from './exchangeStyles'
@@ -8,7 +9,7 @@ const VIEW_OPTIONS = [
   { value: 'table', label: 'Table' },
 ]
 
-export default function FleetTriageToolbar({
+const FleetTriageToolbar = memo(function FleetTriageToolbar({
   triageFilter,
   onTriageFilterChange,
   triageCounts,
@@ -115,4 +116,6 @@ export default function FleetTriageToolbar({
       </div>
     </section>
   )
-}
+})
+
+export default FleetTriageToolbar

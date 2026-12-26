@@ -11,7 +11,7 @@ import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
 import EmptyState from './ui/EmptyState'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
-import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useRef } from 'react'
+import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
@@ -124,7 +124,7 @@ const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualiza
 
 // Each keyed observer can settle independently while Overview derives totals
 // and closed/active grouping from the current list of funds.
-function ObserveFundStatus({ fund, report, forget }) {
+const ObserveFundStatus = memo(function ObserveFundStatus({ fund, report, forget }) {
   const key = fundKey(fund)
   const { status, loading, error, stale, priceStale, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
   const lastSocketStatus = useRef(null)
@@ -135,6 +135,134 @@ function ObserveFundStatus({ fund, report, forget }) {
     report(key, { status, loading, error, stale, priceStale, reload }, fromSocket)
   }, [report, key, status, loading, error, stale, priceStale, reload, socketStatus])
   return null
+})
+
+function buildFundCard(ex, snapshot, key) {
+  const status = snapshot?.status
+  const hasSnapshot = Boolean(status)
+  const isStale = Boolean(snapshot?.stale)
+  // Price taken from the last fill: the fund is still counted in totals.
+  const priceStale = !isStale && Boolean(snapshot?.priceStale)
+  const probeFailed = Boolean(snapshot?.error && hasSnapshot)
+  const statusUnavailable = Boolean(snapshot?.error && !hasSnapshot)
+  const statusPending = !snapshot || snapshot.loading
+  const pair = ex.pair || ex.productId || 'BTC-USDC'
+  const baseCurrency = getBaseCurrency(ex.productId || pair)
+  const quoteCurrency = getQuoteCurrency(ex.productId || pair)
+  const position = status?.position
+  const market = status?.market
+  const apy = status?.apy
+  const regime = status?.regime
+  const health = status?.health
+  const celestial = status?.celestial
+  const isRunning = !probeFailed && status?.isRunning === true
+  const isDryRun = status?.isDryRun ?? false
+  const engineDown = probeFailed || Boolean(status?.engineDown)
+  const lifecycle = status?.lifecycle?.lifecycle || ex.lifecycle || 'active'
+
+  const lastPrice = market?.lastPrice ?? 0
+
+  // Position asset qty (syncPositionState already sums body assets into totalAsset)
+  const totalAssetQty = position?.totalAsset ?? 0
+  const totalAssetCostBasis = position?.totalCostBasis ?? 0
+  // Total capital deployed including pending orders (for Capital widget)
+  const totalCostBasis = apy?.deployedInPosition ?? totalAssetCostBasis
+  // The server values the held position once (engine tick or stopped-fund status)
+  const unrealizedPnL = position?.unrealizedPnL ?? 0
+  const unrealizedPriceUnknown = totalAssetQty > 0 && (Boolean(apy?.priceUnknown) || !(lastPrice > 0))
+  const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
+
+  const realizedUsdcPnL = apy?.realizedReturn ?? 0
+  const realizedAssetPnL = position?.realizedAssetPnL ?? 0
+  const reservesValue = apy?.reservesValue ?? 0
+  const realizedPnL = realizedUsdcPnL + reservesValue
+  const totalReturn = apy?.totalReturn ?? 0
+  const priceUnknown = Boolean(apy?.priceUnknown)
+  const reservesPriceUnknown = priceUnknown && realizedAssetPnL !== 0
+  const availableCapital = apy?.availableCapital ?? 0
+  // eslint-disable-next-line no-restricted-syntax -- the fund cap falling back to the apy total, not a regime default
+  const maxUsdcDeployed = status?.config?.maxUsdcDeployed ?? apy?.maxUsdcDeployed ?? 0
+  const overMax = maxUsdcDeployed > 0 ? Math.max(0, totalCostBasis - maxUsdcDeployed) : 0
+  const estimatedApy = apy?.estimatedApy ?? 0
+  const capitalBasis = apy?.capitalBasis ?? 0
+  // Time-weighted principal when deposits/withdrawals were recorded (matches the server APY denominator)
+  const returnBasis = apy?.averageCapital || capitalBasis
+  const elapsedDays = apy?.elapsedDays ?? 0
+  const cyclesPerDay = apy?.cyclesPerDay ?? 0
+  const projectionReady = apy != null && (apy.projectionReady ?? elapsedDays >= 1)
+  const estimatedDailyUsdc = apy?.estimatedDailyUsdc ?? 0
+  const estimatedDailyAsset = apy?.estimatedDailyAsset ?? 0
+  const totalLiquidValuePercent = !reservesPriceUnknown && returnBasis > 0 ? 100 * realizedPnL / returnBasis : null
+  const engineStartTime = apy?.engineStartTime
+  const cycleBuys = position?.cycleBuys ?? 0
+  const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
+  const cyclesCompleted = position?.cyclesCompleted ?? 0
+  const bodiesActive = celestial?.bodiesActive ?? 0
+  const tierSummary = celestial?.tierSummary || ''
+  const regimeMode = regime?.mode || (status?.config?.regimeMode) || null
+  const healthMode = probeFailed ? 'ENGINE_DOWN' : health?.mode || 'STOPPED'
+
+  const expectedCycleGain = celestial?.expectedGainAtTarget ?? 0
+
+  return {
+    exchange: ex.name,
+    pair,
+    key,
+    status,
+    hasSnapshot,
+    statusUnavailable,
+    statusPending,
+    stale: isStale,
+    priceStale,
+    probeFailed,
+    baseCurrency,
+    quoteCurrency,
+    isRunning,
+    isDryRun,
+    engineDown,
+    lifecycle,
+    healthMode,
+    regimeMode,
+    entryBlock: isStale ? null : deriveEntryBlock(status),
+    hasLedgerGap: !isStale && status?.positionCoverage?.hasLedgerGap === true,
+    lastPrice,
+    totalAssetQty,
+    totalCostBasis,
+    availableCapital,
+    overMax,
+    unrealizedPnL,
+    unrealizedPriceUnknown,
+    unrealizedPct,
+    expectedCycleGain,
+    realizedPnL,
+    realizedUsdcPnL,
+    totalReturn,
+    reservesValue,
+    priceUnknown,
+    reservesPriceUnknown,
+    estimatedApy,
+    capitalBasis,
+    returnBasis,
+    elapsedDays,
+    cyclesPerDay,
+    projectionReady,
+    isApyClamped: Boolean(apy?.isApyClamped),
+    apyBasis: apy?.apyBasis,
+    estimatedDailyUsdc,
+    estimatedDailyAsset,
+    totalLiquidValuePercent,
+    realizedAssetPnL,
+    engineStartTime,
+    cycleBuys,
+    maxCycleBuys,
+    cyclesCompleted,
+    bodiesActive,
+    tierSummary,
+    celestial,
+    pendingOrders: status?.pendingOrders,
+    totalAssetCostBasis,
+    maxUsdcDeployed,
+  }
 }
 
 function SummaryBarSkeleton() {
@@ -271,14 +399,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, [])
 
   const retryFund = useCallback(key => snapshotMapRef.current[key]?.reload(), [])
-  const reloadStatuses = (list, options) => {
+  const reloadStatuses = useCallback((list, options) => {
     lastStatusRefresh.current = Date.now()
-    for (const ex of list) snapshotMap[fundKey(ex)]?.reload(options)
-  }
-  const load = async () => {
+    for (const ex of list) snapshotMapRef.current[fundKey(ex)]?.reload(options)
+  }, [])
+  const load = useCallback(async () => {
     const refreshed = await refreshFunds()
     if (refreshed) reloadStatuses(refreshed, { replace: true })
-  }
+  }, [refreshFunds, reloadStatuses])
 
   const reconcileStatuses = useEffectEvent(() => {
     if (fundsLoaded && exchanges.length) reloadStatuses(exchanges)
@@ -325,158 +453,115 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     }
   }, [])
 
-  // Build card data from exchanges + statuses
-  const cards = exchanges.map(ex => {
-    const key = fundKey(ex)
-    const snapshot = snapshotMap[key]
-    const status = snapshot?.status
-    const hasSnapshot = Boolean(status)
-    const isStale = Boolean(snapshot?.stale)
-    // Price taken from the last fill: the fund is still counted in totals.
-    const priceStale = !isStale && Boolean(snapshot?.priceStale)
-    const probeFailed = Boolean(snapshot?.error && hasSnapshot)
-    const statusUnavailable = Boolean(snapshot?.error && !hasSnapshot)
-    const statusPending = !snapshot || snapshot.loading
-    const pair = ex.pair || ex.productId || 'BTC-USDC'
-    const baseCurrency = getBaseCurrency(ex.productId || pair)
-    const quoteCurrency = getQuoteCurrency(ex.productId || pair)
-    const position = status?.position
-    const market = status?.market
-    const apy = status?.apy
-    const regime = status?.regime
-    const health = status?.health
-    const celestial = status?.celestial
-    const isRunning = !probeFailed && status?.isRunning === true
-    const isDryRun = status?.isDryRun ?? false
-    const engineDown = probeFailed || Boolean(status?.engineDown)
-    const lifecycle = status?.lifecycle?.lifecycle || ex.lifecycle || 'active'
+  // Build card data from exchanges + statuses, caching per-fund projections by (fund, snapshot).
+  const cardCacheRef = useRef(new Map())
+  const cards = useMemo(() => {
+    const prevCache = cardCacheRef.current
+    const nextCache = new Map()
+    const nextCards = exchanges.map((ex) => {
+      const key = fundKey(ex)
+      const snapshot = snapshotMap[key]
+      const cached = prevCache.get(key)
+      if (cached && cached.fund === ex && cached.snapshot === snapshot) {
+        nextCache.set(key, cached)
+        return cached.card
+      }
+      const card = buildFundCard(ex, snapshot, key)
+      nextCache.set(key, { fund: ex, snapshot, card })
+      return card
+    })
+    cardCacheRef.current = nextCache
+    return nextCards
+  }, [exchanges, snapshotMap])
 
-    const lastPrice = market?.lastPrice ?? 0
-
-    // Position asset qty (syncPositionState already sums body assets into totalAsset)
-    const totalAssetQty = position?.totalAsset ?? 0
-    const totalAssetCostBasis = position?.totalCostBasis ?? 0
-    // Total capital deployed including pending orders (for Capital widget)
-    const totalCostBasis = apy?.deployedInPosition ?? totalAssetCostBasis
-    // The server values the held position once (engine tick or stopped-fund status)
-    const unrealizedPnL = position?.unrealizedPnL ?? 0
-    const unrealizedPriceUnknown = totalAssetQty > 0 && (Boolean(apy?.priceUnknown) || !(lastPrice > 0))
-    const unrealizedPct = totalAssetCostBasis > 0 ? (unrealizedPnL / totalAssetCostBasis) * 100 : 0
-
-    const realizedUsdcPnL = apy?.realizedReturn ?? 0
-    const realizedAssetPnL = position?.realizedAssetPnL ?? 0
-    const reservesValue = apy?.reservesValue ?? 0
-    const realizedPnL = realizedUsdcPnL + reservesValue
-    const totalReturn = apy?.totalReturn ?? 0
-    const priceUnknown = Boolean(apy?.priceUnknown)
-    const reservesPriceUnknown = priceUnknown && realizedAssetPnL !== 0
-    const availableCapital = apy?.availableCapital ?? 0
-    // eslint-disable-next-line no-restricted-syntax -- the fund cap falling back to the apy total, not a regime default
-    const maxUsdcDeployed = status?.config?.maxUsdcDeployed ?? apy?.maxUsdcDeployed ?? 0
-    const overMax = maxUsdcDeployed > 0 ? Math.max(0, totalCostBasis - maxUsdcDeployed) : 0
-    const estimatedApy = apy?.estimatedApy ?? 0
-    const capitalBasis = apy?.capitalBasis ?? 0
-    // Time-weighted principal when deposits/withdrawals were recorded (matches the server APY denominator)
-    const returnBasis = apy?.averageCapital || capitalBasis
-    const elapsedDays = apy?.elapsedDays ?? 0
-    const cyclesPerDay = apy?.cyclesPerDay ?? 0
-    const projectionReady = apy != null && (apy.projectionReady ?? elapsedDays >= 1)
-    const estimatedDailyUsdc = apy?.estimatedDailyUsdc ?? 0
-    const estimatedDailyAsset = apy?.estimatedDailyAsset ?? 0
-    const totalLiquidValuePercent = !reservesPriceUnknown && returnBasis > 0 ? 100 * realizedPnL / returnBasis : null
-    const engineStartTime = apy?.engineStartTime
-    const cycleBuys = position?.cycleBuys ?? 0
-    const maxCycleBuys = fieldValue(status?.config, 'maxCycleBuys')
-    const cyclesCompleted = position?.cyclesCompleted ?? 0
-    const bodiesActive = celestial?.bodiesActive ?? 0
-    const tierSummary = celestial?.tierSummary || ''
-    const regimeMode = regime?.mode || (status?.config?.regimeMode) || null
-    const healthMode = probeFailed ? 'ENGINE_DOWN' : health?.mode || 'STOPPED'
-
-    const expectedCycleGain = celestial?.expectedGainAtTarget ?? 0
-
-    return {
-      exchange: ex.name,
-      pair,
-      key,
-      status,
-      hasSnapshot,
-      statusUnavailable,
-      statusPending,
-      stale: isStale,
-      priceStale,
-      probeFailed,
-      baseCurrency,
-      quoteCurrency,
-      isRunning,
-      isDryRun,
-      engineDown,
-      lifecycle,
-      healthMode,
-      regimeMode,
-      entryBlock: isStale ? null : deriveEntryBlock(status),
-      hasLedgerGap: !isStale && status?.positionCoverage?.hasLedgerGap === true,
-      lastPrice,
-      totalAssetQty,
-      totalCostBasis,
-      availableCapital,
-      overMax,
-      unrealizedPnL,
-      unrealizedPriceUnknown,
-      unrealizedPct,
-      expectedCycleGain,
-      realizedPnL,
-      realizedUsdcPnL,
-      totalReturn,
-      reservesValue,
-      priceUnknown,
-      reservesPriceUnknown,
-      estimatedApy,
-      capitalBasis,
-      returnBasis,
-      elapsedDays,
-      cyclesPerDay,
-      projectionReady,
-      isApyClamped: Boolean(apy?.isApyClamped),
-      apyBasis: apy?.apyBasis,
-      estimatedDailyUsdc,
-      estimatedDailyAsset,
-      totalLiquidValuePercent,
-      realizedAssetPnL,
-      engineStartTime,
-      cycleBuys,
-      maxCycleBuys,
-      cyclesCompleted,
-      bodiesActive,
-      tierSummary,
-      celestial,
-      pendingOrders: status?.pendingOrders,
-      totalAssetCostBasis,
-      maxUsdcDeployed,
+  // Aggregate summary and derived fleet collections
+  const {
+    availableCards,
+    unavailableCount,
+    pendingCount,
+    closedCards,
+    activeCards,
+  } = useMemo(() => {
+    const available = []
+    const closed = []
+    const active = []
+    let unavailable = 0
+    let pending = 0
+    for (const c of cards) {
+      if (!c.statusPending && !c.statusUnavailable && !c.stale) available.push(c)
+      if (c.statusUnavailable || c.stale) unavailable += 1
+      if (c.statusPending) pending += 1
+      if (c.lifecycle === 'closed' && !c.statusPending && !c.statusUnavailable) {
+        closed.push(c)
+      } else {
+        active.push(c)
+      }
     }
-  })
+    return {
+      availableCards: available,
+      unavailableCount: unavailable,
+      pendingCount: pending,
+      closedCards: closed,
+      activeCards: active,
+    }
+  }, [cards])
 
-  // Aggregate summary
-  const availableCards = cards.filter(c => !c.statusPending && !c.statusUnavailable && !c.stale)
-  const unavailableCount = cards.filter(c => c.statusUnavailable || c.stale).length
-  const pendingCount = cards.filter(c => c.statusPending).length
-  const closedCards = cards.filter(c => c.lifecycle === 'closed' && !c.statusPending && !c.statusUnavailable)
-  const activeCards = cards.filter(c => c.lifecycle !== 'closed' || c.statusPending || c.statusUnavailable)
-  const activeExchanges = getActiveExchanges(activeCards)
-  const exchangeFilteredCards = exchangeFilter === 'all'
-    ? activeCards
-    : activeCards.filter(c => c.exchange === exchangeFilter)
-  const triageCounts = countTriageBuckets(exchangeFilteredCards)
-  const visibleActiveCards = sortFleetCards(
-    exchangeFilteredCards.filter(c => matchesTriageFilter(c, triageFilter)),
+  const activeExchangesRef = useRef([])
+  const activeExchanges = useMemo(() => {
+    const next = getActiveExchanges(activeCards)
+    const prev = activeExchangesRef.current
+    if (prev.length === next.length && prev.every((ex, i) => ex === next[i])) {
+      return prev
+    }
+    activeExchangesRef.current = next
+    return next
+  }, [activeCards])
+
+  const exchangeFilteredCards = useMemo(() => (
+    exchangeFilter === 'all'
+      ? activeCards
+      : activeCards.filter(c => c.exchange === exchangeFilter)
+  ), [activeCards, exchangeFilter])
+
+  const triageCountsRef = useRef(null)
+  const triageCounts = useMemo(() => {
+    const next = countTriageBuckets(exchangeFilteredCards)
+    const prev = triageCountsRef.current
+    if (
+      prev &&
+      prev.all === next.all &&
+      prev.attention === next.attention &&
+      prev.degraded === next.degraded &&
+      prev.blocked === next.blocked &&
+      prev.ledgerGap === next.ledgerGap
+    ) {
+      return prev
+    }
+    triageCountsRef.current = next
+    return next
+  }, [exchangeFilteredCards])
+
+  const visibleActiveCards = useMemo(() => sortFleetCards(
+    triageFilter === 'all'
+      ? exchangeFilteredCards
+      : exchangeFilteredCards.filter(c => matchesTriageFilter(c, triageFilter)),
     sortField,
     sortDir,
-  )
-  const cardsByQuote = availableCards.reduce((groups, card) => {
-    const { quoteLabel } = quoteFormatters(card.quoteCurrency)
-    return groups.set(quoteLabel, [...(groups.get(quoteLabel) ?? []), card])
-  }, new Map())
-  const quoteGroups = [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
+  ), [exchangeFilteredCards, triageFilter, sortField, sortDir])
+
+  const quoteGroups = useMemo(() => {
+    const cardsByQuote = new Map()
+    for (const card of availableCards) {
+      const { quoteLabel } = quoteFormatters(card.quoteCurrency)
+      let group = cardsByQuote.get(quoteLabel)
+      if (!group) {
+        group = []
+        cardsByQuote.set(quoteLabel, group)
+      }
+      group.push(card)
+    }
+    return [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
+  }, [availableCards])
   const mixed = quoteGroups.length > 1
 
   if (!fundsLoaded && !fundsError) {
