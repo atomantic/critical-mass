@@ -188,9 +188,9 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
 
   return (
     <Card>
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h2 className="text-sm font-medium text-gray-400">Filled Orders</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {!isDryRun && (fillAggregates?.fillCount || liveFills?.length) > 0 && (
             <Button
               type="button"
@@ -218,7 +218,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             value={fillSearchId}
             onChange={e => setFillSearchId(e.target.value)}
             placeholder="Filter by ID…"
-            className={`${inputClassName('compact')} w-36`}
+            className={`${inputClassName('compact')} w-full sm:w-36`}
           />
         </div>
       </div>
