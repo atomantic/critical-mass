@@ -37,10 +37,17 @@ const settle = async (rounds = 3) => {
 const useVirtualClock = (t, { now = DEFAULT_NOW, stepMs = DEFAULT_STEP_MS, maxMs = DEFAULT_MAX_MS } = {}) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
 
-  /** Move virtual time forward by `ms`, letting promise chains settle after each step. */
-  const advance = async (ms) => {
-    for (let left = ms; left > 0; left -= stepMs) {
-      t.mock.timers.tick(Math.min(stepMs, left));
+  /**
+   * Move virtual time forward by `ms`, letting promise chains settle after each step.
+   * @param {number} ms
+   * @param {number} [step]
+   */
+  const advance = async (ms, step = stepMs) => {
+    if (!Number.isSafeInteger(step) || step <= 0) {
+      throw new RangeError(`virtual clock: step must be a positive safe integer (got ${step})`);
+    }
+    for (let left = ms; left > 0; left -= step) {
+      t.mock.timers.tick(Math.min(step, left));
       await settle();
     }
   };
@@ -62,7 +69,13 @@ const useVirtualClock = (t, { now = DEFAULT_NOW, stepMs = DEFAULT_STEP_MS, maxMs
     return outcome.value;
   };
 
-  return { advance, run, now: () => Date.now() };
+  /** Reset mocked timers and Date to `nextNow`, clearing any pending timers. */
+  const reset = (nextNow = now) => {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: nextNow });
+  };
+
+  return { advance, run, reset, now: () => Date.now() };
 };
 
 /**

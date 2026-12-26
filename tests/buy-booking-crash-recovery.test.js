@@ -63,7 +63,7 @@ const openFund = (book, onAccepted = (_order) => {}) => {
 /**
  * A running fund whose files and exchange book can be copied at every durable
  * write and every accepted order.
- * @returns {{engine: any, position: any, killPoints: {label: string, root: string, book: any[]}[], startCopying: () => void, close: () => void}}
+ * @returns {{engine: any, position: any, killPoints: {label: string, root: string, book: any[], at: number}[], startCopying: () => void, close: () => void}}
  */
 const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
   const liveRoot = path.join(isolated.root, name, 'live');
@@ -79,7 +79,7 @@ const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
     if (fs.existsSync(intents)) {
       fs.writeFileSync(intents, fs.readFileSync(intents, 'utf8').replace(/("instanceId":\s*")[^"]*/g, '$1dead-process'));
     }
-    killPoints.push({ label, root, book: structuredClone(book) });
+    killPoints.push({ label, root, book: structuredClone(book), at: Date.now() });
   };
   const { engine, position } = openFund(book, (order) => {
     onAccepted(order);
@@ -109,8 +109,9 @@ const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
  * Book `passes` in order and copy the fund at every kill point
  * of the last pass.
  */
-const bookAndCopyAtEveryStep = async (name, book, passes) => {
+const bookAndCopyAtEveryStep = async (name, book, passes, { clock = null } = {}) => {
   const { engine, position, killPoints, startCopying, close } = openFundToKill(name, book);
+  const finish = (promise) => (clock ? clock.run(promise) : promise);
   for (const [index, { order, size }] of passes.entries()) {
     if (!position.pendingEntryOrders?.some((e) => e.orderId === order.orderId)) {
       position.pendingEntryOrders = [...(position.pendingEntryOrders || []), {
@@ -120,7 +121,7 @@ const bookAndCopyAtEveryStep = async (name, book, passes) => {
     engine._test.saveLiveStateGuarded('seed');
     fillOrder(order, size);
     if (index === passes.length - 1) startCopying();
-    await engine._test.handleOrderFill({ ...statusOf(order), side: 'buy', isPartialFill: order.status === 'OPEN' });
+    await finish(engine._test.handleOrderFill({ ...statusOf(order), side: 'buy', isPartialFill: order.status === 'OPEN' }));
   }
   close();
   return { killPoints, position };
@@ -132,7 +133,8 @@ const bookAndCopyAtEveryStep = async (name, book, passes) => {
  * passes cover; otherwise only the date moves. `tick` runs once the fund is
  * started and after every pass, as price updates would.
  */
-const restart = async ({ root, book }, { clock = null, tick = async (_engine) => {} } = {}) => {
+const restart = async ({ root, book, at }, { clock = null, tick = async (_engine) => {} } = {}) => {
+  if (clock && at != null) clock.reset(at + 1_000);
   dataRoot = root;
   const { engine, position } = openFund(book);
   const finish = (promise) => (clock ? clock.run(promise) : promise);
@@ -143,7 +145,7 @@ const restart = async ({ root, book }, { clock = null, tick = async (_engine) =>
     assert.equal((await finish(engine.start())).success, true);
     await finish(tick(engine));
     for (let pass = 0; pass < 6; pass++) {
-      if (clock) await clock.advance(6 * 60_000);
+      if (clock) await clock.advance(6 * 60_000, 60_000);
       else offset += 6 * 60_000;
       await finish(engine._test.reconcileThenEnsureTp());
       await finish(tick(engine));
@@ -185,60 +187,65 @@ const tickMinimumBuyFund = async (engine) => {
 const DUE_WINDOW = () => ({ startedAt: Date.now() - WEEK, boughtUsdc: 0, lastBuyAt: null });
 
 describe('a kill at any step of a buy booking restarts to one body and one take-profit (#3165)', () => {
-  it('new body from a filled buy', async () => {
+  it('new body from a filled buy', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 500 });
     const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
-    const { killPoints } = await bookAndCopyAtEveryStep('new', [buy], [{ order: buy, size: 0.01 }]);
+    const { killPoints } = await bookAndCopyAtEveryStep('new', [buy], [{ order: buy, size: 0.01 }], { clock });
     const labels = killPoints.map((k) => k.label);
     assert.ok(labels.indexOf('wrote regime-state.json') < labels.indexOf('wrote placement-intents.json'),
       `the body is saved before its take-profit is dispatched: ${labels.join(', ')}`);
     assert.ok(labels.includes('exchange accepted the take-profit'));
     for (const [i, kill] of killPoints.entries()) {
-      const position = await restart(kill);
+      const position = await restart(kill, { clock });
       assertBookedOnce(position, kill.book, `kill ${i} (${kill.label})`);
       assert.equal(position.celestialBodies.length, 1, `kill ${i} (${kill.label})`);
     }
   });
 
-  it('a partly filled buy that fills further while the engine is down', async () => {
+  it('a partly filled buy that fills further while the engine is down', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 500 });
     const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
-    const { killPoints } = await bookAndCopyAtEveryStep('partial', [buy], [{ order: buy, size: 0.004 }]);
+    const { killPoints } = await bookAndCopyAtEveryStep('partial', [buy], [{ order: buy, size: 0.004 }], { clock });
     for (const [i, kill] of killPoints.entries()) {
       fillOrder(kill.book[0], 0.006);
-      assertBookedOnce(await restart(kill), kill.book, `kill ${i} (${kill.label})`);
+      assertBookedOnce(await restart(kill, { clock }), kill.book, `kill ${i} (${kill.label})`);
     }
   });
 
-  it('a take-profit that sells while the engine is down', async () => {
+  it('a take-profit that sells while the engine is down', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 500 });
     const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
-    const { killPoints } = await bookAndCopyAtEveryStep('sold', [buy], [{ order: buy, size: 0.01 }]);
+    const { killPoints } = await bookAndCopyAtEveryStep('sold', [buy], [{ order: buy, size: 0.01 }], { clock });
     const sold = killPoints.filter((k) => k.book.length > 1);
     assert.ok(sold.length > 0);
     for (const kill of sold) {
       const tp = kill.book[1];
       fillOrder(tp, tp.size);
-      const position = await restart(kill);
+      const position = await restart(kill, { clock });
       assert.deepEqual(position.celestialBodies, [], `${kill.label}: the sold body closes and is not rebuilt`);
       assert.deepEqual(kill.book.filter((o) => o.side === 'SELL').map((o) => o.orderId), [tp.orderId], `${kill.label}: nothing is sold twice`);
       assert.deepEqual(describePlacementIntents('coinbase', PAIR), [], kill.label);
     }
   });
 
-  it('the second tranche of a buy a body already holds', async () => {
+  it('the second tranche of a buy a body already holds', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 500 });
     const buy = buyOrder(PAIR, 'buy-1', 0.01, 50000);
-    const { killPoints } = await bookAndCopyAtEveryStep('advance', [buy], [{ order: buy, size: 0.004 }, { order: buy, size: 0.006 }]);
+    const { killPoints } = await bookAndCopyAtEveryStep('advance', [buy], [{ order: buy, size: 0.004 }, { order: buy, size: 0.006 }], { clock });
     for (const [i, kill] of killPoints.entries()) {
-      assertBookedOnce(await restart(kill), kill.book, `kill ${i} (${kill.label})`);
+      assertBookedOnce(await restart(kill, { clock }), kill.book, `kill ${i} (${kill.label})`);
     }
   });
 
-  it('a buy merged into an existing body', async () => {
+  it('a buy merged into an existing body', async (t) => {
+    const clock = useVirtualClock(t, { stepMs: 500 });
     const first = buyOrder(PAIR, 'buy-1', 0.01, 50000);
     const second = buyOrder(PAIR, 'buy-2', 0.01, 50000);
     const book = [first, second];
-    const { killPoints, position } = await bookAndCopyAtEveryStep('merge', book, [{ order: first, size: 0.01 }, { order: second, size: 0.01 }]);
+    const { killPoints, position } = await bookAndCopyAtEveryStep('merge', book, [{ order: first, size: 0.01 }, { order: second, size: 0.01 }], { clock });
     assert.equal(position.celestialBodies.length, 1, 'the scenario merges');
     for (const [i, kill] of killPoints.entries()) {
-      assertBookedOnce(await restart(kill), kill.book, `kill ${i} (${kill.label})`);
+      assertBookedOnce(await restart(kill, { clock }), kill.book, `kill ${i} (${kill.label})`);
     }
   });
 
@@ -301,7 +308,7 @@ describe('a kill at any step of a buy booking restarts to one body and one take-
     diskFull = false;
     for (let pass = 0; pass < 3; pass++) {
       await clock.run(tickMinimumBuyFund(engine));
-      await clock.advance(6 * 60_000);
+      await clock.advance(6 * 60_000, 60_000);
       await clock.run(engine._test.reconcileThenEnsureTp());
     }
     assertBookedOnce(position, book, 'after the disk recovered');
