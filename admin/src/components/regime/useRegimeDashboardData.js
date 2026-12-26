@@ -6,10 +6,21 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet } from '../../utils/apiClient'
 import { shareStructure } from '../../utils/structuralShare.mjs'
 import { deriveFillMarker } from '../../utils/regimeFillMarker.mjs'
+import { ensureSortedByTimestamp } from '../charts/chartSeries'
 
 const EMPTY_CANDLES = []
 // How long a failed config or fills read waits before it is tried again.
 const READ_RETRY_MS = 15_000
+
+function advancePriceTrack(tracked, fundKey, validLastPrice) {
+  if (tracked.fundKey !== fundKey) {
+    return { fundKey, current: validLastPrice, prev: null }
+  }
+  if (validLastPrice !== null && validLastPrice !== tracked.current) {
+    return { fundKey, current: validLastPrice, prev: tracked.current }
+  }
+  return tracked
+}
 
 export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, reload } = useFundStatus(exchange, pair)
@@ -30,13 +41,11 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const fundKey = `${exchange}${pairQuery}`
   const lastPrice = status?.market?.lastPrice
   const validLastPrice = Number.isFinite(lastPrice) && lastPrice > 0 ? lastPrice : null
-  const [priceTrack, setPriceTrack] = useState(() => ({ fundKey, current: validLastPrice, prev: null }))
-  if (priceTrack.fundKey !== fundKey) {
-    setPriceTrack({ fundKey, current: validLastPrice, prev: null })
-  } else if (validLastPrice !== null && validLastPrice !== priceTrack.current) {
-    setPriceTrack({ fundKey, current: validLastPrice, prev: priceTrack.current })
-  }
-  const prevPrice = priceTrack.fundKey === fundKey ? priceTrack.prev : null
+  const priceTrackRef = useRef({ fundKey, current: validLastPrice, prev: null })
+  const prevPrice = advancePriceTrack(priceTrackRef.current, fundKey, validLastPrice).prev
+  useEffect(() => {
+    priceTrackRef.current = advancePriceTrack(priceTrackRef.current, fundKey, validLastPrice)
+  }, [fundKey, validLastPrice])
   // Per-mount ownership fence for fills reads (#508). Initial load, the live
   // fill marker refresh and action handlers all refetch fills concurrently; only
   // the newest read may commit, so a slow older response cannot resurrect a
@@ -73,7 +82,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     if (!candlePrices.length) return livePrices
     const earliestLive = livePrices[0]?.timestamp
     const older = earliestLive != null ? candlePrices.filter(point => point.timestamp < earliestLive) : candlePrices
-    return older.length ? [...older, ...livePrices].sort((a, b) => a.timestamp - b.timestamp) : livePrices
+    return older.length ? ensureSortedByTimestamp([...older, ...livePrices], { inPlace: true }) : livePrices
   }, [candlePrices, livePrices])
 
   // Cached chart history seeds the live buffer; it loads behind its own

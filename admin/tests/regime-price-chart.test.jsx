@@ -2,8 +2,11 @@ import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import RegimePriceChart from '../src/components/charts/RegimePriceChart'
+import RegimeTimeline from '../src/components/charts/RegimeTimeline'
+import { ensureSortedByTimestamp, isSortedByTimestamp } from '../src/components/charts/chartSeries'
 
-vi.mock('../src/components/charts/primitives/chartMeasurement', () => ({
+vi.mock('../src/components/charts/primitives/chartMeasurement', async (importOriginal) => ({
+  ...(await importOriginal()),
   useElementSize: () => [() => {}, { width: 800, height: 0 }],
 }))
 
@@ -64,6 +67,51 @@ describe('RegimePriceChart layout', () => {
       for (const label of tickTexts) {
         expect(label.startsWith('-')).toBe(false)
       }
+    }
+  })
+
+  it('skips Array.prototype.sort on monotonic series and sorts out-of-order inputs in RegimePriceChart and RegimeTimeline', () => {
+    const monotonicPrices = [
+      { timestamp: now - 20_000, price: 60000 },
+      { timestamp: now - 10_000, price: 60100 },
+      { timestamp: now - 5_000, price: 60200 },
+    ]
+    const monotonicRegimes = [
+      { timestamp: now - 30_000, mode: 'HARVEST' },
+      { timestamp: now - 15_000, mode: 'CAUTION' },
+    ]
+
+    expect(isSortedByTimestamp(monotonicPrices)).toBe(true)
+    expect(ensureSortedByTimestamp(monotonicPrices)).toBe(monotonicPrices)
+
+    const sortSpy = vi.spyOn(Array.prototype, 'sort')
+    try {
+      render(<RegimePriceChart priceData={monotonicPrices} regimeData={monotonicRegimes} height={280} />)
+      render(<RegimeTimeline data={monotonicRegimes} height={60} />)
+      expect(sortSpy).not.toHaveBeenCalled()
+
+      const unsortedPrices = [
+        { timestamp: now - 5_000, price: 60200 },
+        { timestamp: now - 20_000, price: 60000 },
+        { timestamp: now - 10_000, price: 60100 },
+      ]
+      const unsortedRegimes = [
+        { timestamp: now - 10_000, mode: 'TREND' },
+        { timestamp: now - 30_000, mode: 'HARVEST' },
+      ]
+
+      const sortedCopy = ensureSortedByTimestamp(unsortedPrices)
+      expect(sortedCopy).not.toBe(unsortedPrices)
+      expect(sortedCopy.map(d => d.timestamp)).toEqual([now - 20_000, now - 10_000, now - 5_000])
+      expect(unsortedPrices[0].timestamp).toBe(now - 5_000)
+
+      sortSpy.mockClear()
+      const { container } = render(<RegimeTimeline data={unsortedRegimes} height={60} />)
+      expect(sortSpy).toHaveBeenCalled()
+      const segments = Array.from(container.querySelectorAll('rect.regime-segment'))
+      expect(segments.map(el => el.getAttribute('data-regime'))).toEqual(['HARVEST', 'TREND'])
+    } finally {
+      sortSpy.mockRestore()
     }
   })
 })

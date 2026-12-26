@@ -1,5 +1,6 @@
+import React from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, render, act } from '@testing-library/react'
 import {
   useChartDataBuffer,
   mergeTimeSeries,
@@ -418,5 +419,141 @@ describe('useChartDataBuffer hook', () => {
     expect(result.current.priceHistory).toEqual([])
     expect(result.current.atrHistory).toEqual([])
     expect(result.current.regimeHistory).toEqual([])
+  })
+
+  it('preserves atrHistory and regimeHistory references on price-only flushes', () => {
+    const startTime = 1700000000000
+    vi.setSystemTime(startTime)
+
+    const { result, rerender } = renderHook(({ status }) => useChartDataBuffer(status), {
+      initialProps: {
+        status: {
+          market: { lastPrice: 100, atr1m: 1, atr5m: 2, realizedVol: 0.5, volBaseline: 0.4 },
+          regime: { mode: 'HARVEST', since: startTime },
+        },
+      },
+    })
+
+    // Initial mount flushes all three series
+    const initialPriceRef = result.current.priceHistory
+    const initialAtrRef = result.current.atrHistory
+    const initialRegimeRef = result.current.regimeHistory
+    expect(initialPriceRef).toHaveLength(1)
+    expect(initialAtrRef).toHaveLength(1)
+    expect(initialRegimeRef).toHaveLength(1)
+
+    // Price-only tick (no ATR fields, same regime)
+    vi.advanceTimersByTime(1500)
+    rerender({
+      status: {
+        market: { lastPrice: 101 },
+        regime: { mode: 'HARVEST', since: startTime },
+      },
+    })
+
+    act(() => {
+      vi.advanceTimersByTime(5000)
+    })
+
+    expect(result.current.priceHistory).not.toBe(initialPriceRef)
+    expect(result.current.priceHistory).toHaveLength(2)
+    expect(result.current.atrHistory).toBe(initialAtrRef)
+    expect(result.current.regimeHistory).toBe(initialRegimeRef)
+  })
+
+  it('preserves regimeHistory reference across repeated price+ATR flushes until regime changes or expires', () => {
+    const startTime = 1700000000000
+    vi.setSystemTime(startTime)
+
+    const { result, rerender } = renderHook(({ status }) => useChartDataBuffer(status), {
+      initialProps: {
+        status: {
+          market: { lastPrice: 100, atr1m: 1, atr5m: 2 },
+          regime: { mode: 'HARVEST', since: startTime },
+        },
+      },
+    })
+
+    const initialRegimeRef = result.current.regimeHistory
+    expect(initialRegimeRef).toHaveLength(1)
+
+    // Multiple 5-second flushes with price + ATR changes and unchanged regime
+    for (let i = 1; i <= 3; i += 1) {
+      vi.advanceTimersByTime(1500)
+      rerender({
+        status: {
+          market: { lastPrice: 100 + i, atr1m: 1 + i * 0.1, atr5m: 2 },
+          regime: { mode: 'HARVEST', since: startTime },
+        },
+      })
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+      expect(result.current.regimeHistory).toBe(initialRegimeRef)
+    }
+
+    // Advance past MAX_RETENTION_MS so the initial regime entry expires and must flush
+    act(() => {
+      vi.advanceTimersByTime(MAX_RETENTION_MS + 5000)
+    })
+    expect(result.current.regimeHistory).not.toBe(initialRegimeRef)
+    expect(result.current.regimeHistory).toHaveLength(0)
+  })
+
+  it('triggers zero memoized RegimeTimeline and VolatilityChart re-renders across price-only flushes', () => {
+    const startTime = 1700000000000
+    vi.setSystemTime(startTime)
+
+    let timelineRenders = 0
+    let volatilityRenders = 0
+    const MemoTimeline = React.memo(function MemoTimeline({ data }) {
+      timelineRenders += 1
+      return <span>{data.length}</span>
+    })
+    const MemoVolatility = React.memo(function MemoVolatility({ atrData, regimeData }) {
+      volatilityRenders += 1
+      return <span>{atrData.length}:{regimeData.length}</span>
+    })
+
+    function Harness({ status }) {
+      const { atrHistory, regimeHistory } = useChartDataBuffer(status)
+      return (
+        <>
+          <MemoTimeline data={regimeHistory} />
+          <MemoVolatility atrData={atrHistory} regimeData={regimeHistory} />
+        </>
+      )
+    }
+
+    const { rerender } = render(
+      <Harness
+        status={{
+          market: { lastPrice: 100, atr1m: 1, atr5m: 2 },
+          regime: { mode: 'HARVEST', since: startTime },
+        }}
+      />,
+    )
+
+    const timelineBaseline = timelineRenders
+    const volatilityBaseline = volatilityRenders
+
+    // Five 5-second flushes with price-only ticks (no ATR, no regime transition)
+    for (let i = 1; i <= 5; i += 1) {
+      vi.advanceTimersByTime(1500)
+      rerender(
+        <Harness
+          status={{
+            market: { lastPrice: 100 + i },
+            regime: { mode: 'HARVEST', since: startTime },
+          }}
+        />,
+      )
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+    }
+
+    expect(timelineRenders).toBe(timelineBaseline)
+    expect(volatilityRenders).toBe(volatilityBaseline)
   })
 })
