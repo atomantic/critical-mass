@@ -54,14 +54,15 @@ const COLLAPSE_RETRY_MS = 300_000;
  * @param {{
  *   ctx: RecoveryPassContext,
  *   planBodyTp: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp'],
- *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string, canBegin?: () => boolean}) => Promise<{success: boolean, message: string, skipped?: boolean}>,
+ *   placeBodyTpWithRetry: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry'],
+ *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string, canBegin?: () => boolean, deferPlacement?: boolean}) => Promise<{success: boolean, message: string, skipped?: boolean}>,
  *   isSafeMode: () => boolean,
  *   now?: () => number,
  * }} deps
  * @returns {{ runRecoveryPass: () => Promise<RecoveryPassResult>, getCollapseRetryAfter: () => number }}
  */
 const createRecoveryPass = ({
-  ctx, planBodyTp, manualMergeBody, isSafeMode, now = Date.now,
+  ctx, planBodyTp, placeBodyTpWithRetry, manualMergeBody, isSafeMode, now = Date.now,
 }) => {
   const {
     exchange, pair, isDryRun, config, logger, positionState, tpPlacementInFlight,
@@ -79,14 +80,20 @@ const createRecoveryPass = ({
   const isActive = () => config.recoveryTargetsEnabled === true && ctx.isRunning;
 
   /**
+   * Non-TP safety guards shared by resting bodies and a collapse target whose
+   * TP placement is deferred across merges.
+   * @param {CelestialBody} body
+   */
+  const hasSharedEligibility = (body) => body.manualTpPct == null
+    && !orphanGate.blocks(body.id)
+    && !tpPlacementInFlight.has(body.id)
+    && !(body.tpOrderId && body.pendingTpCancelExecution?.orderId === body.tpOrderId);
+
+  /**
    * An auto body with a resting TP that nothing else is working on.
    * @param {CelestialBody} body
    */
-  const isEligible = (body) => body.manualTpPct == null
-    && !!body.tpOrderId && body.tpPrice > 0
-    && !orphanGate.blocks(body.id)
-    && !tpPlacementInFlight.has(body.id)
-    && body.pendingTpCancelExecution?.orderId !== body.tpOrderId;
+  const isEligible = (body) => !!body.tpOrderId && body.tpPrice > 0 && hasSharedEligibility(body);
 
   /**
    * Still fit to merge in a collapse group aiming at `source`: an eligible
@@ -96,6 +103,26 @@ const createRecoveryPass = ({
    */
   const isCollapsible = (body, source) => !!body && isEligible(body)
     && body.recovery?.source === source && !body.recovery.reshapePending;
+
+  /**
+   * After the first deferred merge completes, the target has no resting TP
+   * (`tpOrderId == null`) and carries `recovery.reshapePending === true` until
+   * `finally` places the combined sell. All other safety guards stay active.
+   * @param {CelestialBody|undefined} body
+   * @param {import('./recovery-targets').RecoveryLevelName} source
+   */
+  const isDeferredTargetCollapsible = (body, source) => !!body && hasSharedEligibility(body)
+    && (body.tpOrderId == null || body.tpPrice > 0)
+    && body.recovery?.source === source;
+
+  /**
+   * TP% cap for a merged body from the pre-merge target, matching rollupAllBodies.
+   * @param {{tpPrice: number, avgPrice: number}} target
+   * @param {number} mergedAvgPrice
+   */
+  const mergeTpCap = (target, mergedAvgPrice) => (target.tpPrice > 0 && target.avgPrice > 0
+    ? (target.tpPrice / Math.max(target.avgPrice, mergedAvgPrice) - 1) * 100
+    : null);
 
   /**
    * @param {CelestialBody} body
@@ -206,29 +233,53 @@ const createRecoveryPass = ({
       const clear = members.filter((b, i) => orders[i] && !(orders[i].filledSize > 0) && bodies().includes(b) && isEligible(b));
       const pick = pickCollapseGroup(clear);
       if (!pick) return;
-      /** @param {string} id */
-      const stillCollapsible = (id) => isCollapsible(bodies().find((b) => b.id === id), pick.source);
+      const targetBeforeBody = bodies().find((b) => b.id === pick.targetId);
+      // Captured before the first merge cancels the target's TP.
+      const targetBefore = { tpPrice: targetBeforeBody?.tpPrice ?? 0, avgPrice: targetBeforeBody?.avgPrice ?? 0 };
       /** @type {string[]} */
       const merged = [];
-      for (const id of pick.mergeIds) {
-        // Each merge awaits the exchange. Stop quietly (no backoff) once the
-        // pass is inactive or the target no longer qualifies; skip a member
-        // that no longer does, e.g. one the operator just gave a manual target.
-        if (!isActive() || !stillCollapsible(pick.targetId)) break;
-        if (!stillCollapsible(id)) continue;
-        const result = await manualMergeBody(id, {
-          targetId: pick.targetId,
-          label: 'Auto-collapse',
-          canBegin: () => isActive() && stillCollapsible(pick.targetId) && stillCollapsible(id),
-        })
-          .catch((err) => ({ success: false, message: err.message }));
-        if (!result.success) {
-          if ('skipped' in result && result.skipped) continue;
-          collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
-          logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
-          break;
+      /** @param {string} id */
+      const stillCollapsible = (id) => isCollapsible(bodies().find((b) => b.id === id), pick.source);
+      const targetStillCollapsible = () => {
+        const target = bodies().find((b) => b.id === pick.targetId);
+        return merged.length > 0
+          ? isDeferredTargetCollapsible(target, pick.source)
+          : isCollapsible(target, pick.source);
+      };
+      try {
+        for (const id of pick.mergeIds) {
+          // Each merge awaits the exchange. Stop quietly (no backoff) once the
+          // pass is inactive or the target no longer qualifies; skip a member
+          // that no longer does, e.g. one the operator just gave a manual target.
+          if (!isActive() || !targetStillCollapsible()) break;
+          if (!stillCollapsible(id)) continue;
+          const result = await manualMergeBody(id, {
+            targetId: pick.targetId,
+            label: 'Auto-collapse',
+            deferPlacement: true,
+            canBegin: () => isActive() && targetStillCollapsible() && stillCollapsible(id),
+          })
+            .catch((err) => ({ success: false, message: err.message }));
+          if (!result.success) {
+            if ('skipped' in result && result.skipped) continue;
+            collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+            logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
+            break;
+          }
+          merged.push(id);
         }
-        merged.push(id);
+      } finally {
+        const target = bodies().find((b) => b.id === pick.targetId);
+        // Not gated on merged.length: a merge can throw after cancelling the target's sell.
+        if (target && !target.tpOrderId) {
+          const cap = mergeTpCap(targetBefore, target.avgPrice);
+          if (cap != null) target._maxTpPct = cap;
+          await placeBodyTpWithRetry(target, 'Auto-collapse');
+          saveLiveState();
+          if (!target.tpOrderId) {
+            collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+          }
+        }
       }
       if (!merged.length) return;
       collapsed = { ...pick, mergeIds: merged };

@@ -2425,6 +2425,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const { runRecoveryPass } = createRecoveryPass({
     ctx: fundContext,
     planBodyTp,
+    placeBodyTpWithRetry,
     // Forwarded: createOperatorActions types its actions as bare Functions.
     manualMergeBody: (bodyId, opts) => manualMergeBody(bodyId, opts),
     isSafeMode: () => healthMonitor.getState().mode === 'SAFE',
