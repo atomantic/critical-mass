@@ -26,6 +26,8 @@ const REQUIRED_TONES = [
   'muted',
   'info',
   'indigo',
+  'warning',
+  'cyan',
 ]
 
 // Exact sRGB WCAG 2.2 relative luminance and contrast helpers.

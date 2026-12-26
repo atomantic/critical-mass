@@ -4,6 +4,7 @@ import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
+import { TablePaginationNav } from './ui/TablePagination'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import SegmentedControl from './ui/SegmentedControl'
@@ -357,29 +358,20 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           </div>
         )}
         {pageInfo.total > 0 && (
-          <nav aria-label="Transactions pagination" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-gray-700 text-sm text-gray-400">
-            <span aria-live="polite">
-              Showing {pageInfo.start}–{pageInfo.end} of {pageInfo.total} · Page {pageInfo.page + 1} of {pageInfo.pageCount}
-            </span>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                onClick={() => setPage(pageInfo.page - 1)}
-                disabled={!pageInfo.hasPrev}
-                variant="secondary" size="sm"
-              >
-                Previous
-              </Button>
-              <Button
-                type="button"
-                onClick={() => setPage(pageInfo.page + 1)}
-                disabled={!pageInfo.hasNext}
-                variant="secondary" size="sm"
-              >
-                Next
-              </Button>
-            </div>
-          </nav>
+          <div className="px-4 py-3 border-t border-gray-700">
+            <TablePaginationNav
+              caption="Transactions"
+              page={pageInfo.page}
+              setPage={setPage}
+              pageCount={pageInfo.pageCount}
+              from={Math.max(0, (pageInfo.start ?? 1) - 1)}
+              visibleLength={pageInfo.start != null && pageInfo.end != null ? Math.max(0, pageInfo.end - pageInfo.start + 1) : snapshot.fills.length}
+              total={pageInfo.total}
+              showPageCount
+              showWhenSinglePage
+              className="mt-0 justify-between"
+            />
+          </div>
         )}
       </div>
 

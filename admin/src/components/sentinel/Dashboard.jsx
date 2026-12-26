@@ -35,12 +35,10 @@ const SEVERITY_COLORS = {
   info: 'bg-blue-900/50 border-blue-700 text-blue-200',
 }
 
-const SEVERITY_BADGES = {
-  // eslint-disable-next-line no-restricted-syntax -- explicit text-white on red-600 passes 4.5:1
-  critical: 'bg-red-600 text-white',
-  // eslint-disable-next-line no-restricted-syntax -- dark text on yellow-600 passes 4.5:1
-  warning: 'bg-yellow-600 text-black',
-  info: 'bg-blue-600 text-white',
+const SEVERITY_TONES = {
+  critical: 'closed',
+  warning: 'draining',
+  info: 'info',
 }
 
 const KEYWORD_LEVELS = { critical: 'Critical', warning: 'Warning', info: 'Info' }
@@ -627,16 +625,16 @@ function SentinelDashboardContent() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1 flex-wrap">
-                          <span className={`px-2 py-0.5 rounded-sm text-xs font-bold ${SEVERITY_BADGES[alert.severity] || SEVERITY_BADGES.info}`}>
+                          <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
                             {alert.severity?.toUpperCase()}
-                          </span>
+                          </StatusBadge>
                           {alert.dismissed && (
                             <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
                           )}
                           {alert.category && alert.category !== 'unknown' && (
-                            <span className="px-2 py-0.5 rounded-sm text-xs bg-gray-700 text-gray-300">
+                            <StatusBadge tone="muted" appearance="soft" size="compact">
                               {alert.category.replace(/_/g, ' ')}
-                            </span>
+                            </StatusBadge>
                           )}
                           <span className="text-xs text-gray-400">{alert.source}</span>
                           <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>

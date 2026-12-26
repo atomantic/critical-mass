@@ -151,4 +151,22 @@ describe('EntryStatusCard', () => {
     expect(c2.querySelector('.bg-green-400')).toBeTruthy()
     expect(c2.querySelector('.bg-red-400')).toBeNull()
   })
+
+  it('displays explicit row labels (Gate, Regime, Bodies, Macro) and full macro regime names', () => {
+    render(
+      <EntryStatusCard
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        celestial={{ bodiesActive: 2, tierSummary: '2/10' }}
+        macroEnabled
+        macro={{ mode: 'ACCUMULATION', score: 42 }}
+      />,
+    )
+    expect(screen.getByText('Gate', { selector: 'span' })).toBeTruthy()
+    expect(screen.getByText('Regime', { selector: 'span' })).toBeTruthy()
+    expect(screen.getByText('Bodies', { selector: 'span' })).toBeTruthy()
+    expect(screen.getByText('Macro', { selector: 'span' })).toBeTruthy()
+    expect(screen.getByText('Accumulation')).toBeTruthy()
+    expect(screen.queryByText(/Macro ACC/)).toBeNull()
+  })
 })
