@@ -53,7 +53,7 @@ The original fixed-interval DCA mode, its Backtest and its Optimizer have been r
 - **Live Logs** - Engine and gateway log viewers in the admin UI
 - **UpDown Predictions** - Tracks UpDown prediction signals and their scorecards
 - **Sentinel News Monitor** - RSS feed monitoring with AI classification of incoming items
-- **Cross-Pair Arbitrage Monitor** - Compares prices across pairs and venues to surface arbitrage opportunities
+- **Cross-Pair Arbitrage Monitor** - Uses public order books to compare implied BTC prices across currency pairs within each monitored exchange (Coinbase, Gemini, Crypto.com, and Kraken). It flags same-exchange arbitrage loops and places no orders.
 - **Dry-Run Mode** - Test strategies without real trades
 - **Notifications** - Configurable alerts for fills, errors, and regime changes
 - **Backup & Restore** - Automatic state backups with pruning, plus restore from the dashboard
