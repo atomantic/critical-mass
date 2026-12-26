@@ -9,7 +9,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { make } = require('./helpers/entry-evaluator-harness');
-const { CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS } = require('../src/regime/regime-entry');
+const { CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS, EMPTY_LADDER_COOLDOWN_MS } = require('../src/regime/regime-entry');
+const { NO_CASH_PACING } = require('../src/regime/aggressiveness-controller');
 const { createEngineLocks } = require('../src/engine/engine-locks');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
@@ -1132,5 +1133,147 @@ describe('reactive cycleBuys auto-reset guard while blocked (issue #2837)', () =
     assert.equal(positionState.cycleBuys, 3);
     assert.equal(positionState.cycleBuysBaseline, null);
     assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+  });
+});
+
+describe('ladder entry balance-read gating', () => {
+  const TICKS = 50;
+  const NOW = 1_700_000_000_000;
+
+  /** @param {boolean} enabled */
+  const makeCashPacing = (enabled) => {
+    if (!enabled) return NO_CASH_PACING;
+    /** @type {number|null} */
+    let spendable = null;
+    return {
+      ...NO_CASH_PACING,
+      isPacing: () => true,
+      pacedLadderBudget: (budget) => budget * 0.5,
+      getSpendable: () => spendable,
+      noteSpendable: (amount) => { spendable = amount; },
+    };
+  };
+
+  /**
+   * @param {Record<string, any>} [configPatch]
+   * @param {Record<string, any>} [overrides]
+   */
+  const makeLadderFund = (configPatch = {}, overrides = {}) => {
+    const config = {
+      ...REGIME_DEFAULTS,
+      entryMode: /** @type {const} */ ('ladder'),
+      minIntervalMs: 0,
+      maxIntervalMs: 1,
+      kFactor: 1,
+      entryOffsetBps: 5,
+      maxUsdcDeployed: 500,
+      baseSizeUsdc: 10,
+      minOrderSizeUsdc: 1,
+      maxOpenOrders: 50,
+      insufficientFundsCooldownMs: 60_000,
+      ...configPatch,
+    };
+    return make({ config, ...overrides });
+  };
+
+  /** @param {any[]} calls */
+  const balanceReads = (calls) => calls.filter((call) => Array.isArray(call) && call[0] === 'getAccountBalance').length;
+
+  for (const pacingOn of [false, true]) {
+    const modeLabel = pacingOn ? 'Cash Pacing on' : 'Cash Pacing off';
+
+    it(`cap-exhausted ladder fund makes 0/50 balance reads and resumes immediately when capital frees (${modeLabel})`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: NOW });
+      let allocated = 500;
+      const { api, calls, logs } = makeLadderFund({}, {
+        cashPacing: makeCashPacing(pacingOn),
+        getAllocatedCapital: () => allocated,
+      });
+
+      for (let i = 0; i < TICKS; i++) await api.evaluateEntryTrigger();
+
+      assert.equal(balanceReads(calls), 0);
+      assert.equal(api.getEntryGate().insufficientFundsUntil, null);
+      assert.equal(api.getEntryGate().rejectedUntil, null);
+      if (!pacingOn) {
+        assert.equal(logs.filter(([, message]) => message.includes('Insufficient budget for ladder')).length, 1);
+      }
+
+      // Dropping allocated capital below maxUsdcDeployed - baseSizeUsdc resumes on the very next tick without a cooldown.
+      allocated = 400;
+      await api.evaluateEntryTrigger();
+      assert.equal(balanceReads(calls), 1);
+      assert.ok(calls.some((call) => Array.isArray(call) && call[0] === 'placeLadderOrders'));
+    });
+
+    it(`underfunded ladder fund makes 1/50 balance reads and arms insufficientFundsUntil (${modeLabel})`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: NOW });
+      const cooldownMs = 45_000;
+      const { api, calls, logs, live } = makeLadderFund({ insufficientFundsCooldownMs: cooldownMs }, {
+        cashPacing: makeCashPacing(pacingOn),
+      });
+      // Available $0.50 leaves $0.49 after fee headroom: below both minOrderSize ($1) and baseSizeUsdc ($10).
+      live.adapter.getAccountBalance = async (currency) => {
+        calls.push(['getAccountBalance', currency]);
+        return { available: 0.5 };
+      };
+
+      for (let i = 0; i < TICKS; i++) await api.evaluateEntryTrigger();
+
+      assert.equal(balanceReads(calls), 1);
+      assert.equal(api.getEntryGate().insufficientFundsUntil, NOW + cooldownMs);
+      assert.equal(api.getEntryGate().rejectedUntil, null);
+      assert.equal(logs.filter(([, message]) => message.includes('Insufficient budget for ladder')).length, 1);
+
+      // Once the cooldown expires, an unpaced fund checks once and re-arms without repeating the log.
+      if (!pacingOn) {
+        t.mock.timers.setTime(NOW + cooldownMs);
+        for (let i = 0; i < 5; i++) await api.evaluateEntryTrigger();
+        assert.equal(balanceReads(calls), 2);
+        assert.equal(api.getEntryGate().insufficientFundsUntil, NOW + cooldownMs * 2);
+        assert.equal(logs.filter(([, message]) => message.includes('Insufficient budget for ladder')).length, 1);
+      }
+    });
+
+    it(`empty_ladder makes 1/50 balance reads without surfacing insufficientFundsUntil or rejectedUntil (${modeLabel})`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: NOW });
+      const { api, calls, logs } = makeLadderFund({}, {
+        cashPacing: makeCashPacing(pacingOn),
+        buildLadderFromMarket: (marketState, budget, priceIncrement) => {
+          calls.push(['buildLadderFromMarket', marketState.lastPrice, budget, priceIncrement]);
+          return { levels: [], lowerBound: 100, lowerBoundPct: 0, totalBudget: 0, athDistance: 0 };
+        },
+      });
+
+      for (let i = 0; i < TICKS; i++) await api.evaluateEntryTrigger();
+
+      assert.equal(balanceReads(calls), 1);
+      assert.equal(api.getEntryGate().insufficientFundsUntil, null);
+      assert.equal(api.getEntryGate().rejectedUntil, null);
+      assert.equal(logs.filter(([, message]) => message.includes('produced 0 levels')).length, 1);
+
+      // After the internal backoff expires, it checks once and re-arms without re-logging.
+      t.mock.timers.setTime(NOW + EMPTY_LADDER_COOLDOWN_MS);
+      for (let i = 0; i < 5; i++) await api.evaluateEntryTrigger();
+      assert.equal(balanceReads(calls), 2);
+      assert.equal(logs.filter(([, message]) => message.includes('produced 0 levels')).length, 1);
+
+      // resetCycleLatches() clears the empty_ladder backoff immediately.
+      api.resetCycleLatches();
+      await api.evaluateEntryTrigger();
+      assert.equal(balanceReads(calls), 3);
+    });
+  }
+
+  it('preserves Cash Pacing reactive fallback when pacedShareTooSmall(remainingBudget) is true', async () => {
+    // Remaining budget $15 >= minOrderSize ($1), but paced share (50% = $7.50) < baseSizeUsdc ($10).
+    const { api, calls } = makeLadderFund({}, {
+      cashPacing: makeCashPacing(true),
+      getAllocatedCapital: () => 485,
+    });
+
+    await api.evaluateEntryTrigger();
+    assert.ok(calls.some((call) => Array.isArray(call) && call[0] === 'placeEntryBid'));
+    assert.ok(!calls.some((call) => Array.isArray(call) && call[0] === 'placeLadderOrders'));
   });
 });

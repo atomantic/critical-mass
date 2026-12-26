@@ -519,16 +519,19 @@ describe('a paced ladder fund near the end of its cash', () => {
     for (let i = 0; i < n; i++) await fund.eng._test.evaluateEntryTrigger();
   };
 
-  it('does not read the wallet on every ticker while less than a minimum order is left', async () => {
+  it('does not read the wallet on every ticker while less than a minimum order is left', async (t) => {
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ['Date'], now });
     // The refresh reading ($19.80) already shows less than the $25 minimum.
     const fund = await ladderOf({ pacing: true, wallet: 20 });
     await ticks(fund);
     assert.deepEqual([fund.state.reads, fund.bids.length, fund.ladders.length], [0, 0, 0]);
-    // With no reading yet, one read; its noted reading answers the next ticks.
+    // With no reading yet, one read; its noted reading and insufficient-funds cooldown answer the next ticks.
     const unread = await ladderOf({ pacing: true, wallet: 20, refresh: 'failed' });
     await ticks(unread);
     assert.deepEqual([unread.state.reads, unread.bids.length, unread.ladders.length], [1, 0, 0]);
-    // The next refresh reading shows the cash is back: the ladder is built.
+    // Once the cooldown elapses and the next refresh reading shows the cash is back, the ladder is built.
+    t.mock.timers.setTime(now + 60_000);
     unread.state.wallet = 100_000;
     await unread.eng._test.refreshAggressiveness(true);
     await ticks(unread, 1);
@@ -539,10 +542,10 @@ describe('a paced ladder fund near the end of its cash', () => {
     assert.equal(up.state.reads, 0);
   });
 
-  it('with pacing off, reads the wallet on every ticker as before', async () => {
+  it('with pacing off, pauses after one wallet read on an underfunded wallet', async () => {
     const fund = await ladderOf({ wallet: 20 });
     await ticks(fund);
-    assert.deepEqual([fund.state.reads, fund.bids.length, fund.ladders.length], [3, 0, 0]);
+    assert.deepEqual([fund.state.reads, fund.bids.length, fund.ladders.length], [1, 0, 0]);
   });
 
   it('spends what is left below the base size in single orders in an uptrend, at the normal size and wait', async () => {
