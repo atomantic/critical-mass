@@ -499,7 +499,5 @@ module.exports = {
   SESSION_TTL_SECONDS,
   createOperatorAuth,
   isLoopbackRequest,
-  parseCookies,
-  readBearerToken,
   requestOriginMatches,
 };

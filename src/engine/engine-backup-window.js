@@ -272,4 +272,4 @@ const registerEngineBackupHandlers = (registry, {
   };
   return { cancelFund, cancelAll: () => cancelFund() };
 };
-module.exports = { registerEngineBackupHandlers, ABANDON_GRACE_MS, RECOVERY_RETRY_MS, MAX_CONCURRENT_MARKET_RESTARTS };
+module.exports = { registerEngineBackupHandlers, RECOVERY_RETRY_MS, MAX_CONCURRENT_MARKET_RESTARTS };

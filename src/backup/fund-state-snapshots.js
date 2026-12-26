@@ -860,7 +860,6 @@ module.exports = {
   dcaImportJournalPaths,
   archivedDcaImportRefusal,
   checkPersistedPayloadsAsync,
-  listStagedPayloadPaths,
   listFundStateBackupsAsync,
   getNewestFundStateBackupTimeAsync,
   pruneFundStateBackupsAsync,

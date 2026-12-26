@@ -103,4 +103,4 @@ const ipcSecretMatches = (presented, expected) => {
 /** Test hook: forget cached file reads. */
 const resetIpcSecretCache = () => cache.clear();
 
-module.exports = { IPC_SECRET_HEADER, IPC_SECRET_ENV, IPC_SECRET_FILE, getIpcSecret, ipcSecretMatches, resetIpcSecretCache };
+module.exports = { IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, resetIpcSecretCache };

@@ -252,4 +252,4 @@ Return:
   }
 };
 
-module.exports = { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram, VALID_SEVERITIES, VALID_CATEGORIES, SEVERITY_RANK };
+module.exports = { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram, VALID_SEVERITIES, SEVERITY_RANK };

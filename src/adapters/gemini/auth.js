@@ -62,6 +62,5 @@ const getRestAuthHeaders = (apiKey, apiSecret, endpoint, requestPayload = {}) =>
 };
 
 module.exports = {
-  generateSignature,
   getRestAuthHeaders,
 };
