@@ -193,7 +193,7 @@ export default function ScrollableTableRegion({
       tabIndex={isScrollable ? 0 : undefined}
       onKeyDown={handleKeyDown}
       onBlur={handleBlur}
-      className={`${OVERFLOW_CLASSES[normalizedOverflow]} rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 focus-visible:outline-offset-2 ${className}`.trim()}
+      className={`relative ${OVERFLOW_CLASSES[normalizedOverflow]} rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 focus-visible:outline-offset-2 ${className}`.trim()}
       {...props}
     >
       {children}

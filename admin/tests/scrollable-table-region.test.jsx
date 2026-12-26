@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 describe('ScrollableTableRegion', () => {
-  it('renders a focusable named region with overflow-x-auto and focus-visible outline', () => {
+  it('renders a focusable named region with a positioned scroll wrapper and focus-visible outline', () => {
     render(
       <ScrollableTableRegion aria-label="Sample data table" className="max-h-96">
         <table><tbody><tr><td>Cell</td></tr></tbody></table>
@@ -36,7 +36,8 @@ describe('ScrollableTableRegion', () => {
     )
     const region = screen.getByRole('region', { name: 'Sample data table' })
     expect(region.tabIndex).toBe(0)
-    expect(region.className).toContain('overflow-x-auto')
+    expect(region.classList.contains('overflow-x-auto')).toBe(true)
+    expect(region.classList.contains('relative')).toBe(true)
     expect(region.className).toContain('focus-visible:outline-2')
     expect(region.className).toContain('max-h-96')
     expect(region.querySelector('table')).toBeTruthy()
