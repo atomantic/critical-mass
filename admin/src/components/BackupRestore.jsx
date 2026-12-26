@@ -53,6 +53,14 @@ function fundStateRetentionHint(intervalMs) {
   return hours === 1 ? 'Hourly recovery points retained' : `Recovery points retained every ${hours} hours`
 }
 
+function formatRestoreToast(data, fallback, extra = []) {
+  const base = data.message || fallback
+  const summary = data.forced
+    ? `${base} — FORCED past ${plural(data.unconfirmed?.length || 0, 'unconfirmed writer')}; verify your data before restarting engines.`
+    : base
+  return [summary, ...extra, ...(data.warnings || [])].join(' ')
+}
+
 function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
@@ -178,42 +186,50 @@ function BackupRestore() {
     }
   }
 
-  const handleRestoreFundState = (snapshotId, exchange, pair, placementIntentsCaptured) => {
-    setFundStateRestoreConfirm({ snapshotId, exchange, pair, placementIntentsCaptured })
-  }
-
-  const handleExecuteFundStateRestore = async (force) => {
-    if (!fundStateRestoreConfirm || pendingRestore.current) return
+  const runRestore = async ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, reloadAlways = false }) => {
+    if (pendingRestore.current) return
     pendingRestore.current = true
-    const { snapshotId, exchange, pair, placementIntentsCaptured } = fundStateRestoreConfirm
-    setFundStateRestoring(true)
+    setBusy(true)
     let blocked = null
     try {
-      const result = await apiPost(`/api/backups/fund-state/${encodeURIComponent(snapshotId)}/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/restore`, { force, ...(placementIntentsCaptured === false ? { acceptMissingPlacementIntents: true } : {}) })
+      const result = await apiPost(url, body)
       const data = result.data || {}
       if (result.ok && data.success) {
-        notify(
-          data.forced || data.warnings?.length || data.restartFailed?.length ? 'error' : 'success',
-          [
-            data.forced
-              ? `${data.message || `Restored ${plural(data.filesRestored, "file")} for ${exchange}/${pair}`} — FORCED past ${plural(data.unconfirmed?.length || 0, "unconfirmed writer")}; verify your data before restarting engines.`
-              : (data.message || `Restored ${plural(data.filesRestored, "file")} for ${exchange}/${pair}`),
-            ...(data.warnings || []),
-          ].join(' '),
-        )
-        reload()
+        const tone = data.forced || data.warnings?.length || isErrorTone?.(data) ? 'error' : 'success'
+        notify(tone, formatRestoreToast(data, fallback(data), extra?.(data)))
+        if (!reloadAlways) reload()
       } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
         // Nothing was written. Keep the dialog open and surface the blocking writers inline.
         blocked = data.unconfirmed || []
       } else {
-        notify('error', data.error || describeMutationFailure(result, 'Fund-state restore failed'))
+        notify('error', formatError(result, data))
       }
     } finally {
       pendingRestore.current = false
-      setFundStateRestoring(false)
-      setFundStateBlockedBy(blocked)
-      if (!blocked) setFundStateRestoreConfirm(null)
+      setBusy(false)
+      setBlocked(blocked)
+      if (!blocked) setTarget(null)
     }
+    if (reloadAlways) reload()
+  }
+
+  const handleRestoreFundState = (snapshotId, exchange, pair, placementIntentsCaptured) => {
+    setFundStateRestoreConfirm({ snapshotId, exchange, pair, placementIntentsCaptured })
+  }
+
+  const handleExecuteFundStateRestore = (force) => {
+    if (!fundStateRestoreConfirm) return
+    const { snapshotId, exchange, pair, placementIntentsCaptured } = fundStateRestoreConfirm
+    return runRestore({
+      url: `/api/backups/fund-state/${encodeURIComponent(snapshotId)}/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/restore`,
+      body: { force, ...(placementIntentsCaptured === false ? { acceptMissingPlacementIntents: true } : {}) },
+      setBusy: setFundStateRestoring,
+      setBlocked: setFundStateBlockedBy,
+      setTarget: setFundStateRestoreConfirm,
+      isErrorTone: data => data.restartFailed?.length,
+      fallback: data => `Restored ${plural(data.filesRestored, 'file')} for ${exchange}/${pair}`,
+      formatError: (result, data) => data.error || describeMutationFailure(result, 'Fund-state restore failed'),
+    })
   }
 
   const handleDelete = (filename) => {
@@ -237,64 +253,43 @@ function BackupRestore() {
     }
   }
 
-  const handleRestore = async (force) => {
-    if (!restoreTarget || restoreBlocked || pendingRestore.current) return
-    pendingRestore.current = true
-    setRestoring(true)
-    let blocked = null
-    try {
-      const result = await apiPost(`/api/backups/${restoreTarget}/restore`, {
+  const handleRestore = (force) => {
+    if (!restoreTarget || restoreBlocked) return
+    return runRestore({
+      url: `/api/backups/${restoreTarget}/restore`,
+      body: {
         force,
         acceptLegacyWithoutBase: compatibility.legacy === true,
         acknowledgedRemovedFunds: removedFunds.map(fund => `${fund.exchange}/${fund.pair}`),
-      })
-      const data = result.data || {}
-      if (result.ok && data.success) {
-        notify(
-          data.forced || data.warnings?.length ? 'error' : 'success',
-          [
-            data.forced
-              ? `${data.message || `Restored ${plural(data.filesRestored, "file")}`} — FORCED past ${plural(data.unconfirmed?.length || 0, "unconfirmed writer")}; verify your data before restarting engines.`
-              : (data.message || `Restored ${plural(data.filesRestored, "file")}`),
-            data.configRestored
-              ? 'Fund configuration was restored from the archive manifest.'
-              : 'Data files only — this machine kept its existing fund configuration.',
-            ...(data.warnings || []),
-          ].join(' '),
-        )
-      } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
-        // Nothing was written. Keep the target selected and surface the blocking writers inline.
-        blocked = data.unconfirmed || []
-      } else if (data.code === 'fund-removal-unacknowledged') {
-        // Nothing was written. Surfaces if the removal set changed server-side
-        // since the preflight ran. Reopening the dialog loads the new list.
-        notify('error', data.error || 'The list of funds to remove changed. Reopen the restore dialog to review it.')
-      } else if (data.code === 'restore-incomplete-recovery') {
-        // The application failed AND could not be rolled back: data/ is a mix of
-        // archive-era and current-era files. Say so plainly — the recovery
-        // artifacts are retained and every startup retries the rollback (#431).
-        notify('error', `${data.error || 'Restore failed and could not be rolled back.'} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`)
-      } else {
-        notify('error', `Restore failed: ${describeMutationFailure(result)}`)
-      }
-    } finally {
-      setBlockedBy(blocked)
-      if (!blocked) setRestoreTarget(null)
-      pendingRestore.current = false
-      setRestoring(false)
-    }
-    reload()
+      },
+      setBusy: setRestoring,
+      setBlocked: setBlockedBy,
+      setTarget: setRestoreTarget,
+      fallback: data => `Restored ${plural(data.filesRestored, 'file')}`,
+      extra: data => [data.configRestored
+        ? 'Fund configuration was restored from the archive manifest.'
+        : 'Data files only — this machine kept its existing fund configuration.'],
+      formatError: (result, data) => {
+        if (data.code === 'fund-removal-unacknowledged') {
+          // Nothing was written. Surfaces if the removal set changed server-side
+          // since the preflight ran. Reopening the dialog loads the new list.
+          return data.error || 'The list of funds to remove changed. Reopen the restore dialog to review it.'
+        }
+        if (data.code === 'restore-incomplete-recovery') {
+          // The application failed AND could not be rolled back: data/ is a mix of
+          // archive-era and current-era files. Say so plainly — the recovery
+          // artifacts are retained and every startup retries the rollback (#431).
+          return `${data.error || 'Restore failed and could not be rolled back.'} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
+        }
+        return `Restore failed: ${describeMutationFailure(result)}`
+      },
+      reloadAlways: true,
+    })
   }
 
-  const cancelFundStateRestore = () => {
-    setFundStateRestoreConfirm(null)
-    setFundStateBlockedBy(null)
-  }
-
-  const cancelRestore = () => {
-    setRestoreTarget(null)
-    setBlockedBy(null)
-  }
+  const createCancelRestore = (setTarget, setBlocked) => () => { setTarget(null); setBlocked(null) }
+  const cancelFundStateRestore = createCancelRestore(setFundStateRestoreConfirm, setFundStateBlockedBy)
+  const cancelRestore = createCancelRestore(setRestoreTarget, setBlockedBy)
 
   const removedFunds = compatibility?.removedFunds ?? []
   const restoreBlocked = compatibilityLoading || !compatibility
