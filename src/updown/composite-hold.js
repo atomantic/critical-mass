@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 
-const { isBuyType, isSellType } = require('./signal-actions');
+const { isBuyType, isSellType } = require('../../shared/signal-actions.mjs');
 
 /**
  * Hold rule for a long the composite opened.

@@ -22,9 +22,9 @@ const { detectDivergence, detectMACDDivergence } = require('./divergence');
 const { calculatePivotPoints, computePivotDampening } = require('./pivot-points');
 
 /** @typedef {ReturnType<typeof calculatePivotPoints>} PivotLevels */
-const { INDICATOR_WEIGHTS } = require('./indicator-config');
+const { INDICATOR_WEIGHTS } = require('../../shared/indicator-config.mjs');
 const { createStabilityState, stabilizeSignal, dynamicThresholdsFor } = require('./signal-stability');
-const { resolveActionLabel, isBuyType } = require('./signal-actions');
+const { resolveActionLabel, isBuyType } = require('../../shared/signal-actions.mjs');
 const { createFlushSetupTracker, STALE_ENTRY_RESET } = require('./flush-setup');
 const { stepCompositeHold, normalizeHold, HOLD_SOURCE } = require('./composite-hold');
 
@@ -581,7 +581,7 @@ const applyUpOnlyGate = (rawType, trendGateOpen, heldPosition = null) => {
   return rawType;
 };
 
-// resolveActionLabel lives in signal-actions.js (OPEN / HOLD / CLOSE).
+// resolveActionLabel lives in shared/signal-actions.mjs (OPEN / HOLD / CLOSE).
 
 
 // --- Feature 3: Volume Surge Multiplier ---

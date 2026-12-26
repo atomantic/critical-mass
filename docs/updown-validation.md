@@ -63,7 +63,7 @@ The thresholds were chosen on the calibration windows (the `--split` ranges abov
 
 Put pure outcome interpretation, legacy compatibility, semantic journal deduplication,
 and historical aggregation in `src/updown/scorecard-analytics.js`. Reuse the indicator
-catalog in `src/updown/indicator-config.js` (`shared/indicator-config.mjs`), signal-engine timeframes, and perp-contract sizing.
+catalog in `shared/indicator-config.mjs`, signal-engine timeframes, and perp-contract sizing.
 `src/updown/scorecard.js` owns prediction/outcome construction, scheduling, hydration/recovery,
 retention, journal health, and realtime lifecycle.
 `src/routes/updown-routes.js` validates request dates and serves the response.
@@ -74,7 +74,7 @@ A flush trade is one UP call: its first sample (keyed by the setup's `enteredAt`
 and later samples of the same trade are neutral. Each live window's `baseline` is the share of all sampled outcomes,
 UP call or not, that rose past that window's noise floor.
 
-The composite scores with the fixed indicator weights in `src/updown/indicator-config.js`; no scorecard
+The composite scores with the fixed indicator weights in `shared/indicator-config.mjs`; no scorecard
 metric feeds back into the signal. A sample that is not an UP call journals no timeframe scores and
 settles each window as a price-only `baselineOnly` outcome, which only the base rate reads. Older
 journals hold `trainingOnly` outcomes and `weights` rows from the removed adaptive weights; readers

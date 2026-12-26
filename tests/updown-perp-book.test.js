@@ -3,7 +3,7 @@ const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { createPerpBook } = require('../src/updown/perp-book')
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('../src/updown/perp-contract')
-const { resolveAction, signalSide, isHeldLong, labelHistoryActions } = require('../src/updown/signal-actions')
+const { resolveAction, signalSide, isHeldLong, labelHistoryActions } = require('../shared/signal-actions.mjs')
 const { createStabilityState, stabilizeSignal, MIN_ENTER_MS, MIN_EXIT_MS } = require('../src/updown/signal-stability')
 
 describe('resolveAction (Open / Hold / Close)', () => {

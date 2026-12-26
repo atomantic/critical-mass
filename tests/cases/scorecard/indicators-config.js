@@ -5,17 +5,10 @@ const {
   INDICATORS,
   INDICATOR_WEIGHTS,
   INDICATOR_LABELS,
-} = require('../../../src/updown/indicator-config');
+} = require('../../../shared/indicator-config.mjs');
 const { buildScorecardAnalysis } = require('../../../src/updown/scorecard-analytics');
 
 describe('scorecard indicator configuration', () => {
-  it('re-exports the canonical shared catalog without drift', () => {
-    const shared = require('../../../shared/indicator-config.mjs');
-    assert.equal(INDICATORS, shared.INDICATORS);
-    assert.equal(INDICATOR_WEIGHTS, shared.INDICATOR_WEIGHTS);
-    assert.equal(INDICATOR_LABELS, shared.INDICATOR_LABELS);
-  });
-
   it('exposes every canonical indicator, label, and base weight through the scorecard API', () => {
     const result = buildScorecardAnalysis([]);
 

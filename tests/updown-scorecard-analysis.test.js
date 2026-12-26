@@ -2,7 +2,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { buildIndicatorTimeframeHeatmap, buildScorecardAnalysis, resolvePerpCorrect } = require('../src/updown/scorecard-analytics')
-const { INDICATORS } = require('../src/updown/indicator-config')
+const { INDICATORS } = require('../shared/indicator-config.mjs')
 const { ALL_SIGNAL_TFS } = require('../src/updown/signal-engine')
 
 describe('UpDown scorecard analysis', () => {
