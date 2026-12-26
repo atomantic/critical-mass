@@ -20,6 +20,7 @@ const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
 function dispatchStatus(data) {
   if (!data?.status) return
+  // The gateway only delivers statuses with a pair to fund-specific rooms.
   const scoped = entries.get(fundKey(data.exchange, data.pair))
   const exchangeWide = data.pair ? entries.get(fundKey(data.exchange)) : null
   if (scoped?.closeStream) scoped.acceptSocketStatus(data.status)
