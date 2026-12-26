@@ -62,6 +62,9 @@ const DAILY_LIMIT_ALERT_GAP_MS = 24 * 60 * 60 * 1000;
 /** Pause after the exchange cleanly rejects an entry, so the next ticker does not send it again. */
 const ENTRY_REJECTION_COOLDOWN_MS = 30 * 1000;
 
+/** Pause after a ladder build produces 0 levels, so repeated tickers do not re-read the wallet. */
+const EMPTY_LADDER_COOLDOWN_MS = 30 * 1000;
+
 const NEUTRAL_MACRO = Object.freeze({ sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.0 });
 
 /**
@@ -143,6 +146,7 @@ const createEntryEvaluator = ({
   let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
   let rejectionCooldownUntil = 0; // Cooldown after any other clean rejection
+  let emptyLadderCooldownUntil = 0; // Internal backoff after planAdmittedLadder returns empty_ladder
   let autoSwitchLogged = false; // One 'Auto-switch' line per switch; cleared when the trigger goes false
   let autoLadderCalmSince = 0; // When the trigger last went false over an unfilled auto-switched ladder
 
@@ -357,6 +361,8 @@ const createEntryEvaluator = ({
 
     // Skip if in insufficient funds or rejection cooldown
     if (areEntriesPaused()) return;
+    // Skip during internal backoff after a ladder build produced 0 levels
+    if (Date.now() < emptyLadderCooldownUntil) return;
 
     // Skip if any ladder orders are still pending (live rungs or unbooked
     // cancel-time fills awaiting polling).
@@ -431,6 +437,15 @@ const createEntryEvaluator = ({
 
       // Calculate remaining budget, capped at actual available balance
       let remainingBudget = config.maxUsdcDeployed - getAllocatedCapital();
+      // Check in-memory capital headroom before hitting the exchange balance API.
+      // Preserve Cash Pacing's reactive fallback when a small share can still place a single order.
+      if (cashPacing.pacedLadderBudget(remainingBudget) < config.baseSizeUsdc && !pacedShareTooSmall(remainingBudget)) {
+        if (!budgetExhaustedWarningLogged) {
+          logger.info(`ℹ️ [${exchange}] Insufficient budget for ladder: $${Math.max(0, remainingBudget).toFixed(2)} remaining under cap < $${config.baseSizeUsdc}`);
+          budgetExhaustedWarningLogged = true;
+        }
+        return;
+      }
       const quoteCurrency = getQuoteCurrency(productId);
       const quoteBalance = await readQuoteBalance(quoteCurrency);
       if (!quoteBalance) {
@@ -454,6 +469,7 @@ const createEntryEvaluator = ({
 
       // Quick sanity check - need at least 1 order worth of budget
       if (cashPacing.pacedLadderBudget(remainingBudget) < config.baseSizeUsdc) {
+        startInsufficientFundsCooldown();
         if (!budgetExhaustedWarningLogged) {
           logger.info(`ℹ️ [${exchange}] Insufficient budget for ladder: $${remainingBudget.toFixed(2)} available (${quoteCurrency}=${availableQuote.toFixed(2)}) < $${config.baseSizeUsdc}`);
           budgetExhaustedWarningLogged = true;
@@ -479,9 +495,12 @@ const createEntryEvaluator = ({
         });
         if (!plan.admitted) {
           if (plan.riskCheck) reportEntryRiskCheck(plan.riskCheck);
-          else if (plan.reason === 'empty_ladder' && !budgetExhaustedWarningLogged) {
-            logger.info(`ℹ️ [${exchange}] Ladder build produced 0 levels for budget $${remainingBudget.toFixed(2)}`);
-            budgetExhaustedWarningLogged = true;
+          else if (plan.reason === 'empty_ladder') {
+            emptyLadderCooldownUntil = Date.now() + EMPTY_LADDER_COOLDOWN_MS;
+            if (!budgetExhaustedWarningLogged) {
+              logger.info(`ℹ️ [${exchange}] Ladder build produced 0 levels for budget $${remainingBudget.toFixed(2)}`);
+              budgetExhaustedWarningLogged = true;
+            }
           }
           return;
         }
@@ -973,6 +992,7 @@ const createEntryEvaluator = ({
     // balance preflight, so without this a recovered-then-redrained wallet could
     // suppress the next distinct low-balance episode's log (#187 review).
     lowBalancePauseLogged = false;
+    emptyLadderCooldownUntil = 0;
     autoSwitchLogged = false;
     autoLadderCalmSince = 0;
   };
@@ -1007,4 +1027,4 @@ const createEntryEvaluator = ({
   };
 };
 
-module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS };
+module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS, EMPTY_LADDER_COOLDOWN_MS };
