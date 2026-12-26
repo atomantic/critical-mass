@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 // The charts redraw every 5 s, so the overlay's live price is published no faster.
-export const OVERLAY_PUBLISH_MS = 5_000
+const OVERLAY_PUBLISH_MS = 5_000
 // One live sample per minute, for a day, fills buckets that formed after the history load.
 export const OVERLAY_SAMPLE_MINUTES = 1_440
 

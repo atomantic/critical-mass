@@ -19,7 +19,7 @@ export const CONFIG_TABS = [
 
 export const CONFIG_TAB_IDS = CONFIG_TABS.map(tab => tab.id)
 
-export const CARD_TITLES = {
+const CARD_TITLES = {
   volatilityClock: 'Volatility Clock',
   regimeScaling: 'Regime Scaling',
   entryModeLadder: 'Entry Mode & Ladder',
