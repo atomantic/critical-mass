@@ -143,7 +143,7 @@ export function useFundStatus(exchange, pair) {
   return { ...view, reload }
 }
 
-export function useFundHeaderStatus(exchange, pair, { watch = false } = {}) {
-  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, watch)
+export function useFundHeaderStatus(exchange, pair) {
+  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, false)
   return { header, reload }
 }

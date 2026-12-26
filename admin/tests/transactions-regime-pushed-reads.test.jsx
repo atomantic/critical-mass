@@ -2,6 +2,7 @@ import React, { Profiler } from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { getRealtimeClient } from '../src/lib/realtime'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -29,6 +30,8 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
     if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  expect(getRealtimeClient().listeners('regime:status')).toHaveLength(0)
+  expect(socket.frames.some(frame => frame.t === 'sub' && frame.r.startsWith('regime:status:'))).toBe(false)
   expect(urls.some(u => u.includes('/regime/fills?'))).toBe(true)
   expect(urls.some(u => /\/api\/coinbase\/config\?pair=BTC-USDC/.test(u))).toBe(false)
   const fillsReads = () => urls.filter(u => u.includes('/regime/fills?'))
