@@ -306,4 +306,93 @@ describe('useLogStream logs:batch events', () => {
     expect(result.current.errorCount).toBe(2)
     expect(new Set(result.current.logs.map((entry) => entry.id)).size).toBe(4)
   })
+
+  it('tracks cumulative evictedCount across bursts and resets it on clear, tail change, reconnect, and retry', () => {
+    const { result, rerender } = renderHook(
+      ({ lines }) => useLogStream('gateway', { lines }),
+      { initialProps: { lines: 500 } },
+    )
+    expect(result.current.evictedCount).toBe(0)
+
+    // First 2000 lines: no eviction yet
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: 1,
+        lines: Array.from({ length: 2000 }, (_, i) => `line-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.logs).toHaveLength(2000)
+    expect(result.current.evictedCount).toBe(0)
+
+    // Append 50 more lines -> 50 evicted
+    act(() => {
+      for (let i = 0; i < 50; i += 1) {
+        fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: 2, line: `burst-a-${i}` })
+      }
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.logs).toHaveLength(2000)
+    expect(result.current.evictedCount).toBe(50)
+
+    // Append 25 more via batch -> 75 cumulative evicted
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stderr',
+        timestamp: 3,
+        lines: Array.from({ length: 25 }, (_, i) => `burst-b-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.evictedCount).toBe(75)
+
+    // clear() resets evictedCount
+    act(() => result.current.clear())
+    expect(result.current.evictedCount).toBe(0)
+
+    // Evict again, then tail change resets evictedCount
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: 4,
+        lines: Array.from({ length: 2010 }, (_, i) => `tail-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.evictedCount).toBe(10)
+    rerender({ lines: 1000 })
+    expect(result.current.evictedCount).toBe(0)
+
+    // Evict again, then reconnect resets evictedCount
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: 5,
+        lines: Array.from({ length: 2005 }, (_, i) => `reconn-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.evictedCount).toBe(5)
+    act(() => socket.reconnect())
+    expect(result.current.evictedCount).toBe(0)
+
+    // Evict again, then retry resets evictedCount
+    act(() => {
+      fire('logs:batch', {
+        processName: 'gateway',
+        type: 'stdout',
+        timestamp: 6,
+        lines: Array.from({ length: 2008 }, (_, i) => `retry-${i}`),
+      })
+      vi.advanceTimersByTime(100)
+    })
+    expect(result.current.evictedCount).toBe(8)
+    act(() => result.current.retry())
+    expect(result.current.evictedCount).toBe(0)
+  })
 })

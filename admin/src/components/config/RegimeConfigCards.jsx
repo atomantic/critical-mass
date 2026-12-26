@@ -19,18 +19,46 @@ function fieldsFor(card, { regimeConfig, handleRegimeChange, baseCurrency, quote
 export function VolatilityClockCard(props) {
   const { config, handleChange, regimeConfig, quoteCurrency, productIdLocked = false } = props
   const fields = fieldsFor('volatilityClock', props)
-  const cost = fieldValue(regimeConfig, 'minBuyEnabled') ? minimumBuyCostNote(regimeConfig, quoteCurrency) : null
+  const minBuyEnabled = Boolean(fieldValue(regimeConfig, 'minBuyEnabled'))
+  const isLadderMode = fieldValue(regimeConfig, 'entryMode') === 'ladder'
+  const cost = minBuyEnabled ? minimumBuyCostNote(regimeConfig, quoteCurrency) : null
   return (
     <SectionCard as="h3" title="Volatility Clock">
       <div className="grid grid-cols-2 gap-3">
         <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
         {fields()}
       </div>
-      <div className="grid grid-cols-2 gap-3 mt-3">
-        {fields('minimumBuy')}
+      <div className="mt-3 border-t border-gray-700 pt-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {fields('minimumBuy')}
+          </div>
+          {isLadderMode && (
+            <span className="mt-2 shrink-0 rounded-full border border-amber-700/60 bg-amber-950/70 px-2.5 py-0.5 text-2xs font-medium text-amber-300">
+              Paused in Ladder mode
+            </span>
+          )}
+        </div>
+        {isLadderMode && (
+          <div className="mt-2 rounded-sm border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+            Minimum Buy is paused while Entry Mode is set to Ladder.
+          </div>
+        )}
+        {minBuyEnabled && (
+          <>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              {fields('minimumBuyTuning')}
+            </div>
+            {cost?.text && <div className="mt-2 text-xs text-gray-400">{cost.text}</div>}
+            {cost?.warning && (
+              <div className="mt-1 text-xs text-amber-300">
+                <span>{cost.warning}</span>{' '}
+                <span className="text-amber-200">(Risk Caps · Risk &amp; Safety)</span>
+              </div>
+            )}
+          </>
+        )}
       </div>
-      {cost?.text && <div className="mt-2 text-xs text-gray-400">{cost.text}</div>}
-      {cost?.warning && <div className="mt-1 text-xs text-amber-300">{cost.warning}</div>}
     </SectionCard>
   )
 }

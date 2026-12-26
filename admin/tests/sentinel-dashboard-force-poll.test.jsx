@@ -84,7 +84,8 @@ describe('Sentinel dashboard Force Poll', () => {
 
     render(<SentinelDashboard />)
     await screen.findByText('Polls: 3')
-    await screen.findByText('Market News')
+    expect(screen.getByRole('tab', { name: /Alerts/ }).textContent).toContain('1')
+    expect(screen.queryByRole('heading', { name: 'RSS Feeds' })).toBeNull()
 
     const statusCallsBefore = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status').length
     expect(statusCallsBefore).toBe(1)
@@ -95,9 +96,11 @@ describe('Sentinel dashboard Force Poll', () => {
     await screen.findByText('New critical alert')
     expect(screen.getByText('Alerts: 2')).toBeTruthy()
     expect(screen.getByText('Active: 2')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Alerts/ }).textContent).toContain('2')
     // status.config must remain intact (feeds and enabled state preserved).
-    expect(screen.getByText('Market News')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Disable service' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /Feeds & Settings/ }))
+    expect(screen.getByText('Market News')).toBeTruthy()
     // No trailing GET /api/sentinel/status call after POST /api/sentinel/poll.
     const statusCallsAfter = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status').length
     expect(statusCallsAfter).toBe(statusCallsBefore)
@@ -146,7 +149,10 @@ describe('Sentinel dashboard Force Poll', () => {
 
     render(<SentinelDashboard />)
     expect(await screen.findByText('No alerts yet')).toBeTruthy()
-    expect(screen.getByText('Add at least one RSS feed above and enable the service to start monitoring.')).toBeTruthy()
+    expect(screen.getByText('Add at least one RSS feed in Feeds & Settings and enable the service to start monitoring.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Feeds & Settings' }))
+    expect(screen.getByRole('tab', { name: /Feeds & Settings/ }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'RSS Feeds' })).toBeTruthy()
   })
 
   it('shows disabled-service empty state with an inline Enable service button when feeds exist and service is disabled', async () => {

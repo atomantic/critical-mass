@@ -97,12 +97,15 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             {actionLabel}
           </span>
           {fromManualPosition && (
-            <span
-              className="px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-purple-900/50 text-purple-300 border border-purple-700/40 whitespace-nowrap"
+            <StatusBadge
+              tone="dryRun"
+              appearance="soft"
+              size="compact"
+              className="text-2xs font-medium whitespace-nowrap"
               title="Action reflects your manual Perp Long Position tracker"
             >
               Tracker
-            </span>
+            </StatusBadge>
           )}
           {liveReady && (
             <div className="flex items-center gap-2 min-w-0 max-w-full" title={`Heuristic signal strength: ${confPct.toFixed(0)}% — indicator agreement, not a calibrated probability`}>
@@ -150,30 +153,39 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
 
         {/* Flush-reversal setup (1m flush vs prior daily close) */}
         {flushSetup?.phase === 'armed' && (
-          <div
-            className="px-2 py-1 rounded-sm text-xs font-bold bg-amber-900/40 text-amber-300 border border-amber-700/40"
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
             title={`1m flushed ${flushSetup.armedMetrics?.dropPct ?? '?'}% to a fresh 24h low, ${flushSetup.armedMetrics?.belowDailyPct ?? '?'}% under the prior daily close (1m RSI ${flushSetup.armedMetrics?.rsi ?? '?'}). Waiting for a bounce off ${formatUsd(flushSetup.flushLow)} to confirm the turn.`}
           >
             FLUSH ARMED
-          </div>
+          </StatusBadge>
         )}
         {flushSetup?.phase === 'active' && (
-          <div
-            className="px-2 py-1 rounded-sm text-xs font-bold bg-green-900/50 text-green-300 border border-green-600/50"
+          <StatusBadge
+            tone="running"
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
             title={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}. Unproven: replays of past prices have not shown it makes money after costs.`}
           >
             DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)} · UNPROVEN
-          </div>
+          </StatusBadge>
         )}
 
         {/* Composite long held through a score fade until its exit */}
         {compositeHold && indicators?.source !== 'flush-setup' && (
-          <div
-            className="px-2 py-1 rounded-sm text-xs font-bold bg-gray-700/60 text-gray-200 border border-gray-600/50"
+          <StatusBadge
+            tone="muted"
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
             title={`Long opened near ${formatUsd(compositeHold.entryPrice)}. It stays open through score fades and closes at ${formatUsd(compositeHold.targetPrice)}, on a SELL signal, or 48 hours after it opened. There is no stop loss.`}
           >
             HOLDING → {formatUsd(compositeHold.targetPrice)}
-          </div>
+          </StatusBadge>
         )}
 
         {/* Confluence pill */}
@@ -195,25 +207,37 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
 
         {/* Trend bias pill */}
         {trendFilter?.trendBias && trendFilter.trendBias !== 'neutral' && (
-          <div
-            className={`px-2 py-1 rounded text-xs font-bold ${
-              trendFilter.trendBias === 'bullish' ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'
-            }`}
+          <StatusBadge
+            tone={trendFilter.trendBias === 'bullish' ? 'running' : 'closed'}
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
             title={`Trend: EMA(50) ${trendFilter.trendBias === 'bullish' ? '>' : '<'} EMA(200) on 1h candles — counter-trend signals dampened`}
           >
             {trendFilter.trendBias === 'bullish' ? 'BULL' : 'BEAR'}
-          </div>
+          </StatusBadge>
         )}
         {trendFilter?.trendBias === 'neutral' && (
-          <div className="px-2 py-1 rounded-sm text-xs font-bold bg-gray-700/40 text-gray-400" title="Trend: EMA(50) ≈ EMA(200) on 1h candles — no trend bias applied">FLAT</div>
+          <StatusBadge
+            tone="muted"
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
+            title="Trend: EMA(50) ≈ EMA(200) on 1h candles — no trend bias applied"
+          >
+            FLAT
+          </StatusBadge>
         )}
         {trendGate && !trendGate.open && (
-          <div
-            className="px-2 py-1 rounded-sm text-xs font-bold bg-yellow-900/40 text-yellow-400"
+          <StatusBadge
+            tone="draining"
+            appearance="soft"
+            size="default"
+            className="py-1 font-bold whitespace-nowrap"
             title={`Long gate closed (${trendGate.reason}) — 15m/1h tape is bearish, no new UP entries`}
           >
             GATE CLOSED
-          </div>
+          </StatusBadge>
         )}
 
         {/* Daily SMA trend pill */}
@@ -240,16 +264,15 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
           )
           return (
             <div className="inline-flex items-center gap-1">
-              <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${
-                  dailySMA.trend === 'bullish' ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                  : dailySMA.trend === 'bearish' ? 'border-red-500/30 bg-red-500/15 text-red-300'
-                  : 'border-gray-600/50 bg-gray-700/40 text-gray-300'
-                }`}
+              <StatusBadge
+                tone={dailySMA.trend === 'bullish' ? 'running' : dailySMA.trend === 'bearish' ? 'closed' : 'muted'}
+                appearance="soft"
+                size="pill"
+                className="whitespace-nowrap"
               >
                 {crossLabel}
                 <span className="ml-1 font-mono tabular-nums text-2xs">{priceDistance}</span>
-              </span>
+              </StatusBadge>
               <InfoTooltip
                 tip={smaTip}
                 label={`${crossLabel} details`}

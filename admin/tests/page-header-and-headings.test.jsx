@@ -112,17 +112,18 @@ describe('AggressivenessPresets heading hierarchy and title', () => {
   })
 })
 
-describe('KeysConfig documentTitle', () => {
-  it('includes the exchange display name in document.title during loading and after load', async () => {
+describe('KeysConfig section heading', () => {
+  it('renders the exchange API title as an h2 section heading during loading and after load without a duplicate h1', async () => {
     const pending = deferred()
     mockApi(['GET /api/gemini/keys'], () => pending.promise)
 
     renderWithToasts(<KeysConfig exchange="gemini" funds={[]} />)
-    expect(document.title).toBe('Gemini API Keys - Critical Mass Admin')
+    expect(screen.getByRole('heading', { level: 2, name: 'Gemini API' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
 
     pending.resolve(jsonReply({ configured: false, fields: {} }))
     await screen.findByText('Not configured')
-    expect(document.title).toBe('Gemini API Keys - Critical Mass Admin')
-    expect(screen.getByRole('heading', { level: 1, name: 'Gemini API' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Gemini API' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
   })
 })

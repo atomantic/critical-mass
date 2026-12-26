@@ -33,6 +33,7 @@ const fundPageTitles = [
   [routePaths.fund, 'Fund Dashboard'],
   [routePaths.transactions, 'Transactions'],
   [routePaths.config, 'Configuration'],
+  [routePaths.keys, 'API Keys'],
   [routePaths.logs, 'Engine Logs'],
 ]
 

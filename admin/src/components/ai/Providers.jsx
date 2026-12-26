@@ -143,6 +143,7 @@ export default function AIProviders() {
 
   // Opening the list reads it; clicking again while it is open reads it again.
   const handleLoadSamples = () => {
+    if (loadingSamples) return
     if (showSamples) reloadSamples()
     else setShowSamples(true)
   }
@@ -189,7 +190,7 @@ export default function AIProviders() {
         </DestructiveConfirmation>
       )}
       <PageHeader title="AI Providers" actions={<>
-          <Button variant="secondary" onClick={handleLoadSamples}>
+          <Button variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
             {loadingSamples ? 'Loading...' : 'Load Samples'}
           </Button>
           <Button variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
@@ -352,7 +353,7 @@ export default function AIProviders() {
                     variant="secondary"
                     size="compact"
                     onClick={() => handleRefreshModels(provider.id)}
-                    disabled={Boolean(mutationPending[`refresh:${provider.id}`])}
+                    loading={Boolean(mutationPending[`refresh:${provider.id}`])}
                   >
                     Refresh
                   </Button>
@@ -363,7 +364,7 @@ export default function AIProviders() {
                     variant={provider.enabled ? 'soft-warning' : 'soft-success'}
                     size="compact"
                     onClick={() => handleToggleEnabled(provider)}
-                    disabled={Boolean(mutationPending[`enabled:${provider.id}`])}
+                    loading={Boolean(mutationPending[`enabled:${provider.id}`])}
                   >
                     {provider.enabled ? 'Disable' : 'Enable'}
                   </Button>
@@ -374,7 +375,7 @@ export default function AIProviders() {
                     variant="soft-info"
                     size="compact"
                     onClick={() => handleSetActive(provider.id)}
-                    disabled={Boolean(mutationPending.active)}
+                    loading={Boolean(mutationPending.active)}
                   >
                     Set Default
                   </Button>
@@ -392,7 +393,7 @@ export default function AIProviders() {
                   variant="soft-danger"
                   size="compact"
                   onClick={() => setDeleteProvider(provider)}
-                  disabled={Boolean(mutationPending[`delete:${provider.id}`])}
+                  loading={Boolean(mutationPending[`delete:${provider.id}`])}
                 >
                   Delete
                 </Button>
@@ -407,7 +408,7 @@ export default function AIProviders() {
             <p className="text-sm text-gray-400 mt-2">
               Configured providers power <span className="text-gray-200">Sentinel AI classification</span> and <span className="text-gray-200">UpDown Vision</span>. Add an API provider above or load sample presets to enable these features.
             </p>
-            <Button variant="secondary" className="mt-5" onClick={handleLoadSamples}>
+            <Button variant="secondary" className="mt-5" onClick={handleLoadSamples} loading={loadingSamples}>
               Load Sample Providers
             </Button>
           </div>

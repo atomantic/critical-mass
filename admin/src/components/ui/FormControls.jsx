@@ -53,10 +53,10 @@ export function FormFieldset({
   ...fieldsetProps
 }) {
   const baseClass = variant === 'card'
-    ? joinClasses('min-w-0 rounded-sm border', padding)
+    ? joinClasses('min-w-0 rounded-sm border [&>*:not(legend)]:clear-both', padding)
     : 'min-w-0 border-0 p-0'
   const baseLegendClass = variant === 'card'
-    ? 'px-1 text-xs font-medium'
+    ? 'float-left w-full p-0 mb-2 text-xs font-medium'
     : 'w-full p-0 text-sm font-medium text-gray-400'
   return (
     <fieldset className={joinClasses(baseClass, className)} {...fieldsetProps}>

@@ -1,4 +1,4 @@
-import { inputClassName } from '../ui/FormControls'
+import ClearableFilterInput from '../ui/ClearableFilterInput'
 import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
@@ -188,9 +188,9 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
 
   return (
     <Card>
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h2 className="text-sm font-medium text-gray-400">Filled Orders</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {!isDryRun && (fillAggregates?.fillCount || liveFills?.length) > 0 && (
             <Button
               type="button"
@@ -212,13 +212,13 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               })()}
             </span>
           )}
-          <input
+          <ClearableFilterInput
             aria-label="Filter fills by ID"
-            type="text"
             value={fillSearchId}
-            onChange={e => setFillSearchId(e.target.value)}
+            onChange={setFillSearchId}
             placeholder="Filter by ID…"
-            className={`${inputClassName('compact')} w-36`}
+            clearLabel="Clear fill ID filter"
+            className="w-full sm:w-36"
           />
         </div>
       </div>
@@ -477,7 +477,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     >
                       <span className="flex items-center gap-2">
                         <Chevron open={expandedCycles.has('orphans')} />
-                        <span className="px-2 py-0.5 rounded-sm text-xs bg-yellow-900/50 text-yellow-400">Orphaned</span>
+                        <StatusBadge tone="draining" appearance="soft">Orphaned</StatusBadge>
                         <span className="text-xs text-gray-400">{plural(orphanedBuys.length, "buy")} not linked to any sell</span>
                       </span>
                       <span className="font-mono text-xs text-yellow-400">{formatAsset(orphanedBuys.reduce((s, b) => s + (b.size || 0), 0))} {asset}</span>
