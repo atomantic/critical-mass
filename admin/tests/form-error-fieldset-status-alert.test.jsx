@@ -362,7 +362,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Fund already exists')
-    expect(document.activeElement).toBe(pairInput)
+    await waitFor(() => { expect(document.activeElement).toBe(pairInput) })
   })
 
   it('renders AI Providers test results with role="status" on success and role="alert" on failure', async () => {

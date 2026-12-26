@@ -170,5 +170,5 @@ it('restores focus to the active input when a delayed API error clears submittin
   fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Fund already exists')
-  expect(document.activeElement).toBe(pairInput)
+  await waitFor(() => { expect(document.activeElement).toBe(pairInput) })
 })
