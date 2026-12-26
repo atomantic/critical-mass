@@ -46,7 +46,7 @@ const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED } = require('../shared-utils')
 const { computeAdaptiveStaleMs } = require('./volatility-utils');
 const { heldFromLastDay, dailyBuyAllowance } = require('./minimum-buy-rules');
 const { createMinimumBuy } = require('./regime-minimum-buy');
-const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder } = require('./ladder-admission');
+const { allowsMacroLadderEntries, checkLadderCycleAndMacro, isLadderHistoryLoaded, planAdmittedLadder, placeAndCommitLadder } = require('./ladder-admission');
 const {
   resolveEntryBudget, isInsufficientFundsMessage, sizeEntry, entryOffsetBps,
   getLadderAutoSwitch, resolveEffectiveEntryMode, endOneOffLadderIfDone, floorToCent, spendableQuote,
@@ -490,47 +490,17 @@ const createEntryEvaluator = ({
         // Every ladder-level cap passed (the cycle-buys check above, the asset cap here)
         reportEntryRiskCheck({ allowed: true, reason: null });
 
-        logger.info(`📊 [${exchange}] Building ladder: ${ladderCalculator.getSummary(ladder)}`);
-
-        // Place ladder orders
-        const generationAtPlace = ctx.cycleResetGeneration;
-        const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
-        if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder placement')) return;
-        if (await abandonLadderPlacedDuringDrain(result.orders, 'Ladder placement')) return;
-        // Admission closed before any rung went out: nothing to track. Rungs
-        // that DID go out are recorded below like any ladder, so their fills
-        // and cancels reconcile normally.
-        if (result.notAdmitted && result.orders.length === 0) {
-          logger.info(`🚦 [${exchange}] Ladder not placed — ${ENTRY_NOT_ADMITTED}`);
-          return;
-        }
-        // Nothing rests, so there is no ladder to record or announce. An
-        // unresolved first rung is already held by its placement intent.
-        if (result.orders.length === 0) {
-          if (!result.pending) pauseAfterRejection(`all ${result.failedCount} ladder orders were rejected`);
-          return;
-        }
-
-        // Update position state
-        positionState.ladderActive = true;
-        positionState.ladderPlacedAt = Date.now();
-        positionState.ladderLowerBound = ladder.lowerBound;
-        positionState.pendingLadderOrders = result.orders;
-        cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
-
-        logger.info(`📊 [${exchange}] Ladder placed: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`);
-
-        tradeEvents.emitTradeEvent('ladder_placed', exchange, `${result.orders.length} levels to ${fmtPrice(ladder.lowerBound)}`, {
-          levels: result.orders.length,
-          topPrice: ctx.marketState.lastPrice,
-          bottomPrice: ladder.lowerBound,
-          lowerBoundPct: ladder.lowerBoundPct,
-          totalBudget: ladder.totalBudget,
-          failedCount: result.failedCount,
+        const placement = await placeAndCommitLadder({
+          exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
+          cashPacing, logger, tradeEvents, isAdmitted,
+          abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
+          label: 'Ladder placement', logPrefix: 'Building ladder', placedPrefix: 'Ladder placed',
         });
-
-        // Persist state
-        saveLiveState();
+        if (placement.status === 'not_admitted') {
+          logger.info(`🚦 [${exchange}] Ladder not placed — ${ENTRY_NOT_ADMITTED}`);
+        } else if (placement.status === 'empty_orders' && !placement.result.pending) {
+          pauseAfterRejection(`all ${placement.result.failedCount} ladder orders were rejected`);
+        }
       };
 
       await placeLadder();

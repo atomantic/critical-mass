@@ -313,12 +313,13 @@ describe('Required methods stay live-called (issue #678)', () => {
   // guards against that recurring: every REQUIRED_EXECUTOR_METHODS entry
   // must be reachable from src/regime/regime-engine.js, the only production caller
   // of the executor contract, unless explicitly carved out below. The engine's
-  // extracted sub-modules (src/regime-*.js) reach the executor through a
-  // `getOrderExecutor()` accessor; startup recovery (issue #1601) is the only
-  // caller of the restore* methods, so they count as engine calls too.
+  // extracted sub-modules (src/regime/regime-*.js and ladder-admission.js) reach
+  // the executor through an `orderExecutor` or `getOrderExecutor()` accessor;
+  // startup recovery (issue #1601) is the only caller of the restore* methods,
+  // so they count as engine calls too.
   const srcDir = path.join(__dirname, '..', 'src', 'regime');
   const regimeEngineSource = fs.readdirSync(srcDir)
-    .filter(name => /^regime-.*\.js$/.test(name))
+    .filter(name => /^(?:regime-.*|ladder-admission)\.js$/.test(name))
     .map(name => fs.readFileSync(path.join(srcDir, name), 'utf8'))
     .join('\n');
   const calledByEngine = new Set(

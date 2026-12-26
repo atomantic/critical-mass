@@ -43,6 +43,7 @@ const {
   isAthKnown,
   planAdmittedLadder,
   syncLadderStateAfterCancel,
+  placeAndCommitLadder,
 } = require('./ladder-admission');
 
 /**
@@ -1510,62 +1511,26 @@ const createOperatorActions = ({
     }
     const { ladder } = plan;
 
-    logger.info(`📊 [${exchange}] Rebuilding ladder: ${ladderCalculator.getSummary(ladder)}`);
-
-    // Place ladder orders
-    const generationAtPlace = ctx.cycleResetGeneration;
-    const result = await getOrderExecutor().placeLadderOrders(ladder.levels, { isAdmitted });
-    if (await abandonLadderPlacedAcrossReset(generationAtPlace, 'Ladder rebuild')) {
-      return { success: false, message: 'A cycle reset ran while the new ladder was being placed, so it was cancelled — rebuild again if appropriate.' };
-    }
-    if (await abandonLadderPlacedDuringDrain(result.orders, 'Ladder rebuild')) {
-      return { success: false, message: 'The fund started draining while the new ladder was being placed — the newly placed rungs were cancelled.' };
-    }
-    if (result.notAdmitted && result.orders.length === 0) {
+    const placement = await placeAndCommitLadder({
+      exchange, ctx, ladder, ladderCalculator, orderExecutor: getOrderExecutor(),
+      cashPacing, logger, tradeEvents, isAdmitted,
+      abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
+      label: 'Ladder rebuild', logPrefix: 'Rebuilding ladder', placedPrefix: 'Ladder rebuilt',
+      retainPendingOrders: true,
+      entryModeOverride: config.entryMode === 'ladder' ? null : 'ladder',
+      manual: true,
+    });
+    if (placement.status === 'abandoned_reset') return { success: false, message: 'A cycle reset ran while the new ladder was being placed, so it was cancelled — rebuild again if appropriate.' };
+    if (placement.status === 'abandoned_drain') return { success: false, message: 'The fund started draining while the new ladder was being placed — the newly placed rungs were cancelled.' };
+    if (placement.status === 'not_admitted') {
       saveLiveState();
       return { success: false, message: 'Entry admission closed (engine stopped, fund draining, or macro regime paused) before the new ladder was placed — the old ladder was cancelled and no new rungs went out.' };
     }
-
-    if (result.orders.length === 0) {
+    if (placement.status === 'empty_orders') {
       saveLiveState();
       return { success: false, message: 'No new ladder orders were placed. Check the order log before retrying.' };
     }
-
-    // Retain every post-sync row still awaiting booking (unbooked cancel-time
-    // fills AND knownFilledSize partials) alongside the newly placed rungs.
-    const placedIds = new Set(result.orders.map((o) => o.orderId));
-    const retained = (positionState.pendingLadderOrders || []).filter(
-      (o) => o?.orderId && !placedIds.has(o.orderId)
-    );
-
-    // Update position state
-    positionState.ladderActive = true;
-    positionState.ladderPlacedAt = Date.now();
-    positionState.ladderLowerBound = ladder.lowerBound;
-    positionState.pendingLadderOrders = [...retained, ...result.orders];
-    cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
-    // Placed while the saved mode is single orders, this ladder is one-off: the
-    // fund returns to single orders when it is done. Otherwise it is the
-    // configured ladder, and any single-orders override ends here.
-    positionState.entryModeOverride = config.entryMode === 'ladder' ? null : 'ladder';
-
-    const msg = `Ladder rebuilt: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
-    logger.info(`📊 [${exchange}] ${msg}`);
-
-    tradeEvents.emitTradeEvent('ladder_placed', exchange, `${result.orders.length} levels to ${fmtPrice(ladder.lowerBound)}`, {
-      levels: result.orders.length,
-      topPrice: ctx.marketState.lastPrice,
-      bottomPrice: ladder.lowerBound,
-      lowerBoundPct: ladder.lowerBoundPct,
-      totalBudget: ladder.totalBudget,
-      failedCount: result.failedCount,
-      manual: true,
-    });
-
-    // Persist state
-    saveLiveState();
-
-    return { success: true, message: msg };
+    return { success: true, message: placement.message };
   };
 
   /**
