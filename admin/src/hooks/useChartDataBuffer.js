@@ -22,6 +22,42 @@ function toValidTimestamp(val) {
   return null
 }
 
+function mergeSeries(cached, live, cutoff, maxPoints = MAX_POINTS, { predicate, postProcess } = {}) {
+  const map = new Map()
+
+  for (const source of [cached, live]) {
+    if (!Array.isArray(source)) continue
+    for (const item of source) {
+      const ts = toValidTimestamp(item?.timestamp)
+      if (ts !== null && ts > cutoff && (!predicate || predicate(item))) {
+        map.set(ts, item)
+      }
+    }
+  }
+
+  let merged = Array.from(map.values())
+  merged.sort((a, b) => a.timestamp - b.timestamp)
+
+  if (postProcess) {
+    merged = postProcess(merged)
+  }
+
+  if (merged.length > maxPoints) {
+    return merged.slice(-maxPoints)
+  }
+  return merged
+}
+
+function deduplicateAdjacentModes(entries) {
+  const deduplicated = []
+  for (const entry of entries) {
+    if (deduplicated.length === 0 || deduplicated[deduplicated.length - 1].mode !== entry.mode) {
+      deduplicated.push(entry)
+    }
+  }
+  return deduplicated
+}
+
 /**
  * Merges cached time-series data with live accumulated ref data.
  * - Filters out data older than cutoff
@@ -30,33 +66,7 @@ function toValidTimestamp(val) {
  * - Capped at maxPoints
  */
 export function mergeTimeSeries(cached, live, cutoff, maxPoints = MAX_POINTS) {
-  const map = new Map()
-
-  if (Array.isArray(cached)) {
-    for (const item of cached) {
-      const ts = toValidTimestamp(item?.timestamp)
-      if (ts !== null && ts > cutoff) {
-        map.set(ts, item)
-      }
-    }
-  }
-
-  if (Array.isArray(live)) {
-    for (const item of live) {
-      const ts = toValidTimestamp(item?.timestamp)
-      if (ts !== null && ts > cutoff) {
-        map.set(ts, item)
-      }
-    }
-  }
-
-  const merged = Array.from(map.values())
-  merged.sort((a, b) => a.timestamp - b.timestamp)
-
-  if (merged.length > maxPoints) {
-    return merged.slice(-maxPoints)
-  }
-  return merged
+  return mergeSeries(cached, live, cutoff, maxPoints)
 }
 
 /**
@@ -68,40 +78,10 @@ export function mergeTimeSeries(cached, live, cutoff, maxPoints = MAX_POINTS) {
  * - Capped at maxPoints
  */
 export function mergeRegimeHistory(cached, live, cutoff, maxPoints = MAX_POINTS) {
-  const map = new Map()
-
-  if (Array.isArray(cached)) {
-    for (const item of cached) {
-      const ts = toValidTimestamp(item?.timestamp)
-      if (ts !== null && ts > cutoff && item?.mode) {
-        map.set(ts, item)
-      }
-    }
-  }
-
-  if (Array.isArray(live)) {
-    for (const item of live) {
-      const ts = toValidTimestamp(item?.timestamp)
-      if (ts !== null && ts > cutoff && item?.mode) {
-        map.set(ts, item)
-      }
-    }
-  }
-
-  const sorted = Array.from(map.values())
-  sorted.sort((a, b) => a.timestamp - b.timestamp)
-
-  const deduplicated = []
-  for (const entry of sorted) {
-    if (deduplicated.length === 0 || deduplicated[deduplicated.length - 1].mode !== entry.mode) {
-      deduplicated.push(entry)
-    }
-  }
-
-  if (deduplicated.length > maxPoints) {
-    return deduplicated.slice(-maxPoints)
-  }
-  return deduplicated
+  return mergeSeries(cached, live, cutoff, maxPoints, {
+    predicate: (item) => Boolean(item?.mode),
+    postProcess: deduplicateAdjacentModes,
+  })
 }
 
 /**

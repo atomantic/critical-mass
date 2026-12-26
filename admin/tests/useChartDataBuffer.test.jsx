@@ -148,6 +148,76 @@ describe('mergeRegimeHistory', () => {
       { timestamp: cutoff + 1000, mode: 'CAUTION' },
     ])
   })
+
+  it('ignores entries missing mode and prevents invalid live entries from overwriting valid cached transitions', () => {
+    const cached = [
+      { timestamp: now - 3000, mode: 'HARVEST' },
+      { timestamp: now - 2000, mode: 'TREND' },
+      { timestamp: now - 1500, mode: '' },
+      { timestamp: now - 1200 },
+    ]
+    const live = [
+      { timestamp: now - 2000, mode: '' },
+      { timestamp: now - 2000, mode: null },
+      { timestamp: now - 1000, mode: 'CAUTION' },
+    ]
+    const result = mergeRegimeHistory(cached, live, cutoff)
+    expect(result).toEqual([
+      { timestamp: now - 3000, mode: 'HARVEST' },
+      { timestamp: now - 2000, mode: 'TREND' },
+      { timestamp: now - 1000, mode: 'CAUTION' },
+    ])
+  })
+
+  it('applies maxPoints capping after adjacent-mode deduplication', () => {
+    const cached = [
+      { timestamp: now - 7000, mode: 'HARVEST' },
+      { timestamp: now - 6000, mode: 'HARVEST' },
+      { timestamp: now - 5000, mode: 'TREND' },
+      { timestamp: now - 4000, mode: 'TREND' },
+    ]
+    const live = [
+      { timestamp: now - 3000, mode: 'CAUTION' },
+      { timestamp: now - 2000, mode: 'CAUTION' },
+      { timestamp: now - 1000, mode: 'HARVEST' },
+    ]
+
+    expect(mergeRegimeHistory(cached, live, cutoff, 4)).toEqual([
+      { timestamp: now - 7000, mode: 'HARVEST' },
+      { timestamp: now - 5000, mode: 'TREND' },
+      { timestamp: now - 3000, mode: 'CAUTION' },
+      { timestamp: now - 1000, mode: 'HARVEST' },
+    ])
+
+    expect(mergeRegimeHistory(cached, live, cutoff, 2)).toEqual([
+      { timestamp: now - 3000, mode: 'CAUTION' },
+      { timestamp: now - 1000, mode: 'HARVEST' },
+    ])
+  })
+
+  it('filters out entries with malformed timestamps while accepting valid numeric strings', () => {
+    const cached = [
+      null,
+      undefined,
+      { timestamp: null, mode: 'HARVEST' },
+      { timestamp: undefined, mode: 'HARVEST' },
+      { timestamp: Number.NaN, mode: 'HARVEST' },
+      { timestamp: Number.POSITIVE_INFINITY, mode: 'HARVEST' },
+      { timestamp: '', mode: 'HARVEST' },
+      { timestamp: '   ', mode: 'HARVEST' },
+      { timestamp: 'not-a-timestamp', mode: 'HARVEST' },
+      { timestamp: String(now - 2000), mode: 'HARVEST' },
+    ]
+    const live = [
+      { timestamp: {}, mode: 'TREND' },
+      { timestamp: now - 1000, mode: 'CAUTION' },
+    ]
+    const result = mergeRegimeHistory(cached, live, cutoff)
+    expect(result).toEqual([
+      { timestamp: String(now - 2000), mode: 'HARVEST' },
+      { timestamp: now - 1000, mode: 'CAUTION' },
+    ])
+  })
 })
 
 describe('useChartDataBuffer hook', () => {
