@@ -42,7 +42,5 @@ const validateSizingFields = (fields) => [
 ].filter(error => error !== null);
 
 module.exports = {
-  BASE_SIZE_USDC_BOUNDS,
-  MAX_USDC_DEPLOYED_MIN,
   validateSizingFields,
 };

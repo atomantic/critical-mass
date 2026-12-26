@@ -239,4 +239,4 @@ const createBackupScheduler = ({
   return { reschedule, stop, getStatus };
 };
 
-module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS };
+module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS };

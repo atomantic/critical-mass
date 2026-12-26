@@ -256,10 +256,8 @@ const createRuntimeHealthMonitor = (deps) => {
 };
 
 module.exports = {
-  DEFAULT_PROBE_TIMEOUT_MS,
   DEFAULT_MAX_CONCURRENT_PROBES,
   interpretFundReply,
-  probeFund,
   buildRuntimeHealth,
   createRuntimeHealthMonitor,
 };

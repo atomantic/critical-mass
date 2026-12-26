@@ -1494,4 +1494,4 @@ const createStartupRecovery = ({
   return { restoreAll, checkOfflineOrderFills, retryOrphanRectification };
 };
 
-module.exports = { createStartupRecovery, RECTIFY_RETRY_BASE_TICKS, RECTIFY_RETRY_MAX_TICKS };
+module.exports = { createStartupRecovery, RECTIFY_RETRY_BASE_TICKS };

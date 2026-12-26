@@ -308,7 +308,6 @@ const readManifestSnapshot = (manifest) => {
 module.exports = {
   inspectArchivePathsAsync,
   extractArchiveToStage,
-  checkTailFailure,
   checkArchivedDcaImports,
 
 

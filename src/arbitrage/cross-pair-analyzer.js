@@ -446,4 +446,4 @@ const analyzeVenue = ({
   };
 };
 
-module.exports = { planVenue, analyzeVenue, evaluateRoute, reversePath, DEFAULT_SIZE_GRID_USD };
+module.exports = { planVenue, analyzeVenue, evaluateRoute };

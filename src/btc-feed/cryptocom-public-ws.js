@@ -56,4 +56,4 @@ const createCryptocomPublicSocket = ({ channel, label, subscribeTarget, logger, 
   });
 };
 
-module.exports = { createCryptocomPublicSocket, CRYPTOCOM_WS_URL, POST_CONNECT_DELAY };
+module.exports = { createCryptocomPublicSocket };

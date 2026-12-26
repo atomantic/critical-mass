@@ -220,5 +220,4 @@ module.exports = {
   fetchReferenceFx,
   splitConcatenatedSymbol,
   normalizeCurrency,
-  defaultFetchJson,
 };

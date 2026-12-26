@@ -155,7 +155,6 @@ const fetchBounded = (url, init, limits) => createBoundedFetch(globalThis.fetch,
 
 module.exports = {
   BoundedFetchEndpointError,
-  DEFAULT_MAX_RESPONSE_BYTES,
   checkHttpUrl,
   createBoundedFetch,
   fetchBounded,

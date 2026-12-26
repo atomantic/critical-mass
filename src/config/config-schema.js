@@ -323,7 +323,6 @@ module.exports = {
   GLOBAL_PORTABLE_SECTION_KEYS,
   materializeLegacyConfig,
   GLOBAL_KEYS_EXCLUDED_FROM_FUND_CONFIG,
-  omitExcludedGlobals,
   deepMerge,
   isMultiExchangeConfig,
   normalizeToMultiExchange,

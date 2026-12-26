@@ -192,7 +192,6 @@ const toAccountFeeRates = ({ maker, taker, tier, divisor = 1 }) => {
 module.exports = {
   toAccountFeeRates,
   parseStrictNonNegativeDecimal,
-  prepareOrderSize,
   prepareLimitOrder,
   buildRejectedLimitOrderResult,
   priceTradeFees,

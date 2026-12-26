@@ -97,6 +97,6 @@ const newFillCost = (order, result, alreadyBooked) => {
 };
 
 module.exports = {
-  TAKER_BUY_MAX_ABOVE_ASK_BPS, TAKER_BUY_STALE_MS,
+  TAKER_BUY_STALE_MS,
   computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost,
 };

@@ -588,4 +588,4 @@ const createArbitrageService = (io, deps) => {
   return { ...monitor, getSnapshot };
 };
 
-module.exports = { createArbitrageService, STATE_FILE };
+module.exports = { createArbitrageService };
