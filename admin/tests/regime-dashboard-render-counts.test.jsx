@@ -24,6 +24,7 @@ const renders = vi.hoisted(() => ({
   cancelLadderDialog: 0, collapseAllDialog: 0, resumeDrawdownDialog: 0, rollUpDialog: 0,
   tpSplitDialog: 0, tpEditDialog: 0, dcaConvertDialog: 0,
 }))
+const dashboardPasses = vi.hoisted(() => ({ count: 0 }))
 const store = vi.hoisted(() => ({ status: null, socket: null }))
 
 function wrapMemoComponent(Real, key, { passthrough = false, onProps } = {}) {
@@ -47,7 +48,7 @@ async function countedNamed(path, entries) {
 }
 
 const stableHistory = vi.hoisted(() => ({ priceHistory: [], atrHistory: [], regimeHistory: [], initializeFromCache: () => {} }))
-vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => stableHistory }))
+vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => { dashboardPasses.count += 1; return stableHistory } }))
 vi.mock('../src/components/charts/VolatilityChart', () => counted('../src/components/charts/VolatilityChart', 'volatility'))
 vi.mock('../src/components/charts/RegimeTimeline', () => counted('../src/components/charts/RegimeTimeline', 'timeline'))
 vi.mock('../src/components/charts/RegimePriceChart', () => counted('../src/components/charts/RegimePriceChart', 'priceChart', { onProps: p => { renders.lastPrice = p.currentPrice } }))
@@ -110,6 +111,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
   store.socket = fakeRealtime({ shared: true, startConnected: true })
   Object.assign(renders, initialRenders())
+  dashboardPasses.count = 0
   store.status = JSON.parse(JSON.stringify(statusAt(60000)))
   api = mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
@@ -300,5 +302,58 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(renders.cancelLadderDialog).toBe(beforeDialog.cancelLadderDialog + 1)
     expect(screen.getByText('Cancel ladder orders?')).toBeTruthy()
     expect(renders.collapseAllDialog).toBe(beforeDialog.collapseAllDialog)
+  })
+
+  it('executes exactly one RegimeDashboard render pass per live price tick and resets direction on fund switch', async () => {
+    const view = render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await push(statusAt(60000))
+    await screen.findByRole('heading', { name: 'Position' })
+    await vi.waitFor(() => expect(api.calls).toHaveLength(6), { timeout: 10000 })
+    await act(async () => { for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0)) })
+
+    // Initial price has no comparison arrow
+    expect(document.body.textContent).not.toContain('▲')
+    expect(document.body.textContent).not.toContain('▼')
+
+    // Upward tick: exactly 1 render pass (not 2) and upward arrow
+    const beforeUp = dashboardPasses.count
+    await push(statusAt(61000))
+    expect(dashboardPasses.count).toBe(beforeUp + 1)
+    expect(document.body.textContent).toContain('▲')
+
+    // Downward tick: exactly 1 render pass and downward arrow
+    const beforeDown = dashboardPasses.count
+    await push(statusAt(60500))
+    expect(dashboardPasses.count).toBe(beforeDown + 1)
+    expect(document.body.textContent).toContain('▼')
+
+    // Non-price update at same price keeps the downward arrow
+    await push(statusAt(60500, 0.2))
+    expect(document.body.textContent).toContain('▼')
+
+    // Switching fundKey resets previous-price comparison immediately (no stale arrow)
+    const ethConfig = { ...config, productId: 'ETH-USDC' }
+    const ethStatus = { ...statusAt(3000), config: ethConfig }
+    api = mockApi([
+      'GET /api/coinbase/regime/chart-data?pair=ETH-USDC',
+      'GET /api/coinbase/candles?pair=ETH-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/config?pair=ETH-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=ETH-USDC',
+      'GET /api/coinbase/regime/status?pair=ETH-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/config')) return { config: ethConfig }
+      if (url.includes('/regime/status')) return { status: ethStatus }
+      if (url.includes('/regime/fills')) return aggregates
+      if (url.includes('/presets/')) return { presets: {} }
+      return {}
+    })
+    view.rerender(<RegimeDashboard exchange="coinbase" pair="ETH-USDC" />)
+    await act(() => {
+      store.socket.emit('regime:status', { exchange: 'coinbase', pair: 'ETH-USDC', status: JSON.parse(JSON.stringify(ethStatus)) })
+    })
+    expect(document.body.textContent).toContain('3,000')
+    expect(document.body.textContent).not.toContain('▲')
+    expect(document.body.textContent).not.toContain('▼')
   })
 })

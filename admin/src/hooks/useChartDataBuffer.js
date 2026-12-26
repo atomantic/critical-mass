@@ -109,7 +109,9 @@ export function useChartDataBuffer(status) {
   const priceRef = useRef([])
   const atrRef = useRef([])
   const regimeRef = useRef([])
-  const dirtyRef = useRef(false)
+  const priceDirtyRef = useRef(false)
+  const atrDirtyRef = useRef(false)
+  const regimeDirtyRef = useRef(false)
 
   // Trim old data from an array (time-based + hard cap) — pure, no allocation when nothing to trim
   const trimOldData = useCallback((data) => {
@@ -144,7 +146,7 @@ export function useChartDataBuffer(status) {
         atr1m: market.atr1m || 0,
         atr5m: market.atr5m || 0,
       })
-      dirtyRef.current = true
+      priceDirtyRef.current = true
     }
 
     // Add ATR/volatility data point
@@ -156,7 +158,7 @@ export function useChartDataBuffer(status) {
         realizedVol: market.realizedVol || 0,
         volBaseline: market.volBaseline || 0,
       })
-      dirtyRef.current = true
+      atrDirtyRef.current = true
     }
 
     // Track regime changes (only add when regime mode changes)
@@ -169,25 +171,37 @@ export function useChartDataBuffer(status) {
           mode: regime.mode,
           since: regime.since,
         })
-        dirtyRef.current = true
+        regimeDirtyRef.current = true
       }
     }
   }, [status])
 
-  // Periodic flush: trim + copy refs into state
+  // Periodic flush: trim + copy changed refs into state independently
   useEffect(() => {
     const flush = () => {
-      if (!dirtyRef.current) return
-      dirtyRef.current = false
+      const prevPrice = priceRef.current
+      const nextPrice = trimOldData(prevPrice)
+      if (priceDirtyRef.current || nextPrice !== prevPrice) {
+        priceDirtyRef.current = false
+        priceRef.current = nextPrice
+        setPriceHistory([...nextPrice])
+      }
 
-      priceRef.current = trimOldData(priceRef.current)
-      atrRef.current = trimOldData(atrRef.current)
-      regimeRef.current = trimOldData(regimeRef.current)
+      const prevAtr = atrRef.current
+      const nextAtr = trimOldData(prevAtr)
+      if (atrDirtyRef.current || nextAtr !== prevAtr) {
+        atrDirtyRef.current = false
+        atrRef.current = nextAtr
+        setAtrHistory([...nextAtr])
+      }
 
-      // Snapshot to state (single allocation per array)
-      setPriceHistory([...priceRef.current])
-      setAtrHistory([...atrRef.current])
-      setRegimeHistory([...regimeRef.current])
+      const prevRegime = regimeRef.current
+      const nextRegime = trimOldData(prevRegime)
+      if (regimeDirtyRef.current || nextRegime !== prevRegime) {
+        regimeDirtyRef.current = false
+        regimeRef.current = nextRegime
+        setRegimeHistory([...nextRegime])
+      }
     }
 
     // Flush immediately on mount (in case cache was loaded)
@@ -219,7 +233,9 @@ export function useChartDataBuffer(status) {
     priceRef.current = []
     atrRef.current = []
     regimeRef.current = []
-    dirtyRef.current = false
+    priceDirtyRef.current = false
+    atrDirtyRef.current = false
+    regimeDirtyRef.current = false
     setPriceHistory([])
     setAtrHistory([])
     setRegimeHistory([])
@@ -246,7 +262,9 @@ export function useChartDataBuffer(status) {
     setPriceHistory([...priceRef.current])
     setAtrHistory([...atrRef.current])
     setRegimeHistory([...regimeRef.current])
-    dirtyRef.current = false
+    priceDirtyRef.current = false
+    atrDirtyRef.current = false
+    regimeDirtyRef.current = false
 
     initializedRef.current = true
     setInitialized(true)

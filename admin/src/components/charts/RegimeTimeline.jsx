@@ -5,6 +5,7 @@ import { ChartPatterns } from './primitives/ChartPatterns'
 import { useChartPatternIds } from './primitives/chartPatternIds'
 import { CHART_CONTRAST, REGIME_COLORS } from './chartStyles'
 import { formatHourMinute } from './chartUtils'
+import { ensureSortedByTimestamp } from './chartSeries'
 import { useElementSize } from './primitives/chartMeasurement'
 import {
   buildRegimeIntervals,
@@ -56,7 +57,7 @@ function RegimeTimeline({
         timestamp: currentRegime.since || now - 60000,
       }] }
     }
-    return { timeWindow, regimeData: [...data].sort((a, b) => a.timestamp - b.timestamp) }
+    return { timeWindow, regimeData: ensureSortedByTimestamp(data) }
   }, [data, currentRegime])
 
   const textAlternative = useMemo(() => {
