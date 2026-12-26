@@ -487,8 +487,9 @@ it('confirms removal once, refreshes the list, and goes to Overview even with an
   const trigger = await screen.findByRole('button', { name: 'Remove fund', exact: true })
   fireEvent.click(trigger)
   const dialog = screen.getByRole('dialog', { name: /Remove\s*coinbase\/BTC-USDC\s*\?/ })
-  expect(dialog.textContent).toMatch(/history stays in the data directory and in backups/)
-  expect(dialog.textContent).toMatch(/move or archive its data directory/)
+  expect(dialog.textContent).toMatch(/trading history and backups are kept intact/)
+  expect(dialog.textContent).toMatch(/contact your administrator to archive its previous history first/)
+  expect(dialog.textContent).not.toMatch(/data directory|Restart the exchange engine/i)
   const confirm = within(dialog).getByRole('button', { name: 'Remove fund', exact: true })
   act(() => {
     fireEvent.click(confirm)

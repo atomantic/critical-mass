@@ -164,7 +164,7 @@ describe('SignalBanner StatusBadge adoption', () => {
       />,
     )
 
-    for (const label of ['FLUSH ARMED', 'BULL', 'GATE CLOSED', 'GC']) {
+    for (const label of ['FLUSH ARMED', 'BULL', 'GATE CLOSED', 'Golden Cross']) {
       const el = screen.getByText(label)
       expect(el.tagName).toBe('SPAN')
       expect(el.className).toContain('forced-colors:border-[CanvasText]')

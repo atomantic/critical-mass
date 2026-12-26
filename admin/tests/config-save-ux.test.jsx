@@ -111,10 +111,10 @@ describe('config save response handling', () => {
   it('humanizes all joined full-save field errors and retains the draft', async () => {
     stubSave(400, { error: 'regime.ladderMaxAthDropPct must be between 10 and 95; minOrderSizeUsdc must be between 1 and 100; maxAssetExposure must be 0 (uncapped) or between 0.01 and 10.0; tpAbsoluteMin must be between 0.01 and 1.0' })
     await renderFundConfig(render, config)
-    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '999' } })
+    fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '999' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText('Max ATH Drop % must be between 10 and 95; Min Order Size must be between 1 and 100; Max Asset Exposure must be 0 (uncapped) or between 0.01 and 10.0; TP Absolute Min % must be between 0.01 and 1.0')
-    expect(screen.getByLabelText('Min Order Size ($)').value).toBe('999')
+    expect(screen.getByLabelText('Min Order Size (USD)').value).toBe('999')
   })
 
   it.each(['toggle', 'full save'])('keeps saved state and refreshes after persisted-not-applied %s', async (action) => {
@@ -122,11 +122,11 @@ describe('config save response handling', () => {
     stubSave(503, { persisted: true, applied: false, config: saved, error: 'engine unavailable' })
     const onSave = vi.fn()
     await renderFundConfig(render, config, { onSave })
-    if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
+    if (action === 'full save') fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '12' } })
     fireEvent.click(action === 'toggle' ? screen.getByRole('switch', { name: 'Dry Run' }) : screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(action === 'toggle' ? /Restart the engine to apply it/ : /Save again to retry/)
     if (action === 'toggle') expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-checked')).toBe('true')
-    else expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
+    else expect(screen.getByLabelText('Min Order Size (USD)').value).toBe('12')
     expect(onSave).toHaveBeenCalledTimes(1)
   })
 
@@ -136,11 +136,11 @@ describe('config save response handling', () => {
       : response(200, { presets: {} }))
     const stored = { ...config, regime: { ...config.regime } }
     await renderFundConfig(render, stored)
-    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
+    fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '12' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(/Save again to retry/)
     stored.regime.minOrderSizeUsdc = 12
-    fireEvent.blur(screen.getByLabelText('Min Order Size ($)'))
+    fireEvent.blur(screen.getByLabelText('Min Order Size (USD)'))
     // A failed reload keeps the draft, so the save can still be retried.
     const online = fetch
     vi.stubGlobal('fetch', vi.fn(async () => response(500, { error: 'offline' })))
@@ -149,7 +149,7 @@ describe('config save response handling', () => {
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
     vi.stubGlobal('fetch', online)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
-    expect(screen.getByLabelText('Min Order Size ($)').value).toBe('12')
+    expect(screen.getByLabelText('Min Order Size (USD)').value).toBe('12')
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
@@ -166,7 +166,7 @@ describe('config save response handling', () => {
         : response(200, { success: true, applied: true })
     })
     await renderFundConfig(render, config)
-    const field = screen.getByLabelText('Min Order Size ($)')
+    const field = screen.getByLabelText('Min Order Size (USD)')
     const save = screen.getByRole('button', { name: /Save Configuration/ })
     fireEvent.change(field, { target: { value: '12' } })
     fireEvent.click(save)
@@ -245,7 +245,7 @@ describe('config save response handling', () => {
         const editLabel = 'Base Size (USD)'
         const editValue = '9'
         fireEvent.change(screen.getByLabelText(editLabel), { target: { value: editValue } })
-        const orderLabel = 'Min Order Size ($)'
+        const orderLabel = 'Min Order Size (USD)'
         fireEvent.change(screen.getByLabelText(orderLabel), { target: { value: '17' } })
         // Blurring exposes the committed config value instead of FormInput's
         // focused text buffer, so the test detects a replaced draft.
@@ -466,7 +466,7 @@ describe('fund-config write serialization (issue #1747)', () => {
       return response(200, { presets: {} })
     })
     await renderFundConfig(render, { ...config, dryRun: true }, { exchange: 'gemini', pair: 'BTC-USD', engineRunning: false })
-    fireEvent.change(screen.getByLabelText('Min Order Size ($)'), { target: { value: '12' } })
+    fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '12' } })
     const save = screen.getByRole('button', { name: 'Save Configuration' })
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     const control = action === 'full save' ? save : dryRun

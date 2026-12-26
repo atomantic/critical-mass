@@ -127,7 +127,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     // 0 is read as unset.
     key: 'minOrderSizeUsdc', default: 5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
-    card: 'regimeScaling', input: 'number', editable: true, label: 'Min Order Size ($)',
+    card: 'regimeScaling', input: 'number', editable: true, label: 'Min Order Size ({quoteCurrency})',
     hint: 'Floor for order size after all multipliers',
     errorLabel: 'Min Order Size',
   },
@@ -254,12 +254,12 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     // A volatility ratio is never negative, so 0 or below is always CAUTION.
     key: 'volExpansionMult', default: 1.5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'regimeDetection', input: 'number', editable: true, label: 'Vol Expansion',
-    hint: 'realizedVol/baseline ratio to enter CAUTION',
+    hint: 'Enter CAUTION when realized volatility reaches this multiple of its baseline',
   },
   {
     key: 'volContractionMult', default: 1.2, type: 'number', min: 0.5, max: 3,
     card: 'regimeDetection', input: 'number', editable: true, label: 'Vol Contraction',
-    hint: 'realizedVol/baseline ratio to return to HARVEST',
+    hint: 'Return to HARVEST when realized volatility falls to this multiple of its baseline',
   },
   {
     key: 'vwapPeriodHours', default: 4, type: 'number', min: 1, max: 168,
@@ -546,7 +546,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'liquidityFactorCap', default: 2, type: 'number', min: 1, max: 10,
     card: 'riskCaps', input: 'number', editable: true, label: 'Liquidity Factor Cap',
-    hint: 'Max reactive size multiplier as price drops below average cost basis (orderbook depth is unavailable in this build)',
+    hint: 'Max reactive size multiplier as price drops below average cost basis',
   },
   {
     key: 'divergenceScalePct', default: 5, type: 'number', min: 0.5, max: 20,

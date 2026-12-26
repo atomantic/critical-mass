@@ -512,6 +512,7 @@ export function CartesianChart({ height, dataAlternative, decorative = false, ..
           summary={dataAlternative.summary}
           getTables={dataAlternative.getTables}
           pageSize={dataAlternative.pageSize}
+          triggerLabel={dataAlternative.triggerLabel}
         />
       )}
     </>

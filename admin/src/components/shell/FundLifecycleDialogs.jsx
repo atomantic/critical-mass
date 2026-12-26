@@ -80,8 +80,7 @@ export default function FundLifecycleDialogs({
           id="remove-fund"
           title={<>Remove <span className="font-mono text-red-400">{currentExchange}/{currentPair}</span>?</>}
           description={<>
-            This removes the fund from the dashboard. Its history stays in the data directory and in backups.
-            To add the same pair again, first move or archive its data directory.
+            This removes the fund from the dashboard. Its trading history and backups are kept intact.
           </>}
           confirmLabel="Remove fund"
           busyLabel="Removing…"
@@ -91,7 +90,7 @@ export default function FundLifecycleDialogs({
           onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
-            Restart the exchange engine after removal to clear any remaining background monitoring for this fund.
+            If you want to add this trading pair again later, contact your administrator to archive its previous history first.
           </p>
         </ConfirmDialog>
       )}

@@ -3,6 +3,7 @@ import { Target, TrendingUp, TrendingDown, Minus } from '../icons'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import { formatUsd } from '../../utils/format.mjs'
+import InfoTooltip from '../ui/InfoTooltip'
 import ResetBookButton from './ResetBookButton'
 
 const WINDOW_ORDER = ['1m', '5m', '15m', '1h']
@@ -35,10 +36,10 @@ function AccuracyBar({ accuracy, label, detail }) {
           style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
         />
       </div>
-      <span className={`shrink-0 text-right font-mono ${accuracyColor(accuracy)}`}>
+      <span className={`shrink-0 text-right font-mono tabular-nums ${accuracyColor(accuracy)}`}>
         {accuracy != null ? `${accuracy.toFixed(0)}%` : '---'}
       </span>
-      {detail && <span className="w-14 text-right text-gray-400 wrap-anywhere">{detail}</span>}
+      {detail && <span className="shrink-0 text-right text-gray-400 whitespace-nowrap font-mono tabular-nums">{detail}</span>}
     </div>
   )
 }
@@ -88,11 +89,12 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
           <span className={`text-2xl font-bold font-mono ${pnlColor(perp?.totalPnl ?? 0)}`}>
             {scoreUsd(perp?.totalPnl ?? 0)}
           </span>
-          <span className="text-xs text-gray-400" title="Closed rounds plus estimated net proceeds on open lots">
-            {scoreUsd(perp?.realizedPnl ?? 0)} real
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 text-xs text-gray-400">
+            <span className="whitespace-nowrap font-mono tabular-nums">{scoreUsd(perp?.realizedPnl ?? 0)} Realized</span>
             {perp?.contracts > 0 && (perp.markAvailable === false
-              ? <span className="ml-1">mark unavailable</span>
-              : <span className={`ml-1 ${pnlColor(perp.unrealizedPnl)}`}>{scoreUsd(perp.unrealizedPnl)} mtm</span>)}
+              ? <span className="whitespace-nowrap">mark unavailable</span>
+              : <span className={`whitespace-nowrap font-mono tabular-nums ${pnlColor(perp.unrealizedPnl)}`}>{scoreUsd(perp.unrealizedPnl)} Unrealized</span>)}
+            <InfoTooltip tip="Closed rounds plus estimated net proceeds on open lots" label="About realized and unrealized P&L" className="ml-0" />
           </span>
         </div>
         <div className="flex justify-between text-xs text-gray-400">
@@ -121,21 +123,30 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
       <div className="mb-4">
         <div className="flex items-center justify-between mb-1">
           <span className="text-2xs uppercase tracking-wide text-gray-400">UP precision (options)</span>
-          <div className="flex items-center gap-1" title={overall?.streakWindow && `Streak of ${overall.streakWindow} outcomes`}>
+          <div className="flex items-center gap-1">
             <StreakIcon size={14} className={streakColor} />
-            <span className={`text-xs font-mono ${streakColor}`}>
+            <span className={`text-xs font-mono tabular-nums ${streakColor}`}>
               {overall?.streak > 0 ? `+${overall.streak}` : overall?.streak ?? 0}
             </span>
-            {overall?.streakWindow && <span className="text-2xs text-gray-400">{overall.streakWindow}</span>}
+            {overall?.streakWindow && (
+              <>
+                <span className="text-2xs text-gray-400">{overall.streakWindow}</span>
+                <InfoTooltip tip={`Streak of ${overall.streakWindow} outcomes`} label="About outcome streak" className="ml-0" />
+              </>
+            )}
           </div>
         </div>
-        <div className="flex items-center justify-between mb-1">
-          <span className={`text-xl font-bold font-mono ${accuracyColor(overall?.accuracy)}`}>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1">
+          <span className={`text-xl font-bold font-mono tabular-nums ${accuracyColor(overall?.accuracy)}`}>
             {overall?.accuracy != null ? `${overall.accuracy.toFixed(1)}%` : '---'}
           </span>
           {overallPerp?.accuracy != null && (
-            <span className={`text-sm font-mono ${accuracyColor(overallPerp.accuracy)}`} title="Perp flips: no-move is a scratch, not a loss">
-              dir {overallPerp.accuracy.toFixed(1)}%
+            <span className="inline-flex items-center gap-1 text-xs text-gray-400 whitespace-nowrap">
+              <span>Perp directional</span>
+              <span className={`text-sm font-mono tabular-nums ${accuracyColor(overallPerp.accuracy)}`}>
+                {overallPerp.accuracy.toFixed(1)}%
+              </span>
+              <InfoTooltip tip="Perp flips: no-move is a scratch, not a loss" label="About perp directional accuracy" className="ml-0" />
             </span>
           )}
         </div>
@@ -146,18 +157,27 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
           />
         </div>
         <div className="flex justify-between text-xs text-gray-400">
-          <span title="Recent outcome buffer only. Each entry is evaluated at 1m, 5m, 15m, and 1h windows">{totalEvaluated} outcomes{ringPredictions != null && ` / ${ringPredictions} entries`}</span>
+          <span className="inline-flex items-center gap-0.5">
+            <span>{totalEvaluated} outcomes{ringPredictions != null && ` / ${ringPredictions} entries`}</span>
+            <InfoTooltip tip="Recent outcome buffer only. Each entry is evaluated at 1m, 5m, 15m, and 1h windows" label="About evaluated outcomes" className="ml-0.5" />
+          </span>
           <span className="text-green-400">{overall?.correct ?? 0}W</span>
           <span className="text-red-400">{overall?.incorrect ?? 0}L</span>
         </div>
         <div className="flex justify-between text-xs text-gray-400 mt-1">
-          <span title="Last 7 daily journals plus this session">{totalPredictions} UP calls (7d+)</span>
-          <span title="Last 7 daily journals plus this session">{totalSkipped} skip (7d+)</span>
+          <span className="inline-flex items-center gap-0.5">
+            <span>{totalPredictions} UP calls (7d+)</span>
+            <InfoTooltip tip="Last 7 daily journals plus this session" label="About 7-day UP call count" className="ml-0.5" />
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <span>{totalSkipped} skip (7d+)</span>
+            <InfoTooltip tip="Last 7 daily journals plus this session" label="About 7-day skipped count" className="ml-0.5" />
+          </span>
         </div>
         {(overall?.avgCorrectBps > 0 || overall?.avgIncorrectBps > 0) && (
           <div className="flex justify-between text-xs text-gray-400 mt-0.5">
-            <span>Avg win: <span className="text-green-400 font-mono">{overall.avgCorrectBps.toFixed(1)}bp</span></span>
-            <span>Avg loss: <span className="text-red-400 font-mono">{overall.avgIncorrectBps.toFixed(1)}bp</span></span>
+            <span>Avg win: <span className="text-green-400 font-mono tabular-nums">{overall.avgCorrectBps.toFixed(1)} bps</span></span>
+            <span>Avg loss: <span className="text-red-400 font-mono tabular-nums">{overall.avgIncorrectBps.toFixed(1)} bps</span></span>
           </div>
         )}
       </div>
@@ -189,7 +209,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
             {WINDOW_ORDER.map(w => {
               const data = byWindow?.[w]
               const isPrimary = primarySet.has(w)
-              const perpDetail = data?.perpTotal > 0 ? ` p${data.perpCorrect}/${data.perpTotal}` : ''
+              const perpDetail = data?.perpTotal > 0 ? ` · Perp ${data.perpCorrect}/${data.perpTotal}` : ''
               return (
                 <div key={w}>
                   <AccuracyBar
@@ -198,8 +218,11 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
                     detail={data?.total > 0 ? `${data.correct}/${data.total}${perpDetail}` : null}
                   />
                   {data?.baseline != null && (
-                    <div className="text-2xs text-gray-400 text-right" title="Base: how often any sample rose past the same floor, UP call or not">
-                      UP {data.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'} vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
+                    <div className="flex items-center justify-end gap-0.5 text-2xs text-gray-400">
+                      <span>
+                        UP {data.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'} vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
+                      </span>
+                      <InfoTooltip tip="Base: how often any sample rose past the same floor, UP call or not" label={`About ${w} base rate`} className="ml-0.5" />
                     </div>
                   )}
                 </div>

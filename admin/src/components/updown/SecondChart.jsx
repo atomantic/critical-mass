@@ -108,6 +108,7 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
       summary.push(`Contract bounds: floor ${formatBTCPrice(floor)}, ceiling ${formatBTCPrice(ceiling)}.`)
     }
     return {
+      triggerLabel: 'View price data',
       summary,
       getTables: () => [{
         caption: `BTC ${interval}s price and index samples from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,
@@ -158,6 +159,7 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
       ? [`Buy volume ${totalBuy.toFixed(2)} BTC, sell volume ${totalSell.toFixed(2)} BTC (total ${totalVol.toFixed(2)} BTC across ${activeSlots} active slots; peak ${peakVol.toFixed(2)} BTC at ${formatSlotTime(peakT)}).`]
       : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
     return {
+      triggerLabel: 'View volume data',
       summary,
       getTables: () => [{
         caption: `BTC ${interval}s buy and sell volume from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,

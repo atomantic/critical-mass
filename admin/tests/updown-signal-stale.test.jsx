@@ -89,9 +89,9 @@ it('collapses repeated HOLD rows in SignalPanel history and preserves prior OPEN
   expect(screen.getAllByText('HOLD')).toHaveLength(1)
   expect(screen.getAllByText('CLOSE')).toHaveLength(1)
   expect(screen.getAllByText('OPEN')).toHaveLength(1)
-  expect(screen.getByText('S 20%')).toBeTruthy()
-  expect(screen.queryByText('S 35%')).toBeNull()
-  expect(screen.queryByText('S 45%')).toBeNull()
+  expect(screen.getByText('Strength 20%')).toBeTruthy()
+  expect(screen.queryByText('Strength 35%')).toBeNull()
+  expect(screen.queryByText('Strength 45%')).toBeNull()
 
   // Simulate repeated live HOLD and NO_TRADE_ZONE socket events; none should repeat HOLD or evict OPEN/CLOSE.
   rerender(
@@ -113,7 +113,7 @@ it('collapses repeated HOLD rows in SignalPanel history and preserves prior OPEN
   expect(screen.getAllByText('HOLD')).toHaveLength(1)
   expect(screen.getAllByText('CLOSE')).toHaveLength(1)
   expect(screen.getAllByText('OPEN')).toHaveLength(1)
-  expect(screen.queryByText('S 55%')).toBeNull()
+  expect(screen.queryByText('Strength 55%')).toBeNull()
 
   // A real signal change (OPEN) appears immediately.
   rerender(
@@ -145,5 +145,5 @@ it('collapses repeated HOLD rows in SignalPanel history and preserves prior OPEN
   )
   expect(screen.getAllByText('HOLD')).toHaveLength(2)
   expect(screen.getAllByText('CLOSE')).toHaveLength(2)
-  expect(screen.getByText('S 30%')).toBeTruthy()
+  expect(screen.getByText('Strength 30%')).toBeTruthy()
 })
