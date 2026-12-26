@@ -9,8 +9,8 @@ import { motionStep, motionTime } from './frameMotion'
  * sized by their notional on the same curve as the body they would become.
  */
 const IncomingOrder = memo(({ order, index, total, radius = ORBITAL_RADII.satellite + 1, maxUsdcDeployed }) => {
-  const groupRef = useRef()
-  const meshRef = useRef()
+  const groupRef = useRef(null)
+  const meshRef = useRef(null)
   const materialsRef = useRef(null)
 
   const speed = ORBITAL_SPEEDS.satellite * 0.7

@@ -9,7 +9,7 @@ import FresnelGlow from './FresnelGlow'
  * Planet with fresnel atmosphere glow and Saturn-like rings for merged bodies.
  */
 const PlanetGeometry = ({ size, color, emissiveInt, mergeCount = 0 }) => {
-  const atmosphereRingRef = useRef()
+  const atmosphereRingRef = useRef(null)
   const texture = useMemo(() => getPlanetTexture(), [])
   const hasRings = mergeCount > 2
 

@@ -56,7 +56,7 @@ const SatelliteGeometry = ({ size, color, emissiveInt, wireframe }) => {
     edges.antenna.dispose()
   }, [edges])
 
-  const ledRef = useRef()
+  const ledRef = useRef(null)
 
   useFrame((state) => {
     if (ledRef.current) {

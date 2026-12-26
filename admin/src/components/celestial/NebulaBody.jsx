@@ -98,7 +98,7 @@ const buildNebulaGeometry = (size) => {
 
 const NebulaBody = memo(({ body, showTooltip, onHover, onCloseTooltip, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const tpGlowScale = useTpGlowScale(body, livePrice)
-  const pointsRef = useRef()
+  const pointsRef = useRef(null)
 
   const size = getBodySize(body.costBasis, maxUsdcDeployed)
   const hasTP = body.tpPrice > 0

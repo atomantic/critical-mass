@@ -12,7 +12,7 @@ const Html = ({ position = [0, 0, 0], children, style }) => {
   const camera = useThree(s => s.camera)
   const size = useThree(s => s.size)
   const gl = useThree(s => s.gl)
-  const groupRef = useRef()
+  const groupRef = useRef(null)
   const world = useMemo(() => new Vector3(), [])
   const el = useMemo(() => document.createElement('div'), [])
   const rootRef = useRef(null)

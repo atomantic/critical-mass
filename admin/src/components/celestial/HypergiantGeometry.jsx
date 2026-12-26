@@ -36,9 +36,9 @@ const HYPERGIANT_FRAG = /* glsl */`
  * and rotating equatorial band rings.
  */
 const HypergiantGeometry = ({ size }) => {
-  const bandRef = useRef()
-  const outerBandRef = useRef()
-  const materialRef = useRef()
+  const bandRef = useRef(null)
+  const outerBandRef = useRef(null)
+  const materialRef = useRef(null)
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
   useFrame((state, delta) => {

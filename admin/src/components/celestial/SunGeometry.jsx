@@ -37,10 +37,10 @@ const SUN_FRAG = /* glsl */`
  * fresnel corona layers, rotating band rings, and solar flare spokes.
  */
 const SunGeometry = ({ size }) => {
-  const innerBandRef = useRef()
-  const outerBandRef = useRef()
-  const flareSpokesRef = useRef()
-  const materialRef = useRef()
+  const innerBandRef = useRef(null)
+  const outerBandRef = useRef(null)
+  const flareSpokesRef = useRef(null)
+  const materialRef = useRef(null)
   const uniforms = useMemo(() => ({ uTime: { value: 0 } }), [])
 
   useFrame((state, delta) => {

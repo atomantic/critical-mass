@@ -58,9 +58,9 @@ const DISK_FRAG = /* glsl */`
  */
 const BlackHole = memo(({ body, showTooltip, onHover, onCloseTooltip, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice }) => {
   const tpGlowScale = useTpGlowScale(body, livePrice)
-  const diskMaterialRef = useRef()
-  const photonRingRef = useRef()
-  const photonRingOuterRef = useRef()
+  const diskMaterialRef = useRef(null)
+  const photonRingRef = useRef(null)
+  const photonRingOuterRef = useRef(null)
   const jetCoreRefs = useRef([])
   const jetHaloRefs = useRef([])
 
