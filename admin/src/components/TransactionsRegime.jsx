@@ -27,8 +27,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const cycleFilterId = useId()
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [fillsError, setFillsError] = useState(null)
-  const { header, reload } = useFundHeaderStatus(exchange, pair, { watch: true })
-  const unreachable = header.engineDown || header.statusSilent || (!header.hasStatus && Boolean(header.error))
+  const { header, reload } = useFundHeaderStatus(exchange, pair)
+  const unreachable = header.engineDown || (!header.hasStatus && Boolean(header.error))
   const { shellBannerActive } = useFundConnectivity()
   const shellHandlesOffline = shellBannerActive && unreachable
   const [loading, setLoading] = useState(true)
@@ -84,7 +84,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     setLoading(false)
   }, [exchange, pair, fund, page, filter, cycleFilter, settledCycleSearch, sortField, sortDir, reader])
 
-  // Only the first read gates the page. A page/filter/sort change or a poll
+  // Only the first read gates the page. A page/filter/sort change or a pushed refresh
   // keeps the current view mounted: the gate would unmount Manual Trades and
   // discard its scan results and any half-filled import or recovery form.
   // One read per page/filter/sort, then re-read when this fund's orders, cycles
@@ -111,7 +111,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     else { setSortField(field); setSortDir('desc') }
   }
 
-  const status = header.hasStatus ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } } : null
+  const status = header.hasStatus ? { market: { stale: header.marketStale } } : null
   const statusBanner = shellHandlesOffline ? null : <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (loading) {
     return (

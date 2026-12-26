@@ -9,7 +9,7 @@ import TransactionsRegime from '../src/components/TransactionsRegime'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import useRegimeDashboardActions from '../src/components/regime/useRegimeDashboardActions'
 import { mergeRegimeStatus, toUnreachableStatus, createFundStatusOwner } from '../src/utils/regimeStatusSnapshot.mjs'
-import { STATUS_STALE_MS, useFundStatus } from '../src/hooks/useFundStatus'
+import { STATUS_STALE_MS, updateFundStatus, useFundStatus } from '../src/hooks/useFundStatus'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -583,12 +583,9 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 })
 
 describe('status shared by mounted regime tabs', () => {
-  it.each([
-    ['Dashboard', RegimeDashboard],
-    ['Transactions', TransactionsRegime],
-  ])('shows Engine Unreachable on %s when a running engine falls silent', async (_name, Tab) => {
+  it('shows Engine Unreachable on Dashboard when a running engine falls silent', async () => {
     vi.useFakeTimers()
-    render(<Tab {...fundProps} />)
+    render(<RegimeDashboard {...fundProps} />)
     await act(async () => {})
     expect(statusReads()).toBe(1)
     expect(screen.queryByText('Engine Unreachable')).toBeNull()
@@ -597,6 +594,20 @@ describe('status shared by mounted regime tabs', () => {
     expect(statusReads()).toBe(2)
     expect(screen.getByText('Engine Unreachable')).toBeTruthy()
     emitStatus(runningStatus())
+    expect(screen.queryByText('Engine Unreachable')).toBeNull()
+  })
+
+  it('shows Transactions connectivity from compact state updates without a silence probe', async () => {
+    vi.useFakeTimers()
+    render(<TransactionsRegime {...fundProps} />)
+    await act(async () => {})
+    await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
+    expect(statusReads()).toBe(1)
+    expect(screen.queryByText('Engine Unreachable')).toBeNull()
+
+    act(() => updateFundStatus(fundProps.exchange, fundProps.pair, { engineDown: true }))
+    expect(screen.getByText('Engine Unreachable')).toBeTruthy()
+    act(() => updateFundStatus(fundProps.exchange, fundProps.pair, { regimeRunning: true }))
     expect(screen.queryByText('Engine Unreachable')).toBeNull()
   })
 

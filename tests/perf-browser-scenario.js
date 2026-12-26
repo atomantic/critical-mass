@@ -16,7 +16,9 @@ const state = `(() => {
     connectListeners: socket.listeners('connect').length,
     tradeListeners: socket.listeners('trade:event').length };
 })()`;
-const rowCount = `document.querySelector('nav[aria-label="Transactions pagination"]')?.parentElement.querySelectorAll('tbody tr').length`;
+const pagination = `document.querySelector('main nav[aria-label="Transactions pages"]')`;
+const rowCount = `${pagination} && document.querySelectorAll('main table tbody tr').length`;
+const configReady = `location.pathname.endsWith('/config') && !!document.querySelector('main input')`;
 async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 }) {
   const checks = [];
   const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
@@ -42,6 +44,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   await browser.evaluate(`document.querySelector('#operator-password').form.requestSubmit()`);
   await waitFor(browser, `${rowCount} === 100`);
   await browser.call('Page.navigate', { url: 'about:blank' });
+  await waitFor(browser, `location.href === 'about:blank'`);
   await browser.call('Network.clearBrowserCache');
   await browser.call('Network.setCacheDisabled', { cacheDisabled: true });
   metrics.phase = 'transactions';
@@ -51,14 +54,18 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const timeToUsefulMs = Math.round(performance.now() - coldStart);
   check('bounded rendered Transactions rows', await browser.evaluate(rowCount) === 100);
-  await pause(10500); // a real polling tick, with the production 10-second cadence
+  await pause(500); // settle cold navigation reads before measuring idle activity
   await metrics.flush();
   const transactions = aggregate(metrics.collector, metrics.phase, performance.now() - coldStart);
   const txState = await browser.evaluate(state);
+  await browser.evaluate(`void (window.__perfTradeListeners = window.__perfSocket().listeners('trade:event'))`);
   check('Transactions shell has no regime status listener', txState.statusListeners === 0);
   const rootCommitsBeforeStatusWindow = await browser.evaluate('window.__perfRootCommits');
+  metrics.phase = 'transactions-idle';
   const statusWindowStarted = performance.now();
-  await pause(6500);
+  await pause(10500); // covers the former 10-second polling cadence
+  await metrics.flush();
+  const transactionsIdle = aggregate(metrics.collector, metrics.phase, performance.now() - statusWindowStarted);
   const rootCommitsAfterStatusWindow = await browser.evaluate('window.__perfRootCommits');
   const statusCommitMeasurement = {
     durationMs: Math.round(performance.now() - statusWindowStarted),
@@ -66,21 +73,28 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
     rootCommitsAfter: rootCommitsAfterStatusWindow,
     rootCommitsDuringStatusWindow: rootCommitsAfterStatusWindow - rootCommitsBeforeStatusWindow,
   };
-  check('status telemetry causes no Transactions root commits during 6.5 seconds', statusCommitMeasurement.rootCommitsDuringStatusWindow === 0);
-  const configs = metrics.collector.http.filter(row => row.phase === 'transactions' && /\/config\?/.test(row.endpoint));
-  check('stable Transactions config read is not polled', configs.length === 1);
-  check('page response cap and compact projection', metrics.pages.length >= 2 && metrics.pages.every(page => page.rows === 100 && page.total === 30000 && page.compact && page.bytes < 300 * 1024));
-  check('no eager details requests', !metrics.collector.http.some(row => row.phase === 'transactions' && /details/.test(row.endpoint)));
-  check('Transactions receives no unneeded regime status frames', !transactions.ws['in regime:status']);
+  check('status telemetry causes no Transactions root commits while idle', statusCommitMeasurement.rootCommitsDuringStatusWindow === 0);
+  check('idle Transactions makes no fills or config reads', !Object.keys(transactionsIdle.http).some(key => /\/regime\/fills|\/config(?:\?|$)/.test(key)));
+  check('Transactions receives no unneeded regime status frames', !transactions.ws['in regime:status'] && !transactionsIdle.ws['in regime:status']);
+
+  metrics.phase = 'transactions-page-2';
+  await browser.evaluate(`Array.from(${pagination}.querySelectorAll('button')).find(button => button.textContent.trim() === 'Next').click()`);
+  await waitFor(browser, `${rowCount} === 100 && ${pagination}.textContent.includes('Page 2 of')`);
+  await metrics.flush();
+  check('page response cap and compact projection', metrics.pages.some(page => page.phase === 'transactions' && page.index === 0)
+    && metrics.pages.some(page => page.phase === 'transactions-page-2' && page.index === 1)
+    && metrics.pages.every(page => page.rows === 100 && page.total === 30000 && page.compact && page.bytes < 300 * 1024));
+  check('no eager details requests', !metrics.collector.http.some(row => row.phase.startsWith('transactions') && /details/.test(row.endpoint)));
 
   metrics.phase = 'config-load';
   const configStart = performance.now();
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/config"]').click()`);
-  await waitFor(browser, `location.pathname.endsWith('/config') && !!document.querySelector('main input')`);
+  await waitFor(browser, configReady);
   await pause(500); // settle navigation reads before starting the idle window
   await metrics.flush();
   const configLoad = aggregate(metrics.collector, metrics.phase, performance.now() - configStart);
   const configState = await browser.evaluate(state);
+  check('Config has no regime status listener', configState.statusListeners === 0);
   metrics.phase = 'config-idle';
   const idleStart = performance.now();
   await pause(idleMs);
@@ -93,13 +107,17 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   check('Config does not hydrate historical fills', ![...Object.keys(configLoad.http), ...Object.keys(config.http)].some(key => /\/fills/.test(key)));
   check('unmounted Transactions leaves no fills and manual-trades polling', !Object.keys(config.http).some(key => /fills|manual-trades/.test(key)));
   check('stable Config reference reads are not repeatedly transferred', !Object.keys(config.http).some(key => /\/config(?:\?|$)/.test(key)));
-  check('Transactions unmount preserves shell trade-event consumer', configState.tradeListeners === txState.tradeListeners);
-  // A dashboard adds one fund status consumer; Overview adds one all-fund consumer.
+  check('Transactions unmount preserves shell trade-event consumer', txState.tradeListeners > 0 && await browser.evaluate(`
+    window.__perfTradeListeners.every(listener => window.__perfSocket().listeners('trade:event').includes(listener))
+  `));
   metrics.phase = 'validation';
   check('gateway enforces the page cap on oversized requests', await browser.evaluate(`fetch('/api/coinbase/regime/fills?pair=BTC-USDC&paged=true&pageSize=99999').then(r => r.json()).then(data => data.fills?.length === 100)`));
   const edited = await browser.evaluate(`fetch('/api/coinbase/config?pair=BTC-USDC', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ regime: { baseSizeUsdc: 51 } }) }).then(r => r.ok)`);
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/transactions"]').click()`);
-  await waitFor(browser, `${rowCount} === 100`);
+  await waitFor(browser, `location.pathname.endsWith('/transactions') && ${rowCount} === 100`);
+  metrics.phase = 'config-remount';
+  await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/config"]').click()`);
+  await waitFor(browser, configReady);
   await metrics.flush();
   check('remount invalidates stable config after a change', edited && metrics.changedConfigRead);
   metrics.phase = 'reconnect';
@@ -120,21 +138,21 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
     return ['statusListeners', 'connectListeners', 'tradeListeners'].every(key => before[key] === after[key]);
   };
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC"]').click()`);
-  await waitFor(browser, `(window.__perfSocket?.().listeners('regime:status').length || 0) === ${configState.statusListeners + 1}`);
+  await waitFor(browser, `(window.__perfSocket?.().listeners('regime:status').length || 0) === 1`);
   check('fund-specific consumer reconnect restores exactly its listeners', await reconnect(['61']));
   check('fund consumer filters sibling telemetry after reconnect', await browser.evaluate("!document.querySelector('main').textContent.includes('62,')"));
   await browser.evaluate(`document.querySelector('a[href="/"]').click()`);
-  await waitFor(browser, `location.pathname === '/' && (window.__perfSocket?.().listeners('regime:status').length || 0) === ${configState.statusListeners + 1}`);
-  check('Overview all-fund consumer reconnect restores exactly its listeners', await reconnect(['61', '62', '63', '64']));
+  await waitFor(browser, `location.pathname === '/' && (window.__perfSocket?.().listeners('regime:status').length || 0) === 1`);
+  check('Overview shared dispatcher reconnect restores exactly its listeners', await reconnect(['61', '62', '63', '64']));
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC"]').click()`);
   await waitFor(browser, `location.pathname === '/coinbase/BTC-USDC' && !!document.querySelector('a[href="/coinbase/BTC-USDC/config"]')`);
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/config"]').click()`);
   await waitFor(browser, `location.pathname.endsWith('/config') && window.__perfSocket().listeners('regime:status').length === ${configState.statusListeners}`);
-  check('Overview unmount removes its all-fund consumer', true);
+  check('Overview unmount removes the shared dispatcher', true);
   await pause(500);
   await metrics.flush();
   check('completed HTTP reads succeeded', metrics.collector.http.every(row => row.status >= 200 && row.status < 400));
   check('no browser runtime exceptions', metrics.runtimeErrors === 0);
-  return { timeToUsefulMs, transactions, configLoad, config, statusCommitMeasurement, checks, failedReads: metrics.collector.http.filter(row => row.status >= 400).map(row => ({ endpoint: row.endpoint, status: row.status, phase: row.phase })) };
+  return { timeToUsefulMs, transactions, transactionsIdle, configLoad, config, statusCommitMeasurement, checks, failedReads: metrics.collector.http.filter(row => row.status >= 400).map(row => ({ endpoint: row.endpoint, status: row.status, phase: row.phase })) };
 }
 module.exports = { runBrowserScenario, waitFor };

@@ -117,7 +117,8 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       engines.push(engine);
       const viewFor = pair => views.get(`${exchange}:${pair || FUNDS.find(fund => fund[0] === exchange)[1]}`);
       engine.onRequest('regime:fills', (query, _exchange, pair) => query.paged ? viewFor(pair).query(query) : ({ fills: storedRows.get(`${exchange}:${pair || FUNDS.find(fund => fund[0] === exchange)[1]}`) }));
-      engine.onRequest('regime:fills:cycles', (_query, _exchange, pair) => viewFor(pair).aggregates());
+      engine.onRequest('regime:fills:cycles', (query, _exchange, pair) => viewFor(pair).aggregates(query));
+      engine.onRequest('regime:chart-data', () => ({ priceHistory: [], atrHistory: [], regimeHistory: [] }));
       engine.onRequest('regime:update-config', () => ({ success: true }));
       engine.onRequest('regime:status', () => ({ success: true, status: { isRunning: false, isDryRun: true, market: { lastPrice: 50000 }, health: { mode: 'STOPPED' }, position: {} } }));
       engine.onRequest('regime:manual-trades', () => ({ success: true, trades: [] }));
@@ -130,6 +131,13 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       const cache = require('./src/storage/candle-cache');
       const original = cache.createCandleCache;
       cache.createCandleCache = (...args) => ({ ...original(...args), seedAll: async () => {} });
+      const adapters = require('./src/adapters');
+      const getAdapter = adapters.getAdapter;
+      adapters.getAdapter = (...args) => {
+        const adapter = getAdapter(...args);
+        adapter.getCandles = async () => [];
+        return adapter;
+      };
       const updown = require('./src/updown/updown-service');
       const create = updown.createUpDownService;
       updown.createUpDownService = (...args) => ({ ...create(...args), start: async () => {} });
@@ -180,7 +188,7 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     feed = setInterval(() => {
       sequence++;
       for (const [index, [exchange, pair]] of FUNDS.entries()) engines[['coinbase', 'gemini', 'cryptocom'].indexOf(exchange)].perfProxy.emit('regime:status', {
-        exchange, pair, status: { running: false, isDryRun: true, market: { lastPrice: 61000 + index * 1000 + sequence }, health: { mode: 'STOPPED' }, position: {} },
+        exchange, pair, status: { isRunning: false, isDryRun: true, market: { lastPrice: 61000 + index * 1000 + sequence }, health: { mode: 'STOPPED' }, position: {} },
       });
     }, 1000);
     return { dir, baseUrl, password, stop, funds: FUNDS }; 

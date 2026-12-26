@@ -7,6 +7,7 @@ export const STATUS_STALE_MS = 30000
 export const STATUS_SILENCE_MESSAGE = `No status update in ${STATUS_STALE_MS / 1000}s · showing last known state`
 
 const entries = new Map()
+let activeStreams = 0
 const statusRoom = (exchange, pair) => pair
   ? `regime:status:${encodeURIComponent(exchange)}:${encodeURIComponent(pair)}`
   : 'regime:status:all'
@@ -16,6 +17,14 @@ const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
 const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null })
 const readView = entry => entry?.view ?? EMPTY_VIEW
 const readHeader = entry => entry?.header ?? EMPTY_HEADER
+
+function dispatchStatus(data) {
+  if (!data?.status) return
+  const scoped = entries.get(fundKey(data.exchange, data.pair))
+  const exchangeWide = data.pair ? entries.get(fundKey(data.exchange)) : null
+  if (scoped?.closeStream) scoped.acceptSocketStatus(data.status)
+  if (exchangeWide?.closeStream) exchangeWide.acceptSocketStatus(data.status)
+}
 
 function createEntry(exchange, pair) {
   const listeners = new Set()
@@ -53,21 +62,19 @@ function createEntry(exchange, pair) {
 
   // Consumers that need silence detection share the same stream and watchdog.
   // The shell on its own continues to follow compact state events.
+  entry.acceptSocketStatus = status => {
+    entry.socketStatus = status
+    entry.owner.acceptSnapshot(status, undefined, { isSocket: true })
+  }
   entry.openStream = () => {
     if (entry.closeStream) return
     const socket = getRealtimeClient()
     const room = statusRoom(exchange, pair)
-    const handleStatus = (data) => {
-      if (!data?.status || data.exchange !== exchange) return
-      if (pair && data.pair && data.pair !== pair) return
-      entry.socketStatus = data.status
-      entry.owner.acceptSnapshot(data.status, undefined, { isSocket: true })
-    }
-    socket.on('regime:status', handleStatus)
+    if (activeStreams++ === 0) socket.on('regime:status', dispatchStatus)
     socket.subscribe(room)
     entry.owner.setWatchdogEnabled(true)
     entry.closeStream = () => {
-      socket.off('regime:status', handleStatus)
+      if (--activeStreams === 0) socket.off('regime:status', dispatchStatus)
       socket.unsubscribe(room)
       entry.closeStream = null
       entry.owner.setWatchdogEnabled(false)
@@ -143,7 +150,7 @@ export function useFundStatus(exchange, pair) {
   return { ...view, reload }
 }
 
-export function useFundHeaderStatus(exchange, pair, { watch = false } = {}) {
-  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, watch)
+export function useFundHeaderStatus(exchange, pair) {
+  const { view: header, reload } = useFundStatusView(exchange, pair, readHeader, false)
   return { header, reload }
 }
