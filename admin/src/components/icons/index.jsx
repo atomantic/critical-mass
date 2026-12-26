@@ -223,16 +223,6 @@ export const ScrollText = makeIcon(
   </>,
 )
 
-export const Signal = makeIcon(
-  <>
-    <path d="M2 20h.01" />
-    <path d="M7 20v-4" />
-    <path d="M12 20v-8" />
-    <path d="M17 20V8" />
-    <path d="M22 4v16" />
-  </>,
-)
-
 export const Square = makeIcon(
   <>
     <rect width="18" height="18" x="3" y="3" rx="2" />

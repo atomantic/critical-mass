@@ -18,7 +18,7 @@ import ContractScreenshot from '../src/components/updown/ContractScreenshot'
 import PositionTracker from '../src/components/updown/PositionTracker'
 import LadderPanel from '../src/components/regime/LadderPanel'
 import { BrowserRouter } from '../src/lib/router'
-import { errorFieldKeys, errorFieldMap } from '../src/utils/regimeCardState.mjs'
+import { errorFieldMap } from '../src/utils/regimeCardState.mjs'
 import { renderWithToasts } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -144,7 +144,6 @@ describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
       baseSizeUsdc: 'Base Size must be greater than 0',
       momentumMult: 'Momentum Mult must be between 0.1 and 5',
     })
-    expect(errorFieldKeys('regime.baseSizeUsdc must be greater than 0')).toEqual(['baseSizeUsdc'])
   })
 
   it('binds rejected save errors to RegimeField controls and groups macro regime cards in fieldsets', async () => {
