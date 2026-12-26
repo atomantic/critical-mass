@@ -348,6 +348,102 @@ describe('ScrollableTableRegion two-axis keyboard scrolling and overflow detecti
     expect(wrapper.getAttribute('tabindex')).toBeNull()
     expect(wrapper.getAttribute('role')).toBeNull()
   })
+
+  it('skips forced layout reads on children re-renders when ResizeObserver is active and table element is unchanged', () => {
+    let resizeCallback = null
+    const observe = vi.fn()
+    const unobserve = vi.fn()
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      constructor(cb) {
+        resizeCallback = cb
+      }
+      observe(...args) { observe(...args) }
+      unobserve(...args) { unobserve(...args) }
+      disconnect() {}
+    })
+
+    const { container, rerender } = render(
+      <ScrollableTableRegion aria-label="Live fleet table">
+        <table><tbody><tr><td>$100.00</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+    const initialTable = wrapper.firstElementChild
+    expect(observe).toHaveBeenCalledWith(wrapper)
+    expect(observe).toHaveBeenCalledWith(initialTable)
+
+    let layoutReads = 0
+    const metrics = { clientWidth: 400, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 }
+    for (const prop of ['clientWidth', 'scrollWidth', 'clientHeight', 'scrollHeight']) {
+      Object.defineProperty(wrapper, prop, {
+        configurable: true,
+        get() {
+          layoutReads += 1
+          return metrics[prop]
+        },
+      })
+    }
+
+    // Re-rendering with a new table React element (same DOM node, updated cell value) must not read layout
+    rerender(
+      <ScrollableTableRegion aria-label="Live fleet table">
+        <table><tbody><tr><td>$105.00</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(wrapper.firstElementChild).toBe(initialTable)
+    expect(layoutReads).toBe(0)
+
+    // ResizeObserver callback still measures layout and updates overflow state
+    metrics.clientWidth = 900
+    act(() => { resizeCallback([]) })
+    expect(layoutReads).toBeGreaterThan(0)
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+
+    // Replacing the observed firstElementChild re-observes the new element and re-measures
+    layoutReads = 0
+    metrics.clientWidth = 400
+    rerender(
+      <ScrollableTableRegion aria-label="Live fleet table">
+        <div>Replacement child</div>
+      </ScrollableTableRegion>
+    )
+    const replacementChild = wrapper.firstElementChild
+    expect(replacementChild).not.toBe(initialTable)
+    expect(unobserve).toHaveBeenCalledWith(initialTable)
+    expect(observe).toHaveBeenCalledWith(replacementChild)
+    expect(layoutReads).toBeGreaterThan(0)
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+  })
+
+  it('falls back to measuring overflow on children updates when ResizeObserver is absent', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    const { container, rerender } = render(
+      <ScrollableTableRegion aria-label="Fallback table">
+        <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+    setBoxMetrics(wrapper, { clientWidth: 800, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 })
+
+    rerender(
+      <ScrollableTableRegion aria-label="Fallback table">
+        <table><tbody><tr><td>Row 2</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+
+    setBoxMetrics(wrapper, { clientWidth: 400, scrollWidth: 800, clientHeight: 200, scrollHeight: 200 })
+    rerender(
+      <ScrollableTableRegion aria-label="Fallback table">
+        <table><tbody><tr><td>Row 3</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+  })
 })
 
 describe('Retrofitted table views and semantic table markup', () => {

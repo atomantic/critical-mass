@@ -63,6 +63,8 @@ export default function ScrollableTableRegion({
   ...props
 }) {
   const containerRef = useRef(null)
+  const observerRef = useRef(null)
+  const observedChildRef = useRef(null)
   const [isScrollable, setIsScrollable] = useState(true)
 
   const normalizedOverflow = OVERFLOW_CLASSES[overflow] ? overflow : 'x'
@@ -84,18 +86,45 @@ export default function ScrollableTableRegion({
     const el = containerRef.current
     if (!el) return undefined
     updateOverflow()
-    if (typeof ResizeObserver !== 'function') return undefined
+    if (typeof ResizeObserver !== 'function') {
+      observerRef.current = null
+      observedChildRef.current = null
+      return undefined
+    }
     const observer = new ResizeObserver(() => {
       updateOverflow()
     })
+    observerRef.current = observer
     observer.observe(el)
-    if (el.firstElementChild) {
-      observer.observe(el.firstElementChild)
+    const child = el.firstElementChild
+    observedChildRef.current = child
+    if (child) {
+      observer.observe(child)
     }
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      observerRef.current = null
+      observedChildRef.current = null
+    }
   }, [updateOverflow, hidden])
 
   useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const observer = observerRef.current
+    if (observer) {
+      const nextChild = el.firstElementChild
+      if (nextChild === observedChildRef.current) return
+      if (observedChildRef.current && typeof observer.unobserve === 'function') {
+        observer.unobserve(observedChildRef.current)
+      }
+      observedChildRef.current = nextChild
+      if (nextChild) {
+        observer.observe(nextChild)
+      }
+      updateOverflow()
+      return
+    }
     updateOverflow()
   }, [updateOverflow, children])
 
