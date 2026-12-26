@@ -121,7 +121,7 @@ describe('disclosure cards', () => {
     // Auto-switch exposes the ladder settings while reactive mode still shows tail events.
     const regime = { entryMode: 'reactive', ladderAutoSwitch: true, macroEnabled: true,
       cashPacingEnabled: true, tpAutoManaged: true, sizeAutoManaged: true, sizeAutoCycleBuys: true,
-      recoveryTargetsEnabled: true }
+      recoveryTargetsEnabled: true, minBuyEnabled: true }
     await mount(regime)
     render(<AggressivenessControl config={regime} presets={{}} />)
     const controlNames = root => [...root.querySelectorAll('input[name], select[name], button[name]')].map(el => el.name)

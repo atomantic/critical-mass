@@ -124,6 +124,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
     await waitFor(() => expect(statusAttempts).toBe(1))
 
     rerender(<Shell isSentinelRoute />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
     expect(await screen.findByText('Market News')).toBeTruthy()
     expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status')).toHaveLength(2)
   })
@@ -148,6 +149,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
     await waitFor(() => expect(statusAttempts).toBe(1))
 
     rerender(<Shell isSentinelRoute />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
     expect(await screen.findByText('Market News')).toBeTruthy()
     expect(statusAttempts).toBe(2)
   })

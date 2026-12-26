@@ -46,6 +46,7 @@ export default function WorkspaceTabs({
         {tabs.map((tab, index) => {
           const isActive = tab.id === activeTab
           const badge = tab.badge
+          const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
           return (
             <button
               key={tab.id}
@@ -65,12 +66,12 @@ export default function WorkspaceTabs({
               }`}
             >
               <span>{tab.label}</span>
-              {badge && badge.count > 0 && (
+              {badgeText !== null && badgeText !== '' && (
                 <span
                   aria-label={badge.ariaLabel}
                   className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-semibold leading-none ${BADGE_TONES[badge.tone] ?? BADGE_TONES.info}`}
                 >
-                  {badge.count}
+                  {badgeText}
                 </span>
               )}
             </button>

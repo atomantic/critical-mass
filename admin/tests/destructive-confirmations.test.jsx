@@ -101,6 +101,7 @@ it.each([1, 3])('clear counts all %i alerts including those hidden by filtering 
 })
 it('feed removal confirms the named feed, preserves it on failure, and succeeds on retry', async () => {
   render(<SentinelDashboard />)
+  fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Example feed' }))
   expect(writes).toHaveLength(0)
   expect(screen.getByRole('heading', { name: 'Remove feed "Example"?' })).toBeTruthy()

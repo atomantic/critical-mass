@@ -4,7 +4,8 @@ import { formatQuote, formatAsset, isUsdQuote } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
-function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, asset, setDrawdownResumeConfirm }) {
+function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, dailyBuy, asset, setDrawdownResumeConfirm }) {
+  const hasDailyBuy = Boolean(dailyBuy && dailyBuy.limitUsdc > 0)
   return (
     <>
       <Card padding="p-3">
@@ -26,7 +27,7 @@ function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc,
             Equity depleted (100% drawdown) — no auto-reset; requires manual resume once funded.
           </div>
         )}
-        <div className="grid grid-cols-3 gap-2">
+        <div className={`grid ${hasDailyBuy ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-2`}>
           <div className="text-center">
             <div className="text-2xs text-gray-400 mb-1">{asset}</div>
             <div className="text-xs text-white font-mono">{formatAsset(position.totalAsset)}</div>
@@ -70,6 +71,30 @@ function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc,
                   <div className="h-full bg-red-500 transition-all" style={{ width: `${Math.min(100, (dd / limit) * 100)}%` }} />
                 </div>
                 <div className="text-2xs text-gray-400">/ {limit}%{maxSeen > 0 ? ` · max ${maxSeen.toFixed(1)}%` : ''}</div>
+              </div>
+            )
+          })()}
+          {hasDailyBuy && (() => {
+            const held = dailyBuy.heldUsdc || 0
+            const limit = dailyBuy.limitUsdc
+            const pct = Math.min(100, Math.max(0, (held / limit) * 100))
+            const isReached = Boolean(dailyBuy.reached)
+            const isHigh = pct >= 80
+            const valueClass = isReached ? 'text-red-400' : isHigh ? 'text-amber-400' : 'text-white'
+            const barClass = isReached ? 'bg-red-500' : isHigh ? 'bg-amber-500' : 'bg-cyan-500'
+            return (
+              <div className="text-center">
+                <div className="text-2xs text-gray-400 mb-1">24h Buy Cap</div>
+                <div className={`text-xs font-mono ${valueClass}`}>
+                  {formatQuote(held, quoteCurrency)}
+                </div>
+                <div className="h-1 bg-gray-700 rounded-full overflow-hidden mt-1">
+                  <div className={`h-full ${barClass} transition-all`} style={{ width: `${pct}%` }} />
+                </div>
+                <div className="text-2xs text-gray-400">
+                  / {isUsdQuote(quoteCurrency) ? `$${limit}` : `${limit} ${quoteCurrency}`}
+                  {isReached ? ' · capped' : ''}
+                </div>
               </div>
             )
           })()}

@@ -2,7 +2,7 @@ import LoadingState from '../ui/LoadingState'
 import RetryBanner from '../ui/RetryBanner'
 import { formatBTCPrice } from '../../utils/format.mjs'
 import { memo, useMemo } from 'react'
-import { BarChart3 } from '../icons'
+import { AlertTriangle, BarChart3 } from '../icons'
 import useCandleData from '../../hooks/useCandleData'
 import { buildOverlayByBucket, buildBaseDisplayData, patchFormingOverlay } from './btcOverlayHelpers.mjs'
 import { AXIS_TICK, GRID } from './chartUtils'
@@ -17,6 +17,9 @@ import SignalAnnotationRenderer from './SignalAnnotationRenderer'
 const EMPTY_ARRAY = []
 
 const MAIN_MARGIN = { top: 5, right: 5, bottom: 0, left: 5 }
+// Reserve the plot height plus the collapsed "View chart data" footer row
+// (mt-1.5 + text-xs line-height) so loading/error/empty states do not collapse the card.
+const CHART_FOOTER_HEIGHT = 22
 
 const SIGNAL_ACTION_LABELS = {
   STRONG_BUY: 'OPEN',
@@ -95,9 +98,13 @@ function BTCPriceChart({
   ariaLabel,
 }) {
   const hasOverlay = Boolean(overlay)
-  const { chartData, overlayCloses, isLoading, error, retry, bucketMs } = useCandleData(exchange, {
+  const {
+    chartData, overlayCloses, isLoading, error, retry,
+    overlayLoading, overlayError, retryOverlay, bucketMs,
+  } = useCandleData(exchange, {
     defaultInterval, defaultRange, signalAnnotations, maxBucketsOverride, subscribeTicks, historyUrl, expectedSource, overlays, includeOverlay: hasOverlay,
   })
+  const shellStyle = typeof height === 'number' ? { minHeight: height + CHART_FOOTER_HEIGHT } : undefined
   const overlayLabel = overlay?.label
   const overlayStroke = overlay?.stroke
   const overlayLiveCloses = overlay?.closes
@@ -321,12 +328,36 @@ function BTCPriceChart({
         <span className="ml-auto text-xs font-mono text-gray-300 bg-gray-700 px-2 py-0.5 rounded-sm">{defaultInterval}</span>
       </div>
 
+      {hasOverlay && overlayError && !error && !isLoading && (
+        <RetryBanner
+          variant="inline"
+          tone="warning"
+          size="xs"
+          buttonVariant="secondary"
+          className="justify-between mb-2.5 px-3 py-1.5 rounded border border-amber-700/40 bg-amber-950/35 text-xs"
+          message={(
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
+              <span>{overlayLabel ? `${overlayLabel} history unavailable` : 'Overlay history unavailable'}</span>
+            </span>
+          )}
+          onRetry={retryOverlay}
+          retrying={overlayLoading}
+        />
+      )}
+
       {error && !isLoading ? (
-        <RetryBanner variant="page" className="py-12" message={<>Failed to load price history: {error}</>} onRetry={retry} size="compact" />
+        <div className="flex items-center justify-center" style={shellStyle}>
+          <RetryBanner variant="page" className="py-6" message={<>Failed to load price history: {error}</>} onRetry={retry} size="compact" />
+        </div>
       ) : isLoading ? (
-        <LoadingState message="Loading chart data..." className="text-sm text-center py-12" />
+        <div className="flex items-center justify-center bg-gray-900/40 rounded" style={shellStyle}>
+          <LoadingState message="Loading chart data..." className="text-sm text-center" />
+        </div>
       ) : displayData.length < 2 ? (
-        <div className="text-gray-400 text-sm text-center py-12">Waiting for price data...</div>
+        <div className="flex items-center justify-center text-gray-400 text-sm text-center" style={shellStyle}>
+          Waiting for price data...
+        </div>
       ) : (
         <div className="space-y-0">
           {/* Main Price Chart */}

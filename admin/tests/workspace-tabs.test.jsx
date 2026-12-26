@@ -6,6 +6,7 @@ import { renderFundConfig } from './fixtures/renderFundConfig'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import RegimeDashboard from '../src/components/RegimeDashboard'
+import WorkspaceTabs from '../src/components/ui/WorkspaceTabs'
 import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'
 import { searchRegimeFields, CONFIG_TAB_FIELDS, CONFIG_TABS } from '../src/utils/regimeCardState.mjs'
 
@@ -287,5 +288,34 @@ describe('RegimeDashboard workspace tabs', () => {
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(screen.getByRole('tab', { name: 'Analytics & Risk' }).getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('WorkspaceTabs badges and keyboard navigation', () => {
+  it('renders both count badges and text label badges and supports Arrow/Home/End keys', () => {
+    const onChange = vi.fn()
+    render(
+      <WorkspaceTabs
+        label="Monitor sections"
+        idPrefix="test-tab"
+        activeTab="alerts"
+        onChange={onChange}
+        tabs={[
+          { id: 'alerts', label: 'Alerts', badge: { count: 2, tone: 'info', ariaLabel: '2 active alerts' } },
+          { id: 'settings', label: 'Feeds & Settings', badge: { label: 'Modified', tone: 'warning', ariaLabel: 'Unsaved settings changes' } },
+        ]}
+      />,
+    )
+    const alertsTab = screen.getByRole('tab', { name: /Alerts/ })
+    const settingsTab = screen.getByRole('tab', { name: /Feeds & Settings/ })
+    expect(within(alertsTab).getByLabelText('2 active alerts').textContent).toBe('2')
+    expect(within(settingsTab).getByLabelText('Unsaved settings changes').textContent).toBe('Modified')
+
+    fireEvent.keyDown(alertsTab, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith('settings')
+    fireEvent.keyDown(settingsTab, { key: 'Home' })
+    expect(onChange).toHaveBeenLastCalledWith('alerts')
+    fireEvent.keyDown(alertsTab, { key: 'End' })
+    expect(onChange).toHaveBeenLastCalledWith('settings')
   })
 })

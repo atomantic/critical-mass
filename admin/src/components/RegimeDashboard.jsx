@@ -423,6 +423,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                   <PanelErrorBoundary title="Configuration summary">
                     <ConfigurationSummary
                       config={config}
+                      entryMode={status?.entryMode}
                       quoteCurrency={quoteCurrency}
                       exchange={exchange}
                       pair={pair || config?.productId}
@@ -503,7 +504,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                 </PanelErrorBoundary>
 
                 <PanelErrorBoundary title="Risk limits">
-                  <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
+                  <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} dailyBuy={status?.entryGate?.dailyBuy} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
                 </PanelErrorBoundary>
 
                 <PanelErrorBoundary title="TP auto-management">

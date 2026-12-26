@@ -20,9 +20,44 @@ describe('EntryStatusCard', () => {
   })
 
   it('names the block that holds a due minimum buy', () => {
-    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" quoteCurrency="USDC" entryBlock="drawdown pause"
+    const { container } = render(<EntryStatusCard healthMode="ACTIVE" regimeMode="HARVEST" quoteCurrency="USDC" entryBlock="drawdown pause"
       minimumBuy={{ dueAt: Date.now() - 1, shortfallUsdc: 58, hold: 'blocked' }} />)
-    expect(screen.getByText('Minimum buy: $58 waiting, drawdown pause')).toBeTruthy()
+    const line = screen.getByText('Minimum buy: $58 waiting, drawdown pause')
+    expect(line).toBeTruthy()
+    expect(line.className).toContain('text-amber-300')
+    expect(line.previousElementSibling.className).toContain('bg-amber-400')
+    expect(container.querySelector('.bg-cyan-400')).toBeNull()
+  })
+
+  it('applies amber emphasis and dot when dailyBuy.reached is true and neutral styling when below cap', () => {
+    const { rerender } = render(
+      <EntryStatusCard
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        quoteCurrency="USDC"
+        minimumBuy={{ dueAt: Date.now() + 120_000, shortfallUsdc: 58, hold: null }}
+        dailyBuy={{ heldUsdc: 1900, limitUsdc: 5000, reached: false }}
+      />,
+    )
+    const minBuyOk = screen.getByText('Minimum buy: $58 due in 2m')
+    expect(minBuyOk.className).toContain('text-gray-400')
+    expect(minBuyOk.previousElementSibling.className).toContain('bg-cyan-400')
+
+    const dailyOk = screen.getByText('Bought in 24h, unsold: $1,900 of $5,000')
+    expect(dailyOk.className).toContain('text-gray-400')
+    expect(dailyOk.previousElementSibling.className).toContain('bg-gray-500')
+
+    rerender(
+      <EntryStatusCard
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        quoteCurrency="USDC"
+        dailyBuy={{ heldUsdc: 5000, limitUsdc: 5000, reached: true }}
+      />,
+    )
+    const dailyReached = screen.getByText('Bought in 24h, unsold: $5,000 of $5,000')
+    expect(dailyReached.className).toContain('text-amber-300')
+    expect(dailyReached.previousElementSibling.className).toContain('bg-amber-400')
   })
 
   it('shows neither line while both features are off', () => {

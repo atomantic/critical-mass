@@ -23,6 +23,16 @@ const ROW_GAP = 2
 const ROW_STRIDE = ROW_HEIGHT + ROW_GAP
 const OVERSCAN_ROWS = 12
 const DEFAULT_VIEWPORT_HEIGHT = 512
+// Matches Tailwind `p-3` (12px top + 12px bottom) on containerRef so
+// maxScrollTop aligns with el.scrollHeight - el.clientHeight.
+const CONTAINER_PADDING_TOP = 12
+const CONTAINER_VERTICAL_PADDING = 24
+// Deterministic monospace width estimate at text-xs (12px) plus timestamp and
+// row horizontal padding/border allowance, avoiding w-max jitter across rows.
+const MONO_CHAR_WIDTH_PX = 7.5
+const TIMESTAMP_CHARS = 12
+const ROW_HORIZONTAL_ALLOWANCE_PX = 32
+const INLINE_FEEDBACK_AUTO_DISMISS_MS = 5000
 
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
@@ -66,13 +76,19 @@ export default function LogViewer({ processName, exchange }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)
+  const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT)
+  const [highWaterWidth, setHighWaterWidth] = useState({ processName, width: 0 })
+  // Inline confirmation/error banner shown inside fullscreen ModalDialog because
+  // global ToastProvider renders behind the native <dialog> top-layer backdrop.
+  const [inlineFeedback, setInlineFeedback] = useState(null)
   const {
     logs,
     errorCount: streamErrorCount,
+    evictedCount = 0,
     subscribed,
     connected,
     error,
@@ -88,6 +104,11 @@ export default function LogViewer({ processName, exchange }) {
   const prevContainerRef = useRef(null)
   const autoScrollRef = useRef(true)
   const scrollTopRef = useRef(0)
+  const scrollAnchorRef = useRef(null)
+  const prevFilterKeyRef = useRef('')
+  const prevEvictedCountRef = useRef(0)
+  const fullscreenRef = useRef(fullscreen)
+  const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
@@ -117,16 +138,83 @@ export default function LogViewer({ processName, exchange }) {
   const totalHeight = visibleLogs.length > 0
     ? visibleLogs.length * ROW_STRIDE - ROW_GAP
     : 0
+  const totalScrollHeight = totalHeight > 0 ? totalHeight + CONTAINER_VERTICAL_PADDING : 0
   const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
-  const maxScrollTop = Math.max(0, totalHeight - effectiveViewportHeight)
+  const maxScrollTop = Math.max(0, totalScrollHeight - effectiveViewportHeight)
   const effectiveScrollTop = !scrollPaused
     ? maxScrollTop
     : Math.min(Math.max(0, scrollTop), maxScrollTop)
-  const startIndex = Math.max(0, Math.floor(effectiveScrollTop / ROW_STRIDE) - OVERSCAN_ROWS)
+  const startIndex = Math.max(0, Math.floor(Math.max(0, effectiveScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE) - OVERSCAN_ROWS)
   const visibleCount = Math.ceil(effectiveViewportHeight / ROW_STRIDE) + OVERSCAN_ROWS * 2
   const endIndex = Math.min(visibleLogs.length, startIndex + visibleCount)
   const windowedLogs = visibleLogs.slice(startIndex, endIndex)
   const offsetY = startIndex * ROW_STRIDE
+
+  const longestVisibleWidth = useMemo(() => {
+    let maxChars = 0
+    for (let i = 0; i < visibleLogs.length; i += 1) {
+      const entry = visibleLogs[i]
+      const timeLen = entry.formattedTime ? entry.formattedTime.length : TIMESTAMP_CHARS
+      const lineLen = typeof entry.line === 'string' ? entry.line.length : String(entry.line ?? '').length
+      const totalChars = timeLen + lineLen
+      if (totalChars > maxChars) maxChars = totalChars
+    }
+    if (maxChars === 0) return 0
+    return Math.ceil(maxChars * MONO_CHAR_WIDTH_PX + ROW_HORIZONTAL_ALLOWANCE_PX)
+  }, [visibleLogs])
+
+  const effectiveHighWater = highWaterWidth.processName === processName ? highWaterWidth.width : 0
+  const contentMinWidth = Math.max(effectiveHighWater, longestVisibleWidth)
+
+  useLayoutEffect(() => {
+    fullscreenRef.current = fullscreen
+  }, [fullscreen])
+
+  // Persist the high-water horizontal width for the current process so
+  // vertical scrolling or eviction never collapses scrollWidth and snaps scrollLeft.
+  useLayoutEffect(() => {
+    if (highWaterWidth.processName !== processName || contentMinWidth > highWaterWidth.width) {
+      setHighWaterWidth({ processName, width: contentMinWidth })
+    }
+  }, [processName, contentMinWidth, highWaterWidth.processName, highWaterWidth.width])
+
+  // Reset paused anchor and inline feedback when switching processes.
+  useEffect(() => {
+    autoScrollRef.current = true
+    scrollAnchorRef.current = null
+    scrollTopRef.current = 0
+    prevEvictedCountRef.current = 0
+    setScrollPaused(false)
+    setAnchorEvicted(false)
+    setScrollTop(0)
+    setInlineFeedback(null)
+  }, [processName])
+
+  // Clear inline fullscreen feedback when closing fullscreen mode.
+  useEffect(() => {
+    if (!fullscreen) {
+      setInlineFeedback(null)
+    }
+  }, [fullscreen])
+
+  // Auto-dismiss inline success feedback after 5 seconds; keep errors until
+  // explicitly dismissed or fullscreen closes.
+  useEffect(() => {
+    if (!inlineFeedback || inlineFeedback.type !== 'success') return undefined
+    const timer = setTimeout(() => {
+      setInlineFeedback((current) => (current?.id === inlineFeedback.id ? null : current))
+    }, INLINE_FEEDBACK_AUTO_DISMISS_MS)
+    return () => clearTimeout(timer)
+  }, [inlineFeedback])
+
+  const emitFeedback = useCallback((payload) => {
+    if (fullscreenRef.current) {
+      feedbackIdRef.current += 1
+      setInlineFeedback({ ...payload, id: feedbackIdRef.current })
+    } else {
+      addToast(payload)
+    }
+  }, [addToast])
 
   // Track viewport height of the active scroll container (inline or fullscreen),
   // falling back to 512px when clientHeight is 0 (e.g. before layout or in jsdom).
@@ -144,16 +232,21 @@ export default function LogViewer({ processName, exchange }) {
     return () => observer.disconnect()
   }, [fullscreen])
 
-  // Fire exactly one toast per completed flush — success or failure — and
-  // never for a duplicate/stale/disconnect-abandoned response (#451).
+  // Fire exactly one toast (or inline banner in fullscreen) per completed flush —
+  // success or failure — and never for a duplicate/stale/disconnect-abandoned response (#451).
   useEffect(() => {
     if (!flushResult) return
-    addToast(flushResultToast(flushResult, processName, exchange))
-  }, [flushResult, processName, exchange, addToast])
+    emitFeedback(flushResultToast(flushResult, processName, exchange))
+  }, [flushResult, processName, exchange, emitFeedback])
+
+  const filterKey = `${errorsOnly ? '1' : '0'}:${normalizedQuery}`
 
   // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
+  // While paused, anchor the viewport to the topmost visible entry ID and sub-row offset so
+  // ring-buffer eviction bursts shift scrollTop cleanly without drifting rows. If eviction
+  // removes the anchored row itself, clamp to 0 and mark anchorEvicted for the paused pill.
   // When toggling fullscreen while scroll-paused, containerRef remounts at scrollTop = 0, so
-  // restore the clamped paused offset before paint so the mounted window stays in view.
+  // restore the anchored/clamped paused offset before paint so the mounted window stays in view.
   // If filtering, changing tail length, or toggling fullscreen shrinks the list so the
   // viewport is back within 50px of the bottom, resume auto-scroll so the paused pill never
   // stays stuck over a non-scrollable viewport.
@@ -161,26 +254,93 @@ export default function LogViewer({ processName, exchange }) {
     const el = containerRef.current
     const containerRemounted = prevContainerRef.current !== null && prevContainerRef.current !== el
     prevContainerRef.current = el
+    const filterChanged = prevFilterKeyRef.current !== filterKey
+    prevFilterKeyRef.current = filterKey
+    const evictedDelta = evictedCount - prevEvictedCountRef.current
+    prevEvictedCountRef.current = evictedCount
+
     if (!el) return
     if (autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
       scrollTopRef.current = maxScrollTop
+      scrollAnchorRef.current = null
       setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
+      setAnchorEvicted(false)
       return
     }
-    if (containerRemounted) {
+
+    if (visibleLogs.length === 0) {
+      scrollAnchorRef.current = null
+      scrollTopRef.current = 0
+      el.scrollTop = 0
+      setScrollTop((prev) => (prev === 0 ? prev : 0))
+    } else if (filterChanged) {
+      const clampedScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
+      el.scrollTop = clampedScrollTop
+      scrollTopRef.current = clampedScrollTop
+      const anchorIdx = Math.min(
+        visibleLogs.length - 1,
+        Math.floor(Math.max(0, clampedScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+      )
+      scrollAnchorRef.current = {
+        id: visibleLogs[anchorIdx].id,
+        subRowOffset: clampedScrollTop - anchorIdx * ROW_STRIDE,
+      }
+      setScrollTop((prev) => (prev === clampedScrollTop ? prev : clampedScrollTop))
+      setAnchorEvicted(false)
+    } else if (scrollAnchorRef.current) {
+      const anchor = scrollAnchorRef.current
+      const anchorIndex = visibleLogs.findIndex((entry) => entry.id === anchor.id)
+      if (anchorIndex !== -1) {
+        const anchoredScrollTop = Math.min(
+          Math.max(0, anchorIndex * ROW_STRIDE + anchor.subRowOffset),
+          maxScrollTop,
+        )
+        if (containerRemounted || el.scrollTop !== anchoredScrollTop) {
+          el.scrollTop = anchoredScrollTop
+        }
+        scrollTopRef.current = anchoredScrollTop
+        setScrollTop((prev) => (prev === anchoredScrollTop ? prev : anchoredScrollTop))
+      } else {
+        const wasEvicted = evictedDelta > 0
+          || (typeof anchor.id === 'number' && typeof visibleLogs[0].id === 'number' && visibleLogs[0].id > anchor.id)
+        if (wasEvicted) {
+          el.scrollTop = 0
+          scrollTopRef.current = 0
+          scrollAnchorRef.current = { id: visibleLogs[0].id, subRowOffset: 0 }
+          setScrollTop((prev) => (prev === 0 ? prev : 0))
+          setAnchorEvicted(true)
+        } else {
+          const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
+          el.scrollTop = restoredScrollTop
+          scrollTopRef.current = restoredScrollTop
+          const anchorIdx = Math.min(
+            visibleLogs.length - 1,
+            Math.floor(Math.max(0, restoredScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+          )
+          scrollAnchorRef.current = {
+            id: visibleLogs[anchorIdx].id,
+            subRowOffset: restoredScrollTop - anchorIdx * ROW_STRIDE,
+          }
+          setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
+        }
+      }
+    } else if (containerRemounted) {
       const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
       el.scrollTop = restoredScrollTop
       scrollTopRef.current = restoredScrollTop
       setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
     }
+
     if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
       autoScrollRef.current = true
+      scrollAnchorRef.current = null
       setScrollPaused(false)
+      setAnchorEvicted(false)
       scrollTopRef.current = maxScrollTop
       setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
     }
-  }, [visibleLogs, fullscreen, maxScrollTop])
+  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount])
 
   // Toggling inline/fullscreen remounts the Fullscreen button, so restore
   // focus explicitly to the newly mounted inline trigger after closing.
@@ -200,12 +360,30 @@ export default function LogViewer({ processName, exchange }) {
     setScrollPaused((prev) => (prev === !atBottom ? prev : !atBottom))
     const nextScrollTop = Math.min(Math.max(0, el.scrollTop), maxScrollTop)
     scrollTopRef.current = nextScrollTop
+    if (atBottom) {
+      scrollAnchorRef.current = null
+      setAnchorEvicted(false)
+    } else if (visibleLogs.length > 0) {
+      const anchorIdx = Math.min(
+        visibleLogs.length - 1,
+        Math.floor(Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+      )
+      scrollAnchorRef.current = {
+        id: visibleLogs[anchorIdx].id,
+        subRowOffset: nextScrollTop - anchorIdx * ROW_STRIDE,
+      }
+      if (nextScrollTop > 0) {
+        setAnchorEvicted(false)
+      }
+    }
     setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop))
   }
 
   const jumpToLatest = useCallback(() => {
     autoScrollRef.current = true
+    scrollAnchorRef.current = null
     setScrollPaused(false)
+    setAnchorEvicted(false)
     const el = containerRef.current
     if (el) {
       el.scrollTop = el.scrollHeight
@@ -221,11 +399,15 @@ export default function LogViewer({ processName, exchange }) {
 
   const handleClear = useCallback(() => {
     autoScrollRef.current = true
+    scrollAnchorRef.current = null
     scrollTopRef.current = 0
+    prevEvictedCountRef.current = 0
     setScrollPaused(false)
+    setAnchorEvicted(false)
     setScrollTop(0)
+    setHighWaterWidth({ processName, width: 0 })
     clear()
-  }, [clear])
+  }, [clear, processName])
 
   const status = describeStatus(subscribed, terminal, error)
   const hasStreamError = Boolean(error) || (Boolean(terminal) && terminal.reason !== 'exited')
@@ -257,19 +439,19 @@ export default function LogViewer({ processName, exchange }) {
         throw new Error('Clipboard access is unavailable in this browser')
       }
       await navigator.clipboard.writeText(text)
-      addToast({
+      emitFeedback({
         type: 'success',
         title: 'Logs Copied',
         message: `Copied ${plural(visibleLogs.length, 'line')} from ${serviceLabel}`,
       })
     } catch (err) {
-      addToast({
+      emitFeedback({
         type: 'error',
         title: 'Copy Failed',
         message: err?.message || `Failed to copy logs from ${serviceLabel}`,
       })
     }
-  }, [visibleLogs, serviceLabel, addToast])
+  }, [visibleLogs, serviceLabel, emitFeedback])
 
   const handleDownload = useCallback(() => {
     if (visibleLogs.length === 0) return
@@ -415,6 +597,47 @@ export default function LogViewer({ processName, exchange }) {
         </div>
       </div>
 
+      {/* Inline fullscreen feedback banner (toasts sit behind native <dialog>) */}
+      {fullscreen && inlineFeedback && (
+        <div
+          role={inlineFeedback.type === 'error' ? 'alert' : 'status'}
+          className={inlineFeedback.type === 'error'
+            ? 'w-full bg-red-950/90 border-b border-red-800/70 px-4 py-1.5 flex items-center justify-between gap-2 shrink-0'
+            : 'w-full bg-emerald-950/90 border-b border-emerald-800/60 px-4 py-1.5 flex items-center justify-between gap-2 shrink-0'}
+        >
+          <div className={inlineFeedback.type === 'error'
+            ? 'flex items-center gap-2 text-xs text-red-200 min-w-0'
+            : 'flex items-center gap-2 text-xs text-emerald-200 min-w-0'}
+          >
+            {inlineFeedback.type === 'error' ? (
+              <svg aria-hidden="true" className="w-3.5 h-3.5 text-red-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+            <span className="truncate">
+              {inlineFeedback.title} — {inlineFeedback.message}
+            </span>
+          </div>
+          <Button
+            variant="quiet"
+            size="inline"
+            aria-label="Dismiss notification"
+            onClick={() => setInlineFeedback(null)}
+            className={inlineFeedback.type === 'error'
+              ? 'text-red-300 hover:text-red-100 p-0.5 shrink-0'
+              : 'text-emerald-300 hover:text-emerald-100 p-0.5 shrink-0'}
+          >
+            <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </Button>
+        </div>
+      )}
+
       {/* Log container */}
       <div className={fullscreen ? 'relative flex-1 min-h-0 flex flex-col' : 'relative'}>
         <div
@@ -443,7 +666,14 @@ export default function LogViewer({ processName, exchange }) {
               </Button>
             </div>
           ) : (
-            <div className="relative min-w-full w-max" style={{ height: totalHeight }}>
+            <div
+              data-log-spacer=""
+              className="relative"
+              style={{
+                height: totalHeight,
+                minWidth: contentMinWidth > 0 ? `max(100%, ${contentMinWidth}px)` : '100%',
+              }}
+            >
               <div
                 className="flex flex-col"
                 style={{ gap: ROW_GAP, transform: `translateY(${offsetY}px)` }}
@@ -461,7 +691,11 @@ export default function LogViewer({ processName, exchange }) {
             size="compact-xs"
             className="absolute bottom-3 right-4 z-10 rounded-full! border border-gray-600 shadow-lg gap-1.5"
           >
-            <span>Paused · Jump to latest</span>
+            <span>
+              {anchorEvicted
+                ? 'Paused · Oldest lines evicted · Jump to latest'
+                : 'Paused · Jump to latest'}
+            </span>
             <svg aria-hidden="true" className="w-3.5 h-3.5 text-gray-300" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path d="M19 14l-7 7m0 0l-7-7m7 7V3" strokeLinecap="round" strokeLinejoin="round" />
             </svg>

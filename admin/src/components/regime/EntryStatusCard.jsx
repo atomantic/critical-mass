@@ -8,7 +8,15 @@ import { dailyBuyStatus, minimumBuyStatus } from '../../utils/minimumBuyCopy.mjs
 // Its own component so only this line re-renders with the countdown.
 function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   const now = useNow()
-  return <div className="text-xs text-gray-400">{minimumBuyStatus(minimumBuy, entryBlock, now, quoteCurrency)}</div>
+  const isHeld = Boolean(minimumBuy.hold)
+  return (
+    <div className="flex items-center gap-1">
+      <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${isHeld ? 'bg-amber-400' : 'bg-cyan-400'}`} />
+      <span className={`text-xs ${isHeld ? 'text-amber-300' : 'text-gray-400'}`}>
+        {minimumBuyStatus(minimumBuy, entryBlock, now, quoteCurrency)}
+      </span>
+    </div>
+  )
 }
 
 export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
@@ -68,7 +76,14 @@ export default function EntryStatusCard({ healthMode, regimeMode, celestial, mac
               </div>
             )}
             {minimumBuy && <MinimumBuyLine minimumBuy={minimumBuy} entryBlock={entryBlock} quoteCurrency={quoteCurrency} />}
-            {dailyBuy && <div className="text-xs text-gray-400">{dailyBuyStatus(dailyBuy, quoteCurrency)}</div>}
+            {dailyBuy && (
+              <div className="flex items-center gap-1">
+                <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${dailyBuy.reached ? 'bg-amber-400' : 'bg-gray-500'}`} />
+                <span className={`text-xs ${dailyBuy.reached ? 'text-amber-300' : 'text-gray-400'}`}>
+                  {dailyBuyStatus(dailyBuy, quoteCurrency)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
