@@ -52,7 +52,7 @@ const globalRoutes = [
   { path: routePaths.gatewayLogs, Page: LogViewer, props: { processName: 'critical-mass' }, title: 'Gateway Logs' },
 ]
 
-class RouteErrorBoundary extends Component {
+class AppErrorBoundary extends Component {
   state = { hasError: false, resetKey: 0 }
 
   static getDerivedStateFromError() {
@@ -60,7 +60,7 @@ class RouteErrorBoundary extends Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('[RouteErrorBoundary] Route failed:', error, errorInfo)
+    console.error(this.props.logPrefix, error, errorInfo)
   }
 
   handleRetry = () => {
@@ -72,56 +72,16 @@ class RouteErrorBoundary extends Component {
       return <Fragment key={this.state.resetKey}>{this.props.children}</Fragment>
     }
 
+    const { className, title, description, hasPageHeader = false } = this.props
+
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
-        {!this.props.hasPageHeader && <PageHeader title="This page could not be loaded." />}
+      <div className={className} role="alert">
+        {!hasPageHeader && <PageHeader title={title} />}
+        {description && <p className="text-sm text-gray-300 max-w-md">{description}</p>}
         <RetryBanner
           variant="page"
           role="none"
-          message={this.props.hasPageHeader ? 'This page could not be loaded.' : undefined}
-          onRetry={this.handleRetry}
-          retryLabel="Try again"
-          size="md"
-          actions={
-            <Button variant="secondary" size="md" onClick={() => window.location.reload()}>
-              Reload page
-            </Button>
-          }
-        />
-      </div>
-    )
-  }
-}
-
-class ShellErrorBoundary extends Component {
-  state = { hasError: false, resetKey: 0 }
-
-  static getDerivedStateFromError() {
-    return { hasError: true }
-  }
-
-  componentDidCatch(error, errorInfo) {
-    console.error('[ShellErrorBoundary] Application shell failed:', error, errorInfo)
-  }
-
-  handleRetry = () => {
-    this.setState((prev) => ({ hasError: false, resetKey: prev.resetKey + 1 }))
-  }
-
-  render() {
-    if (!this.state.hasError) {
-      return <Fragment key={this.state.resetKey}>{this.props.children}</Fragment>
-    }
-
-    return (
-      <div className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 text-center" role="alert">
-        <PageHeader title="Critical Mass hit an unexpected error." />
-        <p className="text-sm text-gray-300 max-w-md">
-          The application shell could not render. Try recovering in place or reload the page.
-        </p>
-        <RetryBanner
-          variant="page"
-          role="none"
+          message={hasPageHeader ? title : undefined}
           onRetry={this.handleRetry}
           retryLabel="Try again"
           size="md"
@@ -371,7 +331,13 @@ function AppContent() {
               />
             </>
           ) : (
-            <RouteErrorBoundary key={location.pathname} hasPageHeader={Boolean(fundTitle)}>
+            <AppErrorBoundary
+              key={location.pathname}
+              hasPageHeader={Boolean(fundTitle)}
+              logPrefix="[RouteErrorBoundary] Route failed:"
+              className="flex h-64 flex-col items-center justify-center gap-3 text-center"
+              title="This page could not be loaded."
+            >
               <Suspense fallback={<RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />}>
                 <Routes>
                   {globalRoutes.map(({ path, Page, props, render, title }) => (
@@ -437,7 +403,7 @@ function AppContent() {
                   <Route path="*" element={<Navigate to={routePaths.overview} replace />} />
                 </Routes>
               </Suspense>
-            </RouteErrorBoundary>
+            </AppErrorBoundary>
           )}
           </FundConnectivityContext>
         </main>
@@ -449,11 +415,16 @@ function AppContent() {
 function App() {
   return (
     <ToastProvider>
-      <ShellErrorBoundary>
+      <AppErrorBoundary
+        logPrefix="[ShellErrorBoundary] Application shell failed:"
+        className="min-h-dvh flex flex-col items-center justify-center gap-4 p-6 text-center"
+        title="Critical Mass hit an unexpected error."
+        description="The application shell could not render. Try recovering in place or reload the page."
+      >
         <TradeEventListener />
         <RegimeHealthListener />
         <AppContent />
-      </ShellErrorBoundary>
+      </AppErrorBoundary>
     </ToastProvider>
   )
 }
