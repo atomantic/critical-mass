@@ -33,7 +33,6 @@ const FEE_PER_SIDE = 1.99
 /** Dollars a $2,000 contract moves per BTC dollar. */
 const SLOPE = 0.5
 const LISTING_LABEL = { legacy: ', any $100 floor', grid: ', listed floors only' }
-const regenerate = (script, report) => `node scripts/${script}.js --candles data/updown/backtest/btc-usd-1m.json --orders data/updown/import/order-history.jsonl --out data/updown/backtest/${report}.json`
 
 function SourceGap({ label, gap }) {
   return <span>{label} {gap.median == null ? `not enough yet (${gap.n}/10)` : `${formatUsd(gap.median, { signed: true })}, 90% within ${formatUsd(gap.p90)}`}</span>
@@ -88,17 +87,17 @@ function BacktestLine({ label, s }) {
   return (
     <div className="flex justify-between gap-2">
       <span className="text-gray-400">{label}</span>
-      <span className="font-mono">
-        {s.cycles} cyc · {s.winRate ?? '---'}% · <span className={pnlColor(s.pnl)}>{formatUsd(s.pnl, { signed: true })}</span> · DD {formatUsd(s.maxDrawdown)}
+      <span className="font-mono tabular-nums">
+        {s.cycles} cycles · {s.winRate ?? '---'}% · <span className={pnlColor(s.pnl)}>{formatUsd(s.pnl, { signed: true })}</span> · Max drawdown {formatUsd(s.maxDrawdown)}
       </span>
     </div>
   )
 }
 
-function StaleBacktest({ command }) {
+function StaleBacktest() {
   return (
     <div data-testid="up-dip-backtest-stale" className="text-2xs border-t border-gray-700 pt-1.5 text-amber-300">
-      The saved backtest predates the spread, so it is hidden. Regenerate it with <code className="font-mono wrap-anywhere">{command}</code>
+      The saved backtest predates the spread, so it is hidden. Ask an administrator to refresh the backtest report on the server.
     </div>
   )
 }
@@ -147,7 +146,7 @@ function CyclesTable({ cycles, label = 'Closed cycles' }) {
 const SIDE_BOOKS = {
   shadow: {
     title: 'Up Dip Setup (Shadow)', badge: 'Shadow · paper only · daily-trend filter',
-    note: 'This filter was found after seeing held-out results and is under live test.', tracking: 'Shadow tracking since',
+    note: 'This daily-trend filter is an experimental paper test.', tracking: 'Shadow tracking since',
   },
   swing: {
     title: 'Swing Dip', badge: 'Swing · paper only · up to 3-day hold',
@@ -231,12 +230,12 @@ function SideBook({ book, bookKey, onReset }) {
       {s && <ListingSplit summary={s} />}
 
       <CyclesTable cycles={book.cycles} label={`${copy.title} closed cycles`} />
-      {book.backtest?.stale && <StaleBacktest command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
+      {book.backtest?.stale && <StaleBacktest />}
       {book.backtest && !book.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
-          <BacktestLine label={`Train to ${book.backtest.split?.slice(0, 10)}`} s={book.backtest.train} />
-          <BacktestLine label="Held out after" s={book.backtest.test} />
+          <BacktestLine label={`In-sample through ${book.backtest.split?.slice(0, 10)}`} s={book.backtest.train} />
+          <BacktestLine label="Out-of-sample after" s={book.backtest.test} />
         </div>
       )}
       <ArchivedBook archived={book.archived} />
@@ -346,12 +345,12 @@ function UpDipPanel({ data, error, load }) {
 
       <CyclesTable cycles={data?.cycles} label="Up Dip Setup closed cycles" />
 
-      {data?.backtest?.stale && <StaleBacktest command={regenerate('backtest-up-dip', 'up-dip-report')} />}
+      {data?.backtest?.stale && <StaleBacktest />}
       {data?.backtest && !data.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>
-          <BacktestLine label={`Train to ${data.backtest.split?.slice(0, 10)}`} s={data.backtest.train} />
-          <BacktestLine label="Held out after" s={data.backtest.test} />
+          <BacktestLine label={`In-sample through ${data.backtest.split?.slice(0, 10)}`} s={data.backtest.train} />
+          <BacktestLine label="Out-of-sample after" s={data.backtest.test} />
           <div className={DARK_TEXT_TOKENS.amberAccent}>High win rate, rare full-cost floor knock-outs.</div>
         </div>
       )}

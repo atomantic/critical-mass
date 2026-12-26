@@ -510,7 +510,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
                 <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} productIdLocked={productIdLocked} />
-                <RegimeScalingCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <RegimeScalingCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
                 <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
                 <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
               </div>

@@ -41,7 +41,7 @@ it('describes how regime risk, execution, health and take-profit settings are ap
   const hintsByTab = [
     ['Risk & Safety', [
       ['Max Deployed (USD)', /open positions and pending buys/],
-      ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis.*orderbook depth is unavailable/],
+      ['Liquidity Factor Cap', /reactive size multiplier as price drops below average cost basis/],
     ]],
     ['Engine & Health', [
       ['Max Open Orders', /total open orders \(entries, ladder rungs, and take-profit sells\)/],

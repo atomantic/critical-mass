@@ -357,7 +357,8 @@ function LadderPanel({
             disabled={saving || placingLadder}
           >
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {LADDER_FIELDS.map(({ key }) => {
+              {LADDER_FIELDS.map((field) => {
+                const { key } = field
                 const labels = {
                   ladderMaxAthDropPct: 'ATH Drop %', ladderMinSpacingPct: 'Min Spacing %',
                   ladderSpacingMode: 'Spacing Mode', ladderSizeMode: 'Size Mode',
@@ -372,11 +373,21 @@ function LadderPanel({
                   errorRole: 'alert',
                 }
                 const hint = key === 'ladderMaxAthDropPct' && floorPrice !== null ? 'Not used: target price set' : rangeHint(rule)
-                return rule.type === 'number'
-                  ? <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
-                  : <FormSelect key={key} {...props} options={rule.enum.map(value => ({
-                    value, label: value.charAt(0).toUpperCase() + value.slice(1),
-                  }))} />
+                if (rule.type === 'number') {
+                  return <FormInput key={key} {...props} inputMode="decimal" hint={hint} />
+                }
+                const choices = [...new Set([...Object.keys(field.optionLabels ?? {}), ...rule.enum])]
+                  .filter(choice => rule.enum.includes(choice))
+                return (
+                  <FormSelect
+                    key={key}
+                    {...props}
+                    options={choices.map(value => ({
+                      value,
+                      label: field.optionLabels?.[value] ?? (value.charAt(0).toUpperCase() + value.slice(1)),
+                    }))}
+                  />
+                )
               })}
               <FormInput
                 label="Target price (this ladder only)"

@@ -1,6 +1,7 @@
 import { formatUsd, formatDuration } from '../../utils/format.mjs'
 import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, CircleDot, Clock } from '../icons'
+import InfoTooltip from '../ui/InfoTooltip'
 import StatusBadge from '../ui/StatusBadge'
 import { resolveDisplayAction } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
@@ -216,19 +217,48 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
         )}
 
         {/* Daily SMA trend pill */}
-        {dailySMA?.sma200 > 0 && (
-          <div
-            className={`px-2 py-1 rounded text-xs font-mono ${
-              dailySMA.trend === 'bullish' ? 'bg-green-900/30 text-green-300'
-              : dailySMA.trend === 'bearish' ? 'bg-red-900/30 text-red-300'
-              : 'bg-gray-700/40 text-gray-300'
-            }`}
-            title={`Daily SMAs — 50: ${formatUsd(dailySMA.sma50, { decimals: 0 })} | 100: ${formatUsd(dailySMA.sma100, { decimals: 0 })} | 200: ${formatUsd(dailySMA.sma200, { decimals: 0 })} | Price vs SMA200: ${dailySMA.priceVsSMA200?.toFixed(1)}% | ${dailySMA.goldenCross ? 'Golden Cross (50>200)' : dailySMA.deathCross ? 'Death Cross (50<200)' : 'No cross'}`}
-          >
-            {dailySMA.goldenCross ? 'GC' : dailySMA.deathCross ? 'DC' : 'SMA'}
-            <span className="ml-1 text-2xs">{signedPrefix(dailySMA.priceVsSMA200)}{dailySMA.priceVsSMA200?.toFixed(1)}%</span>
-          </div>
-        )}
+        {dailySMA?.sma200 > 0 && (() => {
+          const crossLabel = dailySMA.goldenCross ? 'Golden Cross' : dailySMA.deathCross ? 'Death Cross' : 'Daily SMA'
+          const crossHeading = dailySMA.goldenCross
+            ? 'Golden Cross (50-day above 200-day SMA)'
+            : dailySMA.deathCross
+              ? 'Death Cross (50-day below 200-day SMA)'
+              : 'Daily SMA trend (no cross)'
+          const priceDistance = dailySMA.priceVsSMA200 != null
+            ? `${signedPrefix(dailySMA.priceVsSMA200)}${dailySMA.priceVsSMA200.toFixed(1)}%`
+            : '---'
+          const smaTip = (
+            <div className="space-y-1">
+              <div className="font-semibold text-white">{crossHeading}</div>
+              <div className="font-mono text-2xs text-gray-300">
+                SMA 50: {formatUsd(dailySMA.sma50, { decimals: 0 })} · SMA 100: {formatUsd(dailySMA.sma100, { decimals: 0 })} · SMA 200: {formatUsd(dailySMA.sma200, { decimals: 0 })}
+              </div>
+              <div className={`font-medium ${dailySMA.priceVsSMA200 >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                Price vs SMA 200: {priceDistance}
+              </div>
+            </div>
+          )
+          return (
+            <div className="inline-flex items-center gap-1">
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${
+                  dailySMA.trend === 'bullish' ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                  : dailySMA.trend === 'bearish' ? 'border-red-500/30 bg-red-500/15 text-red-300'
+                  : 'border-gray-600/50 bg-gray-700/40 text-gray-300'
+                }`}
+              >
+                {crossLabel}
+                <span className="ml-1 font-mono tabular-nums text-2xs">{priceDistance}</span>
+              </span>
+              <InfoTooltip
+                tip={smaTip}
+                label={`${crossLabel} details`}
+                width="w-80"
+                className="ml-0"
+              />
+            </div>
+          )
+        })()}
 
         {/* Volatility regime pill */}
         {volatility?.ratio != null && (() => {

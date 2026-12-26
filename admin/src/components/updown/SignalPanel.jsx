@@ -1,6 +1,7 @@
 import { formatDateTime } from '../../utils/format.mjs'
 import { memo, useState, useEffect, useMemo } from 'react'
 import { Clock } from '../icons'
+import InfoTooltip from '../ui/InfoTooltip'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { signalBadgeColors, compactHistoryActions } from '../../constants/signals'
 
@@ -60,7 +61,14 @@ function SignalPanel({ signal, signalHistory }) {
                 <div className="flex items-center gap-2 shrink-0">
                   <span className={`px-1.5 py-0.5 rounded-sm text-xs ${hColors}`}>{hAction}</span>
                   {h.confidence != null && (
-                    <span className="whitespace-nowrap text-gray-300 font-mono" title="Heuristic signal strength">S {(h.confidence * 100).toFixed(0)}%</span>
+                    <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-gray-300 font-mono tabular-nums">
+                      <span>Strength {(h.confidence * 100).toFixed(0)}%</span>
+                      <InfoTooltip
+                        tip="Heuristic signal strength — indicator agreement, not a calibrated probability."
+                        label="Signal strength info"
+                        className="ml-0.5"
+                      />
+                    </span>
                   )}
                 </div>
               </div>

@@ -60,7 +60,7 @@ function DataTable({ caption, columns, rows, pageSize, page, setPage, formatRow 
  * chart SVG can reference it via aria-describedby. The summary is deliberately not an
  * aria-live region so live ticks are not announced.
  */
-export default function ChartDataAlternative({ summaryId, summary = EMPTY, getTables, pageSize = TABLE_PAGE_SIZE, showSummary = false }) {
+export default function ChartDataAlternative({ summaryId, summary = EMPTY, getTables, pageSize = TABLE_PAGE_SIZE, showSummary = false, triggerLabel = 'View chart data' }) {
   const [open, setOpen] = useState(false)
   const [pages, setPages] = useState({})
   const activeTables = useMemo(() => open ? getTables?.() ?? EMPTY : EMPTY, [open, getTables])
@@ -71,7 +71,7 @@ export default function ChartDataAlternative({ summaryId, summary = EMPTY, getTa
       </div>
       <details className={showSummary ? 'mt-1' : undefined} data-chart-data onToggle={event => setOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-gray-300 hover:text-gray-100 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 w-fit">
-          View chart data
+          {triggerLabel}
         </summary>
         {activeTables.map((table, i) => (
           <DataTable

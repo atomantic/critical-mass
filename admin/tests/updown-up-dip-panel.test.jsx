@@ -164,11 +164,14 @@ describe('real costs', () => {
     unmountRendered()
   })
 
-  it('hides a pre-spread backtest and names the command that replaces it', async () => {
+  it('hides a pre-spread backtest and directs operators to request a server refresh', async () => {
     await show({ backtest: { stale: 'pricing' } })
-    expect(screen.getByTestId('up-dip-backtest-stale').textContent).toContain('predates the spread')
-    expect(screen.getByTestId('up-dip-backtest-stale').textContent).toContain('node scripts/backtest-up-dip.js')
-    expect(screen.queryByText(/Held out after/)).toBeNull()
+    const stale = screen.getByTestId('up-dip-backtest-stale').textContent
+    expect(stale).toContain('predates the spread')
+    expect(stale).toMatch(/refresh the backtest report on the server/i)
+    expect(stale).not.toContain('node scripts/')
+    expect(stale).not.toContain('data/updown/')
+    expect(screen.queryByText(/Out-of-sample after/)).toBeNull()
   })
 
   it('totals listed and assumed cycles apart', async () => {
