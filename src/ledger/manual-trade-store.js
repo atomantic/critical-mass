@@ -336,6 +336,49 @@ const createManualTradeStore = (exchange, pair) => {
   };
 
   /**
+   * Build a new ManualTrade record with shared defaults, store it, and persist.
+   * @param {Object} params
+   * @param {ManualTrade['status']} params.status
+   * @param {ManualTrade['tradeType']} params.tradeType
+   * @param {{sellOrderId: string, sellPrice: number, sellSize: number, sellQuoteAmount: number, sellTimestamp: number, sellFillTradeIds?: string[]}} [params.sell]
+   * @param {{buyOrderId: string, buyPrice: number, buySize: number, buyTimestamp: number, buyFillTradeIds?: string[]}} [params.buy]
+   * @param {string} [params.note]
+   * @param {Pick<ManualTrade, 'recoveryAttempts'|'lastCheck'|'recoveryIntent'|'recoveryIntentSeq'>} [params.extra]
+   * @returns {ManualTrade}
+   */
+  const insertTradeRecord = ({ status, tradeType, sell, buy, note, extra }) => {
+    const now = Date.now();
+    /** @type {ManualTrade} */
+    const trade = {
+      id: crypto.randomUUID(),
+      sellOrderId: sell ? sell.sellOrderId : null,
+      sellPrice: sell ? sell.sellPrice : null,
+      sellSize: sell ? sell.sellSize : null,
+      sellQuoteAmount: sell ? sell.sellQuoteAmount : null,
+      sellTimestamp: sell ? sell.sellTimestamp : null,
+      sellFillTradeIds: sell?.sellFillTradeIds || [],
+      buyOrderId: buy ? buy.buyOrderId : null,
+      buyPrice: buy ? buy.buyPrice : null,
+      buySize: buy ? buy.buySize : null,
+      buyPlacedAt: buy ? buy.buyTimestamp : null,
+      buyFilledAt: buy ? buy.buyTimestamp : null,
+      buyFillTradeIds: buy?.buyFillTradeIds || [],
+      status,
+      tradeType,
+      bodyId: null,
+      bodyIntent: null,
+      note: note || '',
+      createdAt: now,
+      updatedAt: now,
+      ...extra,
+    };
+
+    trades.set(trade.id, trade);
+    persist();
+    return trade;
+  };
+
+  /**
    * Add a manual sell trade, or refresh the one already recorded for the order
    * @param {Object} sellData
    * @param {string} sellData.sellOrderId
@@ -356,38 +399,18 @@ const createManualTradeStore = (exchange, pair) => {
       }
     }
 
-    const now = Date.now();
-    /** @type {ManualTrade} */
-    const trade = {
-      id: crypto.randomUUID(),
-      sellOrderId: sellData.sellOrderId,
-      sellPrice: sellData.sellPrice,
-      sellSize: sellData.sellSize,
-      sellQuoteAmount: sellData.sellQuoteAmount,
-      sellTimestamp: sellData.sellTimestamp,
-      sellFillTradeIds: sellData.sellFillTradeIds || [],
-      buyOrderId: null,
-      buyPrice: null,
-      buySize: null,
-      buyPlacedAt: null,
-      buyFilledAt: null,
-      buyFillTradeIds: [],
-      recoveryAttempts: [],
-      lastCheck: null,
+    return insertTradeRecord({
       status: STATUS.SELL_RECORDED,
       tradeType: 'sell_first',
-      bodyId: null,
-      bodyIntent: null,
-      recoveryIntent: null,
-      recoveryIntentSeq: 0,
-      note: sellData.note || '',
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    trades.set(trade.id, trade);
-    persist();
-    return trade;
+      sell: sellData,
+      note: sellData.note,
+      extra: {
+        recoveryAttempts: [],
+        lastCheck: null,
+        recoveryIntent: null,
+        recoveryIntentSeq: 0,
+      },
+    });
   };
 
   /**
@@ -409,34 +432,12 @@ const createManualTradeStore = (exchange, pair) => {
       }
     }
 
-    const now = Date.now();
-    /** @type {ManualTrade} */
-    const trade = {
-      id: crypto.randomUUID(),
-      sellOrderId: null,
-      sellPrice: null,
-      sellSize: null,
-      sellQuoteAmount: null,
-      sellTimestamp: null,
-      sellFillTradeIds: [],
-      buyOrderId: buyData.buyOrderId,
-      buyPrice: buyData.buyPrice,
-      buySize: buyData.buySize,
-      buyPlacedAt: buyData.buyTimestamp,
-      buyFilledAt: buyData.buyTimestamp,
-      buyFillTradeIds: buyData.buyFillTradeIds || [],
+    return insertTradeRecord({
       status: STATUS.BUY_RECORDED,
       tradeType: 'buy_first',
-      bodyId: null,
-      bodyIntent: null,
-      note: buyData.note || '',
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    trades.set(trade.id, trade);
-    persist();
-    return trade;
+      buy: buyData,
+      note: buyData.note,
+    });
   };
 
   /**
@@ -528,34 +529,13 @@ const createManualTradeStore = (exchange, pair) => {
       }
     }
 
-    const now = Date.now();
-    /** @type {ManualTrade} */
-    const trade = {
-      id: crypto.randomUUID(),
-      sellOrderId: sellData.sellOrderId,
-      sellPrice: sellData.sellPrice,
-      sellSize: sellData.sellSize,
-      sellQuoteAmount: sellData.sellQuoteAmount,
-      sellTimestamp: sellData.sellTimestamp,
-      sellFillTradeIds: sellData.sellFillTradeIds || [],
-      buyOrderId: buyData.buyOrderId,
-      buyPrice: buyData.buyPrice,
-      buySize: buyData.buySize,
-      buyPlacedAt: buyData.buyTimestamp,
-      buyFilledAt: buyData.buyTimestamp,
-      buyFillTradeIds: buyData.buyFillTradeIds || [],
+    return insertTradeRecord({
       status: STATUS.COMPLETED,
       tradeType: 'paired',
-      bodyId: null,
-      bodyIntent: null,
-      note: note || '',
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    trades.set(trade.id, trade);
-    persist();
-    return trade;
+      sell: sellData,
+      buy: buyData,
+      note,
+    });
   };
 
   /**

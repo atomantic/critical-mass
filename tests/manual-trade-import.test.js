@@ -3764,4 +3764,122 @@ describe('Manual Trade Import', () => {
       }
     });
   });
+
+  describe('store record creation defaults and key sets', () => {
+    const recoveryKeys = ['recoveryAttempts', 'lastCheck', 'recoveryIntent', 'recoveryIntentSeq'];
+
+    it('addManualSell initializes shared defaults and sell-first recovery keys', () => {
+      const sell = store.addManualSell({
+        sellOrderId: 'sell-default-1',
+        sellPrice: 105000,
+        sellSize: 0.002,
+        sellQuoteAmount: 210,
+        sellTimestamp: 1700000000000,
+        sellFillTradeIds: ['sf-1'],
+      });
+
+      assert.equal(sell.tradeType, 'sell_first');
+      assert.equal(sell.status, STATUS.SELL_RECORDED);
+      assert.equal(sell.sellOrderId, 'sell-default-1');
+      assert.equal(sell.sellPrice, 105000);
+      assert.equal(sell.sellSize, 0.002);
+      assert.equal(sell.sellQuoteAmount, 210);
+      assert.equal(sell.sellTimestamp, 1700000000000);
+      assert.deepEqual(sell.sellFillTradeIds, ['sf-1']);
+      assert.equal(sell.buyOrderId, null);
+      assert.equal(sell.buyPrice, null);
+      assert.equal(sell.buySize, null);
+      assert.equal(sell.buyPlacedAt, null);
+      assert.equal(sell.buyFilledAt, null);
+      assert.deepEqual(sell.buyFillTradeIds, []);
+      assert.equal(sell.bodyId, null);
+      assert.equal(sell.bodyIntent, null);
+      assert.equal(sell.note, '');
+      assert.equal(sell.createdAt, sell.updatedAt);
+      assert.deepEqual(sell.recoveryAttempts, []);
+      assert.equal(sell.lastCheck, null);
+      assert.equal(sell.recoveryIntent, null);
+      assert.equal(sell.recoveryIntentSeq, 0);
+      assert.equal(readManualTradesFile().trades.some((t) => t.id === sell.id), true);
+    });
+
+    it('addManualBuy initializes shared defaults and omits sell-first recovery keys', () => {
+      const buy = store.addManualBuy({
+        buyOrderId: 'buy-default-1',
+        buyPrice: 95000,
+        buySize: 0.003,
+        buyQuoteAmount: 285,
+        buyTimestamp: 1700000001000,
+        buyFillTradeIds: ['bf-1'],
+      });
+
+      assert.equal(buy.tradeType, 'buy_first');
+      assert.equal(buy.status, STATUS.BUY_RECORDED);
+      assert.equal(buy.sellOrderId, null);
+      assert.equal(buy.sellPrice, null);
+      assert.equal(buy.sellSize, null);
+      assert.equal(buy.sellQuoteAmount, null);
+      assert.equal(buy.sellTimestamp, null);
+      assert.deepEqual(buy.sellFillTradeIds, []);
+      assert.equal(buy.buyOrderId, 'buy-default-1');
+      assert.equal(buy.buyPrice, 95000);
+      assert.equal(buy.buySize, 0.003);
+      assert.equal(buy.buyPlacedAt, 1700000001000);
+      assert.equal(buy.buyFilledAt, 1700000001000);
+      assert.deepEqual(buy.buyFillTradeIds, ['bf-1']);
+      assert.equal(buy.bodyId, null);
+      assert.equal(buy.bodyIntent, null);
+      assert.equal(buy.note, '');
+      assert.equal(buy.createdAt, buy.updatedAt);
+      for (const key of recoveryKeys) {
+        assert.equal(key in buy, false, `buy_first record must not include ${key}`);
+      }
+      assert.equal(readManualTradesFile().trades.some((t) => t.id === buy.id), true);
+    });
+
+    it('addPairedTrade initializes both legs with shared defaults and omits sell-first recovery keys', () => {
+      const paired = store.addPairedTrade(
+        {
+          buyOrderId: 'pair-buy-1',
+          buyPrice: 96000,
+          buySize: 0.004,
+          buyQuoteAmount: 384,
+          buyTimestamp: 1700000002000,
+          buyFillTradeIds: ['pbf-1'],
+        },
+        {
+          sellOrderId: 'pair-sell-1',
+          sellPrice: 104000,
+          sellSize: 0.004,
+          sellQuoteAmount: 416,
+          sellTimestamp: 1700000003000,
+          sellFillTradeIds: ['psf-1'],
+        },
+        'paired note',
+      );
+
+      assert.equal(paired.tradeType, 'paired');
+      assert.equal(paired.status, STATUS.COMPLETED);
+      assert.equal(paired.sellOrderId, 'pair-sell-1');
+      assert.equal(paired.sellPrice, 104000);
+      assert.equal(paired.sellSize, 0.004);
+      assert.equal(paired.sellQuoteAmount, 416);
+      assert.equal(paired.sellTimestamp, 1700000003000);
+      assert.deepEqual(paired.sellFillTradeIds, ['psf-1']);
+      assert.equal(paired.buyOrderId, 'pair-buy-1');
+      assert.equal(paired.buyPrice, 96000);
+      assert.equal(paired.buySize, 0.004);
+      assert.equal(paired.buyPlacedAt, 1700000002000);
+      assert.equal(paired.buyFilledAt, 1700000002000);
+      assert.deepEqual(paired.buyFillTradeIds, ['pbf-1']);
+      assert.equal(paired.bodyId, null);
+      assert.equal(paired.bodyIntent, null);
+      assert.equal(paired.note, 'paired note');
+      assert.equal(paired.createdAt, paired.updatedAt);
+      for (const key of recoveryKeys) {
+        assert.equal(key in paired, false, `paired record must not include ${key}`);
+      }
+      assert.equal(readManualTradesFile().trades.some((t) => t.id === paired.id), true);
+    });
+  });
 });
