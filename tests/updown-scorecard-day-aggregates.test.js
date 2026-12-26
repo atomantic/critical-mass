@@ -11,7 +11,7 @@ const {
   mergeDayAggregates,
   finalizeScorecardAnalysis,
 } = require('../src/updown/scorecard-analytics')
-const { INDICATORS } = require('../src/updown/indicator-config')
+const { INDICATORS } = require('../shared/indicator-config.mjs')
 const { ALL_SIGNAL_TFS } = require('../src/updown/signal-engine')
 const { recordSource } = require('../src/updown/scorecard')
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const os = require('os')
 const path = require('path')
 const { createScorecard, pendingContractEntry } = require('../../../src/updown/scorecard')
-const { INDICATORS } = require('../../../src/updown/indicator-config')
+const { INDICATORS } = require('../../../shared/indicator-config.mjs')
 
 const HOUR_MS = 3_600_000
 const T0 = Date.parse('2026-03-01T00:00:00.000Z')

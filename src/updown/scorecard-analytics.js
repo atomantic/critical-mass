@@ -3,7 +3,7 @@
  * Pure scorecard outcome interpretation and historical analysis.
  * Runtime lifecycle belongs in scorecard.js; journal I/O belongs to callers.
  */
-const { INDICATORS, INDICATOR_LABELS, INDICATOR_WEIGHTS } = require('./indicator-config')
+const { INDICATORS, INDICATOR_LABELS, INDICATOR_WEIGHTS } = require('../../shared/indicator-config.mjs')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
 const { calculatePerpPnl, addRoundBySource, roundBySourceNet } = require('./perp-contract')
 

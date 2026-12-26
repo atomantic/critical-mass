@@ -4,7 +4,7 @@ const { createCandleAggregator } = require('../../storage/candle-aggregator')
 const { createSignalEngine, ALL_SIGNAL_TFS } = require('../signal-engine')
 const { TF_MS, seedCompletedCandles } = require('./replay-candles')
 const { createPerpBook } = require('../perp-book')
-const { isBuyType } = require('../signal-actions')
+const { isBuyType } = require('../../../shared/signal-actions.mjs')
 const { scorecardDirection } = require('../scorecard')
 const { PERP_CONTRACT_SIZE_BTC: SIZE } = require('../perp-contract')
 

@@ -10,7 +10,7 @@
  * when configured. Open P&L estimates the net proceeds of flattening at the mark.
  */
 
-const { resolveAction, signalSide } = require('./signal-actions')
+const { resolveAction, signalSide } = require('../../shared/signal-actions.mjs')
 const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl, addRoundBySource, roundBySourceNet } = require('./perp-contract')
 
 const { round2 } = require('../value-guards')
