@@ -209,6 +209,8 @@ export default function useCandleData(exchange, options) {
   const [error, setError] = useState(null)
   const [retryNonce, setRetryNonce] = useState(0)
   const [overlayCloses, setOverlayCloses] = useState(NO_CLOSES)
+  const [overlayLoading, setOverlayLoading] = useState(false)
+  const [overlayError, setOverlayError] = useState(null)
   const [historySource, setHistorySource] = useState(null)
   const retry = useCallback(() => setRetryNonce(n => n + 1), [])
 
@@ -546,6 +548,8 @@ export default function useCandleData(exchange, options) {
 
     setIsLoading(true)
     setError(null)
+    setOverlayLoading(false)
+    setOverlayError(null)
     lastReadBucketRef.current = floorBucketTimestamp(getNow(), bucketMs)
     const read = async (get) => {
       const clockOffset = getNow() - Date.now()
@@ -571,18 +575,38 @@ export default function useCandleData(exchange, options) {
         syncChartRef.current()
       }
     }
-    rereadHistoryRef.current = async (get) => {
+    let overlayReqSeq = 0
+    rereadHistoryRef.current = async (get, { surfaceOverlayError = false } = {}) => {
+      const reqId = surfaceOverlayError ? ++overlayReqSeq : 0
+      if (surfaceOverlayError) {
+        setOverlayLoading(true)
+      }
       try {
         const result = await read(get)
+        if (signal.aborted) return
+        if (offSource(result)) {
+          if (surfaceOverlayError) {
+            throw new Error(`Chart history is on ${result.data.source}, not ${expectedSource}; reload the page`)
+          }
+          return
+        }
         const hasCandles = Boolean(result.data?.candles?.[candleTf]?.length)
         const hasOverlayCloses = Boolean(includeOverlayRef.current && result.data?.overlay?.closes?.[candleTf]?.length)
-        if (signal.aborted || offSource(result) || (!hasCandles && !hasOverlayCloses)) return
+        if (!hasCandles && !hasOverlayCloses) return
         apply(result)
         setError(null)
+        setOverlayError(null)
         // The chart is usable even if the initial read is still pending.
         setIsLoading(false)
-      } catch {
-        // Silent: the chart keeps what it has and the next bucket reads again.
+      } catch (err) {
+        if (surfaceOverlayError && !signal.aborted && includeOverlayRef.current && reqId === overlayReqSeq) {
+          setOverlayError(err?.message || 'Overlay history request failed')
+        }
+        // Background rereads stay silent: the chart keeps what it has and the next bucket reads again.
+      } finally {
+        if (surfaceOverlayError && !signal.aborted && reqId === overlayReqSeq) {
+          setOverlayLoading(false)
+        }
       }
     }
     const load = async () => {
@@ -619,10 +643,20 @@ export default function useCandleData(exchange, options) {
   useEffect(() => {
     const prev = prevOverlayFetchRef.current
     prevOverlayFetchRef.current = { seriesKey, includeOverlay }
+    if (!includeOverlay) {
+      setOverlayError(null)
+      setOverlayLoading(false)
+      return
+    }
     if (prev.seriesKey === seriesKey && !prev.includeOverlay && includeOverlay) {
-      rereadHistoryRef.current?.(readHistory)
+      rereadHistoryRef.current?.(readHistory, { surfaceOverlayError: true })
     }
   }, [includeOverlay, seriesKey])
+
+  const retryOverlay = useCallback(() => {
+    if (!includeOverlayRef.current) return
+    rereadHistoryRef.current?.(readHistory, { surfaceOverlayError: true })
+  }, [])
 
   // Derive projection on display limit / range / bucket aggregation / annotations change
   useEffect(() => {
@@ -780,6 +814,9 @@ export default function useCandleData(exchange, options) {
     isLoading,
     error,
     retry,
+    overlayLoading,
+    overlayError,
+    retryOverlay,
     bucketMs,
   }
 }

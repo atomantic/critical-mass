@@ -21,6 +21,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   const [capitalAdjusting, setCapitalAdjusting] = useState(false)
   const triggerRef = useRef(null)
   const restoreTriggerFocus = useRef(false)
+  const adjustingRef = useRef(false)
 
   useEffect(() => {
     if (!capitalAdjustMode && restoreTriggerFocus.current) {
@@ -30,6 +31,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   }, [capitalAdjustMode])
 
   const closeEditor = () => {
+    if (adjustingRef.current) return
     restoreTriggerFocus.current = true
     setCapitalAdjustMode(false)
   }
@@ -37,6 +39,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   const overMax = overMaxAmount(apy)
 
   const handleCapitalAdjust = async () => {
+    if (adjustingRef.current) return
     const newAvailable = parseFloat(capitalAdjustValue)
     const adjustment = computeCapitalAdjustment(apy, newAvailable)
     if (!adjustment.ok) {
@@ -48,6 +51,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       return
     }
     const { delta, updates } = adjustment
+    adjustingRef.current = true
     setCapitalAdjusting(true)
     // Close the editor only once the value is saved; a rejected or failed save
     // keeps the typed amount so the operator can correct it and press Apply again.
@@ -75,8 +79,10 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
       }
     } catch (err) {
       addToast?.({ type: 'error', title: 'Adjust Failed', message: describeConfigSaveError(null, err).message })
+    } finally {
+      adjustingRef.current = false
+      setCapitalAdjusting(false)
     }
-    setCapitalAdjusting(false)
     if (saved) closeEditor()
   }
 
@@ -95,7 +101,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
           onChange={(e) => setCapitalAdjustValue(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleCapitalAdjust()
-            if (e.key === 'Escape') closeEditor()
+            if (e.key === 'Escape' && !capitalAdjusting && !adjustingRef.current) closeEditor()
           }}
           autoFocus
           disabled={capitalAdjusting}
@@ -111,6 +117,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         </IconButton>
         <IconButton
           onClick={closeEditor}
+          disabled={capitalAdjusting}
           variant="quiet" size="icon"
           title="Cancel"
           label="Cancel capital adjustment"
