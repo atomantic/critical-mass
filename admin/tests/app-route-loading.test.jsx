@@ -21,6 +21,7 @@ vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 const mocks = vi.hoisted(() => ({
   overview: { mode: 'ok' },
   alertBanner: { mode: 'ok' },
+  regimeDashboard: { mode: 'ok' },
   mounts: [],
   loadLogViewer: vi.fn(),
   exchangesFail: false,
@@ -40,6 +41,7 @@ vi.mock('../src/components/RegimeDashboard', async () => {
   function RegimeDashboard({ exchange, pair }) {
     // Mount-only on purpose: a remount, not a prop change, records a new entry.
     useEffect(() => { mocks.mounts.push(`${exchange}/${pair}`) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    if (mocks.regimeDashboard.mode === 'throw') throw new Error('fund route crashed')
     return <div>Regime dashboard {exchange}/{pair}</div>
   }
   return { default: RegimeDashboard }
@@ -51,6 +53,7 @@ const fund = (name, pair) => ({ name, pair, productId: pair })
 beforeEach(() => {
   mocks.overview.mode = 'ok'
   mocks.alertBanner.mode = 'ok'
+  mocks.regimeDashboard.mode = 'ok'
   mocks.exchangesFail = false
   mocks.mounts.length = 0
   mockApi([
@@ -145,6 +148,26 @@ it('catches shell component crashes in ShellErrorBoundary and recovers via Try a
   mocks.alertBanner.mode = 'ok'
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('Overview page')).toBeTruthy()
+})
+
+it('renders the route error title inside RetryBanner without a duplicate PageHeader on fund routes', async () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  mocks.regimeDashboard.mode = 'throw'
+  mount('/coinbase/BTC-USDC')
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('This page could not be loaded.')
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Fund Dashboard'])
+  expect(screen.queryByRole('heading', { name: 'This page could not be loaded.' })).toBeNull()
+  expect(consoleError).toHaveBeenCalledWith(
+    expect.stringContaining('[RouteErrorBoundary] Route failed:'),
+    expect.any(Error),
+    expect.objectContaining({ componentStack: expect.any(String) }),
+  )
+
+  mocks.regimeDashboard.mode = 'ok'
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('Regime dashboard coinbase/BTC-USDC')).toBeTruthy()
 })
 
 it('renders a RetryBanner inside main when funds fail to load on a fund route and recovers on Retry fund list', async () => {
