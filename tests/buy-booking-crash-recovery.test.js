@@ -63,7 +63,7 @@ const openFund = (book, onAccepted = (_order) => {}) => {
 /**
  * A running fund whose files and exchange book can be copied at every durable
  * write and every accepted order.
- * @returns {{engine: any, position: any, killPoints: {label: string, root: string, book: any[]}[], startCopying: () => void, close: () => void}}
+ * @returns {{engine: any, position: any, killPoints: {label: string, root: string, book: any[], at: number}[], startCopying: () => void, close: () => void}}
  */
 const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
   const liveRoot = path.join(isolated.root, name, 'live');
@@ -79,7 +79,7 @@ const openFundToKill = (name, book, onAccepted = (_order) => {}) => {
     if (fs.existsSync(intents)) {
       fs.writeFileSync(intents, fs.readFileSync(intents, 'utf8').replace(/("instanceId":\s*")[^"]*/g, '$1dead-process'));
     }
-    killPoints.push({ label, root, book: structuredClone(book) });
+    killPoints.push({ label, root, book: structuredClone(book), at: Date.now() });
   };
   const { engine, position } = openFund(book, (order) => {
     onAccepted(order);
@@ -133,7 +133,8 @@ const bookAndCopyAtEveryStep = async (name, book, passes, { clock = null } = {})
  * passes cover; otherwise only the date moves. `tick` runs once the fund is
  * started and after every pass, as price updates would.
  */
-const restart = async ({ root, book }, { clock = null, tick = async (_engine) => {} } = {}) => {
+const restart = async ({ root, book, at }, { clock = null, tick = async (_engine) => {} } = {}) => {
+  if (clock && at != null) clock.reset(at + 1_000);
   dataRoot = root;
   const { engine, position } = openFund(book);
   const finish = (promise) => (clock ? clock.run(promise) : promise);

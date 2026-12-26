@@ -66,7 +66,13 @@ const useVirtualClock = (t, { now = DEFAULT_NOW, stepMs = DEFAULT_STEP_MS, maxMs
     return outcome.value;
   };
 
-  return { advance, run, now: () => Date.now() };
+  /** Reset mocked timers and Date to `nextNow`, clearing any pending timers. */
+  const reset = (nextNow = now) => {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: nextNow });
+  };
+
+  return { advance, run, reset, now: () => Date.now() };
 };
 
 /**
