@@ -28,7 +28,7 @@ const { createBackup, inspectBackup, stageRestore } = require('../src/backup/bac
 const { restoreBackup } = require('./helpers/restore-backup');
 const { inspectLegacyLayout } = require('../src/config/layout-preflight');
 const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/backup/backup-legacy-layout');
-const { JOURNAL_FILENAME } = require('../src/backup/restore-apply');
+const { JOURNAL_FILENAME, setRestoreWorkerEnabled } = require('../src/backup/restore-apply');
 const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup/backup-common');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 
@@ -307,7 +307,13 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
       return realRenameSync(from, to);
     });
 
-    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    setRestoreWorkerEnabled(false);
+    let result;
+    try {
+      result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    } finally {
+      setRestoreWorkerEnabled(true);
+    }
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
 
@@ -481,7 +487,13 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
       return realRenameSync(from, to);
     });
 
-    const result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    setRestoreWorkerEnabled(false);
+    let result;
+    try {
+      result = await restoreBackup(filename, { paths: dest.paths, acceptLegacyWithoutBase: true, logger: silentLogger });
+    } finally {
+      setRestoreWorkerEnabled(true);
+    }
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
     assert.equal(read(path.join(fundDir, 'state.json')), '{"pending":"live"}');

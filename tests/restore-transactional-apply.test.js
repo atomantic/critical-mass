@@ -27,6 +27,7 @@ const { spawn } = require('child_process');
 
 const {
   applyStagedFilesAsync,
+  setRestoreWorkerEnabled,
   isRestoreBookkeeping,
   guardIncompleteRestore,
   JOURNAL_FILENAME,
@@ -49,6 +50,7 @@ const realRenameSync = fs.renameSync;
 
 /** Trace durable storage boundaries while still performing real filesystem IO. */
 const traceStorage = () => {
+  setRestoreWorkerEnabled(false);
   const events = [];
   const descriptors = new Map();
   const open = fs.openSync;
@@ -110,6 +112,7 @@ const walkAll = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e
  * @returns {void}
  */
 const breakRenameFor = (failures) => {
+  setRestoreWorkerEnabled(false);
   const seen = new Map();
   mock.method(fs, 'renameSync', (from, to) => {
     const ordinals = failures[String(to)];
@@ -173,7 +176,7 @@ const startRestoreProcess = (t, options) => {
       },
     };
     const result = opts.apply
-      ? applyStagedFilesAsync({ dataDir: opts.dataDir, stageDir: opts.stageDir, logger, ownershipWaitMs: opts.waitMs })
+      ? applyStagedFilesAsync({ dataDir: opts.dataDir, stageDir: opts.stageDir, logger, ownershipWaitMs: opts.waitMs, useWorker: false })
       : guardIncompleteRestore({
         processLabel: 'gateway', dataDir: opts.dataDir, logger, ownershipWaitMs: opts.waitMs, exit: () => {},
       });
@@ -229,6 +232,7 @@ describe('restore-apply — transactional application (#431)', () => {
   });
 
   afterEach(() => {
+    setRestoreWorkerEnabled(true);
     mock.restoreAll();
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -259,7 +263,7 @@ describe('restore-apply — transactional application (#431)', () => {
     const previousUmask = process.umask(0o077);
     let result;
     try {
-      result = await applyStagedFilesAsync({ dataDir, stageDir, absent: [
+      result = await applyStagedFilesAsync({ dataDir, stageDir, useWorker: false, absent: [
         { dest: 'later.json', operation: 'remove' },
         { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
@@ -308,7 +312,7 @@ describe('restore-apply — transactional application (#431)', () => {
         if (String(file) === path.join(dataDir, 'dry-run-state.json')) process.kill(process.pid, 'SIGKILL');
         return result;
       };
-      applyStagedFilesAsync({ dataDir, stageDir, absent: [
+      applyStagedFilesAsync({ dataDir, stageDir, useWorker: false, absent: [
         { dest: 'later.json', operation: 'remove' },
         { dest: 'dry-run-state.json', operation: 'remove' },
       ] });
@@ -506,7 +510,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger });
+    await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger, useWorker: false });
 
     for (const dest of [path.join(dataDir, 'alpha.json'), path.join(dataDir, 'beta.json'), path.join(dataDir, 'sub', 'gamma.json')]) {
       const call = renames.find((r) => r.to === dest);
@@ -549,7 +553,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    const result = await applyStagedFilesAsync({ dataDir, stageDir, logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, logger: silentLogger, useWorker: false });
 
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, true);
@@ -652,7 +656,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realRenameSync(from, to);
     });
 
-    const result = await applyStagedFilesAsync({ dataDir, stageDir });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, useWorker: false });
 
     assert.equal(result.success, false);
     assert.equal(result.rolledBack, false);
@@ -869,7 +873,7 @@ describe('restore-apply — transactional application (#431)', () => {
       return realReaddirSync(target, ...rest);
     });
 
-    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-walk.zip', logger: silentLogger });
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-walk.zip', logger: silentLogger, useWorker: false });
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'staged-set-unreadable');
@@ -946,6 +950,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
   });
 
   afterEach(() => {
+    setRestoreWorkerEnabled(true);
     mock.restoreAll();
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });

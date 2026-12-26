@@ -48,7 +48,7 @@ const {
   planAbsentFundState,
   isSafeFundStateSegment,
   restoredArchiveFunds,
-  stageMergedPlacementIntents,
+  stageMergedPlacementIntentsAsync,
 } = require('./fund-state-snapshots');
 const {
   checkArchivedDcaImports,
@@ -514,7 +514,7 @@ const stageRestore = async (filename, options = {}) => {
   }
 };
 
-const prepareStagedApply = (handle) => {
+const prepareStagedApply = async (handle) => {
   const { tempDir, live, absent, filename, logger, restoredConfig, legacy, discard } = handle;
   const { dataDir } = live;
   const checked = checkLiveDestination(live);
@@ -523,11 +523,12 @@ const prepareStagedApply = (handle) => {
     discard();
     return { refusal: { success: false, code: refusal.code, error: refusal.error } };
   }
-  stageMergedPlacementIntents(tempDir, dataDir);
+  await stageMergedPlacementIntentsAsync(tempDir, dataDir);
+  const skipOptions = { legacy: Boolean(legacy), restoresConfig: Boolean(restoredConfig) };
   return {
     applyParams: {
-      dataDir, stageDir: tempDir, filename, logger, absent,
-      skip: (name, isRoot, rel) => isRestoreSkippedPath(name, isRoot, rel, { legacy, restoresConfig: Boolean(restoredConfig) }),
+      dataDir, stageDir: tempDir, filename, logger, absent, skipOptions,
+      skip: (name, isRoot, rel) => isRestoreSkippedPath(name, isRoot, rel, skipOptions),
     },
   };
 };
@@ -548,7 +549,7 @@ const applyStagedAsync = async (handle) => {
   const { filename, logger, restoredConfig, legacy, droppedFields, discard } = handle;
   let handedOff = false;
   try {
-    const prepared = prepareStagedApply(handle);
+    const prepared = await prepareStagedApply(handle);
     if ('refusal' in prepared) return prepared.refusal;
     handedOff = true;
     const applied = await applyStagedFilesAsync(prepared.applyParams);
