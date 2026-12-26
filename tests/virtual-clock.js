@@ -43,8 +43,8 @@ const useVirtualClock = (t, { now = DEFAULT_NOW, stepMs = DEFAULT_STEP_MS, maxMs
    * @param {number} [step]
    */
   const advance = async (ms, step = stepMs) => {
-    if (!Number.isFinite(step) || step <= 0) {
-      throw new RangeError(`virtual clock: step must be a finite positive number (got ${step})`);
+    if (!Number.isSafeInteger(step) || step <= 0) {
+      throw new RangeError(`virtual clock: step must be a positive safe integer (got ${step})`);
     }
     for (let left = ms; left > 0; left -= step) {
       t.mock.timers.tick(Math.min(step, left));
