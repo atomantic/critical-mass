@@ -9,6 +9,7 @@
  */
 
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
+const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { trimLadderToLimits } = require('./ladder-calculator');
 
 /**
@@ -339,6 +340,53 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
   };
 };
 
+/**
+ * Place a planned ladder, run reset/drain guards, and commit state, cash pacing, logs, telemetry, and persistence.
+ * @param {{
+ *   exchange: string, ctx: {positionState: import('../types').RegimePositionState, marketState: Pick<import('../types').MarketState, 'lastPrice'>, cycleResetGeneration: number},
+ *   ladder: import('./ladder-calculator').LadderResult, ladderCalculator: {getSummary: (ladder: import('./ladder-calculator').LadderResult) => string},
+ *   orderExecutor: {placeLadderOrders: (levels: any[], opts: {isAdmitted: () => boolean}) => Promise<{orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean}>},
+ *   cashPacing: {noteCommitted: (amount: number) => void}, logger: {info: Function}, tradeEvents: {emitTradeEvent: Function},
+ *   isAdmitted: () => boolean, abandonLadderPlacedAcrossReset: (generation: number, label: string) => Promise<boolean>,
+ *   abandonLadderPlacedDuringDrain: (placedOrders: Array<any>, label: string) => Promise<boolean>, saveLiveState: () => void,
+ *   label: string, logPrefix: string, placedPrefix: string, retainPendingOrders?: boolean, entryModeOverride?: 'ladder'|'reactive'|null, manual?: boolean,
+ * }} options
+ * @returns {Promise<{status: 'placed'|'abandoned_reset'|'abandoned_drain'|'not_admitted'|'empty_orders', result: {orders: Array<any>, failedCount: number, notAdmitted?: boolean, pending?: boolean}, message?: string}>}
+ */
+const placeAndCommitLadder = async ({
+  exchange, ctx, ladder, ladderCalculator, orderExecutor, cashPacing, logger, tradeEvents, isAdmitted,
+  abandonLadderPlacedAcrossReset, abandonLadderPlacedDuringDrain, saveLiveState,
+  label, logPrefix, placedPrefix, retainPendingOrders = false, entryModeOverride, manual = false,
+}) => {
+  logger.info(`📊 [${exchange}] ${logPrefix}: ${ladderCalculator.getSummary(ladder)}`);
+  const generationAtPlace = ctx.cycleResetGeneration;
+  const result = await orderExecutor.placeLadderOrders(ladder.levels, { isAdmitted });
+  if (await abandonLadderPlacedAcrossReset(generationAtPlace, label)) return { status: 'abandoned_reset', result };
+  if (await abandonLadderPlacedDuringDrain(result.orders, label)) return { status: 'abandoned_drain', result };
+  if (result.notAdmitted && result.orders.length === 0) return { status: 'not_admitted', result };
+  if (result.orders.length === 0) return { status: 'empty_orders', result };
+
+  const { positionState } = ctx;
+  const placedIds = retainPendingOrders ? new Set(result.orders.map((o) => o.orderId)) : null;
+  const retained = placedIds ? (positionState.pendingLadderOrders || []).filter((o) => o?.orderId && !placedIds.has(o.orderId)) : [];
+  positionState.ladderActive = true;
+  positionState.ladderPlacedAt = Date.now();
+  positionState.ladderLowerBound = ladder.lowerBound;
+  positionState.pendingLadderOrders = retainPendingOrders ? [...retained, ...result.orders] : result.orders;
+  cashPacing.noteCommitted(result.orders.reduce((sum, o) => sum + (o.sizeUsdc || 0), 0));
+  if (entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
+
+  const message = `${placedPrefix}: ${result.orders.length} levels from ${fmtPrice(ctx.marketState.lastPrice)} to ${fmtPrice(ladder.lowerBound)}${result.failedCount > 0 ? ` (${result.failedCount} failed)` : ''}`;
+  logger.info(`📊 [${exchange}] ${message}`);
+  tradeEvents.emitTradeEvent('ladder_placed', exchange, `${result.orders.length} levels to ${fmtPrice(ladder.lowerBound)}`, {
+    levels: result.orders.length, topPrice: ctx.marketState.lastPrice, bottomPrice: ladder.lowerBound,
+    lowerBoundPct: ladder.lowerBoundPct, totalBudget: ladder.totalBudget, failedCount: result.failedCount,
+    ...(manual ? { manual: true } : {}),
+  });
+  saveLiveState();
+  return { status: 'placed', result, message };
+};
+
 module.exports = {
   allowsMacroLadderEntries,
   isAthKnown,
@@ -346,4 +394,5 @@ module.exports = {
   checkLadderCycleAndMacro,
   planAdmittedLadder,
   syncLadderStateAfterCancel,
+  placeAndCommitLadder,
 };
