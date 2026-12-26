@@ -183,11 +183,10 @@ describe('gemini getOrderFills', () => {
     let fills;
     try {
       const { calls } = installFetchMock((endpoint) => {
-        if (endpoint === '/v1/order/status') {
-          return { order_id: 777, symbol: 'BTCUSD', timestampms: createdMs, executed_amount: '0.5' };
-        }
         if (endpoint === '/v1/mytrades') {
           // 500 trades all at the same millisecond, including the target.
+          // Reconciliation scans without early-stop, so it attempts to advance
+          // past the same-second cluster and triggers the saturation guard.
           const rows = Array.from({ length: 499 }, (_, i) =>
             makeTrade({ tid: 20000 + i, order_id: 111, symbol: 'btcusd', timestampms: createdMs }));
           rows.push(makeTrade({ tid: 99999, order_id: 777, symbol: 'btcusd', timestampms: createdMs }));
@@ -196,7 +195,7 @@ describe('gemini getOrderFills', () => {
         throw new Error(`unexpected endpoint ${endpoint}`);
       });
 
-      fills = await adapter.getOrderFills('777');
+      fills = await adapter.getReconciliationFills('BTCUSD', createdMs);
 
       const mt = mytradesCalls(calls);
       // Two requests max: initial + one retry at the same second, then it bails.
@@ -206,8 +205,8 @@ describe('gemini getOrderFills', () => {
       console.warn = origWarn;
     }
 
-    assert.equal(fills.length, 1);
-    assert.equal(fills[0].tradeId, '99999');
+    assert.equal(fills.length, 500);
+    assert.ok(fills.some(f => f.tradeId === '99999'));
     assert.equal(warnings.length, 1, 'same-second saturation must emit a visible warning');
   });
 
@@ -1218,4 +1217,8 @@ describe('gemini getFeeRates', () => {
     assert.deepEqual(await adapter.getFeeRates('BTCUSD'), { makerRate: 0.002, takerRate: 0.004, tier: null });
     assert.equal(calls[0].endpoint, '/v1/notionalvolume');
   });
+});
+
+describe('gemini getOrderFills pagination and retry cursor resume', () => {
+  require('./cases/gemini-adapter/get-order-fills-pagination');
 });

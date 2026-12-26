@@ -102,6 +102,19 @@ const parseTrade = (raw, seenTrades) => {
   };
 };
 
+/**
+ * Whether a raw Gemini trade carries a valid finite fee_amount.
+ * Trades without a fee do not cover expected fill size yet and must be
+ * filtered before normalization (which defaults absent fees to 0).
+ * @param {any} trade
+ * @returns {boolean}
+ */
+const hasValidFeeAmount = (trade) => {
+  const fee = trade?.fee_amount;
+  return (typeof fee === 'number' || (typeof fee === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(fee.trim())))
+    && Number.isFinite(Number(fee));
+};
+
 /** Gemini reports lifecycle flags instead of a status string. A full fill
  * requires a positive original amount; absent flags leave the order unresolved. */
 const geminiOrderStatus = (order, executed, original) => {
@@ -608,10 +621,10 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * window is reachable even when it holds far more than one page of trades.
    * @param {string|null} symbol - Gemini symbol (e.g., 'ethusd'), or null for all symbols
    * @param {number} sinceTimestampMs - Start timestamp in milliseconds
-   * @param {{ signal?: AbortSignal }} [options]
+   * @param {{ signal?: AbortSignal, shouldStop?: (byTid: Map<string, any>) => boolean, scanState?: { byTid: Map<string, any>, sinceMs: number } }} [options]
    * @returns {Promise<Array>} Raw trade rows since the timestamp (deduped by tid)
    */
-  const fetchTradesSince = async (symbol, sinceTimestampMs, { signal } = {}) => {
+  const fetchTradesSince = async (symbol, sinceTimestampMs, { signal, shouldStop, scanState } = {}) => {
     const PAGE_SIZE = 500;
 
     // /v1/mytrades treats `timestamp` as a SINCE lower bound and, when more
@@ -632,8 +645,8 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     // reaches EVERY trade in [since, now], so >500-fill orders are no longer
     // truncated (issue #130).
     const symbolLabel = symbol || 'all-symbols';
-    const byTid = new Map();
-    let sinceMs = sinceTimestampMs;
+    const byTid = scanState ? scanState.byTid : new Map();
+    let sinceMs = scanState ? scanState.sinceMs : sinceTimestampMs;
     let prevNewestMs = -1;
 
     // Each full page must advance `since` past at least one trade, so a finite
@@ -657,10 +670,16 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       for (const trade of trades) {
         // tid is a big-int string (preserved by makeRestRequest); never Number() it.
         const tid = trade.tid?.toString();
-        if (tid !== undefined && !byTid.has(tid)) byTid.set(tid, trade);
+        if (tid !== undefined) byTid.set(tid, trade);
         const ts = getTimestampMs(trade) ?? 0;
         if (ts > newestMs) newestMs = ts;
       }
+
+      if (scanState && newestMs > scanState.sinceMs) {
+        scanState.sinceMs = newestMs;
+      }
+
+      if (shouldStop?.(byTid)) { complete = true; break; }
 
       // Partial page → the whole window is covered, we're done.
       if (trades.length < PAGE_SIZE) { complete = true; break; }
@@ -748,6 +767,21 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     // BEFORE invoking its fill callback, and Gemini has no order-event
     // WebSocket to rediscover it afterward, so a reject here on a merely
     // transient gap can strand that fill with no automatic retry path.
+    const targetOrderId = orderId.toString();
+    const isCountedOrderTrade = (trade) =>
+      trade.order_id?.toString() === targetOrderId && hasValidFeeAmount(trade);
+    const shouldStop = (byTid) => {
+      if (!(executedAmount > 0)) return false;
+      let matched = 0;
+      for (const trade of byTid.values()) {
+        if (isCountedOrderTrade(trade)) {
+          matched += parseFloat(trade.amount || 0);
+        }
+      }
+      return Number.isFinite(matched) && matched >= executedAmount - 1e-9;
+    };
+    const scanState = { byTid: new Map(), sinceMs };
+
     const matching = await collectOrderFillsWithRetry({
       expected: executedAmount,
       label: '[gemini]',
@@ -755,14 +789,9 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       sumOf: (trade) => trade.size,
       sleep,
       fetchMatching: async () => {
-        const trades = await fetchTradesSince(symbol, sinceMs);
+        const trades = await fetchTradesSince(symbol, sinceMs, { shouldStop, scanState });
         return trades
-          .filter(trade => trade.order_id?.toString() === orderId.toString())
-          // A trade without a fee does not cover any of the expected size
-          // yet. Filter before normalization, which defaults absent fees to 0.
-          .filter(({ fee_amount: fee }) =>
-            (typeof fee === 'number' || (typeof fee === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(fee.trim())))
-            && Number.isFinite(Number(fee)))
+          .filter(isCountedOrderTrade)
           .map(raw => parseTrade(raw));
       },
     });
