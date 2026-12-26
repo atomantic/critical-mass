@@ -328,7 +328,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
    * @param {string} exchange
    * @param {string} resolvedPair
    * @param {Record<string, any>} payload
-   * @returns {{ success: boolean, applied: boolean, error?: string }}
+   * @returns {{ success: boolean, applied: boolean, retryable?: boolean, error?: string }}
    */
   const persistStoppedDepositedCapital = (exchange, resolvedPair, payload) => {
     const raw = Number(payload.depositedCapital);
