@@ -21,6 +21,8 @@ const { roundUSDC } = require('../regime/volatility-utils');
 const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
+const { DATA_DIR } = require('../config/paths');
+const { hasRestoreForExchange: hasRestoreJournal } = require('../backup/restore-apply');
 const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
 const placementIntentStorage = require('../storage/placement-intent-storage');
 const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
@@ -67,6 +69,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,
     isStartInFlight, isDcaImportPending = hasPendingDcaImport,
+    hasRestoreForExchange = (exchange) => hasRestoreJournal(DATA_DIR, exchange),
     isDryRunFund = configUtils.isDryRunFund,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
     isBlockingPlacementIntent = placementIntentStorage.isBlockingPlacementIntent,
@@ -90,13 +93,26 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     });
   };
 
+  const stoppedWriteBlock = (exchange, pair, dryRun) => {
+    if (stoppedFundWrites?.isWriting?.(fundKey(exchange, pair))) {
+      return 'A stopped-fund write is in progress — retry once it finishes';
+    }
+    if (!dryRun && isDcaImportPending(exchange, pair)) {
+      return 'A DCA import is pending recovery — retry once it finishes';
+    }
+    return null;
+  };
+
   // The only write in the regime:status path: the engine process owns
   // regime-state.json (the gateway must not write it), so a stopped draining
   // fund with an empty position is closed here, before status is synthesized.
   // When a live fund is draining, re-read fresh uncached state before writing
   // so the close decision never acts on a cached snapshot.
   const autoCloseDrainedFundWhileStopped = (exchange, pair, savedState, dryRun = false) => {
-    if (savedState?.position?.lifecycle !== LIFECYCLE.DRAINING) {
+    if (savedState?.position?.lifecycle !== LIFECYCLE.DRAINING
+      || isStartInFlight?.(exchange, pair)
+      || hasRestoreForExchange(exchange)
+      || stoppedWriteBlock(exchange, pair, dryRun)) {
       return { state: savedState, error: null };
     }
     let currentState = savedState;
@@ -196,6 +212,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_REOPEN, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+    if (isStartInFlight?.(exchange, resolvedPair) || engine?.isStateRestored?.() === false) {
+      return { success: false, retryable: true, error: 'Regime engine is starting — retry reopen once startup completes' };
+    }
     if (engine) {
       const result = await engine.reactivate();
       if (result?.success) {
@@ -214,6 +233,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       };
     }
     const dryRun = isDryRunFund(exchange, resolvedPair);
+    const writeBlock = stoppedWriteBlock(exchange, resolvedPair, dryRun);
+    if (writeBlock) return { success: false, retryable: true, error: writeBlock };
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
     const peeked = dryRun ? dryRunState.peekState(exchange, resolvedPair) : null;
     const saved = dryRun
@@ -322,6 +343,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const label = fundLabel ? fundLabel(exchange, resolvedPair) : `${exchange}/${resolvedPair}`;
 
     try {
+      const writeBlock = stoppedWriteBlock(exchange, resolvedPair, dryRun);
+      if (writeBlock) return { success: false, applied: false, retryable: true, error: writeBlock };
       if (dryRun) {
         const peeked = dryRunState.peekState(exchange, resolvedPair);
         if (peeked?.isDryRun && peeked?.position) {
@@ -345,9 +368,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         return { success: true, applied: true };
       }
 
-      if (isDcaImportPending(exchange, resolvedPair)) {
-        return { success: false, applied: false, error: 'A DCA import is pending recovery — retry once it finishes' };
-      }
       if (!hasRegimeStateFile(exchange, resolvedPair)) {
         return { success: true, applied: true };
       }

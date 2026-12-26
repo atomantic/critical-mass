@@ -123,6 +123,25 @@ describe('regime reopen IPC', () => {
     sizeOptimizer: {},
   });
 
+  for (const [reason, guards, engine] of [
+    [/starting/, { isStartInFlight: (ex, pair) => ex === EXCHANGE && pair === PAIR }],
+    [/starting/, {}, { isStateRestored: () => false, reactivate: () => assert.fail('must not reactivate') }],
+    [/write is in progress/, { stoppedFundWrites: { isWriting: (key) => key === fundKey(EXCHANGE, PAIR) } }],
+    [/DCA import/, { isDcaImportPending: (ex, pair) => ex === EXCHANGE && pair === PAIR }],
+  ]) {
+    it(`refuses to reopen while blocked by ${reason.source}`, async () => {
+      const call = register({
+        isDryRunFund: () => false,
+        loadFundRegimeState: () => assert.fail('must not load writable state'),
+        ...guards,
+      }, engine);
+      const reply = await call(channel);
+      assert.equal(reply.success, false);
+      assert.equal(reply.retryable, true);
+      assert.match(reply.error, reason);
+    });
+  }
+
   it('reopens a saved dry-run fund and emits its configured mode', async () => {
     const saved = makeSaved();
     const emitted = mock.fn();
@@ -227,6 +246,19 @@ describe('regime reopen IPC', () => {
     const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
     assert.match((await activeCall(channel)).error, /Fund is not closed or draining/);
   });
+});
+
+it('refuses to persist stopped deposited capital while another write owns the fund', async () => {
+  const call = register({
+    isDryRunFund: () => false,
+    stoppedFundWrites: { isWriting: (key) => key === fundKey(EXCHANGE, PAIR) },
+    hasRegimeStateFile: () => assert.fail('must not reach persistence'),
+  });
+  const reply = await call(IPC_CHANNELS.REGIME_UPDATE_CONFIG, { depositedCapital: 100 });
+  assert.equal(reply.success, false);
+  assert.equal(reply.applied, false);
+  assert.equal(reply.retryable, true);
+  assert.match(reply.error, /write is in progress/);
 });
 
 describe('regime operator IPC', () => {

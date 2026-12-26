@@ -947,10 +947,10 @@ describe('dca-converter fund routing (issue #414)', () => {
 
     /** The issue's reproduction: one pending buy, DCA allocation 1000, an
      * existing stopped regime fund with 2000 deposited. */
-    const seedIssueFund = () => {
+    const seedIssueFund = (lifecycle) => {
       const dir = seedFund(DEFAULT_PAIR, { orders: [{ ...pendingOrder }] });
       fs.writeFileSync(path.join(dir, 'regime-state.json'), JSON.stringify({
-        position: { celestialBodies: [], totalAsset: 0, totalCostBasis: 0, depositedCapital: 2000, _saveVersion: 1 },
+        position: { lifecycle, celestialBodies: [], totalAsset: 0, totalCostBasis: 0, depositedCapital: 2000, _saveVersion: 1 },
         regime: { currentRegime: 'calm' },
       }));
       return dir;
@@ -1077,6 +1077,39 @@ describe('dca-converter fund routing (issue #414)', () => {
       assert.deepEqual(snapshot(), original);
       assert.deepEqual(txn.recoverDcaImport(EXCHANGE, DEFAULT_PAIR), { recovered: false });
       assert.deepEqual(snapshot(), original, 'the superseded import is not replayed');
+    });
+
+    it('rolls forward a draining fund import after a stopped status poll (#3327)', async () => {
+      const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+      const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
+      const store = require('../src/regime/regime-state-store');
+      seedIssueFund(store.LIFECYCLE.DRAINING);
+      const restore = failPublishOf('regime-state.json');
+      try {
+        assert.throws(() => converter.mergeToRegime(EXCHANGE, DEFAULT_PAIR), /interrupted while publishing/);
+      } finally {
+        restore();
+      }
+      const beforePoll = snapshot();
+      const journal = fs.readFileSync(journalPath(), 'utf8');
+      const handlers = new Map();
+      registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+        regimeEngines: new Map(),
+        resolvePair: (_exchange, pair) => pair,
+        fundKey: (exchange, pair) => `${exchange}:${pair}`,
+        getStartStatus: () => null,
+        getMarketDataService: () => null,
+        isDryRunFund: () => false,
+        closeDrainedEmptyPosition: store.closeDrainedEmptyPosition,
+        LIFECYCLE: store.LIFECYCLE,
+        saveRegimeRunningFlag: () => assert.fail('status must not change the running flag'),
+      });
+      const reply = await handlers.get(IPC_CHANNELS.REGIME_STATUS)({}, EXCHANGE, DEFAULT_PAIR);
+      assert.equal(reply.success, true);
+      assert.deepEqual(snapshot(), beforePoll);
+      assert.equal(fs.readFileSync(journalPath(), 'utf8'), journal);
+      assert.equal(txn.recoverDcaImport(EXCHANGE, DEFAULT_PAIR).action, 'rolled-forward');
+      assertSingleImport();
     });
 
     for (const file of FILES) {

@@ -62,7 +62,7 @@ describe('closeDrainedEmptyPosition (issue #1131)', () => {
 });
 
 describe('regime:status runtime behavior', () => {
-  const makeStatusHandler = ({ engine, startup, state, stateError, dryRun = true, getManualTradeStore } = {}) => {
+  const makeStatusHandler = ({ engine, startup, state, stateError, dryRun = true, getManualTradeStore, guards } = {}) => {
     const handlers = new Map();
     const writes = [];
     const emitted = [];
@@ -83,6 +83,7 @@ describe('regime:status runtime behavior', () => {
       LIFECYCLE,
       saveFundRegimeState: (...args) => writes.push(['state', ...args]),
       saveRegimeRunningFlag: (...args) => writes.push(['running', ...args]),
+      ...guards,
     };
     registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, deps);
     return { read: () => handlers.get(IPC_CHANNELS.REGIME_STATUS)({}, 'coinbase', 'BTC-USD'), writes, emitted };
@@ -134,6 +135,22 @@ describe('regime:status runtime behavior', () => {
     await read();
     assert.deepEqual(writes.map(([kind]) => kind), ['state', 'running']);
   });
+
+  for (const [reason, guards] of Object.entries({
+    'DCA import recovery': { isDcaImportPending: (ex, pair) => ex === 'coinbase' && pair === 'BTC-USD' },
+    'a stopped-fund write': { stoppedFundWrites: { isWriting: (key) => key === 'coinbase:BTC-USD' } },
+    'startup': { isStartInFlight: (ex, pair) => ex === 'coinbase' && pair === 'BTC-USD' },
+    'restore recovery': { hasRestoreForExchange: (ex) => ex === 'coinbase' },
+  })) {
+    it(`reports a draining fund without auto-closing during ${reason}`, async () => {
+      const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
+      const { read, writes, emitted } = makeStatusHandler({ state, guards });
+      assert.equal((await read()).success, true);
+      assert.equal(state.position.lifecycle, LIFECYCLE.DRAINING);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(emitted, []);
+    });
+  }
 
   it('returns corrupt-state details without writing', async () => {
     const startup = { state: 'stopped' };
