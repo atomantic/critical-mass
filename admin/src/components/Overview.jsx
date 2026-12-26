@@ -704,6 +704,20 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   )
 }
 
+const HEALTH_BADGE_TONES = {
+  ACTIVE: 'running',
+  SAFE: 'draining',
+  AUTH_DENIED: 'closed',
+  STOPPED: 'closed',
+  ENGINE_DOWN: 'unreachable',
+}
+
+const REGIME_BADGE_TONES = {
+  HARVEST: 'running',
+  CAUTION: 'draining',
+  TREND: 'closed',
+}
+
 const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const engineStatus = getEngineStatusBadge(
     { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
@@ -711,9 +725,10 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
   )
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
   const healthStyle = HEALTH_COLORS[card.healthMode] || {}
-  const healthColor = healthStyle.text || 'text-gray-400'
   const healthLabel = healthStyle.label || card.healthMode
+  const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
   const regimeLabel = regimeColor.label || card.regimeMode
+  const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
@@ -736,9 +751,9 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         </div>
         <div className="flex items-center gap-2">
           {card.stale && (
-            <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">
+            <StatusBadge tone="warning" appearance="soft">
               Status stale
-            </span>
+            </StatusBadge>
           )}
           <StatusBadge tone={engineStatus.tone} pulse={engineStatus.pulse}>
             {engineStatus.label}
@@ -764,16 +779,24 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
 
       {/* Status pills */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <span className={`text-xs px-2 py-0.5 rounded-sm bg-gray-700 ${healthColor}`}>
+        <StatusBadge tone={healthTone} appearance="soft">
           {healthLabel}
-        </span>
+        </StatusBadge>
         {card.regimeMode && (
-          <span className={`text-xs px-2 py-0.5 rounded-sm ${regimeColor.bg || 'bg-gray-700'} ${regimeColor.text || 'text-gray-400'}`}>
+          <StatusBadge tone={regimeTone} appearance="soft">
             {regimeLabel}
-          </span>
+          </StatusBadge>
         )}
-        {card.entryBlock && <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">Buys blocked: {card.entryBlock}</span>}
-        {card.hasLedgerGap && <span className="text-xs px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">Ledger gap</span>}
+        {card.entryBlock && (
+          <StatusBadge tone="warning" appearance="soft">
+            Buys blocked: {card.entryBlock}
+          </StatusBadge>
+        )}
+        {card.hasLedgerGap && (
+          <StatusBadge tone="warning" appearance="soft">
+            Ledger gap
+          </StatusBadge>
+        )}
       </div>
 
       {card.celestial?.bodies?.length > 0 && (

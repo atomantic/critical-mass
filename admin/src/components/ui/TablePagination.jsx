@@ -28,10 +28,25 @@ export function useTablePagination(rows, pageSize, page, setPage) {
  * Accessible Previous / Next pagination landmark for client-side tables.
  * Hidden when all rows fit on a single page.
  */
-export function TablePaginationNav({ caption, page, setPage, pageCount, from, visibleLength, total }) {
-  if (pageCount <= 1) return null
+export function TablePaginationNav({
+  caption,
+  page,
+  setPage,
+  pageCount,
+  from,
+  visibleLength,
+  total,
+  showPageCount = false,
+  showWhenSinglePage = false,
+  className = '',
+}) {
+  if (!showWhenSinglePage && pageCount <= 1) return null
+  const summary = showPageCount
+    ? `Rows ${from + 1} to ${from + visibleLength} of ${total} · Page ${page + 1} of ${pageCount}`
+    : `Rows ${from + 1} to ${from + visibleLength} of ${total}`
+
   return (
-    <nav aria-label={`${caption} pages`} className="flex items-center gap-2 mt-1 text-xs text-gray-400">
+    <nav aria-label={`${caption} pages`} className={`flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-400 ${className}`.trim()}>
       <Button
         type="button"
         variant="secondary"
@@ -42,7 +57,7 @@ export function TablePaginationNav({ caption, page, setPage, pageCount, from, vi
       >
         Previous
       </Button>
-      <span>Rows {from + 1} to {from + visibleLength} of {total}</span>
+      <span aria-live={showPageCount ? 'polite' : undefined}>{summary}</span>
       <Button
         type="button"
         variant="secondary"

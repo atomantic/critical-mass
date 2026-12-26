@@ -180,7 +180,7 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   fireEvent.change(input, { target: { value: 'cycle-0' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go to cycle' })) })
   expect(reads.at(-1).query.cycle).toBe('cycle-0')
-  expect(screen.getByText(new RegExp(`Showing 1–${30000 / cycles} of ${30000 / cycles}`))).toBeTruthy()
+  expect(screen.getByText(new RegExp(`Rows 1 to ${30000 / cycles} of ${30000 / cycles}`))).toBeTruthy()
   expect(reads.at(-1).body.fills.every(fill => fill.cycleId === 'cycle-0')).toBe(true)
   expect(reads.at(-1).body.summary.totalBuys).toBe(30000 / cycles)
   const summary = reads.at(-1).body.summary

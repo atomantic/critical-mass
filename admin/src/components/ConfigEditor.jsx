@@ -4,7 +4,8 @@ import LoadingState from './ui/LoadingState'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import SafeLink from './ui/SafeLink'
 import { SectionCard } from './ui/SectionCard'
-import { FormFieldset, FormInput, inputClassName } from './ui/FormControls'
+import { FormFieldset, FormInput } from './ui/FormControls'
+import ClearableFilterInput from './ui/ClearableFilterInput'
 import {
   VolatilityClockCard, RegimeScalingCard, EntryModeLadderCard, TakeProfitCard,
   RegimeDetectionCard, CelestialHierarchyCard, MacroRegimeCard, TpAutoManagementCard,
@@ -341,21 +342,16 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
             />
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-64">
-            <input
-              type="search"
-              aria-label="Filter settings"
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
-              placeholder="Filter settings..."
-              className={`${inputClassName('compact')} w-full placeholder-gray-400`}
-            />
-            {trimmedSearch && (
-              <Button variant="quiet" size="xs" onClick={() => setSearchQuery('')}>
-                Clear
-              </Button>
-            )}
-          </div>
+          <ClearableFilterInput
+            type="search"
+            aria-label="Filter settings"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Filter settings..."
+            clearLabel="Clear"
+            className="w-full sm:w-64"
+            inputClass="placeholder-gray-400"
+          />
         </div>
       </div>
 

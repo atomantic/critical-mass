@@ -163,4 +163,22 @@ describe('TablePaginationNav', () => {
     fireEvent.click(next)
     expect(setPage).toHaveBeenCalledWith(2)
   })
+
+  it('announces page counts with aria-live="polite" when showPageCount is enabled', () => {
+    render(
+      <TablePaginationNav
+        caption="Transactions"
+        page={0}
+        setPage={() => {}}
+        pageCount={1}
+        from={0}
+        visibleLength={5}
+        total={5}
+        showPageCount
+        showWhenSinglePage
+      />,
+    )
+    const statusText = screen.getByText('Rows 1 to 5 of 5 · Page 1 of 1')
+    expect(statusText.getAttribute('aria-live')).toBe('polite')
+  })
 })
