@@ -25,6 +25,8 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   })
   const [liveFills, setLiveFills] = useState([])
   const [fillAggregates, setFillAggregates] = useState(null)
+  // Only a full snapshot accepted for this fund can seed a conditional read.
+  const fillsRevisionRef = useRef(null)
   const fundKey = `${exchange}${pairQuery}`
   const lastPrice = status?.market?.lastPrice
   const validLastPrice = Number.isFinite(lastPrice) && lastPrice > 0 ? lastPrice : null
@@ -42,9 +44,10 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   const [fillsOwner] = useState(createRequestOwner)
   const [configOwner] = useState(createRequestOwner)
   useEffect(() => () => {
+    fillsRevisionRef.current = null
     fillsOwner.invalidate()
     configOwner.invalidate()
-  }, [fillsOwner, configOwner])
+  }, [fundKey, fillsOwner, configOwner])
 
   // A silent engine adds no synthetic point at its frozen price.
   const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable || statusError ? null : status)
@@ -102,11 +105,15 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // owned read records an error without replacing that snapshot with empty data.
   const readSnapshot = useCallback(async (name, owner, commit) => {
     setReads(prev => ({ ...prev, [name]: { ...prev[name], state: 'loading' } }))
-    const { owned, ok, data } = await owner.read(`/api/${exchange}/regime/${name === 'fills' ? 'fills/cycles' : name}${pairQuery}`)
+    const isFills = name === 'fills'
+    const revision = isFills ? fillsRevisionRef.current : null
+    const revisionQuery = revision ? `&revision=${encodeURIComponent(revision)}` : ''
+    const { owned, ok, data } = await owner.read(`/api/${exchange}/regime/${isFills ? 'fills/cycles' : name}${pairQuery}${revisionQuery}`)
     if (!owned) return false
-    const value = name === 'fills' ? data : data?.[name]
-    const valid = ok && (name === 'fills' ? Array.isArray(value?.detailFills) : value && typeof value === 'object')
-    if (valid) commit(value)
+    const value = isFills ? data : data?.[name]
+    const unchanged = isFills && Boolean(revision) && data?.unchanged === true && data.revision === revision
+    const valid = ok && (unchanged || (isFills ? Array.isArray(value?.detailFills) : value && typeof value === 'object'))
+    if (valid && !unchanged) commit(value)
     setReads(prev => ({ ...prev, [name]: valid
       ? { state: 'ready', hasData: true }
       : { ...prev[name], state: 'error', error: `${name === 'fills' ? 'Fills' : 'Configuration'} request failed` },
@@ -132,6 +139,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   }, [fundKey, hasAggressiveness, aggressivenessCurrentLevel, aggressivenessAppliedAt, fetchConfig])
   // Keep fillsOwner.read's ownership fence for concurrent marker/action reads.
   const fetchFills = useCallback(() => readSnapshot('fills', fillsOwner, data => {
+    fillsRevisionRef.current = data.revision ?? null
     setFillAggregates(data)
     setLiveFills(data.detailFills)
   }), [readSnapshot, fillsOwner])

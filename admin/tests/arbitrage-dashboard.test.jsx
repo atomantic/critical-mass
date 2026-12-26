@@ -10,6 +10,8 @@ import { mockApi } from './fixtures/vitestApi'
 const config = {
   enabled: true, pollIntervalMs: 60000, notionalUsd: 1000, alertMinNetBps: 50, minAlertNotionalUsd: 500,
   dislocationAlertBps: 300, confirmPolls: 2, closeAfterPolls: 3,
+  bookDepth: 50, maxAlerts: 500, quoteCurrencies: ['USD', 'CAD'],
+  referenceFx: { enabled: false, refreshMs: 300000 },
   venues: { kraken: { enabled: true, takerFeeBps: 40 } },
 }
 const status = {
@@ -53,7 +55,8 @@ beforeEach(() => {
     })
   mockApi([
     'DELETE /api/arbitrage/alerts',
-    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/alerts?limit=500',
+    'GET /api/arbitrage/alerts?limit=500&offset=1',
     'GET /api/arbitrage/snapshot',
     'GET /api/arbitrage/status',
     'POST /api/arbitrage/poll',
@@ -101,6 +104,62 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
     const put = fetch.mock.calls.find(([url, o]) => url === '/api/arbitrage/config' && o?.method === 'PUT')
     expect(put).toBeTruthy()
     expect(JSON.parse(put[1].body)).toEqual({ alertMinNetBps: 75, pollIntervalMs: 45000 })
+  })
+})
+
+it('renders home-currency amounts, validates the code inline and saves it', async () => {
+  let current = { ...config, homeCurrency: 'EUR' }
+  const analysis = snapshot.venues.kraken.analysis
+  const euroAnalysis = {
+    ...analysis, home: 'EUR',
+    pairs: [{ ...analysis.pairs[0], topAskHome: 12_340, topBidHome: 1_200_000 }],
+  }
+  const euroAlert = {
+    ...opportunity,
+    current: { ...opportunity.current, home: 'EUR' },
+    peak: { ...opportunity.peak, home: 'EUR' },
+  }
+  replyToApi.mockImplementation(async (url, options = {}) => {
+    if (options.method === 'PUT') {
+      current = { ...current, ...JSON.parse(options.body) }
+      return ok({ config: current })
+    }
+    if (url === '/api/arbitrage/status') return ok({ ...status, config: current })
+    if (url === '/api/arbitrage/snapshot') {
+      return ok({ venues: { kraken: { ...snapshot.venues.kraken, analysis: euroAnalysis } } })
+    }
+    return ok({ items: [euroAlert, { ...opportunity, id: 'legacy', status: 'closed' }] })
+  })
+
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Reference 96,000 EUR')).toBeTruthy()
+  expect(screen.getByText('12.3k EUR / 1.2M EUR')).toBeTruthy()
+  expect(screen.getByText(/net at 1,000 EUR/)).toBeTruthy()
+  expect(screen.getByText('23,000 EUR')).toBeTruthy()
+  expect(screen.getByText('at 25,000 EUR')).toBeTruthy()
+  expect(screen.getByText('50,000 EUR')).toBeTruthy()
+  expect(screen.getByText('+9,900 bps / 23,500 EUR')).toBeTruthy()
+  expect(screen.getByText('+9,900 bps / $23,500')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  const home = screen.getByLabelText('Home currency')
+  expect(home.value).toBe('EUR')
+  expect(screen.getByLabelText('Minimum executable size (EUR)')).toBeTruthy()
+  expect(screen.getByLabelText('Quote routes at (EUR)')).toBeTruthy()
+  fireEvent.change(home, { target: { value: 'E2' } })
+  fireEvent.blur(home)
+  expect(home.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+
+  fireEvent.change(home, { target: { value: 'gbp' } })
+  expect(home.value).toBe('GBP')
+  expect(screen.getByLabelText('Quote routes at (GBP)')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  await waitFor(() => {
+    const put = replyToApi.mock.calls.find(([url, options]) => url === '/api/arbitrage/config' && options?.method === 'PUT')
+    expect(JSON.parse(put[1].body)).toEqual({ homeCurrency: 'GBP' })
+    expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+    expect(screen.queryByText('Modified')).toBeNull()
   })
 })
 
@@ -363,7 +422,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
   const pendingDismiss = Promise.withResolvers()
   const secondOpp = { ...opportunity, id: 'opp-2', pair: 'BTC/EUR' }
   mockApi([
-    'GET /api/arbitrage/alerts?limit=200',
+    'GET /api/arbitrage/alerts?limit=500',
     'GET /api/arbitrage/snapshot',
     'GET /api/arbitrage/status',
     'POST /api/arbitrage/dismiss/opp-1',
@@ -482,4 +541,82 @@ it('retains unsaved settings draft and shows Modified badge when switching betwe
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   expect(screen.getByRole('tab', { name: /Settings/ }).textContent).not.toContain('Modified')
+})
+
+it('validates and discards market data and retention settings, then sends a normalized patch', async () => {
+  let saved = config
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      const patch = JSON.parse(options.body)
+      saved = { ...saved, ...patch, referenceFx: { ...saved.referenceFx, ...patch.referenceFx } }
+      return ok({ success: true, config: saved })
+    }
+    if (url === '/api/arbitrage/status') return ok({ ...status, config: saved })
+    return answer(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  const quotes = await screen.findByLabelText('Quote currencies')
+  const depth = screen.getByLabelText('Order book depth (levels)')
+  const maxAlerts = screen.getByLabelText('Max alerts retained')
+  const enableFx = screen.getByLabelText('Enable Reference FX')
+  const save = screen.getByRole('button', { name: 'Save settings' })
+  expect(screen.queryByLabelText('Refresh Reference FX every')).toBeNull()
+  fireEvent.click(enableFx)
+  const duration = screen.getByLabelText('Refresh Reference FX every')
+  for (const [field, value] of [[quotes, 'U1'], [depth, '4'], [maxAlerts, '5001'], [duration, '0']]) {
+    fireEvent.change(field, { target: { value } })
+    fireEvent.blur(field)
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+  }
+  fireEvent.change(quotes, { target: { value: '' } })
+  expect(screen.getByText('Enter 1 to 40 currency codes.')).toBeTruthy()
+  expect(save.disabled).toBe(true)
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  expect([quotes.value, depth.value, maxAlerts.value, enableFx.checked]).toEqual(['USD, CAD', '50', '500', false])
+  expect(screen.queryByLabelText('Refresh Reference FX every')).toBeNull()
+
+  fireEvent.change(quotes, { target: { value: ' usd, eur\ncad, UsD ' } })
+  fireEvent.change(depth, { target: { value: '80' } })
+  fireEvent.change(maxAlerts, { target: { value: '800' } })
+  fireEvent.click(enableFx)
+  fireEvent.change(screen.getByLabelText('Refresh Reference FX every'), { target: { value: '10' } })
+  fireEvent.click(save)
+  await waitFor(() => {
+    const put = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
+    expect(put).toBeTruthy()
+    expect(JSON.parse(put[1].body)).toEqual({
+      quoteCurrencies: ['USD', 'EUR', 'CAD'],
+      bookDepth: 80,
+      maxAlerts: 800,
+      referenceFx: { enabled: true, refreshMs: 600000 },
+    })
+    expect(quotes.value).toBe('USD, EUR, CAD')
+    expect(enableFx.disabled).toBe(false)
+  })
+  fireEvent.click(enableFx)
+  fireEvent.click(save)
+  await waitFor(() => {
+    const writes = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')
+    expect(writes).toHaveLength(2)
+    expect(JSON.parse(writes[1][1].body)).toEqual({ referenceFx: { enabled: false } })
+  })
+})
+
+it('loads older alerts at the next offset and hides pagination once all alerts are loaded', async () => {
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/alerts?limit=500') return ok({ items: [opportunity], total: 2 })
+    if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
+      return ok({ items: [{ ...opportunity, id: 'older', pair: 'BTC/GBP', status: 'closed' }], total: 2 })
+    }
+    return answer(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  expect(await screen.findByText('BTC/GBP')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
 })

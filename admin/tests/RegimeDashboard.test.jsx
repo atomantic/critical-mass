@@ -560,6 +560,54 @@ describe('RegimeDashboard failed reads', () => {
     }
   })
 
+  it('refreshes fills conditionally after accepting a full snapshot for the fund', async () => {
+    const first = { revision: 'ledger+1/2', detailFills: [{ orderId: 'buy-1' }] }
+    const changed = { revision: 'ledger-2', detailFills: [{ orderId: 'buy-2' }] }
+    const switched = { revision: 'ledger-3', detailFills: [] }
+    let reply = new Response(null, { status: 504 })
+    const { fetch } = mockApi({
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC': {},
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60': {},
+      'GET /api/coinbase/regime/config?pair=BTC-USDC': { config },
+      'GET /api/coinbase/regime/status?pair=BTC-USDC': {},
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC': first,
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC&revision=ledger%2B1%2F2': () => reply,
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC&revision=ledger-2': { unchanged: true, revision: changed.revision },
+      'GET /api/coinbase/regime/chart-data?pair=ETH-USDC': {},
+      'GET /api/coinbase/candles?pair=ETH-USDC&granularity=ONE_MINUTE&limit=60': {},
+      'GET /api/coinbase/regime/config?pair=ETH-USDC': { config },
+      'GET /api/coinbase/regime/status?pair=ETH-USDC': {},
+      'GET /api/coinbase/regime/fills/cycles?pair=ETH-USDC': switched,
+      'GET /api/presets/aggressiveness': { presets },
+    })
+    const { result, rerender } = renderHook(
+      ({ pair }) => useRegimeDashboardData('coinbase', pair, `?pair=${pair}`),
+      { initialProps: { pair: 'BTC-USDC' } },
+    )
+    await waitFor(() => expect(result.current.fillAggregates).toEqual(first))
+    const { fillAggregates, liveFills } = result.current
+
+    await act(async () => { expect(await result.current.fetchFills()).toBe(false) })
+    expect(result.current.fillsUnavailable).toBe(true)
+    reply = { unchanged: true, revision: first.revision }
+    await act(async () => { expect(await result.current.fetchFills()).toBe(true) })
+    expect(result.current.reads.fills).toEqual({ state: 'ready', hasData: true })
+    expect(result.current.fillsUnavailable).toBe(false)
+    expect(result.current.fillAggregates).toBe(fillAggregates)
+    expect(result.current.liveFills).toBe(liveFills)
+
+    reply = changed
+    await act(async () => { expect(await result.current.fetchFills()).toBe(true) })
+    expect(result.current.fillAggregates).toEqual(changed)
+    expect(result.current.liveFills).toEqual(changed.detailFills)
+    await act(async () => { expect(await result.current.fetchFills()).toBe(true) })
+    expect(fetch.mock.calls.at(-1)[0]).toBe('/api/coinbase/regime/fills/cycles?pair=BTC-USDC&revision=ledger-2')
+
+    rerender({ pair: 'ETH-USDC' })
+    await waitFor(() => expect(result.current.fillAggregates).toEqual(switched))
+    expect(result.current.liveFills).toEqual(switched.detailFills)
+  })
+
   it('retains last good snapshots, marks stale and reports fills failure to callers', async () => {
     fixture.status = null
     const snapshot = runningStatus()

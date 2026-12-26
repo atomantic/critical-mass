@@ -160,8 +160,7 @@ const currencyCode = /^[A-Z]{2,6}$/
 /**
  * Cross-pair arbitrage monitor settings (`config.global.arbitrage`). The
  * monitor only reads public order books and raises alerts; it never places
- * orders. `homeCurrency` has a default but no schema rule: it is hand-edit
- * only, so the PUT rejects it and the reader validates it itself.
+ * orders. `homeCurrency` is the unit for route sizes, prices and profits.
  *
  * Default taker fees are conservative entry-tier estimates per leg; operators
  * should set their own tier so "net" edges match what they would actually pay.
@@ -208,6 +207,7 @@ export const arbitrage = (() => {
     enabled: { type: 'boolean' },
     pollIntervalMs: { type: 'number', ...ARBITRAGE_POLL_INTERVAL_BOUNDS, integer: true },
     maxAlerts: { type: 'number', ...ARBITRAGE_MAX_ALERTS_BOUNDS, integer: true },
+    homeCurrency: { type: 'string', pattern: currencyCode },
     notionalUsd: { type: 'number', min: 10, max: 10_000_000 },
     alertMinNetBps: { type: 'number', min: 0, max: 10_000 },
     minAlertNotionalUsd: { type: 'number', min: 0, max: 10_000_000 },
@@ -234,6 +234,3 @@ export const arbitrage = (() => {
   }
   return { defaults, schema }
 })()
-
-/** Whether a stored `homeCurrency` is a usable currency code. */
-export const isCurrencyCode = (value) => typeof value === 'string' && currencyCode.test(value)
