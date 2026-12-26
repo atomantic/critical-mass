@@ -133,6 +133,43 @@ describe('placeAndCommitLadder', () => {
     assert.equal(positionState.entryModeOverride, 'reactive');
   });
 
+  it('keeps an older rung and its metadata when every replacement cancels empty', async () => {
+    const older = { orderId: 'older', price: 95, sizeUsdc: 50, assetQty: 0.5, ladderIndex: 0, placedAt: 10 };
+    const { opts, positionState } = makeFixture({
+      positionState: { ladderActive: true, ladderPlacedAt: 10, ladderLowerBound: 95, pendingLadderOrders: [null, older] },
+    });
+    opts.isDryRun = false;
+    opts.orderExecutor.placeLadderOrders = async (_levels, options) => {
+      options.onAccepted({ ...older, orderId: 'replacement', price: 98, placedAt: 20 });
+      options.onEmptyCancel('replacement');
+      return { orders: [], failedCount: 1 };
+    };
+    await placeAndCommitLadder(opts);
+    assert.deepEqual(positionState.pendingLadderOrders, [older]);
+    assert.equal(positionState.ladderPlacedAt, 10);
+    assert.equal(positionState.ladderLowerBound, 95);
+    assert.equal(positionState.ladderActive, true);
+  });
+
+  it('saves a rung accepted across a reset without activating its old ladder', async () => {
+    const { opts, ctx, positionState } = makeFixture({ abandonReset: true });
+    opts.isDryRun = false;
+    opts.entryModeOverride = 'ladder';
+    opts.orderExecutor.placeLadderOrders = async (_levels, options) => {
+      ctx.cycleResetGeneration++;
+      const rung = { orderId: 'late', price: 99, assetQty: 0.5, sizeUsdc: 50, ladderIndex: 0, placedAt: 123 };
+      options.onAccepted(rung);
+      assert.deepEqual(positionState.pendingLadderOrders, [rung]);
+      assert.equal(positionState.ladderActive, false);
+      assert.equal(positionState.ladderPlacedAt, null);
+      assert.equal(positionState.ladderLowerBound, 0);
+      assert.equal(positionState.entryModeOverride, 'reactive');
+      return { orders: [rung], failedCount: 0 };
+    };
+    const outcome = await placeAndCommitLadder(opts);
+    assert.equal(outcome.status, 'abandoned_reset');
+  });
+
   it('keeps a settled live rung out of the drain sweep and final pending state', async () => {
     const { opts, positionState, calls } = makeFixture();
     opts.isDryRun = false;

@@ -361,17 +361,24 @@ const placeAndCommitLadder = async ({
   logger.info(`📊 [${exchange}] ${logPrefix}: ${ladderCalculator.getSummary(ladder)}`);
   const generationAtPlace = ctx.cycleResetGeneration;
   const { positionState } = ctx;
-  const previousOverride = positionState.entryModeOverride;
+  const previousLadder = {
+    ladderActive: positionState.ladderActive,
+    ladderPlacedAt: positionState.ladderPlacedAt,
+    ladderLowerBound: positionState.ladderLowerBound,
+    entryModeOverride: positionState.entryModeOverride,
+  };
   let acceptedRungs = 0;
   const liveOwnership = {
     onAccepted: (/** @type {import('../types').AcceptedLadderRung} */ rung) => {
       const { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound, entryModeOverride: priorMode } = positionState;
-      positionState.pendingLadderOrders = [...(pendingLadderOrders ?? []), rung];
-      positionState.ladderActive = true;
-      positionState.ladderPlacedAt = rung.placedAt;
-      positionState.ladderLowerBound = ladder.lowerBound;
-      if (entryModeOverride !== undefined && ctx.cycleResetGeneration === generationAtPlace) {
-        positionState.entryModeOverride = entryModeOverride;
+      positionState.pendingLadderOrders = [...(pendingLadderOrders ?? []).filter(order => order?.orderId), rung];
+      // A late acceptance still needs an owner, even if its ladder has
+      // already been superseded by a cycle reset.
+      if (ctx.cycleResetGeneration === generationAtPlace) {
+        positionState.ladderActive = true;
+        positionState.ladderPlacedAt = rung.placedAt;
+        positionState.ladderLowerBound = ladder.lowerBound;
+        if (entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
       }
       try {
         saveLiveState();
@@ -382,17 +389,13 @@ const placeAndCommitLadder = async ({
       }
     },
     onEmptyCancel: (/** @type {string} */ orderId) => {
-      const orders = positionState.pendingLadderOrders ?? [];
-      const remaining = orders.filter(order => order.orderId !== orderId);
-      acceptedRungs--;
-      const restoreOverride = acceptedRungs === 0 && entryModeOverride !== undefined
-        && ctx.cycleResetGeneration === generationAtPlace && positionState.entryModeOverride === entryModeOverride;
-      if (restoreOverride) positionState.entryModeOverride = previousOverride;
+      const remaining = (positionState.pendingLadderOrders ?? []).filter(order => order?.orderId && order.orderId !== orderId);
       positionState.pendingLadderOrders = remaining;
-      if (orders.length > 0 && remaining.length === 0 && !(positionState.totalAsset > 0)) {
-        positionState.ladderActive = false;
-        positionState.ladderPlacedAt = null;
-        positionState.ladderLowerBound = 0;
+      acceptedRungs--;
+      if (acceptedRungs === 0 && ctx.cycleResetGeneration === generationAtPlace) {
+        // All replacements were empty. Restore the retained ladder's
+        // metadata, or the pre-placement inactive state.
+        Object.assign(positionState, previousLadder);
       }
       // The guarded save reports disk failures. The periodic state writer
       // retries the current state, which already excludes the terminal order.
@@ -404,7 +407,7 @@ const placeAndCommitLadder = async ({
   if (await abandonLadderPlacedAcrossReset(generationAtPlace, label)) return { status: 'abandoned_reset', result };
   // A WebSocket fill or cancel can settle a live rung during verification.
   // Only still-owned rungs belong in the drain sweep.
-  const pendingIds = new Set(positionState.pendingLadderOrders?.map(order => order.orderId));
+  const pendingIds = new Set(positionState.pendingLadderOrders?.map(order => order?.orderId));
   const drainOrders = isDryRun ? result.orders : result.orders.filter(order => pendingIds.has(order.orderId));
   if (await abandonLadderPlacedDuringDrain(drainOrders, label)) return { status: 'abandoned_drain', result };
   if (result.notAdmitted && result.orders.length === 0) return { status: 'not_admitted', result };
