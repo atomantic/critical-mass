@@ -30,7 +30,7 @@ const ROOM = 'arbitrage';
  * Bumped with the admin page's DASHBOARD_VERSION when the API and page change
  * together, so a stale admin build can say it is stale.
  */
-const ARBITRAGE_DASHBOARD_VERSION = 4;
+const ARBITRAGE_DASHBOARD_VERSION = 5;
 /** Stale candidate routes re-fetched per anomalous pair before giving up for the poll. */
 const MAX_CONFIRM_ROUTES = 3;
 /** Maximum concurrent in-flight order-book fetches per venue when paced. */
@@ -39,7 +39,11 @@ const MAX_IN_FLIGHT_BOOKS = 4;
 /** @param {number} ms @returns {Promise<void>} */
 const defaultSleep = (ms) => timersPromises.setTimeout(ms);
 
-const fmtUsd = (value) => Number.isFinite(value) ? `$${Math.round(value).toLocaleString('en-US')}` : 'n/a';
+const fmtHome = (value, home = 'USD') => {
+  if (!Number.isFinite(value)) return 'n/a';
+  const amount = Math.round(value).toLocaleString('en-US');
+  return home === 'USD' ? `$${amount}` : `${amount} ${home}`;
+};
 const fmtBps = (value) => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-US')} bps` : 'n/a';
 
 /**
@@ -70,12 +74,13 @@ const createArbitrageService = (io, deps) => {
   const marketCache = new Map();
   /** @type {Record<string, any>|null} */
   let sources = null;
-  let sourceQuoteCurrencies = '';
+  let sourceCurrencyKey = '';
   const getSources = (config) => {
-    const quoteCurrencies = config.quoteCurrencies.join(',');
-    if (!sources || sourceQuoteCurrencies !== quoteCurrencies) {
-      sources = deps.sources || createVenueSources({ knownCurrencies: config.quoteCurrencies });
-      sourceQuoteCurrencies = quoteCurrencies;
+    const currencyKey = `${config.homeCurrency}:${config.quoteCurrencies.join(',')}`;
+    if (!sources || sourceCurrencyKey !== currencyKey) {
+      const knownCurrencies = [...new Set([...config.quoteCurrencies, config.homeCurrency])];
+      sources = deps.sources || createVenueSources({ knownCurrencies });
+      sourceCurrencyKey = currencyKey;
       marketCache.clear();
     }
     return sources;
@@ -301,6 +306,7 @@ const createArbitrageService = (io, deps) => {
         venueLabel: venueResult.label,
         pair: pair?.pair || anomaly,
         measure: {
+          home: analysis.home,
           routeId: route.id,
           buyPair: route.buyPair,
           sellPair: route.sellPair,
@@ -331,6 +337,7 @@ const createArbitrageService = (io, deps) => {
         venueLabel: venueResult.label,
         pair: pair.pair,
         measure: {
+          home: analysis.home,
           deviationBps: pair.deviationBps,
           externalDeviationBps: pair.externalDeviationBps,
           impliedMid: pair.impliedMid,
@@ -359,8 +366,8 @@ const createArbitrageService = (io, deps) => {
     if (alert.type === 'opportunity') {
       tradeEvents.emitTradeEvent('arbitrage_opportunity', 'arbitrage', [
         `ARBITRAGE ${alert.venueLabel}: buy BTC via ${m.buyPair}, sell via ${m.sellPair}`,
-        `Net ${fmtBps(m.netBps)} after taker fees at ${fmtUsd(m.notionalUsd)} (est. profit ${fmtUsd(m.profitUsd)})`,
-        `${alert.pair} implied ${fmtUsd(m.impliedMid)} vs venue median ${fmtUsd(m.medianImplied)} (${fmtBps(m.deviationBps)})`,
+        `Net ${fmtBps(m.netBps)} after taker fees at ${fmtHome(m.notionalUsd, m.home)} (est. profit ${fmtHome(m.profitUsd, m.home)})`,
+        `${alert.pair} implied ${fmtHome(m.impliedMid, m.home)} vs venue median ${fmtHome(m.medianImplied, m.home)} (${fmtBps(m.deviationBps)})`,
         'Monitoring only: no orders placed.',
       ].join('\n'));
     } else if (!m.executable) {
@@ -373,7 +380,7 @@ const createArbitrageService = (io, deps) => {
   const notifyClosed = (alert) => {
     const minutes = Math.max(1, Math.round((Date.parse(alert.lastSeenAt) - Date.parse(alert.openedAt)) / 60_000));
     tradeEvents.emitTradeEvent('arbitrage_closed', 'arbitrage',
-      `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtUsd(alert.peak.profitUsd)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`);
+      `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtHome(alert.peak.profitUsd, alert.peak.home)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`);
   };
 
   /** @param {import('../gateway/poll-monitor').AlertContext} context */
@@ -422,7 +429,10 @@ const createArbitrageService = (io, deps) => {
         open.severity = condition.severity;
         open.lastSeenAt = at;
         open.polls++;
-        if (magnitude(open.type, condition.measure) > magnitude(open.type, open.peak)) open.peak = condition.measure;
+        const currencyChanged = open.type === 'opportunity' && (open.peak.home ?? 'USD') !== condition.measure.home;
+        if (currencyChanged || magnitude(open.type, condition.measure) > magnitude(open.type, open.peak)) {
+          open.peak = condition.measure;
+        }
         changed = true;
       } else if (streak.hits >= config.confirmPolls) {
         const alert = {
