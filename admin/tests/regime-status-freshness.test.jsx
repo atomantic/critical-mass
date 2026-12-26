@@ -262,6 +262,7 @@ describe('RegimeDashboard status freshness', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     await screen.findByRole('heading', { name: 'Position' })
+    expect(socket.rooms.has('regime:status:coinbase:BTC-USDC')).toBe(true)
     fireEvent.click(screen.getByRole('tab', { name: /Analytics & Risk/ }))
     await screen.findByRole('heading', { name: 'Risk Limits' })
     emitStatus(runningStatus())
@@ -583,21 +584,26 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 })
 
 describe('status shared by mounted regime tabs', () => {
-  it.each([
-    ['Dashboard', RegimeDashboard],
-    ['Transactions', TransactionsRegime],
-  ])('shows Engine Unreachable on %s when a running engine falls silent', async (_name, Tab) => {
-    vi.useFakeTimers()
-    render(<Tab {...fundProps} />)
-    await act(async () => {})
+  it('shares the shell status read on Transactions and follows compact engine state', async () => {
+    httpStatus = { ...runningStatus(), isDryRun: true }
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC/transactions')
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    const dryRunBanner = 'Viewing dry-run simulated transactions'
+    const offlineBanner = 'Coinbase engine is offline'
+    expect(await screen.findByText(dryRunBanner, {}, { timeout: 4000 })).toBeTruthy()
     expect(statusReads()).toBe(1)
-    expect(screen.queryByText('Engine Unreachable')).toBeNull()
-    statusResponse = async () => reply({}, 503)
-    await act(async () => { vi.advanceTimersByTime(STATUS_STALE_MS) })
-    expect(statusReads()).toBe(2)
-    expect(screen.getByText('Engine Unreachable')).toBeTruthy()
-    emitStatus(runningStatus())
-    expect(screen.queryByText('Engine Unreachable')).toBeNull()
+    expect(screen.queryByText(offlineBanner)).toBeNull()
+
+    await act(async () => {
+      socket.emit('regime:state', { ...fundProps, isRunning: true, isDryRun: false })
+    })
+    expect(screen.queryByText(dryRunBanner)).toBeNull()
+    await act(async () => {
+      socket.emit('regime:state', { ...fundProps, isRunning: false, engineDown: true })
+    })
+    expect(screen.getByText(offlineBanner)).toBeTruthy()
+    expect(statusReads()).toBe(1)
   })
 
   it('issues one status request while Dashboard and Transactions mount in parallel', async () => {
@@ -621,6 +627,7 @@ describe('status shared by mounted regime tabs', () => {
     view.rerender(<TransactionsRegime {...fundProps} />)
     await screen.findByRole('button', { name: /Manual Trades/ })
     expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
+    expect(socket.rooms.has('regime:status:coinbase:BTC-USDC')).toBe(false)
     expect(statusReads()).toBe(1)
   })
 })
