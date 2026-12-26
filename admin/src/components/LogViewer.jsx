@@ -34,6 +34,35 @@ const TIMESTAMP_CHARS = 12
 const ROW_HORIZONTAL_ALLOWANCE_PX = 32
 const INLINE_FEEDBACK_AUTO_DISMISS_MS = 5000
 
+const findLogIndexById = (logs, targetId) => {
+  if (typeof targetId !== 'number') {
+    return logs.findIndex((entry) => entry.id === targetId)
+  }
+  let lo = 0
+  let hi = logs.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const midId = logs[mid].id
+    if (midId === targetId) return mid
+    if (typeof midId !== 'number') {
+      return logs.findIndex((entry) => entry.id === targetId)
+    }
+    if (midId < targetId) lo = mid + 1
+    else hi = mid - 1
+  }
+  return -1
+}
+
+const charsToWidthPx = (maxChars) => (
+  maxChars > 0 ? Math.ceil(maxChars * MONO_CHAR_WIDTH_PX + ROW_HORIZONTAL_ALLOWANCE_PX) : 0
+)
+
+const entryCharLength = (entry) => {
+  const timeLen = entry.formattedTime ? entry.formattedTime.length : TIMESTAMP_CHARS
+  const lineLen = typeof entry.line === 'string' ? entry.line.length : String(entry.line ?? '').length
+  return timeLen + lineLen
+}
+
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
 // set once the log stream child for this service stops on its own — a clean
@@ -80,8 +109,8 @@ export default function LogViewer({ processName, exchange }) {
   const [fullscreen, setFullscreen] = useState(false)
   const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
   const [scrollTop, setScrollTop] = useState(0)
+  const [scrollAnchor, setScrollAnchor] = useState(null)
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT)
-  const [highWaterWidth, setHighWaterWidth] = useState({ processName, width: 0 })
   // Inline confirmation/error banner shown inside fullscreen ModalDialog because
   // global ToastProvider renders behind the native <dialog> top-layer backdrop.
   const [inlineFeedback, setInlineFeedback] = useState(null)
@@ -89,6 +118,7 @@ export default function LogViewer({ processName, exchange }) {
     logs,
     errorCount: streamErrorCount,
     evictedCount = 0,
+    maxLineChars: streamMaxLineChars,
     subscribed,
     connected,
     error,
@@ -107,6 +137,12 @@ export default function LogViewer({ processName, exchange }) {
   const scrollAnchorRef = useRef(null)
   const prevFilterKeyRef = useRef('')
   const prevEvictedCountRef = useRef(0)
+  const prevProcessNameRef = useRef(processName)
+  const anchorEvictedRef = useRef(false)
+  const viewportHeightRef = useRef(DEFAULT_VIEWPORT_HEIGHT)
+  const highWaterRef = useRef({ processName, width: 0 })
+  const widthScanRef = useRef({ processName, filterKey: '', lastId: -Infinity, maxChars: 0 })
+  const renderScrollRef = useRef({ effectiveScrollTop: 0, resolvedAnchorStatus: 'none', totalScrollHeight: 0 })
   const fullscreenRef = useRef(fullscreen)
   const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
@@ -115,6 +151,7 @@ export default function LogViewer({ processName, exchange }) {
   const deferredSearchQuery = useDeferredValue(searchQuery)
   const normalizedQuery = deferredSearchQuery.trim().toLowerCase()
   const hasActiveFilter = Boolean(normalizedQuery) || errorsOnly
+  const filterKey = `${errorsOnly ? '1' : '0'}:${normalizedQuery}`
 
   const errorCount = useMemo(
     () => (typeof streamErrorCount === 'number'
@@ -141,58 +178,127 @@ export default function LogViewer({ processName, exchange }) {
   const totalScrollHeight = totalHeight > 0 ? totalHeight + CONTAINER_VERTICAL_PADDING : 0
   const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
   const maxScrollTop = Math.max(0, totalScrollHeight - effectiveViewportHeight)
-  const effectiveScrollTop = !scrollPaused
-    ? maxScrollTop
-    : Math.min(Math.max(0, scrollTop), maxScrollTop)
+
+  // Resolve the paused scroll offset during render using binary search over
+  // monotonic entry IDs so Render 1 mounts the exact anchored row window
+  // without a synchronous setScrollTop re-render in useLayoutEffect.
+  let effectiveScrollTop = maxScrollTop
+  let resolvedAnchorStatus = 'none'
+  if (scrollPaused) {
+    if (visibleLogs.length === 0) {
+      effectiveScrollTop = 0
+      resolvedAnchorStatus = 'none'
+    } else if (scrollAnchor && scrollAnchor.filterKey === filterKey && scrollAnchor.processName === processName) {
+      const anchorIndex = findLogIndexById(visibleLogs, scrollAnchor.id)
+      if (anchorIndex !== -1) {
+        effectiveScrollTop = Math.min(
+          Math.max(0, anchorIndex * ROW_STRIDE + scrollAnchor.subRowOffset),
+          maxScrollTop,
+        )
+        resolvedAnchorStatus = 'matched'
+      } else {
+        const wasEvicted = evictedCount > prevEvictedCountRef.current
+          || (typeof scrollAnchor.id === 'number' && typeof visibleLogs[0].id === 'number' && visibleLogs[0].id > scrollAnchor.id)
+        if (wasEvicted) {
+          effectiveScrollTop = 0
+          resolvedAnchorStatus = 'evicted'
+        } else {
+          effectiveScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop)
+          resolvedAnchorStatus = 'missing'
+        }
+      }
+    } else {
+      effectiveScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop)
+      resolvedAnchorStatus = scrollAnchor ? 'filter-changed' : 'none'
+    }
+  }
+  renderScrollRef.current = { effectiveScrollTop, resolvedAnchorStatus, totalScrollHeight }
+
   const startIndex = Math.max(0, Math.floor(Math.max(0, effectiveScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE) - OVERSCAN_ROWS)
   const visibleCount = Math.ceil(effectiveViewportHeight / ROW_STRIDE) + OVERSCAN_ROWS * 2
   const endIndex = Math.min(visibleLogs.length, startIndex + visibleCount)
   const windowedLogs = visibleLogs.slice(startIndex, endIndex)
   const offsetY = startIndex * ROW_STRIDE
 
-  const longestVisibleWidth = useMemo(() => {
-    let maxChars = 0
-    for (let i = 0; i < visibleLogs.length; i += 1) {
-      const entry = visibleLogs[i]
-      const timeLen = entry.formattedTime ? entry.formattedTime.length : TIMESTAMP_CHARS
-      const lineLen = typeof entry.line === 'string' ? entry.line.length : String(entry.line ?? '').length
-      const totalChars = timeLen + lineLen
-      if (totalChars > maxChars) maxChars = totalChars
+  // Compute horizontal width in O(1) from useLogStream's high-water maxLineChars
+  // when unfiltered; fall back to an incremental tail cursor when filters are
+  // active or when maxLineChars is absent (e.g. unit test mocks).
+  let longestVisibleWidth = 0
+  if (visibleLogs.length === 0) {
+    widthScanRef.current = { processName, filterKey, lastId: -Infinity, maxChars: 0 }
+  } else if (!hasActiveFilter && typeof streamMaxLineChars === 'number') {
+    longestVisibleWidth = charsToWidthPx(streamMaxLineChars)
+  } else {
+    const scan = widthScanRef.current
+    const lastEntry = visibleLogs[visibleLogs.length - 1]
+    const lastEntryId = typeof lastEntry.id === 'number' ? lastEntry.id : null
+    if (
+      scan.processName !== processName
+      || scan.filterKey !== filterKey
+      || lastEntryId === null
+      || lastEntryId < scan.lastId
+    ) {
+      let maxChars = 0
+      for (let i = 0; i < visibleLogs.length; i += 1) {
+        const len = entryCharLength(visibleLogs[i])
+        if (len > maxChars) maxChars = len
+      }
+      widthScanRef.current = {
+        processName,
+        filterKey,
+        lastId: lastEntryId ?? -Infinity,
+        maxChars,
+      }
+      longestVisibleWidth = charsToWidthPx(maxChars)
+    } else {
+      let maxChars = scan.maxChars
+      if (lastEntryId > scan.lastId) {
+        for (let i = visibleLogs.length - 1; i >= 0; i -= 1) {
+          const entry = visibleLogs[i]
+          if (typeof entry.id === 'number' && entry.id <= scan.lastId) break
+          const len = entryCharLength(entry)
+          if (len > maxChars) maxChars = len
+        }
+        scan.lastId = lastEntryId
+        scan.maxChars = maxChars
+      }
+      longestVisibleWidth = charsToWidthPx(maxChars)
     }
-    if (maxChars === 0) return 0
-    return Math.ceil(maxChars * MONO_CHAR_WIDTH_PX + ROW_HORIZONTAL_ALLOWANCE_PX)
-  }, [visibleLogs])
+  }
 
-  const effectiveHighWater = highWaterWidth.processName === processName ? highWaterWidth.width : 0
-  const contentMinWidth = Math.max(effectiveHighWater, longestVisibleWidth)
+  // Persist the high-water horizontal width for the current process so
+  // vertical scrolling or eviction never collapses scrollWidth and snaps scrollLeft.
+  if (highWaterRef.current.processName !== processName) {
+    highWaterRef.current = { processName, width: 0 }
+  }
+  if (longestVisibleWidth > highWaterRef.current.width) {
+    highWaterRef.current.width = longestVisibleWidth
+  }
+  const contentMinWidth = highWaterRef.current.width
 
   useLayoutEffect(() => {
     fullscreenRef.current = fullscreen
   }, [fullscreen])
 
-  // Persist the high-water horizontal width for the current process so
-  // vertical scrolling or eviction never collapses scrollWidth and snaps scrollLeft.
-  useLayoutEffect(() => {
-    if (highWaterWidth.processName !== processName || contentMinWidth > highWaterWidth.width) {
-      setHighWaterWidth({ processName, width: contentMinWidth })
-    }
-  }, [processName, contentMinWidth, highWaterWidth.processName, highWaterWidth.width])
-
   // Reset paused anchor and inline feedback when switching processes.
   useEffect(() => {
+    if (prevProcessNameRef.current === processName) return
+    prevProcessNameRef.current = processName
     autoScrollRef.current = true
     scrollAnchorRef.current = null
     scrollTopRef.current = 0
     prevEvictedCountRef.current = 0
+    anchorEvictedRef.current = false
     setScrollPaused(false)
     setAnchorEvicted(false)
     setScrollTop(0)
+    setScrollAnchor(null)
     setInlineFeedback(null)
   }, [processName])
 
   // Clear inline fullscreen feedback when closing fullscreen mode.
   useEffect(() => {
-    if (!fullscreen) {
+    if (wasFullscreenRef.current && !fullscreen) {
       setInlineFeedback(null)
     }
   }, [fullscreen])
@@ -223,7 +329,10 @@ export default function LogViewer({ processName, exchange }) {
     if (!el) return
     const updateViewportHeight = () => {
       const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT
-      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+      if (viewportHeightRef.current !== nextHeight) {
+        viewportHeightRef.current = nextHeight
+        setViewportHeight(nextHeight)
+      }
     }
     updateViewportHeight()
     if (typeof ResizeObserver === 'undefined') return undefined
@@ -238,8 +347,6 @@ export default function LogViewer({ processName, exchange }) {
     if (!flushResult) return
     emitFeedback(flushResultToast(flushResult, processName, exchange))
   }, [flushResult, processName, exchange, emitFeedback])
-
-  const filterKey = `${errorsOnly ? '1' : '0'}:${normalizedQuery}`
 
   // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
   // While paused, anchor the viewport to the topmost visible entry ID and sub-row offset so
@@ -256,91 +363,115 @@ export default function LogViewer({ processName, exchange }) {
     prevContainerRef.current = el
     const filterChanged = prevFilterKeyRef.current !== filterKey
     prevFilterKeyRef.current = filterKey
-    const evictedDelta = evictedCount - prevEvictedCountRef.current
     prevEvictedCountRef.current = evictedCount
 
     if (!el) return
+    const {
+      effectiveScrollTop: targetScrollTop,
+      resolvedAnchorStatus: anchorStatus,
+      totalScrollHeight: targetTotalScrollHeight,
+    } = renderScrollRef.current
+
     if (autoScrollRef.current) {
-      el.scrollTop = el.scrollHeight
+      el.scrollTop = targetTotalScrollHeight
       scrollTopRef.current = maxScrollTop
-      scrollAnchorRef.current = null
-      setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
-      setAnchorEvicted(false)
+      if (scrollAnchorRef.current !== null) {
+        scrollAnchorRef.current = null
+        setScrollAnchor(null)
+      }
+      if (anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
+        setAnchorEvicted(false)
+      }
       return
     }
 
+    let currentScrollTop = targetScrollTop
     if (visibleLogs.length === 0) {
-      scrollAnchorRef.current = null
+      if (scrollAnchorRef.current !== null) {
+        scrollAnchorRef.current = null
+        setScrollAnchor(null)
+      }
       scrollTopRef.current = 0
       el.scrollTop = 0
-      setScrollTop((prev) => (prev === 0 ? prev : 0))
+      currentScrollTop = 0
     } else if (filterChanged) {
       const clampedScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
       el.scrollTop = clampedScrollTop
       scrollTopRef.current = clampedScrollTop
+      currentScrollTop = clampedScrollTop
       const anchorIdx = Math.min(
         visibleLogs.length - 1,
         Math.floor(Math.max(0, clampedScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
       )
-      scrollAnchorRef.current = {
+      const nextAnchor = {
         id: visibleLogs[anchorIdx].id,
         subRowOffset: clampedScrollTop - anchorIdx * ROW_STRIDE,
+        filterKey,
+        processName,
       }
+      scrollAnchorRef.current = nextAnchor
+      setScrollAnchor(nextAnchor)
       setScrollTop((prev) => (prev === clampedScrollTop ? prev : clampedScrollTop))
-      setAnchorEvicted(false)
-    } else if (scrollAnchorRef.current) {
-      const anchor = scrollAnchorRef.current
-      const anchorIndex = visibleLogs.findIndex((entry) => entry.id === anchor.id)
-      if (anchorIndex !== -1) {
-        const anchoredScrollTop = Math.min(
-          Math.max(0, anchorIndex * ROW_STRIDE + anchor.subRowOffset),
-          maxScrollTop,
-        )
-        if (containerRemounted || el.scrollTop !== anchoredScrollTop) {
-          el.scrollTop = anchoredScrollTop
-        }
-        scrollTopRef.current = anchoredScrollTop
-        setScrollTop((prev) => (prev === anchoredScrollTop ? prev : anchoredScrollTop))
-      } else {
-        const wasEvicted = evictedDelta > 0
-          || (typeof anchor.id === 'number' && typeof visibleLogs[0].id === 'number' && visibleLogs[0].id > anchor.id)
-        if (wasEvicted) {
-          el.scrollTop = 0
-          scrollTopRef.current = 0
-          scrollAnchorRef.current = { id: visibleLogs[0].id, subRowOffset: 0 }
-          setScrollTop((prev) => (prev === 0 ? prev : 0))
-          setAnchorEvicted(true)
-        } else {
-          const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
-          el.scrollTop = restoredScrollTop
-          scrollTopRef.current = restoredScrollTop
-          const anchorIdx = Math.min(
-            visibleLogs.length - 1,
-            Math.floor(Math.max(0, restoredScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
-          )
-          scrollAnchorRef.current = {
-            id: visibleLogs[anchorIdx].id,
-            subRowOffset: restoredScrollTop - anchorIdx * ROW_STRIDE,
-          }
-          setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
-        }
+      if (anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
+        setAnchorEvicted(false)
       }
+    } else if (anchorStatus === 'matched') {
+      if (containerRemounted || scrollTopRef.current !== targetScrollTop) {
+        el.scrollTop = targetScrollTop
+      }
+      scrollTopRef.current = targetScrollTop
+      currentScrollTop = targetScrollTop
+    } else if (anchorStatus === 'evicted') {
+      el.scrollTop = 0
+      scrollTopRef.current = 0
+      currentScrollTop = 0
+      const nextAnchor = { id: visibleLogs[0].id, subRowOffset: 0, filterKey, processName }
+      scrollAnchorRef.current = nextAnchor
+      setScrollAnchor(nextAnchor)
+      setScrollTop((prev) => (prev === 0 ? prev : 0))
+      if (!anchorEvictedRef.current) {
+        anchorEvictedRef.current = true
+        setAnchorEvicted(true)
+      }
+    } else if (anchorStatus === 'missing') {
+      const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
+      el.scrollTop = restoredScrollTop
+      scrollTopRef.current = restoredScrollTop
+      currentScrollTop = restoredScrollTop
+      const anchorIdx = Math.min(
+        visibleLogs.length - 1,
+        Math.floor(Math.max(0, restoredScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+      )
+      const nextAnchor = {
+        id: visibleLogs[anchorIdx].id,
+        subRowOffset: restoredScrollTop - anchorIdx * ROW_STRIDE,
+        filterKey,
+        processName,
+      }
+      scrollAnchorRef.current = nextAnchor
+      setScrollAnchor(nextAnchor)
+      setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
     } else if (containerRemounted) {
       const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), maxScrollTop)
       el.scrollTop = restoredScrollTop
       scrollTopRef.current = restoredScrollTop
-      setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
+      currentScrollTop = restoredScrollTop
     }
 
-    if (el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 50) {
+    if (maxScrollTop - currentScrollTop < 50) {
       autoScrollRef.current = true
       scrollAnchorRef.current = null
+      setScrollAnchor((prev) => (prev === null ? prev : null))
       setScrollPaused(false)
-      setAnchorEvicted(false)
+      if (anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
+        setAnchorEvicted(false)
+      }
       scrollTopRef.current = maxScrollTop
-      setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
     }
-  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount])
+  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount, processName])
 
   // Toggling inline/fullscreen remounts the Fullscreen button, so restore
   // focus explicitly to the newly mounted inline trigger after closing.
@@ -362,17 +493,34 @@ export default function LogViewer({ processName, exchange }) {
     scrollTopRef.current = nextScrollTop
     if (atBottom) {
       scrollAnchorRef.current = null
-      setAnchorEvicted(false)
+      setScrollAnchor((prev) => (prev === null ? prev : null))
+      if (anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
+        setAnchorEvicted(false)
+      }
     } else if (visibleLogs.length > 0) {
       const anchorIdx = Math.min(
         visibleLogs.length - 1,
         Math.floor(Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
       )
-      scrollAnchorRef.current = {
+      const nextAnchor = {
         id: visibleLogs[anchorIdx].id,
         subRowOffset: nextScrollTop - anchorIdx * ROW_STRIDE,
+        filterKey,
+        processName,
       }
-      if (nextScrollTop > 0) {
+      scrollAnchorRef.current = nextAnchor
+      setScrollAnchor((prev) => (
+        prev
+        && prev.id === nextAnchor.id
+        && prev.subRowOffset === nextAnchor.subRowOffset
+        && prev.filterKey === nextAnchor.filterKey
+        && prev.processName === nextAnchor.processName
+          ? prev
+          : nextAnchor
+      ))
+      if (nextScrollTop > 0 && anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
         setAnchorEvicted(false)
       }
     }
@@ -382,7 +530,9 @@ export default function LogViewer({ processName, exchange }) {
   const jumpToLatest = useCallback(() => {
     autoScrollRef.current = true
     scrollAnchorRef.current = null
+    setScrollAnchor(null)
     setScrollPaused(false)
+    anchorEvictedRef.current = false
     setAnchorEvicted(false)
     const el = containerRef.current
     if (el) {
@@ -402,10 +552,13 @@ export default function LogViewer({ processName, exchange }) {
     scrollAnchorRef.current = null
     scrollTopRef.current = 0
     prevEvictedCountRef.current = 0
+    anchorEvictedRef.current = false
+    highWaterRef.current = { processName, width: 0 }
+    widthScanRef.current = { processName, filterKey: '', lastId: -Infinity, maxChars: 0 }
     setScrollPaused(false)
     setAnchorEvicted(false)
     setScrollTop(0)
-    setHighWaterWidth({ processName, width: 0 })
+    setScrollAnchor(null)
     clear()
   }, [clear, processName])
 

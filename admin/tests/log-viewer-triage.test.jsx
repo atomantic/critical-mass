@@ -100,6 +100,7 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     stream.logs = SAMPLE_LOGS
     stream.errorCount = undefined
     stream.evictedCount = 0
+    stream.maxLineChars = undefined
     stream.subscribed = true
     stream.connected = true
     stream.error = null
@@ -236,28 +237,34 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
   })
 
   it('unsets Paused · Jump to latest and resumes auto-scroll when filtering shrinks the list below the viewport', () => {
+    // 40 lines -> totalScrollHeight = 40 * 26 - 2 + 24 = 1062px (> 512px default viewport)
+    // 2 stderr lines -> totalScrollHeight = 2 * 26 - 2 + 24 = 74px (< 512px viewport)
+    stream.logs = Array.from({ length: 40 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: i === 1 || i === 3 ? 'stderr' : 'stdout',
+      line: i === 1 || i === 3 ? `[ERROR] Failure #${i + 1}` : `[INFO] Heartbeat #${i + 1}`,
+      lineLower: i === 1 || i === 3 ? `[error] failure #${i + 1}` : `[info] heartbeat #${i + 1}`,
+    }))
     renderViewer()
     const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
 
-    let scrollHeight = 1000
-    Object.defineProperty(region, 'scrollHeight', { get: () => scrollHeight, configurable: true })
-    Object.defineProperty(region, 'clientHeight', { value: 300, configurable: true })
-    region.scrollTop = 500 // 200px above bottom (> 50px)
+    Object.defineProperty(region, 'scrollHeight', { value: 1062, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+    region.scrollTop = 200 // 350px above bottom (> 50px)
 
     fireEvent.scroll(region)
     expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
 
     // Filtering shrinks content below viewport height (non-scrollable)
-    scrollHeight = 120
-    region.scrollTop = 0
     fireEvent.click(screen.getByRole('button', { name: 'Errors only (2)' }))
 
     expect(screen.queryByRole('button', { name: /Paused · Jump to latest/ })).toBeNull()
 
-    // Clearing the filter restores a tall list and auto-scrolls to the bottom because auto-scroll resumed
-    scrollHeight = 1000
+    // Clearing the filter restores the tall list and auto-scrolls to totalScrollHeight because auto-scroll resumed
     fireEvent.click(screen.getByRole('button', { name: 'Errors only (2)' }))
-    expect(region.scrollTop).toBe(1000)
+    expect(region.scrollTop).toBe(1062)
   })
 
   it('uses plain service labels with no raw process names or PM2 jargon in tooltip and ConfirmDialog', () => {
@@ -728,5 +735,176 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('commits auto-scroll flushes in a single React render with zero forced layout reads', () => {
+    const makeEntry = (id) => ({
+      id,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: `Entry ${String(id).padStart(4, '0')} payload`,
+      lineLower: `entry ${String(id).padStart(4, '0')} payload`,
+    })
+    stream.logs = Array.from({ length: 100 }, (_, i) => makeEntry(i + 1))
+    stream.errorCount = 0
+    stream.evictedCount = 0
+    stream.maxLineChars = 30
+
+    let renderCount = 0
+    const onRender = () => { renderCount += 1 }
+    const { rerender } = render(
+      <ToastProvider>
+        <React.Profiler id="log-viewer-auto" onRender={onRender}>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </React.Profiler>
+      </ToastProvider>,
+    )
+
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    let layoutReads = 0
+    Object.defineProperty(region, 'scrollHeight', {
+      get: () => { layoutReads += 1; return 52022 },
+      configurable: true,
+    })
+    Object.defineProperty(region, 'clientHeight', {
+      get: () => { layoutReads += 1; return 512 },
+      configurable: true,
+    })
+
+    // Simulate 10 consecutive growing flushes in auto-scroll mode
+    renderCount = 0
+    layoutReads = 0
+    for (let flush = 1; flush <= 10; flush += 1) {
+      const count = 100 + flush * 20
+      stream.logs = Array.from({ length: count }, (_, i) => makeEntry(i + 1))
+      rerender(
+        <ToastProvider>
+          <React.Profiler id="log-viewer-auto" onRender={onRender}>
+            <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+          </React.Profiler>
+        </ToastProvider>,
+      )
+    }
+
+    expect(renderCount).toBe(10)
+    expect(layoutReads).toBe(0)
+    expect(region.scrollTop).toBe(300 * 26 - 2 + 24)
+  })
+
+  it('commits scroll-paused eviction flushes in a single React render with zero forced layout reads and zero wasted DOM row mounts', () => {
+    const makeEntry = (id) => ({
+      id,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: `Entry ${String(id).padStart(4, '0')} payload`,
+      lineLower: `entry ${String(id).padStart(4, '0')} payload`,
+    })
+    const entries = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 1))
+    stream.logs = entries
+    stream.errorCount = 0
+    stream.evictedCount = 0
+    stream.maxLineChars = 30
+
+    let renderCount = 0
+    const onRender = () => { renderCount += 1 }
+    const { rerender } = render(
+      <ToastProvider>
+        <React.Profiler id="log-viewer-paused" onRender={onRender}>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </React.Profiler>
+      </ToastProvider>,
+    )
+
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    let layoutReads = 0
+    Object.defineProperty(region, 'scrollHeight', {
+      get: () => { layoutReads += 1; return 52022 },
+      configurable: true,
+    })
+    Object.defineProperty(region, 'clientHeight', {
+      get: () => { layoutReads += 1; return 512 },
+      configurable: true,
+    })
+
+    // Pause in the middle of the buffer (index 1000 -> Entry 1001)
+    region.scrollTop = 26000
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    expect(within(region).getByText('Entry 1000 payload')).toBeTruthy()
+
+    // Observe DOM childList mutations on the row container during eviction flushes
+    const rowsContainer = region.querySelector('[data-log-row]').parentElement
+    let domRowMutations = 0
+    const observer = new MutationObserver((records) => {
+      for (const rec of records) {
+        domRowMutations += rec.addedNodes.length + rec.removedNodes.length
+      }
+    })
+    observer.observe(rowsContainer, { childList: true })
+
+    renderCount = 0
+    layoutReads = 0
+    let currentLogs = entries
+    let nextId = 2001
+    for (let flush = 1; flush <= 10; flush += 1) {
+      const appended = Array.from({ length: 20 }, () => makeEntry(nextId++))
+      currentLogs = currentLogs.slice(20).concat(appended)
+      stream.logs = currentLogs
+      stream.evictedCount = flush * 20
+      rerender(
+        <ToastProvider>
+          <React.Profiler id="log-viewer-paused" onRender={onRender}>
+            <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+          </React.Profiler>
+        </ToastProvider>,
+      )
+    }
+
+    // Flush any queued MutationObserver records
+    const pendingRecords = observer.takeRecords()
+    for (const rec of pendingRecords) {
+      domRowMutations += rec.addedNodes.length + rec.removedNodes.length
+    }
+    observer.disconnect()
+
+    expect(renderCount).toBe(10)
+    expect(layoutReads).toBe(0)
+    expect(domRowMutations).toBe(0)
+    expect(region.scrollTop).toBe(26000 - 200 * 26)
+    expect(within(region).getByText('Entry 1000 payload')).toBeTruthy()
+  })
+
+  it('uses stream.maxLineChars in O(1) when unfiltered and falls back to incremental scan when filtered', () => {
+    let lineGetterCalls = 0
+    const logs = Array.from({ length: 50 }, (_, i) => {
+      const entry = {
+        id: i + 1,
+        timestamp: '2026-12-24T19:00:01.104Z',
+        formattedTime: '19:00:01.104',
+        type: i % 10 === 0 ? 'stderr' : 'stdout',
+        lineLower: `line ${i + 1}`,
+      }
+      Object.defineProperty(entry, 'line', {
+        get: () => {
+          lineGetterCalls += 1
+          return i === 40 ? 'W'.repeat(120) : `line ${i + 1}`
+        },
+        enumerable: true,
+      })
+      return entry
+    })
+    stream.logs = logs
+    stream.errorCount = 5
+    stream.maxLineChars = 132
+
+    renderViewer()
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    const spacer = region.querySelector('[data-log-spacer]')
+    // 132 * 7.5 + 32 = 1022
+    expect(spacer.style.minWidth).toBe('max(100%, 1022px)')
+    // Only windowed rows (not all 50) should have had entry.line read during render
+    expect(lineGetterCalls).toBeLessThan(50)
   })
 })

@@ -8,11 +8,13 @@ const MAX_LINES = 2000
 // window, so a burst (engine restart, error loop) costs one array copy and one
 // render per tick instead of one per line.
 const FLUSH_INTERVAL_MS = 100
+const TIMESTAMP_CHARS = 12
 
 export function useLogStream(processName, { lines = 500 } = {}) {
   const [logs, setLogs] = useState([])
   const [errorCount, setErrorCount] = useState(0)
   const [evictedCount, setEvictedCount] = useState(0)
+  const [maxLineChars, setMaxLineChars] = useState(0)
   const [subscribed, setSubscribed] = useState(false)
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState(null)
@@ -27,6 +29,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   const logsRef = useRef([])
   const errorCountRef = useRef(0)
   const evictedCountRef = useRef(0)
+  const maxLineCharsRef = useRef(0)
+  const flushedMaxLineCharsRef = useRef(0)
   // Lines received since the last flush, plus the pending flush timer. Both are
   // dropped by resetLogs so a reset can never be followed by stale lines.
   const pendingRef = useRef([])
@@ -49,9 +53,12 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     logsRef.current = []
     errorCountRef.current = 0
     evictedCountRef.current = 0
+    maxLineCharsRef.current = 0
+    flushedMaxLineCharsRef.current = 0
     setLogs([])
     setErrorCount(0)
     setEvictedCount(0)
+    setMaxLineChars(0)
   }, [])
 
   const flushPending = useCallback(() => {
@@ -82,6 +89,10 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       errorCountRef.current += deltaErrors
       setErrorCount(errorCountRef.current)
     }
+    if (maxLineCharsRef.current !== flushedMaxLineCharsRef.current) {
+      flushedMaxLineCharsRef.current = maxLineCharsRef.current
+      setMaxLineChars(maxLineCharsRef.current)
+    }
     setLogs(logsRef.current)
   }, [])
 
@@ -93,13 +104,19 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     const handleLine = (data) => {
       if (!data || data.processName !== processName) return
       nextIdRef.current += 1
+      const formattedTime = formatDateTime(data.timestamp, 'logTime')
+      const lineStr = typeof data.line === 'string' ? data.line : String(data.line ?? '')
+      const totalChars = (formattedTime ? formattedTime.length : TIMESTAMP_CHARS) + lineStr.length
+      if (totalChars > maxLineCharsRef.current) {
+        maxLineCharsRef.current = totalChars
+      }
       // Stable per-line id: the row key, so React keeps existing DOM rows
       // instead of re-rendering every row when the buffer shifts.
       pendingRef.current.push({
         id: nextIdRef.current,
         line: data.line,
-        lineLower: String(data.line ?? '').toLowerCase(),
-        formattedTime: formatDateTime(data.timestamp, 'logTime'),
+        lineLower: lineStr.toLowerCase(),
+        formattedTime,
         type: data.type,
         timestamp: data.timestamp,
       })
@@ -111,12 +128,18 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     const handleBatch = (data) => {
       if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
       const formattedTime = formatDateTime(data.timestamp, 'logTime')
+      const timeLen = formattedTime ? formattedTime.length : TIMESTAMP_CHARS
       for (const line of data.lines) {
         nextIdRef.current += 1
+        const lineStr = typeof line === 'string' ? line : String(line ?? '')
+        const totalChars = timeLen + lineStr.length
+        if (totalChars > maxLineCharsRef.current) {
+          maxLineCharsRef.current = totalChars
+        }
         pendingRef.current.push({
           id: nextIdRef.current,
           line,
-          lineLower: String(line ?? '').toLowerCase(),
+          lineLower: lineStr.toLowerCase(),
           formattedTime,
           type: data.type,
           timestamp: data.timestamp,
@@ -262,5 +285,5 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     socket.emit('logs:subscribe', { processName, lines })
   }, [processName, lines, resetLogs])
 
-  return { logs, errorCount, evictedCount, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
+  return { logs, errorCount, evictedCount, maxLineChars, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
 }
