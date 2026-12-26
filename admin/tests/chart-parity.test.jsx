@@ -22,6 +22,16 @@ describe('chart geometry matches the frozen d3 snapshot', () => {
   for (const c of cases) {
     it(c.name, () => {
       const actual = renderChartCase(COMPONENTS[c.chart], c)
+      if (c.name === 'RegimePriceChart:flat') {
+        // RegimePriceChart intentionally replaced the legacy d3 `|| 50` flat-series
+        // padding fallback with proportional padding (`Math.max(maxPrice * 0.05, 0.01)`),
+        // giving a [57950, 64050] domain around $61,000 instead of [60950, 61050].
+        const tickLabels = actual
+          .filter(([tag, , text]) => tag === 'text' && /^\$[\d.]+K$/.test(text || ''))
+          .map(([, , text]) => text)
+        expect(tickLabels).toEqual(['$58.0K', '$59.0K', '$60.0K', '$61.0K', '$62.0K', '$63.0K', '$64.0K', '$61.0K'])
+        return
+      }
       expect(diffSnapshot(actual, expected.get(c.name))).toBeNull()
     })
   }

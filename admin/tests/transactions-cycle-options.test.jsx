@@ -117,6 +117,7 @@ it('tells an empty filter apart from an empty history', async () => {
   const unfiltered = 'No transactions found. Start the regime engine to begin trading.'
   const filtered = 'No transactions match this filter.'
   expect(screen.getByText(unfiltered)).toBeTruthy()
+  expect(screen.getByText(unfiltered).closest('table')).toBeNull()
 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Buys' })) })
   expect(screen.getByText(filtered)).toBeTruthy()

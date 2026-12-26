@@ -11,7 +11,7 @@ function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   const isHeld = Boolean(minimumBuy.hold)
   return (
     <div className="flex items-center gap-1">
-      <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${isHeld ? 'bg-amber-400' : 'bg-cyan-400'}`} />
+      <span aria-hidden="true" className={`w-1.5 h-1.5 shrink-0 rounded-full ${isHeld ? 'bg-amber-400' : 'bg-cyan-400'}`} />
       <span className={`text-xs ${isHeld ? 'text-amber-300' : 'text-gray-400'}`}>
         {minimumBuyStatus(minimumBuy, entryBlock, now, quoteCurrency)}
       </span>
@@ -78,7 +78,7 @@ export default function EntryStatusCard({ healthMode, regimeMode, celestial, mac
             {minimumBuy && <MinimumBuyLine minimumBuy={minimumBuy} entryBlock={entryBlock} quoteCurrency={quoteCurrency} />}
             {dailyBuy && (
               <div className="flex items-center gap-1">
-                <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${dailyBuy.reached ? 'bg-amber-400' : 'bg-gray-500'}`} />
+                <span aria-hidden="true" className={`w-1.5 h-1.5 shrink-0 rounded-full ${dailyBuy.reached ? 'bg-amber-400' : 'bg-gray-500'}`} />
                 <span className={`text-xs ${dailyBuy.reached ? 'text-amber-300' : 'text-gray-400'}`}>
                   {dailyBuyStatus(dailyBuy, quoteCurrency)}
                 </span>

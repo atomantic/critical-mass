@@ -12,8 +12,8 @@ const SKIP_CLASS = /(^|\s)(focus|overlay)(\s|$)/
 
 export function serializeSvg(container) {
   // The regime charts carry an info-icon svg in their heading; the plot is the role="img" one.
-  const svg = container.querySelector('svg[role="img"]') || container.querySelector('svg')
-  if (!svg) return [['placeholder', {}, container.textContent.trim()]]
+  const svg = container.querySelector('svg[role="img"]') || container.querySelector('svg:not([aria-hidden="true"])')
+  if (!svg) return [['placeholder', {}, (container.querySelector('[data-chart-empty]') || container).textContent.trim()]]
   const out = []
   const walk = (el) => {
     if (SKIP_CLASS.test(el.getAttribute('class') || '')) return

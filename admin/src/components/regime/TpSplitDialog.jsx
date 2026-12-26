@@ -145,7 +145,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
             </table>
           </ScrollableTableRegion>
 
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />
             <HalfSummary title="Kept TP (pricier buys)" half={plan?.kept} quoteCurrency={quoteCurrency} asset={asset} />
           </div>

@@ -287,19 +287,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {displayFills.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-gray-400">
-                    {shellHandlesOffline && fillsError
-                      ? 'No cached transactions available while the engine is offline.'
-                      : filter !== 'all' || cycleFilter !== 'all'
-                        ? 'No transactions match this filter.'
-                        : 'No transactions found. Start the regime engine to begin trading.'}
-                  </td>
-                </tr>
-              ) : (
-                displayFills.map((fill, i) => (
+            {displayFills.length > 0 && (
+              <tbody>
+                {displayFills.map((fill, i) => (
                   <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
                     <td className="px-4 py-3 text-gray-400">
                       {formatDateTime(fill.timestamp, 'localStamp')}
@@ -353,11 +343,20 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       )}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
+                ))}
+              </tbody>
+            )}
           </table>
         </ScrollableTableRegion>
+        {displayFills.length === 0 && (
+          <div className="px-4 py-8 text-center text-sm text-gray-400">
+            {shellHandlesOffline && fillsError
+              ? 'No cached transactions available while the engine is offline.'
+              : filter !== 'all' || cycleFilter !== 'all'
+                ? 'No transactions match this filter.'
+                : 'No transactions found. Start the regime engine to begin trading.'}
+          </div>
+        )}
         {pageInfo.total > 0 && (
           <div className="px-4 py-3 border-t border-gray-700">
             <TablePaginationNav

@@ -5,7 +5,7 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
   return (
     <>
       {buysPaused && (
-        <div className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+        <div className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="text-yellow-400 text-xl" aria-hidden="true">⚠</span>
             <div>
@@ -21,7 +21,7 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
             <Button
               onClick={onResetCycle}
               disabled={resettingCycle}
-              variant="warning" size="compact-xs" className="shrink-0 font-medium"
+              variant="warning" size="compact-xs" className="shrink-0 self-start sm:self-auto font-medium"
             >
               {resettingCycle ? 'Resetting…' : 'Reset cycle & resume buying'}
             </Button>
