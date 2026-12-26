@@ -6,6 +6,16 @@ import { mockApi } from './fixtures/vitestApi'
 
 
 
+it('focuses and selects the Pair input when the dialog opens', () => {
+  const { rerender } = render(<AddFundModal open={false} exchanges={[]} />)
+  rerender(<AddFundModal open exchanges={[]} />)
+
+  const pair = screen.getByLabelText('Pair')
+  expect(document.activeElement).toBe(pair)
+  expect(pair.selectionStart).toBe(0)
+  expect(pair.selectionEnd).toBe(pair.value.length)
+})
+
 it('offers every supported exchange with human-readable labels and selects the first exchange on a fresh install', () => {
   render(<AddFundModal open exchanges={[]} />)
 

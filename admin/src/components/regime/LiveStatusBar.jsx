@@ -42,7 +42,7 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
     const progress = total ? Math.min(100, ((total - remaining) / total) * 100) : 0
 
     return (
-      <div className="bg-gray-900 rounded-sm p-1.5">
+      <div className="col-span-1 self-start bg-gray-900 rounded-sm p-1.5">
         <div className="text-2xs text-gray-400 mb-0.5">{label}</div>
         <div className="flex items-center gap-1">
           <span className="text-sm font-mono text-cyan-400">{formatDuration(remaining, 'minutes')}</span>
@@ -63,7 +63,7 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
   if (variant === 'elapsed') {
     const display = resolveElapsedDisplay(elapsed, now, formatDuration)
     return (
-      <div className="bg-gray-900 rounded-sm p-1.5">
+      <div className="col-span-1 self-start bg-gray-900 rounded-sm p-1.5">
         <div className="text-2xs text-gray-400 mb-0.5">{label}</div>
         <span className="text-sm font-mono text-gray-300">{display.primary}</span>
         {display.secondary && (
@@ -86,7 +86,7 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrenc
   const distanceToTrigger = Math.max(0, triggerDistance - priceMove)
 
   return (
-    <div className="bg-gray-900 rounded-sm p-1.5">
+    <div className="col-span-1 self-start bg-gray-900 rounded-sm p-1.5">
       <div className="text-2xs text-gray-400 mb-0.5">ATR Trigger Distance</div>
       <div className="flex items-center justify-between">
         <span className="text-xs font-mono text-gray-300">
@@ -134,34 +134,28 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
         </div>
 
         {/* Time Since Last Entry */}
-        <div className="col-span-1">
-          <LiveTimer
-            label="Since Last Entry"
-            elapsed={position.lastEntryTime}
-            variant="elapsed"
-          />
-        </div>
+        <LiveTimer
+          label="Since Last Entry"
+          elapsed={position.lastEntryTime}
+          variant="elapsed"
+        />
 
         {/* Countdown to Max Interval */}
-        <div className="col-span-1">
-          <LiveTimer
-            label="Max Interval Timer"
-            targetTime={position.lastEntryTime ? position.lastEntryTime + maxWaitMs : null}
-            total={maxWaitMs}
-            variant="countdown"
-          />
-        </div>
+        <LiveTimer
+          label="Max Interval Timer"
+          targetTime={position.lastEntryTime ? position.lastEntryTime + maxWaitMs : null}
+          total={maxWaitMs}
+          variant="countdown"
+        />
 
         {/* ATR Trigger Distance */}
-        <div className="col-span-1">
-          <TriggerDistance
-            currentPrice={market.lastPrice}
-            anchorPrice={position.anchorPrice}
-            atr={market.atr1m}
-            kFactor={config?.kFactor}
-            quoteCurrency={quoteCurrency}
-          />
-        </div>
+        <TriggerDistance
+          currentPrice={market.lastPrice}
+          anchorPrice={position.anchorPrice}
+          atr={market.atr1m}
+          kFactor={config?.kFactor}
+          quoteCurrency={quoteCurrency}
+        />
 
         {/* Entry Status */}
         <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} minimumBuy={minimumBuy} dailyBuy={dailyBuy} quoteCurrency={quoteCurrency} />
