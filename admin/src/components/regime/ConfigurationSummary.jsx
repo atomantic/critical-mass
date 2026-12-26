@@ -1,7 +1,8 @@
 import Card from '../ui/Card'
 import SafeLink from '../ui/SafeLink'
 import React from 'react'
-import { isUsdQuote } from '../../utils/format.mjs'
+import { formatDuration, isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
+import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './aggressiveness'
 import { ConfigTooltip } from './RegimeHelp'
 import { CONFIG_TOOLTIPS } from './regimeTooltips'
@@ -14,10 +15,24 @@ function formatPresetLabel(config, presets) {
   return AGGRESSIVENESS_LEVEL_META[raw]?.label ?? raw
 }
 
-function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, presets }) {
+function formatCompactInterval(ms) {
+  const whole = ms % 3_600_000 === 0 || (ms < 3_600_000 && ms % 60_000 === 0)
+  return formatDuration(ms, whole ? 'interval' : 'roundedMinutes')
+}
+
+function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchange, pair, presets }) {
   if (!config) return null
   const presetLabel = formatPresetLabel(config, presets)
   const configHref = exchange && pair ? `/${exchange}/${encodeURIComponent(pair)}/config` : null
+  const { formatMoney } = quoteFormatters(quoteCurrency)
+  const formatCap = value => formatMoney(value, { decimals: Number.isInteger(value) ? 0 : 2 })
+
+  const minBuyEnabled = Boolean(fieldValue(config, 'minBuyEnabled'))
+  const minBuyUsdc = Number(fieldValue(config, 'minBuyUsdc'))
+  const minBuyIntervalMs = Number(fieldValue(config, 'minBuyIntervalMs'))
+  const effectiveEntryMode = entryMode ?? fieldValue(config, 'entryMode')
+  const minBuyPaused = minBuyEnabled && effectiveEntryMode === 'ladder'
+  const dailyBuyLimitUsdc = Number(fieldValue(config, 'dailyBuyLimitUsdc'))
 
   return (
     <Card>
@@ -107,6 +122,31 @@ function ConfigurationSummary({ config, quoteCurrency = 'USD', exchange, pair, p
         <div>
           <span className="text-gray-400">Max Cycle Buys<ConfigTooltip topic="Max Cycle Buys" tip={CONFIG_TOOLTIPS.maxCycleBuys} align="right" /></span>
           <div className="text-white">{config.maxCycleBuys}</div>
+        </div>
+        <div>
+          <span className="text-gray-400">Minimum Buy<ConfigTooltip topic="Minimum Buy" tip={CONFIG_TOOLTIPS.minimumBuy} align="left" /></span>
+          <div className="flex flex-wrap items-center gap-1">
+            {minBuyEnabled && Number.isFinite(minBuyUsdc) && minBuyUsdc > 0 && Number.isFinite(minBuyIntervalMs) && minBuyIntervalMs > 0 ? (
+              <>
+                <span className="text-white">{formatCap(minBuyUsdc)} / {formatCompactInterval(minBuyIntervalMs)}</span>
+                {minBuyPaused && (
+                  <span className="px-1 py-0.5 bg-amber-900/50 text-amber-300 text-xs rounded-sm">Paused</span>
+                )}
+              </>
+            ) : (
+              <span className="text-gray-400">Off</span>
+            )}
+          </div>
+        </div>
+        <div>
+          <span className="text-gray-400">Daily Buy Limit<ConfigTooltip topic="Daily Buy Limit" tip={CONFIG_TOOLTIPS.dailyBuyLimit} /></span>
+          <div>
+            {Number.isFinite(dailyBuyLimitUsdc) && dailyBuyLimitUsdc > 0 ? (
+              <span className="text-white">{formatCap(dailyBuyLimitUsdc)}</span>
+            ) : (
+              <span className="text-gray-400">Off</span>
+            )}
+          </div>
         </div>
       </div>
     </Card>
