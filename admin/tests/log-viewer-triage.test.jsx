@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import LogViewer from '../src/components/LogViewer'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { flushResultToast } from '../src/utils/flushResult.mjs'
@@ -14,6 +14,7 @@ import {
 const { stream } = vi.hoisted(() => ({
   stream: {
     logs: [],
+    evictedCount: 0,
     subscribed: true,
     connected: true,
     error: null,
@@ -98,6 +99,7 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
   beforeEach(() => {
     stream.logs = SAMPLE_LOGS
     stream.errorCount = undefined
+    stream.evictedCount = 0
     stream.subscribed = true
     stream.connected = true
     stream.error = null
@@ -399,5 +401,332 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(restoredOffsetY).toBeLessThanOrEqual(restoredInlineRegion.scrollTop)
     expect(restoredOffsetY + restoredRows.length * 26).toBeGreaterThan(restoredInlineRegion.scrollTop)
     expect(within(restoredInlineRegion).getByText('Entry 962 payload')).toBeTruthy()
+  })
+
+  it('anchors paused scrollTop to the topmost visible entry across 2000-line eviction bursts', () => {
+    const makeEntry = (id) => ({
+      id,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: `Entry ${id} payload`,
+      lineLower: `entry ${id} payload`,
+    })
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 1))
+    stream.errorCount = 0
+    stream.evictedCount = 0
+
+    const { rerender } = renderViewer()
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    Object.defineProperty(region, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+
+    // Pause at scrollTop = 2600 (100 rows down; topmost visible row is index 99, Entry 100)
+    region.scrollTop = 2600
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: /Paused · Jump to latest/ })).toBeTruthy()
+    expect(within(region).getByText('Entry 100 payload')).toBeTruthy()
+
+    // Append a 50-line burst evicting IDs 1..50 -> shift scrollTop upward by 50 * 26 = 1300px
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 51))
+    stream.evictedCount = 50
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+
+    expect(region.scrollTop).toBe(2600 - 50 * 26)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    expect(within(region).getByText('Entry 100 payload')).toBeTruthy()
+  })
+
+  it('compensates paused scrollTop by only evicted rows matching active filters', () => {
+    const makeEntry = (id) => {
+      const isErr = id % 10 === 0
+      return {
+        id,
+        timestamp: '2026-12-24T19:00:01.104Z',
+        formattedTime: '19:00:01.104',
+        type: isErr ? 'stderr' : 'stdout',
+        line: `Entry ${id} ${isErr ? 'ERROR' : 'INFO'}`,
+        lineLower: `entry ${id} ${isErr ? 'error' : 'info'}`,
+      }
+    }
+    // 2000 lines -> 200 stderr lines (IDs 10, 20, ..., 2000)
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 1))
+    stream.errorCount = 200
+    stream.evictedCount = 0
+
+    const { rerender } = renderViewer()
+    fireEvent.click(screen.getByRole('button', { name: 'Errors only (200)' }))
+
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    // 200 visible rows -> totalHeight = 200 * 26 - 2 = 5198, + 24px padding = 5222
+    Object.defineProperty(region, 'scrollHeight', { value: 5222, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+
+    // Pause at scrollTop = 520 (20 filtered rows down; index 19 -> ID 200)
+    region.scrollTop = 520
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    expect(within(region).getByText('Entry 200 ERROR')).toBeTruthy()
+
+    // Evict 50 raw lines (IDs 1..50), of which only 5 are stderr (IDs 10, 20, 30, 40, 50).
+    // Scroll position should shift by 5 * 26 = 130px, not 50 * 26 = 1300px.
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 51))
+    stream.evictedCount = 50
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+
+    expect(region.scrollTop).toBe(520 - 5 * 26)
+    expect(within(region).getByText('Entry 200 ERROR')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+  })
+
+  it('clamps scrollTop to 0 and updates the paused pill when eviction removes the anchored row', () => {
+    const makeEntry = (id) => ({
+      id,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: `Entry ${id} payload`,
+      lineLower: `entry ${id} payload`,
+    })
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 1))
+    stream.errorCount = 0
+    stream.evictedCount = 0
+
+    const { rerender } = renderViewer()
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    Object.defineProperty(region, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+
+    // Pause near the top (index 9 -> Entry 10)
+    region.scrollTop = 260
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+
+    // Evict 50 rows (IDs 1..50), removing Entry 10
+    stream.logs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 51))
+    stream.evictedCount = 50
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+
+    expect(region.scrollTop).toBe(0)
+    const evictedPill = screen.getByRole('button', { name: 'Paused · Oldest lines evicted · Jump to latest' })
+    expect(evictedPill).toBeTruthy()
+    expect(within(region).getByText('Entry 51 payload')).toBeTruthy()
+
+    // Clicking the pill resumes auto-scroll and clears the evicted notice
+    fireEvent.click(evictedPill)
+    expect(region.scrollTop).toBe(52022)
+    expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
+  })
+
+  it('includes 24px vertical container padding in maxScrollTop so scrolling reaches true bottom', () => {
+    stream.logs = Array.from({ length: 2000 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: `Entry ${i + 1}`,
+      lineLower: `entry ${i + 1}`,
+    }))
+    stream.errorCount = 0
+
+    renderViewer()
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    // totalHeight = 2000 * 26 - 2 = 51998; + 24px (p-3) = 52022; maxScrollTop = 52022 - 512 = 51510
+    Object.defineProperty(region, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+
+    // Scroll to 51490 (within 50px of true bottom 51510, but > old unpadded maxScrollTop 51486)
+    region.scrollTop = 51490
+    fireEvent.scroll(region)
+    expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
+
+    // Pause just above the 50px threshold (scrollTop = 51450 -> 60px above 51510)
+    region.scrollTop = 51450
+    fireEvent.scroll(region)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+
+    // Toggle fullscreen ON and verify scrollTop restores to 51450 without clamping short
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+    const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+    const fullscreenRegion = within(dialog).getByRole('region', { name: 'Coinbase exchange engine log output' })
+    expect(fullscreenRegion.scrollTop).toBe(51450)
+
+    // Scroll all the way to true bottom (51510) and verify auto-scroll resumes
+    Object.defineProperty(fullscreenRegion, 'scrollHeight', { value: 52022, configurable: true })
+    Object.defineProperty(fullscreenRegion, 'clientHeight', { value: 512, configurable: true })
+    fullscreenRegion.scrollTop = 51510
+    fireEvent.scroll(fullscreenRegion)
+    expect(within(dialog).queryByRole('button', { name: /Paused/ })).toBeNull()
+  })
+
+  it('uses deterministic high-water horizontal minWidth instead of windowed w-max and resets on clear or process change', () => {
+    const wideLine = 'W'.repeat(300)
+    stream.logs = Array.from({ length: 200 }, (_, i) => ({
+      id: i + 1,
+      timestamp: '2026-12-24T19:00:01.104Z',
+      formattedTime: '19:00:01.104',
+      type: 'stdout',
+      line: i === 5 ? wideLine : `Short line ${i + 1}`,
+      lineLower: i === 5 ? wideLine.toLowerCase() : `short line ${i + 1}`,
+    }))
+    stream.errorCount = 0
+
+    const { rerender } = renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    const spacer = region.querySelector('[data-log-spacer]')
+    expect(spacer).toBeTruthy()
+    expect(spacer.className).not.toContain('w-max')
+
+    const initialMinWidth = spacer.style.minWidth
+    expect(initialMinWidth).toMatch(/^max\(100%, \d+px\)$/)
+    const parsedInitialPx = Number(/max\(100%, (\d+)px\)/.exec(initialMinWidth)[1])
+    expect(parsedInitialPx).toBeGreaterThan(2000)
+
+    // Scroll vertically far away from the wide line (row 5 is out of overscan window)
+    Object.defineProperty(region, 'scrollHeight', { value: 5222, configurable: true })
+    Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+    region.scrollTop = 4000
+    fireEvent.scroll(region)
+    expect(region.querySelector('[data-log-spacer]').style.minWidth).toBe(initialMinWidth)
+
+    // Even if the wide line is evicted, high-water width does not collapse
+    stream.logs = stream.logs.slice(10)
+    stream.evictedCount = 10
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+    expect(region.querySelector('[data-log-spacer]').style.minWidth).toBe(initialMinWidth)
+
+    // Clicking Clear resets high-water width
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(stream.clear).toHaveBeenCalledTimes(1)
+    stream.logs = [
+      { id: 999, timestamp: '2026-12-24T19:00:01.104Z', formattedTime: '19:00:01.104', type: 'stdout', line: 'Short', lineLower: 'short' },
+    ]
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+    const afterClearPx = Number(/max\(100%, (\d+)px\)/.exec(region.querySelector('[data-log-spacer]').style.minWidth)[1])
+    expect(afterClearPx).toBeLessThan(300)
+
+    // Switching process also resets high-water width
+    stream.logs = [
+      { id: 1000, timestamp: '2026-12-24T19:00:01.104Z', formattedTime: '19:00:01.104', type: 'stdout', line: wideLine, lineLower: wideLine.toLowerCase() },
+    ]
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+    expect(Number(/max\(100%, (\d+)px\)/.exec(region.querySelector('[data-log-spacer]').style.minWidth)[1])).toBeGreaterThan(2000)
+
+    stream.logs = [
+      { id: 1, timestamp: '2026-12-24T19:00:01.104Z', formattedTime: '19:00:01.104', type: 'stdout', line: 'Short', lineLower: 'short' },
+    ]
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-gemini" exchange="gemini" />
+      </ToastProvider>,
+    )
+    const geminiRegion = screen.getByRole('region', { name: 'Gemini exchange engine log output' })
+    const afterSwitchPx = Number(/max\(100%, (\d+)px\)/.exec(geminiRegion.querySelector('[data-log-spacer]').style.minWidth)[1])
+    expect(afterSwitchPx).toBeLessThan(300)
+  })
+
+  it('shows inline Copy and Flush feedback inside fullscreen dialog with 5s success auto-dismiss and persistent errors', async () => {
+    vi.useFakeTimers()
+    try {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      })
+
+      const { rerender } = renderViewer()
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+      const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+
+      // Copy success renders inline status banner inside dialog, not a global toast
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+        await Promise.resolve()
+      })
+      const statusBanner = within(dialog)
+        .getAllByRole('status')
+        .find((el) => el.textContent.includes('Logs Copied'))
+      expect(statusBanner).toBeTruthy()
+      expect(statusBanner.textContent).toContain('Logs Copied — Copied 4 lines from Coinbase exchange engine')
+      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Logs Copied')
+
+      // Auto-dismisses after 5 seconds
+      act(() => {
+        vi.advanceTimersByTime(4999)
+      })
+      expect(within(dialog).getByText(/Logs Copied — Copied 4 lines/)).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(within(dialog).queryByText(/Logs Copied — Copied 4 lines/)).toBeNull()
+
+      // Copy failure renders inline alert banner that persists past 5s until dismissed
+      writeText.mockRejectedValueOnce(new Error('Clipboard denied'))
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+        await Promise.resolve()
+      })
+      const alertBanner = within(dialog).getByRole('alert')
+      expect(alertBanner.textContent).toContain('Copy Failed — Clipboard denied')
+
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(within(dialog).getByRole('alert')).toBeTruthy()
+
+      fireEvent.click(within(alertBanner).getByRole('button', { name: 'Dismiss notification' }))
+      expect(within(dialog).queryByRole('alert')).toBeNull()
+
+      // Flush error renders inline alert inside fullscreen and clears when fullscreen closes
+      stream.flushResult = { success: false, reason: 'disk full' }
+      rerender(
+        <ToastProvider>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </ToastProvider>,
+      )
+      expect(within(dialog).getByRole('alert').textContent).toContain('Flush Failed — Failed to flush saved service logs for Coinbase exchange engine: disk full')
+      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Flush Failed')
+
+      // Closing fullscreen clears inline feedback and does not re-fire flushResult as a toast
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.queryByText(/Flush Failed/)).toBeNull()
+
+      // Flush success in inline (non-fullscreen) mode still uses standard toast
+      stream.flushResult = { success: true }
+      rerender(
+        <ToastProvider>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </ToastProvider>,
+      )
+      expect(screen.getByText('Logs Flushed')).toBeTruthy()
+      expect(screen.getByText('Flushed saved service logs for Coinbase exchange engine')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
