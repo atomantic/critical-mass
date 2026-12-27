@@ -22,7 +22,7 @@ export const SORT_OPTIONS = [
   { id: 'pair', label: 'Pair', defaultDir: 'asc' },
 ]
 
-export const VIEW_MODES = ['cards', 'table']
+const VIEW_MODES = ['cards', 'table']
 
 const VALID_TRIAGE_IDS = new Set(TRIAGE_FILTERS.map((f) => f.id))
 const VALID_SORT_IDS = new Set(SORT_OPTIONS.map((s) => s.id))
@@ -43,21 +43,21 @@ export function getDefaultSortDir(sortField) {
   return SORT_OPTIONS.find((opt) => opt.id === sortField)?.defaultDir ?? 'desc'
 }
 
-export function isDegradedCard(card) {
+function isDegradedCard(card) {
   if (!card || card.statusPending) return false
   if (card.statusUnavailable || card.stale || card.probeFailed || card.engineDown) return true
   return Boolean(card.hasSnapshot && DEGRADED_HEALTH_MODES.has(card.healthMode))
 }
 
-export function hasBlockedBuysCard(card) {
+function hasBlockedBuysCard(card) {
   return Boolean(card?.entryBlock)
 }
 
-export function hasLedgerGapCard(card) {
+function hasLedgerGapCard(card) {
   return Boolean(card?.hasLedgerGap)
 }
 
-export function needsAttentionCard(card) {
+function needsAttentionCard(card) {
   return isDegradedCard(card) || hasBlockedBuysCard(card) || hasLedgerGapCard(card)
 }
 
@@ -124,7 +124,7 @@ export function getActiveExchanges(cards) {
   return [...ordered, ...extras]
 }
 
-export function getAttentionPriority(card) {
+function getAttentionPriority(card) {
   if (!card || card.statusPending) return 0
   let score = 0
   if (
