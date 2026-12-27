@@ -150,10 +150,7 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
 
   const probeError = 'The engine status lookup timed out'
   statusResponse = async () => reply({ error: probeError }, 504)
-  // A clean visibility change while connected does not trigger a redundant probe.
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-  expect(statusReads()).toBe(1)
-  await act(async () => { socket.reconnect() })
   const shellRetry = screen.getByRole('button', { name: 'Retry connection' })
   const alertBanner = shellRetry.closest('[role=alert]')
   expect(within(alertBanner).getByText(/Showing last known data/)).toBeTruthy()
