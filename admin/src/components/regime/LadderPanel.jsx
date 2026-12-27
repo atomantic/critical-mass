@@ -12,7 +12,8 @@ import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiGet, apiPost } from '../../utils/apiClient'
+import { apiGet, apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
@@ -231,7 +232,9 @@ function LadderPanel({
       }
       setPreview({ key, data: result.data.preview })
     } catch (error) {
-      if (previewRequest.owns(generation)) setPreviewError(error.message)
+      if (previewRequest.owns(generation)) {
+        setPreviewError(formatOperatorErrorText(error?.message || 'Preview unavailable', { exchange }))
+      }
     } finally {
       if (previewRequest.owns(generation)) setPreviewLoading(false)
     }
@@ -268,7 +271,6 @@ function LadderPanel({
     setPlacingLadder(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/rebuild-ladder${pairQuery}`, { settings, ...(floorPrice !== null ? { floorPrice } : {}) })
-      if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         addToast?.({ type: 'success', title: 'Ladder Placed', message: data.message })
@@ -276,12 +278,20 @@ function LadderPanel({
         editTarget('')
         setOpen(false)
       } else {
-        addToast?.({ type: 'error', title: 'Ladder Failed', message: result.error || describeActionFailure(result.status, data) })
+        addToast?.({
+          type: 'error',
+          title: 'Ladder Failed',
+          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+        })
         clearPreview()
         if (data.status) fetchStatus?.()
       }
     } catch (err) {
-      addToast?.({ type: 'error', title: 'Ladder Failed', message: err.message })
+      addToast?.({
+        type: 'error',
+        title: 'Ladder Failed',
+        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
+      })
     } finally {
       placing.current = false
       setPlacingLadder(false)

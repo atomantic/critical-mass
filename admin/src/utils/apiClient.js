@@ -12,6 +12,7 @@
  * that submit a password can opt out and display a rejected credential inline.
  */
 import { describeActionFailure } from './actionFailure.mjs'
+import { formatOperatorErrorText } from './formatOperatorError.mjs'
 
 // A non-JSON body (proxy 5xx page, empty 204) reads as null rather than throwing.
 // `asText` reads a plain-text body (e.g. a stored prompt) as a string instead.
@@ -70,8 +71,18 @@ export const apiDelete = (url, opts) => apiRequest('DELETE', url, opts)
 // Operator-facing reason for a failed mutation. status 0 means no reply was
 // read, so the request may still have reached the server: say so instead of a
 // bare "Failed to fetch".
-export const describeMutationFailure = (result, fallback = 'Request failed') => (
-  result.status === 0
-    ? `${result.error || fallback}. The request may have reached the server; refresh status before retrying.`
-    : result.error || fallback
-)
+export const describeMutationFailure = (result, fallback = 'Request failed') => {
+  const reason = result?.error || fallback
+  if (result?.status === 0) {
+    return `${reason.replace(/\.+$/, '')}. The request may have reached the server; refresh status before retrying.`
+  }
+  return reason
+}
+
+// Operator-facing mutation failure: translates raw IPC/transport strings into
+// plain language and adds the refresh-before-retrying warning when status === 0.
+export function formatMutationFailure(result, fallback = 'Request failed', options) {
+  const rawReason = result?.error || fallback
+  const formattedReason = formatOperatorErrorText(rawReason, options) || fallback
+  return describeMutationFailure({ status: result?.status, error: formattedReason }, fallback)
+}

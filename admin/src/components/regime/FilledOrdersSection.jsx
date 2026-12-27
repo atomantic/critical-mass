@@ -3,6 +3,7 @@ import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
 import StatusBadge from '../ui/StatusBadge'
+import InfoTooltip from '../ui/InfoTooltip'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
@@ -81,14 +82,30 @@ function CycleCostLine({ cost, quoteCurrency }) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-0.5 px-3 pb-2 -mt-1 text-2xs font-mono text-gray-400">
       {cost.soldProceeds > 0 && (
-        <span className="basis-full" title="Net of fees. Cost is what these sales were charged for the buys they closed.">
-          Sold <span className="text-gray-300">{formatMoney(cost.soldProceeds)}</span>
-          {' − '}cost of sold <span className="text-gray-300">{formatMoney(cost.soldProceeds - cost.totalPnl)}</span>
-          {' = '}<span className={pnlColorClass(cost.totalPnl)}>{formatMoney(cost.totalPnl, { signed: true })}</span>
+        <span className="basis-full inline-flex items-center gap-1 flex-wrap">
+          <span>
+            Sold <span className="text-gray-300">{formatMoney(cost.soldProceeds)}</span>
+            {' − '}cost of sold <span className="text-gray-300">{formatMoney(cost.soldProceeds - cost.totalPnl)}</span>
+            {' = '}<span className={pnlColorClass(cost.totalPnl)}>{formatMoney(cost.totalPnl, { signed: true })}</span>
+          </span>
+          <InfoTooltip
+            tip="Net of fees. Cost is what these sales were charged for the buys they closed."
+            label="Cycle net P&L details"
+            width="w-72"
+            className="ml-0"
+          />
         </span>
       )}
       {cost.totalBought > 0 && <>
-        <span title="Every buy made in this cycle, including any still open or sold in another cycle">Bought in cycle <span className="text-gray-300">{formatMoney(cost.totalCost)}</span></span>
+        <span className="inline-flex items-center gap-0.5">
+          <span>Bought in cycle <span className="text-gray-300">{formatMoney(cost.totalCost)}</span></span>
+          <InfoTooltip
+            tip="Every buy made in this cycle, including any still open or sold in another cycle"
+            label="Cycle buys details"
+            width="w-72"
+            className="ml-0"
+          />
+        </span>
         <span>Avg entry <span className="text-gray-300">{formatPrice(cost.totalCost / cost.totalBought)}</span></span>
       </>}
       {cost.totalSold > 0 && <span>Avg exit <span className="text-gray-300">{formatPrice(cost.totalProceeds / cost.totalSold)}</span></span>}
@@ -315,7 +332,17 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     <td className="py-1.5 pr-2 font-mono text-xs text-gray-400">
                       {sell.orderId}
                       {buys.length > 0 && <span className="text-gray-400 ml-1">({plural(buys.length, 'buy')})</span>}
-                      {buys.length === 0 && sell.duplicateTpNote && <span className={`${DARK_TEXT_TOKENS.yellowNote} ml-1`} title={sell.duplicateTpNote}>(dup TP)</span>}
+                      {buys.length === 0 && sell.duplicateTpNote && (
+                        <span className="inline-flex items-center gap-0.5 ml-1">
+                          <span className={DARK_TEXT_TOKENS.yellowNote}>(dup TP)</span>
+                          <InfoTooltip
+                            tip={sell.duplicateTpNote}
+                            label={`Duplicate TP details for ${sell.orderId}`}
+                            width="w-72"
+                            className="ml-0"
+                          />
+                        </span>
+                      )}
                       {buys.length === 0 && sell.untrackedSell && !sell.duplicateTpNote && <span className={`${DARK_TEXT_TOKENS.yellowNote} ml-1`}>(orphan)</span>}
                     </td>
                     <td className="text-right py-1.5 pr-2 font-mono text-white text-xs">
@@ -330,9 +357,30 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     <td className={`text-right py-1.5 pr-2 font-mono text-xs ${
                       sellPnl !== null ? (pnlColorClass(sellPnl)) : 'text-gray-400'
                     }`}>
-                      {sellPnl !== null ? formatMoney(sellPnl, { signed: true }) : '—'}
-                      {sellHoldback > 0 && <span className="ml-1 text-cyan-400" title={`Holdback ${asset}`}>+{formatAsset(sellHoldback)}</span>}
-                      {!isDryRun && sell.reservesSold > 0 && <span className="ml-1 text-amber-400" title={`Sold beyond the body's holdings — drawn from ${asset} reserves`}>−{formatAsset(sell.reservesSold)}</span>}
+                      <span className="inline-flex items-center justify-end gap-0.5 flex-wrap">
+                        <span>{sellPnl !== null ? formatMoney(sellPnl, { signed: true }) : '—'}</span>
+                        {sellHoldback > 0 && (
+                          <span className="inline-flex items-center gap-0.5 ml-1 text-cyan-400 whitespace-nowrap">
+                            <span>+{formatAsset(sellHoldback)}</span>
+                            <InfoTooltip
+                              tip={`Holdback ${asset} retained as zero-cost reserves`}
+                              label={`Holdback details for ${sell.orderId}`}
+                              className="ml-0"
+                            />
+                          </span>
+                        )}
+                        {!isDryRun && sell.reservesSold > 0 && (
+                          <span className="inline-flex items-center gap-0.5 ml-1 text-amber-400 whitespace-nowrap">
+                            <span>−{formatAsset(sell.reservesSold)}</span>
+                            <InfoTooltip
+                              tip={`Sold beyond the body's holdings — drawn from ${asset} reserves`}
+                              label={`Reserves drawn details for ${sell.orderId}`}
+                              width="w-72"
+                              className="ml-0"
+                            />
+                          </span>
+                        )}
+                      </span>
                     </td>
                     <td className="text-right py-1.5 font-mono text-gray-400 text-xs">
                       {formatTimestamp(sellTime)}
@@ -432,7 +480,16 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                           <td className="py-1.5 pr-2 text-gray-400 text-xs" colSpan={4}>Totals ({plural(sellGroups.length, "sell")})</td>
                           <td className={`text-right py-1.5 pr-2 font-mono text-xs ${pnlColorClass(totalPnl)}`}>
                             {totalPnl !== 0 ? formatMoney(totalPnl, { signed: true }) : '—'}
-                            {totalHoldback > 0 && <span className="ml-1 text-cyan-400" title="Total holdback">+{formatAsset(totalHoldback)}</span>}
+                            {totalHoldback > 0 && (
+                              <span className="inline-flex items-center gap-0.5 ml-1 text-cyan-400 whitespace-nowrap">
+                                <span>+{formatAsset(totalHoldback)}</span>
+                                <InfoTooltip
+                                  tip={`Total holdback ${asset}`}
+                                  label="Total holdback details"
+                                  className="ml-0"
+                                />
+                              </span>
+                            )}
                           </td>
                           <td className="text-right py-1.5"></td>
                         </tr>

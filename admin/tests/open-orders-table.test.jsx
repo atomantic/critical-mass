@@ -43,7 +43,7 @@ describe('OpenOrdersTable', () => {
     expect(within(row).getByText('No sell order').className).toContain('text-red-400')
     expect(within(row).getByText(formatAsset(0.02))).toBeTruthy()
     expect(within(row).getByText('avg. $50,000.00')).toBeTruthy()
-    expect(within(row).queryByRole('button')).toBeNull()
+    expect(within(row).queryByRole('button', { name: /edit tp|split|roll up|buy details/i })).toBeNull()
     expect(screen.queryByText('Totals')).toBeNull()
   })
 

@@ -5,7 +5,8 @@ import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { memo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost } from '../../utils/apiClient'
+import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
@@ -24,15 +25,22 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: false })
-      if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         setRecalcPreview(data)
       } else {
-        addToast?.({ type: 'error', title: 'Recalculate failed', message: result.error || describeActionFailure(result.status, data) })
+        addToast?.({
+          type: 'error',
+          title: 'Recalculate failed',
+          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+        })
       }
     } catch (err) {
-      addToast?.({ type: 'error', title: 'Recalculate failed', message: err.message })
+      addToast?.({
+        type: 'error',
+        title: 'Recalculate failed',
+        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
+      })
     } finally {
       recalculatingRef.current = false
       setRecalculating(false)
@@ -45,17 +53,24 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: true })
-      if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         setRecalcPreview(null)
         // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
         await Promise.all([fetchStatus?.(), fetchFills?.()])
       } else {
-        addToast?.({ type: 'error', title: 'Recalculate failed', message: result.error || describeActionFailure(result.status, data) })
+        addToast?.({
+          type: 'error',
+          title: 'Recalculate failed',
+          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+        })
       }
     } catch (err) {
-      addToast?.({ type: 'error', title: 'Recalculate failed', message: err.message })
+      addToast?.({
+        type: 'error',
+        title: 'Recalculate failed',
+        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
+      })
     } finally {
       recalculatingRef.current = false
       setRecalculating(false)

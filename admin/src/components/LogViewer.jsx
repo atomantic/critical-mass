@@ -14,6 +14,7 @@ import {
   formatLogServiceLabel,
 } from '../utils/logService.mjs'
 import { plural } from '../utils/plural.mjs'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { formatExchangeName } from './exchangeStyles'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
@@ -67,13 +68,17 @@ const entryCharLength = (entry) => {
 // and label can never disagree on tone. `terminal` (from useLogStream) is
 // set once the log stream child for this service stops on its own — a clean
 // exit is a mild "Stopped", an error/crash reads as a red alert.
-const describeStatus = (subscribed, terminal, error) => {
+const describeStatus = (subscribed, terminal, error, exchange) => {
   if (subscribed) return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
-  if (error) return { text: `Error: ${error.message || 'stream failed'}`, dotClass: 'bg-red-500', textClass: 'text-red-400' }
+  if (error) {
+    const formatted = formatOperatorErrorText(error.message, { exchange })
+    return { text: `Error: ${formatted || 'stream failed'}`, dotClass: 'bg-red-500', textClass: 'text-red-400' }
+  }
   if (!terminal) return { text: 'Disconnected', dotClass: 'bg-gray-500', textClass: 'text-gray-400' }
   if (terminal.reason === 'exited') return { text: 'Stopped', dotClass: 'bg-yellow-500', textClass: 'text-yellow-400' }
+  const terminalError = formatOperatorErrorText(terminal.message, { exchange })
   const text = terminal.reason === 'error'
-    ? `Error: ${terminal.message || 'stream failed'}`
+    ? `Error: ${terminalError || 'stream failed'}`
     : `Crashed${terminal.code != null ? ` (code ${terminal.code})` : ''}${terminal.signal ? ` (${terminal.signal})` : ''}`
   return { text, dotClass: 'bg-red-500', textClass: 'text-red-400' }
 }
@@ -562,7 +567,7 @@ export default function LogViewer({ processName, exchange }) {
     clear()
   }, [clear, processName])
 
-  const status = describeStatus(subscribed, terminal, error)
+  const status = describeStatus(subscribed, terminal, error, exchange)
   const hasStreamError = Boolean(error) || (Boolean(terminal) && terminal.reason !== 'exited')
   const exchangeLabel = exchange ? formatExchangeName(exchange) : null
   const serviceLabel = formatLogServiceLabel(processName, exchange)
