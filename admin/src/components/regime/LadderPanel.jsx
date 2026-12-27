@@ -29,17 +29,17 @@ function trimMessage({ builtCount, reason, cycleBuys, maxCycleBuys }, keptCount)
   return `${dropped}: ${cycleBuys} of ${maxCycleBuys} cycle buys used. Raise Max Cycle Buys to ${cycleBuys + builtCount} or reset the cycle to place all ${builtCount}.`
 }
 
-function rangeHint({ min, max, exclusiveMin }) {
+function rangeBounds({ min, max, exclusiveMin }) {
   const floor = exclusiveMin ? `above ${min}` : `${min} or more`
-  return max === Number.MAX_VALUE ? `Range: ${floor}` : `Range: ${floor}, up to ${max}`
+  return max === Number.MAX_VALUE ? floor : `${floor}, up to ${max}`
 }
 
-function rangeError({ min, max, exclusiveMin }) {
-  const floor = exclusiveMin ? `above ${min}` : `${min} or more`
-  return max === Number.MAX_VALUE ? `Must be ${floor}.` : `Must be ${floor}, up to ${max}.`
-}
+const rangeHint = (rule) => `Range: ${rangeBounds(rule)}`
 
-function validateSettings(draft) {
+const rangeError = (rule) => `Must be ${rangeBounds(rule)}.`
+
+function evaluateSettings(draft) {
+  const settings = {}
   const errors = {}
   for (const { key } of LADDER_FIELDS) {
     const rule = REGIME_FIELD_RULES[key]
@@ -48,29 +48,16 @@ function validateSettings(draft) {
       const number = value.trim() ? Number(value) : NaN
       if (!Number.isFinite(number) || (rule.exclusiveMin ? number <= rule.min : number < rule.min) || number > rule.max) {
         errors[key] = rangeError(rule)
+      } else {
+        settings[key] = number
       }
     } else if (!rule.enum.includes(value)) {
       errors[key] = 'Select a valid option.'
-    }
-  }
-  return errors
-}
-
-function parseSettings(draft) {
-  const settings = {}
-  for (const { key } of LADDER_FIELDS) {
-    const rule = REGIME_FIELD_RULES[key]
-    const value = draft[key]
-    if (rule.type === 'number') {
-      const number = value.trim() ? Number(value) : NaN
-      if (!Number.isFinite(number) || (rule.exclusiveMin ? number <= rule.min : number < rule.min) || number > rule.max) return null
-      settings[key] = number
     } else {
-      if (!rule.enum.includes(value)) return null
       settings[key] = value
     }
   }
-  return settings
+  return { settings: Object.keys(errors).length ? null : settings, errors }
 }
 
 const MAX_ATH_DROP_PCT = REGIME_FIELD_RULES.ladderMaxAthDropPct.max
@@ -167,7 +154,7 @@ function LadderPanel({
     saved,
     scope: `${exchange}${pairQuery}`,
     async save(values, baseline) {
-      const updates = Object.fromEntries(Object.entries(parseSettings(values))
+      const updates = Object.fromEntries(Object.entries(evaluateSettings(values).settings)
         .filter(([key]) => values[key] !== baseline[key]))
       const result = await saveFundConfig(exchange, pairQuery, { regime: updates })
       if (result.kind === 'applied' || result.kind === 'notApplied') {
@@ -186,8 +173,7 @@ function LadderPanel({
     },
   })
   const draftKey = previewKey(draft, target)
-  const settings = parseSettings(draft)
-  const fieldErrors = validateSettings(draft)
+  const { settings, errors: fieldErrors } = evaluateSettings(draft)
   const floorPrice = parseTarget(target)
   const targetError = Number.isNaN(floorPrice) ? 'Must be a positive number.' : undefined
   const inputsValid = Boolean(settings) && !Number.isNaN(floorPrice)
@@ -207,7 +193,7 @@ function LadderPanel({
 
   const refreshPreview = async () => {
     const form = getDraftState()
-    const input = parseSettings(form.draft)
+    const { settings: input } = evaluateSettings(form.draft)
     const targetFloor = parseTarget(targetRef.current)
     if (!input || Number.isNaN(targetFloor) || !running || form.saving || placing.current) return
     const key = previewKey(form.draft, targetRef.current)
