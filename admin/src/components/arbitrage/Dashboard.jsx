@@ -11,6 +11,7 @@ import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
+import ToggleSwitch from '../ui/ToggleSwitch'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
@@ -678,7 +679,7 @@ export default function ArbitrageDashboard() {
             {alerts && alertTotal > alerts.length && (
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
-                <Button variant="quiet" size="xs" touchTarget="always" disabled={loading}
+                <Button variant="quiet" size="xs" touchTarget="always" loading={loading}
                   onClick={() => loadError ? refresh() : setAlertPages(count => count + 1)}>
                   Load more
                 </Button>
@@ -704,7 +705,7 @@ export default function ArbitrageDashboard() {
           aria-labelledby="arbitrage-tab-settings"
           className="space-y-6"
         >
-          {(draft || (!status && !loadError)) && (
+          {(draft || !status) && (
             <Card as="section" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
               <div className="flex flex-wrap items-center gap-2 mb-4">
                 <h2 className="text-lg font-semibold text-white">Alert settings</h2>
@@ -735,13 +736,13 @@ export default function ArbitrageDashboard() {
                         error={validationErrors.pollIntervalMs}
                         onChange={value => setField('pollIntervalMs', value)}
                       />
-                      <FormInput label="Quote currencies" multiline rows={2} value={draft.quoteCurrencies}
+                      <FormInput label="Quote currencies" multiline rows={4} value={draft.quoteCurrencies}
                         hint="Separate currency codes with commas or new lines."
                         error={validationErrors.quoteCurrencies}
                         onChange={value => editSetting('quoteCurrencies', value)}
                         onBlur={() => markTouched('quoteCurrencies')} />
                       <FormFieldset legend="Reference FX" className="space-y-2">
-                        <FormCheckbox label="Enable Reference FX" checked={draft.referenceFxEnabled}
+                        <ToggleSwitch label="Enable Reference FX" checked={draft.referenceFxEnabled}
                           onChange={value => setField('referenceFxEnabled', value)} />
                         {draft.referenceFxEnabled && (
                           <DurationInput label="Refresh Reference FX every" value={draft.referenceFxRefreshMs}
@@ -782,6 +783,16 @@ export default function ArbitrageDashboard() {
                   <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
                     onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
                 </>
+              ) : loadError ? (
+                <RetryBanner
+                  variant="inline"
+                  className="justify-between"
+                  message={`Could not load alert settings: ${loadError}`}
+                  onRetry={refresh}
+                  retrying={loading}
+                  touchTarget="always"
+                  size="compact"
+                />
               ) : (
                 <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <span className="sr-only">Loading alert settings...</span>

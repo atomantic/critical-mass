@@ -13,7 +13,7 @@ export const LEGACY_DCA_ORDER_STATUSES = Object.freeze(['pending', 'awaiting_sel
 const UNCONVERTED_STATUSES = new Set(['pending', 'awaiting_sell', 'sell_failed', 'filled'])
 
 /** Placement-intent actions written by the Simple DCA engine. */
-export const DCA_PLACEMENT_ACTIONS = Object.freeze(['dca_buy', 'dca_sell_retry', 'dca_consolidate', 'fibonacci_sell'])
+const DCA_PLACEMENT_ACTIONS = Object.freeze(['dca_buy', 'dca_sell_retry', 'dca_consolidate', 'fibonacci_sell'])
 
 /**
  * Count a Simple DCA state's unconverted records.

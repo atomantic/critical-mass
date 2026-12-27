@@ -312,6 +312,51 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     expect(place().disabled).toBe(false)
   })
 
+  it('shows consistent range hints and validation errors for blank, out-of-range, and invalid-enum inputs', async () => {
+    await openPanel()
+    const athDrop = screen.getByLabelText('ATH Drop %')
+    const minSpacing = screen.getByLabelText('Min Spacing %')
+    const maxBuys = screen.getByLabelText('Max Cycle Buys')
+
+    expect(document.getElementById(`${athDrop.id}-hint`)?.textContent).toBe('Range: above 0, up to 99.9')
+    expect(document.getElementById(`${minSpacing.id}-hint`)?.textContent).toBe('Range: 0.01 or more, up to 5')
+    expect(document.getElementById(`${maxBuys.id}-hint`)?.textContent).toBe('Range: 1 or more')
+
+    change('ATH Drop %', '   ')
+    change('Min Spacing %', '6')
+    change('Max Cycle Buys', '0')
+    expect(document.getElementById(`${athDrop.id}-error`)?.textContent).toBe('Must be above 0, up to 99.9.')
+    expect(document.getElementById(`${minSpacing.id}-error`)?.textContent).toBe('Must be 0.01 or more, up to 5.')
+    expect(document.getElementById(`${maxBuys.id}-error`)?.textContent).toBe('Must be 1 or more.')
+    expect(button('Preview Draft').disabled).toBe(true)
+    expect(button('Save').disabled).toBe(true)
+
+    change('ATH Drop %', '80')
+    change('Min Spacing %', '0.5')
+    expect(button('Preview Draft').disabled).toBe(true)
+    expect(button('Save').disabled).toBe(true)
+
+    change('Max Cycle Buys', '25')
+    expect(document.getElementById(`${maxBuys.id}-error`)).toBeNull()
+    expect(button('Preview Draft').disabled).toBe(false)
+    expect(button('Save').disabled).toBe(false)
+  })
+
+  it('rejects an invalid enum option and blocks preview and save until a valid option is chosen', async () => {
+    const config = {
+      ladderMaxAthDropPct: 80, ladderSpacingMode: 'bogus', ladderSizeMode: 'fibonacci',
+      ladderMinSpacingPct: 0.5, maxCycleBuys: 10,
+    }
+    const status = { isRunning: true, entryMode: 'ladder', config: { entryMode: 'ladder' } }
+    mockApi({ [readPreview]: () => preview(1) })
+    await act(async () => { render(<LadderWithToasts config={config} status={status} />) })
+    await act(async () => { click('Rebuild Ladder') })
+
+    const spacing = screen.getByLabelText('Spacing Mode')
+    expect(document.getElementById(`${spacing.id}-error`)?.textContent).toBe('Select a valid option.')
+    expect(button('Refresh Preview').disabled).toBe(true)
+  })
+
   it('shows the rungs Max Cycle Buys drops and lets it be raised inline', async () => {
     const { routes, calls } = await openPanel()
     routes[readPreview] = { success: true, preview: { ...preview(10).preview, trim: { builtCount: 30, reason: 'cycle_buys', cycleBuys: 40, maxCycleBuys: 50 } } }

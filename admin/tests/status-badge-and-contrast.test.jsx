@@ -28,6 +28,12 @@ const REQUIRED_TONES = [
   'indigo',
   'warning',
   'cyan',
+  'harvest',
+  'caution',
+  'trend',
+  'healthy',
+  'degraded',
+  'stale',
 ]
 
 // Exact sRGB WCAG 2.2 relative luminance and contrast helpers.

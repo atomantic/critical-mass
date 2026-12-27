@@ -15,6 +15,21 @@ import { formatQuotePrice, isUsdQuote } from '../../utils/format.mjs'
 function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, priceDecimals = 2, quoteCurrency = 'USD' }) {
   if (!tp) return null
   const close = () => setTp(null)
+  const pctVal = parseFloat(tp.inputValue)
+  const pctInvalid = !tp.inputValue || !Number.isFinite(pctVal) || pctVal <= 0
+  const pctDisabled = busy || pctInvalid
+  const pctError = pctInvalid ? 'Enter a percentage greater than 0.' : ''
+
+  const minPrice = tp.avgPrice || 0
+  const priceVal = parseFloat(tp.priceValue)
+  const priceInvalid = !tp.priceValue || !Number.isFinite(priceVal) || priceVal <= minPrice
+  const priceDisabled = busy || priceInvalid
+  const priceError = priceInvalid
+    ? (tp.avgPrice
+      ? `Enter a price above average cost (${formatQuotePrice(tp.avgPrice, quoteCurrency)}).`
+      : 'Enter a price greater than 0.')
+    : ''
+
   return (
     <ModalDialog
       onClose={close}
@@ -31,6 +46,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           aria-pressed={tp.mode === 'pct'}
           variant={tp.mode === 'pct' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'pct' }))}
+          disabled={busy}
         >
           Percentage
         </Button>
@@ -38,6 +54,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           aria-pressed={tp.mode === 'price'}
           variant={tp.mode === 'price' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'price' }))}
+          disabled={busy}
         >
           Limit Price
         </Button>
@@ -49,10 +66,12 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
             <input
               id="tp-edit-pct-input"
               type="number"
-              step="0.01"
-              min="0.01"
-              max="50"
-              className={`${inputClassName('standard')} flex-1 font-mono`}
+              step="any"
+              min="0"
+              disabled={busy}
+              aria-invalid={pctInvalid || undefined}
+              aria-describedby={pctInvalid ? 'tp-edit-pct-error' : undefined}
+              className={`${inputClassName('standard')} flex-1 font-mono disabled:opacity-50 disabled:cursor-not-allowed`}
               value={tp.inputValue}
               onChange={(e) => {
                 const value = e.target.value
@@ -62,17 +81,20 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                   : tp.priceValue
                 setTp(prev => ({ ...prev, inputValue: value, priceValue: newPrice }))
               }}
-              onKeyDown={(e) => e.key === 'Enter' && onSubmit('pct')}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !pctDisabled) onSubmit('pct') }}
               data-dialog-initial-focus
               autoFocus
             />
             <span className="text-gray-400 text-sm">%</span>
           </div>
+          {pctError && (
+            <p id="tp-edit-pct-error" className="text-red-400 text-xs mt-1">{pctError}</p>
+          )}
           {tp.currentTpPct && (
             <p className="text-gray-400 text-xs mt-1">Current: {tp.currentTpPct}%</p>
           )}
-          {tp.avgPrice && tp.inputValue && !isNaN(parseFloat(tp.inputValue)) && (
-            <p className="text-gray-400 text-xs mt-0.5">= {formatQuotePrice(Number((tp.avgPrice * (1 + parseFloat(tp.inputValue) / 100)).toFixed(priceDecimals)), quoteCurrency)}</p>
+          {tp.avgPrice && tp.inputValue && !isNaN(pctVal) && !pctInvalid && (
+            <p className="text-gray-400 text-xs mt-0.5">= {formatQuotePrice(Number((tp.avgPrice * (1 + pctVal / 100)).toFixed(priceDecimals)), quoteCurrency)}</p>
           )}
         </div>
       ) : (
@@ -85,7 +107,10 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
               type="number"
               step="any"
               min="0"
-              className={`${inputClassName('standard')} flex-1 font-mono`}
+              disabled={busy}
+              aria-invalid={priceInvalid || undefined}
+              aria-describedby={priceInvalid ? 'tp-edit-price-error' : undefined}
+              className={`${inputClassName('standard')} flex-1 font-mono disabled:opacity-50 disabled:cursor-not-allowed`}
               value={tp.priceValue}
               onChange={(e) => {
                 const value = e.target.value
@@ -95,16 +120,19 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                   : tp.inputValue
                 setTp(prev => ({ ...prev, priceValue: value, inputValue: newPct }))
               }}
-              onKeyDown={(e) => e.key === 'Enter' && onSubmit('price')}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !priceDisabled) onSubmit('price') }}
               data-dialog-initial-focus
               autoFocus
             />
           </div>
+          {priceError && (
+            <p id="tp-edit-price-error" className="text-red-400 text-xs mt-1">{priceError}</p>
+          )}
           {tp.currentPrice && (
             <p className="text-gray-400 text-xs mt-1">Current: {formatQuotePrice(tp.currentPrice, quoteCurrency)}</p>
           )}
-          {tp.avgPrice && tp.priceValue && !isNaN(parseFloat(tp.priceValue)) && parseFloat(tp.priceValue) > tp.avgPrice && (
-            <p className="text-gray-400 text-xs mt-0.5">= {(((parseFloat(tp.priceValue) - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)}% above avg cost</p>
+          {tp.avgPrice && tp.priceValue && !isNaN(priceVal) && priceVal > tp.avgPrice && (
+            <p className="text-gray-400 text-xs mt-0.5">= {(((priceVal - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)}% above avg cost</p>
           )}
           {tp.avgPrice && (
             <p className="text-gray-400 text-xs mt-0.5">Avg cost: {formatQuotePrice(tp.avgPrice, quoteCurrency)}</p>
@@ -117,6 +145,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
         labelClassName="text-xs"
         hint="Off: the sell rests just above the market and pays the maker fee. On: it sells immediately and pays the taker fee."
         checked={tp.sellNow === true}
+        disabled={busy}
         onChange={(checked) => setTp(prev => ({ ...prev, sellNow: checked }))}
       />
       {tp.targetMode === 'manual' && (
@@ -138,14 +167,16 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
         {tp.mode === 'pct' ? (
           <Button variant="accent"
             onClick={() => onSubmit('pct')}
-            disabled={busy || !tp.inputValue || parseFloat(tp.inputValue) <= 0}
+            disabled={pctDisabled}
+            aria-describedby={pctInvalid ? 'tp-edit-pct-error' : undefined}
           >
             {busy ? 'Placing...' : 'Set TP%'}
           </Button>
         ) : (
           <Button variant="accent"
             onClick={() => onSubmit('price')}
-            disabled={busy || !tp.priceValue || parseFloat(tp.priceValue) <= (tp.avgPrice || 0)}
+            disabled={priceDisabled}
+            aria-describedby={priceInvalid ? 'tp-edit-price-error' : undefined}
           >
             {busy ? 'Placing...' : 'Set Price'}
           </Button>

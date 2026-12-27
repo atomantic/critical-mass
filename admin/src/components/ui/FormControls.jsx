@@ -55,9 +55,13 @@ export function FormFieldset({
   const baseClass = variant === 'card'
     ? joinClasses('min-w-0 rounded-sm border [&>*:not(legend)]:clear-both', padding)
     : 'min-w-0 border-0 p-0'
-  const baseLegendClass = variant === 'card'
-    ? 'float-left w-full p-0 mb-2 text-xs font-medium'
-    : 'w-full p-0 text-sm font-medium text-gray-400'
+  const legendTokens = legendClassName.trim().split(/\s+/).filter(Boolean)
+  const isVisuallyHidden = legendTokens.includes('sr-only') && !legendTokens.some(token => token.endsWith('not-sr-only'))
+  const baseLegendClass = isVisuallyHidden
+    ? ''
+    : variant === 'card'
+      ? 'float-left w-full p-0 mb-2 text-xs font-medium'
+      : 'w-full p-0 text-sm font-medium text-gray-400'
   return (
     <fieldset className={joinClasses(baseClass, className)} {...fieldsetProps}>
       <legend className={joinClasses(baseLegendClass, legendClassName)}>{legend}</legend>
@@ -120,6 +124,8 @@ export function FormInput({
   const numeric = type === 'number' && !rawNumber
   const Control = multiline ? 'textarea' : numeric ? NumberInput : 'input'
   const decimalText = numeric && density === 'compact'
+  const resizeClass = multiline && !/\bresize-/.test(controlClassName) ? 'resize-y' : ''
+  const defaultRows = multiline && inputProps.rows == null ? 4 : undefined
   const describedBy = numeric
     ? joinIds(ariaDescribedBy, hint && hintId)
     : joinIds(ariaDescribedBy, hint && hintId, error && errorId)
@@ -131,12 +137,13 @@ export function FormInput({
         name={name}
         type={multiline ? undefined : decimalText ? 'text' : type}
         inputMode={decimalText ? 'decimal' : undefined}
+        rows={defaultRows}
         aria-describedby={describedBy}
         aria-invalid={error ? true : ariaInvalid}
         value={value ?? ''}
         readOnly={readOnly}
         onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
-        className={joinClasses('w-full', inputClassName(density), controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
+        className={joinClasses('w-full', inputClassName(density), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
         {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
         {...inputProps}
       />

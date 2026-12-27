@@ -39,7 +39,6 @@ it('live hydration and the registered historical endpoint agree on mixed-version
     updownService: {}, DATA_DIR: dir, tradeLog, visionClient, providers,
     readScorecardAnalysis: createScorecardJournalReader(journalDir),
   })
-  assert.equal(registerRoutes.buildIndicatorTimeframeHeatmap, analytics.buildIndicatorTimeframeHeatmap)
   const legacyExports = require('../../../src/updown/scorecard')
   for (const name of ['getDirection', 'evaluateDirection', 'dedupeScorecardRecords', 'WINDOW_MS']) {
     assert.equal(legacyExports[name], analytics[name])

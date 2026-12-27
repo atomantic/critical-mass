@@ -14,7 +14,7 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { DurationInput, FormCheckbox, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -91,9 +91,9 @@ function SentinelSettings({
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="text-lg font-semibold text-white">Sentinel Settings</h2>
         {dirty && (
-          <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+          <StatusBadge tone="warning" appearance="soft" size="pill">
             Modified
-          </span>
+          </StatusBadge>
         )}
       </div>
       <form onSubmit={handleSubmit}>
@@ -118,7 +118,7 @@ function SentinelSettings({
               value={draft.maxAlerts}
               onChange={value => onEdit('maxAlerts', value)}
             />
-            <FormCheckbox
+            <ToggleSwitch
               label="AI Classification"
               checked={draft.aiEnabled}
               onChange={checked => onEdit('aiEnabled', checked)}
@@ -149,7 +149,7 @@ function SentinelSettings({
                 <FormInput
                   key={severity}
                   label={label}
-                  multiline rows={3}
+                  multiline rows={4}
                   value={draft[severity]}
                   onChange={value => onEdit(severity, value)}
                 />
@@ -479,14 +479,22 @@ function SentinelDashboardContent() {
           connectionState={connected ? 'live' : 'offline'}
           actionsClassName="ml-auto"
           actions={<>
-            <Button
-              onClick={handleForcePoll}
-              disabled={polling || !serviceEnabled}
-              title={serviceEnabled ? undefined : 'Enable the service first'}
-              variant="primary" size="compact" touchTarget="always" className="shrink-0"
-            >
-              {polling ? 'Polling...' : 'Force Poll'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={handleForcePoll}
+                disabled={polling || !serviceEnabled}
+                title={serviceEnabled ? undefined : 'Enable the service first'}
+                aria-describedby={!serviceEnabled ? 'sentinel-force-poll-hint' : undefined}
+                variant="primary" size="compact" touchTarget="always" className="shrink-0"
+              >
+                {polling ? 'Polling...' : 'Force Poll'}
+              </Button>
+              {!serviceEnabled && (
+                <span id="sentinel-force-poll-hint" className="text-xs text-gray-400">
+                  Enable the service first
+                </span>
+              )}
+            </div>
             <Button
               onClick={toggleEnabled}
               disabled={!status?.config || configWriteBlocked || serviceBusy}
@@ -497,7 +505,7 @@ function SentinelDashboardContent() {
           </>}
         >
           {status && (
-            <div className="text-sm text-gray-400 space-x-4">
+            <div className="text-sm text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
               <span>Polls: {status.pollCount || 0}</span>
               <span>Alerts: {status.totalAlerts || 0}</span>
               <span>Active: {status.activeAlerts || 0}</span>
@@ -507,9 +515,9 @@ function SentinelDashboardContent() {
           )}
 
           {(status?.feedState === 'unavailable' || status?.feedState === 'degraded') && (
-            <span className={`text-sm px-2 py-0.5 rounded-sm ${status.feedState === 'unavailable' ? 'bg-red-900 text-red-200' : 'bg-yellow-900 text-yellow-200'}`}>
+            <StatusBadge tone={status.feedState === 'unavailable' ? 'closed' : 'degraded'} appearance="soft">
               {status.feedState === 'unavailable' ? 'Feeds unavailable' : 'Feeds degraded'}: {status.failedFeeds}/{status.enabledFeeds} failed
-            </span>
+            </StatusBadge>
           )}
         </ServiceStatusBar>
         {statusError && (
@@ -591,7 +599,11 @@ function SentinelDashboardContent() {
               !alertsError && <LoadingState className="text-center py-8" />
             ) : alerts.length === 0 ? (
               allAlerts.length > 0 ? (
-                <EmptyState title={`No ${filter} alerts.`} />
+                <EmptyState
+                  title={`No ${filter} alerts.`}
+                  actionLabel="Show all alerts"
+                  onAction={() => setFilter('all')}
+                />
               ) : feeds.length === 0 ? (
                 <EmptyState
                   title="No alerts yet"
@@ -687,25 +699,29 @@ function SentinelDashboardContent() {
           {/* Feed Configuration */}
           <Card>
             <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
-            <div className="space-y-2 mb-4">
-              {(status?.config?.feeds || []).map((feed, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-                  <ToggleSwitch
-                    label={`Enable ${feed.name} feed`}
-                    hideLabel
-                    checked={feed.enabled}
-                    onChange={() => handleToggleFeed(i)}
-                    disabled={configWriteBlocked}
-                  />
-                  <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
-                  {failedFeeds.get(feed.name) && (
-                    <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
-                  )}
-                  <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
-                  <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
-                </div>
-              ))}
-            </div>
+            {!status && !statusError ? (
+              <LoadingState variant="list" rows={2} message="Loading RSS feeds..." className="mb-4" />
+            ) : (
+              <div className="space-y-2 mb-4">
+                {(status?.config?.feeds || []).map((feed, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
+                    <ToggleSwitch
+                      label={`Enable ${feed.name} feed`}
+                      hideLabel
+                      checked={feed.enabled}
+                      onChange={() => handleToggleFeed(i)}
+                      disabled={configWriteBlocked}
+                    />
+                    <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
+                    {failedFeeds.get(feed.name) && (
+                      <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
+                    )}
+                    <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
+                    <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
+                  </div>
+                ))}
+              </div>
+            )}
             <form
               className="flex flex-col sm:flex-row sm:items-end gap-2"
               onSubmit={e => { e.preventDefault(); handleAddFeed() }}
@@ -736,7 +752,7 @@ function SentinelDashboardContent() {
             </form>
           </Card>
 
-          {settingsDraftState && (
+          {settingsDraftState ? (
             <SentinelSettings
               draft={settingsDraftState}
               saved={savedSettings}
@@ -751,7 +767,22 @@ function SentinelDashboardContent() {
               aiLastErrorAt={status.aiLastErrorAt}
               aiLastSuccessAt={status.aiLastSuccessAt}
             />
-          )}
+          ) : !status && !statusError ? (
+            <Card as="section" role="status" aria-label="Loading sentinel settings">
+              <span className="sr-only">Loading sentinel settings...</span>
+              <div aria-hidden="true" className="space-y-4">
+                <div className="h-5 w-40 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {Array.from({ length: 4 }, (_, index) => (
+                    <div key={index} className="space-y-2">
+                      <div className="h-3 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Card>
+          ) : null}
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useVisibleInterval } from './useVisibleInterval'
 
 // Maximum data retention (1 hour in milliseconds) - matches server-side buffer and timeline display
 export const MAX_RETENTION_MS = 60 * 60 * 1000
@@ -177,56 +178,39 @@ export function useChartDataBuffer(status) {
   }, [status])
 
   // Periodic flush: trim + copy changed refs into state independently
-  useEffect(() => {
-    const flush = () => {
-      const prevPrice = priceRef.current
-      const nextPrice = trimOldData(prevPrice)
-      if (priceDirtyRef.current || nextPrice !== prevPrice) {
-        priceDirtyRef.current = false
-        priceRef.current = nextPrice
-        setPriceHistory([...nextPrice])
-      }
-
-      const prevAtr = atrRef.current
-      const nextAtr = trimOldData(prevAtr)
-      if (atrDirtyRef.current || nextAtr !== prevAtr) {
-        atrDirtyRef.current = false
-        atrRef.current = nextAtr
-        setAtrHistory([...nextAtr])
-      }
-
-      const prevRegime = regimeRef.current
-      const nextRegime = trimOldData(prevRegime)
-      if (regimeDirtyRef.current || nextRegime !== prevRegime) {
-        regimeDirtyRef.current = false
-        regimeRef.current = nextRegime
-        setRegimeHistory([...nextRegime])
-      }
+  const flush = useCallback(() => {
+    const prevPrice = priceRef.current
+    const nextPrice = trimOldData(prevPrice)
+    if (priceDirtyRef.current || nextPrice !== prevPrice) {
+      priceDirtyRef.current = false
+      priceRef.current = nextPrice
+      setPriceHistory([...nextPrice])
     }
 
-    // Flush immediately on mount (in case cache was loaded)
-    flush()
-    // Pause the flush timer while the tab is hidden; flush once on return.
-    let interval = null
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        clearInterval(interval)
-        interval = null
-        return
-      }
-      flush()
-      if (interval == null) {
-        // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: batches already-received ticks
-        interval = setInterval(flush, FLUSH_INTERVAL_MS)
-      }
+    const prevAtr = atrRef.current
+    const nextAtr = trimOldData(prevAtr)
+    if (atrDirtyRef.current || nextAtr !== prevAtr) {
+      atrDirtyRef.current = false
+      atrRef.current = nextAtr
+      setAtrHistory([...nextAtr])
     }
-    onVisibility()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      clearInterval(interval)
-      document.removeEventListener('visibilitychange', onVisibility)
+
+    const prevRegime = regimeRef.current
+    const nextRegime = trimOldData(prevRegime)
+    if (regimeDirtyRef.current || nextRegime !== prevRegime) {
+      regimeDirtyRef.current = false
+      regimeRef.current = nextRegime
+      setRegimeHistory([...nextRegime])
     }
   }, [trimOldData])
+
+  // Flush immediately on mount (in case cache was loaded, even when tab starts hidden)
+  useEffect(() => {
+    flush()
+  }, [flush])
+
+  // Pause the flush timer while the tab is hidden; flush once on return.
+  useVisibleInterval(flush, FLUSH_INTERVAL_MS)
 
   // Clear all data
   const clearData = useCallback(() => {
