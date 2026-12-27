@@ -107,6 +107,19 @@ describe('disclosure cards', () => {
     expect(fetch.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false)
   })
 
+  it('explains that the Long-Term Bias group has no effect while Long-Term Bias is off', async () => {
+    const notice = /Long-Term Bias is off, so the other settings in this group have no effect/
+    await mount({ macroEnabled: true, longTermBiasEnabled: false })
+    expect(screen.getByText(notice)).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Long-Term Bias'))
+    expect(screen.queryByText(notice)).toBeNull()
+  })
+
+  it('shows no Long-Term Bias notice while Long-Term Bias is on', async () => {
+    await mount({ macroEnabled: true, longTermBiasEnabled: true })
+    expect(screen.queryByText(/Long-Term Bias is off/)).toBeNull()
+  })
+
   it('makes Product ID read-only for an existing fund', async () => {
     await mount()
     const input = screen.getByLabelText('Product ID')
