@@ -17,7 +17,7 @@ import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import InfoTooltip from '../ui/InfoTooltip'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef, useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -33,7 +33,12 @@ const ROOM = 'arbitrage'
 // rendering the old table.
 const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
-const EVENTS = ['arbitrage:status', 'arbitrage:alert']
+const ALERT_RELOAD_CONCURRENCY = 4
+const MONITOR_EVENTS = ['arbitrage:status']
+const ALERT_EVENTS = ['arbitrage:alert']
+const alertPageUrl = (offset = 0) => offset
+  ? `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}&offset=${offset}`
+  : `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}`
 
 const fmtPrice = (value) => Number.isFinite(value)
   ? value.toLocaleString('en-US', { maximumFractionDigits: value >= 100 ? 2 : 6 })
@@ -77,35 +82,82 @@ const SETTINGS_FIELDS = [
 ]
 
 async function readAlertPages(options, pageCount) {
-  const alertsById = new Map()
-  let total = 0
-  let offset = 0
-  for (let page = 0; page < pageCount; page++) {
-    const url = `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}`
-    const result = await apiGet(offset ? `${url}&offset=${offset}` : url, options)
-    if (!result.ok) return result
-    const items = Array.isArray(result.data?.items) ? result.data.items : []
-    total = result.data?.total ?? items.length
-    for (const alert of items) alertsById.set(alert.id, alert)
-    offset += items.length
-    if (!items.length || offset >= total) break
+  const first = await apiGet(alertPageUrl(0), options)
+  if (!first.ok) return first
+  const firstItems = Array.isArray(first.data?.items) ? first.data.items : []
+  const total = first.data?.total ?? firstItems.length
+  const pageSize = firstItems.length
+  const targetPages = pageSize > 0
+    ? Math.min(pageCount, Math.ceil(total / pageSize))
+    : 1
+
+  const pages = [firstItems]
+  if (targetPages > 1) {
+    const offsets = []
+    for (let page = 1; page < targetPages; page++) {
+      const offset = page * pageSize
+      if (offset >= total) break
+      offsets.push(offset)
+    }
+    if (offsets.length > 0) {
+      const results = new Array(offsets.length)
+      let nextIndex = 0
+      let failure = null
+      const worker = async () => {
+        while (!failure && !options?.signal?.aborted) {
+          const index = nextIndex
+          if (index >= offsets.length) break
+          nextIndex += 1
+          const result = await apiGet(alertPageUrl(offsets[index]), options)
+          if (!result.ok) {
+            if (!failure) failure = result
+            return
+          }
+          results[index] = Array.isArray(result.data?.items) ? result.data.items : []
+        }
+      }
+      const workers = Array.from(
+        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
+        worker,
+      )
+      await Promise.all(workers)
+      if (failure) return failure
+      if (options?.signal?.aborted) {
+        const error = new Error('Aborted')
+        error.name = 'AbortError'
+        throw error
+      }
+      for (const items of results) {
+        if (items) pages.push(items)
+      }
+    }
   }
-  return { ok: true, data: { alerts: [...alertsById.values()], alertTotal: total } }
+
+  const alertsById = new Map()
+  for (const items of pages) {
+    for (const alert of items) alertsById.set(alert.id, alert)
+  }
+  return {
+    ok: true,
+    data: {
+      alerts: [...alertsById.values()],
+      alertTotal: total,
+      loadedPages: Math.max(1, targetPages),
+    },
+  }
 }
 
-async function readMonitor(options, pageCount) {
-  const [status, snapshot, alerts] = await Promise.all([
+async function readMonitor(options) {
+  const [status, snapshot] = await Promise.all([
     apiGet('/api/arbitrage/status', options),
     apiGet('/api/arbitrage/snapshot', options),
-    readAlertPages(options, pageCount),
   ])
   return {
-    ok: status.ok && snapshot.ok && alerts.ok,
-    error: alerts.error,
+    ok: status.ok && snapshot.ok,
+    error: status.error || snapshot.error,
     data: {
       status: status.data,
       snapshot: snapshot.data,
-      ...alerts.data,
     },
   }
 }
@@ -391,21 +443,114 @@ export default function ArbitrageDashboard() {
   const [touched, setTouched] = useState(() => new Set())
   const [attemptedSave, setAttemptedSave] = useState(false)
 
-  // Refresh the loaded window together because new alerts can shift offset boundaries.
-  const [alertPages, setAlertPages] = useState(1)
-  const { data, error: loadError, loading, reload: refresh, setData } = useOwnedResource(
-    options => readMonitor(options, alertPages),
+  const alertPagesRef = useRef(1)
+  const alertsReloadEpochRef = useRef(0)
+  const loadMoreControllerRef = useRef(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const cancelLoadMore = () => {
+    alertsReloadEpochRef.current += 1
+    if (loadMoreControllerRef.current) {
+      loadMoreControllerRef.current.abort()
+      loadMoreControllerRef.current = null
+      setLoadingMore(false)
+    }
+  }
+
+  const {
+    data: monitorData,
+    error: monitorError,
+    loading: monitorLoading,
+    reload: reloadMonitor,
+    setData: setMonitorData,
+  } = useOwnedResource(
+    readMonitor,
     {
-      key: ROOM,
-      refreshKey: alertPages,
-      events: EVENTS,
+      key: `${ROOM}:monitor`,
+      events: MONITOR_EVENTS,
       rooms: [ROOM],
       minIntervalMs: 2000,
       errorMessage: 'Could not load the arbitrage monitor.',
       onData: monitor => { confirmedConfig.current = monitor.status?.config },
     },
   )
-  const { status, snapshot, alerts, alertTotal } = data ?? {}
+  const { status, snapshot } = monitorData ?? {}
+
+  const {
+    data: alertsData,
+    error: alertsError,
+    loading: alertsLoading,
+    reload: reloadAlerts,
+    setData: setAlertsData,
+  } = useOwnedResource(
+    options => {
+      cancelLoadMore()
+      return readAlertPages(options, alertPagesRef.current)
+    },
+    {
+      key: `${ROOM}:alerts`,
+      enabled: activeTab === 'monitor',
+      events: ALERT_EVENTS,
+      rooms: [ROOM],
+      minIntervalMs: 2000,
+      errorMessage: 'Could not load arbitrage alerts.',
+      onData: result => {
+        if (result?.loadedPages) alertPagesRef.current = result.loadedPages
+      },
+    },
+  )
+  const { alerts, alertTotal } = alertsData ?? {}
+
+  useEffect(() => {
+    if (activeTab !== 'monitor') cancelLoadMore()
+  }, [activeTab])
+  useEffect(() => () => {
+    loadMoreControllerRef.current?.abort()
+    loadMoreControllerRef.current = null
+  }, [])
+
+  const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
+  const refreshAll = () => Promise.all([reloadMonitor(), reloadAlerts()])
+  const retryLoad = () => Promise.all([
+    monitorError ? reloadMonitor() : Promise.resolve(null),
+    alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
+  ])
+
+  const loadMoreAlerts = async () => {
+    if (loadMoreControllerRef.current || !alerts) return
+    const controller = new AbortController()
+    loadMoreControllerRef.current = controller
+    const epoch = alertsReloadEpochRef.current
+    setLoadingMore(true)
+    try {
+      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal })
+      if (loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
+      if (!result.ok) {
+        notify('error', formatMutationFailure(result, 'Could not load more alerts'))
+        return
+      }
+      const items = Array.isArray(result.data?.items) ? result.data.items : []
+      setAlertsData(prev => {
+        const merged = new Map()
+        for (const alert of (prev?.alerts || [])) merged.set(alert.id, alert)
+        for (const alert of items) merged.set(alert.id, alert)
+        return {
+          alerts: [...merged.values()],
+          alertTotal: result.data?.total ?? merged.size,
+        }
+      })
+      if (items.length > 0) alertPagesRef.current += 1
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        notify('error', error?.message || 'Could not load more alerts')
+      }
+    } finally {
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null
+        setLoadingMore(false)
+      }
+    }
+  }
 
   const config = status?.config
   const saveConfig = async updates => {
@@ -419,8 +564,8 @@ export default function ArbitrageDashboard() {
       if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
       setConfigWarning(result.data.warning || null)
       confirmedConfig.current = confirmed
-      setData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
-      await refresh()
+      setMonitorData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
+      await reloadMonitor()
       return confirmedConfig.current ?? confirmed
     } finally {
       configWriteActive.current = false
@@ -442,7 +587,7 @@ export default function ArbitrageDashboard() {
     try {
       const result = await apiPost('/api/arbitrage/poll')
       if (!result.ok) notify('error', formatMutationFailure(result, 'Poll failed'))
-      await refresh()
+      await refreshAll()
     } finally {
       setPolling(false)
     }
@@ -457,7 +602,7 @@ export default function ArbitrageDashboard() {
     try {
       const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
       if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
-      await refresh()
+      await refreshAll()
     } finally {
       setDismissingIds(prev => {
         if (!prev.has(id)) return prev
@@ -480,8 +625,9 @@ export default function ArbitrageDashboard() {
         setClearHistoryError(message)
         return
       }
+      alertPagesRef.current = 1
       setClearHistoryOpen(false)
-      await refresh()
+      await refreshAll()
     } finally {
       clearingHistoryRef.current = false
       setClearingHistory(false)
@@ -581,7 +727,9 @@ export default function ArbitrageDashboard() {
   const openDislocations = openAlerts.filter(a => a.type === 'dislocation')
   const history = visible.filter(a => a.status !== 'open')
   const enabled = Boolean(config?.enabled)
-  const openOpportunityCount = alerts ? openOpportunities.length : (status?.openOpportunities || 0)
+  const openOpportunityCount = activeTab === 'monitor' && alerts
+    ? openOpportunities.length
+    : (status?.openOpportunities ?? (alerts ? openOpportunities.length : 0))
   const arbitrageTabs = [
     {
       id: 'monitor',
@@ -619,13 +767,13 @@ export default function ArbitrageDashboard() {
       {configWarning && <StatusAlert tone="warning" variant="inline">{configWarning}</StatusAlert>}
 
       {loadError && (
-        <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={refresh} touchTarget="always" size="compact" />
+        <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={retryLoad} touchTarget="always" size="compact" />
       )}
 
       <Card>
         <ServiceStatusBar
-          serviceState={!status ? (loadError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}
-          serviceLabel={!status ? (loadError ? 'Unavailable' : 'Loading') : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
+          serviceState={!status ? (monitorError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}
+          serviceLabel={!status ? (monitorError ? 'Unavailable' : 'Loading') : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
           connectionState={connected ? 'live' : 'offline'}
           actionsClassName="ml-auto"
           actions={<>
@@ -644,7 +792,7 @@ export default function ArbitrageDashboard() {
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
               {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
-          ) : !loadError ? (
+          ) : !monitorError ? (
             <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
               <div className="h-4 w-16 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
               <div className="h-4 w-20 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
@@ -672,14 +820,14 @@ export default function ArbitrageDashboard() {
         >
           <section className="space-y-3">
             <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
-            {!alerts && !loadError && <LoadingState variant="card" message="Loading open opportunities..." />}
+            {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
             {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
             {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
           </section>
 
           <section className="space-y-3">
             <h2 className="text-lg font-semibold text-white">Venues</h2>
-            {!status && !loadError ? (
+            {!status && !monitorError ? (
               <div role="status" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 <span className="sr-only">Loading venues...</span>
                 {Array.from({ length: 4 }, (_, index) => (
@@ -730,14 +878,14 @@ export default function ArbitrageDashboard() {
               <h2 className="text-lg font-semibold text-white">History</h2>
               {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
             </div>
-            {!alerts && !loadError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
+            {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
             {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
             {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
             {alerts && alertTotal > alerts.length && (
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
-                <Button variant="quiet" size="xs" touchTarget="always" loading={loading}
-                  onClick={() => loadError ? refresh() : setAlertPages(count => count + 1)}>
+                <Button variant="quiet" size="xs" touchTarget="always" loading={loadingMore || alertsLoading}
+                  onClick={() => alertsError ? reloadAlerts() : loadMoreAlerts()}>
                   Load more
                 </Button>
               </div>
@@ -840,13 +988,13 @@ export default function ArbitrageDashboard() {
                   <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={configWriting} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
                     onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
                 </>
-              ) : loadError ? (
+              ) : monitorError ? (
                 <RetryBanner
                   variant="inline"
                   className="justify-between"
-                  message={`Could not load alert settings: ${loadError}`}
-                  onRetry={refresh}
-                  retrying={loading}
+                  message={`Could not load alert settings: ${monitorError}`}
+                  onRetry={reloadMonitor}
+                  retrying={monitorLoading}
                   touchTarget="always"
                   size="compact"
                 />
