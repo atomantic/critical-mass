@@ -149,6 +149,14 @@ describe('removing the last quote', () => {
     fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
     await waitFor(() => expect(onRecorded).toHaveBeenCalled())
     expect(api.del).toHaveBeenCalledWith('/api/updown/app-quotes/123')
+    expect(screen.getByRole('status').textContent).toBe('Last quote removed')
+  })
+  it('announces no removal when it fails', async () => {
+    api.del.mockResolvedValue(bad('a newer quote was recorded'))
+    render(<AppQuoteForm last={last} onRecorded={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+    await screen.findByRole('alert')
+    expect(screen.getByRole('status').textContent).toBe('')
   })
   it('shows why it could not be removed', async () => {
     api.del.mockResolvedValue(bad('a newer quote was recorded'))

@@ -1,6 +1,7 @@
 import { formatUsd } from '../../utils/format.mjs'
 import { memo, useCallback, useState } from 'react'
 import Button from '../ui/Button'
+import ConfirmDialog from '../ui/ConfirmDialog'
 import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
@@ -17,7 +18,7 @@ const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
 /**
  * Chooses UpDown's price source and reports what the choice left behind: the
  * paper-history mismatch hold, candle seeding, substituted minutes and the last archive.
- * A switch always passes through an inline confirm because it archives the paper history.
+ * A switch always passes through a confirm dialog because it archives the paper history.
  */
 function PriceSourceControl({ status, onSwitched }) {
   const [pending, setPending] = useState(null)
@@ -97,21 +98,19 @@ function PriceSourceControl({ status, onSwitched }) {
       )}
 
       {pending && (
-        <div className="space-y-2 border border-gray-700 rounded-sm p-3">
-          <div>{pending === stateSource
+        <ConfirmDialog
+          title={`Switch price source to ${labelOf(pending)}`}
+          description={pending === stateSource
             ? `Switching back to ${labelOf(pending)} resumes its existing paper history; nothing is archived.`
-            : `Switching archives the scorecard, perp paper book and signal history, then starts them fresh on ${labelOf(pending)}. Your trades, position, contract and app quotes are kept.`}</div>
-          <div className="flex gap-2">
-            <Button onClick={confirmSwitch} disabled={switching} variant="destructive" size="compact" touchTarget="always">
-              {`Switch to ${labelOf(pending)}`}
-            </Button>
-            <Button onClick={() => setPending(null)} disabled={switching} variant="cancel" size="compact" touchTarget="always">
-              Cancel
-            </Button>
-          </div>
-        </div>
+            : `Switching archives the scorecard, perp paper book and signal history, then starts them fresh on ${labelOf(pending)}. Your trades, position, contract and app quotes are kept.`}
+          confirmLabel={`Switch to ${labelOf(pending)}`}
+          variant="danger"
+          busy={switching}
+          error={error}
+          onConfirm={confirmSwitch}
+          onClose={() => setPending(null)}
+        />
       )}
-      {error && <StatusAlert tone="error" variant="inline">{error}</StatusAlert>}
 
       {lastArchive && <div className="text-xs text-gray-400">{archiveLine(lastArchive)}</div>}
     </div>

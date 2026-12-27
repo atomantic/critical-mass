@@ -67,6 +67,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState(null)
+  const [removed, setRemoved] = useState(false)
   const field = (name) => ({
     value: form[name],
     disabled: saving,
@@ -85,6 +86,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
         ...(form.expiry ? { expiry: Date.parse(`${form.expiry}T09:00:00Z`) } : {}),
       })
       setDone(quote)
+      setRemoved(false)
       setForm(EMPTY)
       onRecorded()
     } catch (err) {
@@ -98,10 +100,15 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
     setSaving(true)
     setError('')
     setDone(null)
+    setRemoved(false)
     const res = await apiDelete(`${URL}/${last.recordedAt}`)
     setSaving(false)
-    if (res.ok) onRecorded()
-    else setError(describeMutationFailure(res, 'Could not remove the quote'))
+    if (res.ok) {
+      setRemoved(true)
+      onRecorded()
+    } else {
+      setError(describeMutationFailure(res, 'Could not remove the quote'))
+    }
   }
 
   return (
@@ -121,8 +128,8 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
         <FormInput label="Expiry (blank: this Saturday)" type="date" className="col-span-2" controlClassName="min-w-0" {...field('expiry')} />
         <FormInput label="Captured (blank: now)" type="datetime-local" step="1" className="col-span-2" {...field('captured')} />
         {error && <StatusAlert tone="error" variant="inline" className="col-span-2">{error}</StatusAlert>}
-        <div role="status" className={done ? 'text-gray-200 col-span-2' : 'sr-only'}>
-          {done && `Spread ${formatSpread(done.halfSpread)} a side recorded`}
+        <div role="status" className={done || removed ? 'text-gray-200 col-span-2' : 'sr-only'}>
+          {done ? `Spread ${formatSpread(done.halfSpread)} a side recorded` : removed && 'Last quote removed'}
         </div>
         <Button onClick={save} disabled={saving} variant="primary" size="sm" className="col-span-2">Record quote</Button>
         {last && (

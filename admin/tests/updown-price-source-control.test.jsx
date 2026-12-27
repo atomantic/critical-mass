@@ -115,3 +115,22 @@ it('substitute note renders', async () => {
   render(<PriceSourceControl status={{ ...coinbase, priceSource: 'cryptocom', substitutesLastHour: 7 }} />)
   expect(await screen.findByText('7 of the last 60 minutes used BTC_USD in place of the index')).toBeTruthy()
 })
+
+it('the switch confirmation is a named dialog whose description carries the archive warning', async () => {
+  stubApi()
+  render(<PriceSourceControl status={coinbase} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Crypto.com index' }))
+  const dialog = screen.getByRole('dialog', { name: 'Switch price source to Crypto.com index' })
+  expect(dialog.textContent).toContain('Switching archives the scorecard, perp paper book and signal history')
+})
+
+it('cancel returns focus to the source button it came from and sends no request', async () => {
+  const fetchMock = stubApi({ put: { status: 200, body: {} } })
+  render(<PriceSourceControl status={coinbase} />)
+  const source = await screen.findByRole('button', { name: 'Crypto.com index' })
+  source.focus()
+  fireEvent.click(source)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(document.activeElement).toBe(source))
+  expect(puts(fetchMock)).toHaveLength(0)
+})

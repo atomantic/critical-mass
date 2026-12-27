@@ -26,14 +26,17 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
     ceiling - floor === range && expiry > Date.now()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
 
-  const mutate = async (request, fallback) => {
+  const mutate = async (request, fallback, done) => {
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       const res = await request()
       if (!res.ok) throw new Error(describeMutationFailure(res, fallback))
+      setNotice(done)
       onChange()
     } catch (err) {
       setError(err.message || fallback)
@@ -43,12 +46,13 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   }
   const save = () => mutate(() => apiPut('/api/updown/up-dip/held', {
     floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
-  }), 'Failed to save contract')
-  const clear = () => mutate(() => apiDelete('/api/updown/up-dip/held'), 'Failed to clear contract')
+  }), 'Failed to save contract', 'Contract tracked')
+  const clear = () => mutate(() => apiDelete('/api/updown/up-dip/held'), 'Failed to clear contract', 'Contract cleared')
 
   return (
     <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mt-3 text-xs">
       <div className="text-gray-400 text-2xs mb-1">Your contract</div>
+      <div role="status" className="text-gray-200 text-2xs mb-1">{notice}</div>
       {error && <StatusAlert tone="error" variant="inline" className="mb-1">{error}</StatusAlert>}
       {held ? (
         <div data-testid="up-dip-held">
