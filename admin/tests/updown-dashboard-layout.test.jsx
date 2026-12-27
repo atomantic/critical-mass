@@ -1,19 +1,33 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
-const socket = vi.hoisted(() => ({ signal: null, tick: null }))
+const socket = vi.hoisted(() => ({ signal: null, tick: null, indicators: null, tickListeners: new Set(), indicatorListeners: new Set() }))
 const subscribeTicks = callback => {
+  socket.tickListeners.add(callback)
   if (socket.tick) callback(socket.tick)
-  return () => {}
+  return () => { socket.tickListeners.delete(callback) }
 }
+const subscribeIndicators = callback => {
+  socket.indicatorListeners.add(callback)
+  return () => { socket.indicatorListeners.delete(callback) }
+}
+const getIndicators = () => socket.indicators
 vi.mock('../src/hooks/useUpDownSocket', () => ({
-  useUpDownSocket: () => ({ connected: true, subscribeTicks, indicators: null, signal: socket.signal, scorecard: null }),
+  useUpDownSocket: () => ({
+    connected: true,
+    subscribeTicks,
+    subscribeIndicators,
+    getIndicators,
+    indicators: socket.indicators,
+    signal: socket.signal,
+    scorecard: null,
+  }),
 }))
 const panel = vi.hoisted(() => (name) => ({ default: () => <div data-testid="panel">{name}</div> }))
 vi.mock('../src/components/updown/TimeframeGrid', () => panel('TimeframeGrid'))
@@ -33,9 +47,15 @@ vi.mock('../src/components/updown/UpDipPanel', () => ({
   default: ({ data }) => <div data-testid="panel" data-floor={data?.held?.contract?.floor}>UpDipPanel</div>,
 }))
 
-afterEach(() => { socket.signal = null; socket.tick = null })
+afterEach(() => {
+  socket.signal = null
+  socket.tick = null
+  socket.indicators = null
+  socket.tickListeners.clear()
+  socket.indicatorListeners.clear()
+})
 
-it('mounts every dashboard panel once, in column order, and links to the analysis page', async () => {
+it('defaults to Manual Trading tab with manual panels, hides experimental signals, and switches cleanly to Experimental Signals', async () => {
   mockApi([
     'GET /api/updown/config',
     'GET /api/updown/status',
@@ -44,15 +64,52 @@ it('mounts every dashboard panel once, in column order, and links to the analysi
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
+
+  const manualTab = screen.getByRole('tab', { name: 'Manual Trading' })
+  const signalsTab = screen.getByRole('tab', { name: /Experimental Signals/ })
+  expect(manualTab.getAttribute('aria-selected')).toBe('true')
+  expect(signalsTab.getAttribute('aria-selected')).toBe('false')
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-manual')
+
+  // Default tab shows manual trading tools and hides unproven signal note and experimental panels.
+  expect(screen.queryByRole('note')).toBeNull()
+  const manualOrder = within(screen.getByRole('tabpanel')).getAllByTestId('panel').map(el => el.textContent)
+  expect(manualOrder).toEqual(['TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker'])
+
+  // Switching to Experimental Signals shows the unproven note, SignalBanner, and experimental panels,
+  // while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
+  fireEvent.click(signalsTab)
+  expect(manualTab.getAttribute('aria-selected')).toBe('false')
+  expect(signalsTab.getAttribute('aria-selected')).toBe('true')
+  const signalsPanel = screen.getByRole('tabpanel')
+  expect(signalsPanel.getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  const manualPanel = document.getElementById('updown-tab-panel-manual')
+  expect(manualPanel.hidden).toBe(true)
+  expect(manualPanel.hasAttribute('inert')).toBe(true)
+  expect(screen.queryByText('SecondChart')).toBeNull()
+  expect(screen.queryByText('PriceChart')).toBeNull()
   expect(screen.getByRole('note').textContent).toContain('has not yet proven as good as human intuition')
-  const order = screen.getAllByTestId('panel').map(el => el.textContent)
-  expect(order).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker', 'UpDipPanel'])
+  const signalsOrder = within(signalsPanel).getAllByTestId('panel').map(el => el.textContent)
+  expect(signalsOrder).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'UpDipPanel'])
+
   const scorecardToggle = screen.getByRole('button', { name: 'Scorecard & perp paper book' })
   expect(scorecardToggle.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByText('ScorecardPanel')).toBeNull()
   fireEvent.click(scorecardToggle)
   expect(scorecardToggle.getAttribute('aria-expanded')).toBe('true')
   await screen.findByText('ScorecardPanel')
+
+  // Keyboard navigation switches back to Manual Trading without leaking tick/indicator listeners.
+  const tickCountOnSignals = socket.tickListeners.size
+  fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
+  expect(manualTab.getAttribute('aria-selected')).toBe('true')
+  const tickCountOnManual = socket.tickListeners.size
+  fireEvent.keyDown(manualTab, { key: 'ArrowRight' })
+  expect(signalsTab.getAttribute('aria-selected')).toBe('true')
+  expect(socket.tickListeners.size).toBe(tickCountOnSignals - 1) // ScorecardPanel starts collapsed on remount
+  fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
+  expect(socket.tickListeners.size).toBe(tickCountOnManual)
+
   const analysisLink = screen.getByRole('link', { name: /Analysis/ })
   expect(analysisLink.getAttribute('href')).toBe('/updown/analysis')
   expect(screen.getByText('Analysis').className).not.toContain('sr-only')
@@ -147,7 +204,7 @@ it('does not crash when AudioContext throws on fill alert', async () => {
   expect(screen.getByLabelText('Chart annotations').textContent).toBe('OPEN:500')
 })
 
-it('uses one Up Dip read for both the dashboard chart and panel', async () => {
+it('uses one Up Dip read for both the dashboard chart and panel across tabs', async () => {
   const held = { contract: { floor: 59800, ceiling: 61800 } }
   mockApi([
     'GET /api/updown/config',
@@ -157,10 +214,10 @@ it('uses one Up Dip read for both the dashboard chart and panel', async () => {
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   await screen.findByRole('link', { name: 'Analysis' })
   await waitFor(() => {
-    for (const text of ['SecondChart', 'UpDipPanel']) {
-      expect(screen.getByText(text).getAttribute('data-floor')).toBe('59800')
-    }
+    expect(screen.getByText('SecondChart').getAttribute('data-floor')).toBe('59800')
   })
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  expect(screen.getByText('UpDipPanel').getAttribute('data-floor')).toBe('59800')
   expect(fetch.mock.calls.filter(([url]) => url === '/api/updown/up-dip')).toHaveLength(1)
 })
 

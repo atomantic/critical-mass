@@ -6,6 +6,7 @@ import { formatUsd } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
+import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
 import { Link } from '../../lib/router'
@@ -140,6 +141,7 @@ export default function UpDownDashboard() {
   const [staleTick, setStaleTick] = useState(null)
   const latestTickRef = useRef(null)
   useEffect(() => subscribeTicks?.(tick => { latestTickRef.current = tick }), [subscribeTicks])
+  const [activeTab, setActiveTab] = useState('manual')
   const [audioEnabled, setAudioEnabled] = useState(false)
   const notify = useNotify()
   const prevSignalRef = useRef(null)
@@ -230,6 +232,7 @@ export default function UpDownDashboard() {
   }, [getIndicators, fetchStatus])
 
   const isRunning = status?.running || false
+  const isManualTab = activeTab === 'manual'
 
   const marketActions = useMemo(() => (
     <>
@@ -268,6 +271,14 @@ export default function UpDownDashboard() {
 
   // A source switch remounts the charts so they reload history at the new venue.
   const chartSource = Object.hasOwn(PRICE_SOURCE_LABELS, status?.priceSource ?? '') ? status.priceSource : null
+  const updownTabs = useMemo(() => [
+    { id: 'manual', label: 'Manual Trading' },
+    {
+      id: 'signals',
+      label: 'Experimental Signals',
+      badge: { label: 'Unproven', tone: 'warning', ariaLabel: 'Unproven' },
+    },
+  ], [])
 
   // Keep this region mounted before status loads. A keyed child also lets
   // consecutive fills with the same action update the announcement.
@@ -348,90 +359,129 @@ export default function UpDownDashboard() {
 
       <PriceSourceControl status={status} onSwitched={fetchStatus} />
 
-      <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
-        <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
-      </p>
-
       <LiveTick subscribe={subscribeTicks} running={isRunning}>
         {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
       </LiveTick>
 
-      {/* Full-width live signal strip */}
-      <LiveTick subscribe={subscribeTicks} running={isRunning}>
-        {tick => {
-          const { priceFresh, timeRemaining } = liveMarket(tick, status)
-          const expiryMs = parseExpiry(status.contract?.expiry)
-          const live = isRunning && priceFresh
-          return (
-            <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
-              {liveIndicators => <SignalBanner
-                signal={signal || status.latestSignal}
-                indicators={liveIndicators}
-                timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
-                position={status.position}
-              />}
-            </LiveIndicators>
-          )
-        }}
-      </LiveTick>
+      <WorkspaceTabs
+        label="UpDown sections"
+        idPrefix="updown-tab"
+        tabs={updownTabs}
+        activeTab={activeTab}
+        onChange={setActiveTab}
+      />
 
-      {/* 3-column layout: TimeframeGrid/SignalHistory/TradeHistory + Price Charts + Setup/Position/PaperBooks */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        <div className="flex flex-col gap-4">
-          <LiveTick subscribe={subscribeTicks} running={isRunning}>
-            {tick => (
-              <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
-                {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
-              </LiveIndicators>
+      {/* Keep Manual Trading mounted (hidden + inert when inactive) so stateful
+          forms preserve unsaved drafts, pending save/clear guards, and confirmed
+          revision state across tab switches. Heavy charts stay conditionally mounted. */}
+      <div
+        id="updown-tab-panel-manual"
+        role="tabpanel"
+        aria-labelledby="updown-tab-manual"
+        hidden={!isManualTab}
+        inert={!isManualTab}
+      >
+        {/* 3-column manual trading layout: TradeHistory + Price Charts + ContractSetup/PositionTracker */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+          <div className="flex flex-col gap-4">
+            <TradeHistory />
+          </div>
+          <div className="lg:col-span-2 flex flex-col gap-4">
+            {isManualTab && (
+              <>
+                <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
+                {chartSource ? (
+                  <PriceChart
+                    key={chartSource}
+                    priceSource={chartSource}
+                    subscribeTicks={subscribeTicks}
+                    subscribeIndicators={subscribeIndicators}
+                    getIndicators={getIndicators}
+                    contract={status?.contract}
+                    signalAnnotations={signalAnnotations}
+                  />
+                ) : (
+                  <div className="bg-gray-800 rounded-lg p-8 text-center text-sm text-gray-400">Charts load once the price source setting can be read.</div>
+                )}
+              </>
             )}
-          </LiveTick>
-          <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
-          <TradeHistory />
-        </div>
-        <div className="lg:col-span-2 flex flex-col gap-4">
-          <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
-          {chartSource ? (
-            <PriceChart
-              key={chartSource}
-              priceSource={chartSource}
-              subscribeTicks={subscribeTicks}
-              subscribeIndicators={subscribeIndicators}
-              getIndicators={getIndicators}
-              contract={status?.contract}
-              signalAnnotations={signalAnnotations}
-            />
-          ) : (
-            <div className="bg-gray-800 rounded-lg p-8 text-center text-sm text-gray-400">Charts load once the price source setting can be read.</div>
-          )}
-        </div>
-        <div className="flex flex-col gap-4">
-          <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
-          <LiveTick subscribe={subscribeTicks} running={isRunning}>
-            {tick => {
-              const { currentPrice, priceFresh } = liveMarket(tick, status)
-              return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
-            }}
-          </LiveTick>
-          <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
-          <CollapsibleSection as="button" title="Scorecard & perp paper book">
-            <LiveTick subscribe={subscribeTicks}>
-              {tick => (
-                <LiveIndicators
-                  subscribe={subscribeIndicators}
-                  getSnapshot={getIndicators}
-                  selector={raw => (raw && raw === staleIndicators ? null : raw?.perp ?? null)}
-                  isEqual={structuralEqual}
-                >
-                  {indicatorPerp => {
-                    const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
-                    return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
-                  }}
-                </LiveIndicators>
-              )}
+          </div>
+          <div className="flex flex-col gap-4">
+            <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
+            <LiveTick subscribe={isManualTab ? subscribeTicks : undefined} running={isManualTab && isRunning}>
+              {tick => {
+                const { currentPrice, priceFresh } = liveMarket(tick, status)
+                return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
+              }}
             </LiveTick>
-          </CollapsibleSection>
+          </div>
         </div>
       </div>
+
+      {activeTab === 'signals' && (
+        <div
+          id="updown-tab-panel-signals"
+          role="tabpanel"
+          aria-labelledby="updown-tab-signals"
+          className="space-y-4"
+        >
+          <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
+            <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
+          </p>
+
+          {/* Full-width live signal strip */}
+          <LiveTick subscribe={subscribeTicks} running={isRunning}>
+            {tick => {
+              const { priceFresh, timeRemaining } = liveMarket(tick, status)
+              const expiryMs = parseExpiry(status.contract?.expiry)
+              const live = isRunning && priceFresh
+              return (
+                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
+                  {liveIndicators => <SignalBanner
+                    signal={signal || status.latestSignal}
+                    indicators={liveIndicators}
+                    timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
+                    position={status.position}
+                  />}
+                </LiveIndicators>
+              )
+            }}
+          </LiveTick>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-4">
+              <LiveTick subscribe={subscribeTicks} running={isRunning}>
+                {tick => (
+                  <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
+                    {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
+                  </LiveIndicators>
+                )}
+              </LiveTick>
+              <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
+            </div>
+            <div className="flex flex-col gap-4">
+              <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
+              <CollapsibleSection as="button" title="Scorecard & perp paper book">
+                <LiveTick subscribe={subscribeTicks}>
+                  {tick => (
+                    <LiveIndicators
+                      subscribe={subscribeIndicators}
+                      getSnapshot={getIndicators}
+                      selector={raw => (raw && raw === staleIndicators ? null : raw?.perp ?? null)}
+                      isEqual={structuralEqual}
+                    >
+                      {indicatorPerp => {
+                        const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
+                        return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
+                      }}
+                    </LiveIndicators>
+                  )}
+                </LiveTick>
+              </CollapsibleSection>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   )

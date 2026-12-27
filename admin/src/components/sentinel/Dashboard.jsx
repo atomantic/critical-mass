@@ -207,6 +207,8 @@ function SentinelDashboardContent() {
   const [newFeedName, setNewFeedName] = useState('')
   const [newFeedUrl, setNewFeedUrl] = useState('')
   const [dismissingIds, setDismissingIds] = useState(() => new Set())
+  const [dismissingAll, setDismissingAll] = useState(false)
+  const [showDismissed, setShowDismissed] = useState(false)
 
   useLayoutEffect(() => registerDashboard(), [registerDashboard])
 
@@ -224,7 +226,10 @@ function SentinelDashboardContent() {
     }
   }), [subscribeStatusData])
 
-  const alerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
+  const filteredAlerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
+  // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
+  const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
+  const dismissedAlerts = filteredAlerts && filteredAlerts.filter(alert => alert.dismissed)
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
   const request = async (label, send, { throwOnError = false } = {}) => {
@@ -274,6 +279,21 @@ function SentinelDashboardContent() {
         next.delete(alertId)
         return next
       })
+    }
+  }
+
+  const handleDismissAllActive = async () => {
+    const ids = (activeAlerts || []).map(alert => alert.id)
+    if (ids.length === 0) return
+    setDismissingAll(true)
+    try {
+      if (await request('Could not dismiss alerts', () => apiPost('/api/sentinel/dismiss-all', { ids }))) {
+        const dismissedSet = new Set(ids)
+        setAlerts(prev => prev?.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)))
+        fetchStatus()
+      }
+    } finally {
+      setDismissingAll(false)
     }
   }
 
@@ -457,6 +477,62 @@ function SentinelDashboardContent() {
     },
   ]
 
+  const renderAlertCard = (alert) => (
+    <div
+      key={alert.id}
+      className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
+              {alert.severity?.toUpperCase()}
+            </StatusBadge>
+            {alert.dismissed && (
+              <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
+            )}
+            {alert.category && alert.category !== 'unknown' && (
+              <StatusBadge tone="muted" appearance="soft" size="compact">
+                {alert.category.replace(/_/g, ' ')}
+              </StatusBadge>
+            )}
+            <span className="text-xs text-gray-400">{alert.source}</span>
+            <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
+          </div>
+          <h3 className="font-medium mb-1">
+            {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
+              <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                {alert.title}
+              </a>
+            ) : alert.title}
+          </h3>
+          {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
+          {alert.suggestedAction && (
+            <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
+          )}
+          {alert.matchedKeywords?.length > 0 && (
+            <div className="flex gap-1 mt-1 flex-wrap">
+              {alert.matchedKeywords.map((kw, i) => (
+                <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
+              ))}
+            </div>
+          )}
+        </div>
+        {!alert.dismissed && (
+          <Button
+            onClick={() => handleDismiss(alert.id)}
+            loading={dismissingIds.has(alert.id)}
+            disabled={dismissingAll}
+            variant="quiet" size="xs" touchTarget="always" className="shrink-0"
+            title="Dismiss"
+          >
+            Dismiss
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <div className="space-y-6">
       {confirmation && (
@@ -562,9 +638,9 @@ function SentinelDashboardContent() {
 
           {/* Alerts */}
           <Card>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 className="text-lg font-semibold text-white">Alerts</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <FormSelect
                   label="Alert filter"
                   layout="inline"
@@ -577,6 +653,19 @@ function SentinelDashboardContent() {
                     { value: 'info', label: 'Info' },
                   ]}
                 />
+                {activeAlerts?.length > 0 && (
+                  <Button
+                    onClick={handleDismissAllActive}
+                    loading={dismissingAll}
+                    disabled={dismissingIds.size > 0}
+                    variant="quiet"
+                    size="xs"
+                    touchTarget="always"
+                    className="shrink-0"
+                  >
+                    Dismiss all active
+                  </Button>
+                )}
                 {allAlerts?.length > 0 && (
                   <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
                     {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
@@ -589,21 +678,28 @@ function SentinelDashboardContent() {
               <RetryBanner
                 variant="inline"
                 className="justify-between mb-3"
-                message={alerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
+                message={filteredAlerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
                 onRetry={fetchAlerts}
                 touchTarget="always"
                 size="compact"
               />
             )}
-            {!alerts ? (
+            {!filteredAlerts ? (
               !alertsError && <LoadingState className="text-center py-8" />
-            ) : alerts.length === 0 ? (
+            ) : activeAlerts.length === 0 ? (
               allAlerts.length > 0 ? (
-                <EmptyState
-                  title={`No ${filter} alerts.`}
-                  actionLabel="Show all alerts"
-                  onAction={() => setFilter('all')}
-                />
+                filter === 'all' ? (
+                  <EmptyState
+                    title="No active alerts"
+                    description="All alerts have been dismissed."
+                  />
+                ) : (
+                  <EmptyState
+                    title={dismissedAlerts.length > 0 ? `No active ${filter} alerts.` : `No ${filter} alerts.`}
+                    actionLabel="Show all alerts"
+                    onAction={() => setFilter('all')}
+                  />
+                )
               ) : feeds.length === 0 ? (
                 <EmptyState
                   title="No alerts yet"
@@ -629,61 +725,27 @@ function SentinelDashboardContent() {
               )
             ) : (
               <div className="space-y-3">
-                {alerts.map(alert => (
-                  <div
-                    key={alert.id}
-                    className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1 flex-wrap">
-                          <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
-                            {alert.severity?.toUpperCase()}
-                          </StatusBadge>
-                          {alert.dismissed && (
-                            <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
-                          )}
-                          {alert.category && alert.category !== 'unknown' && (
-                            <StatusBadge tone="muted" appearance="soft" size="compact">
-                              {alert.category.replace(/_/g, ' ')}
-                            </StatusBadge>
-                          )}
-                          <span className="text-xs text-gray-400">{alert.source}</span>
-                          <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
-                        </div>
-                        <h3 className="font-medium mb-1">
-                          {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
-                            <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                              {alert.title}
-                            </a>
-                          ) : alert.title}
-                        </h3>
-                        {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
-                        {alert.suggestedAction && (
-                          <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
-                        )}
-                        {alert.matchedKeywords?.length > 0 && (
-                          <div className="flex gap-1 mt-1 flex-wrap">
-                            {alert.matchedKeywords.map((kw, i) => (
-                              <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      {!alert.dismissed && (
-                        <Button
-                          onClick={() => handleDismiss(alert.id)}
-                          loading={dismissingIds.has(alert.id)}
-                          variant="quiet" size="xs" touchTarget="always" className="shrink-0"
-                          title="Dismiss"
-                        >
-                          Dismiss
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                {activeAlerts.map(renderAlertCard)}
               </div>
+            )}
+
+            {dismissedAlerts?.length > 0 && (
+              <section className="mt-4 pt-3 border-t border-gray-700/60 space-y-3">
+                <Button
+                  onClick={() => setShowDismissed(v => !v)}
+                  aria-expanded={showDismissed}
+                  variant="quiet"
+                  size="xs"
+                  touchTarget="always"
+                >
+                  {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, 'dismissed alert')}
+                </Button>
+                {showDismissed && (
+                  <div className="space-y-3">
+                    {dismissedAlerts.map(renderAlertCard)}
+                  </div>
+                )}
+              </section>
             )}
           </Card>
         </div>

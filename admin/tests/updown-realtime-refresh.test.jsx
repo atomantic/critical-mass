@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -80,7 +80,9 @@ it('refreshes contract and position on change events while stopped, without usin
 
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   expect((await screen.findByTestId('chart-target')).textContent).toBe('100')
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
   expect(screen.getByTestId('banner-position').textContent).toBe('80')
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
 
   status = {
     ...status,
@@ -90,17 +92,19 @@ it('refreshes contract and position on change events while stopped, without usin
   now += 2000
   act(() => realtime.emit('updown:changed', { field: 'contract' }))
   await waitFor(() => expect(screen.getByTestId('chart-target').textContent).toBe('120'))
-  expect(screen.getByTestId('banner-position').textContent).toBe('90')
   expect(screen.getByTestId('countdown').textContent).toBe(`${newExpiry} / status expiry`)
   const pnlRow = screen.getByText('Unrealized P&L').parentElement
   expect(within(pnlRow).getByText(/\$0\.20/)).toBeTruthy()
   expect(screen.queryByText('Contract P&L')).toBeNull()
   expect(screen.queryByText('$999.00')).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  expect(screen.getByTestId('banner-position').textContent).toBe('90')
 
   status = { ...status, position: null }
   now += 2000
   act(() => realtime.emit('updown:changed', { field: 'position' }))
   await waitFor(() => expect(screen.getByTestId('banner-position').textContent).toBe('none'))
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Clear tracker' })).toBeNull())
   expect(fetch.mock.calls.filter(([url]) => url === '/api/updown/status')).toHaveLength(3)
 })
