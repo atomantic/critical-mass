@@ -6,6 +6,7 @@ import CollapsibleSection from './ui/CollapsibleSection'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
+import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import Button from './ui/Button'
 import React, { useState, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useLivePrice } from './celestial/livePrice'
@@ -33,6 +34,8 @@ import FillRecalculation from './regime/FillRecalculation'
 import PositionCard from './regime/PositionCard'
 import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
+import DrawdownPausedBanner from './regime/DrawdownPausedBanner'
+import OpenOrdersSummaryStrip from './regime/OpenOrdersSummaryStrip'
 import PositionCoverageBanner from './regime/PositionCoverageBanner'
 import LegacyDcaPanel from './regime/LegacyDcaPanel'
 import VolatilityMetrics from './regime/VolatilityMetrics'
@@ -112,11 +115,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     [realizedReturn, unattributedReturn, reservesValue, priceUnknown, lastPrice])
   // The celestial scene reads the price from a stable cell, so ticks never re-render it.
   const celestialPrice = useLivePrice(lastPrice)
-  // Clicking a body filters Open Orders to its take-profit; clicking it again clears the filter.
+  // Clicking a body filters Open Orders to its take-profit and opens the Orders & Execution tab.
   const selectCelestialBody = useCallback((body) => {
     if (!body?.tpOrderId) return
     setOpenSearchId(current => (current === body.tpOrderId ? '' : body.tpOrderId))
-  }, [])
+    setActiveTab('orders')
+  }, [setActiveTab])
+  const openOrdersTab = useCallback(() => handleTabChange('orders'), [handleTabChange])
+  const openDrawdownResume = useCallback(() => setDrawdownResumeConfirm(true), [setDrawdownResumeConfirm])
   const closeCancelLadder = useCallback(() => setCancelLadderConfirm(false), [setCancelLadderConfirm])
   const closeCollapseAll = useCallback(() => setCollapseAllConfirm(false), [setCollapseAllConfirm])
   const closeDrawdownResume = useCallback(() => setDrawdownResumeConfirm(false), [setDrawdownResumeConfirm])
@@ -308,6 +314,17 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
       <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} onResetCycle={handleResetCycle} resettingCycle={resettingCycle} />
 
+      {/* Drawdown-paused banner: top-level recovery action and risk config link */}
+      <DrawdownPausedBanner
+        isDrawdownPaused={Boolean(risk?.isDrawdownPaused)}
+        currentDrawdownPercent={risk?.isDrawdownPaused ? risk.currentDrawdownPercent : null}
+        maxDrawdownPercent={risk?.isDrawdownPaused ? fieldValue(riskConfig, 'maxDrawdownPercent') : null}
+        equityDepleted={Boolean(risk?.isDrawdownPaused && risk?.equityDepleted)}
+        exchange={exchange}
+        pair={pair || config?.productId}
+        onRequestResume={openDrawdownResume}
+      />
+
       <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
 
       {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
@@ -433,7 +450,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                 </div>
               </div>
 
-              {openOrdersCard}
+              <OpenOrdersSummaryStrip
+                pendingOrdersList={pendingOrdersList}
+                celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
+                isDryRun={Boolean(isDryRun)}
+                unresolvedCount={unresolvedCount}
+                onOpenOrders={openOrdersTab}
+              />
             </div>
           )}
 
@@ -504,7 +527,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                 </PanelErrorBoundary>
 
                 <PanelErrorBoundary title="Risk limits">
-                  <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} dailyBuy={status?.entryGate?.dailyBuy} asset={asset} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
+                  <RiskLimitsPanel quoteCurrency={quoteCurrency} risk={risk} position={riskPosition} config={riskConfig} committedUsdc={status?.ladder?.committedUsdc} dailyBuy={status?.entryGate?.dailyBuy} asset={asset} exchange={exchange} pair={pair || config?.productId} setDrawdownResumeConfirm={setDrawdownResumeConfirm} />
                 </PanelErrorBoundary>
 
                 <PanelErrorBoundary title="TP auto-management">

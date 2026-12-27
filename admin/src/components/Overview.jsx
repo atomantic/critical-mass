@@ -19,8 +19,12 @@ import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
+import FleetEngineActions from './FleetEngineActions'
 import FleetTriageToolbar from './FleetTriageToolbar'
 import FleetComparisonTable from './FleetComparisonTable'
+import { useToast } from './useToast'
+import { pairQuery as buildPairQuery } from '../utils/api'
+import { apiPost, describeMutationFailure } from '../utils/apiClient'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeStyles'
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
@@ -31,6 +35,7 @@ import {
   getActiveExchanges,
   getDefaultSortDir,
   loadFleetPreferences,
+  matchesSearchQuery,
   matchesTriageFilter,
   saveFleetPreferences,
   sortFleetCards,
@@ -307,8 +312,12 @@ function FundCardSkeletonBody({ className = '' }) {
 }
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
+  const { addToast } = useToast()
   const [snapshotMap, setSnapshotMap] = useState({})
   const [fleetPrefs, setFleetPrefs] = useState(loadFleetPreferences)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [pendingActions, setPendingActions] = useState({})
+  const pendingActionsRef = useRef(new Set())
   const { viewMode, triageFilter, exchangeFilter, sortField, sortDir } = fleetPrefs
   const updateFleetPrefs = useCallback((updater) => {
     setFleetPrefs((prev) => {
@@ -346,7 +355,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const handleViewModeChange = useCallback((nextViewMode) => {
     updateFleetPrefs({ viewMode: nextViewMode })
   }, [updateFleetPrefs])
+  const handleSearchQueryChange = useCallback((nextQuery) => {
+    setSearchQuery(nextQuery)
+  }, [])
   const handleResetFilters = useCallback(() => {
+    setSearchQuery('')
     updateFleetPrefs((prev) => ({
       ...DEFAULT_FLEET_PREFS,
       viewMode: prev.viewMode,
@@ -399,6 +412,82 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, [])
 
   const retryFund = useCallback(key => snapshotMapRef.current[key]?.reload(), [])
+  const handleEngineAction = useCallback(async (key, exchange, pair, action) => {
+    if (pendingActionsRef.current.has(key)) return
+    pendingActionsRef.current.add(key)
+    setPendingActions((prev) => ({ ...prev, [key]: action }))
+
+    const endpointMap = {
+      start: { path: 'start', failureTitle: 'Failed to start regime engine' },
+      stop: { path: 'stop', failureTitle: 'Failed to stop regime engine' },
+      reactivate: { path: 'reopen', failureTitle: 'Failed to reactivate fund' },
+    }
+    const spec = endpointMap[action]
+    if (!spec) {
+      pendingActionsRef.current.delete(key)
+      setPendingActions((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+      return
+    }
+
+    try {
+      const result = await apiPost(`/api/${exchange}/regime/${spec.path}${buildPairQuery(pair)}`, undefined, { allowEmpty: true })
+      if (!result.ok) {
+        addToast({
+          type: 'error',
+          title: `${spec.failureTitle} (${exchange}/${pair})`,
+          message: describeMutationFailure(result),
+        })
+        return
+      }
+
+      if (action === 'start') {
+        if (result.data?.autoClosed) {
+          updateFundStatus(exchange, pair, { regimeRunning: false, lifecycle: 'closed', engineDown: false })
+          addToast({
+            type: 'info',
+            title: 'Fund closed automatically',
+            message: `${exchange}/${pair} had already drained when the engine started.`,
+          })
+        } else {
+          const nextStatus = result.data?.status
+          updateFundStatus(exchange, pair, {
+            regimeRunning: true,
+            ...(nextStatus?.isDryRun !== undefined ? { dryRun: nextStatus.isDryRun } : {}),
+            ...(nextStatus?.lifecycle?.lifecycle ? { lifecycle: nextStatus.lifecycle.lifecycle } : {}),
+            engineDown: false,
+          })
+          snapshotMapRef.current[key]?.reload()
+        }
+      } else if (action === 'stop') {
+        updateFundStatus(exchange, pair, { regimeRunning: false })
+        snapshotMapRef.current[key]?.reload()
+      } else if (action === 'reactivate') {
+        const wasRunning = snapshotMapRef.current[key]?.status?.isRunning === true
+        updateFundStatus(exchange, pair, { lifecycle: 'active' })
+        snapshotMapRef.current[key]?.reload()
+        refreshFunds?.()
+        addToast({
+          type: 'success',
+          title: `Reactivated ${exchange}/${pair}`,
+          message: wasRunning
+            ? 'New entries are allowed again. Open take-profit orders stay in place.'
+            : 'Fund is active again. Click Start to resume trading.',
+        })
+      }
+    } finally {
+      pendingActionsRef.current.delete(key)
+      setPendingActions((prev) => {
+        if (!(key in prev)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
+  }, [addToast, refreshFunds])
   const reloadStatuses = useCallback((list, options) => {
     lastStatusRefresh.current = Date.now()
     for (const ex of list) snapshotMapRef.current[fundKey(ex)]?.reload(options)
@@ -517,15 +606,18 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     return next
   }, [activeCards])
 
-  const exchangeFilteredCards = useMemo(() => (
-    exchangeFilter === 'all'
-      ? activeCards
-      : activeCards.filter(c => c.exchange === exchangeFilter)
-  ), [activeCards, exchangeFilter])
+  const scopedCards = useMemo(() => {
+    const trimmedSearch = searchQuery.trim()
+    if (exchangeFilter === 'all' && !trimmedSearch) return activeCards
+    return activeCards.filter((c) => (
+      (exchangeFilter === 'all' || c.exchange === exchangeFilter)
+      && (!trimmedSearch || matchesSearchQuery(c, trimmedSearch))
+    ))
+  }, [activeCards, exchangeFilter, searchQuery])
 
   const triageCountsRef = useRef(null)
   const triageCounts = useMemo(() => {
-    const next = countTriageBuckets(exchangeFilteredCards)
+    const next = countTriageBuckets(scopedCards)
     const prev = triageCountsRef.current
     if (
       prev &&
@@ -539,15 +631,15 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     }
     triageCountsRef.current = next
     return next
-  }, [exchangeFilteredCards])
+  }, [scopedCards])
 
   const visibleActiveCards = useMemo(() => sortFleetCards(
     triageFilter === 'all'
-      ? exchangeFilteredCards
-      : exchangeFilteredCards.filter(c => matchesTriageFilter(c, triageFilter)),
+      ? scopedCards
+      : scopedCards.filter(c => matchesTriageFilter(c, triageFilter)),
     sortField,
     sortDir,
-  ), [exchangeFilteredCards, triageFilter, sortField, sortDir])
+  ), [scopedCards, triageFilter, sortField, sortDir])
 
   const quoteGroups = useMemo(() => {
     const cardsByQuote = new Map()
@@ -740,6 +832,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           triageFilter={triageFilter}
           onTriageFilterChange={handleTriageFilterChange}
           triageCounts={triageCounts}
+          searchQuery={searchQuery}
+          onSearchQueryChange={handleSearchQueryChange}
           exchangeFilter={exchangeFilter}
           onExchangeFilterChange={handleExchangeFilterChange}
           activeExchanges={activeExchanges}
@@ -757,7 +851,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <Card className="mb-4">
           <EmptyState
             title="No funds match the active filters"
-            description="Adjust or reset your triage and exchange filters to view all active funds."
+            description="Adjust or reset your search, triage, and exchange filters to view all active funds."
             actionLabel="Reset filters"
             onAction={handleResetFilters}
           />
@@ -770,6 +864,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           onColumnSort={handleColumnSort}
           onRetryFund={retryFund}
           onRetryAll={load}
+          pendingActions={pendingActions}
+          onEngineAction={handleEngineAction}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -843,7 +939,16 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 </div>
               )}
             </Card>
-          ) : <FundCard key={key} fundKey={key} retryFund={retryFund} {...card} />)}
+          ) : (
+            <FundCard
+              key={key}
+              fundKey={key}
+              retryFund={retryFund}
+              pendingAction={pendingActions[key] || null}
+              onEngineAction={handleEngineAction}
+              {...card}
+            />
+          ))}
         </div>
       )}
 
@@ -898,7 +1003,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   )
 }
 
-const FundCard = memo(function FundCard({ retryFund, ...card }) {
+const FundCard = memo(function FundCard({ retryFund, pendingAction, onEngineAction, ...card }) {
   const engineStatus = getEngineStatusBadge(
     { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
     { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
@@ -1100,13 +1205,25 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         </div>
       )}
 
-      {/* Footer: cycles + celestial + quick links */}
+      {/* Footer: cycles + engine controls + quick links */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 border-t border-gray-700 pt-2">
         <div className="flex flex-wrap items-center gap-2">
           <span>Cycles: {card.cyclesCompleted}</span>
           {card.bodiesActive > 0 && (
             <span>{card.bodiesActive} active {card.tierSummary ? `(${card.tierSummary})` : ''}</span>
           )}
+          <FleetEngineActions
+            fundKey={card.fundKey}
+            exchange={card.exchange}
+            pair={card.pair}
+            isRunning={card.isRunning}
+            lifecycle={card.lifecycle}
+            engineDown={card.engineDown}
+            statusPending={card.statusPending}
+            statusUnavailable={card.statusUnavailable}
+            pendingAction={pendingAction}
+            onAction={onEngineAction}
+          />
         </div>
         <div className="flex items-center gap-3 font-medium">
           <Link
@@ -1120,6 +1237,12 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
             className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
           >
             Transactions
+          </Link>
+          <Link
+            to={`/${card.exchange}/${card.pair}/logs`}
+            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-blue-400 hover:text-blue-300 transition-colors`}
+          >
+            Logs
           </Link>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import Button from './ui/Button'
+import ClearableFilterInput from './ui/ClearableFilterInput'
 import SegmentedControl from './ui/SegmentedControl'
 import { formatExchangeName } from './exchangeStyles'
 import { SORT_OPTIONS, TRIAGE_FILTERS } from '../utils/fleetTriage.mjs'
@@ -13,6 +14,8 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
   triageFilter,
   onTriageFilterChange,
   triageCounts,
+  searchQuery = '',
+  onSearchQueryChange,
   exchangeFilter,
   onExchangeFilterChange,
   activeExchanges,
@@ -63,8 +66,20 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
         })}
       </div>
 
-      {/* Right: exchange filter, sort selector + direction toggle, Cards/Table toggle */}
+      {/* Right: pair/asset search, exchange filter, sort selector + direction toggle, Cards/Table toggle */}
       <div className="flex flex-wrap items-center gap-2">
+        {onSearchQueryChange && (
+          <ClearableFilterInput
+            aria-label="Search funds by pair or asset"
+            value={searchQuery}
+            onChange={onSearchQueryChange}
+            placeholder="Search pair or asset…"
+            clearLabel="Clear search"
+            clearTitle="Clear search"
+            className="w-44 sm:w-52"
+            inputClass="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+          />
+        )}
         <select
           aria-label="Filter by exchange"
           value={exchangeFilter}

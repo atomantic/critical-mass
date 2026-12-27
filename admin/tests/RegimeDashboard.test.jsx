@@ -105,8 +105,7 @@ describe('RegimeDashboard panel errors', () => {
     await screen.findByText(panel)
     const position = screen.getByRole('heading', { name: 'Position', exact: true })
     const openOrders = screen.getByRole('heading', { name: 'Open Orders' })
-    const filter = screen.getByRole('textbox', { name: 'Filter open orders by ID' })
-    fireEvent.change(filter, { target: { value: 'ladder-1' } })
+    const viewOrdersBtn = screen.getByRole('button', { name: /View Orders & Execution/i })
 
     fixture.failingPanel = panel
     rerender(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
@@ -119,8 +118,7 @@ describe('RegimeDashboard panel errors', () => {
     expect(await screen.findByText(healthyPanel)).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Position', exact: true })).toBe(position)
     expect(screen.getByRole('heading', { name: 'Open Orders' })).toBe(openOrders)
-    expect(screen.getByRole('textbox', { name: 'Filter open orders by ID' })).toBe(filter)
-    expect(filter.value).toBe('ladder-1')
+    expect(screen.getByRole('button', { name: /View Orders & Execution/i })).toBe(viewOrdersBtn)
   })
 
   it('keeps the primary CelestialVisualization in full-quality (non-compact) mode', async () => {
@@ -167,13 +165,13 @@ describe('RegimeDashboard progressive paint', () => {
     await screen.findByRole('heading', { name: 'Position' })
     expect(screen.queryByText('Loading regime engine status...')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Position' })).toBeTruthy()
-    // Pending reads show placeholders, never "no fills" or a total.
-    expect(screen.getByText('Loading open orders…')).toBeTruthy()
+    // Pending reads show placeholders on Overview and Orders & Execution.
     expect(screen.getByText('Loading price history...')).toBeTruthy()
     expect(screen.queryByText('No open orders')).toBeNull()
     expect(screen.queryByText(/across \d+ cycles?/)).toBeNull()
 
     openTab(/Orders & Execution/)
+    expect(screen.getByText('Loading open orders…')).toBeTruthy()
     expect(screen.getByText('Loading fills…')).toBeTruthy()
     expect(screen.queryByText('No filled orders yet')).toBeNull()
 
@@ -340,6 +338,7 @@ describe('RegimeDashboard behavior pin', () => {
   it('keeps cancellation available for live rungs when entry mode returns to reactive', async () => {
     fixture.status.entryMode = 'reactive'
     await renderDashboard()
+    openTab(/Orders & Execution/)
     expect(screen.getByRole('button', { name: /Cancel Ladder/ })).toBeTruthy()
   })
 
@@ -351,12 +350,19 @@ describe('RegimeDashboard behavior pin', () => {
     for (const value of ['Entry Status', 'HARVEST', 'LADDER', '1 order ($250.00)', 'New buys paused — cycle buy-limit reached (3/3)', '2 active / 0 completed']) {
       expect(screen.getAllByText(value, { exact: false }).length).toBeGreaterThan(0)
     }
+    // Overview shows compact Open Orders summary strip instead of duplicating the full table
+    // (runningStatus has 2 uncovered celestial bodies and no status:'open' orders).
+    expect(screen.getByText('2 bodies without a sell order')).toBeTruthy()
+    expect(screen.queryByText('No open orders')).toBeNull()
+    expect(screen.queryByText('1 open order')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Filter open orders by ID' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
+
+    // Clicking the compact summary strip button opens Orders & Execution
+    fireEvent.click(screen.getByRole('button', { name: /View Orders & Execution/i }))
     const collapseAll = screen.getByRole('button', { name: 'Collapse All (2)' })
     expect(collapseAll.className).toContain('min-h-11')
     expect(collapseAll.parentElement.className).toContain('flex-wrap')
-    expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
-
-    openTab(/Orders & Execution/)
     expect(screen.getByRole('heading', { name: 'Unresolved Placements (1)' })).toBeTruthy()
     expect(screen.getByText('Check exchange order', { exact: false })).toBeTruthy()
 
@@ -370,7 +376,7 @@ describe('RegimeDashboard behavior pin', () => {
   })
 
   // Issue #3080: clicking a celestial body filters Open Orders to its take-profit.
-  it('filters Open Orders to a clicked body\'s take-profit and clears on a second click', async () => {
+  it('filters Open Orders to a clicked body\'s take-profit and opens Orders & Execution', async () => {
     fixture.status.celestial = {
       bodiesActive: 2,
       bodies: [
@@ -384,17 +390,42 @@ describe('RegimeDashboard behavior pin', () => {
       { orderId: 'tp-order-bbb', type: 'body_tp', side: 'sell', status: 'open', size: 0.009, price: 62000, bodyId: 'body-2' },
     ]
     await renderDashboard()
-    const filter = screen.getByRole('textbox', { name: 'Filter open orders by ID' })
-    expect(screen.getByText('tp-order-bbb')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Select body-1' }))
+    const filter = screen.getByRole('textbox', { name: 'Filter open orders by ID' })
     expect(filter.value).toBe('tp-order-aaa')
     expect(screen.getByText('tp-order-aaa')).toBeTruthy()
     expect(screen.queryByText('tp-order-bbb')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select body-1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear order ID filter' }))
     expect(filter.value).toBe('')
     expect(screen.getByText('tp-order-bbb')).toBeTruthy()
+  })
+
+  it('renders a top-level drawdown pause banner across all tabs with Resume modal and Risk settings link', async () => {
+    await renderDashboard()
+
+    // Visible on Overview tab above WorkspaceTabs
+    expect(screen.getByText(/Drawdown pause active — new buys halted/)).toBeTruthy()
+    const riskLinks = screen.getAllByRole('link', { name: 'Risk settings' })
+    expect(riskLinks.length).toBeGreaterThanOrEqual(2) // DrawdownPausedBanner + ConfigurationSummary
+    for (const link of riskLinks) {
+      expect(link.getAttribute('href')).toBe('/coinbase/BTC-USDC/config?tab=risk')
+    }
+
+    // Clicking Resume opens the confirmation dialog (never window.confirm)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(screen.getByRole('dialog', { name: 'Resume from Drawdown Pause' })).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+
+    // Still visible on Orders & Execution and Analytics & Risk tabs
+    openTab(/Orders & Execution/)
+    expect(screen.getByText(/Drawdown pause active — new buys halted/)).toBeTruthy()
+
+    openTab(/Analytics & Risk/)
+    expect(screen.getByText(/Drawdown pause active — new buys halted/)).toBeTruthy()
+    const riskPanel = screen.getByRole('heading', { name: 'Risk Limits' }).closest('.bg-gray-800')
+    expect(within(riskPanel).getByRole('link', { name: 'Risk settings' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?tab=risk')
   })
 
   it('confirms a placement adoption before dispatch and preserves its fund payload', async () => {
@@ -978,6 +1009,8 @@ describe('RegimeDashboard open-orders search filter UX', () => {
     })
 
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Orders & Execution' }))
     const searchInput = await screen.findByLabelText('Filter open orders by ID')
     expect(screen.getByText('entry-order-123')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Clear order ID filter' })).toBeNull()
@@ -997,12 +1030,76 @@ describe('RegimeDashboard open-orders search filter UX', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear order ID filter' }))
     expect(searchInput.value).toBe('')
 
-    // Switching from Overview to Orders & Execution resets openSearchId
+    // Switching away to Overview and back to Orders & Execution resets openSearchId
     fireEvent.change(searchInput, { target: { value: 'stale-query' } })
     expect(screen.getByText('No open orders matching "stale-query"')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Orders & Execution' }))
     const ordersSearchInput = await screen.findByLabelText('Filter open orders by ID')
     expect(ordersSearchInput.value).toBe('')
     expect(screen.getByText('entry-order-123')).toBeTruthy()
+  })
+
+  it('surfaces uncovered celestial body warning on Overview and ignores non-open orders in OpenOrdersSummaryStrip', async () => {
+    const cancelledOrder = {
+      orderId: 'cancelled-tp-1',
+      type: 'take_profit',
+      side: 'sell',
+      status: 'cancelled',
+      price: 52000,
+      size: 0.01,
+      placedAt: Date.now() - 60_000,
+    }
+    const uncoveredBody = {
+      id: 'body-uncovered-99887766',
+      tier: 'moon',
+      emoji: '🌙',
+      tpOrderId: null,
+      tpPrice: 0,
+      assetQty: 0.02,
+      costBasis: 1000,
+      avgPrice: 50000,
+    }
+    const status = {
+      isRunning: true,
+      isDryRun: false,
+      market: { lastPrice: 51000, atr1m: 100 },
+      position: { totalAsset: 0.02, totalCostBasis: 1000, realizedPnL: 0, anchorPrice: 50000 },
+      regime: { mode: 'HARVEST' },
+      health: { mode: 'ACTIVE' },
+      pendingOrders: [cancelledOrder],
+      celestial: { bodies: [uncoveredBody] },
+      apy: { deployedInPosition: 1000, availableCapital: 4000, realizedReturn: 0, totalReturn: 0 },
+    }
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/config')) return Response.json({ config: { productId: 'BTC-USDC', dryRun: false } })
+      if (url.includes('/regime/status')) return Response.json({ status })
+      if (url.includes('/regime/fills')) return Response.json({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      if (url.includes('/presets/')) return Response.json({ presets: {} })
+      return Response.json({})
+    })
+
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+
+    // Overview strip must surface the uncovered body warning and must not report
+    // 'No open orders' or count the cancelled order / uncovered body as open orders.
+    const summaryStrip = screen.getByRole('heading', { name: 'Open Orders' }).parentElement.parentElement
+    expect(within(summaryStrip).getByText('1 body without a sell order')).toBeTruthy()
+    expect(within(summaryStrip).queryByText('No open orders')).toBeNull()
+    expect(within(summaryStrip).queryByText(/open order/)).toBeNull()
+    expect(within(summaryStrip).queryByText(/\(.*(?:sell|entry|entries).*\)/)).toBeNull()
+
+    // Clicking View Orders & Execution opens the full table with the uncovered body row.
+    fireEvent.click(screen.getByRole('button', { name: /View Orders & Execution/i }))
+    expect(screen.getByText('Body 99887766')).toBeTruthy()
+    expect(screen.getByText('No sell order')).toBeTruthy()
   })
 })

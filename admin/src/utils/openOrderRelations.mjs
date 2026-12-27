@@ -30,6 +30,39 @@ import { deriveDryRunFillGroups } from './regimeFillGroups.mjs'
 export const isTpOrderType = (type) =>
   type === 'take_profit' || type === 'satellite_tp' || type === 'body_tp'
 
+export const isEntryOrderType = (type) =>
+  type === 'entry' || type === 'ladder_entry'
+
+export const isUncoveredBodyRow = (order) =>
+  order?.type === 'body_no_tp'
+
+/**
+ * Summarize resting open orders and uncovered celestial bodies using the exact
+ * status/type semantics of deriveOpenOrderRows and OpenOrdersTable:
+ * - Only orders with `status === 'open'` (excluding synthetic `body_no_tp` rows)
+ *   count as actively resting open orders.
+ * - Entry orders (`entry` / `ladder_entry`) count as entries; all other open
+ *   orders count as sell orders.
+ * - Celestial bodies without a `tpOrderId` are counted separately as
+ *   `uncoveredCount` and never counted as open orders, entries, or sells/TPs.
+ */
+export function summarizeOpenOrders(pendingOrders = [], bodies = []) {
+  const openOrders = pendingOrders.filter(o => o?.status === 'open' && !isUncoveredBodyRow(o))
+  let entryCount = 0
+  let sellCount = 0
+  for (const order of openOrders) {
+    if (isEntryOrderType(order.type)) entryCount += 1
+    else sellCount += 1
+  }
+  const uncoveredCount = bodies.filter(body => !body?.tpOrderId).length
+  return {
+    openCount: openOrders.length,
+    sellCount,
+    entryCount,
+    uncoveredCount,
+  }
+}
+
 const fillQuote = (fill) => fill.quoteAmount || fill.size * fill.price
 
 /**

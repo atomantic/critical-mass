@@ -351,7 +351,7 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     ])
   })
 
-  it('exposes direct Config and Transactions links in active FundCard footers', async () => {
+  it('exposes direct Config, Transactions, and Logs links plus inline engine controls in active FundCard footers', async () => {
     setupFleetApi()
     render(<OverviewHost initial={[FLEET[0]]} />)
     await screen.findByText('Cycles: 48')
@@ -359,6 +359,138 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     const card = screen.getByText('Cycles: 48').closest('.bg-gray-800')
     expect(within(card).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
     expect(within(card).getByRole('link', { name: 'Transactions' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(within(card).getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+    expect(within(card).getByRole('button', { name: 'Stop' })).toBeTruthy()
+  })
+
+  it('filters both Cards view and Table view by pair, base asset, or quote currency and clears in one click', async () => {
+    setupFleetApi()
+    render(<OverviewHost />)
+    await screen.findByText('Status unavailable')
+
+    const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+    const searchInput = within(toolbar).getByLabelText('Search funds by pair or asset')
+
+    // Search by base asset "BTC" -> matches BTC-USDC and BTCUSD
+    fireEvent.change(searchInput, { target: { value: 'btc' } })
+    expect(screen.getByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Gemini.*BTCUSD/i })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Coinbase.*ETH-USDC/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Crypto\.com.*SOL_USD/i })).toBeNull()
+
+    // Switch to Table view -> search filter stays active
+    const viewGroup = within(toolbar).getByRole('group', { name: 'View mode' })
+    fireEvent.click(within(viewGroup).getByRole('button', { name: 'Table' }))
+    const tableRegion = screen.getByRole('region', { name: 'Active funds comparison table' })
+    expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(2)
+
+    // Search by quote currency "USDC" -> matches BTC-USDC and ETH-USDC
+    fireEvent.change(searchInput, { target: { value: 'USDC' } })
+    const usdcRows = within(tableRegion).getAllByRole('row').slice(1)
+    expect(usdcRows).toHaveLength(2)
+    expect(usdcRows.map((r) => r.textContent).join(' ')).toContain('BTC-USDC')
+    expect(usdcRows.map((r) => r.textContent).join(' ')).toContain('ETH-USDC')
+
+    // Clear with one click -> restores all 5 rows
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Clear search' }))
+    expect(searchInput.value).toBe('')
+    expect(within(tableRegion).getAllByRole('row').slice(1)).toHaveLength(5)
+
+    // Non-matching search -> EmptyState -> Reset filters clears search too
+    fireEvent.change(searchInput, { target: { value: 'DOGE' } })
+    expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(searchInput.value).toBe('')
+    expect(screen.getByRole('region', { name: 'Active funds comparison table' })).toBeTruthy()
+  })
+
+  it('runs inline Start, Stop, and Reactivate actions with per-fund loading guard and error toasts in Cards and Table views', async () => {
+    let resolveStop
+    const stopPromise = new Promise((resolve) => { resolveStop = resolve })
+    const postCalls = []
+
+    const funds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'gemini', pair: 'BTCUSD' },
+      { name: 'cryptocom', pair: 'SOL_USD' },
+    ]
+
+    mockApi([
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/gemini/regime/status?pair=BTCUSD',
+      'GET /api/cryptocom/regime/status?pair=SOL_USD',
+      'POST /api/coinbase/regime/stop?pair=BTC-USDC',
+      'POST /api/gemini/regime/start?pair=BTCUSD',
+      'POST /api/cryptocom/regime/reopen?pair=SOL_USD',
+    ], async (url, options) => {
+      if (options?.method === 'POST') {
+        postCalls.push(url)
+        if (url.includes('/coinbase/regime/stop')) return stopPromise
+        if (url.includes('/gemini/regime/start')) return Response.json({ error: 'Engine busy' }, { status: 500 })
+        if (url.includes('/cryptocom/regime/reopen')) return Response.json({ success: true })
+      }
+      if (url.includes('BTC-USDC')) {
+        return Response.json({ status: makeStatus({ isRunning: true, cyclesCompleted: 42 }) })
+      }
+      if (url.includes('BTCUSD')) {
+        return Response.json({ status: makeStatus({ isRunning: false, healthMode: 'STOPPED', cyclesCompleted: 18 }) })
+      }
+      if (url.includes('SOL_USD')) {
+        return Response.json({
+          status: {
+            ...makeStatus({ isRunning: true, cyclesCompleted: 27 }),
+            lifecycle: { lifecycle: 'draining' },
+          },
+        })
+      }
+      return Response.json({})
+    })
+
+    const { ToastProvider } = await import('../src/components/ui/Toast')
+    render(
+      <ToastProvider>
+        <OverviewHost initial={funds} />
+      </ToastProvider>,
+    )
+    await screen.findByText('Cycles: 42')
+    await screen.findByText('Cycles: 18')
+    await screen.findByText('Cycles: 27')
+
+    const btcCard = screen.getByText('Cycles: 42').closest('.bg-gray-800')
+    const geminiCard = screen.getByText('Cycles: 18').closest('.bg-gray-800')
+    const solCard = screen.getByText('Cycles: 27').closest('.bg-gray-800')
+
+    // Click Stop on BTC-USDC -> button disables while in flight, preventing duplicate POSTs
+    const btcStopBtn = within(btcCard).getByRole('button', { name: 'Stop' })
+    fireEvent.click(btcStopBtn)
+    expect(btcStopBtn.disabled).toBe(true)
+    fireEvent.click(btcStopBtn)
+    expect(postCalls.filter((u) => u.includes('/coinbase/regime/stop'))).toHaveLength(1)
+
+    // Meanwhile Gemini Start stays enabled and surfaces an error toast on failure
+    const geminiStartBtn = within(geminiCard).getByRole('button', { name: 'Start' })
+    expect(geminiStartBtn.disabled).toBe(false)
+    fireEvent.click(geminiStartBtn)
+    await screen.findByText(/Failed to start regime engine \(gemini\/BTCUSD\)/)
+
+    // Resolve BTC-USDC stop
+    await act(async () => {
+      resolveStop(Response.json({ success: true }))
+      await stopPromise
+    })
+
+    // Switch to Table view and click Reactivate on draining SOL_USD row
+    const viewGroup = screen.getByRole('group', { name: 'View mode' })
+    fireEvent.click(within(viewGroup).getByRole('button', { name: 'Table' }))
+    const tableRegion = screen.getByRole('region', { name: 'Active funds comparison table' })
+    const solRow = within(tableRegion).getByText('SOL_USD').closest('tr')
+    expect(within(solRow).getByRole('button', { name: 'Stop' })).toBeTruthy()
+    fireEvent.click(within(solRow).getByRole('button', { name: 'Reactivate' }))
+    await waitFor(() => {
+      expect(postCalls.some((u) => u.includes('/cryptocom/regime/reopen?pair=SOL_USD'))).toBe(true)
+    })
+    await screen.findByText('Reactivated cryptocom/SOL_USD')
+    expect(solCard).toBeTruthy()
   })
 
   it('persists view and filter preferences across remounts and preserves them during live socket ticks', async () => {

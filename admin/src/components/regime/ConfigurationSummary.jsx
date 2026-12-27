@@ -25,6 +25,7 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
   if (!config) return null
   const presetLabel = formatPresetLabel(config, presets)
   const configHref = exchange && pair ? `/${exchange}/${encodeURIComponent(pair)}/config` : null
+  const riskConfigHref = configHref ? `${configHref}?tab=risk` : null
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const formatCap = value => formatMoney(value, { decimals: Number.isInteger(value) ? 0 : 2 })
 
@@ -47,12 +48,20 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
           )}
         </div>
         {configHref && (
-          <SafeLink
-            to={configHref}
-            className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors`}
-          >
-            Edit configuration
-          </SafeLink>
+          <div className="flex flex-wrap items-center gap-3">
+            <SafeLink
+              to={riskConfigHref}
+              className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors`}
+            >
+              Risk settings
+            </SafeLink>
+            <SafeLink
+              to={configHref}
+              className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors`}
+            >
+              Edit configuration
+            </SafeLink>
+          </div>
         )}
       </div>
 

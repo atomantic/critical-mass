@@ -8,7 +8,7 @@ import InfoTooltip from '../ui/InfoTooltip'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
 import React, { useId, useMemo, useState } from 'react'
-import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isTpOrderType } from '../../utils/openOrderRelations.mjs'
+import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isEntryOrderType, isTpOrderType, isUncoveredBodyRow } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
 import { formatTimestamp } from './regimeFormat'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -113,8 +113,8 @@ function OpenOrdersTable({
     if (order.relatedBuys?.some(b => b.orderId?.toLowerCase().includes(openFilter))) return true
     return false
   }
-  const isEntry = (o) => o.type === 'entry' || o.type === 'ladder_entry'
-  const isUncovered = (o) => o.type === 'body_no_tp'
+  const isEntry = (o) => isEntryOrderType(o.type)
+  const isUncovered = isUncoveredBodyRow
   // Uncovered bodies ignore the ID filter: a warning must not be filtered away.
   const sellRows = ordersWithCalcs.filter(o => !isEntry(o) && (isUncovered(o) || matchesOpenSearch(o)))
   const sellOrders = sellRows.filter(o => !isUncovered(o))

@@ -1,26 +1,39 @@
 import Card from '../ui/Card'
+import SafeLink from '../ui/SafeLink'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { formatQuote, formatAsset, isUsdQuote } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import React from 'react'
 
-function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, dailyBuy, asset, setDrawdownResumeConfirm }) {
+function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, dailyBuy, asset, exchange, pair, setDrawdownResumeConfirm }) {
   const hasDailyBuy = Boolean(dailyBuy && dailyBuy.limitUsdc > 0)
+  const riskConfigHref = exchange && pair ? `/${exchange}/${encodeURIComponent(pair)}/config?tab=risk` : null
   return (
     <>
       <Card padding="p-3">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h2 className="text-xs font-medium text-gray-400">Risk Limits</h2>
-          {risk.isDrawdownPaused && (
-            <Button
-              onClick={() => setDrawdownResumeConfirm(true)}
-              title={risk.equityDepleted ? 'Fund equity is depleted — the time-based auto-reset does not apply; resume manually once equity recovers.' : undefined}
-              variant="success" size="micro" className="gap-1"
-            >
-              <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse"></span>
-              Resume
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {riskConfigHref && (
+              <SafeLink
+                to={riskConfigHref}
+                className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors`}
+              >
+                Risk settings
+              </SafeLink>
+            )}
+            {risk.isDrawdownPaused && (
+              <Button
+                onClick={() => setDrawdownResumeConfirm(true)}
+                title={risk.equityDepleted ? 'Fund equity is depleted — the time-based auto-reset does not apply; resume manually once equity recovers.' : undefined}
+                variant="success" size="micro" className="gap-1"
+              >
+                <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse"></span>
+                Resume
+              </Button>
+            )}
+          </div>
         </div>
         {risk.isDrawdownPaused && risk.equityDepleted && (
           <div className="text-2xs text-red-400 mb-2">

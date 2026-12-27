@@ -137,6 +137,7 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
   // A first full App render can outlast the default 1s lookup on a loaded machine.
   await screen.findByRole('heading', { name: 'Open Orders' }, { timeout: 4000 })
   expect(statusReads()).toBe(1)
+  fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
 
   const expectOrderActions = () => {
     expect(screen.getByRole('button', { name: /Cancel Ladder/ }).disabled).toBe(false)
@@ -207,7 +208,7 @@ describe('RegimeDashboard status freshness', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Analytics & Risk/ }))
     await screen.findByRole('heading', { name: 'Risk Limits' })
     emitStatus(runningStatus())
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Resume' }).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: 'TP Auto-Management' })).toBeTruthy()
     expect(entryModeLabel()).toBe('LADDER')
 
@@ -374,6 +375,7 @@ describe('mutation/socket status ordering', () => {
     let respond
     mutationResponse = () => new Promise(resolve => { respond = resolve })
     if (action === 'rebuild ladder') {
+      fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
       fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Place 1 Order' }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Place 1 Order' }))
