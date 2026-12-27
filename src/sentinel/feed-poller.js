@@ -87,7 +87,7 @@ const normalizeItems = (items, normalize, feed) => items.flatMap(item => {
     return [normalize(item, feed.name)];
   } catch (err) {
     feedPollerLogger.warn(`⚠️ Sentinel: skipping malformed item from ${feed.name}`, {
-      action: 'normalize-feed-item', feed: feed.name, url: feed.url, error: err.message,
+      action: 'normalize-feed-item', feed: feed.name, error: err.message,
     });
     return [];
   }
@@ -186,14 +186,12 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
     feedPollerLogger.warn(`⚠️ Sentinel: unrecognized feed format from ${feed.name}`, {
       action: 'parse-feed',
       feed: feed.name,
-      url: feed.url,
     });
     return failed('parse');
   } catch (err) {
     feedPollerLogger.warn(`⚠️ Sentinel: failed to fetch ${feed.name}: ${err.message}`, {
       action: 'fetch-feed',
       feed: feed.name,
-      url: feed.url,
       error: err.message,
     });
     return failed(classifyFailure(err));

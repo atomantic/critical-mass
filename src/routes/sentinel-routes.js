@@ -21,9 +21,9 @@ const validateConfig = (body, logger) => {
     const parsed = URL.parse(feed.url);
     const problem = parsed ? checkHttpUrl(parsed) : 'must be a valid URL';
     if (problem) {
-      logger.warn(`⚠️ Sentinel config rejected: unusable feed url "${feed.url}": ${problem}`, {
+      logger.warn(`⚠️ Sentinel config rejected: unusable feed ${feed.name}: ${problem}`, {
         action: 'update-config',
-        url: feed.url,
+        feed: feed.name,
         error: problem,
       });
       return { error: `Feed URL "${feed.url}" is not allowed: ${problem}` };
