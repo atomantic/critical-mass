@@ -152,3 +152,12 @@ body {
   scrollbar-width: thin;
   scrollbar-color: rgba(75, 85, 99, 0.8) rgba(31, 41, 55, 0.5);
 }
+
+/* Hide scrollbars on horizontal mobile action bars while preserving scrolling */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
