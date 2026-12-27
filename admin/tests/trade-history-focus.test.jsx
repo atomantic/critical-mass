@@ -1,0 +1,101 @@
+import React from 'react'
+import { expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithToasts as render } from './renderWithToasts'
+import TradeHistory from '../src/components/updown/TradeHistory'
+import { mockApi } from './fixtures/vitestApi'
+
+const ok = data => Response.json(data)
+const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test', direction: 'up' }
+const listReply = () => ok({ success: true, items: [trade], total: 1, summary: null })
+const editButton = () => screen.findByRole('button', { name: /Edit trade from/ })
+const statusText = container => container.querySelector('[role="status"]').textContent
+
+it('moves focus to the form heading when Edit opens the form, with Date next in order', async () => {
+  mockApi(['GET /api/updown/trades'], listReply)
+  render(<TradeHistory />)
+  fireEvent.click(await editButton())
+
+  const heading = screen.getByRole('heading', { name: /Edit trade from/ })
+  await waitFor(() => expect(document.activeElement).toBe(heading))
+  const dateInput = screen.getByLabelText('Date')
+  expect(heading.compareDocumentPosition(dateInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByRole('form', { name: /Edit trade from/ })).toBeTruthy()
+})
+
+it('Cancel returns focus to the Edit button of the row that opened the form', async () => {
+  mockApi(['GET /api/updown/trades'], listReply)
+  render(<TradeHistory />)
+  const edit = await editButton()
+  fireEvent.click(edit)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+  await waitFor(() => expect(document.activeElement).toBe(edit))
+  expect(screen.queryByRole('heading', { name: /Edit trade from/ })).toBeNull()
+})
+
+it('a successful update returns focus to the same row and announces the change', async () => {
+  mockApi(['GET /api/updown/trades', 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
+    ? ok({ success: true })
+    : listReply())
+  const { container } = render(<TradeHistory />)
+  const edit = await editButton()
+  fireEvent.click(edit)
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+
+  await waitFor(() => expect(statusText(container)).toBe('Trade updated'))
+  await waitFor(() => expect(document.activeElement).toBe(edit))
+})
+
+it('a successful save of a new trade focuses Add Trade and announces it', async () => {
+  mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
+    ? ok({ success: true })
+    : listReply())
+  const { container } = render(<TradeHistory />)
+  const addTrade = screen.getByRole('button', { name: 'Add Trade' })
+  fireEvent.click(addTrade)
+  fireEvent.change(screen.getByLabelText('Cost (Open)'), { target: { value: '10' } })
+  fireEvent.change(screen.getByLabelText('Return (Close)'), { target: { value: '20' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  await waitFor(() => expect(statusText(container)).toBe('Trade saved'))
+  await waitFor(() => expect(document.activeElement).toBe(addTrade))
+})
+
+it('a failed update leaves the status region empty', async () => {
+  mockApi(['GET /api/updown/trades', 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
+    ? Response.json({ error: 'Trade not found' }, { status: 404 })
+    : listReply())
+  const { container } = render(<TradeHistory />)
+  fireEvent.click(await editButton())
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+
+  await screen.findByText('Update trade failed')
+  expect(statusText(container)).toBe('')
+})
+
+it('a confirmed delete focuses Add Trade, not the removed row, and announces the deletion', async () => {
+  mockApi(['GET /api/updown/trades', 'DELETE /api/updown/trades/7'], async (_url, options = {}) => options.method === 'DELETE'
+    ? ok({ success: true })
+    : listReply())
+  const { container } = render(<TradeHistory />)
+  fireEvent.click(await screen.findByRole('button', { name: /Delete trade from/ }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete trade?' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete trade' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(statusText(container)).toBe('Trade deleted'))
+  const addTrade = screen.getByRole('button', { name: 'Add Trade' })
+  await waitFor(() => expect(document.activeElement).toBe(addTrade))
+})
+
+it('Add Trade reports the open form through aria-expanded', async () => {
+  mockApi(['GET /api/updown/trades'], listReply)
+  render(<TradeHistory />)
+  const addTrade = screen.getByRole('button', { name: 'Add Trade' })
+  expect(addTrade.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(addTrade)
+  expect(addTrade.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(addTrade)
+  expect(addTrade.getAttribute('aria-expanded')).toBe('false')
+})

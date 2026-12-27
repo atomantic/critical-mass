@@ -55,7 +55,7 @@ it('saves app-imported trade metadata without sending the read-only amounts', as
   fireEvent.click(screen.getByRole('button', { name: 'Down' }))
   fireEvent.click(screen.getByRole('button', { name: 'Update' }))
 
-  await waitFor(() => expect(screen.queryByText('Edit Trade')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('heading', { name: /Edit trade from/ })).toBeNull())
   const [url, request] = fetchTrade.mock.calls.find(([, options]) => options?.method === 'PUT')
   expect(url).toBe('/api/updown/trades/7')
   expect(JSON.parse(request.body)).toEqual({
@@ -78,11 +78,11 @@ it('keeps manual amounts editable and switches from edit to a blank new trade', 
 
   const addTrade = screen.getByRole('button', { name: 'Add Trade' })
   fireEvent.click(addTrade)
-  expect(screen.getByText('New Trade')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'New trade' })).toBeTruthy()
   expect(screen.getByLabelText('Cost (Open)').value).toBe('')
   expect(screen.getByLabelText('Return (Close)').value).toBe('')
   expect(screen.getByLabelText('Note (optional)').value).toBe('')
 
   fireEvent.click(addTrade)
-  expect(screen.queryByText('New Trade')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'New trade' })).toBeNull()
 })
