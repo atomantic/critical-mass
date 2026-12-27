@@ -357,6 +357,11 @@ describe('batch parallel body roll-up', () => {
       assert.equal(h.positionState.celestialBodies.length, 3, 'no bodies merged when target fails');
       assert.deepEqual([...h.restoredBodyIds].sort(), [b1.id, b2.id].sort(), 'cleanly cancelled sources get TPs restored');
       assert.equal(h.pendingMergeTpOrders.size, 0, 'all unconsumed snapshots dropped');
+      assert.ok(
+        h.completedSnapshots.some((s) => s.tpOrderId === 'tp-b1') &&
+        h.completedSnapshots.some((s) => s.tpOrderId === 'tp-b2'),
+        'confirmed-cancelled sources must preserve late-fill snapshots on target-failure rollback'
+      );
       if (targetOutcome.cancelled && targetOutcome.filledSize > 0) {
         assert.equal(h.bookedExecutions.length, 1);
         assert.equal(h.bookedExecutions[0].bodyId, target.id);
@@ -364,7 +369,7 @@ describe('batch parallel body roll-up', () => {
     }
   });
 
-  it('cleans up all pendingMergeTpOrders entries when a parallel cancel throws an uncaught error', async () => {
+  it('clears and restores confirmed-cancelled siblings, preserves late-fill snapshots, persists, and reports explicit refusal when a parallel cancel throws', async () => {
     const h = makeHarness();
     const b1 = makeBody('b1', 0.01, 50000, 51000);
     const b2 = makeBody('b2', 0.01, 50100, 51100);
@@ -377,8 +382,154 @@ describe('batch parallel body roll-up', () => {
       return { cancelled: true, filled: false, filledSize: 0 };
     };
 
-    await assert.rejects(() => h.api.rollupAllBodies(), /exchange 500/);
+    const res = await h.api.rollupAllBodies();
+    assert.equal(res.success, false);
+    assert.equal(res.mergedCount, 0);
+    assert.match(res.message, /exchange 500/, 'must report explicit refusal with thrown error');
     assert.equal(h.pendingMergeTpOrders.size, 0, 'every unconsumed Race-3 snapshot must be cleaned up on throw');
+    assert.notEqual(b1.tpOrderId, 'tp-b1', 'confirmed-cancelled source must not retain old exchange TP identity');
+    assert.notEqual(target.tpOrderId, 'tp-b3', 'confirmed-cancelled target must not retain old exchange TP identity');
+    assert.equal(b1.tpOrderId, `tp-restored-${b1.id}`, 'confirmed-cancelled source gets replacement TP protection');
+    assert.equal(target.tpOrderId, `tp-restored-${target.id}`, 'confirmed-cancelled target gets replacement TP protection');
+    assert.equal(b2.tpOrderId, 'tp-b2', 'thrown sibling keeps its unconfirmed TP identity');
+    assert.deepEqual(
+      h.completedSnapshots.map((s) => s.tpOrderId).sort(),
+      ['tp-b1', 'tp-b3'],
+      'confirmed-cancelled legs preserve late-fill snapshots while thrown leg is dropped'
+    );
+    assert.ok(h.counts.saveLiveState >= 1, 'must persist cleared/restored state');
+    assert.equal(h.positionState.celestialBodies.length, 3, 'no bodies merged on abort');
+  });
+
+  it('books cancelled_with_execution on a sibling even when another parallel cancel throws', async () => {
+    const h = makeHarness();
+    const b1 = makeBody('b1', 0.01, 50000, 51000);
+    const b2 = makeBody('b2', 0.01, 50100, 51100);
+    const target = makeBody('b3', 0.01, 50200, 51200);
+    h.positionState.celestialBodies = [b1, b2, target];
+
+    h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+      if (orderId === 'tp-b2') throw new Error('exchange 500');
+      await delay(15);
+      if (orderId === 'tp-b1') {
+        return { cancelled: true, filled: false, filledSize: 0.004, filledValue: 204.4, averageFilledPrice: 51100 };
+      }
+      return { cancelled: true, filled: false, filledSize: 0 };
+    };
+
+    const res = await h.api.rollupAllBodies();
+    assert.equal(res.success, false);
+    assert.equal(res.mergedCount, 0);
+    assert.match(res.message, /exchange 500/);
+    assert.equal(h.bookedExecutions.length, 1, 'partial execution on sibling must be booked despite thrown sibling');
+    assert.equal(h.bookedExecutions[0].bodyId, b1.id);
+    assert.equal(h.bookedExecutions[0].orderId, 'tp-b1');
+    assert.equal(h.bookedExecutions[0].filledSize, 0.004);
+    assert.equal(b1.pendingTpCancelExecution?.orderId, 'tp-b1');
+    assert.equal(target.tpOrderId, `tp-restored-${target.id}`, 'cleanly cancelled target still restored');
+    assert.equal(b2.tpOrderId, 'tp-b2');
+    assert.equal(h.pendingMergeTpOrders.size, 0);
+    assert.deepEqual(
+      h.completedSnapshots.map((s) => s.tpOrderId).sort(),
+      ['tp-b1', 'tp-b3'],
+      'late-fill snapshots preserved for both executed and cleanly cancelled legs'
+    );
+    assert.ok(h.counts.saveLiveState >= 1);
+  });
+
+  it('durably clears TP and reports unsold refusal when protection restore fails after a sibling throw', async () => {
+    const h = makeHarness({
+      placeBodyTp: async () => false,
+    });
+    const b1 = makeBody('b1', 0.01, 50000, 51000);
+    const b2 = makeBody('b2', 0.01, 50100, 51100);
+    const target = makeBody('b3', 0.01, 50200, 51200);
+    h.positionState.celestialBodies = [b1, b2, target];
+
+    h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+      if (orderId === 'tp-b2') throw new Error('exchange 500');
+      await delay(15);
+      return { cancelled: true, filled: false, filledSize: 0 };
+    };
+
+    const res = await h.api.batchRollupBodies({ target, sources: [b1, b2] });
+    assert.equal(res.success, false);
+    assert.equal(res.unsold, true, 'must flag unsold when restored TP cannot be placed');
+    assert.match(res.refusal || '', /exchange 500/);
+    assert.equal(b1.tpOrderId, null, 'confirmed-cancelled source must be durably cleared to null');
+    assert.equal(b1.tpPrice, 0);
+    assert.equal(b1.assetOnOrder, 0);
+    assert.equal(target.tpOrderId, null, 'confirmed-cancelled target must be durably cleared to null');
+    assert.equal(b2.tpOrderId, 'tp-b2');
+    assert.equal(h.pendingMergeTpOrders.size, 0);
+    assert.deepEqual(h.completedSnapshots.map((s) => s.tpOrderId).sort(), ['tp-b1', 'tp-b3']);
+    assert.equal(h.counts.saveLiveState, 1, 'must persist cleared unsold state');
+  });
+
+  it('stops dispatching remaining cancellations on failure or inactivity while processing settled active legs', async () => {
+    // Case A: stop dispatching after a throw under bounded concurrency
+    {
+      const h = makeHarness();
+      const b1 = makeBody('b1', 0.01, 50000, 51000);
+      const b2 = makeBody('b2', 0.01, 50100, 51100);
+      const b3 = makeBody('b3', 0.01, 50200, 51200);
+      const target = makeBody('b4', 0.01, 50300, 51300);
+      h.positionState.celestialBodies = [b1, b2, b3, target];
+
+      const cancelledOrderIds = [];
+      h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+        cancelledOrderIds.push(orderId);
+        if (orderId === 'tp-b2') throw new Error('exchange 500');
+        await delay(15);
+        return { cancelled: true, filled: false, filledSize: 0 };
+      };
+
+      const res = await h.api.batchRollupBodies({ target, sources: [b1, b2, b3], concurrency: 2 });
+      assert.equal(res.success, false);
+      assert.deepEqual(cancelledOrderIds.sort(), ['tp-b1', 'tp-b2'], 'must not dispatch b3 or target after b2 throws');
+      assert.equal(b1.tpOrderId, `tp-restored-${b1.id}`, 'in-flight confirmed cancel b1 restored');
+      assert.equal(b2.tpOrderId, 'tp-b2');
+      assert.equal(b3.tpOrderId, 'tp-b3', 'undispatched b3 untouched');
+      assert.equal(target.tpOrderId, 'tp-b4', 'undispatched target untouched');
+      assert.equal(h.pendingMergeTpOrders.size, 0);
+      assert.deepEqual(h.completedSnapshots.map((s) => s.tpOrderId), ['tp-b1']);
+    }
+
+    // Case B: stop dispatching when caller becomes inactive mid-cancel
+    {
+      const h = makeHarness();
+      const b1 = makeBody('b1', 0.01, 50000, 51000);
+      const b2 = makeBody('b2', 0.01, 50100, 51100);
+      const b3 = makeBody('b3', 0.01, 50200, 51200);
+      const target = makeBody('b4', 0.01, 50300, 51300);
+      h.positionState.celestialBodies = [b1, b2, b3, target];
+
+      let active = true;
+      const cancelledOrderIds = [];
+      h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+        cancelledOrderIds.push(orderId);
+        await delay(15);
+        active = false;
+        return { cancelled: true, filled: false, filledSize: 0 };
+      };
+
+      const res = await h.api.batchRollupBodies({
+        target,
+        sources: [b1, b2, b3],
+        concurrency: 2,
+        canContinue: () => active,
+      });
+      assert.equal(res.success, false);
+      assert.match(res.refusal || '', /inactive/);
+      assert.deepEqual(cancelledOrderIds.sort(), ['tp-b1', 'tp-b2'], 'must stop dispatching after becoming inactive');
+      assert.equal(b1.tpOrderId, `tp-restored-${b1.id}`);
+      assert.equal(b2.tpOrderId, `tp-restored-${b2.id}`);
+      assert.equal(b3.tpOrderId, 'tp-b3');
+      assert.equal(target.tpOrderId, 'tp-b4');
+      assert.equal(h.pendingMergeTpOrders.size, 0);
+      assert.deepEqual(h.completedSnapshots.map((s) => s.tpOrderId).sort(), ['tp-b1', 'tp-b2']);
+      assert.equal(h.counts.saveLiveState, 1);
+    }
   });
 
   it('collapseOneGroup reuses pre-fetched getOrder statuses and cancels group TPs in parallel', async () => {

@@ -488,6 +488,55 @@ const createOperatorActions = ({
 
   /**
    * Run an async worker over `items` with at most `concurrency` in-flight calls.
+   * Stops dispatching new items if any call throws or `shouldContinue` returns
+   * false, waits for all already-active workers to settle, and returns per-item
+   * settled outcomes so callers never discard completed exchange side effects.
+   * @template T, R
+   * @param {T[]} items
+   * @param {number} concurrency
+   * @param {(item: T, index: number) => Promise<R>} fn
+   * @param {() => boolean} [shouldContinue]
+   * @returns {Promise<{
+   *   results: Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>,
+   *   hasError: boolean,
+   *   firstError: any,
+   *   stoppedInactive: boolean,
+   * }>}
+   */
+  const mapWithConcurrencySettled = async (items, concurrency, fn, shouldContinue) => {
+    /** @type {Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>} */
+    const results = items.map((item) => ({ status: /** @type {const} */ ('skipped'), item }));
+    if (!items.length) return { results, hasError: false, firstError: undefined, stoppedInactive: false };
+    let nextIndex = 0;
+    let hasError = false;
+    let firstError;
+    let stoppedInactive = false;
+    const workerCount = Math.min(Math.max(1, concurrency), items.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!hasError && !stoppedInactive && nextIndex < items.length) {
+        if (shouldContinue && !shouldContinue()) {
+          stoppedInactive = true;
+          return;
+        }
+        const idx = nextIndex++;
+        try {
+          const value = await fn(items[idx], idx);
+          results[idx] = { status: 'fulfilled', item: items[idx], value };
+        } catch (err) {
+          results[idx] = { status: 'rejected', item: items[idx], reason: err };
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+          return;
+        }
+      }
+    }));
+    return { results, hasError, firstError, stoppedInactive };
+  };
+
+  /**
+   * Run an async worker over `items` with at most `concurrency` in-flight calls.
    * Stops starting new items if any call throws, waits for already-active
    * workers to settle so no dangling exchange callbacks race cleanup, and
    * rethrows the first error.
@@ -498,28 +547,9 @@ const createOperatorActions = ({
    * @returns {Promise<R[]>}
    */
   const mapWithConcurrency = async (items, concurrency, fn) => {
-    if (!items.length) return [];
-    const results = new Array(items.length);
-    let nextIndex = 0;
-    let hasError = false;
-    let firstError;
-    const workerCount = Math.min(Math.max(1, concurrency), items.length);
-    await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (!hasError && nextIndex < items.length) {
-        const idx = nextIndex++;
-        try {
-          results[idx] = await fn(items[idx], idx);
-        } catch (err) {
-          if (!hasError) {
-            hasError = true;
-            firstError = err;
-          }
-          return;
-        }
-      }
-    }));
-    if (hasError) throw firstError;
-    return results;
+    const settled = await mapWithConcurrencySettled(items, concurrency, fn);
+    if (settled.hasError) throw settled.firstError;
+    return settled.results.map((r) => /** @type {{status: 'fulfilled', item: T, value: R}} */ (r).value);
   };
 
   /**
@@ -688,89 +718,203 @@ const createOperatorActions = ({
       }
     };
 
-    /** @type {Array<{entry: typeof targetEntry, cancelResult: any, outcome: ReturnType<typeof classifyBodyTpCancellation>}>} */
-    let cancelResults;
+    const isRollupActive = () => Boolean(ctx.isRunning && (!canContinue || canContinue()));
+
     try {
       // Bounded-parallel TP cancellations across all participating bodies.
-      cancelResults = await mapWithConcurrency(allEntries, concurrency, async (entry) => {
-        if (!entry.body.tpOrderId) {
-          return {
-            entry,
-            cancelResult: { cancelled: true, filled: false, filledSize: 0 },
-            outcome: /** @type {const} */ ('cancelled'),
-          };
-        }
-        const cancelResult = await getOrderExecutor().cancelBodyTpOrder(entry.body.id, entry.body.tpOrderId);
-        const outcome = classifyBodyTpCancellation(cancelResult);
-        return { entry, cancelResult, outcome };
-      });
+      // Stops dispatching new cancellations if any leg throws or the engine/caller
+      // becomes inactive, while awaiting active workers and preserving every settled
+      // outcome so confirmed cancellations and partial executions are never dropped.
+      const cancelBatch = await mapWithConcurrencySettled(
+        allEntries,
+        concurrency,
+        async (entry) => {
+          if (!entry.body.tpOrderId) {
+            return {
+              entry,
+              hadTpOrder: false,
+              cancelResult: { cancelled: true, filled: false, filledSize: 0 },
+              outcome: /** @type {const} */ ('cancelled'),
+            };
+          }
+          const cancelResult = await getOrderExecutor().cancelBodyTpOrder(entry.body.id, entry.body.tpOrderId);
+          const outcome = classifyBodyTpCancellation(cancelResult);
+          return { entry, hadTpOrder: true, cancelResult, outcome };
+        },
+        isRollupActive
+      );
 
-      // Phase 3: Classify every cancel outcome.
+      // Phase 3: Process EVERY settled cancel outcome before any abort/cleanup/merge.
       // Book every cancelled_with_execution leg first so durable pendingTpCancelExecution
-      // and exact cycle-pairing P&L are preserved regardless of other legs.
+      // and exact cycle-pairing P&L are preserved regardless of sibling errors, and
+      // immediately clear live TP tracking on every confirmed clean cancel.
       /** @type {Map<typeof targetEntry, string>} */
       const executionMessages = new Map();
-      for (const { entry, cancelResult, outcome } of cancelResults) {
+      /** @type {Array<{entry: typeof targetEntry, kind: 'cancelled'|'cancelled_with_execution'|'filled'|'unresolved'|'rejected'|'skipped', hadTpOrder: boolean, error?: any}>} */
+      const legOutcomes = [];
+
+      for (const settled of cancelBatch.results) {
+        const entry = settled.item;
+        const leg = entry.isTarget ? 'Target' : 'Source';
+
+        if (settled.status === 'skipped') {
+          dropUnconsumedSnapshots([entry]);
+          legOutcomes.push({ entry, kind: 'skipped', hadTpOrder: false });
+          continue;
+        }
+
+        if (settled.status === 'rejected') {
+          dropUnconsumedSnapshots([entry]);
+          const errMsg = settled.reason?.message || String(settled.reason);
+          logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP cancel threw: ${errMsg}`, {
+            bodyId: entry.body.id,
+            orderId: entry.snapshot.tpOrderId,
+            error: errMsg,
+          });
+          legOutcomes.push({ entry, kind: 'rejected', hadTpOrder: Boolean(entry.snapshot.tpOrderId), error: settled.reason });
+          continue;
+        }
+
+        const { cancelResult, outcome, hadTpOrder } = settled.value;
         if (outcome === 'cancelled_with_execution') {
-          const bookingResult = await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
-          const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
-          const leg = entry.isTarget ? 'Target' : 'Source';
+          let booking = 'booking deferred to reconciliation';
+          try {
+            const bookingResult = await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
+            booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
+          } catch (bookErr) {
+            if (entry.snapshot.tpOrderId) completeMergeSnapshot(entry.snapshot);
+            if (entry.snapshot.tpOrderId && !entry.body.pendingTpCancelExecution) {
+              entry.body.pendingTpCancelExecution = {
+                orderId: entry.snapshot.tpOrderId,
+                filledSize: cancelResult.filledSize || 0,
+                ...(cancelResult.filledValue > 0 && { filledValue: cancelResult.filledValue }),
+                ...(cancelResult.averageFilledPrice > 0 && { averageFilledPrice: cancelResult.averageFilledPrice }),
+                ...(Number.isFinite(cancelResult.totalFees) && { totalFees: cancelResult.totalFees }),
+              };
+            }
+            logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP cancel execution booking threw: ${bookErr.message}`, {
+              bodyId: entry.body.id,
+              orderId: entry.snapshot.tpOrderId,
+              error: bookErr.message,
+            });
+          }
           logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking} ${entry.snapshot.tpOrderId.slice(-8)} (#368)`);
           executionMessages.set(entry, `${leg} TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}`);
+          legOutcomes.push({ entry, kind: 'cancelled_with_execution', hadTpOrder });
         } else if (outcome === 'filled' || outcome === 'unresolved') {
           dropUnconsumedSnapshots([entry]);
-          const leg = entry.isTarget ? 'Target' : 'Source';
           const reason = outcome === 'filled' ? 'already filled' : 'cancel failed';
           logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP ${reason}`);
+          legOutcomes.push({ entry, kind: outcome, hadTpOrder });
         } else {
-          // Clean cancel — clear TP fields on the live body.
+          // Confirmed clean cancel — clear TP fields on the live body immediately so
+          // persisted/live state never points at an already-cancelled exchange sell.
           entry.body.tpOrderId = null;
           entry.body.tpPrice = 0;
           entry.body.assetOnOrder = 0;
+          legOutcomes.push({ entry, kind: 'cancelled', hadTpOrder });
         }
       }
 
-      const targetCancel = cancelResults.find((r) => r.entry.isTarget);
-      const sourceCancels = cancelResults.filter((r) => !r.entry.isTarget);
-
-      // If the target leg failed, filled, or closed, abort cleanly and restore
-      // take-profit orders on all cleanly cancelled still-held sources.
-      if (!targetCancel || targetCancel.outcome !== 'cancelled' || !isHeld(target)) {
+      /**
+       * Preserve late-fill snapshots for confirmed-cancelled legs, drop all other
+       * unconsumed Race-3 snapshots, restore protection on every held confirmed-cancelled
+       * leg (or durably mark unsold via cleared tpOrderId), persist state, and return
+       * an explicit refusal.
+       * @param {string} abortRefusal
+       */
+      const abortAndRestore = async (abortRefusal) => {
+        for (const r of legOutcomes) {
+          if (r.kind === 'cancelled' && r.hadTpOrder) {
+            completeMergeSnapshot(r.entry.snapshot);
+          }
+        }
         dropUnconsumedSnapshots(allEntries);
-        const toRestore = sourceCancels
-          .filter((r) => r.outcome === 'cancelled' && isHeld(r.entry.body) && !r.entry.body.tpOrderId)
-          .map((r) => r.entry.body);
+
+        const toRestore = legOutcomes
+          .filter((r) => r.kind === 'cancelled' && r.hadTpOrder && isHeld(r.entry.body) && !r.entry.body.tpOrderId)
+          .map((r) => r.entry);
+
         if (toRestore.length > 0) {
-          await mapWithConcurrency(toRestore, concurrency, async (b) => {
-            await placeBodyTp(b);
+          await mapWithConcurrencySettled(toRestore, concurrency, async (entry) => {
+            try {
+              if (entry.isTarget) {
+                const cap = mergeTpCap(targetBefore, entry.body.avgPrice);
+                if (cap != null) entry.body._maxTpPct = cap;
+              }
+              await placeBodyTp(entry.body);
+            } catch (restoreErr) {
+              const errMsg = restoreErr?.message || String(restoreErr);
+              logger.warn(`⚠️ [${exchange}] Failed to restore TP for body ${entry.body.id.slice(-8)} after roll-up abort: ${errMsg}`, {
+                bodyId: entry.body.id,
+                error: errMsg,
+              });
+            }
           });
         }
+
+        const unsold = toRestore.some((entry) => isHeld(entry.body) && !entry.body.tpOrderId);
         saveLiveState();
+        return {
+          success: false,
+          mergedCount: 0,
+          mergedIds: /** @type {string[]} */ ([]),
+          finalBody: null,
+          refusal: abortRefusal,
+          unsold,
+          targetFailed: true,
+        };
+      };
+
+      // If any cancel worker threw or the engine/caller became inactive during
+      // cancellation, do not merge; preserve snapshots, restore protection on all
+      // held confirmed-cancelled legs, persist, and return an explicit refusal.
+      if (cancelBatch.hasError || cancelBatch.stoppedInactive || !isRollupActive()) {
+        let abortRefusal;
+        if (cancelBatch.hasError) {
+          const firstRejected = legOutcomes.find((r) => r.kind === 'rejected');
+          const leg = firstRejected?.entry.isTarget ? 'Target' : 'Source';
+          const errMsg = cancelBatch.firstError?.message || String(cancelBatch.firstError);
+          abortRefusal = `${leg} TP cancel error (${errMsg}) — roll-up aborted`;
+        } else if (!ctx.isRunning) {
+          abortRefusal = 'Engine not running — roll-up aborted';
+        } else {
+          abortRefusal = 'Roll-up became inactive during cancellation — roll-up aborted';
+        }
+        return await abortAndRestore(abortRefusal);
+      }
+
+      const targetCancel = legOutcomes.find((r) => r.entry.isTarget);
+      const sourceCancels = legOutcomes.filter((r) => !r.entry.isTarget);
+
+      // If the target leg failed, filled, or closed, abort cleanly, preserve
+      // confirmed-cancelled source late-fill snapshots, and restore their TPs.
+      if (!targetCancel || targetCancel.kind !== 'cancelled' || !isHeld(target)) {
         let targetRefusal;
         if (!targetCancel || !isHeld(target)) {
           targetRefusal = 'A body closed during the roll-up — roll-up aborted, try again';
-        } else if (targetCancel.outcome === 'cancelled_with_execution') {
+        } else if (targetCancel.kind === 'cancelled_with_execution') {
           targetRefusal = `${executionMessages.get(targetCancel.entry)}, sources restored, roll-up aborted`;
         } else {
-          const reason = targetCancel.outcome === 'filled' ? 'already filled' : 'cancel failed';
+          const reason = targetCancel.kind === 'filled' ? 'already filled' : 'cancel failed';
           targetRefusal = `Target TP ${reason}, sources restored`;
         }
-        return empty(targetRefusal, true);
+        return await abortAndRestore(targetRefusal);
       }
 
       // Partition source legs: keep cleanly cancelled still-held sources, exclude others.
       const cleanSources = [];
-      for (const { entry, outcome } of sourceCancels) {
-        if (outcome === 'cancelled' && isHeld(entry.body)) {
+      for (const { entry, kind } of sourceCancels) {
+        if (kind === 'cancelled' && isHeld(entry.body)) {
           cleanSources.push(entry);
-        } else if (outcome === 'cancelled') {
+        } else if (kind === 'cancelled') {
           // Cancelled on exchange, then closed by a fill that outwaited the lock.
           completeMergeSnapshot(entry.snapshot);
           refusal ??= 'A body closed during the roll-up — roll-up aborted, try again';
-        } else if (outcome === 'cancelled_with_execution') {
+        } else if (kind === 'cancelled_with_execution') {
           refusal ??= executionMessages.get(entry);
         } else {
-          const reason = outcome === 'filled' ? 'already filled' : 'cancel failed';
+          const reason = kind === 'filled' ? 'already filled' : 'cancel failed';
           refusal ??= `Source TP ${reason}`;
         }
       }
@@ -914,7 +1058,9 @@ const createOperatorActions = ({
         : `Collapsed ${startCount} bodies into 1 (${result.mergedCount} merges)`;
       return {
         success: !result.refusal && !result.unsold,
-        message: result.unsold ? `${outcome} — the combined sell could not be placed and is pending reconciliation` : outcome,
+        message: result.unsold
+          ? `${outcome} — ${result.mergedCount > 0 ? 'the combined sell could not be placed and is' : 'one or more cancelled sells could not be restored and are'} pending reconciliation`
+          : outcome,
         mergedCount: result.mergedCount,
         ...(!result.refusal && { finalBody: result.finalBody || null }),
       };
