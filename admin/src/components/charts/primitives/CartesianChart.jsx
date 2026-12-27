@@ -10,6 +10,7 @@ import { ReferenceLine } from './ReferenceLine'
 import { Responsive } from './Responsive'
 import { localPoint, svgId, useElementSize } from './chartMeasurement'
 import { TooltipContent } from './Tooltip'
+import { tooltipText } from './tooltipModel'
 
 const DEFAULT_MARGIN = { top: 5, right: 5, bottom: 5, left: 5 }
 const X_AXIS_HEIGHT = 30
@@ -212,13 +213,22 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     ? undefined
     : Math.min(active.index, sampleCount - 1)
   const hasActiveTooltip = Boolean(tooltip && index != null)
+  // Screen-reader text is a snapshot taken on an arrow key press, so live data moving under a
+  // selected index updates the visible tooltip without announcing. `revision` remounts the
+  // text node so a press is announced even when its text matches the previous one.
+  const [announcement, setAnnouncement] = useState({ text: '', revision: 0 })
+  const announce = (text) => setAnnouncement((prev) => ({ text, revision: prev.revision + 1 }))
+  const dismiss = () => {
+    setActive(null)
+    setAnnouncement((prev) => (prev.text ? { ...prev, text: '' } : prev))
+  }
 
   // WCAG 2.2 SC 1.4.13 (SCR39): allow Escape to dismiss hover-triggered tooltips
   // without moving the pointer or changing keyboard focus.
   useEffect(() => {
     if (!hasActiveTooltip) return undefined
     const onWindowKeyDown = (event) => {
-      if (event.key === 'Escape') setActive(null)
+      if (event.key === 'Escape') dismiss()
     }
     window.addEventListener('keydown', onWindowKeyDown)
     return () => window.removeEventListener('keydown', onWindowKeyDown)
@@ -232,22 +242,25 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     setActive({ index: Math.max(0, Math.min(sampleCount - 1, i)), y: plot.y + py })
   }
 
+  const payloadAt = (i) => sortBy(layers
+    .filter((s) => s.values[i] != null)
+    // `datum` is the hovered data row, so a formatter can show fields that are not plotted.
+    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[i], color: seriesColor(s), datum: data[i] })), 'name')
+
   // Keyboard inspection (Recharts' accessibility layer): arrows step through the samples, Escape dismisses.
   const onKeyDown = (event) => {
     if (event.key === 'Escape') {
-      if (index != null) {
-        event.preventDefault()
-        setActive(null)
-      }
+      if (index != null) event.preventDefault()
+      dismiss()
       return
     }
     const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!delta || !sampleCount) return
     event.preventDefault()
-    setActive((prev) => {
-      const from = prev?.index ?? (delta > 0 ? -1 : sampleCount)
-      return { index: Math.max(0, Math.min(sampleCount - 1, from + delta)), y: plot.y + plot.height / 2 }
-    })
+    const from = index ?? (delta > 0 ? -1 : sampleCount)
+    const next = Math.max(0, Math.min(sampleCount - 1, from + delta))
+    setActive({ index: next, y: plot.y + plot.height / 2 })
+    announce(tooltipText({ ...tooltip, label: categoryOf(next), payload: payloadAt(next) }))
   }
   const svgAccessibility = decorative ? {
     'aria-hidden': true,
@@ -257,17 +270,14 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     'aria-label': `${ariaLabel || 'Chart'}: use the left and right arrow keys to inspect samples and Escape to dismiss`,
     'aria-describedby': summaryId,
     onKeyDown,
-    onBlur: () => setActive(null),
+    onBlur: dismiss,
   } : {
     role: 'img',
     'aria-label': ariaLabel || 'Chart',
     'aria-describedby': summaryId,
   }
 
-  const payload = index == null ? [] : sortBy(layers
-    .filter((s) => s.values[index] != null)
-    // `datum` is the hovered data row, so a formatter can show fields that are not plotted.
-    .map((s) => ({ dataKey: s.dataKey, name: s.name ?? s.dataKey, value: s.values[index], color: seriesColor(s), datum: data[index] })), 'name')
+  const payload = index == null ? [] : payloadAt(index)
   const activeX = index == null ? 0 : x(index)
 
   return (
@@ -294,16 +304,18 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
         )}
       </svg>
       {tooltip && (
-        // Always mounted so the live region announces each newly inspected sample.
-        <div
-          className="pointer-events-none absolute left-0 top-0 z-10"
-          aria-live="polite"
-          style={index == null ? undefined : {
-            transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
-          }}
-        >
-          {index != null && <TooltipContent active label={categoryOf(index)} payload={payload} {...tooltip} />}
-        </div>
+        <>
+          <div
+            className="pointer-events-none absolute left-0 top-0 z-10"
+            style={index == null ? undefined : {
+              transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
+            }}
+          >
+            {index != null && <TooltipContent active label={categoryOf(index)} payload={payload} {...tooltip} />}
+          </div>
+          {/* Always mounted so the live region announces each inspected sample. */}
+          <div className="sr-only" aria-live="polite"><span key={announcement.revision}>{announcement.text}</span></div>
+        </>
       )}
     </>
   )

@@ -148,9 +148,44 @@ describe('CartesianChart', () => {
     expect(label()).toBe('c')
     fireEvent.keyDown(svg, { key: 'ArrowLeft' })
     expect(label()).toBe('b')
-    expect(container.querySelector('[aria-live="polite"] .chart-tooltip')).toBeTruthy()
+    // The visible tooltip is not live; a separate region carries the announcement.
+    const live = container.querySelector('[aria-live="polite"]')
+    expect(live.querySelector('.chart-tooltip')).toBeNull()
+    expect(live.textContent).toBe('b, v : 2')
+    fireEvent.keyDown(svg, { key: 'Escape' })
+    expect(live.textContent).toBe('')
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(live.textContent).toBe('a, v : 1')
     fireEvent.blur(svg)
     expect(label()).toBeUndefined()
+    expect(live.textContent).toBe('')
+  })
+
+  it('keeps the announcement fixed while new data shifts under the selected sample', () => {
+    stubBox(400, 200)
+    const props = {
+      height: 200, xAxis: { dataKey: 't' }, series: [{ dataKey: 'v', name: 'Price' }],
+      tooltip: { labelFormatter: (t) => `at ${t}`, formatter: (value) => `$${value}` },
+    }
+    const { container, rerender } = render(<CartesianChart {...props} data={[{ t: 'a', v: 1 }, { t: 'b', v: 2 }]} />)
+    const svg = screen.getByRole('application')
+    const live = container.querySelector('[aria-live="polite"]')
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(live.textContent).toBe('at a, Price : $1')
+    const announced = live.firstChild
+
+    rerender(<CartesianChart {...props} data={[{ t: 'b', v: 2 }, { t: 'c', v: 3 }]} />)
+    expect(container.querySelector('.chart-tooltip p').textContent).toBe('at b')
+    expect(live.textContent).toBe('at a, Price : $1')
+    expect(live.firstChild).toBe(announced)
+
+    // Stepping back after the shift lands on an identical string; it is still announced anew.
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(live.textContent).toBe('at c, Price : $3')
+    const second = live.firstChild
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(live.firstChild).not.toBe(second)
+    expect(live.textContent).toBe('at c, Price : $3')
   })
 
   it('dismisses hover-triggered tooltips on window Escape without moving the pointer or focus', () => {
@@ -169,7 +204,9 @@ describe('CartesianChart', () => {
     fireEvent.mouseMove(overlay, { clientX: 0, clientY: 10 })
     expect(container.querySelector('.chart-tooltip')).toBeTruthy()
     expect(container.querySelector('line.cursor')).toBeTruthy()
-    expect(container.querySelector('[aria-live="polite"]').className).toContain('pointer-events-none')
+    expect(container.querySelector('.chart-tooltip').parentElement.className).toContain('pointer-events-none')
+    // Hover does not announce.
+    expect(container.querySelector('[aria-live="polite"]').textContent).toBe('')
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(container.querySelector('.chart-tooltip')).toBeNull()

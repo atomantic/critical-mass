@@ -1,4 +1,5 @@
 import { CHART_CONTRAST } from '../chartStyles'
+import { tooltipModel } from './tooltipModel'
 
 const WRAPPER_STYLE = {
   margin: 0,
@@ -42,26 +43,18 @@ function resolveTooltipTextColor(contentStyle) {
   return isDarkSurface(bg) ? CHART_CONTRAST.tooltipText : CHART_CONTRAST.tooltipLightText
 }
 
-// Applies the caller's formatter; [value, name] pairs rename the row, a null value drops it.
-function formatEntry(entry, index, formatter) {
-  if (!formatter) return { ...entry, display: entry.value }
-  const formatted = formatter(entry.value, entry.name, entry, index)
-  const [display, name] = Array.isArray(formatted) ? formatted : [formatted, entry.name]
-  return { ...entry, display, name }
-}
-
 /**
  * HTML tooltip body: a label line, then one "name : value" row per series. Renders
  * nothing while inactive or when every series is empty at the hovered point.
  */
 export function TooltipContent({ active, label, payload, labelFormatter, formatter, contentStyle, labelStyle, separator = ' : ' }) {
-  const entries = (payload || []).filter((entry) => entry?.value != null)
-  if (!active || entries.length === 0) return null
-  const rows = entries.map((entry, i) => formatEntry(entry, i, formatter)).filter((row) => row.display != null)
+  const model = active ? tooltipModel({ label, payload, labelFormatter, formatter }) : null
+  if (!model) return null
+  const { title, rows } = model
   const textColor = resolveTooltipTextColor(contentStyle)
   return (
     <div className="chart-tooltip" style={{ ...WRAPPER_STYLE, ...contentStyle, color: textColor }}>
-      <p style={{ margin: 0, ...labelStyle }}>{labelFormatter ? labelFormatter(label, entries) : label}</p>
+      <p style={{ margin: 0, ...labelStyle }}>{title}</p>
       <ul style={{ padding: 0, margin: 0, listStyle: 'none' }}>
         {rows.map((row) => (
           // A transparent series (e.g. the price line under Heikin-Ashi candles) omits the swatch and still reads.
