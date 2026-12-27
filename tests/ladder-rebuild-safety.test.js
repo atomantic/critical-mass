@@ -1053,7 +1053,7 @@ describe('ladder preview counts the quote a rebuild releases (#3408)', () => {
           held.delete(orderId);
           return { success: true };
         },
-        getOrder: async (orderId) => ({ orderId, status: held.has(orderId) || orderId.startsWith('wallet-') ? 'OPEN' : 'CANCELLED', filledSize: 0, side: 'BUY' }),
+        getOrder: async (orderId) => ({ orderId, status: held.has(orderId) ? 'OPEN' : 'CANCELLED', filledSize: 0, side: 'BUY' }),
         placeLimitBuy: async (_product, size, price) => {
           const orderId = `wallet-${held.size}`;
           const cost = size * price;
