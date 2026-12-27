@@ -31,6 +31,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           aria-pressed={tp.mode === 'pct'}
           variant={tp.mode === 'pct' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'pct' }))}
+          disabled={busy}
         >
           Percentage
         </Button>
@@ -38,6 +39,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           aria-pressed={tp.mode === 'price'}
           variant={tp.mode === 'price' ? 'accent' : 'secondary'} size="compact-xs" className="flex-1 font-medium"
           onClick={() => setTp(prev => ({ ...prev, mode: 'price' }))}
+          disabled={busy}
         >
           Limit Price
         </Button>
@@ -52,7 +54,8 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
               step="0.01"
               min="0.01"
               max="50"
-              className={`${inputClassName('standard')} flex-1 font-mono`}
+              disabled={busy}
+              className={`${inputClassName('standard')} flex-1 font-mono disabled:opacity-50 disabled:cursor-not-allowed`}
               value={tp.inputValue}
               onChange={(e) => {
                 const value = e.target.value
@@ -62,7 +65,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                   : tp.priceValue
                 setTp(prev => ({ ...prev, inputValue: value, priceValue: newPrice }))
               }}
-              onKeyDown={(e) => e.key === 'Enter' && onSubmit('pct')}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy) onSubmit('pct') }}
               data-dialog-initial-focus
               autoFocus
             />
@@ -85,7 +88,8 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
               type="number"
               step="any"
               min="0"
-              className={`${inputClassName('standard')} flex-1 font-mono`}
+              disabled={busy}
+              className={`${inputClassName('standard')} flex-1 font-mono disabled:opacity-50 disabled:cursor-not-allowed`}
               value={tp.priceValue}
               onChange={(e) => {
                 const value = e.target.value
@@ -95,7 +99,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                   : tp.inputValue
                 setTp(prev => ({ ...prev, priceValue: value, inputValue: newPct }))
               }}
-              onKeyDown={(e) => e.key === 'Enter' && onSubmit('price')}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy) onSubmit('price') }}
               data-dialog-initial-focus
               autoFocus
             />
@@ -117,6 +121,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
         labelClassName="text-xs"
         hint="Off: the sell rests just above the market and pays the maker fee. On: it sells immediately and pays the taker fee."
         checked={tp.sellNow === true}
+        disabled={busy}
         onChange={(checked) => setTp(prev => ({ ...prev, sellNow: checked }))}
       />
       {tp.targetMode === 'manual' && (
