@@ -51,18 +51,39 @@ const COLLAPSE_RETRY_MS = 300_000;
  *   getAdapter: () => {getOrder: (id: string) => Promise<Pick<import('../types').OrderDetails,'filledSize'>>}
  * }} RecoveryPassContext */
 /**
+ * @typedef {{
+ *   target: CelestialBody,
+ *   sources: CelestialBody[],
+ *   label?: string,
+ *   prefetchedOrders?: Map<string, {filledSize?: number}|null>,
+ *   canContinue?: () => boolean,
+ *   isTargetEligible?: (body: CelestialBody) => boolean,
+ *   isSourceEligible?: (body: CelestialBody) => boolean,
+ * }} BatchRollupOpts
+ * @typedef {{
+ *   success: boolean,
+ *   mergedCount: number,
+ *   mergedIds: string[],
+ *   finalBody: object|null,
+ *   refusal: string|null,
+ *   unsold: boolean,
+ *   targetFailed: boolean,
+ * }} BatchRollupResult
+ */
+/**
  * @param {{
  *   ctx: RecoveryPassContext,
  *   planBodyTp: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['planBodyTp'],
  *   placeBodyTpWithRetry: ReturnType<typeof import('./regime-tp-placement').createTpPlacement>['placeBodyTpWithRetry'],
  *   manualMergeBody: (bodyId: string, opts: {targetId?: string, label?: string, canBegin?: () => boolean, deferPlacement?: boolean}) => Promise<{success: boolean, message: string, skipped?: boolean}>,
+ *   batchRollupBodies?: (opts: BatchRollupOpts) => Promise<BatchRollupResult>,
  *   isSafeMode: () => boolean,
  *   now?: () => number,
  * }} deps
  * @returns {{ runRecoveryPass: () => Promise<RecoveryPassResult>, getCollapseRetryAfter: () => number }}
  */
 const createRecoveryPass = ({
-  ctx, planBodyTp, placeBodyTpWithRetry, manualMergeBody, isSafeMode, now = Date.now,
+  ctx, planBodyTp, placeBodyTpWithRetry, manualMergeBody, batchRollupBodies, isSafeMode, now = Date.now,
 }) => {
   const {
     exchange, pair, isDryRun, config, logger, positionState, tpPlacementInFlight,
@@ -234,50 +255,87 @@ const createRecoveryPass = ({
       const pick = pickCollapseGroup(clear);
       if (!pick) return;
       const targetBeforeBody = bodies().find((b) => b.id === pick.targetId);
-      // Captured before the first merge cancels the target's TP.
-      const targetBefore = { tpPrice: targetBeforeBody?.tpPrice ?? 0, avgPrice: targetBeforeBody?.avgPrice ?? 0 };
       /** @type {string[]} */
-      const merged = [];
-      /** @param {string} id */
-      const stillCollapsible = (id) => isCollapsible(bodies().find((b) => b.id === id), pick.source);
-      const targetStillCollapsible = () => {
-        const target = bodies().find((b) => b.id === pick.targetId);
-        return merged.length > 0
-          ? isDeferredTargetCollapsible(target, pick.source)
-          : isCollapsible(target, pick.source);
-      };
-      try {
-        for (const id of pick.mergeIds) {
-          // Each merge awaits the exchange. Stop quietly (no backoff) once the
-          // pass is inactive or the target no longer qualifies; skip a member
-          // that no longer does, e.g. one the operator just gave a manual target.
-          if (!isActive() || !targetStillCollapsible()) break;
-          if (!stillCollapsible(id)) continue;
-          const result = await manualMergeBody(id, {
-            targetId: pick.targetId,
-            label: 'Auto-collapse',
-            deferPlacement: true,
-            canBegin: () => isActive() && targetStillCollapsible() && stillCollapsible(id),
-          })
-            .catch((err) => ({ success: false, message: err.message }));
-          if (!result.success) {
-            if ('skipped' in result && result.skipped) continue;
-            collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
-            logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
-            break;
-          }
-          merged.push(id);
+      let merged = [];
+      if (batchRollupBodies && targetBeforeBody) {
+        /** @type {Map<string, {filledSize?: number}|null>} */
+        const prefetchedOrders = new Map();
+        for (let i = 0; i < members.length; i++) {
+          const member = members[i];
+          if (member?.tpOrderId) prefetchedOrders.set(member.tpOrderId, orders[i]);
         }
-      } finally {
-        const target = bodies().find((b) => b.id === pick.targetId);
-        // Not gated on merged.length: a merge can throw after cancelling the target's sell.
-        if (target && !target.tpOrderId) {
-          const cap = mergeTpCap(targetBefore, target.avgPrice);
-          if (cap != null) target._maxTpPct = cap;
-          await placeBodyTpWithRetry(target, 'Auto-collapse');
-          saveLiveState();
-          if (!target.tpOrderId) {
-            collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+        const sourceBodies = pick.mergeIds
+          .map((id) => bodies().find((b) => b.id === id))
+          .filter(Boolean);
+        const result = await batchRollupBodies({
+          target: targetBeforeBody,
+          sources: sourceBodies,
+          label: 'Auto-collapse',
+          prefetchedOrders,
+          canContinue: () => isActive(),
+          isTargetEligible: (b) => isCollapsible(b, pick.source),
+          isSourceEligible: (b) => isCollapsible(b, pick.source),
+        }).catch((err) => ({
+          success: false,
+          mergedCount: 0,
+          mergedIds: /** @type {string[]} */ ([]),
+          finalBody: null,
+          refusal: err.message,
+          unsold: false,
+          targetFailed: true,
+        }));
+        if (result.refusal) {
+          collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+          logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.refusal} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId });
+        }
+        if (result.unsold) {
+          collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+        }
+        merged = result.mergedIds || [];
+      } else {
+        // Captured before the first merge cancels the target's TP.
+        const targetBefore = { tpPrice: targetBeforeBody?.tpPrice ?? 0, avgPrice: targetBeforeBody?.avgPrice ?? 0 };
+        /** @param {string} id */
+        const stillCollapsible = (id) => isCollapsible(bodies().find((b) => b.id === id), pick.source);
+        const targetStillCollapsible = () => {
+          const target = bodies().find((b) => b.id === pick.targetId);
+          return merged.length > 0
+            ? isDeferredTargetCollapsible(target, pick.source)
+            : isCollapsible(target, pick.source);
+        };
+        try {
+          for (const id of pick.mergeIds) {
+            // Each merge awaits the exchange. Stop quietly (no backoff) once the
+            // pass is inactive or the target no longer qualifies; skip a member
+            // that no longer does, e.g. one the operator just gave a manual target.
+            if (!isActive() || !targetStillCollapsible()) break;
+            if (!stillCollapsible(id)) continue;
+            const result = await manualMergeBody(id, {
+              targetId: pick.targetId,
+              label: 'Auto-collapse',
+              deferPlacement: true,
+              canBegin: () => isActive() && targetStillCollapsible() && stillCollapsible(id),
+            })
+              .catch((err) => ({ success: false, message: err.message }));
+            if (!result.success) {
+              if ('skipped' in result && result.skipped) continue;
+              collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+              logger.warn(`⚠️ [${exchange}] Auto-collapse stopped: ${result.message} — retrying in 5 min`, { source: pick.source, targetId: pick.targetId, bodyId: id });
+              break;
+            }
+            merged.push(id);
+          }
+        } finally {
+          const target = bodies().find((b) => b.id === pick.targetId);
+          // Not gated on merged.length: a merge can throw after cancelling the target's sell.
+          if (target && !target.tpOrderId) {
+            const cap = mergeTpCap(targetBefore, target.avgPrice);
+            if (cap != null) target._maxTpPct = cap;
+            await placeBodyTpWithRetry(target, 'Auto-collapse');
+            saveLiveState();
+            if (!target.tpOrderId) {
+              collapseRetryAfter = now() + COLLAPSE_RETRY_MS;
+            }
           }
         }
       }

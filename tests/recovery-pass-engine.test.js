@@ -257,7 +257,7 @@ describe('auto-collapse through the real engine locks', () => {
       bodies: [planet, small],
       adapter: {
         getOrder: async () => {
-          if (++lookups === 3) {
+          if (++lookups === 2) {
             lookupStarted.resolve(null);
             await releaseLookup.promise;
           }
@@ -310,9 +310,10 @@ describe('auto-collapse through the real engine locks', () => {
     const events = await captureTradeEvents(() => eng._test.reconcileThenEnsureTp());
 
     assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet']);
-    // Merge 1 cancels small and planet; merge 2 cancels mid (planet has no resting TP yet);
-    // finally places one combined sell on planet.
-    assert.deepEqual(cancels, [['small', 'tp-small'], ['planet', 'tp-planet'], ['mid', 'tp-mid']]);
+    // Batch roll-up cancels all group TPs in parallel, then places one combined sell on planet.
+    assert.deepEqual([...cancels].sort((a, b) => a[0].localeCompare(b[0])), [
+      ['mid', 'tp-mid'], ['planet', 'tp-planet'], ['small', 'tp-small'],
+    ]);
     assert.deepEqual(places, [{ bodyId: 'planet', tpPrice: 56500 }]);
     assert.equal(planet.tpOrderId, 'tp-merged-1');
     assert.ok(Math.abs(planet.assetQty - 0.23) < 1e-12);
@@ -325,7 +326,7 @@ describe('auto-collapse through the real engine locks', () => {
     assert.deepEqual({ mergeInProgress, reconcileInProgress }, { mergeInProgress: false, reconcileInProgress: false }, 'both locks released');
   });
 
-  it('places the combined TP and persists live state when a later merge throws after merge 1 succeeds', async () => {
+  it('places the combined TP and persists live state when one source cancel fails while another succeeds', async () => {
     const cancels = [];
     const places = [];
     const planet = trackedBody('planet', 51405, 0.1);
@@ -335,7 +336,7 @@ describe('auto-collapse through the real engine locks', () => {
       bodies: [planet, small, mid],
       executor: {
         cancelBodyTpOrder: async (bodyId, orderId) => {
-          if (bodyId === 'mid') throw new Error('exchange cancel failed');
+          if (bodyId === 'mid') return { cancelled: false, filled: false, filledSize: 0 };
           if (orderId) cancels.push([bodyId, orderId]);
           return { cancelled: true };
         },
@@ -351,7 +352,7 @@ describe('auto-collapse through the real engine locks', () => {
 
     assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'planet', mergeIds: ['small'] });
     assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet', 'mid']);
-    assert.deepEqual(cancels, [['small', 'tp-small'], ['planet', 'tp-planet']]);
+    assert.deepEqual([...cancels].sort((a, b) => a[0].localeCompare(b[0])), [['planet', 'tp-planet'], ['small', 'tp-small']]);
     assert.deepEqual(places, [{ bodyId: 'planet', tpPrice: 56500 }]);
     assert.equal(planet.tpOrderId, 'tp-merged-1');
     assert.equal(planet.recovery?.reshapePending, undefined);
@@ -359,19 +360,17 @@ describe('auto-collapse through the real engine locks', () => {
     assert.equal(saved.find((b) => b.id === 'planet')?.tpOrderId, 'tp-merged-1');
   });
 
-  it('stops cleanly and still places a sell on the partially merged target when Recovery Targets turns off mid-collapse', async () => {
+  it('stops cleanly without cancelling when Recovery Targets turns off during pre-checks', async () => {
     const cancels = [];
     const places = [];
     const planet = trackedBody('planet', 51405, 0.1);
     const small = trackedBody('small', 50000, 0.05);
     const mid = trackedBody('mid', 49675, 0.08);
-    let midLookups = 0;
     const eng = makeRecoveryEngine({
       bodies: [planet, small, mid],
       adapter: {
         getOrder: async (orderId) => {
-          // 1st lookup is the pre-loop batch; 2nd lookup is inside merge 2 after merge 1 completed.
-          if (orderId === 'tp-mid' && ++midLookups === 2) {
+          if (orderId === 'tp-mid') {
             eng.updateConfig({ recoveryTargetsEnabled: false });
           }
           return { filledSize: 0, status: 'OPEN' };
@@ -389,28 +388,24 @@ describe('auto-collapse through the real engine locks', () => {
 
     const result = await eng._test.runRecoveryPass();
 
-    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'planet', mergeIds: ['small'] });
-    assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet', 'mid']);
-    assert.deepEqual(cancels, [['small', 'tp-small'], ['planet', 'tp-planet']]);
-    assert.equal(places.length, 1);
-    assert.equal(places[0].bodyId, 'planet');
-    assert.equal(planet.tpOrderId, 'tp-merged-1');
+    assert.equal(result.collapsed, null);
+    assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet', 'small', 'mid']);
+    assert.deepEqual(cancels, []);
+    assert.equal(places.length, 0);
     assert.equal(mid.tpOrderId, 'tp-mid');
   });
 
-  it('stops later merges and still protects the deferred target when a manual TP change lands mid-collapse', async () => {
+  it('excludes a target that gains a manual TP during pre-checks and collapses remaining stranded members', async () => {
     const cancels = [];
     const places = [];
     const planet = trackedBody('planet', 51405, 0.1);
     const small = trackedBody('small', 50000, 0.05);
     const mid = trackedBody('mid', 49675, 0.08);
-    let midLookups = 0;
     const eng = makeRecoveryEngine({
       bodies: [planet, small, mid],
       adapter: {
         getOrder: async (orderId) => {
-          // After merge 1 leaves planet without a TP, a manual TP change affects planet before merge 2 begins.
-          if (orderId === 'tp-mid' && ++midLookups === 2) {
+          if (orderId === 'tp-mid') {
             delete planet.recovery;
             Object.assign(planet, { manualTpPct: 5 });
           }
@@ -429,13 +424,13 @@ describe('auto-collapse through the real engine locks', () => {
 
     const result = await eng._test.runRecoveryPass();
 
-    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'planet', mergeIds: ['small'] });
+    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'mid', mergeIds: ['small'] });
     assert.deepEqual(eng._getPositionState().celestialBodies.map((b) => b.id), ['planet', 'mid']);
-    assert.deepEqual(cancels, [['small', 'tp-small'], ['planet', 'tp-planet']]);
+    assert.deepEqual([...cancels].sort((a, b) => a[0].localeCompare(b[0])), [['mid', 'tp-mid'], ['small', 'tp-small']]);
     assert.equal(places.length, 1);
-    assert.equal(places[0].bodyId, 'planet');
-    assert.equal(planet.tpOrderId, 'tp-merged-1');
-    assert.equal(mid.tpOrderId, 'tp-mid');
+    assert.equal(places[0].bodyId, 'mid');
+    assert.equal(planet.tpOrderId, 'tp-planet');
+    assert.equal(mid.tpOrderId, 'tp-merged-1');
   });
 });
 
