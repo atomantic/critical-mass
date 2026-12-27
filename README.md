@@ -34,7 +34,7 @@ A real-time, volatility-aware strategy that adapts to market conditions:
 - **Adaptive Sizing** - Scales each entry by the current regime and by how far price has fallen below average cost, within the remaining budget
 - **Fibonacci Laddering** - Spreads entries down a price ladder (sqrt-spaced by default) with Fibonacci-weighted sizes
 - **Dynamic Take-Profit** - Sets sell targets from a multiple of the recent swing range (last three 5-minute candles), within configurable min/max bounds
-- **Macro Overlay** - Factors in ATH distance and broader market context
+- **Macro Overlay** - Scores hourly and daily moving-average trends to classify the broader market, which adjusts buy size, take-profit and entry offset
 - **Aggressiveness Presets** - Conservative, Moderate, Aggressive, and Maximum profiles
 
 ### Simple DCA (Removed)
@@ -273,7 +273,7 @@ way, and Convert DCA reads their older state fields.
 | `aggressiveness` | Preset: `conservative`, `moderate`, `aggressive`, `maximum` |
 | `baseSizeUsdc` | Base order size in quote currency |
 | `atrPeriod` | ATR calculation period |
-| `kFactor` | ATR multiplier for interval scaling |
+| `kFactor` | Price move, in multiples of the 1-minute ATR from the anchor, that triggers the next single buy |
 | `minIntervalMs` / `maxIntervalMs` | Bounds for adaptive trade interval |
 | `entryMinGapPct` | Skip a single buy priced within this percentage of the average cost of a position that has not sold yet (0 = off, the default). Positions in that range that together cost under a quarter of `baseSizeUsdc` do not count. Ladder rungs are not affected |
 | `entryUnsoldWaitMs` | After a buy fills, wait this long before the next single buy, unless the position holding it sells first (0 = off, the default). Ladder rungs are not affected |
@@ -439,10 +439,10 @@ run against a disposable data directory, so they never touch your real `data/`.
 - **Drawdown protection** - Pauses trading if drawdown exceeds threshold
 - **Flash crash detection** - Detects extreme price moves; when `cancelEntriesOnFlash` is enabled, cancels resting reactive entries
 - **Spread monitoring** - Pauses new reactive entries if bid-ask spread is too wide
-- **Rate limit tracking** - Backs off when approaching exchange limits
+- **Rate limit tracking** - After more than `maxRateLimits` (default 3) rate-limit responses in 5 minutes, the fund enters SAFE mode, which pauses new buys
 - **Stale data protection** - Pauses if market data feed goes stale
 - **Dry-run mode** - Test configuration without real trades
-- **Order execution** - Regime entries use post-only limits. Regime body take-profit sells allow taker execution, so maker fees are not guaranteed for exits.
+- **Order execution** - Regime entries use post-only limits. Regime take-profit sells are placed post-only, so they pay the maker fee. Only a manual TP edit that the operator chooses to sell immediately executes as a taker.
 - **Auto-sync** - Detects filled sell orders and updates fund balance
 - **Fee accounting** - Accurate cost basis including fees and rebates
 - **Automatic backups** - Periodic state backups with configurable retention
