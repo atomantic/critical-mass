@@ -24,6 +24,7 @@ configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
+const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 const { loadRegimeState } = require('../src/regime/regime-state-store');
 
 const engines = [];
@@ -44,9 +45,10 @@ const makeEngine = ({
   adapter = {},
   executor = null,
   macroMult = null,
+  dryRun = false,
 } = {}) => {
   const pair = nextPair(tag);
-  const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USDC' }, {});
+  const eng = createRegimeEngine('coinbase', pair, { dryRun, productId: 'BTC-USDC' }, {});
   engines.push(eng);
   Object.assign(eng._getConfig(), {
     entryMode: 'ladder',
@@ -841,6 +843,7 @@ describe('one-off entry mode from the fund page', () => {
     orderId, side: 'buy', status: 'FILLED', filledSize: 1, filledValue: price, averageFilledPrice: price, totalFees: 0,
   });
   const stubExecutor = () => ({
+    getPendingEntries: () => new Map(),
     getPendingCounts: () => ({ total: 0, entries: 0, ladderEntries: 0, bodies: 0 }),
     getPendingLadderOrders: () => [],
     cancelAllLadderOrders: async () => ({ cancelled: 0, remainingTracked: 0, unbookedFills: [] }),
@@ -1028,5 +1031,99 @@ describe('ladder preview applies the cycle-buys cap like placement', () => {
     assert.equal(res.success, true, res.message);
     assert.equal(res.preview.trim, null);
     assert.ok(res.preview.levelCount > 3);
+  });
+});
+
+describe('ladder preview counts the quote a rebuild releases (#3408)', () => {
+  // A wallet whose holds follow the fund's resting orders, like an exchange.
+  const makeWalletFund = async ({ free, rungs = [], otherHold = 0, dryRun = false }) => {
+    const held = new Map(rungs.map((r) => [r.orderId, r.sizeUsdc]));
+    const placed = [];
+    let available = free;
+    const { eng, pair, adapter } = makeEngine({
+      tag: 'preview_release',
+      dryRun,
+      adapter: {
+        getAccountBalance: async () => {
+          assert.equal(dryRun, false, 'a paper fund never asks the exchange');
+          const hold = [...held.values()].reduce((s, v) => s + v, otherHold);
+          return { available, hold, total: available + hold };
+        },
+        cancelOrder: async (orderId) => {
+          available += held.get(orderId) ?? 0;
+          held.delete(orderId);
+          return { success: true };
+        },
+        getOrder: async (orderId) => ({ orderId, status: held.has(orderId) || orderId.startsWith('wallet-') ? 'OPEN' : 'CANCELLED', filledSize: 0, side: 'BUY' }),
+        placeLimitBuy: async (_product, size, price) => {
+          const orderId = `wallet-${placed.length}`;
+          placed.push(size * price);
+          return { success: true, orderId };
+        },
+      },
+    });
+    const exec = dryRun ? createDryRunExecutor('coinbase', eng._getConfig(), eng._getMarketState(), {}, 'BTC-USDC') : attachRealExecutor(eng, pair, adapter);
+    if (dryRun) {
+      executors.push(exec);
+      eng._test.setOrderExecutor(exec);
+    }
+    if (dryRun) {
+      // The paper executor restores nothing, so resting rungs are placed through it.
+      await exec.placeLadderOrders(rungs.map((r) => ({ ...r, index: r.ladderIndex })));
+      eng._getPositionState().ladderActive = true;
+    } else if (rungs.length) seedRestingRungs(eng, exec, rungs);
+    return { eng, exec };
+  };
+  const rung = (sizeUsdc) => ({ orderId: `resting-${sizeUsdc}`, price: 95, assetQty: sizeUsdc / 95, sizeUsdc, ladderIndex: 0 });
+
+  const assertPreviewMatchesRebuild = async ({ eng, exec }) => {
+    const preview = await eng.previewLadder();
+    assert.equal(preview.success, true, preview.message);
+    const rebuilt = await eng.rebuildLadder();
+    assert.equal(rebuilt.success, true, rebuilt.message);
+    const orders = exec.getPendingLadderOrders();
+    assert.ok(preview.preview.levelCount > 0);
+    assert.deepEqual(orders.map((o) => o.sizeUsdc), preview.preview.levels.map((l) => l.sizeUsdc));
+    return preview.preview;
+  };
+
+  it('succeeds when the resting ladder holds nearly all of the quote balance', async () => {
+    const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 6, rungs: [rung(994)] }));
+    assert.equal(preview.exchangeBalance, 6);
+    assert.equal(preview.releasable, 994);
+  });
+
+  it('matches the placed rungs and budget when part of the balance is free', async () => {
+    const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 120, rungs: [rung(380)] }));
+    assert.equal(preview.releasable, 380);
+    assert.ok(preview.totalBudget > 450 && preview.totalBudget <= 495.05, String(preview.totalBudget));
+  });
+
+  it('matches for a dry-run fund', async () => {
+    const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 0, rungs: [rung(880)], dryRun: true }));
+    assert.equal(preview.releasable, 880);
+    assert.equal(preview.exchangeBalance, 120);
+  });
+
+  it('never adds another fund\'s hold on the same wallet', async () => {
+    const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 100, rungs: [rung(300)], otherHold: 500 }));
+    assert.equal(preview.releasable, 300);
+    assert.ok(preview.totalBudget <= 400 / 1.01, String(preview.totalBudget));
+  });
+
+  it('never counts past the wallet total the exchange reports', async () => {
+    const { eng } = await makeWalletFund({ free: 100, rungs: [rung(300)] });
+    eng._test.setAdapter({ getAccountBalance: async () => ({ available: 100, total: 250 }), getProductIncrements: async () => null });
+    const res = await eng.previewLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(res.preview.releasable, 150);
+    assert.ok(res.preview.totalBudget <= 250 / 1.01, String(res.preview.totalBudget));
+  });
+
+  it('is unchanged with no resting buys', async () => {
+    const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 400 }));
+    assert.equal(preview.releasable, 0);
+    assert.equal(preview.exchangeBalance, 400);
+    assert.ok(preview.totalBudget <= 400 / 1.01, String(preview.totalBudget));
   });
 });
