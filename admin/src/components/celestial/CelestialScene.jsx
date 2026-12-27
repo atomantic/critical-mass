@@ -103,7 +103,7 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
       {/* Camera controls — pan enabled for better navigation */}
       <OrbitControlsLite
         ref={activeControlsRef}
-        autoRotate={!reducedMotion}
+        autoRotate={!reducedMotion && active}
         autoRotateSpeed={0.3}
         enablePan
         panSpeed={0.8}
