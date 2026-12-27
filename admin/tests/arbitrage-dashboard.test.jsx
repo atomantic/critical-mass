@@ -606,11 +606,337 @@ it('validates and discards market data and retention settings, then sends a norm
 })
 
 it('loads older alerts at the next offset and hides pagination once all alerts are loaded', async () => {
+  const pendingNextPage = Promise.withResolvers()
   const answer = replyToApi.getMockImplementation()
   replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/arbitrage/alerts?limit=500') return ok({ items: [opportunity], total: 2 })
+    if (url === '/api/arbitrage/alerts?limit=500&offset=1') return pendingNextPage.promise
+    return answer(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
+  const callsBeforeLoadMore = replyToApi.mock.calls.length
+
+  const loadMoreBtn = screen.getByRole('button', { name: 'Load more' })
+  fireEvent.click(loadMoreBtn)
+  expect(loadMoreBtn.disabled).toBe(true)
+  expect(loadMoreBtn.getAttribute('aria-busy')).toBe('true')
+
+  await act(async () => pendingNextPage.resolve(
+    ok({ items: [{ ...opportunity, id: 'older', pair: 'BTC/GBP', status: 'closed' }], total: 2 }),
+  ))
+  expect(await screen.findByText('BTC/GBP')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+
+  // Incremental Load more fetches only the next offset, never refetching status, snapshot, or offset 0.
+  const callsAfter = replyToApi.mock.calls.slice(callsBeforeLoadMore).map(([url]) => url)
+  expect(callsAfter).toEqual(['/api/arbitrage/alerts?limit=500&offset=1'])
+})
+
+it('reconciles ongoing open-alert measurements on arbitrage:status while Monitor is active and skips alerts on settings saves', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  let pollCount = status.pollCount
+  let savedConfig = config
+  let currentAlert = opportunity
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok({ ...status, pollCount, config: savedConfig })
+    if (url === '/api/arbitrage/alerts?limit=500') return ok({ success: true, items: [currentAlert], total: 1 })
+    if (url === '/api/arbitrage/config' && options?.method === 'PUT') {
+      savedConfig = { ...savedConfig, ...JSON.parse(options.body) }
+      return ok({ success: true, config: savedConfig })
+    }
+    return answer(url, options)
+  })
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Polls: 3')).toBeTruthy()
+    expect(screen.getByText(/180 polls/)).toBeTruthy()
+    expect(screen.getAllByText('+9,800 bps').length).toBeGreaterThan(0)
+
+    // Ongoing open-alert measurements advance and server emits only arbitrage:status.
+    pollCount = 4
+    currentAlert = {
+      ...opportunity,
+      polls: 181,
+      lastSeenAt: new Date(start + 60_000).toISOString(),
+      current: { ...opportunity.current, netBps: 7123, profitUsd: 17800 },
+    }
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', {}))
+    expect(await screen.findByText('Polls: 4')).toBeTruthy()
+    expect(await screen.findByText(/181 polls/)).toBeTruthy()
+    expect(screen.getByText('+7,123 bps')).toBeTruthy()
+
+    // Saving settings refreshes status + snapshot only, never alerts.
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+    const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
+    const callsBeforeSave = replyToApi.mock.calls.length
+    fireEvent.change(input, { target: { value: '80' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    const saveUrls = replyToApi.mock.calls.slice(callsBeforeSave).map(([url]) => url)
+    expect(saveUrls).not.toContain('/api/arbitrage/alerts?limit=500')
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('reconciles another client dismiss and clear history when only arbitrage:status is emitted', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const closedAlert = { ...opportunity, id: 'closed-1', pair: 'BTC/GBP', status: 'closed', polls: 12 }
+  let currentStatus = status
+  let currentAlerts = [opportunity, closedAlert]
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok(currentStatus)
+    if (url.startsWith('/api/arbitrage/alerts')) {
+      return ok({ success: true, items: currentAlerts, total: currentAlerts.length })
+    }
+    return answer(url, options)
+  })
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('BTC/GBP')).toBeTruthy()
+    expect(screen.getByText(/180 polls/)).toBeTruthy()
+
+    // Another client dismisses the open opportunity; server broadcasts only arbitrage:status.
+    currentStatus = { ...status, openOpportunities: 0 }
+    currentAlerts = [{ ...opportunity, dismissed: true }, closedAlert]
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', {}))
+    expect(await screen.findByText('No executable cross-pair opportunities right now.')).toBeTruthy()
+
+    // Another client clears closed alert history; server broadcasts only arbitrage:status.
+    currentAlerts = [{ ...opportunity, dismissed: true }]
+    clock.mockReturnValue(start + 4500)
+    act(() => realtime.emit('arbitrage:status', {}))
+    expect(await screen.findByText('No closed alerts yet.')).toBeTruthy()
+    expect(screen.queryByText('BTC/GBP')).toBeNull()
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('pauses alert reloads on the Settings tab and syncs once when returning to Monitor', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  let alertItems = [opportunity]
+  let currentStatus = status
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok(currentStatus)
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: alertItems, total: alertItems.length })
+    return answer(url, options)
+  })
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Opportunity')).toBeTruthy()
+    const alertCallsAfterMount = () => replyToApi.mock.calls.filter(([url]) => url.startsWith('/api/arbitrage/alerts')).length
+    expect(alertCallsAfterMount()).toBe(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+    await screen.findByLabelText('Alert at net edge (bps, after fees)')
+
+    // Alert events while on Settings tab do not fetch alerts; status events still update status.
+    alertItems = [opportunity, { ...opportunity, id: 'opp-new', pair: 'BTC/GBP', status: 'closed' }]
+    currentStatus = { ...status, pollCount: 9, openOpportunities: 2 }
+    clock.mockReturnValue(start + 2100)
+    act(() => {
+      realtime.emit('arbitrage:alert', {})
+      realtime.emit('arbitrage:status', {})
+    })
+    expect(await screen.findByText('Polls: 9')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Monitor/ }).textContent).toContain('2')
+    expect(alertCallsAfterMount()).toBe(1)
+
+    // Returning to Monitor triggers one alert reload to sync missed alerts.
+    fireEvent.click(screen.getByRole('tab', { name: /Monitor/ }))
+    expect(await screen.findByText('BTC/GBP')).toBeTruthy()
+    expect(alertCallsAfterMount()).toBe(2)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('reloads loaded alert pages in bounded parallel batches of 4 and stops when total shrinks', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const makeAlert = (i) => ({
+    ...opportunity,
+    id: `alert-${i}`,
+    pair: `PAIR-${i}`,
+    status: i === 0 ? 'open' : 'closed',
+  })
+  const allAlerts = Array.from({ length: 7 }, (_, i) => makeAlert(i))
+  let totalAvailable = 7
+  let gatedReload = false
+  let activeFetches = 0
+  let maxConcurrentFetches = 0
+  const pendingPages = new Map()
+
+  const routes = [
+    'GET /api/arbitrage/status',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/alerts?limit=500',
+    ...Array.from({ length: 6 }, (_, i) => `GET /api/arbitrage/alerts?limit=500&offset=${i + 1}`),
+  ]
+  const handler = vi.fn(async (url) => {
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    if (url.startsWith('/api/arbitrage/alerts')) {
+      const parsed = new URL(url, 'http://localhost')
+      const offset = Number(parsed.searchParams.get('offset') || 0)
+      if (gatedReload && offset > 0) {
+        activeFetches += 1
+        maxConcurrentFetches = Math.max(maxConcurrentFetches, activeFetches)
+        const deferred = Promise.withResolvers()
+        pendingPages.set(offset, () => {
+          activeFetches -= 1
+          deferred.resolve(ok({ items: allAlerts.slice(offset, offset + 1), total: totalAvailable }))
+        })
+        return deferred.promise
+      }
+      return ok({ items: allAlerts.slice(offset, offset + 1), total: totalAvailable })
+    }
+    return ok({ success: true })
+  })
+  mockApi(routes, handler)
+
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Showing 1 of 7 alerts')).toBeTruthy()
+
+    // Click Load more 6 times so 7 pages are loaded.
+    for (let page = 1; page < 7; page++) {
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText(`PAIR-${page}`)).toBeTruthy()
+    }
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+
+    // Trigger arbitrage:alert reload: page 0 runs first, then offsets 1..6 run with concurrency <= 4.
+    gatedReload = true
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:alert', {}))
+
+    await waitFor(() => expect(pendingPages.size).toBe(4))
+    expect(maxConcurrentFetches).toBe(4)
+    expect([...pendingPages.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3, 4])
+
+    // Resolve batch 1 out of order to verify ascending page order is preserved.
+    await act(async () => {
+      pendingPages.get(4)()
+      pendingPages.get(2)()
+      pendingPages.get(1)()
+      pendingPages.get(3)()
+    })
+    await waitFor(() => expect(pendingPages.has(5) && pendingPages.has(6)).toBe(true))
+    expect(maxConcurrentFetches).toBe(4)
+    await act(async () => {
+      pendingPages.get(6)()
+      pendingPages.get(5)()
+    })
+
+    // All 7 alerts remain in newest-first order.
+    await waitFor(() => {
+      const pairs = allAlerts.map(a => screen.getByText(a.pair))
+      for (let i = 0; i < pairs.length - 1; i++) {
+        expect(pairs[i].compareDocumentPosition(pairs[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      }
+    })
+
+    // When total shrinks to 2, reload stops at offset >= total instead of requesting offsets 2..6.
+    gatedReload = false
+    totalAvailable = 2
+    const callsBeforeShrink = handler.mock.calls.length
+    clock.mockReturnValue(start + 4500)
+    act(() => realtime.emit('arbitrage:alert', {}))
+    await waitFor(() => expect(screen.queryByText('PAIR-2')).toBeNull())
+    const shrinkAlertUrls = handler.mock.calls
+      .slice(callsBeforeShrink)
+      .map(([url]) => url)
+      .filter(url => url.startsWith('/api/arbitrage/alerts'))
+    expect(shrinkAlertUrls).toEqual([
+      '/api/arbitrage/alerts?limit=500',
+      '/api/arbitrage/alerts?limit=500&offset=1',
+    ])
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('ignores a stale Load more response if an arbitrage:alert reload starts while it is in flight', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const staleLoadMore = Promise.withResolvers()
+  let loadMoreSignal
+  let reloadCount = 0
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/alerts?limit=500') {
+      reloadCount += 1
+      if (reloadCount === 1) return ok({ items: [opportunity], total: 2 })
+      return ok({ items: [{ ...opportunity, id: 'fresh-1', pair: 'BTC/JPY' }], total: 1 })
+    }
     if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
-      return ok({ items: [{ ...opportunity, id: 'older', pair: 'BTC/GBP', status: 'closed' }], total: 2 })
+      loadMoreSignal = options?.signal
+      return staleLoadMore.promise
+    }
+    return answer(url, options)
+  })
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await waitFor(() => expect(loadMoreSignal).toBeTruthy())
+    expect(loadMoreSignal.aborted).toBe(false)
+
+    // An arbitrage:alert reload starts while Load more is still pending.
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:alert', {}))
+    expect(await screen.findByText('BTC/JPY')).toBeTruthy()
+    expect(loadMoreSignal.aborted).toBe(true)
+
+    // Even if the stale Load more promise resolves afterwards, it does not overwrite newer state.
+    await act(async () => staleLoadMore.resolve(
+      ok({ items: [{ ...opportunity, id: 'stale-older', pair: 'BTC/STALE', status: 'closed' }], total: 2 }),
+    ))
+    expect(screen.queryByText('BTC/STALE')).toBeNull()
+    expect(screen.getByText('BTC/JPY')).toBeTruthy()
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('resets loaded alert pages back to 1 after clearing history', async () => {
+  const closed = { ...opportunity, id: 'older', pair: 'BTC/GBP', status: 'closed' }
+  let cleared = false
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (options?.method === 'DELETE') {
+      cleared = true
+      return ok({ success: true })
+    }
+    if (url === '/api/arbitrage/alerts?limit=500') {
+      return cleared
+        ? ok({ items: [opportunity], total: 1 })
+        : ok({ items: [opportunity], total: 2 })
+    }
+    if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
+      return ok({ items: [closed], total: 2 })
     }
     return answer(url, options)
   })
@@ -618,5 +944,17 @@ it('loads older alerts at the next offset and hides pagination once all alerts a
   expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('BTC/GBP')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+
+  const callsBeforeClear = replyToApi.mock.calls.length
+  fireEvent.click(screen.getByRole('button', { name: 'Clear history' }))
+  const dialog = screen.getByRole('dialog', { name: 'Clear Alert History' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Clear History' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText('No closed alerts yet.')).toBeTruthy()
+
+  const alertUrlsAfterClear = replyToApi.mock.calls
+    .slice(callsBeforeClear)
+    .filter(([url, options]) => url.startsWith('/api/arbitrage/alerts') && options?.method !== 'DELETE')
+    .map(([url]) => url)
+  expect(alertUrlsAfterClear).toEqual(['/api/arbitrage/alerts?limit=500'])
 })
