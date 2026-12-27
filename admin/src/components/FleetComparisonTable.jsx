@@ -4,7 +4,7 @@ import Button from './ui/Button'
 import LoadingState from './ui/LoadingState'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import StatusBadge from './ui/StatusBadge'
-import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
+import { getEngineStatusBadge, HEALTH_BADGE_TONES, REGIME_BADGE_TONES } from './ui/statusBadgeTones.mjs'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { EXCHANGE_COLORS, EXCHANGE_ICONS, formatExchangeName } from './exchangeStyles'
 import { HEALTH_COLORS, REGIME_COLORS } from './regime/regimeStyles'
@@ -61,10 +61,11 @@ const FleetComparisonRow = memo(function FleetComparisonRow({ card, onRetryFund,
       )
     : null
   const healthStyle = HEALTH_COLORS[card.healthMode] || {}
-  const healthColor = healthStyle.text || 'text-gray-400'
   const healthLabel = healthStyle.label || card.healthMode
+  const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
   const regimeStyle = REGIME_COLORS[card.regimeMode] || {}
   const regimeLabel = regimeStyle.label || card.regimeMode
+  const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
 
   return (
     <tr
@@ -96,12 +97,15 @@ const FleetComparisonRow = memo(function FleetComparisonRow({ card, onRetryFund,
       {/* Health & Regime */}
       <td className="py-3 px-2.5">
         {card.statusUnavailable ? (
-          <span
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-900/40 text-amber-300 border border-amber-700/60 whitespace-nowrap"
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            size="pill"
+            className="whitespace-nowrap"
             role="status"
           >
             Status unavailable
-          </span>
+          </StatusBadge>
         ) : card.statusPending ? (
           <LoadingState as="span" message="Loading status…" className="text-xs whitespace-nowrap" />
         ) : (
@@ -111,32 +115,28 @@ const FleetComparisonRow = memo(function FleetComparisonRow({ card, onRetryFund,
                 {engineStatus.label}
               </StatusBadge>
             )}
-            <span className={`px-2 py-0.5 rounded-sm bg-gray-700 ${healthColor}`}>
+            <StatusBadge tone={healthTone} appearance="soft" size="compact">
               {healthLabel}
-            </span>
+            </StatusBadge>
             {card.regimeMode && (
-              <span
-                className={`px-2 py-0.5 rounded-sm ${regimeStyle.bg || 'bg-gray-700'} ${
-                  regimeStyle.text || 'text-gray-300'
-                }`}
-              >
+              <StatusBadge tone={regimeTone} appearance="soft" size="compact">
                 {regimeLabel}
-              </span>
+              </StatusBadge>
             )}
             {card.stale && (
-              <span className="px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">
+              <StatusBadge tone="stale" appearance="soft" size="compact">
                 Status stale
-              </span>
+              </StatusBadge>
             )}
             {card.entryBlock && (
-              <span className="px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">
+              <StatusBadge tone="warning" appearance="soft" size="compact">
                 Buys blocked: {card.entryBlock}
-              </span>
+              </StatusBadge>
             )}
             {card.hasLedgerGap && (
-              <span className="px-2 py-0.5 rounded-sm bg-amber-900/60 text-amber-200">
+              <StatusBadge tone="warning" appearance="soft" size="compact">
                 Ledger gap
-              </span>
+              </StatusBadge>
             )}
           </div>
         )}

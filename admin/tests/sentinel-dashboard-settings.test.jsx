@@ -75,9 +75,11 @@ describe('Sentinel dashboard settings', () => {
     expect(field('Poll Interval').value).toBe('5')
     expect(field('Poll Interval unit').value).toBe('min')
     expect(field('Max Alerts Retained').value).toBe('200')
-    expect(field('AI Classification').checked).toBe(true)
+    expect(field('AI Classification').getAttribute('role')).toBe('switch')
+    expect(field('AI Classification').getAttribute('aria-checked')).toBe('true')
     expect(field('Max AI Classifications / Hour').value).toBe('10')
     expect(field('Critical').value).toBe('rate hike\nemergency')
+    expect(field('Critical').getAttribute('rows')).toBe('4')
     expect(field('Warning').value).toBe('inflation')
     expect(field('Info').value).toBe('GDP')
     expect(button('Save Settings').disabled).toBe(true)
@@ -104,17 +106,17 @@ describe('Sentinel dashboard settings', () => {
 
   it('hides Max AI Classifications / Hour when AI Classification is unchecked and preserves its draft value on toggle', async () => {
     await openSettings()
-    expect(field('AI Classification').checked).toBe(true)
+    expect(field('AI Classification').getAttribute('aria-checked')).toBe('true')
     expect(field('Max AI Classifications / Hour').value).toBe('10')
 
     change('Max AI Classifications / Hour', '25')
     fireEvent.click(field('AI Classification'))
-    expect(field('AI Classification').checked).toBe(false)
+    expect(field('AI Classification').getAttribute('aria-checked')).toBe('false')
     expect(screen.queryByLabelText('Max AI Classifications / Hour')).toBeNull()
 
     // Re-checking reveals the input with the unsaved draft value intact.
     fireEvent.click(field('AI Classification'))
-    expect(field('AI Classification').checked).toBe(true)
+    expect(field('AI Classification').getAttribute('aria-checked')).toBe('true')
     expect(field('Max AI Classifications / Hour').value).toBe('25')
 
     // Saving with AI Classification unchecked sends enabled: false without overwriting maxPerHour.

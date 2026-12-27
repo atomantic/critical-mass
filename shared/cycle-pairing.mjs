@@ -129,7 +129,7 @@ export const quoteOf = (fill) => fill.quoteAmount || (fill.size || 0) * (fill.pr
  * @param {{netFee?: number, fee?: number}} fill
  * @returns {number}
  */
-export const feeOf = (fill) => fill.netFee ?? fill.fee ?? 0;
+const feeOf = (fill) => fill.netFee ?? fill.fee ?? 0;
 
 /**
  * Signed cashflow in the fund's actual base asset (historical Crypto.com fees

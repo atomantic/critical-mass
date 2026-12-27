@@ -634,22 +634,25 @@ export default function LogViewer({ processName, exchange }) {
         </div>
       )}
       {/* Header bar */}
-      <div className="flex items-center gap-2.5 px-4 py-2 bg-gray-800 border-b border-gray-700 flex-wrap">
-        <div className="flex items-center gap-2.5 flex-wrap">
+      <div className="bg-gray-800 border-b border-gray-700 p-3.5 space-y-3 md:space-y-0 md:px-4 md:py-2 md:flex md:items-center md:gap-2.5 md:flex-wrap">
+        {/* Row 1 (mobile): Tail select + 44px search input */}
+        <div className="flex items-center gap-2.5 md:contents">
           <FormSelect
             id={tailSelectId}
             label="Tail:"
             layout="inline"
             density="compact"
+            className="shrink-0"
+            controlClassName="min-h-11 md:pointer-fine:min-h-6"
             value={String(tailLines)}
             onChange={(value) => setTailLines(Number(value))}
             options={TAIL_SELECT_OPTIONS}
           />
 
-          <div className="relative flex items-center">
+          <div className="relative flex items-center flex-1 min-w-0 md:flex-none">
             <svg
               aria-hidden="true"
-              className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 pointer-events-none"
+              className="w-4 h-4 md:w-3.5 md:h-3.5 text-gray-400 absolute left-3 md:left-2.5 pointer-events-none"
               fill="none"
               stroke="currentColor"
               strokeWidth="2"
@@ -664,7 +667,7 @@ export default function LogViewer({ processName, exchange }) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search logs..."
-              className="bg-gray-900 border border-gray-600 text-gray-100 placeholder-gray-400 text-xs rounded-sm pl-7 pr-7 py-1 w-44 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 placeholder-gray-400 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
             />
             {searchQuery && (
               <Button
@@ -672,86 +675,109 @@ export default function LogViewer({ processName, exchange }) {
                 size="inline"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-2"
+                className="absolute right-2.5 md:right-2"
               >
-                <svg aria-hidden="true" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                <svg aria-hidden="true" className="w-3.5 h-3.5 md:w-3 md:h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                   <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </Button>
             )}
           </div>
+        </div>
 
+        {/* Row 2 (mobile): Errors filter toggle + live streaming status & line count */}
+        <div className="flex items-center justify-between gap-3 md:contents">
           <Button
             onClick={() => setErrorsOnly((prev) => !prev)}
             aria-pressed={errorsOnly}
             variant={errorsOnly ? 'soft-danger' : 'secondary'}
             size="xs"
-            className={errorsOnly ? 'border border-red-700/70' : ''}
+            className={`shrink-0 ${errorsOnly ? 'border border-red-700/70' : ''}`.trim()}
           >
             Errors only ({errorCount})
           </Button>
 
-          <span className="text-xs text-gray-400">
-            {hasActiveFilter ? `${visibleLogs.length} of ${plural(logs.length, 'line')}` : plural(logs.length, 'line')}
-          </span>
+          <div className="flex items-center gap-3 shrink-0 md:order-last md:ml-auto">
+            {/* Streaming status */}
+            <RetryBanner
+              variant="inline"
+              role={hasStreamError ? 'alert' : 'status'}
+              className="text-xs"
+              message={<span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className={`w-2 h-2 rounded-full ${status.dotClass}`} />
+                <span className={status.textClass}>{status.text}</span>
+              </span>}
+              onRetry={!subscribed && (error || terminal) ? retry : undefined}
+              size="xs"
+            />
+
+            <span className="text-xs text-gray-400 shrink-0">
+              {hasActiveFilter ? `${visibleLogs.length} of ${plural(logs.length, 'line')}` : plural(logs.length, 'line')}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 ml-auto flex-wrap">
-          {/* Streaming status */}
-          <RetryBanner
-            variant="inline"
-            role={hasStreamError ? 'alert' : 'status'}
-            className="text-xs"
-            message={<span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className={`w-2 h-2 rounded-full ${status.dotClass}`} />
-              <span className={status.textClass}>{status.text}</span>
-            </span>}
-            onRetry={!subscribed && (error || terminal) ? retry : undefined}
-            size="xs"
+        {/* Row 3 (mobile): Horizontally scrollable action bar with right-edge fade */}
+        <div className="relative md:order-last">
+          <div
+            data-testid="log-viewer-actions"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-6 md:overflow-visible md:pr-0 md:flex-wrap"
+          >
+            <Button
+              onClick={handleCopy}
+              disabled={visibleLogs.length === 0}
+              variant="secondary"
+              size="xs"
+              className="shrink-0"
+            >
+              Copy
+            </Button>
+
+            <Button
+              onClick={handleDownload}
+              disabled={visibleLogs.length === 0}
+              variant="secondary"
+              size="xs"
+              className="shrink-0"
+            >
+              Download
+            </Button>
+
+            <Button
+              onClick={handleClear}
+              variant="secondary"
+              size="xs"
+              className="shrink-0"
+            >
+              Clear
+            </Button>
+
+            <Button
+              onClick={() => setConfirmFlushProcess(processName)}
+              disabled={flushDisabled}
+              title={flushTitle}
+              variant="warning"
+              size="xs"
+              className="shrink-0"
+            >
+              {flushing ? 'Flushing...' : 'Flush'}
+            </Button>
+
+            <Button
+              ref={fullscreen ? undefined : fullscreenButtonRef}
+              data-dialog-initial-focus={fullscreen ? '' : undefined}
+              onClick={() => setFullscreen(!fullscreen)}
+              variant="secondary"
+              size="xs"
+              className="shrink-0"
+            >
+              {fullscreen ? 'Close' : 'Fullscreen'}
+            </Button>
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-gray-800 to-transparent md:hidden"
           />
-
-          <Button
-            onClick={handleCopy}
-            disabled={visibleLogs.length === 0}
-            variant="secondary"
-            size="xs"
-          >
-            Copy
-          </Button>
-
-          <Button
-            onClick={handleDownload}
-            disabled={visibleLogs.length === 0}
-            variant="secondary"
-            size="xs"
-          >
-            Download
-          </Button>
-
-          <Button
-            onClick={handleClear}
-            variant="secondary" size="xs"
-          >
-            Clear
-          </Button>
-
-          <Button
-            onClick={() => setConfirmFlushProcess(processName)}
-            disabled={flushDisabled}
-            title={flushTitle}
-            variant="warning" size="xs"
-          >
-            {flushing ? 'Flushing...' : 'Flush'}
-          </Button>
-
-          <Button
-            ref={fullscreen ? undefined : fullscreenButtonRef}
-            data-dialog-initial-focus={fullscreen ? '' : undefined}
-            onClick={() => setFullscreen(!fullscreen)}
-            variant="secondary" size="xs"
-          >
-            {fullscreen ? 'Close' : 'Fullscreen'}
-          </Button>
         </div>
       </div>
 

@@ -315,6 +315,114 @@ describe('FillRecalculation mid-flight guards', () => {
     expect(fetchStatus).toHaveBeenCalledTimes(1)
     expect(fetchFills).toHaveBeenCalledTimes(1)
   })
+
+  it('surfaces error toasts on API and network failures and releases the lock for retries', async () => {
+    let attempt = 0
+    const postMock = vi.fn(async () => {
+      attempt += 1
+      if (attempt === 1) return jsonReply({ success: false, error: 'Engine busy' }, 500)
+      if (attempt === 2) throw new Error('Offline')
+      return jsonReply({
+        success: true,
+        orphansFixed: 0,
+        changes: {
+          cyclesCompleted: { before: 1, after: 1 },
+          realizedPnL: { before: 10, after: 10 },
+          realizedAssetPnL: { before: 0, after: 0 },
+          cycleBuys: { before: 1, after: 1 },
+        },
+      })
+    })
+    mockApi(['POST /api/coinbase/regime/recalculate?pair=BTC-USD'], postMock)
+
+    const addToast = vi.fn()
+    render(
+      <FillRecalculation
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USD"
+        quoteCurrency="USD"
+        addToast={addToast}
+      />,
+    )
+
+    const calcBtn = screen.getByRole('button', { name: 'Recalculate from Fills' })
+    fireEvent.click(calcBtn)
+    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1))
+    expect(addToast).toHaveBeenLastCalledWith({
+      type: 'error',
+      title: 'Recalculate failed',
+      message: 'Engine busy',
+    })
+    expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')
+
+    fireEvent.click(calcBtn)
+    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(2))
+    expect(addToast).toHaveBeenLastCalledWith({
+      type: 'error',
+      title: 'Recalculate failed',
+      message: 'Offline. The request may have reached the server; refresh status before retrying.',
+    })
+    expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')
+
+    fireEvent.click(calcBtn)
+    expect(await screen.findByText('Recalculate Preview')).toBeTruthy()
+    expect(postMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps recalculating locked until post-apply fetchStatus and fetchFills settle', async () => {
+    const statusDeferred = deferred()
+    const fillsDeferred = deferred()
+    const postMock = vi.fn(async (_url, init) => {
+      const body = JSON.parse(init.body)
+      if (!body.apply) {
+        return jsonReply({
+          success: true,
+          orphansFixed: 0,
+          changes: {
+            cyclesCompleted: { before: 1, after: 2 },
+            realizedPnL: { before: 10, after: 20 },
+            realizedAssetPnL: { before: 0, after: 0 },
+            cycleBuys: { before: 1, after: 2 },
+          },
+        })
+      }
+      return jsonReply({ success: true })
+    })
+    mockApi(['POST /api/coinbase/regime/recalculate?pair=BTC-USD'], postMock)
+
+    const fetchStatus = vi.fn(() => statusDeferred.promise)
+    const fetchFills = vi.fn(() => fillsDeferred.promise)
+    render(
+      <FillRecalculation
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USD"
+        quoteCurrency="USD"
+        fetchStatus={fetchStatus}
+        fetchFills={fetchFills}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    const applyBtn = await screen.findByRole('button', { name: 'Apply Changes' })
+    fireEvent.click(applyBtn)
+
+    await waitFor(() => expect(screen.queryByText('Recalculate Preview')).toBeNull())
+    const calcBtn = screen.getByRole('button', { name: 'Calculating...' })
+    expect(calcBtn.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(calcBtn)
+    expect(postMock).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      statusDeferred.resolve()
+      fillsDeferred.resolve()
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Recalculate from Fills' }).getAttribute('aria-busy')).not.toBe('true'))
+    expect(fetchStatus).toHaveBeenCalledTimes(1)
+    expect(fetchFills).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('AIProviders sample locks and card action spinners', () => {

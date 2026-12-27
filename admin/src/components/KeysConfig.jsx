@@ -418,6 +418,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               onClick={handleTest}
               loading={testing}
               disabled={writePending || !canTest}
+              aria-describedby={!canTest ? 'keys-test-hint' : undefined}
               variant="secondary" size="md" touchTarget="always" className="font-medium"
             >
               Test Connection
@@ -432,9 +433,15 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               </Button>
             )}
           </div>
-          {hasTypedKeys && (
-            <p className="basis-full text-xs text-gray-400">{hasAllFields ? 'Tests the entered keys without saving.' : 'Enter both credential fields to test new keys.'}</p>
-          )}
+          {!canTest && !writePending ? (
+            <p id="keys-test-hint" className="basis-full text-xs text-gray-400">
+              {hasTypedKeys
+                ? 'Enter all required credential fields to test new keys.'
+                : 'Enter API credentials above to test connection.'}
+            </p>
+          ) : hasTypedKeys ? (
+            <p className="basis-full text-xs text-gray-400">Tests the entered keys without saving.</p>
+          ) : null}
         </div>
 
         {/* Delete Confirmation Modal */}
@@ -458,10 +465,14 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
       {/* Security Warning */}
       <div className="p-4 bg-yellow-900/30 border border-yellow-700/50 rounded-lg text-yellow-200 text-sm">
-        <strong>Security Note:</strong> API keys are stored locally in the data directory. Never share your API secrets with anyone.
-        Coinbase: View + Trade (leave Transfer off). Gemini: an account-level ("Primary") key with the Trading role.
-        If you enable "Requires Heartbeat", Gemini cancels this key's open orders about 5 minutes after the last Gemini fund stops.
-        Crypto.com: Trade permission (leave withdrawals off).
+        <p>
+          <strong>Security Note:</strong> API keys are stored locally in the data directory. Never share your API secrets with anyone.
+        </p>
+        <ul className="mt-2 list-disc list-inside space-y-1">
+          <li><strong>Coinbase:</strong> View + Trade (leave Transfer off).</li>
+          <li><strong>Gemini:</strong> Account-level (&quot;Primary&quot;) key with the Trading role. If you enable &quot;Requires Heartbeat&quot;, Gemini cancels this key&apos;s open orders about 5 minutes after the last Gemini fund stops.</li>
+          <li><strong>Crypto.com:</strong> Trade permission (leave withdrawals off).</li>
+        </ul>
       </div>
 
       {showStickySaveBar && (
@@ -475,6 +486,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             saving={saving}
             disabled={writePending || !hasAllFields}
             discardDisabled={writePending}
+            hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
             onSave={handleSave}
             onDiscard={handleDiscard}
             saveLabel="Save Keys"

@@ -1,4 +1,5 @@
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import StatusBadge from '../ui/StatusBadge'
@@ -11,6 +12,7 @@ import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
@@ -73,15 +75,61 @@ export default function AIProviders() {
   const [testResults, setTestResults] = useState({})
   const notify = useNotify()
   const [showSamples, setShowSamples] = useState(false)
-  const [mutationPending, setMutationPending] = useState({})
-  const mutationLocks = useRef(new Set())
+  const { isLocked, hasLock, isBusy, hasBusy, runLocked } = useMutationLocks()
+  const testOwnersRef = useRef(new Map())
+
+  const getTestOwner = (id) => {
+    let owner = testOwnersRef.current.get(id)
+    if (!owner) {
+      owner = createRequestOwner()
+      testOwnersRef.current.set(id, owner)
+    }
+    return owner
+  }
+
+  const invalidateProviderTest = (id, { remove = false } = {}) => {
+    const owner = testOwnersRef.current.get(id)
+    owner?.invalidate()
+    if (remove) testOwnersRef.current.delete(id)
+    setTestResults(prev => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  const invalidateAllProviderTests = () => {
+    for (const owner of testOwnersRef.current.values()) {
+      owner.invalidate()
+    }
+    testOwnersRef.current.clear()
+    setTestResults({})
+  }
+
+  useEffect(() => () => {
+    for (const owner of testOwnersRef.current.values()) {
+      owner.invalidate()
+    }
+    testOwnersRef.current.clear()
+  }, [])
 
   const { data: providerData, error: providersError, reload: loadData } = useOwnedResource(readProviders, {
     onData: data => {
       const loaded = Array.isArray(data.providers) ? data.providers : []
+      const loadedIds = new Set(loaded.map(provider => provider.id))
+      for (const id of [...testOwnersRef.current.keys()]) {
+        if (!loadedIds.has(id)) {
+          invalidateProviderTest(id, { remove: true })
+        }
+      }
       setActiveProviderId(loaded.some(provider => provider.id === data.activeProvider && provider.type === 'api') ? data.activeProvider : null)
     },
   })
+  const handleReloadProviders = () => {
+    invalidateAllProviderTests()
+    return loadData()
+  }
   const providersLoaded = providerData != null
   const providers = Array.isArray(providerData?.providers) ? providerData.providers : []
   const {
@@ -94,43 +142,46 @@ export default function AIProviders() {
   }
 
   const runMutation = async (key, request, onSuccess, onFailure) => {
-    if (mutationLocks.current.has(key)) return
-    mutationLocks.current.add(key)
-    setMutationPending(prev => ({ ...prev, [key]: true }))
-    try {
-      requireAccepted(await request())
-      onSuccess?.()
-    } catch (error) {
-      notify('error', error.message || 'The change could not be saved. Please try again.')
-      onFailure?.(error)
-    } finally {
-      mutationLocks.current.delete(key)
-      setMutationPending(prev => ({ ...prev, [key]: false }))
-    }
+    await runLocked(key, async () => {
+      try {
+        requireAccepted(await request())
+        onSuccess?.()
+      } catch (error) {
+        notify('error', error.message || 'The change could not be saved. Please try again.')
+        onFailure?.(error)
+      }
+    })
   }
 
   const handleTest = async (id) => {
+    const owner = getTestOwner(id)
+    const generation = owner.claim()
+    const signal = owner.getSignal()
     setTestResults(prev => ({ ...prev, [id]: { testing: true } }))
-    const result = await apiPost(`/api/providers/${id}/test`)
+    const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
+    if (!owner.owns(generation)) return
     setTestResults(prev => ({ ...prev, [id]: result.data && typeof result.data === 'object' ? result.data : { success: false, error: result.error } }))
   }
 
   const handleDelete = async (provider) => {
     const key = `delete:${provider.id}`
-    if (mutationLocks.current.has(key)) throw new Error('This provider is already being deleted.')
-    mutationLocks.current.add(key)
-    setMutationPending(prev => ({ ...prev, [key]: true }))
-    try {
+    await runLocked(key, async () => {
+      invalidateProviderTest(provider.id)
       requireAccepted(await apiDelete(`/api/providers/${provider.id}`, { allowEmpty: true }))
+      invalidateProviderTest(provider.id, { remove: true })
       await loadData()
-    } finally {
-      mutationLocks.current.delete(key)
-      setMutationPending(prev => ({ ...prev, [key]: false }))
-    }
+    }, {
+      onLocked: () => {
+        throw new Error('This provider is already being deleted.')
+      },
+    })
   }
 
   const handleToggleEnabled = async (provider) => {
-    await runMutation(`enabled:${provider.id}`, () => apiPut(`/api/providers/${provider.id}`, { ...provider, enabled: !provider.enabled }, { allowEmpty: true }), loadData)
+    await runMutation(`enabled:${provider.id}`, () => {
+      invalidateProviderTest(provider.id)
+      return apiPut(`/api/providers/${provider.id}`, { ...provider, enabled: !provider.enabled }, { allowEmpty: true })
+    }, loadData)
   }
 
   const handleRefreshModels = async (id) => {
@@ -150,12 +201,12 @@ export default function AIProviders() {
 
   const handleAddSample = async (provider) => {
     if (provider.type !== 'api') return
-    if (mutationLocks.current.has('sample-all')) return
+    if (isLocked('sample-all')) return
     await runMutation(`sample:${provider.id}`, () => apiPost('/api/providers', provider, { allowEmpty: true }), () => { setSamples(prev => (prev ?? []).filter(p => p.id !== provider.id)); loadData() })
   }
 
   const handleAddAllSamples = async () => {
-    if ([...mutationLocks.current].some(key => key.startsWith('sample:'))) return
+    if (hasLock(key => key.startsWith('sample:'))) return
     let addedAny = false
     await runMutation('sample-all', async () => {
       for (const provider of sampleProviders.filter(sample => sample.type === 'api')) {
@@ -208,8 +259,8 @@ export default function AIProviders() {
               <Button
                 variant="success"
                 onClick={handleAddAllSamples}
-                loading={Boolean(mutationPending['sample-all'])}
-                disabled={Boolean(Object.keys(mutationPending).some(key => key.startsWith('sample:') && mutationPending[key]))}
+                loading={isBusy('sample-all')}
+                disabled={hasBusy(key => key.startsWith('sample:'))}
               >
                 {`Add All (${sampleProviders.length})`}
               </Button>
@@ -240,8 +291,8 @@ export default function AIProviders() {
                 <Button
                   className="shrink-0"
                   onClick={() => handleAddSample(sp)}
-                  loading={Boolean(mutationPending[`sample:${sp.id}`])}
-                  disabled={Boolean(mutationPending['sample-all'])}
+                  loading={isBusy(`sample:${sp.id}`)}
+                  disabled={isBusy('sample-all')}
                 >
                   Add
                 </Button>
@@ -274,7 +325,7 @@ export default function AIProviders() {
           variant="inline"
           className="sm:flex-row sm:items-center"
           message={providersLoaded ? `${providersError} Showing the last loaded providers.` : providersError}
-          onRetry={loadData}
+          onRetry={handleReloadProviders}
           size="compact"
         />
       )}
@@ -353,7 +404,7 @@ export default function AIProviders() {
                     variant="secondary"
                     size="compact"
                     onClick={() => handleRefreshModels(provider.id)}
-                    loading={Boolean(mutationPending[`refresh:${provider.id}`])}
+                    loading={isBusy(`refresh:${provider.id}`)}
                   >
                     Refresh
                   </Button>
@@ -364,7 +415,7 @@ export default function AIProviders() {
                     variant={provider.enabled ? 'soft-warning' : 'soft-success'}
                     size="compact"
                     onClick={() => handleToggleEnabled(provider)}
-                    loading={Boolean(mutationPending[`enabled:${provider.id}`])}
+                    loading={isBusy(`enabled:${provider.id}`)}
                   >
                     {provider.enabled ? 'Disable' : 'Enable'}
                   </Button>
@@ -375,7 +426,7 @@ export default function AIProviders() {
                     variant="soft-info"
                     size="compact"
                     onClick={() => handleSetActive(provider.id)}
-                    loading={Boolean(mutationPending.active)}
+                    loading={isBusy('active')}
                   >
                     Set Default
                   </Button>
@@ -393,7 +444,7 @@ export default function AIProviders() {
                   variant="soft-danger"
                   size="compact"
                   onClick={() => setDeleteProvider(provider)}
-                  loading={Boolean(mutationPending[`delete:${provider.id}`])}
+                  loading={isBusy(`delete:${provider.id}`)}
                 >
                   Delete
                 </Button>
@@ -420,14 +471,20 @@ export default function AIProviders() {
         <ProviderForm
           provider={editingProvider}
           onClose={() => { setShowForm(false); setEditingProvider(null) }}
-          onSave={() => { setShowForm(false); setEditingProvider(null); loadData() }}
+          onBeforeSave={(providerId) => invalidateProviderTest(providerId)}
+          onSave={(providerId) => {
+            if (providerId) invalidateProviderTest(providerId)
+            setShowForm(false)
+            setEditingProvider(null)
+            loadData()
+          }}
         />
       )}
     </div>
   )
   }
 
-function ProviderForm({ provider, onClose, onSave }) {
+function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const pendingLock = useRef(false)
@@ -498,10 +555,11 @@ function ProviderForm({ provider, onClose, onSave }) {
     }
 
     try {
+      if (provider?.id) onBeforeSave?.(provider.id)
       requireAccepted(provider
         ? await apiPut(`/api/providers/${provider.id}`, data, { allowEmpty: true })
         : await apiPost('/api/providers', data, { allowEmpty: true }))
-      onSave()
+      onSave(provider?.id)
     } catch (submitError) {
       setError(submitError.message || 'The provider could not be saved. Please try again.')
     } finally {

@@ -19,15 +19,15 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     setRecalcPreview(null)
   }
 
-  const handleRecalculatePreview = async () => {
+  const runRecalculate = async (apply, onSuccess) => {
     if (recalculatingRef.current) return
     recalculatingRef.current = true
     setRecalculating(true)
     try {
-      const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: false })
+      const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply })
       const data = result.data ?? {}
       if (result.ok && data.success) {
-        setRecalcPreview(data)
+        await onSuccess(data)
       } else {
         addToast?.({
           type: 'error',
@@ -47,35 +47,15 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     }
   }
 
-  const handleRecalculateApply = async () => {
-    if (recalculatingRef.current) return
-    recalculatingRef.current = true
-    setRecalculating(true)
-    try {
-      const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply: true })
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
-        setRecalcPreview(null)
-        // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
-        await Promise.all([fetchStatus?.(), fetchFills?.()])
-      } else {
-        addToast?.({
-          type: 'error',
-          title: 'Recalculate failed',
-          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
-        })
-      }
-    } catch (err) {
-      addToast?.({
-        type: 'error',
-        title: 'Recalculate failed',
-        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
-      })
-    } finally {
-      recalculatingRef.current = false
-      setRecalculating(false)
-    }
-  }
+  const handleRecalculatePreview = () => runRecalculate(false, (data) => {
+    setRecalcPreview(data)
+  })
+
+  const handleRecalculateApply = () => runRecalculate(true, async () => {
+    setRecalcPreview(null)
+    // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
+    await Promise.all([fetchStatus?.(), fetchFills?.()])
+  })
 
   return (
     <>

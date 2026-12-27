@@ -27,6 +27,8 @@ const INTERACTIVE_SELECTOR = [
   '[role="tab"]',
 ].join(', ')
 
+const SCROLL_EDGE_EPSILON = 1
+
 function measureOverflow(el, overflow) {
   if (!el) return true
   const { scrollWidth, clientWidth, scrollHeight, clientHeight } = el
@@ -38,6 +40,31 @@ function measureOverflow(el, overflow) {
   const canX = overflow === 'x' || overflow === 'both'
   const canY = overflow === 'y' || overflow === 'both'
   return (canX && scrollWidth > clientWidth) || (canY && scrollHeight > clientHeight)
+}
+
+function measureHorizontalEdges(el, canScrollX) {
+  if (!el || !canScrollX) return { left: false, right: false }
+  const { scrollWidth, clientWidth, scrollLeft } = el
+  if (scrollWidth <= clientWidth + SCROLL_EDGE_EPSILON) {
+    return { left: false, right: false }
+  }
+  return {
+    left: scrollLeft > SCROLL_EDGE_EPSILON,
+    right: scrollLeft + clientWidth < scrollWidth - SCROLL_EDGE_EPSILON,
+  }
+}
+
+function getHorizontalEdgeMask({ left, right }) {
+  if (left && right) {
+    return 'linear-gradient(to right, transparent 0, black 20px, black calc(100% - 20px), transparent 100%)'
+  }
+  if (right) {
+    return 'linear-gradient(to right, black 0, black calc(100% - 24px), transparent 100%)'
+  }
+  if (left) {
+    return 'linear-gradient(to right, transparent 0, black 24px, black 100%)'
+  }
+  return undefined
 }
 
 function assignRef(ref, value) {
@@ -53,8 +80,10 @@ function assignRef(ref, value) {
 export default function ScrollableTableRegion({
   overflow = 'x',
   className = '',
+  style,
   onKeyDown,
   onBlur,
+  onScroll,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   hidden,
@@ -66,21 +95,29 @@ export default function ScrollableTableRegion({
   const observerRef = useRef(null)
   const observedChildRef = useRef(null)
   const [isScrollable, setIsScrollable] = useState(true)
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false })
 
   const normalizedOverflow = OVERFLOW_CLASSES[overflow] ? overflow : 'x'
   const canScrollX = normalizedOverflow === 'x' || normalizedOverflow === 'both'
   const canScrollY = normalizedOverflow === 'y' || normalizedOverflow === 'both'
 
+  const updateScrollEdges = useCallback((el = containerRef.current) => {
+    if (!el) return
+    const next = measureHorizontalEdges(el, canScrollX)
+    setScrollEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next))
+  }, [canScrollX])
+
   const updateOverflow = useCallback(({ allowBlurDrop = false } = {}) => {
     const el = containerRef.current
     if (!el) return
     const next = measureOverflow(el, normalizedOverflow)
+    updateScrollEdges(el)
     // Preserve focus if the user resizes the viewport while focused on the region itself.
     if (!next && !allowBlurDrop && typeof document !== 'undefined' && document.activeElement === el) {
       return
     }
     setIsScrollable((prev) => (prev === next ? prev : next))
-  }, [normalizedOverflow])
+  }, [normalizedOverflow, updateScrollEdges])
 
   useEffect(() => {
     const el = containerRef.current
@@ -137,6 +174,13 @@ export default function ScrollableTableRegion({
     onBlur?.(e)
     if (e.target === e.currentTarget && e.relatedTarget !== e.currentTarget) {
       updateOverflow({ allowBlurDrop: true })
+    }
+  }
+
+  const handleScroll = (e) => {
+    onScroll?.(e)
+    if (canScrollX && e.target === e.currentTarget) {
+      updateScrollEdges(e.currentTarget)
     }
   }
 
@@ -211,21 +255,47 @@ export default function ScrollableTableRegion({
 
   const hasAccessibleName = Boolean(ariaLabel || ariaLabelledBy)
   const regionActive = isScrollable && hasAccessibleName
+  const hasHorizontalOverflow = canScrollX && (scrollEdges.left || scrollEdges.right)
+  const edgeMask = hasHorizontalOverflow ? getHorizontalEdgeMask(scrollEdges) : undefined
+  const mergedStyle = edgeMask
+    ? { ...style, maskImage: edgeMask, WebkitMaskImage: edgeMask }
+    : style
 
   return (
-    <div
-      ref={setRefs}
-      hidden={hidden}
-      role={regionActive ? 'region' : undefined}
-      aria-label={regionActive ? ariaLabel : undefined}
-      aria-labelledby={regionActive ? ariaLabelledBy : undefined}
-      tabIndex={isScrollable ? 0 : undefined}
-      onKeyDown={handleKeyDown}
-      onBlur={handleBlur}
-      className={`relative ${OVERFLOW_CLASSES[normalizedOverflow]} rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 focus-visible:outline-offset-2 ${className}`.trim()}
-      {...props}
-    >
-      {children}
-    </div>
+    <>
+      <div
+        ref={setRefs}
+        hidden={hidden}
+        role={regionActive ? 'region' : undefined}
+        aria-label={regionActive ? ariaLabel : undefined}
+        aria-labelledby={regionActive ? ariaLabelledBy : undefined}
+        tabIndex={isScrollable ? 0 : undefined}
+        data-scroll-left={scrollEdges.left ? 'true' : undefined}
+        data-scroll-right={scrollEdges.right ? 'true' : undefined}
+        onKeyDown={handleKeyDown}
+        onBlur={handleBlur}
+        onScroll={handleScroll}
+        style={mergedStyle}
+        className={`relative ${OVERFLOW_CLASSES[normalizedOverflow]} rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-blue-400 focus-visible:outline-offset-2 ${className}`.trim()}
+        {...props}
+      >
+        {children}
+      </div>
+      {!hidden && hasHorizontalOverflow && (
+        <div
+          aria-hidden="true"
+          data-scroll-cue="true"
+          className="mt-1.5 flex items-center justify-end gap-1 px-1 text-2xs text-gray-400 select-none md:hidden"
+        >
+          <span>
+            {scrollEdges.left && scrollEdges.right
+              ? '← Swipe to scroll →'
+              : scrollEdges.right
+                ? 'Swipe to scroll →'
+                : '← Swipe to scroll'}
+          </span>
+        </div>
+      )}
+    </>
   )
 }

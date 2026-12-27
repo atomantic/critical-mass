@@ -115,6 +115,29 @@ describe('FormFieldset primitive', () => {
     expect(legend?.className).toContain('w-full')
     expect(within(group).getByLabelText('Size')).toBeTruthy()
   })
+
+  it('omits w-full and float-left when legendClassName is sr-only while keeping fieldset semantics', () => {
+    render(
+      <>
+        <FormFieldset legend="Aggressiveness presets" legendClassName="sr-only">
+          <FormInput label="Preset" value="moderate" onChange={() => {}} />
+        </FormFieldset>
+        <FormFieldset variant="card" legend="Hidden card legend" legendClassName="sr-only">
+          <FormInput label="Threshold" value="5" onChange={() => {}} />
+        </FormFieldset>
+      </>,
+    )
+    for (const name of ['Aggressiveness presets', 'Hidden card legend']) {
+      const group = screen.getByRole('group', { name })
+      expect(group.tagName).toBe('FIELDSET')
+      const legend = group.querySelector('legend')
+      expect(legend?.textContent).toBe(name)
+      const tokens = legend?.className.trim().split(/\s+/) ?? []
+      expect(tokens).toContain('sr-only')
+      expect(tokens).not.toContain('w-full')
+      expect(tokens).not.toContain('float-left')
+    }
+  })
 })
 
 describe('StatusAlert primitive', () => {
@@ -654,7 +677,27 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
     await renderFundConfig(renderWithToasts, { productId: 'BTC-USD', regime: {} })
     const regimeGroup = screen.getByRole('group', { name: 'Regime engine settings' })
     expect(regimeGroup.tagName).toBe('FIELDSET')
-    expect(regimeGroup.querySelector('legend')?.textContent).toBe('Regime engine settings')
+    const regimeLegend = regimeGroup.querySelector('legend')
+    expect(regimeLegend?.textContent).toBe('Regime engine settings')
+    expect(regimeLegend?.className.trim().split(/\s+/)).toEqual(['sr-only'])
     expect(regimeGroup.className).not.toContain('grid')
+
+    const presetGroup = screen.getByRole('group', { name: 'Aggressiveness presets' })
+    const presetLegend = presetGroup.querySelector('legend')
+    expect(presetLegend?.className.trim().split(/\s+/)).toEqual(['sr-only'])
+
+    const cardGrids = [...regimeGroup.querySelectorAll('div.grid')].filter(el => el.className.includes('sm:grid-cols-2'))
+    expect(cardGrids.length).toBeGreaterThanOrEqual(4)
+    for (const grid of cardGrids) {
+      const tokens = grid.className.trim().split(/\s+/)
+      expect(tokens).toContain('grid-cols-1')
+      expect(tokens).toContain('sm:grid-cols-2')
+      expect(tokens).not.toContain('grid-cols-2')
+    }
+
+    const autoSwitchCheckbox = within(regimeGroup).getByLabelText('Auto-Switch on Vol')
+    const autoSwitchWrapper = autoSwitchCheckbox.closest('.sm\\:pt-5')
+    expect(autoSwitchWrapper).toBeTruthy()
+    expect(autoSwitchWrapper?.className.trim().split(/\s+/)).not.toContain('pt-5')
   })
 })
