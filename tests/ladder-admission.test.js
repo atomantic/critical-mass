@@ -103,7 +103,7 @@ const makeFixture = (overrides = {}) => {
 };
 
 describe('placeAndCommitLadder', () => {
-  it('persists live rungs before verification, drops empty cancels and rolls back a failed handoff', async () => {
+  it('defers live rung persistence to batch commit, drops empty cancels and rolls back a failed commit', async () => {
     const { opts, positionState } = makeFixture();
     opts.isDryRun = false;
     opts.entryModeOverride = 'ladder';
@@ -119,13 +119,16 @@ describe('placeAndCommitLadder', () => {
       assert.equal(positionState.ladderActive, true);
       assert.equal(positionState.ladderPlacedAt, 123);
       assert.equal(positionState.entryModeOverride, 'ladder');
+      assert.deepEqual(snapshots, [], 'onAccepted must not synchronously flush state per rung');
       options.onEmptyCancel('empty');
-      assert.throws(() => options.onAccepted({ ...rung, orderId: 'failed' }), /ENOSPC/);
+      assert.deepEqual(snapshots, [], 'pre-commit empty cancel must not flush state');
+      options.onAccepted({ ...rung, orderId: 'failed' });
+      assert.throws(() => options.onBatchCommit(), /ENOSPC/);
       return { orders: [], failedCount: 2, pending: true };
     };
     const outcome = await placeAndCommitLadder(opts);
     assert.equal(outcome.result.pending, true);
-    assert.deepEqual(snapshots, [['empty'], []]);
+    assert.deepEqual(snapshots, []);
     assert.deepEqual(positionState.pendingLadderOrders, []);
     assert.equal(positionState.ladderActive, false);
     assert.equal(positionState.ladderPlacedAt, null);

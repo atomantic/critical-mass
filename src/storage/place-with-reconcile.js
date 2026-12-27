@@ -33,6 +33,7 @@ const {
  * @property {undefined} [pending] - Never pending
  * @property {undefined} [intentId] - No held intent
  * @property {undefined} [blockedByIntentId] - Not refused by an earlier intent
+ * @property {string|null} [deferredIntentId] - Held dispatch intent id when `deferIntentClear` is true
  */
 
 /**
@@ -147,7 +148,8 @@ const mayPlaceTpPastIntents = (scope, blocking) => scope?.action === 'body_tp'
 
 /**
  * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentIfUnblockedAsync>[0]|null,
- *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
+ *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null,
+ *   deferIntentClear?: boolean}} PlaceOptions
  */
 
 /**
@@ -198,7 +200,12 @@ const normalizePlaceOptions = (options) =>
  * @returns {Promise<PlaceResult>} Placement result (possibly reconciled, possibly pending)
  */
 const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = {}) => {
-  const { retryDelaysMs = RECONCILE_RETRY_DELAYS_MS, intent: intentScope = null, onAccepted = null } = normalizePlaceOptions(options);
+  const {
+    retryDelaysMs = RECONCILE_RETRY_DELAYS_MS,
+    intent: intentScope = null,
+    onAccepted = null,
+    deferIntentClear = false,
+  } = normalizePlaceOptions(options);
   const logger = orderLogger(adapter, productId);
   const exchange = intentScope?.exchange;
   const pair = intentScope?.pair;
@@ -387,6 +394,12 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
           errorMessage: reason,
         };
       }
+    }
+    if (deferIntentClear) {
+      return /** @type {T & {deferredIntentId: string|null}} */ ({
+        ...accepted,
+        deferredIntentId: intent?.id ?? null,
+      });
     }
     await safeClearIntent(context);
     return accepted;

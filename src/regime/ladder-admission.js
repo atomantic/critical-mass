@@ -367,11 +367,17 @@ const placeAndCommitLadder = async ({
     ladderLowerBound: positionState.ladderLowerBound,
     entryModeOverride: positionState.entryModeOverride,
   };
+  /** @type {Set<string>} */
+  const batchOrderIds = new Set();
   let acceptedRungs = 0;
+  let batchCommitted = false;
   const liveOwnership = {
     onAccepted: (/** @type {import('../types').AcceptedLadderRung} */ rung) => {
-      const { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound, entryModeOverride: priorMode } = positionState;
-      positionState.pendingLadderOrders = [...(pendingLadderOrders ?? []).filter(order => order?.orderId), rung];
+      batchOrderIds.add(rung.orderId);
+      positionState.pendingLadderOrders = [
+        ...(positionState.pendingLadderOrders ?? []).filter(order => order?.orderId && order.orderId !== rung.orderId),
+        rung,
+      ];
       // A late acceptance still needs an owner, even if its ladder has
       // already been superseded by a cycle reset.
       if (ctx.cycleResetGeneration === generationAtPlace) {
@@ -380,27 +386,39 @@ const placeAndCommitLadder = async ({
         positionState.ladderLowerBound = ladder.lowerBound;
         if (entryModeOverride !== undefined) positionState.entryModeOverride = entryModeOverride;
       }
-      try {
-        saveLiveState();
-        acceptedRungs++;
-      } catch (err) {
-        Object.assign(positionState, { pendingLadderOrders, ladderActive, ladderPlacedAt, ladderLowerBound, entryModeOverride: priorMode });
-        throw err;
-      }
+      acceptedRungs++;
     },
     onEmptyCancel: (/** @type {string} */ orderId) => {
+      batchOrderIds.delete(orderId);
       const remaining = (positionState.pendingLadderOrders ?? []).filter(order => order?.orderId && order.orderId !== orderId);
       positionState.pendingLadderOrders = remaining;
-      acceptedRungs--;
+      acceptedRungs = Math.max(0, acceptedRungs - 1);
       if (acceptedRungs === 0 && ctx.cycleResetGeneration === generationAtPlace) {
         // All replacements were empty. Restore the retained ladder's
         // metadata, or the pre-placement inactive state.
         Object.assign(positionState, previousLadder);
       }
-      // The guarded save reports disk failures. The periodic state writer
-      // retries the current state, which already excludes the terminal order.
-      if (saveCancellation) saveCancellation('post-only-ladder-cancel');
-      else saveLiveState();
+      // If the batch has already been committed, persist the removal; otherwise
+      // the single post-verification batch commit will persist the final state.
+      if (batchCommitted) {
+        if (saveCancellation) saveCancellation('post-only-ladder-cancel');
+        else saveLiveState();
+      }
+    },
+    onBatchCommit: () => {
+      try {
+        saveLiveState();
+        batchCommitted = true;
+      } catch (err) {
+        positionState.pendingLadderOrders = (positionState.pendingLadderOrders ?? [])
+          .filter(order => order?.orderId && !batchOrderIds.has(order.orderId));
+        if (ctx.cycleResetGeneration === generationAtPlace) {
+          Object.assign(positionState, previousLadder);
+        }
+        acceptedRungs = 0;
+        batchOrderIds.clear();
+        throw err;
+      }
     },
   };
   const result = await orderExecutor.placeLadderOrders(ladder.levels, { isAdmitted, ...(!isDryRun && liveOwnership) });
@@ -433,7 +451,7 @@ const placeAndCommitLadder = async ({
     lowerBoundPct: ladder.lowerBoundPct, totalBudget: ladder.totalBudget, failedCount: result.failedCount,
     ...(manual ? { manual: true } : {}),
   });
-  saveLiveState();
+  if (!batchCommitted) saveLiveState();
   return { status: 'placed', result, message };
 };
 

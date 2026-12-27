@@ -16,6 +16,12 @@ const { getBaseCurrency } = require('../config/config-utils');
 const { fmtCurrency: fmtPrice, ENTRY_NOT_ADMITTED, isFilledStatus, isCancelledStatus, isPostOnlyRejection, sleep } = require('../shared-utils');
 const { ORDER_STATUS, isOpenStatus, normalizeOrderStatus } = require('./order-status');
 const { placeWithUnknownReconcile } = require('../storage/place-with-reconcile');
+const {
+  resolvePlacementIntentsAsync,
+  markPlacementIntentsUnresolvedAsync,
+  retainPlacementIntentInProcess,
+  deferPlacementIntentRemoval,
+} = require('../storage/placement-intent-storage');
 const { createContextLogger } = require('../logger');
 const { createExecutorOrderState } = require('./executor-order-state');
 const { TAKER_BUY_STALE_MS, computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost } = require('./executor-order-math');
@@ -1332,108 +1338,283 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   // Ladder Mode Functions
   // ============================================================================
 
+  const DEFAULT_LADDER_PLACE_CONCURRENCY = 8;
+
   /**
-   * Place multiple ladder entry orders
+   * Clear a batch of deferred placement intents after their outcome is durable
+   * (or definitively cancelled). Mirrors safeClearIntent: a local housekeeping
+   * write failure is deferred for retry rather than costing the caller its
+   * already-committed placement.
+   * @param {Array<string|null|undefined>} intentIds
+   * @param {string} context
+   */
+  const safeClearDeferredIntents = async (intentIds, context) => {
+    const ids = intentIds.filter(/** @returns {id is string} */ (id) => Boolean(id));
+    if (ids.length === 0) return;
+    try {
+      await resolvePlacementIntentsAsync(exchange, pair, ids);
+    } catch (clearErr) {
+      for (const intentId of ids) deferPlacementIntentRemoval(exchange, pair, intentId);
+      logger.error(`⚠️ Placement outcome resolved (${context}) but clearing ${ids.length} placement intent(s) failed (${clearErr.message}) — removal will be retried automatically`, {
+        context,
+        count: ids.length,
+        error: clearErr.message,
+      });
+    }
+  };
+
+  /**
+   * Place multiple ladder entry orders using a bounded worker pool, single
+   * open-orders snapshot verification, and deferred placement-intent clearing.
    * @param {Array<{index: number, price: number, sizeUsdc: number, assetQty: number}>} levels - Ladder levels
    * @param {import('../types').LadderBuyOptions} [options]
    * @returns {Promise<{orders: Array<{orderId: string, ladderIndex: number, price: number, sizeUsdc: number, assetQty: number}>, failedCount: number, notAdmitted?: boolean, pending?: boolean, errorMessage?: string}>}
    */
   const placeLadderOrders = async (levels, options = {}) => {
-    const results = [];
+    if (!levels.length) return { orders: [], failedCount: 0 };
+
+    const rawConcurrency = options.concurrency;
+    const concurrency = Number.isFinite(rawConcurrency) && rawConcurrency >= 1
+      ? Math.floor(rawConcurrency)
+      : DEFAULT_LADDER_PLACE_CONCURRENCY;
+
+    /**
+     * @typedef {{
+     *   level: {index: number, price: number, sizeUsdc: number, assetQty: number},
+     *   orderId: string,
+     *   clientOrderId: string,
+     *   filledSize: number,
+     *   baseSize: number,
+     *   deferredIntentId: string|null,
+     * }} AcceptedLadderSlot
+     */
+
+    /** @type {Array<AcceptedLadderSlot|null>} */
+    const acceptedSlots = new Array(levels.length).fill(null);
     let failedCount = 0;
+    let nextIndex = 0;
+    let halted = false;
+    let notAdmitted = false;
+    /** @type {string|null} */
+    let pendingError = null;
 
-    for (const level of levels) {
-      if (options.isAdmitted && !options.isAdmitted()) {
-        logger.info(`🚦 [${exchange}] Ladder halted before level ${level.index} — ${ENTRY_NOT_ADMITTED}`, {
-          ladderIndex: level.index,
-          placed: results.length,
-        });
-        return { orders: results, failedCount, notAdmitted: true };
-      }
+    const runPlaceWorker = async () => {
+      while (!halted && nextIndex < levels.length) {
+        if (options.isAdmitted && !options.isAdmitted()) {
+          const level = levels[nextIndex];
+          notAdmitted = true;
+          halted = true;
+          logger.info(`🚦 [${exchange}] Ladder halted before level ${level.index} — ${ENTRY_NOT_ADMITTED}`, {
+            ladderIndex: level.index,
+            placed: acceptedSlots.filter(Boolean).length,
+          });
+          return;
+        }
 
-      // Reconcile an ambiguous 'unknown' outcome by client_order_id (issue
-      // #226 follow-up) instead of treating a network error as a clean
-      // failure — a real ladder entry may have reached the exchange despite it.
-      const clientOrderId = newClientOrderId();
-      const result = await placeWithUnknownReconcile(
-        adapter,
-        productId,
-        () => adapter.placeLimitBuy(productId, level.assetQty, level.price, { postOnly: true, clientOrderId }),
-        {
-          ...intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
-          onAccepted: async ({ orderId }) => {
-            const { price, sizeUsdc, assetQty, index: ladderIndex } = level;
-            const placedAt = Date.now();
-            pendingOrders.set(orderId, { type: 'ladder_entry', price, size: assetQty, sizeUsdc, ladderIndex, placedAt });
-            try {
-              await options.onAccepted?.({ orderId, price, sizeUsdc, assetQty, ladderIndex, placedAt });
-            } catch (err) {
-              pendingOrders.delete(orderId);
-              throw err;
-            }
+        const slotIndex = nextIndex++;
+        const level = levels[slotIndex];
+
+        // Reconcile an ambiguous 'unknown' outcome by client_order_id (issue
+        // #226 follow-up) instead of treating a network error as a clean
+        // failure — a real ladder entry may have reached the exchange despite it.
+        const clientOrderId = newClientOrderId();
+        const result = await placeWithUnknownReconcile(
+          adapter,
+          productId,
+          () => adapter.placeLimitBuy(productId, level.assetQty, level.price, { postOnly: true, clientOrderId }),
+          {
+            ...intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
+            deferIntentClear: true,
+            onAccepted: async ({ orderId }) => {
+              const { price, sizeUsdc, assetQty, index: ladderIndex } = level;
+              const placedAt = Date.now();
+              pendingOrders.set(orderId, { type: 'ladder_entry', price, size: assetQty, sizeUsdc, ladderIndex, placedAt });
+              try {
+                await options.onAccepted?.({ orderId, price, sizeUsdc, assetQty, ladderIndex, placedAt });
+              } catch (err) {
+                pendingOrders.delete(orderId);
+                throw err;
+              }
+            },
           },
-        },
-      ).catch(/** @returns {LadderPlacementThrow} */ err => {
-        // A thrown reconcile is NOT a clean failure — folding it into
-        // {success:false} here is what let the next rung (and the next tick)
-        // place against an order that may already be live (#472). The durable
-        // intent is already on disk; mark the result pending and stop the loop.
-        const unresolved = err?.status === 'unknown' || err?.unknownOutcome === true || err?.placementPending === true;
-        logger[unresolved ? 'error' : 'warn'](`${unresolved ? '⏸️' : '⚠️'} [${exchange}] ${unresolved ? 'Unresolved' : 'Error'} placing ladder order at $${level.price}: ${err.message}`, {
-          price: level.price,
-          pending: unresolved,
-          error: err.message,
+        ).catch(/** @returns {LadderPlacementThrow} */ err => {
+          // A thrown reconcile is NOT a clean failure — folding it into
+          // {success:false} here is what let the next rung (and the next tick)
+          // place against an order that may already be live (#472). The durable
+          // intent is already on disk; mark the result pending and stop the pool.
+          const unresolved = err?.status === 'unknown' || err?.unknownOutcome === true || err?.placementPending === true;
+          logger[unresolved ? 'error' : 'warn'](`${unresolved ? '⏸️' : '⚠️'} [${exchange}] ${unresolved ? 'Unresolved' : 'Error'} placing ladder order at $${level.price}: ${err.message}`, {
+            price: level.price,
+            pending: unresolved,
+            error: err.message,
+          });
+          return { success: false, pending: unresolved, errorMessage: err.message };
         });
-        return { success: false, pending: unresolved, errorMessage: err.message };
-      });
 
-      // Stop the ladder immediately on an unresolved placement: every later
-      // rung would be refused by place-with-reconcile anyway, and continuing would
-      // report them as ordinary failures the engine is free to retry.
-      if (result.pending) {
-        logger.error(`⏸️ [${exchange}] Ladder halted at level ${level.index} — placement unresolved, operator reconcile required: ${result.errorMessage}`, {
-          ladderIndex: level.index,
-          pending: true,
-          placed: results.length,
-          error: result.errorMessage,
-        });
-        return { orders: results, failedCount: levels.length - results.length, pending: true, errorMessage: result.errorMessage };
-      }
+        // Stop dispatching new rungs immediately on an unresolved placement:
+        // every later rung would be refused by place-with-reconcile anyway, and
+        // continuing would report them as ordinary failures the engine may retry.
+        if (result.pending) {
+          halted = true;
+          if (pendingError === null) pendingError = result.errorMessage || 'placement unresolved';
+          logger.error(`⏸️ [${exchange}] Ladder halted at level ${level.index} — placement unresolved, operator reconcile required: ${result.errorMessage}`, {
+            ladderIndex: level.index,
+            pending: true,
+            placed: acceptedSlots.filter(Boolean).length,
+            error: result.errorMessage,
+          });
+          return;
+        }
 
-      if (result.success) {
-        // Verify order is actually open (post-only can be immediately cancelled)
-        const orderStatus = await lookupOrderOrNull(result.orderId, 'ladder order verify');
-
-        // Only treat as immediately cancelled when we positively know it's cancelled.
-        // If we failed to fetch status (null), track the order and let later refresh reconcile.
-        if (isEmptyPlacementCancel(result.orderId, orderStatus, result.filledSize)) {
-          logger.warn(`⚠️ [${exchange}] Ladder order at $${level.price} was immediately cancelled`, { orderId: result.orderId, price: level.price });
-          pendingOrders.delete(result.orderId);
-          await options.onEmptyCancel?.(result.orderId);
+        if (result.success) {
+          acceptedSlots[slotIndex] = {
+            level,
+            orderId: result.orderId,
+            clientOrderId: result.clientOrderId || clientOrderId,
+            filledSize: Number(result.filledSize) || 0,
+            baseSize: Number.isFinite(result.baseSize) && result.baseSize > 0 ? result.baseSize : level.assetQty,
+            deferredIntentId: result.deferredIntentId ?? null,
+          };
+        } else {
+          logger.warn(`⚠️ [${exchange}] Failed to place ladder order at $${level.price}: ${result.errorMessage}`, { price: level.price, error: result.errorMessage });
           failedCount++;
-          continue;
         }
-
-        if (!orderStatus) {
-          logger.warn(`⚠️ [${exchange}] Could not verify ladder order at $${level.price}, tracking it for reconciliation`, { orderId: result.orderId, price: level.price });
-        }
-
-        results.push({
-          orderId: result.orderId,
-          ladderIndex: level.index,
-          price: level.price,
-          sizeUsdc: level.sizeUsdc,
-          assetQty: level.assetQty,
-        });
-      } else {
-        logger.warn(`⚠️ [${exchange}] Failed to place ladder order at $${level.price}: ${result.errorMessage}`, { price: level.price, error: result.errorMessage });
-        failedCount++;
       }
+    };
 
-      // Rate limit between orders
-      await sleep(100);
+    const workerCount = Math.min(concurrency, levels.length);
+    const workers = [];
+    for (let i = 0; i < workerCount; i++) workers.push(runPlaceWorker());
+    await Promise.all(workers);
+
+    /** @type {AcceptedLadderSlot[]} */
+    const orderedAccepted = [];
+    for (let i = 0; i < acceptedSlots.length; i++) {
+      const slot = acceptedSlots[i];
+      if (slot) orderedAccepted.push(slot);
     }
 
+    // Verify accepted orders with one getOpenOrders snapshot; fall back to
+    // targeted lookupOrderOrNull only for orders absent from the snapshot (or
+    // all accepted orders if getOpenOrders fails or is unavailable).
+    /** @type {Set<string>|null} */
+    let openOrderIds = null;
+    if (orderedAccepted.length > 0 && typeof adapter.getOpenOrders === 'function') {
+      try {
+        const openOrders = await adapter.getOpenOrders(productId);
+        if (Array.isArray(openOrders)) {
+          openOrderIds = new Set(openOrders.map(o => o?.orderId).filter(Boolean));
+        }
+      } catch (err) {
+        logger.warn(`⚠️ [${exchange}] getOpenOrders failed during ladder order verify (${productId}): ${err?.message || err} — falling back to per-order checks`, {
+          error: err?.message || String(err),
+        });
+      }
+    }
+
+    /** @type {AcceptedLadderSlot[]} */
+    const needsFallback = openOrderIds
+      ? orderedAccepted.filter(slot => !openOrderIds.has(slot.orderId))
+      : orderedAccepted;
+    /** @type {Map<string, any>} */
+    const fallbackStatuses = new Map();
+    if (needsFallback.length > 0) {
+      let verifyIndex = 0;
+      const runVerifyWorker = async () => {
+        while (verifyIndex < needsFallback.length) {
+          const slot = needsFallback[verifyIndex++];
+          fallbackStatuses.set(slot.orderId, await lookupOrderOrNull(slot.orderId, 'ladder order verify'));
+        }
+      };
+      const verifyWorkers = [];
+      const verifyWorkerCount = Math.min(concurrency, needsFallback.length);
+      for (let i = 0; i < verifyWorkerCount; i++) verifyWorkers.push(runVerifyWorker());
+      await Promise.all(verifyWorkers);
+    }
+
+    /** @type {AcceptedLadderSlot[]} */
+    const survivingSlots = [];
+    /** @type {Array<string|null>} */
+    const emptyCancelIntentIds = [];
+    for (const slot of orderedAccepted) {
+      if (openOrderIds && openOrderIds.has(slot.orderId)) {
+        survivingSlots.push(slot);
+        continue;
+      }
+      const orderStatus = fallbackStatuses.get(slot.orderId) ?? null;
+
+      // Only treat as immediately cancelled when we positively know it's cancelled.
+      // If we failed to fetch status (null), track the order and let later refresh reconcile.
+      if (isEmptyPlacementCancel(slot.orderId, orderStatus, slot.filledSize)) {
+        logger.warn(`⚠️ [${exchange}] Ladder order at $${slot.level.price} was immediately cancelled`, { orderId: slot.orderId, price: slot.level.price });
+        pendingOrders.delete(slot.orderId);
+        await options.onEmptyCancel?.(slot.orderId);
+        failedCount++;
+        emptyCancelIntentIds.push(slot.deferredIntentId);
+        continue;
+      }
+
+      if (!orderStatus) {
+        logger.warn(`⚠️ [${exchange}] Could not verify ladder order at $${slot.level.price}, tracking it for reconciliation`, { orderId: slot.orderId, price: slot.level.price });
+      }
+      survivingSlots.push(slot);
+    }
+
+    await safeClearDeferredIntents(emptyCancelIntentIds, 'empty post-only ladder cancel');
+
+    if (survivingSlots.length > 0 && typeof options.onBatchCommit === 'function') {
+      try {
+        await options.onBatchCommit();
+      } catch (commitErr) {
+        const reason = `exchange accepted ${survivingSlots.length} ladder order(s) but batch state commit failed (${commitErr.message})`;
+        for (const slot of survivingSlots) {
+          pendingOrders.delete(slot.orderId);
+          if (slot.deferredIntentId) retainPlacementIntentInProcess(slot.deferredIntentId);
+        }
+        const unresolvedEntries = survivingSlots
+          .filter(slot => Boolean(slot.deferredIntentId))
+          .map(slot => ({
+            intentId: /** @type {string} */ (slot.deferredIntentId),
+            clientOrderId: slot.clientOrderId,
+            orderId: slot.orderId,
+            baseSize: slot.baseSize,
+            reason,
+          }));
+        if (unresolvedEntries.length > 0) {
+          try {
+            await markPlacementIntentsUnresolvedAsync(exchange, pair, unresolvedEntries);
+          } catch (markErr) {
+            logger.error(`⚠️ Could not mark ${unresolvedEntries.length} ladder placement intent(s) unresolved (${markErr.message}) — they stay blocking in this process and block any restarted process`, {
+              count: unresolvedEntries.length,
+              error: markErr.message,
+            });
+          }
+        }
+        logger.error(`❌ Ladder batch commit failed (${commitErr.message}) — holding ${survivingSlots.length} placement intent(s) unresolved; no replacement will be submitted until an operator reconciles`, {
+          count: survivingSlots.length,
+          pending: true,
+          error: commitErr.message,
+        });
+        return { orders: [], failedCount: levels.length, pending: true, errorMessage: reason };
+      }
+    }
+
+    await safeClearDeferredIntents(survivingSlots.map(slot => slot.deferredIntentId), 'ladder batch accepted');
+
+    const results = survivingSlots.map(slot => ({
+      orderId: slot.orderId,
+      ladderIndex: slot.level.index,
+      price: slot.level.price,
+      sizeUsdc: slot.level.sizeUsdc,
+      assetQty: slot.level.assetQty,
+    }));
+
+    if (pendingError !== null) {
+      return { orders: results, failedCount: levels.length - results.length, pending: true, errorMessage: pendingError };
+    }
+    if (notAdmitted) {
+      return { orders: results, failedCount, notAdmitted: true };
+    }
     return { orders: results, failedCount };
   };
 

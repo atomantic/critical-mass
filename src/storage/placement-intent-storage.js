@@ -265,23 +265,41 @@ const withPlacementIntentsLock = (file, fn) => {
   try { return fn(); } finally { releaseIntentsLockSafe(lock, release); }
 };
 
+/** @type {Map<string, Promise<void>>} */
+const inProcessLockQueues = new Map();
+
 /**
  * Async counterpart of `withPlacementIntentsLock` using non-blocking backoff.
+ * Same-process callers queue in FIFO order before touching the directory lock
+ * so concurrent ladder placement workers hand off immediately instead of
+ * colliding on the 5ms+ exponential filesystem lock poll.
  * @template T
  * @param {string} file
  * @param {() => T | Promise<T>} fn
  * @returns {Promise<T>}
  */
 const withPlacementIntentsLockAsync = async (file, fn) => {
-  const lock = `${file}.lock`;
-  const release = await acquireLockAsync(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
-  if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
-  activeAsyncLockFiles.add(file);
+  const prev = inProcessLockQueues.get(file) ?? Promise.resolve();
+  /** @type {() => void} */
+  let releaseQueue = () => {};
+  const current = new Promise((resolve) => { releaseQueue = () => resolve(undefined); });
+  const tail = prev.then(() => current, () => current);
+  inProcessLockQueues.set(file, tail);
+  await prev;
   try {
-    return await fn();
+    const lock = `${file}.lock`;
+    const release = await acquireLockAsync(lock, { waitMs: INTENT_LOCK_TIMEOUT_MS, pollMs: INTENT_LOCK_POLL_MS });
+    if (!release) throw new Error(`placement intents lock ${lock} still held after ${INTENT_LOCK_TIMEOUT_MS / 1000}s; refusing to write without it`);
+    activeAsyncLockFiles.add(file);
+    try {
+      return await fn();
+    } finally {
+      activeAsyncLockFiles.delete(file);
+      releaseIntentsLockSafe(lock, release);
+    }
   } finally {
-    activeAsyncLockFiles.delete(file);
-    releaseIntentsLockSafe(lock, release);
+    releaseQueue();
+    if (inProcessLockQueues.get(file) === tail) inProcessLockQueues.delete(file);
   }
 };
 
@@ -383,6 +401,39 @@ const markPlacementIntentUnresolvedAsync = (exchange, pair, intentId, details = 
   updatePlacementIntentAsync(exchange, pair, intentId, buildUnresolvedPatch(details));
 
 /**
+ * Mark multiple dispatched intents as unresolved in a single locked read-modify-write.
+ * @param {string} exchange - Exchange name
+ * @param {string|undefined} pair - Pair name
+ * @param {Array<{intentId: string, clientOrderId?: string|null, reason?: string|null, orderId?: string|null, baseSize?: number}>} entries - Intents to mark unresolved
+ * @returns {Promise<Array<Object>>} Updated intents
+ */
+const markPlacementIntentsUnresolvedAsync = async (exchange, pair, entries) => {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const byId = new Map();
+  for (const entry of entries) {
+    if (entry?.intentId) byId.set(entry.intentId, entry);
+  }
+  if (byId.size === 0) return [];
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLockAsync(file, async () => {
+    const intents = await loadPlacementIntentsFreshAsync(file);
+    const now = Date.now();
+    /** @type {Array<Object>} */
+    const updatedRows = [];
+    const next = intents.map((intent) => {
+      const entry = intent?.id ? byId.get(intent.id) : null;
+      if (!entry) return intent;
+      const patched = { ...intent, ...buildUnresolvedPatch(entry), updatedAt: now };
+      updatedRows.push(patched);
+      return patched;
+    });
+    if (updatedRows.length === 0) return [];
+    await savePlacementIntentsAsync(next, exchange, pair);
+    return updatedRows;
+  });
+};
+
+/**
  * Intent ids this process must treat as blocking even though their row may
  * still read as its own in-flight dispatch. Used when an accepted order's
  * handoff to its owner failed AND the follow-up write marking the row
@@ -451,6 +502,34 @@ const applyResolveIntentLockedAsync = async (file, exchange, pair, intentId) => 
 const resolvePlacementIntentAsync = (exchange, pair, intentId) => {
   const file = getPlacementIntentsFile(exchange, pair);
   return withPlacementIntentsLockAsync(file, () => applyResolveIntentLockedAsync(file, exchange, pair, intentId));
+};
+
+/**
+ * Remove multiple resolved intents in a single locked read-modify-write.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {Array<string>} intentIds
+ * @returns {Promise<Array<Object>>} Removed intents
+ */
+const resolvePlacementIntentsAsync = async (exchange, pair, intentIds) => {
+  if (!Array.isArray(intentIds) || intentIds.length === 0) return [];
+  const idSet = new Set(intentIds.filter(Boolean));
+  if (idSet.size === 0) return [];
+  const file = getPlacementIntentsFile(exchange, pair);
+  return withPlacementIntentsLockAsync(file, async () => {
+    const intents = await loadPlacementIntentsFreshAsync(file);
+    /** @type {Array<Object>} */
+    const removed = [];
+    const remaining = [];
+    for (const intent of intents) {
+      if (intent?.id && idSet.has(intent.id)) removed.push(intent);
+      else remaining.push(intent);
+    }
+    if (removed.length === 0) return [];
+    await savePlacementIntentsAsync(remaining, exchange, pair);
+    for (const intent of removed) retainedIntentIds.delete(intent.id);
+    return removed;
+  });
 };
 
 /**
@@ -601,9 +680,11 @@ module.exports = {
   recordPlacementIntentIfUnblockedAsync,
   updatePlacementIntentAsync,
   markPlacementIntentUnresolvedAsync,
+  markPlacementIntentsUnresolvedAsync,
   retainPlacementIntentInProcess,
   resolvePlacementIntent,
   resolvePlacementIntentAsync,
+  resolvePlacementIntentsAsync,
   deferPlacementIntentRemoval,
   isBlockingPlacementIntent,
   getBlockingPlacementIntents,

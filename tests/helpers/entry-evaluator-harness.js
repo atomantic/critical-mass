@@ -40,6 +40,7 @@ const make = (overrides = {}) => {
         calls.push(['placeLadderOrders', levels.length]);
         const orders = levels.map((level, i) => ({ orderId: `rung-${i}`, ...level, ladderIndex: level.index }));
         for (const order of orders) options?.onAccepted?.({ ...order, placedAt: Date.now() });
+        if (orders.length > 0) await options?.onBatchCommit?.();
         return { orders, failedCount: 0 };
       },
       cancelAllEntries: async () => { calls.push('cancelAllEntries'); return 0; },
