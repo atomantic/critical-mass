@@ -74,16 +74,39 @@ it('a failed update leaves the status region empty', async () => {
   expect(statusText(container)).toBe('')
 })
 
-it('a confirmed delete focuses Add Trade, not the removed row, and announces the deletion', async () => {
-  mockApi(['GET /api/updown/trades', 'DELETE /api/updown/trades/7'], async (_url, options = {}) => options.method === 'DELETE'
+it('a successful save announces again when the previous save announced the same text', async () => {
+  mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
     ? ok({ success: true })
     : listReply())
+  const { container } = render(<TradeHistory />)
+  for (const value of ['10', '30']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Add Trade' }))
+    fireEvent.change(screen.getByLabelText('Cost (Open)'), { target: { value } })
+    fireEvent.change(screen.getByLabelText('Return (Close)'), { target: { value: '20' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // The status clears as the new save starts, so the second "Trade saved" is a fresh change.
+    expect(statusText(container)).toBe('')
+    await waitFor(() => expect(statusText(container)).toBe('Trade saved'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Trade' }).disabled).toBe(false))
+  }
+})
+
+it('a confirmed delete focuses Add Trade, not the removed row, and announces the deletion', async () => {
+  let deleted = false
+  mockApi(['GET /api/updown/trades', 'DELETE /api/updown/trades/7'], async (_url, options = {}) => {
+    if (options.method === 'DELETE') {
+      deleted = true
+      return ok({ success: true })
+    }
+    return deleted ? ok({ success: true, items: [], total: 0, summary: null }) : listReply()
+  })
   const { container } = render(<TradeHistory />)
   fireEvent.click(await screen.findByRole('button', { name: /Delete trade from/ }))
   const dialog = within(screen.getByRole('dialog', { name: 'Delete trade?' }))
   fireEvent.click(dialog.getByRole('button', { name: 'Delete trade' }))
 
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Edit trade from/ })).toBeNull())
   await waitFor(() => expect(statusText(container)).toBe('Trade deleted'))
   const addTrade = screen.getByRole('button', { name: 'Add Trade' })
   await waitFor(() => expect(document.activeElement).toBe(addTrade))

@@ -139,6 +139,8 @@ function TradeHistory() {
       boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : blank,
     }
 
+    // Clearing first lets a repeat of the same message ("Trade saved" twice) be announced again.
+    setAnnouncement('')
     await runDashboardAction({
       setBusy,
       addToast,
@@ -175,6 +177,7 @@ function TradeHistory() {
 
   const handleDelete = async (id) => {
     if (busy) return
+    setAnnouncement('')
     return runDashboardAction({
       setBusy,
       addToast,
@@ -439,7 +442,12 @@ function TradeHistory() {
                   </td>
                   <td className="py-1 pl-1">
                     <div className="flex gap-2">
-                      <Button ref={node => editButtonRefs.current.set(t.id, node)} disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
+                      <Button
+                        ref={node => {
+                          if (node) editButtonRefs.current.set(t.id, node)
+                          else editButtonRefs.current.delete(t.id)
+                        }}
+                        disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
                         <Edit3 size={14} />
                       </Button>
                       <Button disabled={busy} onClick={() => setDeleteTrade(t)} aria-label={`Delete trade from ${date}`} variant="quiet-red" size="icon" touchTarget="always" className="trade-history-touch-target">
