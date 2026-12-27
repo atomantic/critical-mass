@@ -101,53 +101,41 @@ export function useLogStream(processName, { lines = 500 } = {}) {
 
     const socket = getRealtimeClient()
 
-    const handleLine = (data) => {
-      if (!data || data.processName !== processName) return
-      nextIdRef.current += 1
-      const formattedTime = formatDateTime(data.timestamp, 'logTime')
-      const lineStr = typeof data.line === 'string' ? data.line : String(data.line ?? '')
-      const totalChars = (formattedTime ? formattedTime.length : TIMESTAMP_CHARS) + lineStr.length
-      if (totalChars > maxLineCharsRef.current) {
-        maxLineCharsRef.current = totalChars
-      }
-      // Stable per-line id: the row key, so React keeps existing DOM rows
-      // instead of re-rendering every row when the buffer shifts.
-      pendingRef.current.push({
-        id: nextIdRef.current,
-        line: data.line,
-        lineLower: lineStr.toLowerCase(),
-        formattedTime,
-        type: data.type,
-        timestamp: data.timestamp,
-      })
-      if (flushTimerRef.current == null) {
-        flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)
-      }
-    }
-
-    const handleBatch = (data) => {
-      if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
-      const formattedTime = formatDateTime(data.timestamp, 'logTime')
+    const enqueueLines = (batchLines, type, timestamp) => {
+      if (batchLines.length === 0) return
+      const formattedTime = formatDateTime(timestamp, 'logTime')
       const timeLen = formattedTime ? formattedTime.length : TIMESTAMP_CHARS
-      for (const line of data.lines) {
+      for (const line of batchLines) {
         nextIdRef.current += 1
         const lineStr = typeof line === 'string' ? line : String(line ?? '')
         const totalChars = timeLen + lineStr.length
         if (totalChars > maxLineCharsRef.current) {
           maxLineCharsRef.current = totalChars
         }
+        // Stable per-line id: the row key, so React keeps existing DOM rows
+        // instead of re-rendering every row when the buffer shifts.
         pendingRef.current.push({
           id: nextIdRef.current,
           line,
           lineLower: lineStr.toLowerCase(),
           formattedTime,
-          type: data.type,
-          timestamp: data.timestamp,
+          type,
+          timestamp,
         })
       }
       if (flushTimerRef.current == null) {
         flushTimerRef.current = setTimeout(flushPending, FLUSH_INTERVAL_MS)
       }
+    }
+
+    const handleLine = (data) => {
+      if (!data || data.processName !== processName) return
+      enqueueLines([data.line], data.type, data.timestamp)
+    }
+
+    const handleBatch = (data) => {
+      if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
+      enqueueLines(data.lines, data.type, data.timestamp)
     }
 
     const handleSubscribed = () => {
