@@ -6,7 +6,7 @@ const testFiles = ['tests/**/*.test.{js,jsx}']
 // Keep dedicated processes for native toolchains, timezone-changing parity
 // tests, and cases that override browser globals.
 const processTests = [
-  'tests/{admin-tailwind-build,chart-math-parity,vite-hosts}.test.js',
+  'tests/{admin-tailwind-build,chart-math-parity,format,vite-hosts}.test.js',
   'tests/{app-fund-scoping,app-route-loading,chart-parity,transactions-cycle-options,use-candle-data}.test.jsx',
 ]
 

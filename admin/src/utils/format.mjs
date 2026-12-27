@@ -90,13 +90,40 @@ export const formatSpread = (value) => formatUsd(value, { decimals: Number.isInt
 // "12.34%" — nullish/NaN-ish input renders as 0.
 export const formatPercent = (n, decimals = 2) => `${(n || 0).toFixed(decimals)}%`
 
+const JAN_PROBE = new Date(Date.UTC(2026, 0, 1))
+const JUL_PROBE = new Date(Date.UTC(2026, 6, 1))
+
 const shortDate = { month: 'short', day: 'numeric' }
 const shortTime = { hour: 'numeric', minute: '2-digit' }
 const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
-const shortDateFormatter = new Intl.DateTimeFormat('en-US', shortDate)
-const shortDateTimeFormatter = new Intl.DateTimeFormat('en-US', { ...shortDate, ...shortTime })
-const shortDateTimeSecondsFormatter = new Intl.DateTimeFormat('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
-const clock24Formatter = new Intl.DateTimeFormat('en-US', { ...clock, hourCycle: 'h23' })
+const shortDateTime = { ...shortDate, ...shortTime }
+const shortDateTimeSeconds = { ...shortDate, ...shortTime, second: '2-digit' }
+const clock24 = { ...clock, hourCycle: 'h23' }
+
+let cachedEnvTz
+let cachedJanOffset = NaN
+let cachedJulOffset = NaN
+let shortDateFormatter = null
+let shortDateTimeFormatter = null
+let shortDateTimeSecondsFormatter = null
+let clock24Formatter = null
+
+function ensureDateTimeFormatters() {
+  const envTz = globalThis.process?.env?.TZ
+  const janOffset = JAN_PROBE.getTimezoneOffset()
+  const julOffset = JUL_PROBE.getTimezoneOffset()
+  if (envTz !== cachedEnvTz || janOffset !== cachedJanOffset || julOffset !== cachedJulOffset) {
+    cachedEnvTz = envTz
+    cachedJanOffset = janOffset
+    cachedJulOffset = julOffset
+    shortDateFormatter = new Intl.DateTimeFormat('en-US', shortDate)
+    shortDateTimeFormatter = new Intl.DateTimeFormat('en-US', shortDateTime)
+    shortDateTimeSecondsFormatter = new Intl.DateTimeFormat('en-US', shortDateTimeSeconds)
+    clock24Formatter = new Intl.DateTimeFormat('en-US', clock24)
+  }
+}
+
+ensureDateTimeFormatters()
 
 const formatSafeDate = (formatter, date) => (
   Number.isNaN(date.getTime()) ? 'Invalid Date' : formatter.format(date)
@@ -108,16 +135,20 @@ export function formatDateTime(value, style = 'shortDateTime') {
   switch (style) {
     case 'calendarDate':
     case 'shortDate':
+      ensureDateTimeFormatters()
       return formatSafeDate(shortDateFormatter, date)
     case 'shortDateTimeSeconds':
+      ensureDateTimeFormatters()
       return formatSafeDate(shortDateTimeSecondsFormatter, date)
     case 'local':
       return date.toLocaleString()
     case 'clock24':
+      ensureDateTimeFormatters()
       return clock24Formatter.format(date)
     case 'localClock24':
       return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     case 'logTime':
+      ensureDateTimeFormatters()
       return `${clock24Formatter.format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`
     case 'dateInput':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
@@ -126,6 +157,7 @@ export function formatDateTime(value, style = 'shortDateTime') {
     case 'localStamp':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     default:
+      ensureDateTimeFormatters()
       return formatSafeDate(shortDateTimeFormatter, date)
   }
 }

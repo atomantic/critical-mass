@@ -1,21 +1,22 @@
 const JAN_PROBE = new Date(Date.UTC(2026, 0, 1))
 const JUL_PROBE = new Date(Date.UTC(2026, 6, 1))
 
-let cachedTimeZoneSignature = null
+let cachedEnvTz
+let cachedJanOffset = NaN
+let cachedJulOffset = NaN
 let cachedTimeZone = null
 let bucketDateFormatter = null
 let bucketHourFormatter = null
 let bucketTimeFormatter = null
 
-function getTimeZoneSignature() {
-  const envTz = globalThis.process?.env?.TZ ?? ''
-  return `${envTz}|${JAN_PROBE.getTimezoneOffset()}|${JUL_PROBE.getTimezoneOffset()}`
-}
-
 function ensureBucketFormatters() {
-  const signature = getTimeZoneSignature()
-  if (signature !== cachedTimeZoneSignature) {
-    cachedTimeZoneSignature = signature
+  const envTz = globalThis.process?.env?.TZ
+  const janOffset = JAN_PROBE.getTimezoneOffset()
+  const julOffset = JUL_PROBE.getTimezoneOffset()
+  if (envTz !== cachedEnvTz || janOffset !== cachedJanOffset || julOffset !== cachedJulOffset) {
+    cachedEnvTz = envTz
+    cachedJanOffset = janOffset
+    cachedJulOffset = julOffset
     bucketDateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
     bucketHourFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: true })
     bucketTimeFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })

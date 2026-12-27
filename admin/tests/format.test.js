@@ -302,6 +302,54 @@ describe('candle label formatting and cache sync', () => {
     expect(setChartData).toHaveBeenCalledTimes(2)
     expect(dtfSpy).not.toHaveBeenCalled()
   })
+
+  it('refreshes formatDateTime, formatBucketLabel, and candle label cache output when host TZ changes at runtime', () => {
+    const previousTz = process.env.TZ
+    const ts = Date.UTC(2026, 0, 15, 14, 35, 0)
+    const entries = [[ts, { time: ts, price: 65000 }]]
+    const cache = createCandleLabelCache()
+
+    try {
+      process.env.TZ = 'UTC'
+      expect(formatBucketLabel(ts, 60_000)).toBe('2:35 PM')
+      expect(formatBucketLabel(ts, 3_600_000)).toBe('Jan 15 2 PM')
+      expect(formatBucketLabel(ts, 86_400_000)).toBe('Jan 15')
+      expect(formatDateTime(ts)).toBe('Jan 15, 2:35 PM')
+      expect(formatDateTime(ts, 'shortDate')).toBe('Jan 15')
+      expect(formatDateTime(ts, 'shortDateTimeSeconds')).toBe('Jan 15, 2:35:00 PM')
+      expect(formatDateTime(ts, 'clock24')).toBe('14:35:00')
+      expect(formatDateTime(ts, 'logTime')).toBe('14:35:00.000')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('2:35 PM')
+
+      // Change timezone while modules are already loaded
+      process.env.TZ = 'America/Los_Angeles'
+      expect(formatBucketLabel(ts, 60_000)).toBe('6:35 AM')
+      expect(formatBucketLabel(ts, 3_600_000)).toBe('Jan 15 6 AM')
+      expect(formatDateTime(ts)).toBe('Jan 15, 6:35 AM')
+      expect(formatDateTime(ts, 'shortDateTimeSeconds')).toBe('Jan 15, 6:35:00 AM')
+      expect(formatDateTime(ts, 'clock24')).toBe('06:35:00')
+      expect(formatDateTime(ts, 'logTime')).toBe('06:35:00.000')
+
+      // Default sync detects the refreshed host timezone and invalidates cached labels
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('6:35 AM')
+
+      // Subsequent steady-state calls in the new timezone reuse the refreshed formatters
+      const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+      expect(formatBucketLabel(ts, 60_000)).toBe('6:35 AM')
+      expect(formatDateTime(ts)).toBe('Jan 15, 6:35 AM')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('6:35 AM')
+      expect(dtfSpy).not.toHaveBeenCalled()
+
+      // Explicit timeZone change also produces freshly formatted labels after another TZ switch
+      process.env.TZ = 'Asia/Tokyo'
+      expect(formatBucketLabel(ts, 60_000)).toBe('11:35 PM')
+      expect(formatDateTime(ts)).toBe('Jan 15, 11:35 PM')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000, timeZone: 'Asia/Tokyo' })[0].label).toBe('11:35 PM')
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ
+      else process.env.TZ = previousTz
+    }
+  })
 })
 
 describe('formatBytes', () => {
