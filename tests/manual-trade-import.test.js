@@ -3563,6 +3563,61 @@ describe('Manual Trade Import', () => {
         const legacy = await importer.importBuy({ buyOrderId: 'buy-1', createBody: true });
         assert.equal(legacy.success, false);
       });
+
+      it('keeps in-memory and reloaded pending body intents identical across non-finite values and undefined properties', async () => {
+        const overflowingFills = [
+          makeFill({ tradeId: 'overflow-1', orderId: 'buy-overflow', side: 'buy', price: 1, size: 1e308, fee: 0 }),
+          makeFill({ tradeId: 'overflow-2', orderId: 'buy-overflow', side: 'buy', price: 1, size: 1e308, fee: 0 }),
+        ];
+        const adapter = createFakeAdapter({ fillsByOrder: { 'buy-overflow': overflowingFills } });
+
+        // First attempt records the intent and tries immediate publication,
+        // which fails so the intent stays pending on disk.
+        let immediateBody = null;
+        const first = await createImporter({
+          adapter,
+          injectBody: async (body) => {
+            immediateBody = body;
+            return { success: false, error: 'Engine not running' };
+          },
+        }).importBuy({ buyOrderId: 'buy-overflow', createBody: true });
+        assert.equal(first.success, false);
+        assert.ok(immediateBody, 'immediate publication attempted');
+
+        const inMemoryIntentBody = store.getAll()[0].bodyIntent.body;
+
+        // Cold restart reloads the JSON-persisted intent and replays it.
+        coldReload();
+        const reloadedIntentBody = store.getAll()[0].bodyIntent.body;
+        assert.deepStrictEqual(inMemoryIntentBody, reloadedIntentBody);
+
+        let recoveredBody = null;
+        await createImporter({
+          adapter,
+          injectBody: async (body) => {
+            recoveredBody = body;
+            return { success: true, tpPlaced: true };
+          },
+        }).recoverPendingBodyIntents();
+        assert.deepStrictEqual(immediateBody, recoveredBody);
+
+        // Also verify recordBodyIntent directly normalizes undefined keys and non-finite numbers.
+        const tradeId = store.getAll()[0].id;
+        const recorded = store.recordBodyIntent(tradeId, {
+          id: 'body-canonical',
+          assetQty: Infinity,
+          costBasis: NaN,
+          optional: undefined,
+          nested: { keep: 1, drop: undefined },
+        });
+        const directInMemory = recorded.bodyIntent.body;
+        coldReload();
+        assert.deepStrictEqual(directInMemory, store.getById(tradeId).bodyIntent.body);
+        assert.equal('optional' in directInMemory, false);
+        assert.equal('drop' in directInMemory.nested, false);
+        assert.equal(directInMemory.assetQty, null);
+        assert.equal(directInMemory.costBasis, null);
+      });
     });
 
     it('requires a buyOrderId', async () => {

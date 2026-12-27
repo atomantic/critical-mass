@@ -582,7 +582,11 @@ const createManualTradeStore = (exchange, pair) => {
     const now = Date.now();
     trade.bodyIntent = {
       bodyId: body.id,
-      body: structuredClone(body),
+      // JSON round-trip intentionally canonicalizes the in-memory copy to match
+      // what persist() writes and load() restores (omitting undefined keys and
+      // normalizing non-finite numbers to null) so immediate publication and
+      // restart recovery always publish the exact same body (issue #1022).
+      body: JSON.parse(JSON.stringify(body)),
       phase: INTENT_PHASE.PENDING,
       createdAt: now,
       committedAt: null,
