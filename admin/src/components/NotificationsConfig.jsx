@@ -60,9 +60,15 @@ const readConfig = async options => {
 function NotificationsConfig() {
   const [testing, setTesting] = useState(false)
   const notify = useNotify()
-  const { data: stats, reload: fetchStats } = useOwnedResource('/api/notifications/stats', {
+  const {
+    data: stats,
+    error: statsError,
+    loading: statsLoading,
+    reload: fetchStats,
+  } = useOwnedResource('/api/notifications/stats', {
     events: ['notifications:stats'],
     minIntervalMs: 5000,
+    errorMessage: 'Failed to load notification statistics',
   })
   // A save adopts the server's answer (setData), which also drops any read
   // started before it.
@@ -194,26 +200,66 @@ function NotificationsConfig() {
     >
 
       {/* Stats bar */}
-      {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" role="group" aria-label="Notification statistics">
-          <Card role="group" aria-label="Messages Sent">
-            <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Messages Sent</div>
-            <div className="text-2xl font-semibold tabular-nums">{stats.sent}</div>
-          </Card>
-          <Card role="group" aria-label="Errors">
-            <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Errors</div>
-            <div className={`text-2xl font-semibold tabular-nums ${stats.errors > 0 ? 'text-red-400' : ''}`}>{stats.errors}</div>
-          </Card>
-          <Card role="group" aria-label="Queue Depth">
-            <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Queue Depth</div>
-            <div className="text-2xl font-semibold tabular-nums">{stats.queueDepth}</div>
-          </Card>
-          <Card role="group" aria-label="Last Sent">
-            <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Last Sent</div>
-            <div className="text-sm font-medium mt-1">
-              {stats.lastSentAt ? formatDateTime(stats.lastSentAt, 'local') : 'Never'}
-            </div>
-          </Card>
+      {stats ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" role="group" aria-label="Notification statistics">
+            <Card className="min-h-[86px]" role="group" aria-label="Messages Sent">
+              <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Messages Sent</div>
+              <div className="text-2xl font-semibold tabular-nums">{stats.sent}</div>
+            </Card>
+            <Card className="min-h-[86px]" role="group" aria-label="Errors">
+              <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Errors</div>
+              <div className={`text-2xl font-semibold tabular-nums ${stats.errors > 0 ? 'text-red-400' : ''}`}>{stats.errors}</div>
+            </Card>
+            <Card className="min-h-[86px]" role="group" aria-label="Queue Depth">
+              <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Queue Depth</div>
+              <div className="text-2xl font-semibold tabular-nums">{stats.queueDepth}</div>
+            </Card>
+            <Card className="min-h-[86px]" role="group" aria-label="Last Sent">
+              <div className="text-xs text-gray-400 uppercase tracking-wider mb-1">Last Sent</div>
+              <div className="text-sm font-medium mt-1">
+                {stats.lastSentAt ? formatDateTime(stats.lastSentAt, 'local') : 'Never'}
+              </div>
+            </Card>
+          </div>
+          {statsError && (
+            <StatusAlert
+              tone="error"
+              size="compact"
+              action={
+                <Button onClick={fetchStats} loading={statsLoading} variant="secondary" size="xs">
+                  Retry
+                </Button>
+              }
+            >
+              Failed to refresh notification statistics: {statsError}
+            </StatusAlert>
+          )}
+        </div>
+      ) : statsError ? (
+        <StatusAlert
+          tone="error"
+          action={
+            <Button onClick={fetchStats} loading={statsLoading} variant="secondary" size="sm">
+              Retry
+            </Button>
+          }
+        >
+          Failed to load notification statistics: {statsError}
+        </StatusAlert>
+      ) : (
+        <div
+          className="grid grid-cols-2 sm:grid-cols-4 gap-4"
+          role="status"
+          aria-label="Loading notification statistics"
+        >
+          <span className="sr-only">Loading notification statistics...</span>
+          {Array.from({ length: 4 }, (_, index) => (
+            <Card key={index} aria-hidden="true" className="min-h-[86px]">
+              <div className="h-3.5 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse mb-2.5" />
+              <div className="h-7 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            </Card>
+          ))}
         </div>
       )}
 
