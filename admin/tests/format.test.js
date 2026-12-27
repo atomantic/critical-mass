@@ -350,6 +350,57 @@ describe('candle label formatting and cache sync', () => {
       else process.env.TZ = previousTz
     }
   })
+
+  it('refreshes formatters via bounded periodic zone-ID check even when current offset and process.env.TZ are unchanged', () => {
+    const previousTz = process.env.TZ
+    const historicalTs = Date.UTC(2005, 6, 1, 12, 0, 0)
+    const entries = [[historicalTs, { time: historicalTs, price: 65000 }]]
+    const cache = createCandleLabelCache()
+
+    const RealDateTimeFormat = Intl.DateTimeFormat
+    let dtfSpy
+    let nowSpy
+    try {
+      process.env.TZ = 'America/New_York'
+      expect(formatDateTime(historicalTs)).toBe('Jul 1, 8:00 AM')
+      expect(formatBucketLabel(historicalTs, 60_000)).toBe('8:00 AM')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('8:00 AM')
+
+      // Simulate a browser-like switch to a zone with identical 2026 offsets
+      // (America/Indiana/Indianapolis vs America/New_York) while process.env.TZ
+      // and Date.prototype.getTimezoneOffset() remain unchanged.
+      dtfSpy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
+        return new RealDateTimeFormat(locale, { ...options, timeZone: options?.timeZone ?? 'America/Indiana/Indianapolis' })
+      })
+
+      const baseNow = Date.now()
+      nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + 1_000)
+
+      // Within the refresh window, steady-state calls allocate zero Intl.DateTimeFormat instances
+      expect(formatDateTime(historicalTs)).toBe('Jul 1, 8:00 AM')
+      expect(formatBucketLabel(historicalTs, 60_000)).toBe('8:00 AM')
+      expect(dtfSpy).not.toHaveBeenCalled()
+
+      // After the bounded refresh interval elapses, the actual IANA zone ID is re-resolved
+      nowSpy.mockReturnValue(baseNow + 10_000)
+      expect(formatDateTime(historicalTs)).toBe('Jul 1, 7:00 AM')
+      expect(formatBucketLabel(historicalTs, 60_000)).toBe('7:00 AM')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('7:00 AM')
+
+      // Subsequent steady-state calls in the new window reuse the refreshed formatters
+      dtfSpy.mockClear()
+      nowSpy.mockReturnValue(baseNow + 11_000)
+      expect(formatDateTime(historicalTs)).toBe('Jul 1, 7:00 AM')
+      expect(formatBucketLabel(historicalTs, 60_000)).toBe('7:00 AM')
+      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('7:00 AM')
+      expect(dtfSpy).not.toHaveBeenCalled()
+    } finally {
+      dtfSpy?.mockRestore()
+      nowSpy?.mockRestore()
+      if (previousTz === undefined) delete process.env.TZ
+      else process.env.TZ = previousTz
+    }
+  })
 })
 
 describe('formatBytes', () => {
