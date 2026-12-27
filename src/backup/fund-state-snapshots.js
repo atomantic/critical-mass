@@ -56,21 +56,7 @@ const configuredFundIdentities = (config) => Object.entries(config?.exchanges ||
 /**
  * Complete the accounting generation for precisely the restored funds. A missing
  * sidecar means absence, so every missing file is removed from the live fund.
- */
-const planAbsentFundState = (stageDir, funds) => funds.flatMap(({ exchange, pair }) => {
-  if ([exchange, pair].some((segment) => !isSafeFundStateSegment(segment) || segment === '.' || segment === '..')) {
-    throw new Error('Unsafe fund identity in restore plan');
-  }
-  return FUND_STATE_SNAPSHOT_FILENAMES.flatMap((name) => {
-    const dest = path.join(exchange, pair, name);
-    if (fs.existsSync(path.join(stageDir, dest))) return [];
-    return [{ dest, operation: 'remove' }];
-  });
-});
-
-/**
- * Async counterpart of `planAbsentFundState` that checks staged file presence
- * via `fs.promises.access` without blocking the event loop.
+ * Checks staged file presence via `fs.promises.access` without blocking the event loop.
  * @param {string} stageDir
  * @param {Array<{exchange: string, pair: string}>} funds
  * @returns {Promise<Array<{dest: string, operation: string}>>}
@@ -121,15 +107,6 @@ const restoredArchiveFunds = (stageDir, snapshot) => {
  * replayed or stranded. Resolved against `dataDir` rather than through
  * hasPendingDcaImport (which uses the live DATA_DIR) so it sees exactly the
  * directories this backup or restore touches.
- * @param {string} dataDir
- * @param {Array<{exchange: string, pair: string}>} funds
- * @returns {Array<{exchange: string, pair: string}>}
- */
-const fundsWithPendingDcaImport = (dataDir, funds) => funds.filter(({ exchange, pair }) =>
-  fs.existsSync(path.join(dataDir, exchange, pair, DCA_IMPORT_JOURNAL_FILENAME)));
-
-/**
- * Async variant of fundsWithPendingDcaImport.
  * @param {string} dataDir
  * @param {Array<{exchange: string, pair: string}>} funds
  * @returns {Promise<Array<{exchange: string, pair: string}>>}
@@ -929,9 +906,9 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
 
 module.exports = {
   isSafeFundStateSegment,
-  planAbsentFundState,
+  planAbsentFundStateAsync,
   restoredArchiveFunds,
-  fundsWithPendingDcaImport,
+  fundsWithPendingDcaImportAsync,
   pendingDcaImportRefusal,
   dcaImportJournalPaths,
   archivedDcaImportRefusal,

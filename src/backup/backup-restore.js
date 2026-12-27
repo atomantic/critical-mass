@@ -43,9 +43,9 @@ const {
 } = require('./backup-layout-translation');
 const {
   checkPersistedPayloadsAsync,
-  fundsWithPendingDcaImport,
+  fundsWithPendingDcaImportAsync,
   pendingDcaImportRefusal,
-  planAbsentFundState,
+  planAbsentFundStateAsync,
   isSafeFundStateSegment,
   restoredArchiveFunds,
   stageMergedPlacementIntentsAsync,
@@ -370,10 +370,10 @@ const translateStagedLegacyLayout = ({ tempDir, layout, entries, filename, logge
 
 /**
  * Depends on live files and must hold again once writers stop.
- * @returns {{ ok: true} | { ok: false, code: string, error: string}}
+ * @returns {Promise<{ ok: true } | { ok: false, code: string, error: string }>}
  */
-const checkLiveDestination = ({ dataDir, restoredFunds }) => {
-  const pending = fundsWithPendingDcaImport(dataDir, restoredFunds);
+const checkLiveDestination = async ({ dataDir, restoredFunds }) => {
+  const pending = await fundsWithPendingDcaImportAsync(dataDir, restoredFunds);
   if (pending.length) return { ok: false, ...pendingDcaImportRefusal(pending, 'No files were changed.') };
   return { ok: true };
 };
@@ -487,12 +487,12 @@ const stageRestore = async (filename, options = {}) => {
       touchedFunds.set(`${fund.exchange}/${fund.pair}`, fund);
     }
     const live = { dataDir, restoredFunds: [...touchedFunds.values()] };
-    const checked = checkLiveDestination(live);
+    const checked = await checkLiveDestination(live);
     if (checked.ok === false) return checked;
 
     if (compatible.ok === false) return { ok: false, code: 'payload-incompatible',
       error: `Archive accounting is not readable by this build: ${compatible.error}. No files were changed.` };
-    const absent = planAbsentFundState(tempDir, restoredFunds);
+    const absent = await planAbsentFundStateAsync(tempDir, restoredFunds);
     absent.push(...planStoppedFunds(tempDir, live.restoredFunds));
     const checkConfig = () => {
       const current = readEffectiveConfig(paths);
@@ -517,7 +517,7 @@ const stageRestore = async (filename, options = {}) => {
 const prepareStagedApply = async (handle) => {
   const { tempDir, live, absent, filename, logger, restoredConfig, legacy, discard } = handle;
   const { dataDir } = live;
-  const checked = checkLiveDestination(live);
+  const checked = await checkLiveDestination(live);
   const refusal = checked.ok === false ? checked : handle.checkConfig();
   if (refusal) {
     discard();
