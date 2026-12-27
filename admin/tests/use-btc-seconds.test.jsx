@@ -251,3 +251,32 @@ it('skips caller re-renders on 500ms clock ticks between slot boundaries when sl
   expect(result.current.nowMs).toBeGreaterThanOrEqual(T0 + 5000)
   unsubscribe()
 })
+
+it('preserves unchanged array references and tracks dirty bounds across pushes and snapshots', async () => {
+  const { result } = renderHook(() => useBtcSeconds(300))
+  await reply(0, { bars: [bar(-2, 100), bar(-1, 101)], index: [{ t: T0 - 1000, value: 99 }] })
+  expect(result.current.dirty).toEqual({ full: true, minT: null, maxT: null })
+
+  const barsAfterRead = result.current.bars
+  const indexAfterRead = result.current.index
+
+  // Push that updates only bars preserves index reference and records exact dirty bounds.
+  await push({ bars: [bar(0, 105)], index: [] })
+  expect(result.current.bars).not.toBe(barsAfterRead)
+  expect(result.current.index).toBe(indexAfterRead)
+  expect(result.current.dirty).toEqual({ full: false, minT: T0, maxT: T0 })
+
+  const barsAfterPush = result.current.bars
+  // Empty push that prunes nothing preserves both bars and index references.
+  await push({ bars: [], index: [] })
+  expect(result.current.bars).toBe(barsAfterPush)
+  expect(result.current.index).toBe(indexAfterRead)
+  expect(result.current.dirty).toEqual({ full: false, minT: null, maxT: null })
+
+  // Batched pushes in one act merge their dirty timestamp bounds.
+  await act(async () => {
+    socket.emit('btc-feed:update', { bars: [bar(1, 106)], index: [], status: status({ now: T0 + 1000 }) })
+    socket.emit('btc-feed:update', { bars: [bar(2, 107)], index: [], status: status({ now: T0 + 2000 }) })
+  })
+  expect(result.current.dirty).toEqual({ full: false, minT: T0 + 1000, maxT: T0 + 2000 })
+})

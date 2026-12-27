@@ -7,7 +7,40 @@ import { useVisibleInterval } from './useVisibleInterval'
 const CLOCK_INTERVAL_MS = 500
 const READ_TIMEOUT_MS = 10_000
 const RETRY_MS = 5_000
-const EMPTY = { bars: [], index: [], status: null, receivedAt: 0 }
+const EMPTY_DIRTY = { full: false, minT: null, maxT: null }
+const FULL_DIRTY = { full: true, minT: null, maxT: null }
+const EMPTY = { bars: [], index: [], status: null, receivedAt: 0, dirty: FULL_DIRTY }
+
+function dirtyBounds(bars, index, cutoff) {
+  let minT = Infinity
+  let maxT = -Infinity
+  for (let i = 0; i < bars.length; i++) {
+    const t = bars[i].t
+    if (t < cutoff) continue
+    if (t < minT) minT = t
+    if (t > maxT) maxT = t
+  }
+  for (let i = 0; i < index.length; i++) {
+    const t = index[i].t
+    if (t < cutoff) continue
+    if (t < minT) minT = t
+    if (t > maxT) maxT = t
+  }
+  return minT === Infinity ? EMPTY_DIRTY : { full: false, minT, maxT }
+}
+
+function mergeDirty(prevDirty, nextDirty) {
+  if (!prevDirty) return nextDirty
+  if (!nextDirty) return prevDirty
+  if (prevDirty.full || nextDirty.full) return FULL_DIRTY
+  if (prevDirty.minT == null) return nextDirty
+  if (nextDirty.minT == null) return prevDirty
+  return {
+    full: false,
+    minT: Math.min(prevDirty.minT, nextDirty.minT),
+    maxT: Math.max(prevDirty.maxT, nextDirty.maxT),
+  }
+}
 
 function ageAt(status, receivedAt, now, source) {
   if (!status || source?.lastEventAt == null) return null
@@ -96,7 +129,12 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
         const newer = !isRead || !prev.status || status.now >= prev.status.now
         const current = newer ? { status, receivedAt } : { status: prev.status, receivedAt: prev.receivedAt }
         const cutoff = current.status.now - rangeSeconds * 1000
-        return { bars: mergeByT(prev.bars, bars, cutoff), index: mergeByT(prev.index, index, cutoff), ...current }
+        const nextBars = mergeByT(prev.bars, bars, cutoff)
+        const nextIndex = mergeByT(prev.index, index, cutoff)
+        const batched = prev !== clockRef.current.data
+        const nextDirty = isRead ? FULL_DIRTY : dirtyBounds(bars, index, cutoff)
+        const dirty = batched ? mergeDirty(prev.dirty, nextDirty) : nextDirty
+        return { bars: nextBars, index: nextIndex, ...current, dirty }
       })
     }
     const onUpdate = (update) => {
@@ -156,7 +194,7 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
     }
   }, [rangeSeconds])
 
-  const { bars, index, status, receivedAt } = data
+  const { bars, index, status, receivedAt, dirty } = data
   const elapsed = Math.max(0, elapsedAt - receivedAt)
   const age = (source) => (status && source?.lastEventAt != null ? Math.max(0, status.now - source.lastEventAt + elapsed) : null)
   const result = {
@@ -165,6 +203,7 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
     nowMs: status ? status.now + elapsed : null,
     ages: { coinbase: age(status?.coinbase), index: age(status?.index) },
     error,
+    dirty,
   }
   return slotMs == null ? result : { ...result, clock }
 }

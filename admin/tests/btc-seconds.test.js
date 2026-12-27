@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  INTERVALS, RANGES, buildSlots, contractBounds, freshness, isAllowed, mergeByT, priceMoves,
+  INTERVALS, RANGES, buildSlots, contractBounds, freshness, isAllowed, mergeByT, priceMoves, updateSlots,
 } from '../src/utils/btcSeconds.mjs'
 
 const T0 = 1_800_000_000_000
@@ -48,6 +48,12 @@ describe('mergeByT', () => {
       bar(5, { close: 150 }),
     ])
   })
+
+  it('preserves the existing array reference when nothing is added or pruned', () => {
+    const existing = [bar(10, { close: 101 }), bar(11, { close: 102 })]
+    expect(mergeByT(existing, [], at(10))).toBe(existing)
+    expect(mergeByT(existing, [bar(5, { close: 99 })], at(10))).toBe(existing)
+  })
 })
 
 describe('buildSlots', () => {
@@ -86,6 +92,109 @@ describe('buildSlots', () => {
     expect(slots.map(s => s.chartIndex)).toEqual(Array.from({ length: 300 }, (_, i) => i))
     expect(slots.filter(s => s.close !== null)).toHaveLength(1)
     expect(slots.some(s => s.indexValue !== null)).toBe(false)
+  })
+})
+
+describe('updateSlots', () => {
+  it('matches buildSlots on live 1s bar replacements without double-counting volume and reuses unchanged slots', () => {
+    let bars = [
+      bar(0, { open: 100, high: 102, low: 99, close: 101, buyVolume: 1, sellVolume: 2 }),
+      bar(1, { open: 101, high: 103, low: 100, close: 102, buyVolume: 0.5, sellVolume: 0.25 }),
+    ]
+    let index = [{ t: at(0), value: 100.5 }, { t: at(1), value: 101.5 }]
+    let slots = buildSlots({ bars, index, interval: 1, range: 300, nowMs: at(1) })
+    const untouchedBefore = slots[0]
+    const prevSecondBefore = slots.at(-2)
+
+    // Simulate 4 Hz replacements of the current 1s bar (t = at(1)).
+    for (let tick = 1; tick <= 4; tick++) {
+      const updated = bar(1, {
+        open: 101,
+        high: 103 + tick,
+        low: 100 - tick * 0.5,
+        close: 102 + tick * 0.5,
+        buyVolume: 0.5 * (tick + 1),
+        sellVolume: 0.25 * (tick + 1),
+      })
+      bars = mergeByT(bars, [updated], at(1) - 300_000)
+      index = mergeByT(index, [{ t: at(1), value: 101.5 + tick }], at(1) - 300_000)
+      slots = updateSlots(slots, {
+        bars,
+        index,
+        interval: 1,
+        range: 300,
+        nowMs: at(1),
+        dirty: { full: false, minT: at(1), maxT: at(1) },
+      })
+      expect(slots).toEqual(buildSlots({ bars, index, interval: 1, range: 300, nowMs: at(1) }))
+      expect(slots[0]).toBe(untouchedBefore)
+      expect(slots.at(-2)).toBe(prevSecondBefore)
+    }
+  })
+
+  it('matches buildSlots across multi-second intervals, slot shifts, and gaps', () => {
+    let bars = Array.from({ length: 40 }, (_, i) => bar(i, {
+      open: 100 + i, high: 105 + i, low: 95 + i, close: 102 + i, buyVolume: 0.4, sellVolume: 0.3,
+    })).filter((_, i) => i % 7 !== 0)
+    let index = Array.from({ length: 40 }, (_, i) => ({ t: at(i), value: 101 + i }))
+    let slots = buildSlots({ bars, index, interval: 5, range: 300, nowMs: at(39) })
+
+    // Advance 25 seconds with gaps, 4 Hz replacements, and clock-only ticks.
+    for (let sec = 40; sec < 65; sec++) {
+      const nowMs = at(sec)
+      if (sec % 4 === 0) {
+        // Clock-only shift with no new trades (creates gaps).
+        slots = updateSlots(slots, {
+          bars,
+          index,
+          interval: 5,
+          range: 300,
+          nowMs,
+          dirty: { full: false, minT: null, maxT: null },
+        })
+      } else {
+        bars = mergeByT(bars, [bar(sec, {
+          open: 140 + sec, high: 145 + sec, low: 138 + sec, close: 142 + sec, buyVolume: 1.2, sellVolume: 0.8,
+        })], nowMs - 300_000)
+        index = mergeByT(index, [{ t: at(sec), value: 141 + sec }], nowMs - 300_000)
+        slots = updateSlots(slots, {
+          bars,
+          index,
+          interval: 5,
+          range: 300,
+          nowMs,
+          dirty: { full: false, minT: at(sec), maxT: at(sec) },
+        })
+      }
+      expect(slots).toEqual(buildSlots({ bars, index, interval: 5, range: 300, nowMs }))
+    }
+  })
+
+  it('returns the same array reference on a no-op tick and falls back on snapshots, clock jumps, and config changes', () => {
+    const bars = [bar(0, { close: 100 }), bar(5, { close: 105 })]
+    const index = [{ t: at(0), value: 99 }, { t: at(5), value: 104 }]
+    const initial = buildSlots({ bars, index, interval: 5, range: 300, nowMs: at(5) })
+
+    // No shift and no dirty timestamps -> exact same reference.
+    expect(updateSlots(initial, {
+      bars, index, interval: 5, range: 300, nowMs: at(5), dirty: { full: false, minT: null, maxT: null },
+    })).toBe(initial)
+
+    // Reconnect snapshot (dirty.full = true) replacing an earlier bar.
+    const reconnected = [bar(0, { close: 200 }), bar(2, { close: 150 }), bar(5, { close: 105 })]
+    expect(updateSlots(initial, {
+      bars: reconnected, index, interval: 5, range: 300, nowMs: at(5), dirty: { full: true, minT: null, maxT: null },
+    })).toEqual(buildSlots({ bars: reconnected, index, interval: 5, range: 300, nowMs: at(5) }))
+
+    // Backward clock jump falls back to buildSlots.
+    expect(updateSlots(initial, {
+      bars: [bar(0, { close: 100 })], index: [], interval: 5, range: 300, nowMs: at(0), dirty: { full: false, minT: null, maxT: null },
+    })).toEqual(buildSlots({ bars: [bar(0, { close: 100 })], index: [], interval: 5, range: 300, nowMs: at(0) }))
+
+    // Config switch with identical candle count (5s/300 = 60 candles -> 15s/900 = 60 candles) falls back to buildSlots.
+    expect(updateSlots(initial, {
+      bars, index, interval: 15, range: 900, nowMs: at(5), dirty: { full: false, minT: null, maxT: null },
+    })).toEqual(buildSlots({ bars, index, interval: 15, range: 900, nowMs: at(5) }))
   })
 })
 

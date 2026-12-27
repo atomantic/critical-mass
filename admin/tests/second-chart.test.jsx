@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import SecondChart from '../src/components/updown/SecondChart.jsx'
+import * as chartDataText from '../src/components/charts/chartDataText'
+import { buildSlots, mergeByT, updateSlots } from '../src/utils/btcSeconds.mjs'
 
 const feed = vi.hoisted(() => ({ current: null, ranges: [] }))
 vi.mock('../src/hooks/useBtcSeconds', () => ({ default: (range) => { feed.ranges.push(range); return feed.current } }))
@@ -240,5 +242,119 @@ describe('chart', () => {
   it('waits quietly before the first trade', async () => {
     await show({ bars: [], index: [], nowMs: T0, ages: { coinbase: null, index: null } })
     expect(screen.getByText(/waiting for trades/i)).toBeTruthy()
+  })
+})
+
+describe('sr-only summary throttling and incremental slot performance', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('populates sr-only summaries immediately on first non-empty data, throttles live ticks, and refreshes on config changes', async () => {
+    vi.useFakeTimers({ now: T0 })
+    const summarizeSpy = vi.spyOn(chartDataText, 'summarizeSeries')
+
+    // Start empty (no trades yet), then receive first non-empty trade 200ms later.
+    feed.current = state({ bars: [], index: [], nowMs: T0, ages: { coinbase: null, index: null } })
+    const { rerender, container } = render(<SecondChart contract={null} held={null} tick={0} />)
+    vi.advanceTimersByTime(200)
+
+    feed.current = state({
+      bars: [bar(0, 61200, { buyVolume: 2, sellVolume: 1 })],
+      index: [{ t: T0, value: 61205 }],
+      nowMs: T0 + 200,
+      dirty: { full: true, minT: null, maxT: null },
+    })
+    rerender(<SecondChart contract={null} held={null} tick={1} />)
+
+    const priceSvg = screen.getByRole('application', { name: /^BTC 1s price chart:/ })
+    const volumeSvg = screen.getByRole('application', { name: /^BTC 1s volume chart:/ })
+    const priceSummary = () => document.getElementById(priceSvg.getAttribute('aria-describedby')).textContent
+    const volumeSummary = () => document.getElementById(volumeSvg.getAttribute('aria-describedby')).textContent
+
+    expect(priceSummary()).toContain('1 with Coinbase trades')
+    expect(volumeSummary()).toContain('Buy volume 2.00 BTC')
+    const callsAfterFirstData = summarizeSpy.mock.calls.length
+
+    // Live updates inside the 10s throttle window skip summary recomputation, while tables stay current.
+    for (let tick = 1; tick <= 8; tick++) {
+      vi.advanceTimersByTime(250)
+      feed.current = state({
+        bars: [
+          bar(0, 61200, { buyVolume: 2, sellVolume: 1 }),
+          bar(1, 61250 + tick, { buyVolume: 5, sellVolume: 3 }),
+        ],
+        index: [{ t: T0, value: 61205 }, { t: T0 + 1000, value: 61255 }],
+        nowMs: T0 + 200 + tick * 250,
+        dirty: { full: false, minT: T0 + 1000, maxT: T0 + 1000 },
+      })
+      rerender(<SecondChart contract={null} held={null} tick={tick + 1} />)
+    }
+    expect(summarizeSpy.mock.calls.length).toBe(callsAfterFirstData)
+    expect(volumeSummary()).toContain('Buy volume 2.00 BTC')
+
+    // Opening the disclosure while throttled still reads the latest slots.
+    const [, volumeDetails] = container.querySelectorAll('details[data-chart-data]')
+    volumeDetails.open = true
+    fireEvent(volumeDetails, new Event('toggle'))
+    expect(within(volumeDetails).getByRole('table', { name: /BTC 1s buy and sell volume/ })).toBeTruthy()
+    expect(within(volumeDetails).getByText('Rows 1 to 100 of 300')).toBeTruthy()
+
+    // Changing contract bounds refreshes the price summary immediately even inside the throttle window.
+    rerender(<SecondChart contract={null} held={held()} tick={10} />)
+    expect(priceSummary()).toContain('Contract bounds: floor $60,607')
+    const callsAfterBounds = summarizeSpy.mock.calls.length
+    expect(callsAfterBounds).toBeGreaterThan(callsAfterFirstData)
+
+    // Advancing past the 10s throttle refreshes both summaries on the next live tick.
+    vi.advanceTimersByTime(10_000)
+    feed.current = state({
+      bars: [
+        bar(0, 61200, { buyVolume: 2, sellVolume: 1 }),
+        bar(1, 61300, { buyVolume: 5, sellVolume: 3 }),
+      ],
+      index: [{ t: T0, value: 61205 }, { t: T0 + 1000, value: 61305 }],
+      nowMs: T0 + 12_500,
+      dirty: { full: false, minT: T0 + 1000, maxT: T0 + 1000 },
+    })
+    rerender(<SecondChart contract={null} held={held()} tick={11} />)
+    expect(summarizeSpy.mock.calls.length).toBeGreaterThan(callsAfterBounds)
+    expect(volumeSummary()).toContain('Buy volume 7.00 BTC')
+  })
+
+  it('beats full buildSlots rebuilds on a 1h/15s 4 Hz workload while staying identical', () => {
+    const interval = 15
+    const range = 3600
+    const slotMs = interval * 1000
+    const ticks = 240
+    let bars = Array.from({ length: range }, (_, i) => bar(i - range + 1, 61000 + (i % 50)))
+    let index = Array.from({ length: range }, (_, i) => ({ t: T0 + (i - range + 1) * 1000, value: 61001 + (i % 50) }))
+    const initSlotNow = Math.floor(T0 / slotMs) * slotMs
+    const initialSlots = buildSlots({ bars, index, interval, range, nowMs: initSlotNow })
+
+    const frames = []
+    for (let k = 0; k < ticks; k++) {
+      const simMs = T0 + (k + 1) * 250
+      const barT = Math.floor(simMs / 1000) * 1000
+      const cutoff = simMs - range * 1000
+      bars = mergeByT(bars, [{ t: barT, open: 61010, high: 61020, low: 61000, close: 61015 + (k % 4), buyVolume: 0.2 * ((k % 4) + 1), sellVolume: 0.1 * ((k % 4) + 1), trades: 1 }], cutoff)
+      index = mergeByT(index, [{ t: barT, value: 61012 + (k % 4) }], cutoff)
+      frames.push({ bars, index, slotNow: Math.floor(simMs / slotMs) * slotMs, dirty: { full: false, minT: barT, maxT: barT } })
+    }
+
+    const t0 = performance.now()
+    let baselineFinal = null
+    for (const f of frames) {
+      baselineFinal = buildSlots({ bars: f.bars, index: f.index, interval, range, nowMs: f.slotNow })
+    }
+    const baselineMs = performance.now() - t0
+
+    const t1 = performance.now()
+    let incremental = initialSlots
+    for (const f of frames) {
+      incremental = updateSlots(incremental, { bars: f.bars, index: f.index, interval, range, nowMs: f.slotNow, dirty: f.dirty })
+    }
+    const incrementalMs = performance.now() - t1
+
+    expect(incremental).toEqual(baselineFinal)
+    expect(incrementalMs).toBeLessThan(baselineMs)
   })
 })

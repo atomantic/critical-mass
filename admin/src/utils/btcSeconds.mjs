@@ -18,17 +18,29 @@ function mergeByTSlow(existing, incoming, cutoffT) {
   return [...byT.values()].sort((a, b) => a.t - b.t)
 }
 
-// Merge by `t`: incoming wins, entries before `cutoffT` are dropped, ascending.
-export function mergeByT(existing, incoming, cutoffT) {
+function lowerBoundByT(arr, targetT) {
   let lo = 0
-  let hi = existing.length
+  let hi = arr.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
-    if (existing[mid].t < cutoffT) lo = mid + 1
+    if (arr[mid].t < targetT) lo = mid + 1
     else hi = mid
   }
+  return lo
+}
+
+// Merge by `t`: incoming wins, entries before `cutoffT` are dropped, ascending.
+export function mergeByT(existing, incoming, cutoffT) {
+  const lo = lowerBoundByT(existing, cutoffT)
+  let firstIncoming = 0
+  while (firstIncoming < incoming.length && incoming[firstIncoming].t < cutoffT) {
+    firstIncoming++
+  }
+  if (lo === 0 && firstIncoming === incoming.length) {
+    return existing
+  }
   const result = existing.slice(lo)
-  for (let i = 0; i < incoming.length; i++) {
+  for (let i = firstIncoming; i < incoming.length; i++) {
     const item = incoming[i]
     if (item.t < cutoffT) continue
     const last = result[result.length - 1]
@@ -43,6 +55,39 @@ export function mergeByT(existing, incoming, cutoffT) {
   return result
 }
 
+function emptySlot(chartIndex, t) {
+  return {
+    chartIndex, t,
+    open: null, high: null, low: null, close: null, buyVolume: 0, sellVolume: 0, indexValue: null,
+  }
+}
+
+function recomputeSlotRange(slots, firstIdx, lastIdx, start, step, bars, index) {
+  for (let i = firstIdx; i <= lastIdx; i++) {
+    slots[i] = emptySlot(i, start + i * step)
+  }
+  const rangeStart = start + firstIdx * step
+  const rangeEnd = start + (lastIdx + 1) * step
+  for (let bi = lowerBoundByT(bars, rangeStart); bi < bars.length; bi++) {
+    const bar = bars[bi]
+    if (bar.t >= rangeEnd) break
+    const slot = slots[Math.floor((bar.t - start) / step)]
+    if (!slot) continue
+    slot.open ??= bar.open
+    slot.high = slot.high === null ? bar.high : Math.max(slot.high, bar.high)
+    slot.low = slot.low === null ? bar.low : Math.min(slot.low, bar.low)
+    slot.close = bar.close
+    slot.buyVolume += bar.buyVolume
+    slot.sellVolume += bar.sellVolume
+  }
+  for (let ii = lowerBoundByT(index, rangeStart); ii < index.length; ii++) {
+    const { t, value } = index[ii]
+    if (t >= rangeEnd) break
+    const slot = slots[Math.floor((t - start) / step)]
+    if (slot) slot.indexValue = value
+  }
+}
+
 // Fixed slots ending at the one containing `nowMs`, or the newest bar if the gateway
 // clock is behind the exchange. A slot nothing traded in stays null, so a stalled feed
 // shows a growing gap instead of a frozen last candle.
@@ -51,10 +96,7 @@ export function buildSlots({ bars, index, interval, range, nowMs }) {
   const count = range / interval
   const end = Math.max(nowMs, bars.at(-1)?.t ?? 0)
   const start = Math.floor(end / step) * step - (count - 1) * step
-  const slots = Array.from({ length: count }, (_, i) => ({
-    chartIndex: i, t: start + i * step,
-    open: null, high: null, low: null, close: null, buyVolume: 0, sellVolume: 0, indexValue: null,
-  }))
+  const slots = Array.from({ length: count }, (_, i) => emptySlot(i, start + i * step))
   const slotFor = (t) => slots[Math.floor((t - start) / step)]
   for (const bar of bars) {
     const slot = slotFor(bar.t)
@@ -71,6 +113,73 @@ export function buildSlots({ bars, index, interval, range, nowMs }) {
     if (slot) slot.indexValue = value
   }
   return slots
+}
+
+// Incrementally updates `prevSlots` for sorted `bars`/`index` and optional `dirty` bounds.
+// Reuses unchanged slot objects, shifts windows forward without rescanning surviving buckets,
+// and falls back to `buildSlots` on snapshots, config switches, or backward clock jumps.
+export function updateSlots(prevSlots, { bars, index, interval, range, nowMs, dirty }) {
+  const step = interval * 1000
+  const count = range / interval
+  if (
+    !Array.isArray(prevSlots)
+    || prevSlots.length !== count
+    || !dirty
+    || dirty.full
+    || (prevSlots.length >= 2 && prevSlots[1].t - prevSlots[0].t !== step)
+  ) {
+    return buildSlots({ bars, index, interval, range, nowMs })
+  }
+  const end = Math.max(nowMs, bars.at(-1)?.t ?? 0)
+  const nextStart = Math.floor(end / step) * step - (count - 1) * step
+  const prevStart = prevSlots[0].t
+  if (nextStart < prevStart || (nextStart - prevStart) % step !== 0) {
+    return buildSlots({ bars, index, interval, range, nowMs })
+  }
+  const shift = (nextStart - prevStart) / step
+  if (shift >= count) {
+    return buildSlots({ bars, index, interval, range, nowMs })
+  }
+
+  let dirtyLo = count
+  let dirtyHi = -1
+  if (dirty.minT != null && dirty.maxT != null) {
+    const lo = Math.max(0, Math.floor((dirty.minT - nextStart) / step))
+    const hi = Math.min(count - 1, Math.floor((dirty.maxT - nextStart) / step))
+    if (lo <= hi) {
+      dirtyLo = lo
+      dirtyHi = hi
+    }
+  }
+  const hasDirty = dirtyLo <= dirtyHi
+  if (shift === 0 && !hasDirty) {
+    return prevSlots
+  }
+
+  const nextSlots = new Array(count)
+  if (shift === 0) {
+    for (let i = 0; i < count; i++) nextSlots[i] = prevSlots[i]
+  } else {
+    const keep = count - shift
+    for (let i = 0; i < keep; i++) {
+      nextSlots[i] = { ...prevSlots[i + shift], chartIndex: i }
+    }
+  }
+
+  if (shift > 0 && hasDirty) {
+    const tailLo = count - shift
+    if (dirtyHi >= tailLo - 1) {
+      recomputeSlotRange(nextSlots, Math.min(dirtyLo, tailLo), count - 1, nextStart, step, bars, index)
+    } else {
+      recomputeSlotRange(nextSlots, dirtyLo, dirtyHi, nextStart, step, bars, index)
+      recomputeSlotRange(nextSlots, tailLo, count - 1, nextStart, step, bars, index)
+    }
+  } else if (shift > 0) {
+    recomputeSlotRange(nextSlots, count - shift, count - 1, nextStart, step, bars, index)
+  } else {
+    recomputeSlotRange(nextSlots, dirtyLo, dirtyHi, nextStart, step, bars, index)
+  }
+  return nextSlots
 }
 
 // Last close minus the close exactly N seconds earlier; null when that second is a gap.
