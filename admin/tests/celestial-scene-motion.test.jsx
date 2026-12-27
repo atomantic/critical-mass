@@ -34,6 +34,18 @@ it('auto-rotates only when motion is not reduced', () => {
   expect(fiber.controls.at(-1)).toBe(false)
 })
 
+it('disables auto-rotation while inactive and restores it when active again', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { rerender } = render(<CelestialScene bodies={[]} reducedMotion={false} active={false} />)
+  expect(fiber.controls.at(-1)).toBe(false)
+
+  rerender(<CelestialScene bodies={[]} reducedMotion={false} active />)
+  expect(fiber.controls.at(-1)).toBe(true)
+
+  rerender(<CelestialScene bodies={[]} reducedMotion active />)
+  expect(fiber.controls.at(-1)).toBe(false)
+})
+
 // Issue #3080: a paused (demand-rendered) canvas redraws once per price tick so
 // the TP glow updates; motion clocks do not advance on those redraws.
 it('redraws a demand-rendered scene once per live price change, and stops after unmount', () => {

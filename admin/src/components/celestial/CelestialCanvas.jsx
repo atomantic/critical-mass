@@ -13,6 +13,7 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery()
+  const paused = motionPaused || !canvasActive
 
   useEffect(() => {
     canvasRef.current?.setAttribute('aria-label', label)
@@ -50,7 +51,7 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
           baseCurrency={baseCurrency}
           quoteCurrency={quoteCurrency}
           controlsRef={controlsRef}
-          reducedMotion={motionPaused}
+          reducedMotion={paused}
           active={canvasActive}
           fitCamera
           compact={compact}
