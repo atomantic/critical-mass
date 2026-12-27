@@ -94,7 +94,7 @@ const {
 
 /**
  * @param {OperatorActionsDeps} deps
- * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
+ * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, batchRollupBodies: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
   ctx,
@@ -436,10 +436,9 @@ const createOperatorActions = ({
       const cap = mergeTpCap(targetSnapshot, merged.avgPrice);
       if (cap != null) merged._maxTpPct = cap;
       await placeBodyTpWithRetry(merged, 'Roll-up');
+      saveLiveState();
     }
 
-    // Persist
-    saveLiveState();
     fillLedger.persist();
 
     const tierCfg = celestialHierarchy.getTierConfig(merged.tier);
@@ -484,11 +483,553 @@ const createOperatorActions = ({
   const manualMergeBody = async (bodyId, opts = {}) =>
     engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts), { refuseDuringFill: true });
 
+  /** Bounded concurrency cap for exchange getOrder / cancelBodyTpOrder calls during batch roll-ups. */
+  const ROLLUP_EXCHANGE_CONCURRENCY = 12;
+
+  /**
+   * Run an async worker over `items` with at most `concurrency` in-flight calls.
+   * Stops dispatching new items if any call throws or `shouldContinue` returns
+   * false, waits for all already-active workers to settle, and returns per-item
+   * settled outcomes so callers never discard completed exchange side effects.
+   * @template T, R
+   * @param {T[]} items
+   * @param {number} concurrency
+   * @param {(item: T, index: number) => Promise<R>} fn
+   * @param {() => boolean} [shouldContinue]
+   * @returns {Promise<{
+   *   results: Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>,
+   *   hasError: boolean,
+   *   firstError: any,
+   *   stoppedInactive: boolean,
+   * }>}
+   */
+  const mapWithConcurrencySettled = async (items, concurrency, fn, shouldContinue) => {
+    /** @type {Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>} */
+    const results = items.map((item) => ({ status: /** @type {const} */ ('skipped'), item }));
+    if (!items.length) return { results, hasError: false, firstError: undefined, stoppedInactive: false };
+    let nextIndex = 0;
+    let hasError = false;
+    let firstError;
+    let stoppedInactive = false;
+    const workerCount = Math.min(Math.max(1, concurrency), items.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!hasError && !stoppedInactive && nextIndex < items.length) {
+        if (shouldContinue && !shouldContinue()) {
+          stoppedInactive = true;
+          return;
+        }
+        const idx = nextIndex++;
+        try {
+          const value = await fn(items[idx], idx);
+          results[idx] = { status: 'fulfilled', item: items[idx], value };
+        } catch (err) {
+          results[idx] = { status: 'rejected', item: items[idx], reason: err };
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+          return;
+        }
+      }
+    }));
+    return { results, hasError, firstError, stoppedInactive };
+  };
+
+  /**
+   * Run an async worker over `items` with at most `concurrency` in-flight calls.
+   * Stops starting new items if any call throws, waits for already-active
+   * workers to settle so no dangling exchange callbacks race cleanup, and
+   * rethrows the first error.
+   * @template T, R
+   * @param {T[]} items
+   * @param {number} concurrency
+   * @param {(item: T, index: number) => Promise<R>} fn
+   * @returns {Promise<R[]>}
+   */
+  const mapWithConcurrency = async (items, concurrency, fn) => {
+    const settled = await mapWithConcurrencySettled(items, concurrency, fn);
+    if (settled.hasError) throw settled.firstError;
+    return settled.results.map((r) => /** @type {{status: 'fulfilled', item: T, value: R}} */ (r).value);
+  };
+
+  /**
+   * Shared batch roll-up primitive for Collapse All and recovery auto-collapse.
+   * Assumes the caller already holds `engineLocks.withMergeLock`.
+   *
+   * Validates all participating bodies up front, runs missing `getOrder`
+   * partial-fill checks and `cancelBodyTpOrder` calls in bounded parallel,
+   * merges cleanly cancelled sources into `target` in deterministic
+   * `byTpThenPrice` order, persists state + fill ledger once before placing
+   * the single combined TP, then persists once after and broadcasts status once.
+   *
+   * @param {{
+   *   target: any,
+   *   sources: any[],
+   *   label?: string,
+   *   prefetchedOrders?: Map<string, {filledSize?: number}|null>,
+   *   canContinue?: () => boolean,
+   *   isTargetEligible?: (body: any) => boolean,
+   *   isSourceEligible?: (body: any) => boolean,
+   *   concurrency?: number,
+   * }} opts
+   * @returns {Promise<{
+   *   success: boolean,
+   *   mergedCount: number,
+   *   mergedIds: string[],
+   *   finalBody: {id: string, tier: string, assetQty: number, costBasis: number, avgPrice: number, buyCount: number}|null,
+   *   refusal: string|null,
+   *   unsold: boolean,
+   *   targetFailed: boolean,
+   * }>}
+   */
+  const batchRollupBodies = async ({
+    target,
+    sources,
+    label = 'Collapse all',
+    prefetchedOrders,
+    canContinue,
+    isTargetEligible,
+    isSourceEligible,
+    concurrency = ROLLUP_EXCHANGE_CONCURRENCY,
+  }) => {
+    const empty = (refusal = null, targetFailed = false) => ({
+      success: !refusal && !targetFailed,
+      mergedCount: 0,
+      mergedIds: [],
+      finalBody: null,
+      refusal,
+      unsold: false,
+      targetFailed,
+    });
+
+    if (!ctx.isRunning) return empty('Engine not running', true);
+    if (canContinue && !canContinue()) return empty(null, false);
+    if (!target || !isHeld(target)) return empty('Target body not found', true);
+    if (isTargetEligible && !isTargetEligible(target)) return empty(null, false);
+
+    // Up-front safety validation on target before touching any exchange state.
+    if (tpPlacementInFlight?.has(target.id)) {
+      return empty(`A TP placement for body ${target.id.slice(-8)} is in flight — try again`, true);
+    }
+    if (orphanGate?.blocks(target.id)) {
+      return empty(gatedMessage('Merge refused', target), true);
+    }
+    if (target.tpOrderId && target.pendingTpCancelExecution?.orderId === target.tpOrderId) {
+      return empty(`Body ${target.id.slice(-8)} has a TP sale pending reconciliation — cannot merge`, true);
+    }
+
+    // Deduplicate and validate sources up front.
+    const seen = new Set([target.id]);
+    const eligibleSources = [];
+    let refusal = null;
+    for (const source of [...(sources || [])].sort(byTpThenPrice)) {
+      if (!source || seen.has(source.id) || !isHeld(source)) continue;
+      seen.add(source.id);
+      if (isSourceEligible && !isSourceEligible(source)) continue;
+      if (tpPlacementInFlight?.has(source.id)) {
+        refusal ??= `A TP placement for body ${source.id.slice(-8)} is in flight — try again`;
+        continue;
+      }
+      if (orphanGate?.blocks(source.id)) {
+        refusal ??= gatedMessage('Merge refused', source);
+        continue;
+      }
+      if (source.tpOrderId && source.pendingTpCancelExecution?.orderId === source.tpOrderId) {
+        refusal ??= `Body ${source.id.slice(-8)} has a TP sale pending reconciliation — cannot merge`;
+        continue;
+      }
+      eligibleSources.push(source);
+    }
+
+    if (eligibleSources.length === 0) return empty(refusal, false);
+
+    // Capture target pricing before any TP cancellation clears it.
+    const targetBefore = { tpPrice: target.tpPrice, avgPrice: target.avgPrice };
+
+    // Phase 1: Bounded-parallel getOrder partial-fill checks for orders not pre-fetched.
+    const orderStatuses = new Map(prefetchedOrders || []);
+    const bodiesToCheck = [...eligibleSources, target].filter(
+      (b) => b.tpOrderId && !orderStatuses.has(b.tpOrderId)
+    );
+    if (bodiesToCheck.length > 0) {
+      const checked = await mapWithConcurrency(bodiesToCheck, concurrency, async (b) => ({
+        orderId: b.tpOrderId,
+        status: await lookupOrNull('getOrder', b.tpOrderId, getAdapter().getOrder(b.tpOrderId)),
+      }));
+      for (const { orderId, status } of checked) {
+        orderStatuses.set(orderId, status);
+      }
+    }
+
+    // Check partial-fill status on sources first so refusal reports the lowest source if all fail.
+    const cleanCheckedSources = [];
+    for (const source of eligibleSources) {
+      if (source.tpOrderId) {
+        const status = orderStatuses.get(source.tpOrderId);
+        if (status && status.filledSize > 0) {
+          refusal ??= `Source body ${source.id.slice(-8)} has a partially filled TP order (${status.filledSize} filled) — cannot merge`;
+          continue;
+        }
+      }
+      cleanCheckedSources.push(source);
+    }
+
+    if (target.tpOrderId) {
+      const targetStatus = orderStatuses.get(target.tpOrderId);
+      if (targetStatus && targetStatus.filledSize > 0) {
+        return empty(
+          refusal ?? `Target body ${target.id.slice(-8)} has a partially filled TP order (${targetStatus.filledSize} filled) — cannot merge`,
+          true
+        );
+      }
+    }
+
+    // Re-check runtime state after async pre-checks.
+    if (!ctx.isRunning) return empty('Engine not running', true);
+    if (canContinue && !canContinue()) return empty(null, false);
+    if (!isHeld(target)) return empty('A body closed while the merge was being checked — try again', true);
+    if (isTargetEligible && !isTargetEligible(target)) return empty(null, false);
+
+    const readySources = cleanCheckedSources.filter(
+      (s) => isHeld(s) && (!isSourceEligible || isSourceEligible(s))
+    );
+    if (readySources.length === 0) return empty(refusal, false);
+
+    // Phase 2: Register Race-3 snapshots for every participating body with an active TP.
+    const targetEntry = { body: target, snapshot: snapshotBody(target), isTarget: true };
+    const sourceEntries = readySources.map((source) => ({
+      body: source,
+      snapshot: snapshotBody(source),
+      isTarget: false,
+    }));
+    const allEntries = [...sourceEntries, targetEntry];
+
+    for (const entry of allEntries) {
+      if (entry.body.tpOrderId) {
+        pendingMergeTpOrders.set(entry.body.tpOrderId, entry.snapshot);
+      }
+    }
+
+    const dropUnconsumedSnapshots = (entries) => {
+      for (const { snapshot } of entries) {
+        if (snapshot.tpOrderId && pendingMergeTpOrders.get(snapshot.tpOrderId) === snapshot) {
+          pendingMergeTpOrders.delete(snapshot.tpOrderId);
+        }
+      }
+    };
+
+    const isRollupActive = () => Boolean(ctx.isRunning && (!canContinue || canContinue()));
+
+    try {
+      // Bounded-parallel TP cancellations across all participating bodies.
+      // Stops dispatching new cancellations if any leg throws or the engine/caller
+      // becomes inactive, while awaiting active workers and preserving every settled
+      // outcome so confirmed cancellations and partial executions are never dropped.
+      const cancelBatch = await mapWithConcurrencySettled(
+        allEntries,
+        concurrency,
+        async (entry) => {
+          if (!entry.body.tpOrderId) {
+            return {
+              entry,
+              hadTpOrder: false,
+              cancelResult: { cancelled: true, filled: false, filledSize: 0 },
+              outcome: /** @type {const} */ ('cancelled'),
+            };
+          }
+          const cancelResult = await getOrderExecutor().cancelBodyTpOrder(entry.body.id, entry.body.tpOrderId);
+          const outcome = classifyBodyTpCancellation(cancelResult);
+          return { entry, hadTpOrder: true, cancelResult, outcome };
+        },
+        isRollupActive
+      );
+
+      // Phase 3: Process EVERY settled cancel outcome before any abort/cleanup/merge.
+      // Book every cancelled_with_execution leg first so durable pendingTpCancelExecution
+      // and exact cycle-pairing P&L are preserved regardless of sibling errors, and
+      // immediately clear live TP tracking on every confirmed clean cancel.
+      /** @type {Map<typeof targetEntry, string>} */
+      const executionMessages = new Map();
+      /** @type {Array<{entry: typeof targetEntry, kind: 'cancelled'|'cancelled_with_execution'|'filled'|'unresolved'|'rejected'|'skipped', hadTpOrder: boolean, error?: any}>} */
+      const legOutcomes = [];
+
+      for (const settled of cancelBatch.results) {
+        const entry = settled.item;
+        const leg = entry.isTarget ? 'Target' : 'Source';
+
+        if (settled.status === 'skipped') {
+          dropUnconsumedSnapshots([entry]);
+          legOutcomes.push({ entry, kind: 'skipped', hadTpOrder: false });
+          continue;
+        }
+
+        if (settled.status === 'rejected') {
+          dropUnconsumedSnapshots([entry]);
+          const errMsg = settled.reason?.message || String(settled.reason);
+          logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP cancel threw: ${errMsg}`, {
+            bodyId: entry.body.id,
+            orderId: entry.snapshot.tpOrderId,
+            error: errMsg,
+          });
+          legOutcomes.push({ entry, kind: 'rejected', hadTpOrder: Boolean(entry.snapshot.tpOrderId), error: settled.reason });
+          continue;
+        }
+
+        const { cancelResult, outcome, hadTpOrder } = settled.value;
+        if (outcome === 'cancelled_with_execution') {
+          let booking = 'booking deferred to reconciliation';
+          try {
+            const bookingResult = await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
+            booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
+          } catch (bookErr) {
+            if (entry.snapshot.tpOrderId) completeMergeSnapshot(entry.snapshot);
+            if (entry.snapshot.tpOrderId && !entry.body.pendingTpCancelExecution) {
+              entry.body.pendingTpCancelExecution = {
+                orderId: entry.snapshot.tpOrderId,
+                filledSize: cancelResult.filledSize || 0,
+                ...(cancelResult.filledValue > 0 && { filledValue: cancelResult.filledValue }),
+                ...(cancelResult.averageFilledPrice > 0 && { averageFilledPrice: cancelResult.averageFilledPrice }),
+                ...(Number.isFinite(cancelResult.totalFees) && { totalFees: cancelResult.totalFees }),
+              };
+            }
+            logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP cancel execution booking threw: ${bookErr.message}`, {
+              bodyId: entry.body.id,
+              orderId: entry.snapshot.tpOrderId,
+              error: bookErr.message,
+            });
+          }
+          logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking} ${entry.snapshot.tpOrderId.slice(-8)} (#368)`);
+          executionMessages.set(entry, `${leg} TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}`);
+          legOutcomes.push({ entry, kind: 'cancelled_with_execution', hadTpOrder });
+        } else if (outcome === 'filled' || outcome === 'unresolved') {
+          dropUnconsumedSnapshots([entry]);
+          const reason = outcome === 'filled' ? 'already filled' : 'cancel failed';
+          logger.warn(`⚠️ [${exchange}] ${leg} body ${entry.body.id.slice(-8)} TP ${reason}`);
+          legOutcomes.push({ entry, kind: outcome, hadTpOrder });
+        } else {
+          // Confirmed clean cancel — clear TP fields on the live body immediately so
+          // persisted/live state never points at an already-cancelled exchange sell.
+          entry.body.tpOrderId = null;
+          entry.body.tpPrice = 0;
+          entry.body.assetOnOrder = 0;
+          legOutcomes.push({ entry, kind: 'cancelled', hadTpOrder });
+        }
+      }
+
+      /**
+       * Preserve late-fill snapshots for confirmed-cancelled legs, drop all other
+       * unconsumed Race-3 snapshots, restore protection on every held confirmed-cancelled
+       * leg (or durably mark unsold via cleared tpOrderId), persist state, and return
+       * an explicit refusal.
+       * @param {string} abortRefusal
+       */
+      const abortAndRestore = async (abortRefusal) => {
+        for (const r of legOutcomes) {
+          if (r.kind === 'cancelled' && r.hadTpOrder) {
+            completeMergeSnapshot(r.entry.snapshot);
+          }
+        }
+        dropUnconsumedSnapshots(allEntries);
+
+        const toRestore = legOutcomes
+          .filter((r) => r.kind === 'cancelled' && r.hadTpOrder && isHeld(r.entry.body) && !r.entry.body.tpOrderId)
+          .map((r) => r.entry);
+
+        if (toRestore.length > 0) {
+          await mapWithConcurrencySettled(toRestore, concurrency, async (entry) => {
+            try {
+              if (entry.isTarget) {
+                const cap = mergeTpCap(targetBefore, entry.body.avgPrice);
+                if (cap != null) entry.body._maxTpPct = cap;
+              }
+              await placeBodyTp(entry.body);
+            } catch (restoreErr) {
+              const errMsg = restoreErr?.message || String(restoreErr);
+              logger.warn(`⚠️ [${exchange}] Failed to restore TP for body ${entry.body.id.slice(-8)} after roll-up abort: ${errMsg}`, {
+                bodyId: entry.body.id,
+                error: errMsg,
+              });
+            }
+          });
+        }
+
+        const unsold = toRestore.some((entry) => isHeld(entry.body) && !entry.body.tpOrderId);
+        saveLiveState();
+        return {
+          success: false,
+          mergedCount: 0,
+          mergedIds: /** @type {string[]} */ ([]),
+          finalBody: null,
+          refusal: abortRefusal,
+          unsold,
+          targetFailed: true,
+        };
+      };
+
+      // If any cancel worker threw or the engine/caller became inactive during
+      // cancellation, do not merge; preserve snapshots, restore protection on all
+      // held confirmed-cancelled legs, persist, and return an explicit refusal.
+      if (cancelBatch.hasError || cancelBatch.stoppedInactive || !isRollupActive()) {
+        let abortRefusal;
+        if (cancelBatch.hasError) {
+          const firstRejected = legOutcomes.find((r) => r.kind === 'rejected');
+          const leg = firstRejected?.entry.isTarget ? 'Target' : 'Source';
+          const errMsg = cancelBatch.firstError?.message || String(cancelBatch.firstError);
+          abortRefusal = `${leg} TP cancel error (${errMsg}) — roll-up aborted`;
+        } else if (!ctx.isRunning) {
+          abortRefusal = 'Engine not running — roll-up aborted';
+        } else {
+          abortRefusal = 'Roll-up became inactive during cancellation — roll-up aborted';
+        }
+        return await abortAndRestore(abortRefusal);
+      }
+
+      const targetCancel = legOutcomes.find((r) => r.entry.isTarget);
+      const sourceCancels = legOutcomes.filter((r) => !r.entry.isTarget);
+
+      // If the target leg failed, filled, or closed, abort cleanly, preserve
+      // confirmed-cancelled source late-fill snapshots, and restore their TPs.
+      if (!targetCancel || targetCancel.kind !== 'cancelled' || !isHeld(target)) {
+        let targetRefusal;
+        if (!targetCancel || !isHeld(target)) {
+          targetRefusal = 'A body closed during the roll-up — roll-up aborted, try again';
+        } else if (targetCancel.kind === 'cancelled_with_execution') {
+          targetRefusal = `${executionMessages.get(targetCancel.entry)}, sources restored, roll-up aborted`;
+        } else {
+          const reason = targetCancel.kind === 'filled' ? 'already filled' : 'cancel failed';
+          targetRefusal = `Target TP ${reason}, sources restored`;
+        }
+        return await abortAndRestore(targetRefusal);
+      }
+
+      // Partition source legs: keep cleanly cancelled still-held sources, exclude others.
+      const cleanSources = [];
+      for (const { entry, kind } of sourceCancels) {
+        if (kind === 'cancelled' && isHeld(entry.body)) {
+          cleanSources.push(entry);
+        } else if (kind === 'cancelled') {
+          // Cancelled on exchange, then closed by a fill that outwaited the lock.
+          completeMergeSnapshot(entry.snapshot);
+          refusal ??= 'A body closed during the roll-up — roll-up aborted, try again';
+        } else if (kind === 'cancelled_with_execution') {
+          refusal ??= executionMessages.get(entry);
+        } else {
+          const reason = kind === 'filled' ? 'already filled' : 'cancel failed';
+          refusal ??= `Source TP ${reason}`;
+        }
+      }
+
+      // If no cleanly cancelled sources remain, restore target's TP and return.
+      if (cleanSources.length === 0) {
+        completeMergeSnapshot(targetEntry.snapshot);
+        let unsold = false;
+        if (isHeld(target) && !target.tpOrderId) {
+          const cap = mergeTpCap(targetBefore, target.avgPrice);
+          if (cap != null) target._maxTpPct = cap;
+          await placeBodyTpWithRetry(target, label);
+          unsold = !target.tpOrderId;
+          saveLiveState();
+        }
+        return {
+          success: false,
+          mergedCount: 0,
+          mergedIds: [],
+          finalBody: null,
+          refusal: refusal ?? 'No eligible sources remained',
+          unsold,
+          targetFailed: false,
+        };
+      }
+
+      // Phase 4: Merge all cleanly cancelled sources into target in deterministic byTpThenPrice order.
+      cleanSources.sort((a, b) => byTpThenPrice(a.body, b.body));
+      const mergedIds = [];
+      let merged = target;
+      for (const { body: source, snapshot: sourceSnapshot } of cleanSources) {
+        const reshaped = reshapeRecovery([source.recovery, merged.recovery], Date.now());
+        merged = celestialHierarchy.mergeBodies(merged, source, config.maxUsdcDeployed, logger);
+        if (merged.manualTpPct != null) delete merged.recovery;
+        else if (reshaped) merged.recovery = reshaped;
+
+        positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
+        clearDustWaitLog(source.id);
+        completeMergeSnapshot(sourceSnapshot);
+        mergedIds.push(source.id);
+      }
+      completeMergeSnapshot(targetEntry.snapshot);
+
+      celestialHierarchy.checkPromotions(positionState.celestialBodies, config.maxUsdcDeployed, logger);
+      celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
+
+      // Re-annotate merged source buys (and target buys if promoted) with the final merged id & tier.
+      for (const { body: source } of cleanSources) {
+        annotateMergedSourceBuys(source, merged);
+      }
+      if (merged.tier !== targetEntry.snapshot.tier) {
+        annotateMergedSourceBuys(targetEntry.snapshot, merged);
+      }
+
+      // Phase 5: Persist merged state and buy-fill annotations once BEFORE placing
+      // the single combined TP, then place TP, then one final save + one status broadcast.
+      let unsold = false;
+      try {
+        saveLiveState();
+        fillLedger.persist();
+      } finally {
+        const currentTarget = (positionState.celestialBodies || []).find(b => b.id === target.id);
+        if (currentTarget && !currentTarget.tpOrderId) {
+          const cap = mergeTpCap(targetBefore, currentTarget.avgPrice);
+          if (cap != null) currentTarget._maxTpPct = cap;
+          await placeBodyTpWithRetry(currentTarget, label);
+          unsold = !currentTarget.tpOrderId;
+        }
+      }
+
+      saveLiveState();
+
+      const tierCfg = celestialHierarchy.getTierConfig(merged.tier);
+      logger.info(`${tierCfg.emoji} [${exchange}] ${label} complete: body ${merged.id.slice(-8)} now ${merged.tier} (${merged.assetQty.toFixed(6)} ${baseCurrency}, $${merged.costBasis.toFixed(2)}, ${merged.buyOrders?.length || 0} buys, ${mergedIds.length} merged)`);
+
+      tradeEvents.emitTradeEvent('body_rollup', exchange, `${tierCfg.emoji} Merged → ${merged.tier}: ${merged.assetQty.toFixed(6)} ${baseCurrency}`, {
+        mergedBodyId: merged.id,
+        mergedTier: merged.tier,
+        assetQty: merged.assetQty,
+        costBasis: merged.costBasis,
+        avgPrice: merged.avgPrice,
+        sourceBodyId: mergedIds[mergedIds.length - 1],
+        mergedCount: mergedIds.length,
+        buyCount: merged.buyOrders?.length || 0,
+      });
+
+      if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
+
+      return {
+        success: !refusal && !unsold,
+        mergedCount: mergedIds.length,
+        mergedIds,
+        finalBody: {
+          id: merged.id,
+          tier: merged.tier,
+          assetQty: merged.assetQty,
+          costBasis: merged.costBasis,
+          avgPrice: merged.avgPrice,
+          buyCount: merged.buyOrders?.length || 0,
+        },
+        refusal,
+        unsold,
+        targetFailed: false,
+      };
+    } catch (err) {
+      dropUnconsumedSnapshots(allEntries);
+      throw err;
+    }
+  };
+
   /**
    * Collapse every celestial body into a single body with one TP order.
-   * Rolls each body, lowest TP first, into the highest one using
-   * manualMergeBody, then places that body's TP once. An aborted collapse
-   * still places it over whatever was merged.
+   * Checks all orders and cancels all TPs in bounded parallel, merges all
+   * cleanly cancelled sources into the highest body, persists once, and
+   * places one combined TP order.
    * @returns {Promise<{success: boolean, message: string, mergedCount?: number, finalBody?: Object}>}
    */
   const rollupAllBodies = async () => {
@@ -500,51 +1041,28 @@ const createOperatorActions = ({
     const gatedBody = (positionState.celestialBodies || []).find(b => orphanGate?.blocks(b.id));
     if (gatedBody) return { success: false, message: gatedMessage('Collapse refused', gatedBody) };
     // Acquire the merge lock ONCE for the whole collapse (defer to any in-flight
-    // merge/reconcile). Inner manualMergeBody calls reenter that hold (#189).
+    // merge/reconcile).
     return engineLocks.withMergeLock(async () => {
       logger.info(`🔗 [${exchange}] Collapse-all triggered: ${startCount} bodies → 1`);
 
       const sources = [...(positionState.celestialBodies || [])].sort(byTpThenPrice);
       const target = sources.pop();
-      // Captured before the first merge cancels the target's TP.
-      const targetBefore = { tpPrice: target?.tpPrice, avgPrice: target?.avgPrice };
-      let mergedCount = 0;
-      let lastResult = null;
-      let refusal = null;
-      let unsold = false;
-      try {
-        for (const source of sources) {
-          // A TP fill may have closed it since the collapse began.
-          if (!(positionState.celestialBodies || []).some(b => b.id === source.id)) continue;
-          const result = await manualMergeBody(source.id, { targetId: target?.id, deferPlacement: true });
-          if (!result.success) {
-            refusal = result.message;
-            break;
-          }
-          mergedCount++;
-          lastResult = result;
-        }
-      } finally {
-        const merged = (positionState.celestialBodies || []).find(b => b.id === target?.id);
-        // Not gated on mergedCount: a merge can throw after it cancelled the sells.
-        if (merged && !merged.tpOrderId) {
-          const cap = mergeTpCap(targetBefore, merged.avgPrice);
-          if (cap != null) merged._maxTpPct = cap;
-          await placeBodyTpWithRetry(merged, 'Collapse all');
-          unsold = !merged.tpOrderId;
-          saveLiveState();
-          if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
-        }
-      }
+      const result = await batchRollupBodies({
+        target,
+        sources,
+        label: 'Collapse all',
+      });
 
-      const outcome = refusal
-        ? `Collapse aborted after ${mergedCount} merges: ${refusal}`
-        : `Collapsed ${startCount} bodies into 1 (${mergedCount} merges)`;
+      const outcome = result.refusal
+        ? `Collapse aborted after ${result.mergedCount} merges: ${result.refusal}`
+        : `Collapsed ${startCount} bodies into 1 (${result.mergedCount} merges)`;
       return {
-        success: !refusal && !unsold,
-        message: unsold ? `${outcome} — the combined sell could not be placed and is pending reconciliation` : outcome,
-        mergedCount,
-        ...(!refusal && { finalBody: lastResult?.mergedBody || null }),
+        success: !result.refusal && !result.unsold,
+        message: result.unsold
+          ? `${outcome} — ${result.mergedCount > 0 ? 'the combined sell could not be placed and is' : 'one or more cancelled sells could not be restored and are'} pending reconciliation`
+          : outcome,
+        mergedCount: result.mergedCount,
+        ...(!result.refusal && { finalBody: result.finalBody || null }),
       };
     }, { refuseDuringFill: true });
   };
@@ -1808,6 +2326,7 @@ const createOperatorActions = ({
     recalculateAndRefresh,
     _mergeBodyImpl,
     manualMergeBody,
+    batchRollupBodies,
     rollupAllBodies,
     resetCycleBuys,
     setBodyTpPercent,

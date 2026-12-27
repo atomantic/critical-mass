@@ -110,7 +110,7 @@ describe('createOperatorActions (issue #1978)', () => {
   it('exposes the engine-facing actions', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
-      '_mergeBodyImpl', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
+      '_mergeBodyImpl', 'batchRollupBodies', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
       'isExtendInFlight', 'manualMergeBody', 'previewBodySplit', 'previewLadder', 'rebuildLadder',
       'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice', 'splitBody',
     ]);
@@ -150,7 +150,7 @@ describe('createOperatorActions (issue #1978)', () => {
     ]);
   });
 
-  it('Collapse All holds the merge lock once and each roll-up re-enters it through the swapped adapter', async () => {
+  it('Collapse All holds the merge lock once and checks body orders through the swapped adapter', async () => {
     const { api, calls, positionState, live } = make();
     const low = { ...body('buy-1', 0.01, 100), tpOrderId: 'tp-low', tpPrice: 101 };
     const high = { ...body('buy-2', 0.01, 110), tpOrderId: 'tp-high', tpPrice: 112 };
@@ -161,8 +161,8 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.equal(res.success, false);
     assert.equal(res.mergedCount, 0);
     assert.match(res.message, /^Collapse aborted after 0 merges: Source body .* has a partially filled TP order \(0\.004 filled\) — cannot merge$/);
-    assert.deepEqual(looked, ['tp-low']);
-    assert.deepEqual(calls, ['withMergeLock', 'withMergeLock']);
+    assert.deepEqual(looked.sort(), ['tp-high', 'tp-low']);
+    assert.deepEqual(calls, ['withMergeLock']);
     assert.equal(positionState.celestialBodies.length, 2);
   });
 

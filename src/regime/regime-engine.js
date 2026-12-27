@@ -2402,7 +2402,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Built here, after every collaborator it captures is declared.
   const {
     extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
-    _mergeBodyImpl, manualMergeBody, rollupAllBodies, resetCycleBuys,
+    _mergeBodyImpl, manualMergeBody, batchRollupBodies, rollupAllBodies, resetCycleBuys,
     setBodyTpPercent, setBodyTpPrice, clearBodyManualTp, previewBodySplit, splitBody,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
@@ -2428,6 +2428,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     placeBodyTpWithRetry,
     // Forwarded: createOperatorActions types its actions as bare Functions.
     manualMergeBody: (bodyId, opts) => manualMergeBody(bodyId, opts),
+    batchRollupBodies: (opts) => batchRollupBodies(opts),
     isSafeMode: () => healthMonitor.getState().mode === 'SAFE',
   });
 
