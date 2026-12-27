@@ -169,6 +169,15 @@ const PER_FUND_FILES = [
 ];
 
 /**
+ * Whether a fund directory holds retained accounting state. A paper fund keeps
+ * its whole history in dry-run-state.json (#3170), so it counts as well.
+ * @param {string} fundDir - Absolute path to data/<exchange>/<pair>/
+ * @returns {boolean}
+ */
+const hasRetainedFundState = (fundDir) =>
+  [...FUND_STATE_FILENAMES, 'dry-run-state.json'].some((name) => fs.existsSync(path.join(fundDir, name)));
+
+/**
  * Get keys file path for an exchange
  * @param {string} exchange - Exchange name
  * @returns {string} Path to exchange keys file
@@ -186,5 +195,6 @@ module.exports = {
   withFundDataDirOverride,
   FUND_STATE_FILENAMES,
   PER_FUND_FILES,
+  hasRetainedFundState,
   getExchangeKeysPath,
 };
