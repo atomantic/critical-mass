@@ -2,24 +2,25 @@ import React from 'react'
 import Card from '../ui/Card'
 import Button from '../ui/Button'
 import { plural } from '../../utils/plural.mjs'
-import { isTpOrderType } from '../../utils/openOrderRelations.mjs'
+import { summarizeOpenOrders } from '../../utils/openOrderRelations.mjs'
+
+const EMPTY_LIST = []
 
 function OpenOrdersSummaryStrip({
-  pendingOrdersList,
+  pendingOrdersList = EMPTY_LIST,
+  celestialBodies = EMPTY_LIST,
   isDryRun = false,
   unresolvedCount = 0,
   onOpenOrders,
 }) {
-  const totalCount = pendingOrdersList.length
-  let tpCount = 0
-  for (const order of pendingOrdersList) {
-    if (isTpOrderType(order.type) || order.side === 'sell') tpCount += 1
-  }
-  const entryCount = totalCount - tpCount
+  const { openCount, sellCount, entryCount, uncoveredCount } = summarizeOpenOrders(
+    pendingOrdersList,
+    celestialBodies,
+  )
 
   const breakdownParts = []
-  if (tpCount > 0) breakdownParts.push(`${tpCount} take-profit`)
-  if (entryCount > 0) breakdownParts.push(`${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}`)
+  if (sellCount > 0) breakdownParts.push(plural(sellCount, 'sell'))
+  if (entryCount > 0) breakdownParts.push(plural(entryCount, 'entry', 'entries'))
 
   return (
     <Card padding="p-4">
@@ -27,12 +28,23 @@ function OpenOrdersSummaryStrip({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="text-sm font-medium text-gray-400">Open Orders</h2>
           {isDryRun && <span className="text-xs text-purple-400">(Simulated)</span>}
-          <span className="text-sm font-medium text-white font-mono tabular-nums">
-            {totalCount === 0 ? 'No open orders' : plural(totalCount, 'open order')}
-          </span>
+          {openCount > 0 ? (
+            <span className="text-sm font-medium text-white font-mono tabular-nums">
+              {plural(openCount, 'open order')}
+            </span>
+          ) : uncoveredCount === 0 ? (
+            <span className="text-sm font-medium text-white font-mono tabular-nums">
+              No open orders
+            </span>
+          ) : null}
           {breakdownParts.length > 0 && (
             <span className="text-xs text-gray-400">
               ({breakdownParts.join(' · ')})
+            </span>
+          )}
+          {uncoveredCount > 0 && (
+            <span className="px-2 py-0.5 rounded-sm text-xs font-medium bg-red-900/50 text-red-300 border border-red-700/60">
+              {plural(uncoveredCount, 'body', 'bodies')} without a sell order
             </span>
           )}
           {unresolvedCount > 0 && (

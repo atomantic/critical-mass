@@ -351,7 +351,10 @@ describe('RegimeDashboard behavior pin', () => {
       expect(screen.getAllByText(value, { exact: false }).length).toBeGreaterThan(0)
     }
     // Overview shows compact Open Orders summary strip instead of duplicating the full table
-    expect(screen.getByText('1 open order')).toBeTruthy()
+    // (runningStatus has 2 uncovered celestial bodies and no status:'open' orders).
+    expect(screen.getByText('2 bodies without a sell order')).toBeTruthy()
+    expect(screen.queryByText('No open orders')).toBeNull()
+    expect(screen.queryByText('1 open order')).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Filter open orders by ID' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
 
@@ -1035,5 +1038,68 @@ describe('RegimeDashboard open-orders search filter UX', () => {
     const ordersSearchInput = await screen.findByLabelText('Filter open orders by ID')
     expect(ordersSearchInput.value).toBe('')
     expect(screen.getByText('entry-order-123')).toBeTruthy()
+  })
+
+  it('surfaces uncovered celestial body warning on Overview and ignores non-open orders in OpenOrdersSummaryStrip', async () => {
+    const cancelledOrder = {
+      orderId: 'cancelled-tp-1',
+      type: 'take_profit',
+      side: 'sell',
+      status: 'cancelled',
+      price: 52000,
+      size: 0.01,
+      placedAt: Date.now() - 60_000,
+    }
+    const uncoveredBody = {
+      id: 'body-uncovered-99887766',
+      tier: 'moon',
+      emoji: '🌙',
+      tpOrderId: null,
+      tpPrice: 0,
+      assetQty: 0.02,
+      costBasis: 1000,
+      avgPrice: 50000,
+    }
+    const status = {
+      isRunning: true,
+      isDryRun: false,
+      market: { lastPrice: 51000, atr1m: 100 },
+      position: { totalAsset: 0.02, totalCostBasis: 1000, realizedPnL: 0, anchorPrice: 50000 },
+      regime: { mode: 'HARVEST' },
+      health: { mode: 'ACTIVE' },
+      pendingOrders: [cancelledOrder],
+      celestial: { bodies: [uncoveredBody] },
+      apy: { deployedInPosition: 1000, availableCapital: 4000, realizedReturn: 0, totalReturn: 0 },
+    }
+    mockApi([
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/config')) return Response.json({ config: { productId: 'BTC-USDC', dryRun: false } })
+      if (url.includes('/regime/status')) return Response.json({ status })
+      if (url.includes('/regime/fills')) return Response.json({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      if (url.includes('/presets/')) return Response.json({ presets: {} })
+      return Response.json({})
+    })
+
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+    await screen.findByRole('heading', { name: 'Position' })
+
+    // Overview strip must surface the uncovered body warning and must not report
+    // 'No open orders' or count the cancelled order / uncovered body as open orders.
+    const summaryStrip = screen.getByRole('heading', { name: 'Open Orders' }).parentElement.parentElement
+    expect(within(summaryStrip).getByText('1 body without a sell order')).toBeTruthy()
+    expect(within(summaryStrip).queryByText('No open orders')).toBeNull()
+    expect(within(summaryStrip).queryByText(/open order/)).toBeNull()
+    expect(within(summaryStrip).queryByText(/\(.*(?:sell|entry|entries).*\)/)).toBeNull()
+
+    // Clicking View Orders & Execution opens the full table with the uncovered body row.
+    fireEvent.click(screen.getByRole('button', { name: /View Orders & Execution/i }))
+    expect(screen.getByText('Body 99887766')).toBeTruthy()
+    expect(screen.getByText('No sell order')).toBeTruthy()
   })
 })

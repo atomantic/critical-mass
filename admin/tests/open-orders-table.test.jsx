@@ -2,6 +2,7 @@ import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
+import OpenOrdersSummaryStrip from '../src/components/regime/OpenOrdersSummaryStrip'
 import { formatTimestamp } from '../src/components/regime/regimeFormat'
 import { formatAsset, formatDuration } from '../src/utils/format.mjs'
 
@@ -222,5 +223,58 @@ describe('OpenOrdersTable', () => {
 
     rerender(<OpenOrdersTable {...baseProps({ pendingOrdersList: [multi, single], celestialBodies: bodies, setSplitTp: onSplit, isRunning: false })} />)
     expect(screen.queryByTitle('Split into two TPs')).toBeNull()
+  })
+})
+
+describe('OpenOrdersSummaryStrip', () => {
+  const uncovered = { id: 'body-uncovered-12345678', tier: 'moon', emoji: '🌙', tpOrderId: null, tpPrice: 0, assetQty: 0.02, costBasis: 1000, avgPrice: 50000 }
+  const covered = { id: 'body-covered-87654321', tier: 'planet', emoji: '🪐', tpOrderId: 'tp-sell-1', tpPrice: 52000, assetQty: 0.01, costBasis: 500, avgPrice: 50000 }
+
+  it('shows No open orders when pendingOrdersList only contains non-open orders and all bodies are covered', () => {
+    render(
+      <OpenOrdersSummaryStrip
+        pendingOrdersList={[
+          { ...sellOrder, status: 'cancelled' },
+          { ...entryOrder, status: 'filled' },
+        ]}
+        celestialBodies={[covered]}
+        onOpenOrders={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('No open orders')).toBeTruthy()
+    expect(screen.queryByText(/without a sell order/)).toBeNull()
+  })
+
+  it('ignores non-open orders and surfaces uncovered body warning without showing No open orders', () => {
+    render(
+      <OpenOrdersSummaryStrip
+        pendingOrdersList={[{ ...sellOrder, status: 'cancelled' }]}
+        celestialBodies={[uncovered]}
+        onOpenOrders={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('No open orders')).toBeNull()
+    expect(screen.queryByText(/open order/)).toBeNull()
+    expect(screen.getByText('1 body without a sell order')).toBeTruthy()
+    expect(screen.queryByText(/entry|entries/)).toBeNull()
+  })
+
+  it('applies exact open-order status/type semantics and counts uncovered bodies separately from open orders', () => {
+    render(
+      <OpenOrdersSummaryStrip
+        pendingOrdersList={[
+          sellOrder,
+          entryOrder,
+          ladderOrder,
+          { ...sellOrder, orderId: 'cancelled-tp', status: 'cancelled' },
+          { orderId: 'body-uncovered-12345678', type: 'body_no_tp', status: 'open', size: 0.02 },
+        ]}
+        celestialBodies={[covered, uncovered, { ...uncovered, id: 'body-uncovered-2' }]}
+        onOpenOrders={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('3 open orders')).toBeTruthy()
+    expect(screen.getByText('(1 sell · 2 entries)')).toBeTruthy()
+    expect(screen.getByText('2 bodies without a sell order')).toBeTruthy()
   })
 })

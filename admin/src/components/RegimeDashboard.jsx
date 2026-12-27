@@ -452,6 +452,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
 
               <OpenOrdersSummaryStrip
                 pendingOrdersList={pendingOrdersList}
+                celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
                 isDryRun={Boolean(isDryRun)}
                 unresolvedCount={unresolvedCount}
                 onOpenOrders={openOrdersTab}
