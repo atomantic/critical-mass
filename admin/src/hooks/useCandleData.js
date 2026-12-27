@@ -12,6 +12,7 @@ import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import computeHeikinAshi from '../utils/computeHeikinAshi'
 import { createCandleLabelCache } from '../utils/candleLabels.mjs'
 import { syncChartData, floorBucketTimestamp } from '../utils/candleSync.mjs'
+import { useVisibleInterval } from './useVisibleInterval'
 
 const BAR_INTERVAL_MS = {
   '1m': 60_000,
@@ -790,22 +791,7 @@ export default function useCandleData(exchange, options) {
   useEffect(() => () => labelCacheRef.current.clear(), [])
 
   // Periodic sync (renders chart at most every 5s)
-  useEffect(() => {
-    let timer
-    const onVisibility = () => {
-      window.clearInterval(timer)
-      if (document.visibilityState === 'hidden') return
-      syncChart()
-      // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: renders already-received candles
-      timer = window.setInterval(syncChart, SYNC_INTERVAL_MS)
-    }
-    onVisibility()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [syncChart])
+  useVisibleInterval(syncChart, SYNC_INTERVAL_MS)
 
   return {
     chartData,
