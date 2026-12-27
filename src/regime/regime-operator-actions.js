@@ -758,11 +758,13 @@ const createOperatorActions = ({
               hadTpOrder: false,
               cancelResult: { cancelled: true, filled: false, filledSize: 0 },
               outcome: /** @type {const} */ ('cancelled'),
+              cancelledOrderId: null,
             };
           }
-          const cancelResult = await getOrderExecutor().cancelBodyTpOrder(entry.body.id, entry.body.tpOrderId);
+          const cancelledOrderId = entry.body.tpOrderId;
+          const cancelResult = await getOrderExecutor().cancelBodyTpOrder(entry.body.id, cancelledOrderId);
           const outcome = classifyBodyTpCancellation(cancelResult);
-          return { entry, hadTpOrder: true, cancelResult, outcome };
+          return { entry, hadTpOrder: true, cancelResult, outcome, cancelledOrderId };
         },
         isRollupActive
       );
@@ -798,7 +800,7 @@ const createOperatorActions = ({
           continue;
         }
 
-        const { cancelResult, outcome, hadTpOrder } = settled.value;
+        const { cancelResult, outcome, hadTpOrder, cancelledOrderId } = settled.value;
         if (outcome === 'cancelled_with_execution') {
           let booking = 'booking deferred to reconciliation';
           try {
@@ -832,9 +834,13 @@ const createOperatorActions = ({
         } else {
           // Confirmed clean cancel — clear TP fields on the live body immediately so
           // persisted/live state never points at an already-cancelled exchange sell.
-          entry.body.tpOrderId = null;
-          entry.body.tpPrice = 0;
-          entry.body.assetOnOrder = 0;
+          // A fill that outwaited the merge lock may have given this body a new TP
+          // while sibling cancels were running; that order is live, so keep it.
+          if ((entry.body.tpOrderId ?? null) === cancelledOrderId) {
+            entry.body.tpOrderId = null;
+            entry.body.tpPrice = 0;
+            entry.body.assetOnOrder = 0;
+          }
           legOutcomes.push({ entry, kind: 'cancelled', hadTpOrder });
         }
       }
@@ -907,15 +913,23 @@ const createOperatorActions = ({
         return await abortAndRestore(abortRefusal);
       }
 
+      // A cleanly cancelled body holds no TP. One that has a TP now, or is placing
+      // one, was re-protected by a fill during the cancels: merging it would leave
+      // that sell live on the exchange with no body owning it.
+      const isReprotected = (body) => Boolean(body.tpOrderId) || Boolean(tpPlacementInFlight?.has(body.id));
+      const REPROTECTED_REFUSAL = 'A body got a new take-profit during the roll-up — try again';
+
       const targetCancel = legOutcomes.find((r) => r.entry.isTarget);
       const sourceCancels = legOutcomes.filter((r) => !r.entry.isTarget);
 
       // If the target leg failed, filled, or closed, abort cleanly, preserve
       // confirmed-cancelled source late-fill snapshots, and restore their TPs.
-      if (!targetCancel || targetCancel.kind !== 'cancelled' || !isHeld(target)) {
+      if (!targetCancel || targetCancel.kind !== 'cancelled' || !isHeld(target) || isReprotected(target)) {
         let targetRefusal;
         if (!targetCancel || !isHeld(target)) {
           targetRefusal = 'A body closed during the roll-up — roll-up aborted, try again';
+        } else if (targetCancel.kind === 'cancelled') {
+          targetRefusal = REPROTECTED_REFUSAL;
         } else if (targetCancel.kind === 'cancelled_with_execution') {
           targetRefusal = `${executionMessages.get(targetCancel.entry)}, sources restored, roll-up aborted`;
         } else {
@@ -928,7 +942,10 @@ const createOperatorActions = ({
       // Partition source legs: keep cleanly cancelled still-held sources, exclude others.
       const cleanSources = [];
       for (const { entry, kind } of sourceCancels) {
-        if (kind === 'cancelled' && isHeld(entry.body)) {
+        if (kind === 'cancelled' && isHeld(entry.body) && isReprotected(entry.body)) {
+          completeMergeSnapshot(entry.snapshot);
+          refusal ??= REPROTECTED_REFUSAL;
+        } else if (kind === 'cancelled' && isHeld(entry.body)) {
           cleanSources.push(entry);
         } else if (kind === 'cancelled') {
           // Cancelled on exchange, then closed by a fill that outwaited the lock.

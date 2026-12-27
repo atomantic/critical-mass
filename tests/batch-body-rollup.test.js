@@ -532,6 +532,48 @@ describe('batch parallel body roll-up', () => {
     }
   });
 
+  for (const leg of ['source', 'target']) {
+    for (const stage of ['placed', 'in flight']) {
+      it(`does not merge a ${leg} whose new take-profit was ${stage} by a fill during the cancels`, async () => {
+        const tpPlacementInFlight = new Set();
+        const h = makeHarness({ tpPlacementInFlight });
+        const bodies = [
+          makeBody('b1', 0.01, 50000, 51000),
+          makeBody('b2', 0.01, 50100, 51100),
+          makeBody('b3', 0.01, 50200, 51200),
+        ];
+        h.positionState.celestialBodies = [...bodies];
+        const hit = leg === 'source' ? bodies[0] : bodies[2];
+        const other = leg === 'source' ? bodies[2] : bodies[0];
+        h.live.orderExecutor.cancelBodyTpOrder = async (bodyId) => {
+          // The fill lands while a sibling cancel is still running.
+          if (bodyId === other.id) {
+            await delay(10);
+            if (stage === 'placed') {
+              Object.assign(hit, { tpOrderId: 'tp-from-fill', tpPrice: 52000, assetOnOrder: 0.01 });
+            } else {
+              Object.assign(hit, { tpOrderId: null, tpPrice: 0, assetOnOrder: 0 });
+              tpPlacementInFlight.add(hit.id);
+            }
+          }
+          return { cancelled: true, filled: false, filledSize: 0 };
+        };
+
+        const res = await h.api.rollupAllBodies();
+
+        assert.equal(res.success, false);
+        assert.match(res.message, /new take-profit during the roll-up/);
+        assert.ok(h.positionState.celestialBodies.includes(hit), 'the re-protected body stays in the position');
+        if (stage === 'placed') {
+          assert.equal(hit.tpOrderId, 'tp-from-fill', 'the live order keeps its owner');
+          assert.equal(hit.assetOnOrder, 0.01);
+        }
+        assert.equal(h.positionState.celestialBodies.length, leg === 'source' ? 2 : 3);
+        assert.equal(h.pendingMergeTpOrders.size, 0);
+      });
+    }
+  }
+
   it('collapseOneGroup reuses pre-fetched getOrder statuses and cancels group TPs in parallel', async () => {
     const h = makeHarness({
       config: { recoveryTargetsEnabled: true, recoveryStrandedPct: 10, recoveryRetargetPct: 1.5 },
