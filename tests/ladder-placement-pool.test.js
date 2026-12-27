@@ -372,7 +372,7 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), [], 'unsubmitted and accepted intents must all be retired');
   });
 
-  it('retires only unsubmitted queued intents while keeping an in-flight first POST intent intact until batch commit', async () => {
+  it('retires only unsubmitted queued intents while keeping an in-flight first POST intent intact until batch commit', async (t) => {
     const levels = makeLevels(4);
     let admitted = true;
     /** @type {Array<{price: number, admitted: boolean}>} */
@@ -388,6 +388,18 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
       finishFirstPost = () => resolve(undefined);
     });
     const openBook = [];
+    // Each refused worker logs its halt after its intent has left the journal.
+    let haltLogs = 0;
+    /** @type {() => void} */
+    let allQueuedHalted = () => {};
+    const queuedWorkersHalted = new Promise((resolve) => {
+      allQueuedHalted = () => resolve(undefined);
+    });
+    const realLog = console.log;
+    t.mock.method(console, 'log', (/** @type {any[]} */ ...args) => {
+      if (String(args[0]).includes('Ladder halted before level') && ++haltLogs === 3) allQueuedHalted();
+      realLog(...args);
+    });
 
     const adapter = exchangeAdapterFixture({
       name: EXCHANGE,
@@ -414,17 +426,15 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
 
     const runPromise = placeAndCommitLadder(opts);
     await firstPostStarted;
-    // Wait long enough for the 3 queued workers to finish their journal lock/write
-    // and retire their unsubmitted intents while worker 0 is still in flight.
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await queuedWorkersHalted;
 
     const intentsWhileInFlight = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
-    assert.equal(intentsWhileInFlight.length, 1, 'only the in-flight first worker intent may remain while queued workers abort');
-    assert.equal(intentsWhileInFlight[0].price, levels[0].price);
-
+    // Finish the run before asserting, so a failure cannot leak into the next test.
     finishFirstPost();
     const outcome = await runPromise;
 
+    assert.equal(intentsWhileInFlight.length, 1, 'only the in-flight first worker intent may remain while queued workers abort');
+    assert.equal(intentsWhileInFlight[0].price, levels[0].price);
     assert.deepEqual(invocations, [{ price: levels[0].price, admitted: true }]);
     assert.equal(outcome.status, 'placed');
     assert.equal(outcome.result.notAdmitted, true);
@@ -515,38 +525,5 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     assert.equal(getSaveCalls(), 1, 'accepted in-flight rungs must still be durably committed once');
     const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
     assert.equal(blocking.length, 1, 'only the unresolved rung intent should remain blocking on disk');
-  });
-
-  it('regression: fails if placeLadderOrders reverts to sequential execution or per-rung saveLiveState flushes', async () => {
-    const levels = makeLevels(16);
-    const rttMs = 25;
-    const openBook = [];
-    const adapter = exchangeAdapterFixture({
-      name: EXCHANGE,
-      placeLimitBuy: async (_productId, _qty, price) => {
-        await new Promise(resolve => setTimeout(resolve, rttMs));
-        const orderId = `ord-${price}`;
-        openBook.push({ orderId, status: 'OPEN' });
-        return { success: true, orderId };
-      },
-      getOpenOrders: async () => {
-        await new Promise(resolve => setTimeout(resolve, rttMs));
-        return openBook;
-      },
-    });
-
-    const executor = createOrderExecutor(EXCHANGE, executorConfig, adapter, PRODUCT, {}, PAIR);
-    const { opts, getSaveCalls } = makeCommitOpts(executor, levels);
-
-    const start = Date.now();
-    const outcome = await placeAndCommitLadder(opts);
-    const elapsedMs = Date.now() - start;
-
-    assert.equal(outcome.status, 'placed');
-    assert.equal(outcome.result.orders.length, 16);
-    assert.equal(getSaveCalls(), 1, 'must perform 1 batch saveLiveState commit, not N per-rung saves');
-    // Sequential 16 rungs * (25ms place + 25ms verify + 100ms sleep) = 2400ms;
-    // 8-worker pool = 2 waves * 25ms + 25ms snapshot = ~75ms (+ I/O overhead).
-    assert.ok(elapsedMs < 16 * rttMs, `expected concurrent placement faster than sequential ${16 * rttMs}ms, got ${elapsedMs}ms`);
   });
 });

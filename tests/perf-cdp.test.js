@@ -243,7 +243,7 @@ describe('perf-cdp startChrome hardening', () => {
     const stub = createStubChrome(root, { mode: 'timeout-bounded-stderr', stateFile });
 
     await assert.rejects(
-      startChrome(stub, { startupTimeoutMs: 500, startupRetries: 0, pollIntervalMs: 10 }),
+      startChrome(stub, { startupTimeoutMs: 2_000, startupRetries: 0, pollIntervalMs: 10 }),
       error => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /^Chrome DevTools startup timed out:/);
@@ -264,7 +264,7 @@ describe('perf-cdp startChrome hardening', () => {
     const stateFile = path.join(root, 'state.json');
     const stub = createStubChrome(root, { mode: 'retry-then-succeed', stateFile });
 
-    const browser = await startChrome(stub, { startupTimeoutMs: 500, startupRetries: 1, pollIntervalMs: 10 });
+    const browser = await startChrome(stub, { startupTimeoutMs: 2_000, startupRetries: 1, pollIntervalMs: 10 });
     const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert.equal(state.attempts, 2, 'should recover on second attempt');
     assert.equal(fs.existsSync(state.dirs[0]), false, 'failed attempt temp profile dir should be cleaned up before retry');

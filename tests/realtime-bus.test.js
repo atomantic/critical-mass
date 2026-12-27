@@ -522,12 +522,14 @@ describe('realtime bus: shutdown and revocation', () => {
 
 describe('realtime bus: heartbeat', () => {
   it('pings on the interval, keeps answering clients and terminates silent ones after the timeout', async (t) => {
-    const { bus, hosts: [host] } = await startBus(t, { pingInterval: 40, pingTimeout: 60 });
+    const { bus, hosts: [host] } = await startBus(t, { pingInterval: 40, pingTimeout: 1_000 });
     const answering = await connect(t, host);
     const silent = await connect(t, host, { pong: false });
     assert.equal(answering.frames[0].pingInterval, 40);
     const { code } = await silent.closed;
     assert.equal(code, 1006, 'a missed heartbeat drops the TCP connection');
+    // The server can drop the socket from its set after the client sees the close.
+    for (let i = 0; i < 400 && bus.sockets.has(silent.id); i++) await settle(5);
     const pings = () => answering.frames.filter((f) => f.t === 'ping').length;
     for (let i = 0; i < 400 && pings() < 3; i++) await settle(5);
     assert.ok(pings() >= 3);

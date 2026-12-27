@@ -2,20 +2,19 @@
 /**
  * Verifies worker-thread offloading of transactional restore application and
  * async single-fund staging:
- *  - Main-thread 10ms heartbeat timer stays responsive during restore apply and
- *    single-fund staging.
+ *  - Restore apply and single-fund restore do no JSON file I/O on the main
+ *    thread.
  *  - Worker structured log entries are forwarded to the caller logger.
  *  - A worker crash mid-apply fails closed (`rolledBack: false`), retains
  *    `.restore-journal.json`, keeps coordinator writers stopped, and recovers
  *    cleanly via synchronous `guardIncompleteRestore`.
  *  - `gateway-shutdown.js` waits for active restore workers to settle before exit.
  */
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { performance } = require('perf_hooks');
 
 const {
   applyStagedFilesAsync,
@@ -38,26 +37,27 @@ const writeFile = (filePath, content) => {
 };
 
 /**
- * Measure the maximum gap between 10ms heartbeat timer ticks while `fn` runs.
+ * Record main-thread sync I/O on `.json` files while `fn` runs. A worker thread
+ * has its own `fs`, so work done there is not seen.
  * @template T
  * @param {() => Promise<T>} fn
- * @returns {Promise<{result: T, maxGapMs: number, ticks: number}>}
+ * @returns {Promise<{result: T, mainThreadJsonIo: string[]}>}
  */
-const measureHeartbeatDuring = async (fn) => {
-  let last = performance.now();
-  let maxGapMs = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGapMs = Math.max(maxGapMs, now - last);
-    last = now;
-    ticks += 1;
-  }, 10);
+const recordMainThreadJsonIo = async (fn) => {
+  /** @type {string[]} */
+  const mainThreadJsonIo = [];
+  const spies = /** @type {const} */ (['readFileSync', 'writeFileSync', 'copyFileSync', 'renameSync']).map((name) => {
+    const real = /** @type {Function} */ (fs[name]);
+    return mock.method(fs, name, /** @type {any} */ ((...args) => {
+      if (String(args[0]).endsWith('.json')) mainThreadJsonIo.push(`${name} ${args[0]}`);
+      return real(...args);
+    }));
+  });
   try {
     const result = await fn();
-    return { result, maxGapMs, ticks };
+    return { result, mainThreadJsonIo };
   } finally {
-    clearInterval(timer);
+    for (const spy of spies) spy.mock.restore();
   }
 };
 
@@ -84,7 +84,7 @@ describe('restore worker-thread offload', () => {
     for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('keeps a 10ms main-thread heartbeat responsive and forwards worker logs', async () => {
+  it('applies staged files with no main-thread JSON I/O and forwards worker logs', async () => {
     const payload = 'x'.repeat(64 * 1024);
     for (let i = 0; i < 20; i += 1) {
       const rel = path.join('coinbase', `PAIR-${i}`, 'state.json');
@@ -102,7 +102,7 @@ describe('restore worker-thread offload', () => {
       error: (message, meta) => logs.push({ level: 'error', message, meta }),
     };
 
-    const { result, maxGapMs } = await measureHeartbeatDuring(() => applyStagedFilesAsync({
+    const { result, mainThreadJsonIo } = await recordMainThreadJsonIo(() => applyStagedFilesAsync({
       dataDir,
       stageDir,
       filename: 'backup-worker-test.zip',
@@ -114,13 +114,13 @@ describe('restore worker-thread offload', () => {
     assert.equal(result.filesRestored, 20);
     assert.equal(fs.readFileSync(path.join(dataDir, 'coinbase-keys.json'), 'utf8'), '{"secret":"live"}');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'coinbase', 'PAIR-0', 'state.json'), 'utf8')).gen, 'new');
-    assert.ok(maxGapMs < 25, `expected main-thread 10ms heartbeat max gap < 25ms, got ${maxGapMs.toFixed(2)}ms`);
+    assert.deepEqual(mainThreadJsonIo, []);
     assert.ok(logs.some((entry) => entry.level === 'info' && entry.message.includes('Restore applying 20 file(s)')));
     assert.ok(logs.some((entry) => entry.level === 'info' && entry.message.includes('Restore applied and committed') && entry.meta?.filesRestored === 20));
     assert.equal(hasActiveRestores(), false);
   });
 
-  it('keeps a 10ms heartbeat responsive during single-fund staging and restore', async () => {
+  it('restores a single fund with no main-thread JSON I/O', async () => {
     const baseConfigFile = path.join(root, 'config.json');
     const paths = { dataDir, baseConfigFile };
     writeFile(baseConfigFile, JSON.stringify({
@@ -138,12 +138,12 @@ describe('restore worker-thread offload', () => {
     writeFile(path.join(fundDir, 'regime-state.json'), JSON.stringify({ gen: 'live', pad }));
     writeFile(path.join(fundDir, 'fill-ledger.json'), JSON.stringify(ledgerOf('live-1')));
 
-    const { result, maxGapMs } = await measureHeartbeatDuring(() =>
+    const { result, mainThreadJsonIo } = await recordMainThreadJsonIo(() =>
       restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths }));
 
     assert.equal(result.success, true, result.error);
     assert.equal(JSON.parse(fs.readFileSync(path.join(fundDir, 'regime-state.json'), 'utf8')).gen, 'snapshot');
-    assert.ok(maxGapMs < 25, `expected single-fund restore max heartbeat gap < 25ms, got ${maxGapMs.toFixed(2)}ms`);
+    assert.deepEqual(mainThreadJsonIo, []);
   });
 
   it('fails closed on a mid-apply worker crash, retains the journal, keeps writers stopped, and recovers via guardIncompleteRestore', async () => {
