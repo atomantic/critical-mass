@@ -1038,7 +1038,6 @@ describe('ladder preview counts the quote a rebuild releases (#3408)', () => {
   // A wallet whose holds follow the fund's resting orders, like an exchange.
   const makeWalletFund = async ({ free, rungs = [], otherHold = 0, dryRun = false }) => {
     const held = new Map(rungs.map((r) => [r.orderId, r.sizeUsdc]));
-    const placed = [];
     let available = free;
     const { eng, pair, adapter } = makeEngine({
       tag: 'preview_release',
@@ -1056,8 +1055,12 @@ describe('ladder preview counts the quote a rebuild releases (#3408)', () => {
         },
         getOrder: async (orderId) => ({ orderId, status: held.has(orderId) || orderId.startsWith('wallet-') ? 'OPEN' : 'CANCELLED', filledSize: 0, side: 'BUY' }),
         placeLimitBuy: async (_product, size, price) => {
-          const orderId = `wallet-${placed.length}`;
-          placed.push(size * price);
+          const orderId = `wallet-${held.size}`;
+          const cost = size * price;
+          // Like an exchange: a buy needs free quote, and then holds it.
+          if (cost > available) return { success: false, errorMessage: 'Insufficient balance' };
+          available -= cost;
+          held.set(orderId, cost);
           return { success: true, orderId };
         },
       },
@@ -1091,6 +1094,8 @@ describe('ladder preview counts the quote a rebuild releases (#3408)', () => {
     const preview = await assertPreviewMatchesRebuild(await makeWalletFund({ free: 6, rungs: [rung(994)] }));
     assert.equal(preview.exchangeBalance, 6);
     assert.equal(preview.releasable, 994);
+    const spent = preview.levels.reduce((s, l) => s + l.sizeUsdc, 0);
+    assert.ok(spent > 900 && spent <= 1000 / 1.01, `spend stays within the released wallet, got ${spent}`);
   });
 
   it('matches the placed rungs and budget when part of the balance is free', async () => {
