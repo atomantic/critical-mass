@@ -53,9 +53,6 @@ export async function apiRequest(method, url, { body, rawBody, contentType, sign
     if (err?.name === 'AbortError') throw err
     return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
   }
-  if (signal?.aborted) {
-    return { ok: false, status: 0, data: null, error: 'Aborted' }
-  }
   const data = await parseBody(res, asText)
   // A fetch Response always carries a numeric status. A stand-in that only sets
   // `ok` is treated as 200 or as no status at all, so callers can keep using status.

@@ -370,13 +370,13 @@ it('discards a slow monitor snapshot when a newer realtime refresh finishes firs
     .mockImplementationOnce(async () => ok({ items: [] }))
     .mockImplementationOnce(() => newerRead.promise)
     .mockImplementationOnce(async () => ok(snapshot))
+    .mockImplementationOnce(async () => ok({ items: [] }))
   try {
     render(<ArbitrageDashboard />)
     await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(3))
     clock.mockReturnValue(start + 2100)
     act(() => realtime.emit('arbitrage:status', {}))
-    await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(5))
-    expect(replyToApi.mock.calls.filter(([url]) => url.startsWith('/api/arbitrage/alerts'))).toHaveLength(1)
+    await waitFor(() => expect(replyToApi).toHaveBeenCalledTimes(6))
     await act(async () => newerRead.resolve(ok({ ...status, config: { ...config, alertMinNetBps: 75 } })))
     fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
     const field = await screen.findByLabelText('Alert at net edge (bps, after fees)')
@@ -633,16 +633,18 @@ it('loads older alerts at the next offset and hides pagination once all alerts a
   expect(callsAfter).toEqual(['/api/arbitrage/alerts?limit=500&offset=1'])
 })
 
-it('skips alert fetches on arbitrage:status ticks and settings saves', async () => {
+it('reconciles ongoing open-alert measurements on arbitrage:status while Monitor is active and skips alerts on settings saves', async () => {
   const realtime = fakeRealtime({ shared: true, startConnected: true })
   const start = Date.now()
   const clock = vi.spyOn(Date, 'now')
   clock.mockReturnValue(start)
   let pollCount = status.pollCount
   let savedConfig = config
+  let currentAlert = opportunity
   const answer = replyToApi.getMockImplementation()
   replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/arbitrage/status') return ok({ ...status, pollCount, config: savedConfig })
+    if (url === '/api/arbitrage/alerts?limit=500') return ok({ success: true, items: [currentAlert], total: 1 })
     if (url === '/api/arbitrage/config' && options?.method === 'PUT') {
       savedConfig = { ...savedConfig, ...JSON.parse(options.body) }
       return ok({ success: true, config: savedConfig })
@@ -652,14 +654,22 @@ it('skips alert fetches on arbitrage:status ticks and settings saves', async () 
   try {
     render(<ArbitrageDashboard />)
     expect(await screen.findByText('Polls: 3')).toBeTruthy()
-    const callsAfterMount = replyToApi.mock.calls.length
+    expect(screen.getByText(/180 polls/)).toBeTruthy()
+    expect(screen.getAllByText('+9,800 bps').length).toBeGreaterThan(0)
 
+    // Ongoing open-alert measurements advance and server emits only arbitrage:status.
     pollCount = 4
+    currentAlert = {
+      ...opportunity,
+      polls: 181,
+      lastSeenAt: new Date(start + 60_000).toISOString(),
+      current: { ...opportunity.current, netBps: 7123, profitUsd: 17800 },
+    }
     clock.mockReturnValue(start + 2100)
     act(() => realtime.emit('arbitrage:status', {}))
     expect(await screen.findByText('Polls: 4')).toBeTruthy()
-    const statusTickUrls = replyToApi.mock.calls.slice(callsAfterMount).map(([url]) => url)
-    expect(statusTickUrls.sort()).toEqual(['/api/arbitrage/snapshot', '/api/arbitrage/status'])
+    expect(await screen.findByText(/181 polls/)).toBeTruthy()
+    expect(screen.getByText('+7,123 bps')).toBeTruthy()
 
     // Saving settings refreshes status + snapshot only, never alerts.
     fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
@@ -670,6 +680,45 @@ it('skips alert fetches on arbitrage:status ticks and settings saves', async () 
     expect(await screen.findByText('Settings saved.')).toBeTruthy()
     const saveUrls = replyToApi.mock.calls.slice(callsBeforeSave).map(([url]) => url)
     expect(saveUrls).not.toContain('/api/arbitrage/alerts?limit=500')
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('reconciles another client dismiss and clear history when only arbitrage:status is emitted', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const closedAlert = { ...opportunity, id: 'closed-1', pair: 'BTC/GBP', status: 'closed', polls: 12 }
+  let currentStatus = status
+  let currentAlerts = [opportunity, closedAlert]
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok(currentStatus)
+    if (url.startsWith('/api/arbitrage/alerts')) {
+      return ok({ success: true, items: currentAlerts, total: currentAlerts.length })
+    }
+    return answer(url, options)
+  })
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('BTC/GBP')).toBeTruthy()
+    expect(screen.getByText(/180 polls/)).toBeTruthy()
+
+    // Another client dismisses the open opportunity; server broadcasts only arbitrage:status.
+    currentStatus = { ...status, openOpportunities: 0 }
+    currentAlerts = [{ ...opportunity, dismissed: true }, closedAlert]
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', {}))
+    expect(await screen.findByText('No executable cross-pair opportunities right now.')).toBeTruthy()
+
+    // Another client clears closed alert history; server broadcasts only arbitrage:status.
+    currentAlerts = [{ ...opportunity, dismissed: true }]
+    clock.mockReturnValue(start + 4500)
+    act(() => realtime.emit('arbitrage:status', {}))
+    expect(await screen.findByText('No closed alerts yet.')).toBeTruthy()
+    expect(screen.queryByText('BTC/GBP')).toBeNull()
   } finally {
     clock.mockRestore()
   }

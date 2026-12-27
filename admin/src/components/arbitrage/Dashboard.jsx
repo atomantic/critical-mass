@@ -21,7 +21,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
-import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { apiFetch, apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
@@ -35,7 +36,10 @@ const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
 const ALERT_RELOAD_CONCURRENCY = 4
 const MONITOR_EVENTS = ['arbitrage:status']
-const ALERT_EVENTS = ['arbitrage:alert']
+// Ongoing open-alert measurements and cross-client dismiss/clear/retention/restore
+// broadcast `arbitrage:status` without `arbitrage:alert`, so keep status-triggered
+// alert reconciliation active while the Monitor tab is visible.
+const ALERT_EVENTS = ['arbitrage:status', 'arbitrage:alert']
 const alertPageUrl = (offset = 0) => offset
   ? `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}&offset=${offset}`
   : `/api/arbitrage/alerts?limit=${ALERT_PAGE_LIMIT}`
@@ -81,8 +85,26 @@ const SETTINGS_FIELDS = [
   { key: 'maxAlerts', label: 'Max alerts retained' },
 ]
 
+async function fetchAlertPage(offset, options) {
+  let res
+  try {
+    res = await apiFetch(alertPageUrl(offset), { method: 'GET', signal: options?.signal })
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
+  }
+  if (options?.signal?.aborted) {
+    throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
+  }
+  const data = await res.json().catch(() => null)
+  const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 0)
+  const ok = res.ok && data?.success !== false && data !== null
+  if (ok) return { ok, status, data, error: null }
+  return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
+}
+
 async function readAlertPages(options, pageCount) {
-  const first = await apiGet(alertPageUrl(0), options)
+  const first = await fetchAlertPage(0, options)
   if (!first.ok) return first
   const firstItems = Array.isArray(first.data?.items) ? first.data.items : []
   const total = first.data?.total ?? firstItems.length
@@ -108,7 +130,7 @@ async function readAlertPages(options, pageCount) {
           const index = nextIndex
           if (index >= offsets.length) break
           nextIndex += 1
-          const result = await apiGet(alertPageUrl(offsets[index]), options)
+          const result = await fetchAlertPage(offsets[index], options)
           if (!result.ok) {
             if (!failure) failure = result
             return
@@ -121,12 +143,12 @@ async function readAlertPages(options, pageCount) {
         worker,
       )
       await Promise.all(workers)
-      if (failure) return failure
       if (options?.signal?.aborted) {
         const error = new Error('Aborted')
         error.name = 'AbortError'
         throw error
       }
+      if (failure) return failure
       for (const items of results) {
         if (items) pages.push(items)
       }
@@ -523,8 +545,8 @@ export default function ArbitrageDashboard() {
     const epoch = alertsReloadEpochRef.current
     setLoadingMore(true)
     try {
-      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal })
-      if (loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
+      const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
+      if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
         notify('error', formatMutationFailure(result, 'Could not load more alerts'))
         return
