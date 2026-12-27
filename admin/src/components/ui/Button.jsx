@@ -77,6 +77,9 @@ export default function Button({
       ? 'inline rounded-sm transition-colors disabled:cursor-not-allowed'
       : 'min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm transition-colors disabled:cursor-not-allowed',
     loading ? 'relative' : '',
+    // Selected state must not rely on fill colour alone (WCAG 1.4.1). The inset
+    // ring sits inside the button, so it stays distinct from the focus outline.
+    'aria-pressed:ring-2 aria-pressed:ring-inset aria-pressed:ring-current',
     !isInlineText && touchTarget !== 'always' ? TOUCH_TARGET_RESET : '',
     VARIANTS[variant] ?? VARIANTS.primary,
     SIZES[size] ?? SIZES.md,
