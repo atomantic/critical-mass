@@ -575,7 +575,7 @@ it('validates and discards market data and retention settings, then sends a norm
   expect(save.disabled).toBe(true)
   expect(fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-  expect([quotes.value, depth.value, maxAlerts.value, enableFx.checked]).toEqual(['USD, CAD', '50', '500', false])
+  expect([quotes.value, quotes.getAttribute('rows'), depth.value, maxAlerts.value, enableFx.getAttribute('aria-checked')]).toEqual(['USD, CAD', '4', '50', '500', 'false'])
   expect(screen.queryByLabelText('Refresh Reference FX every')).toBeNull()
 
   fireEvent.change(quotes, { target: { value: ' usd, eur\ncad, UsD ' } })

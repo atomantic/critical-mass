@@ -14,7 +14,7 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { DurationInput, FormCheckbox, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
+import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
@@ -91,9 +91,9 @@ function SentinelSettings({
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="text-lg font-semibold text-white">Sentinel Settings</h2>
         {dirty && (
-          <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+          <StatusBadge tone="warning" appearance="soft" size="pill">
             Modified
-          </span>
+          </StatusBadge>
         )}
       </div>
       <form onSubmit={handleSubmit}>
@@ -118,7 +118,7 @@ function SentinelSettings({
               value={draft.maxAlerts}
               onChange={value => onEdit('maxAlerts', value)}
             />
-            <FormCheckbox
+            <ToggleSwitch
               label="AI Classification"
               checked={draft.aiEnabled}
               onChange={checked => onEdit('aiEnabled', checked)}
@@ -149,7 +149,7 @@ function SentinelSettings({
                 <FormInput
                   key={severity}
                   label={label}
-                  multiline rows={3}
+                  multiline rows={4}
                   value={draft[severity]}
                   onChange={value => onEdit(severity, value)}
                 />
@@ -479,14 +479,22 @@ function SentinelDashboardContent() {
           connectionState={connected ? 'live' : 'offline'}
           actionsClassName="ml-auto"
           actions={<>
-            <Button
-              onClick={handleForcePoll}
-              disabled={polling || !serviceEnabled}
-              title={serviceEnabled ? undefined : 'Enable the service first'}
-              variant="primary" size="compact" touchTarget="always" className="shrink-0"
-            >
-              {polling ? 'Polling...' : 'Force Poll'}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={handleForcePoll}
+                disabled={polling || !serviceEnabled}
+                title={serviceEnabled ? undefined : 'Enable the service first'}
+                aria-describedby={!serviceEnabled ? 'sentinel-force-poll-hint' : undefined}
+                variant="primary" size="compact" touchTarget="always" className="shrink-0"
+              >
+                {polling ? 'Polling...' : 'Force Poll'}
+              </Button>
+              {!serviceEnabled && (
+                <span id="sentinel-force-poll-hint" className="text-xs text-gray-400">
+                  Enable the service first
+                </span>
+              )}
+            </div>
             <Button
               onClick={toggleEnabled}
               disabled={!status?.config || configWriteBlocked || serviceBusy}
@@ -507,9 +515,9 @@ function SentinelDashboardContent() {
           )}
 
           {(status?.feedState === 'unavailable' || status?.feedState === 'degraded') && (
-            <span className={`text-sm px-2 py-0.5 rounded-sm ${status.feedState === 'unavailable' ? 'bg-red-900 text-red-200' : 'bg-yellow-900 text-yellow-200'}`}>
+            <StatusBadge tone={status.feedState === 'unavailable' ? 'closed' : 'degraded'} appearance="soft">
               {status.feedState === 'unavailable' ? 'Feeds unavailable' : 'Feeds degraded'}: {status.failedFeeds}/{status.enabledFeeds} failed
-            </span>
+            </StatusBadge>
           )}
         </ServiceStatusBar>
         {statusError && (

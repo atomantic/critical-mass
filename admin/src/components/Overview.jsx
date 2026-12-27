@@ -4,7 +4,7 @@ import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
-import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
+import { getEngineStatusBadge, HEALTH_BADGE_TONES, REGIME_BADGE_TONES } from './ui/statusBadgeTones.mjs'
 import { DARK_TEXT_TOKENS } from './ui/contrastTokens.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
@@ -799,12 +799,15 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                     </Link>
                   </div>
                   {card.statusUnavailable ? (
-                    <span
-                      className="bg-amber-900/40 text-amber-300 border border-amber-700/60 text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
+                    <StatusBadge
+                      tone="warning"
+                      appearance="soft"
+                      size="pill"
+                      className="whitespace-nowrap shrink-0"
                       role="status"
                     >
                       Status unavailable
-                    </span>
+                    </StatusBadge>
                   ) : (
                     <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
                   )}
@@ -895,20 +898,6 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   )
 }
 
-const HEALTH_BADGE_TONES = {
-  ACTIVE: 'running',
-  SAFE: 'draining',
-  AUTH_DENIED: 'closed',
-  STOPPED: 'closed',
-  ENGINE_DOWN: 'unreachable',
-}
-
-const REGIME_BADGE_TONES = {
-  HARVEST: 'running',
-  CAUTION: 'draining',
-  TREND: 'closed',
-}
-
 const FundCard = memo(function FundCard({ retryFund, ...card }) {
   const engineStatus = getEngineStatusBadge(
     { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
@@ -942,7 +931,7 @@ const FundCard = memo(function FundCard({ retryFund, ...card }) {
         </div>
         <div className="flex items-center gap-2">
           {card.stale && (
-            <StatusBadge tone="warning" appearance="soft">
+            <StatusBadge tone="stale" appearance="soft">
               Status stale
             </StatusBadge>
           )}

@@ -149,25 +149,37 @@ function NotificationsConfig() {
     )
   }
 
+  const missingCredentials = !config.telegram.chatId || !(rawToken || config.telegram.botToken)
+
   return (
     <SettingsPageLayout
       title="Telegram Notifications"
-      actions={<>
-        {stats && (
-          <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
-            {stats.isRunning ? 'Running' : 'Stopped'}
-          </StatusBadge>
-        )}
-        <Button
-          onClick={handleTest}
-          loading={testing}
-          disabled={saving || !config.telegram.chatId || !(rawToken || config.telegram.botToken)}
-          title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
-          variant="secondary" size="md" className="font-medium"
-        >
-          Send Test
-        </Button>
-      </>}
+      actions={
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {stats && (
+              <StatusBadge tone={stats.isRunning ? 'running' : 'stopped'} appearance="soft" size="pill" dot>
+                {stats.isRunning ? 'Running' : 'Stopped'}
+              </StatusBadge>
+            )}
+            <Button
+              onClick={handleTest}
+              loading={testing}
+              disabled={saving || missingCredentials}
+              aria-describedby={missingCredentials ? 'send-test-hint' : undefined}
+              title={dirty ? 'Send a test using the draft Telegram settings' : undefined}
+              variant="secondary" size="md" className="font-medium"
+            >
+              Send Test
+            </Button>
+          </div>
+          {missingCredentials && (
+            <p id="send-test-hint" className="text-xs text-gray-400">
+              Enter Bot Token and Chat ID to test
+            </p>
+          )}
+        </div>
+      }
       alert={error && (
         <StatusAlert
           tone="warning"
@@ -240,7 +252,7 @@ function NotificationsConfig() {
             </p>
 
             <div className="space-y-4">
-              <div>
+              <div className="max-w-md">
                 <FormInput
                   label="Bot Token"
                   density="standard"
@@ -252,14 +264,16 @@ function NotificationsConfig() {
                   hint={config.telegram.botToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
                 />
               </div>
-              <FormInput
-                id="chat-id"
-                label="Chat ID"
-                density="standard"
-                value={config.telegram.chatId}
-                onChange={chatId => setField('telegram', prev => ({ ...prev, chatId }))}
-                placeholder="Your Telegram chat ID"
-              />
+              <div className="max-w-md">
+                <FormInput
+                  id="chat-id"
+                  label="Chat ID"
+                  density="standard"
+                  value={config.telegram.chatId}
+                  onChange={chatId => setField('telegram', prev => ({ ...prev, chatId }))}
+                  placeholder="Your Telegram chat ID"
+                />
+              </div>
             </div>
           </Card>
 
@@ -358,11 +372,11 @@ function NotificationsConfig() {
             {EVENT_GROUPS.map(({ group, events }) => (
               <FormFieldset
                 key={group}
-                legend={group === 'Critical' ? 'Critical events (always sent, even during quiet hours, when enabled)' : group}
+                legend={group === 'Critical' ? 'Critical events' : group}
                 legendClassName="uppercase tracking-wider mb-2"
               >
                 {group === 'Critical' && (
-                  <p className="mb-2 text-xs text-gray-400">Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
+                  <p className="mb-3 text-xs text-gray-400">Always sent, even during quiet hours, when enabled. Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (
