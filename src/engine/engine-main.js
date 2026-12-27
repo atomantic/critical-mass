@@ -262,9 +262,11 @@ const runEngine = ({ proc = process } = {}) => {
       // Free the chart buffer (with its periodic timers) and the market data
       // service so we don't leak memory for dead funds. Operator can reopen
       // and start the fund again later — both will be re-created on demand.
-      await removeChartDataBuffer(exchange, pair);
+      // Await the chart flush last: a fund restarted during it must keep its
+      // own running flag.
       stopMarketDataService(exchange, pair);
       saveRegimeRunningFlag(exchange, pair, false);
+      await removeChartDataBuffer(exchange, pair);
       ioProxy.emit('regime:closed', { exchange, pair, isDryRun: engine.isDryRun });
     },
   });
