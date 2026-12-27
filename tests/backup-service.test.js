@@ -284,12 +284,19 @@ exec "${realZip}" "$@"
     assert.notEqual(result.error, 'Unknown unzip error');
   });
 
-  it('excludes AI runs from new archives and skips run entries when restoring older archives', async (t) => {
+  it('excludes AI runs and UpDown screenshots from new archives and skips their entries when restoring older archives', async (t) => {
     const runsDir = path.join(DATA_DIR, 'runs');
-    t.after(() => fs.rmSync(runsDir, { recursive: true, force: true }));
+    const screenshotsDir = path.join(DATA_DIR, 'screenshots');
+    t.after(() => {
+      fs.rmSync(runsDir, { recursive: true, force: true });
+      fs.rmSync(screenshotsDir, { recursive: true, force: true });
+    });
     const archivedRun = path.join('runs', 'old-run', 'prompt.txt');
     fs.mkdirSync(path.join(runsDir, 'old-run'), { recursive: true });
     fs.writeFileSync(path.join(DATA_DIR, archivedRun), 'old prompt');
+    const archivedShot = path.join('screenshots', 'updown-1.png');
+    fs.mkdirSync(screenshotsDir, { recursive: true });
+    fs.writeFileSync(path.join(DATA_DIR, archivedShot), 'png bytes');
 
     const backup = await createBackup();
     assert.equal(backup.success, true, backup.error);
@@ -298,22 +305,30 @@ exec "${realZip}" "$@"
     const entries = listZipEntries(archivePath);
     assert.ok(entries.includes(path.basename(TEST_FILE)));
     assert.equal(entries.some((entry) => entry === 'runs' || entry.startsWith('runs/')), false);
+    assert.equal(entries.some((entry) => entry === 'screenshots' || entry.startsWith('screenshots/')), false);
 
-    // Add run files to simulate a backup created before the exclusion.
-    const zipped = spawnSync('zip', ['-q', archivePath, archivedRun], { cwd: DATA_DIR });
+    // Add run and screenshot files to simulate a backup created before the exclusion.
+    const zipped = spawnSync('zip', ['-q', archivePath, archivedRun, archivedShot], { cwd: DATA_DIR });
     assert.equal(zipped.status, 0, zipped.stderr.toString());
     assert.ok(listZipEntries(archivePath).includes(archivedRun));
+    assert.ok(listZipEntries(archivePath).includes(archivedShot));
     fs.rmSync(runsDir, { recursive: true, force: true });
+    fs.rmSync(screenshotsDir, { recursive: true, force: true });
     const liveRun = path.join(runsDir, 'local-run', 'output.txt');
     fs.mkdirSync(path.dirname(liveRun), { recursive: true });
     fs.writeFileSync(liveRun, 'local output');
+    const liveShot = path.join(screenshotsDir, 'local-shot.png');
+    fs.mkdirSync(path.dirname(liveShot), { recursive: true });
+    fs.writeFileSync(liveShot, 'local shot');
     cleanupTestFile();
 
     const restored = await restoreBackup(backup.filename);
     assert.equal(restored.success, true, restored.error);
     assert.equal(fs.existsSync(TEST_FILE), true);
     assert.equal(fs.existsSync(path.join(DATA_DIR, archivedRun)), false);
+    assert.equal(fs.existsSync(path.join(DATA_DIR, archivedShot)), false);
     assert.equal(fs.readFileSync(liveRun, 'utf8'), 'local output');
+    assert.equal(fs.readFileSync(liveShot, 'utf8'), 'local shot');
   });
 
   it('restores files from a real archive and cleans up the temp dir via fs.rmSync', async () => {
