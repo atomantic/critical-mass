@@ -15,7 +15,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const timersPromises = require('node:timers/promises');
-const { planVenue, analyzeVenue, evaluateRoute } = require('./cross-pair-analyzer');
+const { planVenue, analyzeVenue, evaluateRoute, MAX_BOOK_SKEW_MS, MAX_ROUTE_SKEW_MS } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../gateway/poll-monitor');
@@ -35,6 +35,9 @@ const ARBITRAGE_DASHBOARD_VERSION = 5;
 const MAX_CONFIRM_ROUTES = 3;
 /** Maximum concurrent in-flight order-book fetches per venue when paced. */
 const MAX_IN_FLIGHT_BOOKS = 4;
+/** Pass-scoped reuse windows for confirmed books, derived from skew limits. */
+const CONFIRM_BTC_REUSE_MS = Math.floor(MAX_BOOK_SKEW_MS / 2);
+const CONFIRM_FX_REUSE_MS = Math.floor(MAX_ROUTE_SKEW_MS / 2);
 
 /** @param {number} ms @returns {Promise<void>} */
 const defaultSleep = (ms) => timersPromises.setTimeout(ms);
@@ -149,12 +152,12 @@ const createArbitrageService = (io, deps) => {
       const spacingMs = source.minRequestSpacingMs || 0;
       /** @type {number|null} */
       let lastRequestStartAt = null;
-      const waitForSlot = async () => {
-        if (!isCurrent()) return false;
+      const waitForSlot = async (canContinue = isCurrent) => {
+        if (!isCurrent() || !canContinue()) return false;
         if (spacingMs > 0 && lastRequestStartAt !== null) {
           const waitMs = Math.max(0, lastRequestStartAt + spacingMs - now());
           if (waitMs > 0) await sleep(waitMs);
-          if (!isCurrent()) return false;
+          if (!isCurrent() || !canContinue()) return false;
         }
         lastRequestStartAt = now();
         return true;
@@ -195,35 +198,56 @@ const createArbitrageService = (io, deps) => {
         minEdgeBps: config.alertMinNetBps,
         minAlertNotionalUsd: config.minAlertNotionalUsd,
       });
+      /** @type {Set<string>} */
+      const confirmedSymbols = new Set();
+      const isFreshConfirmed = (symbol) => {
+        if (!confirmedSymbols.has(symbol) || !books[symbol] || bookFetchedAt[symbol] == null) return false;
+        const maxAgeMs = assetSymbols.has(symbol) ? CONFIRM_BTC_REUSE_MS : CONFIRM_FX_REUSE_MS;
+        return now() - bookFetchedAt[symbol] <= maxAgeMs;
+      };
       /**
-       * Re-fetch only one route's books, back to back, and re-evaluate it.
+       * Re-fetch only one route's stale legs, reusing pass-scoped confirmed
+       * books within their safe skew window, and re-evaluate the route.
        * @returns {Promise<any>} the confirmed route, null when its edge is
        *   gone, undefined when no fresh snapshot could be read
        */
       const confirmRoute = async (route) => {
-        /** @type {Record<string, any>} */
-        const freshBooks = {};
-        /** @type {Record<string, number>} */
-        const freshAt = {};
+        let failed = false;
+        /** @type {Set<Promise<void>>} */
+        const confirmInFlight = new Set();
         for (const symbol of route.bookSymbols) {
-          if (!(await waitForSlot())) return undefined;
-          try {
-            const book = await source.fetchBook(symbol, config.bookDepth);
-            if (!isCurrent()) return undefined;
-            freshBooks[symbol] = book;
-            freshAt[symbol] = now();
-          } catch (err) {
-            if (!isCurrent()) return undefined;
-            result.failedBooks.push({ symbol, error: err.message });
-            return undefined;
+          if (failed || !isCurrent()) break;
+          if (isFreshConfirmed(symbol)) continue;
+          while (confirmInFlight.size >= maxInFlight) {
+            await Promise.race(confirmInFlight);
+            if (failed || !isCurrent()) break;
           }
+          if (failed || !isCurrent()) break;
+          if (!(await waitForSlot(() => !failed))) break;
+          const runConfirmFetch = async () => {
+            try {
+              const book = await source.fetchBook(symbol, config.bookDepth);
+              if (!isCurrent()) return;
+              books[symbol] = book;
+              bookFetchedAt[symbol] = now();
+              confirmedSymbols.add(symbol);
+            } catch (err) {
+              if (!isCurrent()) return;
+              failed = true;
+              result.failedBooks.push({ symbol, error: err.message });
+            }
+          };
+          const task = runConfirmFetch().finally(() => { confirmInFlight.delete(task); });
+          confirmInFlight.add(task);
         }
+        await Promise.allSettled(confirmInFlight);
+        if (failed || !isCurrent()) return undefined;
         const confirmed = evaluateRoute({
           plan,
           buy: route.buy,
           sell: route.sell,
-          books: { ...books, ...freshBooks },
-          bookFetchedAt: { ...bookFetchedAt, ...freshAt },
+          books,
+          bookFetchedAt,
           feeBps: venueConfig.takerFeeBps,
           notionalUsd: config.notionalUsd,
           minEdgeBps: config.alertMinNetBps,

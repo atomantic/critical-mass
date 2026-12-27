@@ -446,4 +446,4 @@ const analyzeVenue = ({
   };
 };
 
-module.exports = { planVenue, analyzeVenue, evaluateRoute };
+module.exports = { planVenue, analyzeVenue, evaluateRoute, MAX_BOOK_SKEW_MS, MAX_ROUTE_SKEW_MS };
