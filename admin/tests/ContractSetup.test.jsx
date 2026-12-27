@@ -301,6 +301,31 @@ describe('ContractSetup save feedback', () => {
   })
 })
 
+describe('ContractSetup half-filled expiry', () => {
+  it('refuses to save a partial date-time as "no expiry" and saves once it is cleared', async () => {
+    const putMock = vi.fn(() => Promise.resolve(Response.json({ success: true })))
+    mockFetchForSave(putMock)
+    render(<ContractSetup />)
+    const expiryInput = screen.getByLabelText(/Expiry/)
+    const save = () => screen.getByRole('button', { name: 'Save Contract' })
+
+    // Browsers report value '' with validity.badInput while a segment is blank.
+    let badInput = true
+    Object.defineProperty(expiryInput, 'validity', { configurable: true, get: () => ({ badInput }) })
+    fireEvent.click(save())
+    expect(putMock).not.toHaveBeenCalled()
+    expect(expiryInput.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Enter a complete date and time, or clear the field.')).toBeTruthy()
+
+    badInput = false
+    fireEvent.blur(expiryInput)
+    expect(expiryInput.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.click(save())
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(putMock.mock.calls[0][1].body).expiry).toBe('')
+  })
+})
+
 describe('ContractSetup failure recovery', () => {
   it('reports a failed AI provider list with Retry instead of an empty dropdown', async () => {
     let down = true

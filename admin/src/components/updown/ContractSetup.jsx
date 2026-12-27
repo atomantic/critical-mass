@@ -101,6 +101,15 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   const [saveError, setSaveError] = useState('')
   const [touched, setTouched] = useState(() => new Set())
   const [attemptedSave, setAttemptedSave] = useState(false)
+  // A half-filled native date-time reports an empty value, which would otherwise
+  // save as "no expiry".
+  const [expiryIncomplete, setExpiryIncomplete] = useState(false)
+  const expiryRef = useRef(null)
+  const checkExpiry = () => {
+    const incomplete = Boolean(expiryRef.current?.validity?.badInput)
+    setExpiryIncomplete(incomplete)
+    return incomplete
+  }
   const notify = useNotify()
   // The server owns ordering of status snapshots. Keep their revision separate
   // from the draft and remember pre-save values while a legacy server catches up.
@@ -142,6 +151,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   const visibleErrors = Object.fromEntries(
     Object.entries(allErrors).filter(([key]) => attemptedSave || touched.has(key)),
   )
+  if (expiryIncomplete && !expiry) visibleErrors.expiry = 'Enter a complete date and time, or clear the field.'
   const hasVisibleErrors = Object.keys(visibleErrors).length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
@@ -218,7 +228,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
 
   const handleSave = () => {
     setAttemptedSave(true)
-    if (Object.keys(allErrors).length) return false
+    if (checkExpiry() || Object.keys(allErrors).length) return false
     return submit()
   }
 
@@ -237,7 +247,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           : current.direction,
       })
       const candidate = buildNext(getDraftState().draft)
-      if (Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+      if ((!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
         for (const [key, value] of Object.entries(candidate)) setField(key, value)
         setAttemptedSave(true)
         return false
@@ -263,9 +273,10 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
 
       <div className="border-t border-gray-700 pt-3 space-y-3">
         <FormInput label="Expiry" type="datetime-local" step="1" value={expiry}
+          ref={expiryRef}
           error={visibleErrors.expiry}
-          onChange={value => editField('expiry', value)}
-          onBlur={() => markTouched('expiry')} />
+          onChange={value => { editField('expiry', value); if (expiryIncomplete) checkExpiry() }}
+          onBlur={() => { markTouched('expiry'); checkExpiry() }} />
 
         <div className="grid grid-cols-2 gap-3">
           <FormInput label="Target Price ($)" type="text" inputMode="decimal" value={target} placeholder="Enter target price"
@@ -309,7 +320,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           saving={saving}
           saveDisabled={hasVisibleErrors}
           onSave={handleSave}
-          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()) }}
+          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()); setExpiryIncomplete(false) }}
           saveLabel={recentSave && !dirty ? 'Saved' : 'Save Contract'}
           saveWhenClean
         />
