@@ -13,9 +13,6 @@ const { validateConfigUpdate } = require('../schema-validate');
 const { UPDOWN_CONFIG_SCHEMA } = require('../config/settings/updown');
 const { stripImageMetadata } = require('../updown/image-metadata');
 const { parseFiniteNumber, sanitizeExtractedFields } = require('../updown/vision-client');
-const {
-  buildIndicatorTimeframeHeatmap,
-} = require('../updown/scorecard-analytics');
 const { TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
 
 const VALID_TIMEFRAME_KEYS = new Set(TIMEFRAME_KEYS);
@@ -589,6 +586,5 @@ const registerUpdownRoutes = (app, deps) => {
 module.exports = Object.assign(registerUpdownRoutes, {
   readBodyWithLimit,
   MAX_SCREENSHOT_BYTES,
-  buildIndicatorTimeframeHeatmap,
   sanitizeExtractedFields,
 });
