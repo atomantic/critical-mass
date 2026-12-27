@@ -46,6 +46,11 @@ function SignalPanel({ signal, signalHistory }) {
       <div className="flex items-center gap-2 mb-3">
         <Clock size={16} className="text-gray-400" />
         <h2 className="text-sm font-semibold">Signal History</h2>
+        <InfoTooltip
+          tip="Heuristic signal strength — indicator agreement, not a calibrated probability."
+          label="Signal strength info"
+          className="ml-0"
+        />
       </div>
 
       {labeledHistory.length > 0 ? (
@@ -63,11 +68,6 @@ function SignalPanel({ signal, signalHistory }) {
                   {h.confidence != null && (
                     <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-gray-300 font-mono tabular-nums">
                       <span>Strength {(h.confidence * 100).toFixed(0)}%</span>
-                      <InfoTooltip
-                        tip="Heuristic signal strength — indicator agreement, not a calibrated probability."
-                        label="Signal strength info"
-                        className="ml-0.5"
-                      />
                     </span>
                   )}
                 </div>

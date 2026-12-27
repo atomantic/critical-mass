@@ -320,7 +320,7 @@ describe('OpenOrdersTable and FilledOrdersSection InfoTooltips', () => {
     expect(screen.getByRole('tooltip').textContent).toContain('Two TPs existed')
     fireEvent.keyDown(document, { key: 'Escape' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Holdback details for sell-1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Holdback details' }))
     expect(screen.getByRole('tooltip').textContent).toContain('zero-cost reserves')
     fireEvent.keyDown(document, { key: 'Escape' })
 

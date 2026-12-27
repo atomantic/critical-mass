@@ -118,7 +118,8 @@ describe('OpenOrdersTable', () => {
     const props = baseProps({ pendingOrdersList: [sellOrder, entryOrder, bodyOrder], openFillsTruncated: true })
     const { rerender } = render(<OpenOrdersTable {...props} />)
     const averageCell = () => screen.getByText('Avg. cost basis').closest('td')
-    const priceColumn = screen.getAllByRole('columnheader').find(header => header.textContent === 'Price')
+    // The Price header carries a help button whose hidden tip text is part of textContent.
+    const priceColumn = screen.getAllByRole('columnheader').find(header => header.textContent.startsWith('Price'))
     expect(averageCell().cellIndex).toBe(priceColumn.cellIndex)
     expect(within(averageCell()).getByText('$57,500.00')).toBeTruthy()
 
