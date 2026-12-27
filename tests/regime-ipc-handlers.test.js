@@ -337,6 +337,23 @@ describe('regime operator IPC', () => {
       reply: { ...updated, status: replacementStatus },
     },
     {
+      channel: IPC_CHANNELS.REGIME_SET_BODY_TP, method: 'setBodyTpPercent', payload: { bodyId: 'body-1', tpPct: 2.5, sellNow: true },
+      args: ['body-1', 2.5, { sellNow: true }], result: updated, reply: { ...updated, status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_SET_BODY_TP, method: 'setBodyTpPrice', payload: { bodyId: 'body-1', limitPrice: 120, sellNow: true },
+      args: ['body-1', 120, { sellNow: true }], result: updated, reply: { ...updated, status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_SPLIT_BODY_PREVIEW, method: 'previewBodySplit', payload: { bodyId: 'body-1' },
+      args: ['body-1'], result: { success: true, splits: [{ index: 1 }] }, reply: { success: true, splits: [{ index: 1 }], status },
+    },
+    {
+      channel: IPC_CHANNELS.REGIME_SPLIT_BODY, method: 'splitBody', payload: { bodyId: 'body-1', movedOrderIds: ['buy-1'] },
+      args: ['body-1', { movedOrderIds: ['buy-1'] }], result: { success: true, message: 'Body split' },
+      reply: { success: true, message: 'Body split', status },
+    },
+    {
       channel: IPC_CHANNELS.REGIME_CLEAR_BODY_TP, method: 'clearBodyManualTp', payload: { bodyId: 'body-1' },
       args: ['body-1'], result: updated, reply: { ...updated, status },
     },
@@ -506,6 +523,62 @@ describe('regime manual-trade IPC', () => {
       assert.deepEqual(argsOf(engine.extendBody), [[body.id, totals, 'buy-1']]);
     });
   }
+
+  it('deletes a dismissed trade inside the stopped-fund write fence', async () => {
+    const actions = [];
+    const trade = { id: 'trade-1', status: 'dismissed', tradeType: 'sell' };
+    let inFence = false;
+    const removedInFence = [];
+    const removeTrade = mock.fn(() => { removedInFence.push(inFence); });
+    const stoppedFundWrites = {
+      run: mock.fn(async (_exchange, _pair, action, write) => {
+        actions.push(action);
+        inFence = true;
+        try {
+          return await write();
+        } finally {
+          inFence = false;
+        }
+      }),
+    };
+    const call = register({
+      stoppedFundWrites,
+      getManualTradeStore: () => ({ getById: () => trade, removeTrade }),
+      getActiveLedger: () => ({}),
+    });
+
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_DELETE, { tradeId: ' trade-1 ' }), {
+      success: true, ...fund, tradeId: 'trade-1',
+    });
+    assert.deepEqual(actions, ['manual trade delete']);
+    assert.deepEqual(argsOf(stoppedFundWrites.run).map((args) => args.slice(0, 3)), [[EXCHANGE, PAIR, 'manual trade delete']]);
+    assert.deepEqual(argsOf(removeTrade), [['trade-1']]);
+    assert.deepEqual(removedInFence, [true]);
+  });
+
+  it('reports a failed manual trade delete as success false with the error', async () => {
+    const call = register({
+      getManualTradeStore: () => ({
+        getById: () => ({ id: 'trade-1', status: 'dismissed', tradeType: 'sell' }),
+        removeTrade: () => { throw new Error('disk full'); },
+      }),
+      getActiveLedger: () => ({}),
+    });
+
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_DELETE, { tradeId: 'trade-1' }), {
+      success: false, error: 'disk full',
+    });
+  });
+
+  it('restores dismissed fills by trimmed order id', async () => {
+    const undismissFills = mock.fn(() => ['order-1', 'order-2']);
+    const call = register({ getManualTradeStore: () => ({ undismissFills }) });
+
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_UNDISMISS_FILLS, { orderIds: [' order-1 ', 'order-2'] }), {
+      success: true, ...fund, restored: ['order-1', 'order-2'],
+    });
+    assert.deepEqual(argsOf(undismissFills), [[['order-1', 'order-2']]]);
+  });
 
   it('reads trades from the selected fund store', async () => {
     const getAll = mock.fn(() => trades);
