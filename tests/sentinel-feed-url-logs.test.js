@@ -6,6 +6,7 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { format } = require('node:util');
 
 const registerSentinelRoutes = require('../src/routes/sentinel-routes');
 const { fetchFeedOutcome } = require('../src/sentinel/feed-poller');
@@ -15,9 +16,9 @@ const { createFakeApp, createRes } = require('./helpers/route-harness');
 const captureLogs = async (run) => {
   const lines = [];
   const original = { log: console.log, warn: console.warn, error: console.error };
-  console.log = line => lines.push(String(line));
-  console.warn = line => lines.push(String(line));
-  console.error = line => lines.push(String(line));
+  console.log = (...args) => lines.push(format(...args));
+  console.warn = (...args) => lines.push(format(...args));
+  console.error = (...args) => lines.push(format(...args));
   try {
     return { result: await run(), lines };
   } finally {
