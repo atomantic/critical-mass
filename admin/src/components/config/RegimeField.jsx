@@ -1,5 +1,6 @@
 import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
 import ToggleSwitch from '../ui/ToggleSwitch'
+import { MAX_TIMER_DELAY_MS } from '../../../../shared/regime-fields.mjs'
 import { formatDurationBound, validateNumericField } from '../../utils/formValidation.mjs'
 
 // Existing hints can explain a bound in context. Other numeric fields get a
@@ -7,13 +8,17 @@ import { formatDurationBound, validateNumericField } from '../../utils/formValid
 function boundsHint(field) {
   if (field.type !== 'number') return ''
   if (field.hint?.includes('{min') && field.hint.includes('{max')) return ''
-  const unit = field.input === 'duration' ? ' ms' : ''
+  // Duration boxes take seconds or minutes, so their bounds carry units. The
+  // longest timer delay is a runtime ceiling, not a limit worth showing.
+  const isDuration = field.input === 'duration'
+  const show = isDuration ? formatDurationBound : String
+  const unbounded = field.max === Number.MAX_VALUE || (isDuration && field.max === MAX_TIMER_DELAY_MS)
   if (field.exclusiveMin) {
-    const ceiling = field.max === Number.MAX_VALUE ? '' : ` and at most ${field.max}`
-    return `Use more than ${field.min}${ceiling}${unit}.`
+    const ceiling = unbounded ? '' : ` and at most ${show(field.max)}`
+    return `Use more than ${show(field.min)}${ceiling}.`
   }
-  const range = field.max === Number.MAX_VALUE ? `${field.min} or more` : `${field.min} to ${field.max}`
-  return `Use ${field.allowZero ? '0 or ' : ''}${range}${unit}.`
+  const range = unbounded ? `${show(field.min)} or more` : `${show(field.min)} to ${show(field.max)}`
+  return `Use ${field.allowZero ? '0 or ' : ''}${range}.`
 }
 
 function punctuateHint(text) {

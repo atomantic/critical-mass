@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import React from 'react'
 
-function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle }) {
+function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle, cycleResetHours }) {
   return (
     <>
       {buysPaused && (
@@ -13,7 +13,9 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
                 New buys paused — cycle buy-limit reached ({cycleBuys}/{maxCycleBuys})
               </div>
               <div className="text-gray-400 text-xs mt-0.5">
-                The bot will not open new buys until a take-profit closes the cycle. Existing take-profit orders remain active.
+                The bot will not open new buys until a take-profit closes the cycle
+                {cycleResetHours > 0 ? `, or until the count resets after ${cycleResetHours}h at the limit (only while no other cap or pause is blocking buys)` : ''}
+                . Existing take-profit orders remain active.
               </div>
             </div>
           </div>
