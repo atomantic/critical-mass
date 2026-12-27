@@ -8,21 +8,13 @@
  * and expiry settle without a spread, so they do not use this module.
  */
 
-const { contractValue, buyCost, sellProceeds } = require('./app-order-history');
+const { buyCost, sellProceeds } = require('./app-order-history');
 
 /** A forgotten spread would silently price at the market, so it must be explicit. */
 const requireHalfSpread = (h) => {
   if (typeof h !== 'number' || !Number.isFinite(h) || h < 0) throw new TypeError(`halfSpread must be a number of at least 0, got ${h}`);
   return h;
 };
-
-/** @typedef {{floor: number, ceiling: number, maxPayout?: number}} AppContract */
-
-/** @param {number} mid @param {AppContract} contract @param {number} h */
-const buyValue = (mid, contract, h) => contractValue(mid + requireHalfSpread(h), contract);
-
-/** @param {number} mid @param {AppContract} contract @param {number} h */
-const sellValue = (mid, contract, h) => contractValue(mid - requireHalfSpread(h), contract);
 
 /** Cost of opening `qty` contracts, fee included. */
 const entryCost = (mid, contract, h, qty = 1) => buyCost(mid + requireHalfSpread(h), contract, qty);
@@ -37,4 +29,4 @@ const exitProceeds = (mid, contract, h, qty = 1) => sellProceeds(mid - requireHa
  */
 const effectiveHalfSpread = (position, h) => Math.max(position.halfSpread ?? 0, requireHalfSpread(h));
 
-module.exports = { requireHalfSpread, buyValue, sellValue, entryCost, exitProceeds, effectiveHalfSpread };
+module.exports = { requireHalfSpread, entryCost, exitProceeds, effectiveHalfSpread };

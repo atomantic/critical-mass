@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { buyValue, sellValue, entryCost, exitProceeds, effectiveHalfSpread } = require('../../../src/updown/app-pricing');
+const { entryCost, exitProceeds, effectiveHalfSpread } = require('../../../src/updown/app-pricing');
 const { UP_DIP_PARAMS, decideUpDip, markPosition, pickContract } = require('../../../src/updown/up-dip-setup');
 
 const C1 = { floor: 60200, ceiling: 62200, maxPayout: 1000 };
@@ -9,17 +9,6 @@ const C2 = { floor: 59400, ceiling: 61400, maxPayout: 1000 };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} !== ${b}`);
 
 describe('app pricing', () => {
-  it('matches both screenshots', () => {
-    near(buyValue(61118.69, C1, 53.31), 486);
-    near(buyValue(61138.68, C2, 53.32), 896);
-    near(sellValue(61118.69, C1, 44.69), 437);
-  });
-
-  it('clamps at the bounds', () => {
-    assert.equal(sellValue(60230, C1, 35), 0);
-    assert.equal(buyValue(62180, C1, 35), 1000);
-  });
-
   it('adds the fee each way and scales with quantity', () => {
     near(entryCost(61118.69, C1, 53.31), 487.99);
     near(entryCost(61118.69, C1, 53.31, 2), 975.98);
@@ -34,8 +23,8 @@ describe('app pricing', () => {
 
   it('refuses a missing or invalid spread', () => {
     for (const h of [-1, NaN, undefined, null, '35']) {
-      assert.throws(() => buyValue(61000, C1, h), TypeError);
-      assert.throws(() => sellValue(61000, C1, h), TypeError);
+      assert.throws(() => entryCost(61000, C1, h), TypeError);
+      assert.throws(() => exitProceeds(61000, C1, h), TypeError);
       assert.throws(() => effectiveHalfSpread({}, h), TypeError);
     }
   });
