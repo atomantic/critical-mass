@@ -92,6 +92,29 @@ const {
  * @property {ReturnType<typeof import('./regime-state-persistence').createEngineStatePersistence>['resyncLiveCycleCountersAfterRecalc']} resyncLiveCycleCountersAfterRecalc
  */
 
+const DOLLAR_QUOTES = new Set(['USD', 'USDC', 'USDT', 'USDS', 'BUSD', 'DAI', 'PYUSD', 'GUSD', 'RLUSD', 'USDG']);
+
+/**
+ * Amounts in ladder refusals, in the pair's quote currency. Dollar quotes use
+ * `$`; any other quote shows up to eight decimals and the currency code.
+ * @param {string} quote
+ */
+const ladderAmounts = (quote) => {
+  const isDollar = DOLLAR_QUOTES.has(quote.toUpperCase());
+  const coin = (/** @type {number} */ n) => Number.isFinite(n)
+    ? `${n.toFixed(8).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')} ${quote}`
+    : '-';
+  return {
+    /** A computed amount (two decimals for dollars). */
+    amount: (/** @type {number} */ n) => (isDollar ? `$${n.toFixed(2)}` : coin(n)),
+    /** A configured limit (as entered for dollars). */
+    limit: (/** @type {number} */ n) => (isDollar ? `$${n}` : coin(Number(n))),
+    price: (/** @type {number} */ n) => (isDollar ? fmtPrice(n) : coin(n)),
+    /** Preserve explicit quote suffixes in legacy dollar messages only. */
+    code: isDollar ? ` ${quote}` : '',
+  };
+};
+
 /**
  * @param {OperatorActionsDeps} deps
  * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, batchRollupBodies: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
@@ -1526,6 +1549,8 @@ const createOperatorActions = ({
     };
   });
 
+  const amounts = ladderAmounts(getQuoteCurrency(productId));
+
   /**
    * A one-off target floor must sit below the market: a floor at or above the
    * price leaves nothing to ladder.
@@ -1536,7 +1561,7 @@ const createOperatorActions = ({
     if (floorPrice == null) return null;
     const price = ctx.marketState.lastPrice;
     if (!(floorPrice > 0) || !(floorPrice < price)) {
-      return { success: false, message: `Target price ${fmtPrice(floorPrice)} must be below the current price ${fmtPrice(price)}` };
+      return { success: false, message: `Target price ${amounts.price(floorPrice)} must be below the current price ${amounts.price(price)}` };
     }
     return null;
   };
@@ -1564,7 +1589,7 @@ const createOperatorActions = ({
     if (share >= base) return null;
     return {
       success: false,
-      message: `Cash Pacing allows $${share.toFixed(2)} of the $${remaining.toFixed(2)} left at ${levelLabel(cashPacing.getLevel())}, below the $${base} base size. Raise the level or turn off Cash Pacing to build a ladder.`,
+      message: `Cash Pacing allows ${amounts.amount(share)} of the ${amounts.amount(remaining)} left at ${levelLabel(cashPacing.getLevel())}, below the ${amounts.limit(base)} base size. Raise the level or turn off Cash Pacing to build a ladder.`,
     };
   };
 
@@ -1602,13 +1627,13 @@ const createOperatorActions = ({
     const baseSize = config.baseSizeUsdc || 50;
     const capLeft = config.maxUsdcDeployed - allocatedCapital;
     if (capLeft < baseSize) {
-      return { success: false, message: `Only $${Math.max(0, capLeft).toFixed(2)} is left under Max Deployed ($${config.maxUsdcDeployed}), below Base Size ($${baseSize}). Raise Max Deployed or wait for a take-profit.` };
+      return { success: false, message: `Only ${amounts.amount(Math.max(0, capLeft))} is left under Max Deployed (${amounts.limit(config.maxUsdcDeployed)}), below Base Size (${amounts.limit(baseSize)}). Raise Max Deployed or wait for a take-profit.` };
     }
 
     if (remainingBudget < baseSize) {
-      const budgetRemaining = (config.maxUsdcDeployed - allocatedCapital).toFixed(2);
-      const balanceStr = exchangeBalance !== null ? `$${exchangeBalance.toFixed(2)}` : 'unknown';
-      return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}) after fee headroom. Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
+      const budgetRemaining = amounts.amount(config.maxUsdcDeployed - allocatedCapital);
+      const balanceStr = exchangeBalance !== null ? amounts.amount(exchangeBalance) : 'unknown';
+      return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order (${amounts.limit(config.baseSizeUsdc || 50)}) after fee headroom. Budget shows ${budgetRemaining} remaining but exchange only has ${balanceStr}${amounts.code}.` };
     }
 
     const pacingRefusal = refuseSmallPacedLadder(remainingBudget);
@@ -1750,7 +1775,7 @@ const createOperatorActions = ({
     if (capRemaining < minOrderSize) {
       return {
         success: false,
-        message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} Max Deployed.`,
+        message: `Remaining budget (${amounts.amount(Math.max(0, capRemaining))}) below min order size (${amounts.limit(minOrderSize)}). Allocated ${amounts.amount(allocatedCapital)} of ${amounts.limit(config.maxUsdcDeployed)} Max Deployed.`,
       };
     }
     // The paced share of the cap headroom bounds any ladder the wallet allows.
@@ -1799,8 +1824,9 @@ const createOperatorActions = ({
     if (!hasExistingLadder) {
       const preCancelBudget = Math.min(capRemaining, spendableQuote(preCancelAvailableQuote));
       if (preCancelBudget < minOrderSize) {
-        const budgetRemaining = capRemaining.toFixed(2);
-        return { success: false, message: `Exchange ${quoteCurrency} balance ($${preCancelAvailableQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom. Budget says $${budgetRemaining} available but only $${preCancelAvailableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower Base Size.` };
+        const budgetRemaining = amounts.amount(capRemaining);
+        const balance = amounts.amount(preCancelAvailableQuote);
+        return { success: false, message: `Exchange ${quoteCurrency} balance (${balance}) below min order size (${amounts.limit(minOrderSize)}) after fee headroom. Budget says ${budgetRemaining} available but only ${balance}${amounts.code} on exchange. Deposit more ${quoteCurrency} or lower Base Size.` };
       }
       const pacingRefusal = refuseSmallPacedLadder(preCancelBudget);
       if (pacingRefusal) return pacingRefusal;
@@ -1815,7 +1841,7 @@ const createOperatorActions = ({
         ? Math.max(preCancelAvailableQuote, parsedTotal, Number.isFinite(parsedHold) ? preCancelAvailableQuote + parsedHold : 0)
         : null;
       if (maxPreCancelQuote !== null && spendableQuote(maxPreCancelQuote) < minOrderSize) {
-        return { success: false, message: `Exchange ${quoteCurrency} balance ($${maxPreCancelQuote.toFixed(2)} total, $${preCancelAvailableQuote.toFixed(2)} available) below min order size ($${minOrderSize}) after fee headroom. Deposit more ${quoteCurrency} or lower Base Size.` };
+        return { success: false, message: `Exchange ${quoteCurrency} balance (${amounts.amount(maxPreCancelQuote)} total, ${amounts.amount(preCancelAvailableQuote)} available) below min order size (${amounts.limit(minOrderSize)}) after fee headroom. Deposit more ${quoteCurrency} or lower Base Size.` };
       }
       // Known before cancelling: never cancel a resting ladder for a share too small to rebuild.
       const pacingRefusal = maxPreCancelQuote === null ? null
@@ -1998,9 +2024,9 @@ const createOperatorActions = ({
     if (remainingBudget < minOrderSize) {
       if (hasExistingLadder) saveLiveState();
       if (cancelTimeSpend > 0) {
-        return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel ($${remainingBudget.toFixed(2)} left — $${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap, $${postCancelQuote.toFixed(2)} ${quoteCurrency} available). The old ladder was cancelled but not rebuilt — press Rebuild Ladder again if appropriate.` };
+        return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel (${amounts.amount(remainingBudget)} left — ${amounts.amount(config.maxUsdcDeployed - postCancelAllocated)} under the deployed cap, ${amounts.amount(postCancelQuote)}${amounts.code} available). The old ladder was cancelled but not rebuilt — press Rebuild Ladder again if appropriate.` };
       }
-      return { success: false, message: `Exchange ${quoteCurrency} balance ($${postCancelQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom, after cancelling the old ladder ($${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap). Deposit more ${quoteCurrency} or lower Base Size.` };
+      return { success: false, message: `Exchange ${quoteCurrency} balance (${amounts.amount(postCancelQuote)}) below min order size (${amounts.limit(minOrderSize)}) after fee headroom, after cancelling the old ladder (${amounts.amount(config.maxUsdcDeployed - postCancelAllocated)} under the deployed cap). Deposit more ${quoteCurrency} or lower Base Size.` };
     }
     // Checked before the cancel when the balance was known; an unknown balance
     // or a fill during the cancel can still leave too small a share here.
