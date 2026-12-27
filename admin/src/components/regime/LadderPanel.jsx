@@ -409,7 +409,7 @@ function LadderPanel({
               <div className="flex items-center gap-4 text-xs text-gray-300">
                 <span>{plural(ladderPreview.levelCount, "level")}</span>
                 {hasLadderLevels && <span>{formatPrice(ladderPreview.levels[0]?.price)} — {formatPrice(ladderPreview.levels[ladderPreview.levels.length - 1]?.price)}</span>}
-                <span title={`Max: ${formatMoney(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatMoney(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatMoney(ladderPreview.exchangeBalance)}` : ''}`}>Budget: {formatMoney(ladderPreview.totalBudget)}</span>
+                <span title={`Max: ${formatMoney(ladderPreview.maxUsdcDeployed)} − Allocated: ${formatMoney(ladderPreview.allocatedCapital)}${ladderPreview.exchangeBalance != null ? ` · Exchange available: ${formatMoney(ladderPreview.exchangeBalance)}` : ''}${ladderPreview.releasable > 0 ? ` + ${formatMoney(ladderPreview.releasable)} held by the orders this replaces` : ''}`}>Budget: {formatMoney(ladderPreview.totalBudget)}</span>
                 <span>Range: {ladderPreview.lowerBoundPct?.toFixed(1)}%</span>
               </div>
               {ladderPreview.trim && (

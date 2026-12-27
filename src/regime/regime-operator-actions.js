@@ -31,7 +31,7 @@ const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
-const { snapshotBody, spendableQuote, createQuoteBalanceReader } = require('./regime-pure-helpers');
+const { snapshotBody, spendableQuote, createQuoteBalanceReader, sumRestingBuyHolds } = require('./regime-pure-helpers');
 const { NO_CASH_PACING, levelLabel } = require('./aggressiveness-controller');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
@@ -1588,9 +1588,15 @@ const createOperatorActions = ({
     const quoteCurrency = getQuoteCurrency(productId);
     const quoteBalance = await readQuoteBalance(quoteCurrency);
     const exchangeBalance = quoteBalance ? (parseFloat(String(quoteBalance.available)) || 0) : null;
+    // A rebuild cancels this fund's resting buys before it sizes the new ladder,
+    // so the quote they hold counts too, never above a reported wallet total.
+    let releasable = 0;
     if (exchangeBalance !== null) {
       cashPacing.noteSpendable(spendableQuote(exchangeBalance));
-      remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance));
+      const total = parseFloat(String(quoteBalance.total));
+      const held = sumRestingBuyHolds(getOrderExecutor());
+      releasable = Number.isFinite(total) ? Math.max(0, Math.min(held, total - exchangeBalance)) : held;
+      remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance + releasable));
     }
 
     if (remainingBudget < (config.baseSizeUsdc || 50)) {
@@ -1635,6 +1641,7 @@ const createOperatorActions = ({
         totalBudget: ladder.totalBudget,
         allocatedCapital,
         exchangeBalance,
+        releasable,
         maxUsdcDeployed: config.maxUsdcDeployed,
         currentPrice: ctx.marketState.lastPrice,
         // The ATH the floor is measured from, so an empty preview can say which
