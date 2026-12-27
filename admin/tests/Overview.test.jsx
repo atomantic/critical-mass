@@ -234,7 +234,7 @@ describe('Overview realtime engine availability', () => {
     expect(getRealtimeClient().listeners('connect')).toHaveLength(0)
   })
 
-  it('rechecks a missed reopen once per visibility burst and cancels pending refreshes on unmount', async () => {
+  it('rechecks a hidden reopen once per visibility burst and cancels pending refreshes on unmount', async () => {
     vi.useFakeTimers()
     const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     const dispatchVisibilityChange = () => document.dispatchEvent(new Event('visibilitychange'))
@@ -247,9 +247,16 @@ describe('Overview realtime engine availability', () => {
     await act(async () => {})
     expect(screen.getByRole('heading', { name: 'Closed Funds' })).toBeTruthy()
 
-    act(dispatchVisibilityChange)
+    act(() => {
+      emit('regime:state', {
+        exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'active',
+      })
+      dispatchVisibilityChange()
+    })
     await advance()
+    // Reopen arrived while hidden; no HTTP fetch runs until the tab is visible again.
     expect(fetch).toHaveBeenCalledTimes(1)
+
     visibilityState.mockReturnValue('visible')
     await act(async () => {
       dispatchVisibilityChange()
@@ -260,14 +267,71 @@ describe('Overview realtime engine availability', () => {
     expect(screen.queryByRole('heading', { name: 'Closed Funds' })).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(2)
 
+    // Arm a throttled visibility refresh after a hidden close, then unmount before it fires.
+    visibilityState.mockReturnValue('hidden')
+    act(() => {
+      emit('regime:state', {
+        exchange: 'coinbase', pair: 'BTC-USDC', isRunning: false, isDryRun: false, lifecycle: 'closed',
+      })
+    })
+    visibilityState.mockReturnValue('visible')
     act(dispatchVisibilityChange)
     const removeListener = vi.spyOn(document, 'removeEventListener')
     view.unmount()
     expect(removeListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+    expect(getRealtimeClient().listeners('disconnect')).toHaveLength(0)
+    expect(getRealtimeClient().listeners('connect')).toHaveLength(0)
     await advance()
     dispatchVisibilityChange()
     await advance()
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('skips status reloads on repeated focus switches while the socket stays connected', async () => {
+    vi.useFakeTimers()
+    const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const dispatchVisibilityChange = () => document.dispatchEvent(new Event('visibilitychange'))
+    replyToApi.mockResolvedValue(statusResponse(status(100, 7)))
+    render(<Overview funds={funds} fundsLoaded />)
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    for (let i = 0; i < 3; i += 1) {
+      visibilityState.mockReturnValue('hidden')
+      act(dispatchVisibilityChange)
+      await act(async () => vi.advanceTimersByTimeAsync(2000))
+      visibilityState.mockReturnValue('visible')
+      await act(async () => { dispatchVisibilityChange() })
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('defers reconnect reconciliation while hidden and runs once when returning to visible', async () => {
+    vi.useFakeTimers()
+    const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const dispatchVisibilityChange = () => document.dispatchEvent(new Event('visibilitychange'))
+    replyToApi.mockResolvedValue(statusResponse(status(100, 7)))
+    render(<Overview funds={funds} fundsLoaded />)
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    visibilityState.mockReturnValue('hidden')
+    act(dispatchVisibilityChange)
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    await act(async () => { socket.reconnect() })
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    visibilityState.mockReturnValue('visible')
+    await act(async () => { dispatchVisibilityChange() })
+    expect(fetch).toHaveBeenCalledTimes(4)
+
+    // Subsequent clean focus switches do not refetch again.
+    visibilityState.mockReturnValue('hidden')
+    act(dispatchVisibilityChange)
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    visibilityState.mockReturnValue('visible')
+    await act(async () => { dispatchVisibilityChange() })
+    expect(fetch).toHaveBeenCalledTimes(4)
   })
 })
 
