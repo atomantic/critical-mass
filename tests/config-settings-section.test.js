@@ -247,14 +247,3 @@ describe('createSection update', () => {
     assert.deepEqual(state.config.global.backup, { includePriceCache: true });
   });
 });
-
-describe('clampToRule', () => {
-  it('clamps to the rule bounds and truncates integer rules', () => {
-    const rule = sections.backup.schema.maxBackups;
-    assert.equal(sections.clampToRule(rule, 100), 100);
-    assert.equal(sections.clampToRule(rule, 101), 101);
-    assert.equal(sections.clampToRule({ max: 100 }, 101), 100);
-    assert.equal(sections.clampToRule(rule, 0), 1);
-    assert.equal(sections.clampToRule(rule, 60.7), 60);
-  });
-});

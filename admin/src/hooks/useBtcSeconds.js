@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { apiGet } from '../utils/apiClient'
 import { freshness, mergeByT } from '../utils/btcSeconds.mjs'
+import { useVisibleInterval } from './useVisibleInterval'
 
 const CLOCK_INTERVAL_MS = 500
 const READ_TIMEOUT_MS = 10_000
@@ -66,32 +67,16 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
     },
   }), [])
 
-  useEffect(() => {
-    let timer
-    const updateClock = () => {
-      const now = performance.now()
-      const state = clockRef.current
-      state.clockAt = now
-      for (const listener of state.listeners) listener()
-      if (shouldCommitClock(state.data, state.committedAt, now, state.slotMs)) {
-        state.committedAt = now
-        setElapsedAt(now)
-      }
+  useVisibleInterval(() => {
+    const now = performance.now()
+    const state = clockRef.current
+    state.clockAt = now
+    for (const listener of state.listeners) listener()
+    if (shouldCommitClock(state.data, state.committedAt, now, state.slotMs)) {
+      state.committedAt = now
+      setElapsedAt(now)
     }
-    const onVisibility = () => {
-      clearInterval(timer)
-      if (document.visibilityState === 'hidden') return
-      updateClock()
-      // eslint-disable-next-line no-restricted-syntax -- UI-only timer, no network reads: feed-age clock
-      timer = setInterval(updateClock, CLOCK_INTERVAL_MS)
-    }
-    onVisibility()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [])
+  }, CLOCK_INTERVAL_MS)
 
   useEffect(() => {
     const socket = getRealtimeClient()

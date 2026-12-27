@@ -81,18 +81,6 @@ export const backup = {
   },
 }
 
-/**
- * Bring a typed number inside a numeric rule's bounds (and to an integer when
- * the rule asks for one), for inputs that clamp as the operator types.
- * @param {{ min?: number, max?: number, integer?: boolean }} rule
- * @param {number} value
- * @returns {number}
- */
-export const clampToRule = (rule, value) => {
-  const whole = rule.integer ? Math.trunc(value) : value
-  return Math.min(rule.max ?? Infinity, Math.max(rule.min ?? -Infinity, whole))
-}
-
 // Same "~1ms setInterval" clamp risk as BACKUP_INTERVAL_BOUNDS (#547): a
 // 60s floor keeps a bad pollIntervalMs from hammering every configured RSS
 // feed back-to-back, a 24h ceiling keeps it from effectively never running.
@@ -152,8 +140,8 @@ export const sentinel = (() => {
   return { defaults, schema }
 })()
 
-export const ARBITRAGE_VENUE_IDS = ['coinbase', 'gemini', 'cryptocom', 'kraken']
-export const ARBITRAGE_POLL_INTERVAL_BOUNDS = { min: 15_000, max: 3_600_000 }
+const ARBITRAGE_VENUE_IDS = ['coinbase', 'gemini', 'cryptocom', 'kraken']
+const ARBITRAGE_POLL_INTERVAL_BOUNDS = { min: 15_000, max: 3_600_000 }
 const ARBITRAGE_MAX_ALERTS_BOUNDS = { min: 1, max: 5000 }
 const currencyCode = /^[A-Z]{2,6}$/
 

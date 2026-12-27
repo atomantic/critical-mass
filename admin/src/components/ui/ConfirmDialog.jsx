@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import Button from './Button'
 import ModalDialog from './ModalDialog'
 
@@ -47,18 +48,24 @@ export default function ConfirmDialog({
   const base = id ?? autoId
   const titleId = `${base}-title`
   const descriptionId = `${base}-description`
+  const { isBusy, runLocked } = useMutationLocks()
+  const isConfirming = busy || isBusy('confirm')
+  const handleConfirm = () => {
+    if (busy || confirmDisabled) return
+    return runLocked('confirm', () => onConfirm?.())
+  }
   return (
-    <ModalDialog labelledBy={titleId} describedBy={descriptionId} dismissible={!busy} onClose={onClose}>
+    <ModalDialog labelledBy={titleId} describedBy={descriptionId} dismissible={!isConfirming} onClose={onClose}>
       <Title id={titleId} className={titleClassName}>{title}</Title>
       <div id={descriptionId} className={descriptionClassName}>{description}</div>
       {children}
       {error && <p role="alert" className={errorClassName}>{error}</p>}
       <div className={actionsClassName}>
-        <Button variant={cancelVariant} touchTarget={touchTarget} className={buttonClassName} onClick={onClose} disabled={busy} data-dialog-initial-focus>
+        <Button variant={cancelVariant} touchTarget={touchTarget} className={buttonClassName} onClick={onClose} disabled={isConfirming} data-dialog-initial-focus>
           {cancelLabel}
         </Button>
-        <Button variant={confirmVariant ?? VARIANT_BUTTON[variant] ?? 'destructive'} touchTarget={touchTarget} className={buttonClassName} onClick={onConfirm} disabled={busy || confirmDisabled}>
-          {busy ? (busyLabel ?? confirmLabel) : confirmLabel}
+        <Button variant={confirmVariant ?? VARIANT_BUTTON[variant] ?? 'destructive'} touchTarget={touchTarget} className={buttonClassName} onClick={handleConfirm} disabled={isConfirming || confirmDisabled}>
+          {isConfirming ? (busyLabel ?? confirmLabel) : confirmLabel}
         </Button>
         {extraActions}
       </div>

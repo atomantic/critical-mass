@@ -55,9 +55,13 @@ export function FormFieldset({
   const baseClass = variant === 'card'
     ? joinClasses('min-w-0 rounded-sm border [&>*:not(legend)]:clear-both', padding)
     : 'min-w-0 border-0 p-0'
-  const baseLegendClass = variant === 'card'
-    ? 'float-left w-full p-0 mb-2 text-xs font-medium'
-    : 'w-full p-0 text-sm font-medium text-gray-400'
+  const legendTokens = legendClassName.trim().split(/\s+/).filter(Boolean)
+  const isVisuallyHidden = legendTokens.includes('sr-only') && !legendTokens.some(token => token.endsWith('not-sr-only'))
+  const baseLegendClass = isVisuallyHidden
+    ? ''
+    : variant === 'card'
+      ? 'float-left w-full p-0 mb-2 text-xs font-medium'
+      : 'w-full p-0 text-sm font-medium text-gray-400'
   return (
     <fieldset className={joinClasses(baseClass, className)} {...fieldsetProps}>
       <legend className={joinClasses(baseLegendClass, legendClassName)}>{legend}</legend>

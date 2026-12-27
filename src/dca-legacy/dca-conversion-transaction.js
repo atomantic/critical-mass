@@ -341,7 +341,6 @@ const runDcaImportTransaction = ({ exchange, pair, kind, sourceOrders, stage, va
 module.exports = {
   JOURNAL_FILENAME,
   STAGING_PREFIX,
-  TARGET_FILES,
   hasPendingDcaImport,
   recoverDcaImport,
   runDcaImportTransaction,
