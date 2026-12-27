@@ -11,7 +11,7 @@ const COLORS = {
 export default function StatCard({ label, value, subtext, color = 'gray' }) {
   return (
     <div className={`p-2 rounded-lg border min-w-0 overflow-hidden ${COLORS[color] ?? COLORS.gray}`}>
-      <div className="text-xs text-gray-400 truncate">{label}</div>
+      <div className="text-xs text-gray-400 break-words">{label}</div>
       <div className="text-sm sm:text-base font-bold truncate">{value ?? '---'}</div>
       {subtext && <div className="text-xs text-gray-400 overflow-hidden">{subtext}</div>}
     </div>
