@@ -419,7 +419,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
   })
 
   it('renders NotificationsConfig refresh warning banner with role="alert" and event groups as fieldsets', async () => {
-    const realtime = fakeRealtime({ shared: true })
+    fakeRealtime({ shared: true })
     let fail = false
     mockApi({
       'GET /api/notifications/config': () => fail
@@ -439,7 +439,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
     expect(criticalGroup.tagName).toBe('FIELDSET')
 
     fail = true
-    await act(async () => { realtime.reconnect() })
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Settings may be out of date')
     expect(within(alert).getByRole('button', { name: 'Refresh' })).toBeTruthy()

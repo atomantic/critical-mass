@@ -20,6 +20,7 @@ export function useOwnedResource(source, {
   rooms,
   filter,
   minIntervalMs,
+  refreshOnFocus,
 } = {}) {
   const owner = useMemo(createRequestOwner, [key])
   const [snapshot, setSnapshot] = useState(null)
@@ -65,7 +66,7 @@ export function useOwnedResource(source, {
     if (enabled) reload()
   }, [enabled, reload, refreshKey])
   useRealtimeRefresh({
-    events, rooms, filter, minIntervalMs,
+    events, rooms, filter, minIntervalMs, refreshOnFocus,
     enabled: enabled && Boolean(events?.length || rooms?.length),
     onRefresh: reload,
   })

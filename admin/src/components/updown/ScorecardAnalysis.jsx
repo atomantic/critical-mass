@@ -69,6 +69,7 @@ export default function ScorecardAnalysis() {
     events: ['updown:signal', 'updown:scorecard'],
     rooms: ['updown'],
     minIntervalMs: 30000,
+    refreshOnFocus: false,
     errorMessage: 'Could not load scorecard analysis.',
   })
   const s = data?.summary

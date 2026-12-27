@@ -95,17 +95,17 @@ it('coalesces reconnect and visibility refreshes within the same interval', asyn
   expect(onRefresh).toHaveBeenCalledTimes(2)
 })
 
-it('reconciles on socket reconnect while visible, skips clean focus switches, and stops when disabled', async () => {
+it('reconciles on socket reconnect and when the tab becomes visible by default, and not while disabled', async () => {
   const { realtime, view, onRefresh } = await mount({ events: ['a:changed'] })
   await act(async () => { reconnectRealtimeClient() })
   expect(onRefresh).toHaveBeenCalledOnce()
   makeHidden()
   makeVisible()
-  expect(onRefresh).toHaveBeenCalledOnce()
+  expect(onRefresh).toHaveBeenCalledTimes(2)
   view.rerender(<Probe events={['a:changed']} enabled={false} onRefresh={onRefresh} />)
   await act(async () => { reconnectRealtimeClient() })
   realtime.emit('a:changed')
-  expect(onRefresh).toHaveBeenCalledOnce()
+  expect(onRefresh).toHaveBeenCalledTimes(2)
   expectNoListeners('a:changed')
 })
 
@@ -113,6 +113,7 @@ it('defers matching events while hidden and coalesces them into one refresh on v
   const { realtime, onRefresh } = await mount({
     events: ['a:changed'],
     filter: p => p.pair === 'X',
+    refreshOnFocus: false,
   })
   makeHidden()
   // Filtered-out events while hidden must not mark the hook dirty.
@@ -135,8 +136,18 @@ it('defers matching events while hidden and coalesces them into one refresh on v
   expect(onRefresh).toHaveBeenCalledOnce()
 })
 
-it('defers reconnects while hidden and catches up on visible when dirty or disconnected', async () => {
+it('defers hidden events even with default refreshOnFocus enabled', async () => {
   const { realtime, onRefresh } = await mount({ events: ['a:changed'] })
+  makeHidden()
+  realtime.emit('a:changed')
+  realtime.emit('a:changed')
+  expect(onRefresh).not.toHaveBeenCalled()
+  makeVisible()
+  expect(onRefresh).toHaveBeenCalledOnce()
+})
+
+it('defers reconnects while hidden and catches up on visible when dirty or disconnected', async () => {
+  const { realtime, onRefresh } = await mount({ events: ['a:changed'], refreshOnFocus: false })
   makeHidden()
   await act(async () => { reconnectRealtimeClient() })
   expect(onRefresh).not.toHaveBeenCalled()
@@ -153,7 +164,7 @@ it('defers reconnects while hidden and catches up on visible when dirty or disco
 })
 
 it('cancels a pending throttle timer when hidden and flushes once when visible again', async () => {
-  const { realtime, onRefresh } = await mount({ events: ['a:changed'], minIntervalMs: 1000 })
+  const { realtime, onRefresh } = await mount({ events: ['a:changed'], minIntervalMs: 1000, refreshOnFocus: false })
   realtime.emit('a:changed')
   expect(onRefresh).not.toHaveBeenCalled()
 

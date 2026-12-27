@@ -17,6 +17,7 @@ export default function useUpDip(enabled) {
     rooms: ['updown'],
     enabled,
     minIntervalMs: 5000,
+    refreshOnFocus: false,
   })
 
   return { data, error, load: reload }

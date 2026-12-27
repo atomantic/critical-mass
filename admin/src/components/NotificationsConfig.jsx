@@ -68,6 +68,7 @@ function NotificationsConfig() {
   } = useOwnedResource('/api/notifications/stats', {
     events: ['notifications:stats'],
     minIntervalMs: 5000,
+    refreshOnFocus: false,
     errorMessage: 'Failed to load notification statistics',
   })
   // A save adopts the server's answer (setData), which also drops any read

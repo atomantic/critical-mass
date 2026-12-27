@@ -8,13 +8,24 @@ import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
  * `minIntervalMs`, with a trailing run so the last change is never dropped)
  * and when the socket reconnects while visible. While the tab is hidden,
  * matching events and disconnects/reconnects mark the hook dirty and skip
- * `onRefresh`; returning to visible runs one coalesced catch-up only when
- * dirty or when the socket is disconnected. All triggers share the interval.
- * The caller owns the first read; `rooms` are subscribed for the hook's
- * lifetime. An optional `filter(payload)` drops events for other funds.
- * Callbacks are read through refs, so only the lists restart it.
+ * `onRefresh`; returning to visible runs one coalesced catch-up. By default
+ * (`refreshOnFocus = true`), returning to visible always refreshes so callers
+ * without complete event coverage (such as settings pages) stay fresh across
+ * tabs. Callers with complete event coverage can pass `refreshOnFocus: false`
+ * to skip clean focus switches unless dirty or disconnected. All triggers share
+ * the interval. The caller owns the first read; `rooms` are subscribed for the
+ * hook's lifetime. An optional `filter(payload)` drops events for other funds.
+ * Callbacks are read through refs, so only the lists and options restart it.
  */
-function useRealtimeRefresh({ events = [], rooms = [], enabled = true, minIntervalMs = 0, filter, onRefresh }) {
+function useRealtimeRefresh({
+  events = [],
+  rooms = [],
+  enabled = true,
+  minIntervalMs = 0,
+  refreshOnFocus = true,
+  filter,
+  onRefresh,
+}) {
   const refreshRef = useRef(onRefresh)
   const filterRef = useRef(filter)
   refreshRef.current = onRefresh
@@ -68,7 +79,7 @@ function useRealtimeRefresh({ events = [], rooms = [], enabled = true, minInterv
         if (timer) markDirty()
         return
       }
-      if (document.visibilityState === 'visible' && (dirty || !socket.connected)) {
+      if (document.visibilityState === 'visible' && (refreshOnFocus || dirty || !socket.connected)) {
         schedule()
       }
     }
@@ -85,7 +96,7 @@ function useRealtimeRefresh({ events = [], rooms = [], enabled = true, minInterv
       stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [eventKey, roomKey, enabled, minIntervalMs])
+  }, [eventKey, roomKey, enabled, minIntervalMs, refreshOnFocus])
 }
 
 export default useRealtimeRefresh

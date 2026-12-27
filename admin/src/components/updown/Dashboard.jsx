@@ -153,6 +153,7 @@ export default function UpDownDashboard() {
     events: ['updown:signal', 'updown:scorecard', 'updown:state', 'updown:changed'],
     rooms: ['updown'],
     minIntervalMs: 2000,
+    refreshOnFocus: false,
     errorMessage: 'Could not load UpDown status.',
     onData: data => {
       // Seed signal annotations from backend history on first load.

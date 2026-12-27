@@ -27,11 +27,10 @@ const change = (label, value) => fireEvent.change(input(label), { target: { valu
 const locked = label => input(label).matches(':disabled')
 const toast = text => screen.getByText(text).closest('[role="alert"]')
 const configReads = calls => calls.filter(request => request.method === 'GET' && new URL(request.url).pathname === '/api/notifications/config').length
-// Returning to the tab after a hidden reconnect re-reads the notification settings.
-const showTab = (realtime) => {
+// Showing the tab again re-reads the notification settings while connected.
+const showTab = () => {
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   document.dispatchEvent(new Event('visibilitychange'))
-  realtime.reconnect()
   visibility.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   visibility.mockRestore()
@@ -39,9 +38,8 @@ const showTab = (realtime) => {
 
 async function mount(Page, initialRoutes = {}) {
   let routes
-  let realtime = null
   if (Page === NotificationsConfig) {
-    realtime = fakeRealtime({ shared: true })
+    fakeRealtime({ shared: true })
     routes = { [readNotifications]: notificationConfig, 'GET /api/notifications/stats': {} }
   } else {
     routes = { [readBackups]: backupList() }
@@ -49,7 +47,7 @@ async function mount(Page, initialRoutes = {}) {
   Object.assign(routes, initialRoutes)
   const api = mockApi(routes)
   await act(async () => { render(<Page />) })
-  return { routes, calls: api.calls, realtime }
+  return { routes, calls: api.calls }
 }
 
 for (const [Page, writeRoute, label, save, _before, after, edited] of [
@@ -121,10 +119,26 @@ describe('notification save adoption and token ownership', () => {
     expect((await calls.find(request => request.method === 'PUT').json()).telegram.botToken).toBe('synthetic-new-token')
   })
 
+  it('refreshes notification config on clean tab focus while connected to pick up cross-tab edits', async () => {
+    const { routes, calls } = await mount(NotificationsConfig)
+    expect(configReads(calls)).toBe(1)
+    expect(input('Batch Window').value).toBe('5')
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    routes[readNotifications] = { ...notificationConfig, rateLimitMs: 8000 }
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    visibility.mockRestore()
+
+    expect(configReads(calls)).toBe(2)
+    expect(input('Batch Window').value).toBe('8')
+  })
+
   it('keeps the page and unsaved edits on screen when a refresh fails', async () => {
-    const { routes, realtime } = await mount(NotificationsConfig)
+    const { routes } = await mount(NotificationsConfig)
     routes[readNotifications] = new Response(null, { status: 503 })
-    await act(async () => { showTab(realtime) })
+    await act(async () => { showTab() })
     expect(input('Batch Window').value).toBe('5')
     expect(screen.getByText(/Settings may be out of date: Failed to load notifications config \(HTTP 503\)/)).toBeTruthy()
     const read = Promise.withResolvers()
@@ -139,18 +153,18 @@ describe('notification save adoption and token ownership', () => {
   })
 
   it('shows a network refresh failure inline', async () => {
-    const { routes, realtime } = await mount(NotificationsConfig)
+    const { routes } = await mount(NotificationsConfig)
     routes[readNotifications] = () => { throw new Error('Synthetic refresh failure') }
-    await act(async () => { showTab(realtime) })
+    await act(async () => { showTab() })
     expect(locked('Batch Window')).toBe(false)
     expect(screen.getByText(/Settings may be out of date: Synthetic refresh failure/)).toBeTruthy()
   })
 
   it('ignores an older read that answers after a newer save and never sends a stored mask', async () => {
-    const { routes, calls, realtime } = await mount(NotificationsConfig)
+    const { routes, calls } = await mount(NotificationsConfig)
     const stale = Promise.withResolvers()
     routes[readNotifications] = () => stale.promise
-    await act(async () => { showTab(realtime) })
+    await act(async () => { showTab() })
     change('Batch Window', '6')
     fireEvent.blur(input('Batch Window'))
     routes[writeNotifications] = saved({ rateLimitMs: 6000 })
