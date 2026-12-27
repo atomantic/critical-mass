@@ -210,6 +210,9 @@ it('preserves PositionTracker in-flight save guard across tab switches', async (
   renderDashboard()
   const entryInput = await screen.findByLabelText('Entry Price ($)')
   const positionCard = entryInput.closest('.bg-gray-800')
+  // The tracker fills itself from the saved position in an effect after the field appears;
+  // wait for that before editing so the late fill cannot overwrite the typed value.
+  await waitFor(() => expect(entryInput.value).toBe('97000'))
   fireEvent.change(entryInput, { target: { value: '99100' } })
   fireEvent.click(within(positionCard).getByRole('button', { name: 'Save' }))
 
