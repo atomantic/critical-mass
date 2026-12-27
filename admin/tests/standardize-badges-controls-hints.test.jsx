@@ -207,30 +207,44 @@ describe('TpEditDialog inline validation and Enter key guards', () => {
     return <TpEditDialog tp={tp} setTp={setTp} busy={busy} onSubmit={onSubmit} />
   }
 
-  it('shows inline validation and blocks Enter in percentage mode when out of range', () => {
+  it('preserves positive finite percentage targets while showing inline validation and blocking Enter when invalid or busy', () => {
     const onSubmit = vi.fn()
-    render(<Harness initial={{ bodyLabel: 'abcd', mode: 'pct', inputValue: '2', priceValue: '102', avgPrice: 100 }} onSubmit={onSubmit} />)
+    const { rerender } = render(
+      <Harness initial={{ bodyLabel: 'abcd', mode: 'pct', inputValue: '2', priceValue: '102', avgPrice: 100 }} onSubmit={onSubmit} />,
+    )
 
     const input = screen.getByLabelText('Take-profit % above avg cost')
     const submitBtn = screen.getByRole('button', { name: 'Set TP%' })
 
-    fireEvent.change(input, { target: { value: '0' } })
-    expect(submitBtn.disabled).toBe(true)
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByText('Enter a percentage between 0.01% and 50%.')).toBeTruthy()
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(input.getAttribute('min')).toBe('0')
+    expect(input.getAttribute('max')).toBeNull()
+    expect(input.getAttribute('step')).toBe('any')
+
+    for (const invalidValue of ['0', '-5', '']) {
+      fireEvent.change(input, { target: { value: invalidValue } })
+      expect(submitBtn.disabled).toBe(true)
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByText('Enter a percentage greater than 0.')).toBeTruthy()
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(onSubmit).not.toHaveBeenCalled()
+    }
+
+    fireEvent.change(input, { target: { value: '0.005' } })
+    expect(submitBtn.disabled).toBe(false)
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByText('Enter a percentage greater than 0.')).toBeNull()
 
     fireEvent.change(input, { target: { value: '75' } })
-    expect(submitBtn.disabled).toBe(true)
-    fireEvent.keyDown(input, { key: 'Enter' })
-    expect(onSubmit).not.toHaveBeenCalled()
-
-    fireEvent.change(input, { target: { value: '3.5' } })
     expect(submitBtn.disabled).toBe(false)
-    expect(screen.queryByText('Enter a percentage between 0.01% and 50%.')).toBeNull()
+    expect(screen.getByText('= $175.00')).toBeTruthy()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('pct')
+
+    rerender(
+      <Harness initial={{ bodyLabel: 'abcd', mode: 'pct', inputValue: '75', priceValue: '175', avgPrice: 100 }} busy onSubmit={onSubmit} />,
+    )
+    fireEvent.keyDown(within(screen.getByRole('dialog')).getByLabelText('Take-profit % above avg cost'), { key: 'Enter' })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 
   it('shows inline validation and blocks Enter in limit price mode when at or below avg cost or busy', () => {

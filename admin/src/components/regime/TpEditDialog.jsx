@@ -16,9 +16,9 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
   if (!tp) return null
   const close = () => setTp(null)
   const pctVal = parseFloat(tp.inputValue)
-  const pctInvalid = !tp.inputValue || !Number.isFinite(pctVal) || pctVal < 0.01 || pctVal > 50
+  const pctInvalid = !tp.inputValue || !Number.isFinite(pctVal) || pctVal <= 0
   const pctDisabled = busy || pctInvalid
-  const pctError = pctInvalid ? 'Enter a percentage between 0.01% and 50%.' : ''
+  const pctError = pctInvalid ? 'Enter a percentage greater than 0.' : ''
 
   const minPrice = tp.avgPrice || 0
   const priceVal = parseFloat(tp.priceValue)
@@ -64,9 +64,8 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
             <input
               id="tp-edit-pct-input"
               type="number"
-              step="0.01"
-              min="0.01"
-              max="50"
+              step="any"
+              min="0"
               aria-invalid={pctInvalid || undefined}
               aria-describedby={pctInvalid ? 'tp-edit-pct-error' : undefined}
               className={`${inputClassName('standard')} flex-1 font-mono`}
