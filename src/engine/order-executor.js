@@ -38,7 +38,7 @@ const { isAuthDeniedError } = require('./health-monitor');
  * A ladder rung whose reconciled placement threw. `pending` is true when the
  * throw itself signals an unresolved outcome; otherwise it is an ordinary
  * failure the next tick may retry.
- * @typedef {{success: false, pending: boolean, errorMessage: string}} LadderPlacementThrow
+ * @typedef {{success: false, pending: boolean, abortedBeforeDispatch?: undefined, errorMessage: string}} LadderPlacementThrow
  */
 
 /**
@@ -1418,6 +1418,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         // #226 follow-up) instead of treating a network error as a clean
         // failure — a real ladder entry may have reached the exchange despite it.
         const clientOrderId = newClientOrderId();
+        let abortedByAdmission = false;
         const result = await placeWithUnknownReconcile(
           adapter,
           productId,
@@ -1425,6 +1426,20 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           {
             ...intentFor('ladder_entry', 'buy', { price: level.price, size: level.assetQty, sizeUsdc: level.sizeUsdc, ladderIndex: level.index, clientOrderId }),
             deferIntentClear: true,
+            canDispatch: () => {
+              if (halted) return false;
+              if (options.isAdmitted && !options.isAdmitted()) {
+                abortedByAdmission = true;
+                notAdmitted = true;
+                halted = true;
+                return false;
+              }
+              return true;
+            },
+            onPending: (reason) => {
+              halted = true;
+              if (pendingError === null) pendingError = reason || 'placement unresolved';
+            },
             onAccepted: async ({ orderId }) => {
               const { price, sizeUsdc, assetQty, index: ladderIndex } = level;
               const placedAt = Date.now();
@@ -1450,6 +1465,18 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
           });
           return { success: false, pending: unresolved, errorMessage: err.message };
         });
+
+        // A worker waiting on the durable intent lock/write may observe that
+        // admission closed or a sibling worker halted the pool before its POST
+        // was submitted. Its unsubmitted intent was already retired; do not
+        // count the refused rung as a placement failure.
+        if (result.abortedBeforeDispatch) {
+          logger.info(`🚦 [${exchange}] Ladder halted before level ${level.index} — ${abortedByAdmission || notAdmitted ? ENTRY_NOT_ADMITTED : 'placement unresolved'}`, {
+            ladderIndex: level.index,
+            placed: acceptedSlots.filter(Boolean).length,
+          });
+          return;
+        }
 
         // Stop dispatching new rungs immediately on an unresolved placement:
         // every later rung would be refused by place-with-reconcile anyway, and

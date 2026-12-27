@@ -138,13 +138,27 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     const levels = makeLevels(12);
     let inFlight = 0;
     let maxInFlight = 0;
+    let waveReleased = false;
+    /** @type {() => void} */
+    let releaseWave = () => {};
+    const firstWaveReady = new Promise((resolve) => {
+      releaseWave = () => resolve(undefined);
+    });
     const openBook = [];
     const adapter = exchangeAdapterFixture({
       name: EXCHANGE,
       placeLimitBuy: async (_productId, _qty, price) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise(resolve => setTimeout(resolve, 10));
+        if (inFlight >= 3 && !waveReleased) {
+          waveReleased = true;
+          releaseWave();
+        }
+        if (!waveReleased) {
+          await Promise.race([firstWaveReady, new Promise(resolve => setTimeout(resolve, 200))]);
+        } else {
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
         inFlight--;
         const orderId = `ord-${price}`;
         openBook.push({ orderId, status: 'OPEN' });
@@ -318,6 +332,149 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     assert.equal(result.orders.length, dispatched, 'all in-flight accepted rungs must be recorded');
     assert.equal(executor.getPendingCounts().ladderEntries, dispatched);
     assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), []);
+  });
+
+  it('does not dispatch queued workers waiting on the intent journal when admission closes on the first POST, retiring only unsubmitted intents', async () => {
+    const levels = makeLevels(4);
+    let admitted = true;
+    /** @type {Array<{price: number, admitted: boolean}>} */
+    const invocations = [];
+    const openBook = [];
+
+    const adapter = exchangeAdapterFixture({
+      name: EXCHANGE,
+      placeLimitBuy: async (_productId, _qty, price) => {
+        invocations.push({ price, admitted });
+        admitted = false;
+        const orderId = `ord-${price}`;
+        openBook.push({ orderId, status: 'OPEN' });
+        return { success: true, orderId };
+      },
+      getOpenOrders: async () => openBook,
+    });
+
+    const executor = createOrderExecutor(EXCHANGE, executorConfig, adapter, PRODUCT, {}, PAIR);
+    const result = await executor.placeLadderOrders(levels, {
+      concurrency: 4,
+      isAdmitted: () => admitted,
+    });
+
+    assert.deepEqual(
+      invocations,
+      [{ price: levels[0].price, admitted: true }],
+      `expected zero POSTs after admission closed, got ${JSON.stringify(invocations)}`,
+    );
+    assert.equal(result.notAdmitted, true);
+    assert.equal(result.failedCount, 0, 'refused rungs must not be counted as placement failures');
+    assert.equal(result.orders.length, 1, 'already-dispatched first rung must stay tracked');
+    assert.equal(result.orders[0].price, levels[0].price);
+    assert.equal(executor.getPendingCounts().ladderEntries, 1);
+    assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), [], 'unsubmitted and accepted intents must all be retired');
+  });
+
+  it('retires only unsubmitted queued intents while keeping an in-flight first POST intent intact until batch commit', async () => {
+    const levels = makeLevels(4);
+    let admitted = true;
+    /** @type {Array<{price: number, admitted: boolean}>} */
+    const invocations = [];
+    /** @type {() => void} */
+    let releaseFirstPost = () => {};
+    const firstPostStarted = new Promise((resolve) => {
+      releaseFirstPost = () => resolve(undefined);
+    });
+    /** @type {() => void} */
+    let finishFirstPost = () => {};
+    const firstPostGate = new Promise((resolve) => {
+      finishFirstPost = () => resolve(undefined);
+    });
+    const openBook = [];
+
+    const adapter = exchangeAdapterFixture({
+      name: EXCHANGE,
+      placeLimitBuy: async (_productId, _qty, price) => {
+        invocations.push({ price, admitted });
+        admitted = false;
+        releaseFirstPost();
+        await firstPostGate;
+        const orderId = `ord-${price}`;
+        openBook.push({ orderId, status: 'OPEN' });
+        return { success: true, orderId };
+      },
+      getOpenOrders: async () => openBook,
+    });
+
+    const executor = createOrderExecutor(EXCHANGE, executorConfig, adapter, PRODUCT, {}, PAIR);
+    const { opts, positionState, getSaveCalls } = makeCommitOpts(executor, levels, {
+      isAdmitted: () => admitted,
+    });
+    const origPlace = executor.placeLadderOrders;
+    opts.orderExecutor = {
+      placeLadderOrders: (lvls, placeOpts) => origPlace(lvls, { ...placeOpts, concurrency: 4 }),
+    };
+
+    const runPromise = placeAndCommitLadder(opts);
+    await firstPostStarted;
+    // Wait long enough for the 3 queued workers to finish their journal lock/write
+    // and retire their unsubmitted intents while worker 0 is still in flight.
+    await new Promise(resolve => setTimeout(resolve, 40));
+
+    const intentsWhileInFlight = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
+    assert.equal(intentsWhileInFlight.length, 1, 'only the in-flight first worker intent may remain while queued workers abort');
+    assert.equal(intentsWhileInFlight[0].price, levels[0].price);
+
+    finishFirstPost();
+    const outcome = await runPromise;
+
+    assert.deepEqual(invocations, [{ price: levels[0].price, admitted: true }]);
+    assert.equal(outcome.status, 'placed');
+    assert.equal(outcome.result.notAdmitted, true);
+    assert.equal(outcome.result.failedCount, 0);
+    assert.equal(outcome.result.orders.length, 1);
+    assert.equal(positionState.pendingLadderOrders.length, 1);
+    assert.equal(getSaveCalls(), 1);
+    assert.deepEqual(placementIntents.loadPlacementIntents(EXCHANGE, PAIR), []);
+  });
+
+  it('halts queued workers waiting on the intent journal when an earlier worker hits pending: true, with no subsequent exchange calls', async () => {
+    const levels = makeLevels(4);
+    /** @type {number[]} */
+    const dispatchedPrices = [];
+
+    const adapter = exchangeAdapterFixture({
+      name: EXCHANGE,
+      placeLimitBuy: async (_productId, _qty, price) => {
+        dispatchedPrices.push(price);
+        throw Object.assign(new Error('ETIMEDOUT'), {
+          status: 'unknown',
+          unknownOutcome: true,
+          clientOrderId: `coid-halt-${price}`,
+        });
+      },
+      findOrderByClientOrderId: async () => {
+        throw new Error('lookup unavailable');
+      },
+      getOpenOrders: async () => [],
+    });
+
+    const executor = createOrderExecutor(EXCHANGE, executorConfig, adapter, PRODUCT, {}, PAIR);
+    const result = await executor.placeLadderOrders(levels, {
+      concurrency: 4,
+      isAdmitted: () => true,
+    });
+
+    assert.deepEqual(
+      dispatchedPrices,
+      [levels[0].price],
+      `queued workers waiting on journal must not dispatch after unresolved halt, got ${JSON.stringify(dispatchedPrices)}`,
+    );
+    assert.equal(result.pending, true);
+    assert.equal(result.notAdmitted, undefined, 'unresolved halt must not report notAdmitted when admission stayed open');
+    assert.equal(result.orders.length, 0);
+    assert.equal(result.failedCount, levels.length);
+    const persisted = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
+    assert.equal(persisted.length, 1, 'only the unresolved worker intent may remain on disk');
+    assert.equal(persisted[0].status, 'unresolved');
+    assert.equal(persisted[0].price, levels[0].price);
   });
 
   it('halts unclaimed rungs when a worker hits pending: true while still committing in-flight accepted rungs', async () => {
