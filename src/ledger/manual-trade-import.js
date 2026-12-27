@@ -1218,7 +1218,7 @@ const createManualTradeImporter = ({
     const { buyOrderId } = trade;
     // A fresh copy every attempt: the engine mutates the body it accepts, and
     // the stored payload must stay exactly what the intent recorded.
-    const body = JSON.parse(JSON.stringify(trade.bodyIntent.body));
+    const body = structuredClone(trade.bodyIntent.body);
 
     if (injectBody) {
       const injectResult = await injectBody(body);
