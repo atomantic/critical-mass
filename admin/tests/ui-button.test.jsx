@@ -19,6 +19,22 @@ it('Button applies variant colours, touch targets and defaults to type=button', 
   expect(b.className).not.toContain('focus-visible:outline-')
 })
 
+it('Button outlines the pressed state with an inset ring so selection does not rely on fill colour', () => {
+  render(<>
+    <Button aria-pressed={true}>On</Button>
+    <Button aria-pressed={false}>Off</Button>
+    <Button>Plain</Button>
+    <Button size="inline" aria-pressed={true}>Inline</Button>
+  </>)
+  const on = screen.getByRole('button', { name: 'On' })
+  expect(on.className).toContain('aria-pressed:ring-2')
+  expect(on.className).toContain('aria-pressed:ring-inset')
+  expect(on.className).toContain('aria-pressed:ring-current')
+  expect(screen.getByRole('button', { name: 'Inline' }).className).toContain('aria-pressed:ring-current')
+  expect(screen.getByRole('button', { name: 'Off' }).className).toContain('aria-pressed:ring-current')
+  expect(screen.getByRole('button', { name: 'Plain' }).className).toContain('aria-pressed:ring-current')
+})
+
 it('Button supports the secondary variant and extra classes', () => {
   render(<Button variant="secondary" className="ml-2">X</Button>)
   const b = screen.getByRole('button', { name: 'X' })
