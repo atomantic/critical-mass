@@ -163,7 +163,12 @@ function BackupRestore() {
         : null
 
   const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
-  const { data: compatibility, loading: compatibilityLoading, error: compatibilityError } = useOwnedResource(async options => {
+  const {
+    data: compatibility,
+    loading: compatibilityLoading,
+    error: compatibilityError,
+    reload: reloadCompatibility,
+  } = useOwnedResource(async options => {
     const result = await apiGet(compatibilityUrl, options)
     return { ...result, ok: result.ok && result.data?.success }
   }, { key: compatibilityUrl, enabled: Boolean(restoreTarget), errorMessage: 'Request failed' })
@@ -555,7 +560,24 @@ function BackupRestore() {
           onRestore={handleRestore}
         >
           {compatibilityLoading && <LoadingState as="p" message="Checking archive compatibility…" />}
-          {compatibilityError && !compatibilityLoading && <StatusAlert tone="error" variant="inline">Could not check archive compatibility: {compatibilityError}. Reopen this dialog to retry.</StatusAlert>}
+          {compatibilityError && !compatibilityLoading && (
+            <StatusAlert
+              tone="error"
+              variant="inline"
+              action={
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  touchTarget="always"
+                  onClick={reloadCompatibility}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              Could not check archive compatibility: {compatibilityError}.
+            </StatusAlert>
+          )}
           {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
           {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
