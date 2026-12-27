@@ -527,11 +527,18 @@ describe('regime manual-trade IPC', () => {
   it('deletes a dismissed trade inside the stopped-fund write fence', async () => {
     const actions = [];
     const trade = { id: 'trade-1', status: 'dismissed', tradeType: 'sell' };
-    const removeTrade = mock.fn();
+    let inFence = false;
+    const removedInFence = [];
+    const removeTrade = mock.fn(() => { removedInFence.push(inFence); });
     const stoppedFundWrites = {
       run: mock.fn(async (_exchange, _pair, action, write) => {
         actions.push(action);
-        return write();
+        inFence = true;
+        try {
+          return await write();
+        } finally {
+          inFence = false;
+        }
       }),
     };
     const call = register({
@@ -546,6 +553,7 @@ describe('regime manual-trade IPC', () => {
     assert.deepEqual(actions, ['manual trade delete']);
     assert.deepEqual(argsOf(stoppedFundWrites.run).map((args) => args.slice(0, 3)), [[EXCHANGE, PAIR, 'manual trade delete']]);
     assert.deepEqual(argsOf(removeTrade), [['trade-1']]);
+    assert.deepEqual(removedInFence, [true]);
   });
 
   it('reports a failed manual trade delete as success false with the error', async () => {
