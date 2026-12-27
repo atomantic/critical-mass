@@ -12,7 +12,7 @@ const {
 describe('isTailscaleIpv4', () => {
   it('accepts CGNAT 100.64/10', () => {
     assert.equal(isTailscaleIpv4('100.64.0.1'), true)
-    assert.equal(isTailscaleIpv4('100.64.0.10'), true)
+    assert.equal(isTailscaleIpv4('100.101.102.103'), true)
     assert.equal(isTailscaleIpv4('100.127.255.255'), true)
   })
 
