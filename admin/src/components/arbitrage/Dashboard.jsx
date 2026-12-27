@@ -15,12 +15,14 @@ import ToggleSwitch from '../ui/ToggleSwitch'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
+import InfoTooltip from '../ui/InfoTooltip'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useId } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
 import { formatDurationBound, parseStrictNumber, validateFields, validateNumericField } from '../../utils/formValidation.mjs'
@@ -183,7 +185,11 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
-      {status.enabled && status.ok === false && <StatusAlert tone="error" variant="inline" className="text-sm">Unavailable: {status.error}</StatusAlert>}
+      {status.enabled && status.ok === false && (
+        <StatusAlert tone="error" variant="inline" className="text-sm">
+          Unavailable: {formatOperatorErrorText(status.error, { exchange: status.id }) || 'Unable to reach venue'}
+        </StatusAlert>
+      )}
       {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
       {analysis && (
         <>
@@ -192,11 +198,59 @@ function VenueCard({ venue, status, alertBps }) {
               <thead>
                 <tr className="text-left text-gray-400 border-b border-gray-700">
                   <th scope="col" className="py-1 pr-3 font-normal">Pair</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best ask, in the pair's quote currency: what a market buy pays first">Market buy (ask)</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best bid, in the pair's quote currency: what a market sell gets first">Market sell (bid)</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="(ask - bid) / mid">Spread</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title={`Size available at the best price, in ${home}`}>Size at buy / sell</th>
-                  <th scope="col" className="py-1 pr-3 font-normal text-right" title="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg.">Exec. edge</th>
+                  <th scope="col" aria-labelledby={`${headingId}-ask`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-ask`}>Market buy (ask)</span>
+                      <InfoTooltip
+                        tip="Best ask, in the pair's quote currency: what a market buy pays first"
+                        label="Market buy (ask) details"
+                        width="w-72"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
+                  <th scope="col" aria-labelledby={`${headingId}-bid`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-bid`}>Market sell (bid)</span>
+                      <InfoTooltip
+                        tip="Best bid, in the pair's quote currency: what a market sell gets first"
+                        label="Market sell (bid) details"
+                        width="w-72"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
+                  <th scope="col" aria-labelledby={`${headingId}-spread`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-spread`}>Spread</span>
+                      <InfoTooltip
+                        tip="(ask - bid) / mid"
+                        label="Spread details"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
+                  <th scope="col" aria-labelledby={`${headingId}-size`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-size`}>Size at buy / sell</span>
+                      <InfoTooltip
+                        tip={`Size available at the best price, in ${home}`}
+                        label="Size at buy / sell details"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
+                  <th scope="col" aria-labelledby={`${headingId}-edge`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-edge`}>Exec. edge</span>
+                      <InfoTooltip
+                        tip="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg."
+                        label="Exec. edge details"
+                        width="w-72"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
                   <th scope="col" className="py-1 font-normal">Conversion</th>
                 </tr>
               </thead>
@@ -208,14 +262,17 @@ function VenueCard({ venue, status, alertBps }) {
                       <td className="py-1 pr-3 text-white whitespace-nowrap">
                         {p.pair}
                         {indicative && (
-                          <StatusBadge
-                            tone="muted"
-                            size="compact"
-                            className="ml-1.5"
-                            title="No on-venue conversion back to the home currency, so this pair cannot complete a round trip here."
-                          >
-                            no round trip
-                          </StatusBadge>
+                          <span className="inline-flex items-center gap-0.5 ml-1.5">
+                            <StatusBadge tone="muted" size="compact">
+                              no round trip
+                            </StatusBadge>
+                            <InfoTooltip
+                              tip="No on-venue conversion back to the home currency, so this pair cannot complete a round trip here."
+                              label={`No round trip details for ${p.pair}`}
+                              width="w-72"
+                              className="ml-0"
+                            />
+                          </span>
                         )}
                       </td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
@@ -359,7 +416,7 @@ export default function ArbitrageDashboard() {
     try {
       const result = await apiPut('/api/arbitrage/config', updates)
       const confirmed = result.ok && result.data?.config
-      if (!confirmed) throw new Error(describeMutationFailure(result, 'Could not save settings'))
+      if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
       setConfigWarning(result.data.warning || null)
       confirmedConfig.current = confirmed
       setData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
@@ -384,7 +441,7 @@ export default function ArbitrageDashboard() {
     setPolling(true)
     try {
       const result = await apiPost('/api/arbitrage/poll')
-      if (!result.ok) notify('error', describeMutationFailure(result, 'Poll failed'))
+      if (!result.ok) notify('error', formatMutationFailure(result, 'Poll failed'))
       await refresh()
     } finally {
       setPolling(false)
@@ -399,7 +456,7 @@ export default function ArbitrageDashboard() {
     })
     try {
       const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
-      if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
+      if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
       await refresh()
     } finally {
       setDismissingIds(prev => {
@@ -419,7 +476,7 @@ export default function ArbitrageDashboard() {
     try {
       const result = await apiDelete('/api/arbitrage/alerts')
       if (!result.ok) {
-        const message = describeMutationFailure(result, 'Could not clear history')
+        const message = formatMutationFailure(result, 'Could not clear history')
         setClearHistoryError(message)
         return
       }

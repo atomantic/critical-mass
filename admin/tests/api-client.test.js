@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest'
 import { createRequestOwner } from '../src/utils/requestOwner.mjs'
-import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure } from '../src/utils/apiClient'
+import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure, formatMutationFailure } from '../src/utils/apiClient'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 const reply = (status, body) => typeof body === 'string'
@@ -80,6 +80,29 @@ describe('describeMutationFailure', () => {
 
   it('falls back when no reason is present', () => {
     expect(describeMutationFailure({ status: 500, error: null }, 'Import failed')).toBe('Import failed')
+  })
+})
+
+describe('formatMutationFailure', () => {
+  it('combines status === 0 retry-safety guidance with operator error formatting and avoids double periods', () => {
+    const text = formatMutationFailure({ status: 0, error: 'Failed to fetch' }, 'Stop failed')
+    expect(text).toContain('Failed to fetch')
+    expect(text).toContain('may have reached the server')
+    expect(text).not.toContain('..')
+  })
+
+  it('translates raw IPC failures into plain language while keeping status === 0 retry guidance', () => {
+    const text = formatMutationFailure({ status: 0, error: 'IPC request timeout' }, 'Action failed', { exchange: 'kraken' })
+    expect(text).toContain('Kraken engine did not respond in time')
+    expect(text).toContain('may have reached the server')
+    expect(text).not.toContain('IPC')
+    expect(text).not.toContain('..')
+  })
+
+  it('translates HTTP errors with raw IPC messages and uses fallback when error is absent', () => {
+    expect(formatMutationFailure({ status: 503, error: 'IPC not connected' }, 'Save failed', { exchange: 'coinbase' }))
+      .toContain('Coinbase engine is offline')
+    expect(formatMutationFailure({ status: 500, error: null }, 'Save failed')).toBe('Save failed')
   })
 })
 

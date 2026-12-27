@@ -4,7 +4,8 @@ import React, { useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost } from '../../utils/apiClient'
+import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
@@ -26,7 +27,6 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
     setReconcilingIntent(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/reconcile-placement-intent${pairQuery}`, { intentId: intent.id, action })
-      if (result.status === 0) throw new Error(result.error || 'Network error')
       const data = result.data ?? {}
       if (result.ok && data.success) {
         addToast({
@@ -39,11 +39,19 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
         // A resolved Simple DCA placement leaves the app-wide Simple DCA banner's inventory.
         window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
       } else {
-        addToast({ type: 'error', title: 'Reconcile failed', message: result.error || describeActionFailure(result.status, data) })
+        addToast({
+          type: 'error',
+          title: 'Reconcile failed',
+          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+        })
         if (data.status) fetchStatus()
       }
     } catch (err) {
-      addToast({ type: 'error', title: 'Reconcile failed', message: err.message })
+      addToast({
+        type: 'error',
+        title: 'Reconcile failed',
+        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
+      })
     } finally {
       setReconcilingIntent(false)
       setIntentConfirm(null)

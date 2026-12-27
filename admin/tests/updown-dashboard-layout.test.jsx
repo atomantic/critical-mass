@@ -100,7 +100,8 @@ it('SignalBanner shows the action, strength label, and composite score for a liv
   expect(screen.getByText('OPEN')).toBeTruthy()
   expect(screen.getByText('Strength 64%')).toBeTruthy()
   expect(screen.getByText('42.0')).toBeTruthy()
-  expect(screen.getByTitle(/Heuristic signal strength: 64%/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Signal strength info' }))
+  expect(screen.getByRole('tooltip').textContent).toMatch(/Heuristic signal strength: 64%/)
   // The best-horizon chip is gone, even for an older payload that still carries it.
   expect(screen.queryByText(/^Best:/)).toBeNull()
 })

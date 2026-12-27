@@ -1,6 +1,6 @@
 import React from 'react'
 import { expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import Systems from '../src/components/Systems'
 import { CelestialHierarchyCard } from '../src/components/config/RegimeConfigCards'
@@ -24,8 +24,9 @@ it('Open Orders tier badge tooltip comes from the shared tier table', () => {
     avgCostBasis={50000} config={{ holdbackRatio: 0.5, feeRate: 0.001 }} asset="BTC"
     isRunning openSearchId="" setTpEditModal={() => {}} setRollUpConfirm={() => {}}
   />)
-  // The badge is found by the shared tooltip text; a locally hard-coded copy would not match.
-  expect(screen.getByTitle(formatTierTooltip(nebula))).toBeTruthy()
+  // The badge tooltip is derived from the shared tier table; a locally hard-coded copy would not match.
+  fireEvent.click(screen.getByRole('button', { name: `${nebula.label} tier details` }))
+  expect(screen.getByRole('tooltip').textContent).toContain(formatTierTooltip(nebula))
   expect(formatTierTooltip(nebula)).toMatch(/Nebula.*40-50%/)
 })
 

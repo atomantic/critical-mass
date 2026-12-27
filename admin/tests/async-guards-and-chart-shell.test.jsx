@@ -361,7 +361,7 @@ describe('FillRecalculation mid-flight guards', () => {
     expect(addToast).toHaveBeenLastCalledWith({
       type: 'error',
       title: 'Recalculate failed',
-      message: 'Offline',
+      message: 'Offline. The request may have reached the server; refresh status before retrying.',
     })
     expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')
 

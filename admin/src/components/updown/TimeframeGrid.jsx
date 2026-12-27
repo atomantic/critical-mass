@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, ChevronsUp, ChevronsDown } from '../icons'
+import InfoTooltip from '../ui/InfoTooltip'
 import { TF_ORDER, getTfDirection } from '../../utils/timeframes.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -69,10 +70,15 @@ function TimeframeGrid({ indicators, tickMomentum }) {
 
   return (
     <div className={`bg-gray-800 rounded-lg border p-2 ${alignmentTint} lg:col-span-1`}>
-      <h2
-        className="text-2xs font-semibold text-gray-400 mb-1 uppercase tracking-wider cursor-help"
-        title={`Shows weighted indicator scores across ${TF_ORDER.length} timeframes. When most timeframes agree on direction, signals are stronger. The 5 core timeframes (1m, 3m, 5m, 15m, 1h) contribute to the composite score.`}
-      >Timeframe Alignment</h2>
+      <div className="flex items-center justify-between gap-1 mb-1">
+        <h2 className="text-2xs font-semibold text-gray-400 uppercase tracking-wider">Timeframe Alignment</h2>
+        <InfoTooltip
+          tip={`Shows weighted indicator scores across ${TF_ORDER.length} timeframes. When most timeframes agree on direction, signals are stronger. The 5 core timeframes (1m, 3m, 5m, 15m, 1h) contribute to the composite score.`}
+          label="Timeframe alignment info"
+          width="w-72"
+          className="ml-0 shrink-0"
+        />
+      </div>
 
       <div className="space-y-0">
         {rows.map(row => {
@@ -84,25 +90,43 @@ function TimeframeGrid({ indicators, tickMomentum }) {
           const hasDivergence = bullish || divergenceType === 'bearish'
           const momentumUp = row.momentum?.direction === 'up'
           const accelerationLabel = momentumUp ? 'Accelerating upward' : 'Accelerating downward'
+          const rowTip = (
+            <div className="space-y-1">
+              <div className="font-semibold text-white">{TF_TOOLTIPS[row.key]}</div>
+              <div>Weighted score: {row.score.toFixed(1)} (range -100 to +100; &gt;+15 bullish, &lt;-15 bearish). Signal strength: {Math.abs(row.score).toFixed(0)}%.</div>
+              {row.volumeSurge?.surgeRatio > 1.5 && (
+                <div>Volume surge: {row.volumeSurge.surgeRatio.toFixed(1)}x baseline.</div>
+              )}
+              {hasDivergence && (
+                <div>{bullish ? 'Bullish' : 'Bearish'} divergence ({(row.divergence.strength * 100).toFixed(0)}%).</div>
+              )}
+              {row.momentum?.acceleration === 'accelerating' && (
+                <div>{accelerationLabel}.</div>
+              )}
+              {row.momentum?.acceleration === 'fading' && (
+                <div>Fading momentum.</div>
+              )}
+              {lowCandles && (
+                <div>{row.candleCount} candles (need {MACD_MIN_CANDLES} for MACD).</div>
+              )}
+            </div>
+          )
 
           return (
-            <div key={row.key} className={`relative flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1.5 rounded-sm ${cfg.bgTint}`} title={TF_TOOLTIPS[row.key]}>
-              <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0 cursor-help">{row.key}</span>
+            <div key={row.key} className={`relative flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1.5 rounded-sm ${cfg.bgTint}`}>
+              <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0">{row.key}</span>
               <cfg.Icon size={12} className={cfg.color} />
-              <div className="min-w-8 flex-1 h-1.5 bg-gray-700 rounded-full overflow-hidden" title={`Signal strength: ${Math.abs(row.score).toFixed(0)}% — bar shows relative magnitude`}>
+              <div className="min-w-8 flex-1 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full ${cfg.barColor}`}
                   style={{ width: `${barWidth}%` }}
                 />
               </div>
-              <span
-                className={`text-2xs font-mono w-8 text-right cursor-help ${cfg.color}`}
-                title={`Weighted score: ${row.score.toFixed(1)} (range -100 to +100). >+15 = bullish, <-15 = bearish`}
-              >
+              <span className={`text-2xs font-mono w-8 text-right ${cfg.color}`}>
                 {signedPrefix(row.score)}{row.score.toFixed(0)}
               </span>
               {row.volumeSurge?.surgeRatio > 1.5 && (
-                <span className="text-2xs font-mono text-yellow-400 shrink-0" title={`Volume surge ${row.volumeSurge.surgeRatio.toFixed(1)}x`}>
+                <span className="text-2xs font-mono text-yellow-400 shrink-0">
                   V{row.volumeSurge.surgeRatio.toFixed(1)}x
                 </span>
               )}
@@ -115,7 +139,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
               )}
               {row.momentum?.acceleration === 'accelerating' && (
                 <span className={`shrink-0 text-2xs ${momentumUp ? 'text-green-400' : 'text-red-400'}`}>
-                  <span className="flex items-center" aria-hidden="true" title={accelerationLabel}>
+                  <span className="flex items-center" aria-hidden="true">
                     <ChevronsUp size={10} aria-hidden="true" />
                     {momentumUp ? '↑' : '↓'}
                   </span>
@@ -123,41 +147,58 @@ function TimeframeGrid({ indicators, tickMomentum }) {
                 </span>
               )}
               {row.momentum?.acceleration === 'fading' && (
-                <span className="text-gray-400 shrink-0" title="Fading momentum">
+                <span className="text-gray-400 shrink-0">
                   <ChevronsDown size={10} aria-hidden="true" />
                   <span className="sr-only">Fading momentum</span>
                 </span>
               )}
               {lowCandles && (
-                <span className="text-yellow-500 shrink-0" title={`${row.candleCount} candles (need ${MACD_MIN_CANDLES} for MACD)`}>
+                <span className="text-yellow-500 shrink-0">
                   <AlertTriangle size={10} aria-hidden="true" />
                   <span className="sr-only">{`${row.candleCount} candles (need ${MACD_MIN_CANDLES} for MACD)`}</span>
                 </span>
               )}
+              <InfoTooltip
+                tip={rowTip}
+                label={`${row.key} timeframe details`}
+                width="w-72"
+                className="ml-0 shrink-0"
+              />
             </div>
           )
         })}
 
         {/* Tick momentum row */}
-        <div
-          className={`flex items-center gap-1.5 px-1.5 rounded-sm border-t border-gray-700 mt-1 pt-1 ${tickCfg.bgTint}`}
-          title="Real-time tick momentum from raw price updates (not candle-based). Shows basis points moved and price velocity in $/sec."
-        >
-          <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0 cursor-help">Tick</span>
+        <div className={`flex items-center gap-1.5 px-1.5 rounded-sm border-t border-gray-700 mt-1 pt-1 ${tickCfg.bgTint}`}>
+          <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0">Tick</span>
           <tickCfg.Icon size={12} className={tickCfg.color} />
           <div className="flex-1 text-2xs font-mono text-gray-400">
             {tickMomentum
               ? `${tickMomentum.magnitude.toFixed(1)}bp ${signedPrefix(tickMomentum.velocity)}${tickMomentum.velocity.toFixed(1)}$/s`
               : '---'}
           </div>
+          <InfoTooltip
+            tip="Real-time tick momentum from raw price updates (not candle-based). Shows basis points moved and price velocity in $/sec."
+            label="Tick momentum details"
+            width="w-72"
+            className="ml-0 shrink-0"
+          />
         </div>
       </div>
 
       {/* Alignment summary */}
-      <div className="mt-1 flex items-center gap-2 text-2xs font-mono cursor-help" title="Count of timeframes pointing up/down/neutral (includes tick). Strong alignment (3+ majority) tints the panel border green or red.">
-        <span className="text-green-400">{alignment.up}&#8593;</span>
-        <span className="text-red-400">{alignment.down}&#8595;</span>
-        <span className="text-gray-400">{alignment.neutral}&mdash;</span>
+      <div className="mt-1 flex items-center justify-between gap-2 text-2xs font-mono">
+        <div className="flex items-center gap-2">
+          <span className="text-green-400">{alignment.up}&#8593;</span>
+          <span className="text-red-400">{alignment.down}&#8595;</span>
+          <span className="text-gray-400">{alignment.neutral}&mdash;</span>
+        </div>
+        <InfoTooltip
+          tip="Count of timeframes pointing up/down/neutral (includes tick). Strong alignment (3+ majority) tints the panel border green or red."
+          label="Alignment summary details"
+          width="w-72"
+          className="ml-0 shrink-0"
+        />
       </div>
     </div>
   )

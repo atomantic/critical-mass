@@ -1,11 +1,16 @@
 import { useCallback, useState } from 'react'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost } from '../../utils/apiClient'
+import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
-const failureMessage = (result, data) => result.error || describeActionFailure(result.status, data)
+const failureMessage = (result, data, exchange) => formatMutationFailure(
+  result,
+  describeActionFailure(result.status, data),
+  { exchange },
+)
 
-async function runRegimeAction({ lockKey, runLocked, request, fetchStatus, onSuccess, onError, clearError, onFinally }) {
+async function runRegimeAction({ lockKey, runLocked, request, exchange, fetchStatus, onSuccess, onError, clearError, onFinally }) {
   return runLocked(lockKey, async () => {
     clearError?.()
     try {
@@ -14,11 +19,11 @@ async function runRegimeAction({ lockKey, runLocked, request, fetchStatus, onSuc
       if (result.ok && data.success) {
         onSuccess(data)
       } else {
-        onError(failureMessage(result, data))
+        onError(failureMessage(result, data, exchange))
         if (data.status) fetchStatus()
       }
     } catch (err) {
-      onError(err.message)
+      onError(formatOperatorErrorText(err?.message || 'Request failed', { exchange }))
     } finally {
       onFinally?.()
     }
@@ -60,13 +65,11 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   }, [])
   const cancellingLadder = isBusy('cancel-ladder')
   const [cancelLadderConfirm, setCancelLadderConfirm] = useState(false)
-  // Shared client: network failures throw so the existing catch copy stays, and
-  // HTTP / success:false failures keep the parsed body for status side effects.
-  const post = useCallback(async (path, body) => {
-    const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
-    if (result.status === 0) throw new Error(result.error || 'Network error')
-    return result
-  }, [exchange, pairQuery])
+  // Shared client: keep status === 0 results intact so formatMutationFailure
+  // appends the refresh-before-retrying warning instead of discarding it.
+  const post = useCallback((path, body) => (
+    apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
+  ), [exchange, pairQuery])
   // Resume from drawdown pause (confirmed via modal — project forbids window.confirm)
   const handleResumeDrawdown = useCallback(async () => {
     await runLocked('resume-drawdown', async () => {
@@ -80,13 +83,13 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
           // Keep the modal open and surface the engine's actual reason inline
           // (e.g. "Fund equity is depleted ($0.00) — cannot re-base the drawdown peak")
           // instead of firing a hidden toast behind the native <dialog>.
-          setDrawdownResumeError(failureMessage(result, result.data))
+          setDrawdownResumeError(failureMessage(result, result.data, exchange))
         }
       } catch (err) {
-        setDrawdownResumeError(err.message || 'Network error')
+        setDrawdownResumeError(formatOperatorErrorText(err?.message || 'Network error', { exchange }))
       }
     })
-  }, [runLocked, post, fetchStatus, setDrawdownResumeConfirm])
+  }, [runLocked, post, exchange, fetchStatus, setDrawdownResumeConfirm])
 
   // Resume after an API-key/IP-allowlist denial. The engine also auto-resumes
   // once an authenticated call succeeds, but this lets the operator retry
@@ -99,13 +102,13 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
           await fetchStatus()
           addToast({ type: 'success', title: 'Resumed', message: 'Engine resumed — retrying API access' })
         } else {
-          addToast({ type: 'error', title: 'Resume failed', message: failureMessage(result, result.data) })
+          addToast({ type: 'error', title: 'Resume failed', message: failureMessage(result, result.data, exchange) })
         }
       } catch (err) {
-        addToast({ type: 'error', title: 'Resume failed', message: err.message || 'Network error' })
+        addToast({ type: 'error', title: 'Resume failed', message: formatOperatorErrorText(err?.message || 'Network error', { exchange }) })
       }
     })
-  }, [runLocked, post, fetchStatus, addToast])
+  }, [runLocked, post, exchange, fetchStatus, addToast])
 
   // Manual body roll-up merge
   const handleRollUp = useCallback(async (bodyId) => {
@@ -113,6 +116,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       lockKey: 'roll-up',
       runLocked,
       request: () => post('rollup-body', { bodyId }),
+      exchange,
       fetchStatus,
       onSuccess: () => {
         // Mutation snapshots can arrive after a newer socket event. Read the
@@ -124,7 +128,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       onError: (message) => addToast({ type: 'error', title: 'Roll-up failed', message }),
       onFinally: () => setRollUpConfirm(null),
     })
-  }, [runLocked, post, fetchStatus, fetchFills, addToast])
+  }, [runLocked, post, exchange, fetchStatus, fetchFills, addToast])
 
   // Collapse every celestial body into one (cancels all TPs, places one combined TP)
   const handleCollapseAll = useCallback(async () => {
@@ -132,6 +136,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       lockKey: 'collapse-all',
       runLocked,
       request: () => post('rollup-all'),
+      exchange,
       fetchStatus,
       onSuccess: (data) => {
         addToast({ type: 'success', title: 'Collapse complete', message: data.message || 'Bodies merged' })
@@ -141,7 +146,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       onError: (message) => addToast({ type: 'error', title: 'Collapse failed', message }),
       onFinally: () => setCollapseAllConfirm(false),
     })
-  }, [runLocked, post, addToast, fetchStatus, fetchFills])
+  }, [runLocked, post, exchange, addToast, fetchStatus, fetchFills])
 
   // Operator: reset the accumulation cycle to resume buying after the cycle
   // buy-limit paused new entries. Open positions and their TPs are preserved.
@@ -150,6 +155,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       lockKey: 'reset-cycle',
       runLocked,
       request: () => post('reset-cycle'),
+      exchange,
       fetchStatus,
       onSuccess: (data) => {
         addToast({ type: 'success', title: 'Cycle reset', message: data.message || 'Buying re-enabled' })
@@ -158,13 +164,14 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       },
       onError: (message) => addToast({ type: 'error', title: 'Cycle reset failed', message }),
     })
-  }, [runLocked, post, addToast, fetchStatus, fetchFills])
+  }, [runLocked, post, exchange, addToast, fetchStatus, fetchFills])
   // Shared post / busy flag / inline error / refresh handling for the TP edit modal's actions.
   const postBodyTpChange = useCallback(async (endpoint, payload) => {
     await runRegimeAction({
       lockKey: 'tp',
       runLocked,
       request: () => post(endpoint, payload),
+      exchange,
       clearError: () => setTpError(''),
       fetchStatus,
       onSuccess: (data) => {
@@ -179,7 +186,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       // Surface the failure inline inside the dialog (toasts sit behind <dialog>).
       onError: setTpError,
     })
-  }, [runLocked, post, fetchStatus, fetchFills, setTpEditModal, addToast])
+  }, [runLocked, post, exchange, fetchStatus, fetchFills, setTpEditModal, addToast])
   // Manually set TP target (by % or limit price) for a celestial body
   const handleSetTp = useCallback(async (mode) => {
     if (isLocked('tp') || !tpEditModal) return // synchronous re-entry guard: rapid Enter presses bypass disabled state before re-render
@@ -208,6 +215,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       lockKey: 'split-tp',
       runLocked,
       request: () => post('split-body', { bodyId: splitTp.bodyId, movedOrderIds }),
+      exchange,
       clearError: () => setSplitTpError(''),
       fetchStatus,
       onSuccess: (data) => {
@@ -221,7 +229,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       },
       onError: setSplitTpError,
     })
-  }, [isLocked, runLocked, splitTp, post, addToast, fetchStatus, fetchFills, setSplitTp])
+  }, [isLocked, runLocked, splitTp, post, exchange, addToast, fetchStatus, fetchFills, setSplitTp])
 
   const handleCancelLadder = useCallback(() => {
     setCancelLadderConfirm(true)
@@ -232,6 +240,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       lockKey: 'cancel-ladder',
       runLocked,
       request: () => post('cancel-ladder'),
+      exchange,
       fetchStatus,
       onSuccess: (data) => {
         addToast({ type: 'success', title: 'Ladder Cancelled', message: data.message })
@@ -241,7 +250,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       onError: (message) => addToast({ type: 'error', title: 'Cancel ladder failed', message }),
       onFinally: () => setCancelLadderConfirm(false),
     })
-  }, [runLocked, post, addToast, fetchStatus, fetchConfig])
+  }, [runLocked, post, exchange, addToast, fetchStatus, fetchConfig])
 
   return {
     rollUpConfirm, setRollUpConfirm, rollingUp, collapseAllConfirm,

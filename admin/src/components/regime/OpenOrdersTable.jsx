@@ -4,6 +4,7 @@ import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import IconButton from '../ui/IconButton'
+import InfoTooltip from '../ui/InfoTooltip'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
 import React, { useId, useMemo, useState } from 'react'
@@ -224,13 +225,30 @@ function OpenOrdersTable({
                         const emoji = order.tierEmoji || bodyInfo?.emoji || '🛰️';
                         const tierName = tierDef?.label || tier.replace('_', ' ');
                         return (
-                          <span className={`px-1.5 py-0.5 rounded-sm text-xs ${s.bg} ${s.text}`} title={formatTierTooltip(tierDef)}>
-                            <span aria-hidden="true">{emoji}</span>
-                            <span className="sr-only">{tierName}</span>
+                          <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                            <span className={`px-1.5 py-0.5 rounded-sm text-xs ${s.bg} ${s.text}`}>
+                              <span aria-hidden="true">{emoji}</span>
+                              <span className="sr-only">{tierName}</span>
+                            </span>
+                            <InfoTooltip
+                              tip={formatTierTooltip(tierDef)}
+                              label={`${tierName} tier details`}
+                              width="w-72"
+                              className="ml-0"
+                            />
                           </span>
                         );
                       }
-                      return <span className="px-1.5 py-0.5 rounded-sm text-xs bg-cyan-900/50 text-cyan-400" title="Take-profit sell order">TP</span>;
+                      return (
+                        <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                          <span className="px-1.5 py-0.5 rounded-sm text-xs bg-cyan-900/50 text-cyan-400">TP</span>
+                          <InfoTooltip
+                            tip="Take-profit sell order"
+                            label="Take-profit order details"
+                            className="ml-0"
+                          />
+                        </span>
+                      );
                     })()}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-xs text-cyan-400">
@@ -242,8 +260,15 @@ function OpenOrdersTable({
                   <td className="text-right py-2 pr-2 font-mono text-white">
                     {formatAsset(order.size)}
                     {order.filledSize > 0 && (
-                      <span className="ml-1 px-1 py-0.5 rounded-sm text-2xs bg-orange-900/50 text-orange-400" title={`${formatAsset(order.filledSize)} of ${formatAsset(order.size)} filled`}>
-                        {formatAsset(order.filledSize)} filled
+                      <span className="inline-flex items-center gap-0.5 ml-1 whitespace-nowrap">
+                        <span className="px-1 py-0.5 rounded-sm text-2xs bg-orange-900/50 text-orange-400">
+                          {formatAsset(order.filledSize)} filled
+                        </span>
+                        <InfoTooltip
+                          tip={`${formatAsset(order.filledSize)} of ${formatAsset(order.size)} filled`}
+                          label={`Partial fill details for ${order.orderId}`}
+                          className="ml-0"
+                        />
                       </span>
                     )}
                   </td>
@@ -254,20 +279,41 @@ function OpenOrdersTable({
                       {renderTpEditBtn(order, 'price')}
                     </span>
                     {order.estCostBasis > 0 && order.size > 0 && (
-                      <div className="text-2xs text-amber-400" title="Average cost basis of the buys under this order">
-                        avg. {formatPrice(order.estCostBasis / order.size)}
+                      <div className="inline-flex items-center justify-end gap-0.5 text-2xs text-amber-400 whitespace-nowrap">
+                        <span>avg. {formatPrice(order.estCostBasis / order.size)}</span>
+                        <InfoTooltip
+                          tip="Average cost basis of the buys under this order"
+                          label={`Average cost basis details for ${order.orderId}`}
+                          className="ml-0"
+                        />
                       </div>
                     )}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-300 text-xs">
                     {isUncovered(order) ? '—' : formatMoney(order.size * order.price)}
                   </td>
-                  <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`} title={order.estSellFee ? `After est. sell fee: ${formatMoney(order.estSellFee, { decimals: 4 })}` : undefined}>
-                    {Number.isFinite(order.estPnl) ? formatMoney(order.estPnl, { signed: true }) : '—'}
+                  <td className={`text-right py-2 pr-2 font-mono text-xs ${Number.isFinite(order.estPnl) ? (pnlColorClass(order.estPnl)) : 'text-gray-400'}`}>
+                    <span className="inline-flex items-center justify-end gap-0.5 whitespace-nowrap">
+                      <span>{Number.isFinite(order.estPnl) ? formatMoney(order.estPnl, { signed: true }) : '—'}</span>
+                      {order.estSellFee ? (
+                        <InfoTooltip
+                          tip={`After est. sell fee: ${formatMoney(order.estSellFee, { decimals: 4 })}`}
+                          label={`Estimated sell fee details for ${order.orderId}`}
+                          className="ml-0"
+                        />
+                      ) : null}
+                    </span>
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-xs text-cyan-400">
                     {Number.isFinite(order.estHoldback) ? (
-                      <span title={`≈${formatMoney(order.estHoldback * order.price)}`}>+{formatAsset(order.estHoldback)}</span>
+                      <span className="inline-flex items-center justify-end gap-0.5 whitespace-nowrap">
+                        <span>+{formatAsset(order.estHoldback)}</span>
+                        <InfoTooltip
+                          tip={`Estimated holdback value: ≈${formatMoney(order.estHoldback * order.price)}`}
+                          label={`Holdback value details for ${order.orderId}`}
+                          className="ml-0"
+                        />
+                      </span>
                     ) : '—'}
                   </td>
                   <td className="text-right py-2 pr-2 font-mono text-gray-400 text-xs">
@@ -373,11 +419,29 @@ function OpenOrdersTable({
               </div>
             </td>
             <td className="text-right py-2 pr-2 font-mono text-gray-300">{formatMoney(totalSellValue)}</td>
-            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`} title={totalSellFees ? `After est. sell fees: ${formatMoney(totalSellFees, { decimals: 4 })}` : undefined}>
-              {hasPnl ? formatMoney(totalSellPnl, { signed: true }) : '—'}
+            <td className={`text-right py-2 pr-2 font-mono ${hasPnl ? (pnlColorClass(totalSellPnl)) : 'text-gray-400'}`}>
+              <span className="inline-flex items-center justify-end gap-0.5 whitespace-nowrap">
+                <span>{hasPnl ? formatMoney(totalSellPnl, { signed: true }) : '—'}</span>
+                {totalSellFees ? (
+                  <InfoTooltip
+                    tip={`After est. sell fees: ${formatMoney(totalSellFees, { decimals: 4 })}`}
+                    label="Total estimated sell fees details"
+                    className="ml-0"
+                  />
+                ) : null}
+              </span>
             </td>
             <td className="text-right py-2 pr-2 font-mono text-cyan-400">
-              {hasHoldback ? <span title={`≈${formatMoney(totalHoldbackValue)}`}>+{formatAsset(totalHoldback)}</span> : '—'}
+              {hasHoldback ? (
+                <span className="inline-flex items-center justify-end gap-0.5 whitespace-nowrap">
+                  <span>+{formatAsset(totalHoldback)}</span>
+                  <InfoTooltip
+                    tip={`Estimated total holdback value: ≈${formatMoney(totalHoldbackValue)}`}
+                    label="Total holdback value details"
+                    className="ml-0"
+                  />
+                </span>
+              ) : '—'}
             </td>
             <td className="py-2 pr-2"></td>
             <td className="py-2"></td>

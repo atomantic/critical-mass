@@ -55,7 +55,8 @@ it('labels an active flush-setup buy unproven on the banner', () => {
   const dipBuy = { type: 'BUY', action: 'OPEN', source: 'flush-setup', score: 4, confidence: 0.4, timeframes: {},
     flushSetup: { phase: 'active', flushLow: 59000, entryPrice: 60000, targetPrice: 60600, stopPrice: 59400 } }
   render(<SignalBanner signal={null} indicators={dipBuy} />)
-  expect(screen.getByText(/DIP BUY .*UNPROVEN/)).toBeTruthy()
+  expect(screen.getByText(/DIP BUY/)).toBeTruthy()
+  expect(screen.getByText('Unproven')).toBeTruthy()
 })
 
 it('keeps PriceChart and TimeframeGrid aligned on canonical TF sentiment thresholds', () => {
