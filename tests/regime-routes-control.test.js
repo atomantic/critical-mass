@@ -1335,6 +1335,8 @@ describe('regime operator and dry-run route forwarding', () => {
     ['POST', 'manual-trade/:tradeId/check', IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { tradeId: 'trade-1' },
       { success: true, trade: { id: 'trade-1', status: 'pending' } }],
     ['POST', 'dry-run/reset', IPC_CHANNELS.REGIME_DRY_RUN_RESET, {}, { success: true, status: { cyclesCompleted: 0 } }],
+    ['DELETE', 'manual-trade/:tradeId', IPC_CHANNELS.REGIME_MANUAL_TRADE_DELETE, { tradeId: 'trade-1' },
+      { success: true, tradeId: 'trade-1' }],
   ]) {
     it(`${method} /regime/${endpoint} forwards its payload and returns the IPC reply`, async () => {
       const request = mock.fn(async () => reply);
@@ -1361,4 +1363,46 @@ describe('regime operator and dry-run route forwarding', () => {
     assert.equal(res.statusCode, 400);
     assert.deepEqual(res.body, reply);
   });
+
+  it('forwards split preview, split, sell-now and undo requests with their full IPC argument lists', async () => {
+    const request = mock.fn(async () => ({ success: true }));
+    const app = setupApp(request);
+
+    const preview = await invoke(app, 'GET /api/:exchange/regime/split-body-preview', {
+      ...reqFor({}), query: { pair: 'CRO_USD', bodyId: ' body-1 ' },
+    });
+    const split = await invoke(app, 'POST /api/:exchange/regime/split-body',
+      reqFor({ bodyId: ' body-1 ', movedOrderIds: [' buy-1 ', 'buy-2'] }));
+    const sellNowPrice = await invoke(app, 'POST /api/:exchange/regime/set-body-tp',
+      reqFor({ bodyId: 'body-1', limitPrice: 0.05, sellNow: true }));
+    const sellNowPct = await invoke(app, 'POST /api/:exchange/regime/set-body-tp',
+      reqFor({ bodyId: 'body-1', tpPct: 3, sellNow: true }));
+    const notSellNow = await invoke(app, 'POST /api/:exchange/regime/set-body-tp',
+      reqFor({ bodyId: 'body-1', tpPct: 3, sellNow: 'false' }));
+    const undo = await invoke(app, 'POST /api/:exchange/regime/undismiss-fills',
+      reqFor({ orderIds: [' order-1 ', 'order-2'] }));
+
+    assert.deepEqual([preview, split, sellNowPrice, sellNowPct, notSellNow, undo].map((res) => res.statusCode), [
+      200, 200, 200, 200, 200, 200,
+    ]);
+    assert.deepEqual(request.mock.calls.map((call) => call.arguments), [
+      [IPC_CHANNELS.REGIME_SPLIT_BODY_PREVIEW, { bodyId: 'body-1' }, 'cryptocom', 'CRO_USD'],
+      [IPC_CHANNELS.REGIME_SPLIT_BODY, { bodyId: 'body-1', movedOrderIds: ['buy-1', 'buy-2'] }, 'cryptocom', 'CRO_USD', 60_000],
+      [IPC_CHANNELS.REGIME_SET_BODY_TP, { bodyId: 'body-1', limitPrice: 0.05, sellNow: true }, 'cryptocom', 'CRO_USD', 60_000],
+      [IPC_CHANNELS.REGIME_SET_BODY_TP, { bodyId: 'body-1', tpPct: 3, sellNow: true }, 'cryptocom', 'CRO_USD', 60_000],
+      [IPC_CHANNELS.REGIME_SET_BODY_TP, { bodyId: 'body-1', tpPct: 3 }, 'cryptocom', 'CRO_USD', 60_000],
+      [IPC_CHANNELS.REGIME_UNDISMISS_FILLS, { orderIds: ['order-1', 'order-2'] }, 'cryptocom', 'CRO_USD'],
+    ]);
+  });
+
+  for (const movedOrderIds of [undefined, [], 'buy-1', ['buy-1', '   ']]) {
+    it(`rejects split-body with movedOrderIds ${JSON.stringify(movedOrderIds)} without calling IPC`, async () => {
+      const app = setupApp(() => assert.fail('invalid split reached IPC'));
+
+      const res = await invoke(app, 'POST /api/:exchange/regime/split-body', reqFor({ bodyId: 'body-1', movedOrderIds }));
+
+      assert.equal(res.statusCode, 400);
+      assert.match(res.body.error, /movedOrderIds must be a non-empty list of buy order ids/);
+    });
+  }
 });
