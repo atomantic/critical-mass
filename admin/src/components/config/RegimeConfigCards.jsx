@@ -24,7 +24,7 @@ export function VolatilityClockCard(props) {
   const cost = minBuyEnabled ? minimumBuyCostNote(regimeConfig, quoteCurrency) : null
   return (
     <SectionCard as="h3" title="Volatility Clock">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <FormInput label="Product ID" hint={productIdLocked ? 'Fixed for an existing fund; create a new fund to trade another pair.' : 'Trading pair (e.g. BTC-USDC).'} value={config.productId} onChange={(v) => handleChange('productId', v)} readOnly={productIdLocked} />
         {fields()}
       </div>
@@ -46,7 +46,7 @@ export function VolatilityClockCard(props) {
         )}
         {minBuyEnabled && (
           <>
-            <div className="grid grid-cols-2 gap-3 mt-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
               {fields('minimumBuyTuning')}
             </div>
             {cost?.text && <div className="mt-2 text-xs text-gray-400">{cost.text}</div>}
@@ -69,7 +69,7 @@ export function RegimeScalingCard(props) {
   const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard as="h3" title="Regime Scaling">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
       <div className="mt-2 text-xs text-gray-400">
@@ -85,9 +85,9 @@ export function EntryModeLadderCard(props) {
   const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard as="h3" title="Entry Mode & Ladder" className="lg:col-span-2">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mb-3">
         {fields()}
-        <div className="pt-5">
+        <div className="sm:pt-5">
           {fields('autoSwitch')}
         </div>
         {regimeConfig.ladderAutoSwitch && fields('volatility')}
@@ -101,7 +101,7 @@ export function EntryModeLadderCard(props) {
               The ladder rebuilds automatically after a cycle reset, and you can rebuild it manually with <span className="font-medium">Rebuild Ladder</span>.
             </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             {fields('ladder')}
           </div>
           <div className="mt-2 text-xs text-gray-400">
@@ -120,7 +120,7 @@ export function TakeProfitCard(props) {
   const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard as="h3" title="Take-Profit">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
       <div className="mt-2 text-xs text-gray-400">
@@ -139,7 +139,7 @@ export function TakeProfitCard(props) {
       <div className="mt-3 border-t border-gray-700 pt-3">
         {fields('recovery')}
         {fv('recoveryTargetsEnabled') === true && (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {fields('recoveryTuning')}
           </div>
         )}
@@ -153,7 +153,7 @@ export function RegimeDetectionCard(props) {
   const fields = fieldsFor('regimeDetection', props)
   return (
     <DisclosureCard cardId="regimeDetection" title="Regime Detection" disclosure={disclosure}>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
     </DisclosureCard>
@@ -166,7 +166,7 @@ export function CelestialHierarchyCard(props) {
   const fv = (key) => fieldValue(regimeConfig, key)
   return (
     <SectionCard as="h3" title="Celestial Hierarchy" className="lg:col-span-2">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
         {fields()}
       </div>
       <div className="mt-2 text-xs text-gray-400">
@@ -207,7 +207,7 @@ export function MacroRegimeCard(props) {
       </div>
       {regimeConfig.macroEnabled && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
             {fields()}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -273,7 +273,7 @@ export function TpAutoManagementCard(props) {
       </div>
       {regimeConfig.tpAutoManaged && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             {fields()}
           </div>
           <div className="mt-2 text-xs text-gray-400">
@@ -300,13 +300,13 @@ export function SizeAutoManagementCard(props) {
       {fields('switch')}
       {enabled && (
         <>
-          <div className="mt-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {fields()}
           </div>
           <div className="mt-3">
             {fields('cycleSwitch')}
             {autoCycleBuys && (
-              <div className="mt-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                 {fields('cycleLimits')}
               </div>
             )}
@@ -321,7 +321,7 @@ export function RiskCapsCard(props) {
   const fields = fieldsFor('riskCaps', props)
   return (
     <SectionCard as="h3" title="Risk Caps">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
       <div className="mt-2 text-xs text-gray-400">
@@ -336,7 +336,7 @@ export function OrderExecutionCard(props) {
   const fields = fieldsFor('orderExecution', props)
   return (
     <DisclosureCard cardId="orderExecution" title="Order Execution" disclosure={disclosure}>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
     </DisclosureCard>
@@ -354,7 +354,7 @@ export function SafetyTailEventsCard(props) {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {fields()}
           </div>
           <div className="mt-3">
@@ -371,7 +371,7 @@ export function SystemHealthCard(props) {
   const fields = fieldsFor('systemHealth', props)
   return (
     <DisclosureCard cardId="systemHealth" title="System Health" disclosure={disclosure}>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {fields()}
       </div>
       <div className="mt-2 text-xs text-gray-400">
