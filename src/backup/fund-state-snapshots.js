@@ -220,24 +220,6 @@ const checkPersistedPayloadsAsync = async (root, relPaths, targets) => {
  * Relative paths of the accounting files in an extracted staging tree: the
  * data-root files plus `<exchange>/<file>` and `<exchange>/<pair>/<file>`.
  * @param {string} root
- * @returns {Array<string>}
- */
-const listStagedPayloadPaths = (root) => {
-  const found = [];
-  const walk = (dir, segments) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const next = [...segments, entry.name];
-      if (entry.isFile() && classifyPayloadPath(next.join('/'))) found.push(next.join('/'));
-      else if (entry.isDirectory() && next.length < 3 && !(next.length === 1 && NON_EXCHANGE_DIRS.has(entry.name))) walk(path.join(dir, entry.name), next);
-    }
-  };
-  walk(root, []);
-  return found;
-};
-
-/**
- * Async counterpart of `listStagedPayloadPaths`.
- * @param {string} root
  * @returns {Promise<Array<string>>}
  */
 const listStagedPayloadPathsAsync = async (root) => {
@@ -793,21 +775,6 @@ const checkFundStateRestorePreconditionsAsync = async (snapshotId, exchange, pai
  * normal reconciliation proves its outcome again.
  * @param {string} snapshotFile
  * @param {string} destinationFile
- * @returns {string} Serialized intents document
- */
-const mergePlacementIntentsForRestore = (snapshotFile, destinationFile) => {
-  const snapshotRows = assertPlacementIntentRows(parsePlacementIntentsDocument(fs.readFileSync(snapshotFile, 'utf8'), snapshotFile), snapshotFile);
-  const destinationRows = fs.existsSync(destinationFile)
-    ? parsePlacementIntentsDocument(fs.readFileSync(destinationFile, 'utf8'), destinationFile)
-    : [];
-  const destinationIds = new Set(destinationRows.map((row) => row?.id));
-  return JSON.stringify({ version: 1, intents: [...snapshotRows.filter((row) => !destinationIds.has(row.id)), ...destinationRows] }, null, 2);
-};
-
-/**
- * Async counterpart of `mergePlacementIntentsForRestore`.
- * @param {string} snapshotFile
- * @param {string} destinationFile
  * @returns {Promise<string>} Serialized intents document
  */
 const mergePlacementIntentsForRestoreAsync = async (snapshotFile, destinationFile) => {
@@ -826,19 +793,6 @@ const mergePlacementIntentsForRestoreAsync = async (snapshotFile, destinationFil
  * (the same rule restoreFundStateBackupAsync applies). Throws on an unreadable
  * destination document: guessing "empty" there is the double-placement the
  * file exists to prevent.
- * @param {string} stageDir - extracted, layout-translated staging tree
- * @param {string} dataDir - destination data root
- */
-const stageMergedPlacementIntents = (stageDir, dataDir) => {
-  for (const rel of listStagedPayloadPaths(stageDir)) {
-    if (classifyPayloadPath(rel) !== 'placement-intents') continue;
-    const staged = path.join(stageDir, ...rel.split('/'));
-    fs.writeFileSync(staged, mergePlacementIntentsForRestore(staged, path.join(dataDir, ...rel.split('/'))));
-  }
-};
-
-/**
- * Async counterpart of `stageMergedPlacementIntents` using `fs.promises`.
  * @param {string} stageDir - extracted, layout-translated staging tree
  * @param {string} dataDir - destination data root
  * @returns {Promise<void>}
@@ -942,7 +896,6 @@ module.exports = {
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
   checkFundStateRestorePreconditionsAsync,
-  stageMergedPlacementIntents,
   stageMergedPlacementIntentsAsync,
   restoreFundStateBackupAsync,
 };
