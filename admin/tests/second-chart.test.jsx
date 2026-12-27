@@ -320,41 +320,53 @@ describe('sr-only summary throttling and incremental slot performance', () => {
     expect(volumeSummary()).toContain('Buy volume 7.00 BTC')
   })
 
-  it('beats full buildSlots rebuilds on a 1h/15s 4 Hz workload while staying identical', () => {
+  it('preserves full buildSlots parity and reuses unchanged slots across a 1h/15s 4 Hz workload', () => {
     const interval = 15
     const range = 3600
     const slotMs = interval * 1000
     const ticks = 240
     let bars = Array.from({ length: range }, (_, i) => bar(i - range + 1, 61000 + (i % 50)))
     let index = Array.from({ length: range }, (_, i) => ({ t: T0 + (i - range + 1) * 1000, value: 61001 + (i % 50) }))
-    const initSlotNow = Math.floor(T0 / slotMs) * slotMs
-    const initialSlots = buildSlots({ bars, index, interval, range, nowMs: initSlotNow })
+    let prevSlotNow = Math.floor(T0 / slotMs) * slotMs
+    let incremental = buildSlots({ bars, index, interval, range, nowMs: prevSlotNow })
+    const slotCount = range / interval
 
-    const frames = []
+    let nonShiftTicks = 0
+    let shiftTicks = 0
     for (let k = 0; k < ticks; k++) {
       const simMs = T0 + (k + 1) * 250
       const barT = Math.floor(simMs / 1000) * 1000
       const cutoff = simMs - range * 1000
+      const slotNow = Math.floor(simMs / slotMs) * slotMs
       bars = mergeByT(bars, [{ t: barT, open: 61010, high: 61020, low: 61000, close: 61015 + (k % 4), buyVolume: 0.2 * ((k % 4) + 1), sellVolume: 0.1 * ((k % 4) + 1), trades: 1 }], cutoff)
       index = mergeByT(index, [{ t: barT, value: 61012 + (k % 4) }], cutoff)
-      frames.push({ bars, index, slotNow: Math.floor(simMs / slotMs) * slotMs, dirty: { full: false, minT: barT, maxT: barT } })
+
+      const prev = incremental
+      incremental = updateSlots(prev, {
+        bars,
+        index,
+        interval,
+        range,
+        nowMs: slotNow,
+        dirty: { full: false, minT: barT, maxT: barT },
+      })
+
+      if (slotNow === prevSlotNow) {
+        nonShiftTicks += 1
+        let reused = 0
+        for (let i = 0; i < slotCount; i++) {
+          if (incremental[i] === prev[i]) reused += 1
+        }
+        expect(reused).toBe(slotCount - 1)
+      } else {
+        shiftTicks += 1
+        expect(incremental).toEqual(buildSlots({ bars, index, interval, range, nowMs: slotNow }))
+      }
+      prevSlotNow = slotNow
     }
 
-    const t0 = performance.now()
-    let baselineFinal = null
-    for (const f of frames) {
-      baselineFinal = buildSlots({ bars: f.bars, index: f.index, interval, range, nowMs: f.slotNow })
-    }
-    const baselineMs = performance.now() - t0
-
-    const t1 = performance.now()
-    let incremental = initialSlots
-    for (const f of frames) {
-      incremental = updateSlots(incremental, { bars: f.bars, index: f.index, interval, range, nowMs: f.slotNow, dirty: f.dirty })
-    }
-    const incrementalMs = performance.now() - t1
-
-    expect(incremental).toEqual(baselineFinal)
-    expect(incrementalMs).toBeLessThan(baselineMs)
+    expect(nonShiftTicks).toBeGreaterThan(0)
+    expect(shiftTicks).toBeGreaterThan(0)
+    expect(incremental).toEqual(buildSlots({ bars, index, interval, range, nowMs: prevSlotNow }))
   })
 })
