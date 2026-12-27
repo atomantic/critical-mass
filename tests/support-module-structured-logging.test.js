@@ -168,7 +168,6 @@ describe('support module structured logging', () => {
       module: 'sentinel-feed-poller',
       action: 'fetch-feed',
       feed: feed.name,
-      url: feed.url,
       error: context.error,
     });
   });

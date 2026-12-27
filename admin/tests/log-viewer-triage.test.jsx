@@ -271,13 +271,15 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
 
     const flushButton = screen.getByRole('button', { name: 'Flush' })
-    expect(flushButton.getAttribute('title')).toBe('Permanently truncate saved service logs for Coinbase exchange engine')
+    expect(flushButton.getAttribute('title')).toBe('Clear the current saved log for Coinbase exchange engine')
     expect(flushButton.getAttribute('title')).not.toMatch(/critical-mass|PM2/i)
 
     fireEvent.click(flushButton)
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('Flush logs for Coinbase exchange engine?')).toBeTruthy()
-    expect(dialog.textContent).toContain('saved service logs for Coinbase exchange engine')
+    expect(dialog.textContent).toContain('current saved log for Coinbase exchange engine')
+    expect(dialog.textContent).toContain('Older compressed logs')
+    expect(dialog.textContent).not.toMatch(/permanently/i)
     expect(dialog.textContent).not.toMatch(/critical-mass|PM2/i)
   })
 

@@ -104,7 +104,7 @@ const RUNNING_FLAG_FILENAME = 'regime-engine-running.json';
  * }>}
  */
 const NON_PORTABLE_ARTIFACTS = [
-  ...['backups', 'runs'].map((name) => ({
+  ...['backups', 'runs', 'screenshots'].map((name) => ({
     zip: [`${name}/**`],
     skip: (segment, isRoot) => isRoot && segment === name,
   })),

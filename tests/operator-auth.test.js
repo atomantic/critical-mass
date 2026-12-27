@@ -145,7 +145,7 @@ describe('operator authentication bootstrap', { concurrency: true }, () => {
     assert.equal(isLoopbackHost('127.0.0.1'), true);
     assert.equal(isLoopbackHost('::1'), true);
     assert.equal(isLoopbackHost('::ffff:127.0.0.1'), true);
-    assert.equal(isLoopbackHost('100.83.147.46'), false);
+    assert.equal(isLoopbackHost('100.64.0.10'), false);
     assert.equal(isLoopbackHost('::ffff:192.168.1.10'), false);
 
     const request = (remoteAddress, host = 'localhost:5570', extra = {}) => ({
@@ -155,7 +155,7 @@ describe('operator authentication bootstrap', { concurrency: true }, () => {
     assert.equal(isLoopbackRequest(request('127.0.0.1')), true);
     assert.equal(isLoopbackRequest(request('127.0.0.1', '127.0.0.1:5571')), true);
     assert.equal(isLoopbackRequest(request('::1', '[::1]:5571')), true);
-    assert.equal(isLoopbackRequest(request('100.83.147.46')), false);
+    assert.equal(isLoopbackRequest(request('100.64.0.10')), false);
     assert.equal(isLoopbackRequest(request('127.0.0.1', 'critical-mass.example')), false);
     assert.equal(isLoopbackRequest(request('127.0.0.1', '')), false);
     // DNS rebinding: a loopback socket carrying a foreign Host is not a local browser.
@@ -298,7 +298,7 @@ describe('operator authentication bootstrap', { concurrency: true }, () => {
 
   it('rejects cross-origin bootstrap enrollment without bootstrap secret, even when CORS preflight is allowed', async () => {
     const authFile = tmpAuthFile();
-    const foreignOrigin = 'https://void.taile8179.ts.net';
+    const foreignOrigin = 'https://void.gateway.example.ts.net';
     const corsMiddleware = createCorsMiddleware(['http://localhost:5570', 'http://localhost:5571', foreignOrigin]);
 
     await withServer({ authFile, readJSON, writeJSON }, async ({ baseUrl, reached }) => {
