@@ -11,6 +11,7 @@ import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
+import ToggleSwitch from '../ui/ToggleSwitch'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
@@ -735,13 +736,13 @@ export default function ArbitrageDashboard() {
                         error={validationErrors.pollIntervalMs}
                         onChange={value => setField('pollIntervalMs', value)}
                       />
-                      <FormInput label="Quote currencies" multiline rows={2} value={draft.quoteCurrencies}
+                      <FormInput label="Quote currencies" multiline rows={4} value={draft.quoteCurrencies}
                         hint="Separate currency codes with commas or new lines."
                         error={validationErrors.quoteCurrencies}
                         onChange={value => editSetting('quoteCurrencies', value)}
                         onBlur={() => markTouched('quoteCurrencies')} />
                       <FormFieldset legend="Reference FX" className="space-y-2">
-                        <FormCheckbox label="Enable Reference FX" checked={draft.referenceFxEnabled}
+                        <ToggleSwitch label="Enable Reference FX" checked={draft.referenceFxEnabled}
                           onChange={value => setField('referenceFxEnabled', value)} />
                         {draft.referenceFxEnabled && (
                           <DurationInput label="Refresh Reference FX every" value={draft.referenceFxRefreshMs}

@@ -67,6 +67,64 @@ export const STATUS_BADGE_TONES = {
     soft: 'bg-cyan-900/50 text-cyan-200 border-cyan-600/60',
     dot: 'bg-cyan-300',
   },
+  harvest: {
+    solid: 'bg-green-800 text-green-100 border-green-600/70',
+    soft: 'bg-green-700/50 text-green-200 border-green-600/60',
+    dot: 'bg-green-300',
+  },
+  caution: {
+    solid: 'bg-yellow-800 text-yellow-100 border-yellow-600/70',
+    soft: 'bg-yellow-700/50 text-yellow-200 border-yellow-600/60',
+    dot: 'bg-yellow-300',
+  },
+  trend: {
+    solid: 'bg-red-800 text-red-100 border-red-600/70',
+    soft: 'bg-red-700/50 text-red-200 border-red-600/60',
+    dot: 'bg-red-300',
+  },
+  healthy: {
+    solid: 'bg-green-800 text-green-100 border-green-600/70',
+    soft: 'bg-green-700/50 text-green-200 border-green-600/60',
+    dot: 'bg-green-300',
+  },
+  degraded: {
+    solid: 'bg-yellow-800 text-yellow-100 border-yellow-600/70',
+    soft: 'bg-yellow-700/50 text-yellow-200 border-yellow-600/60',
+    dot: 'bg-yellow-300',
+  },
+  stale: {
+    solid: 'bg-amber-800 text-amber-100 border-amber-600/70',
+    soft: 'bg-amber-900/60 text-amber-200 border-amber-600/60',
+    dot: 'bg-amber-300',
+  },
+}
+
+export const HEALTH_BADGE_TONES = {
+  ACTIVE: 'healthy',
+  SAFE: 'degraded',
+  AUTH_DENIED: 'closed',
+  STOPPED: 'closed',
+  ENGINE_DOWN: 'unreachable',
+}
+
+export const REGIME_BADGE_TONES = {
+  HARVEST: 'harvest',
+  CAUTION: 'caution',
+  TREND: 'trend',
+}
+
+export const MACRO_BADGE_TONES = {
+  ACCUMULATION: 'info',
+  RANGING: 'muted',
+  MARKUP: 'harvest',
+  DECLINE: 'trend',
+}
+
+export const AGGRESSIVENESS_BADGE_TONES = {
+  conservative: 'healthy',
+  moderate: 'info',
+  aggressive: 'caution',
+  maximum: 'trend',
 }
 
 /**

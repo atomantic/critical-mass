@@ -123,6 +123,25 @@ describe('FormInput and FormSelect', () => {
     expect(select.getAttribute('aria-describedby')).toBe('inline-filter-error')
     expect(screen.getByRole('alert').textContent).toBe('Invalid filter.')
   })
+
+  it('defaults multiline FormInput to 4 rows with vertical resize and respects explicit resize overrides', () => {
+    render(
+      <>
+        <FormInput label="Keywords" multiline value="btc" onChange={() => {}} />
+        <FormInput label="Private Key" multiline rows={5} controlClassName="resize-none font-mono" value="" onChange={() => {}} />
+      </>,
+    )
+    const keywords = screen.getByLabelText('Keywords')
+    expect(keywords.tagName).toBe('TEXTAREA')
+    expect(keywords.getAttribute('rows')).toBe('4')
+    expect(tokens(keywords.className)).toContain('resize-y')
+
+    const privateKey = screen.getByLabelText('Private Key')
+    expect(privateKey.tagName).toBe('TEXTAREA')
+    expect(privateKey.getAttribute('rows')).toBe('5')
+    expect(tokens(privateKey.className)).toContain('resize-none')
+    expect(tokens(privateKey.className)).not.toContain('resize-y')
+  })
 })
 
 describe('DurationInput', () => {

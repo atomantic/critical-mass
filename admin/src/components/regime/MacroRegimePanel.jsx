@@ -1,6 +1,8 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { quoteFormatters, formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
+import StatusBadge from '../ui/StatusBadge'
+import { MACRO_BADGE_TONES } from '../ui/statusBadgeTones.mjs'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { MACRO_COLORS } from './regimeStyles'
@@ -15,6 +17,7 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
       {config?.macroEnabled && macro && (() => {
         const m = macro
         const macroStyle = MACRO_COLORS[m.mode] || MACRO_COLORS.RANGING
+        const macroTone = MACRO_BADGE_TONES[m.mode] || MACRO_BADGE_TONES.RANGING
         const mults = m.stale ? { size: 1.0, tp: 1.0, offset: 1.0 } : (() => {
           switch (m.mode) {
             case 'ACCUMULATION': return { size: fieldValue(config, 'macroAccumulationSizeMult'), tp: fieldValue(config, 'macroAccumulationTpMult'), offset: fieldValue(config, 'macroAccumulationOffsetMult') }
@@ -29,10 +32,14 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
               <h2 className="text-xs font-medium text-gray-400">
                 Macro Regime<ConfigTooltip topic="Macro Regime" tip={REGIME_TOOLTIPS.macro} align="left" width="w-80" />
               </h2>
-              <span className={`px-1.5 py-0.5 rounded-sm text-2xs font-medium ${macroStyle.bg} ${macroStyle.text}`}>
+              <StatusBadge tone={macroTone} appearance="soft" size="compact" className="font-medium">
                 {macroStyle.label} ({m.score?.toFixed(0)})
-              </span>
-              {m.stale && <span role="status" className="px-1.5 py-0.5 rounded-sm text-2xs font-medium bg-gray-700 text-gray-300">Stale (neutral 1.0x)</span>}
+              </StatusBadge>
+              {m.stale && (
+                <StatusBadge tone="stale" appearance="soft" size="compact" className="font-medium" role="status">
+                  Stale (neutral 1.0x)
+                </StatusBadge>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
               <div className="flex justify-between">

@@ -96,7 +96,7 @@ export default function GatewayAccess() {
           <span className="text-xs font-mono text-green-400">Password set</span>
         </div>
 
-        <form onSubmit={handleSet} className="space-y-3">
+        <form onSubmit={handleSet} className="space-y-3 max-w-md">
           <FormInput
             id="current-password"
             density="standard"

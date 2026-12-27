@@ -124,6 +124,8 @@ export function FormInput({
   const numeric = type === 'number' && !rawNumber
   const Control = multiline ? 'textarea' : numeric ? NumberInput : 'input'
   const decimalText = numeric && density === 'compact'
+  const resizeClass = multiline && !/\bresize-/.test(controlClassName) ? 'resize-y' : ''
+  const defaultRows = multiline && inputProps.rows == null ? 4 : undefined
   const describedBy = numeric
     ? joinIds(ariaDescribedBy, hint && hintId)
     : joinIds(ariaDescribedBy, hint && hintId, error && errorId)
@@ -135,12 +137,13 @@ export function FormInput({
         name={name}
         type={multiline ? undefined : decimalText ? 'text' : type}
         inputMode={decimalText ? 'decimal' : undefined}
+        rows={defaultRows}
         aria-describedby={describedBy}
         aria-invalid={error ? true : ariaInvalid}
         value={value ?? ''}
         readOnly={readOnly}
         onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
-        className={joinClasses('w-full', inputClassName(density), controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
+        className={joinClasses('w-full', inputClassName(density), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
         {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
         {...inputProps}
       />
