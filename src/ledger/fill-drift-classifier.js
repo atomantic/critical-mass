@@ -25,6 +25,7 @@
 const { isEngineClientOrderId } = require('../engine/engine-client-order-id');
 
 const MAX_LOOKUPS_PER_SWEEP = 20;
+const DEFAULT_LOOKUP_CONCURRENCY = 8;
 
 /**
  * @typedef {Object} ClassifiedOrders
@@ -41,8 +42,18 @@ const MAX_LOOKUPS_PER_SWEEP = 20;
  * @param {(orderId: string) => boolean} deps.isKnownToFund - Whether the ledger or fund state already holds the order
  * @param {{warn: Function}} deps.logger
  * @param {number} [deps.maxLookupsPerSweep]
+ * @param {number} [deps.concurrency]
  */
-const createFillDriftClassifier = ({ exchange, pair, getOrder, isKnownToFund, logger, maxLookupsPerSweep = MAX_LOOKUPS_PER_SWEEP }) => {
+const createFillDriftClassifier = ({
+  exchange,
+  pair,
+  getOrder,
+  isKnownToFund,
+  logger,
+  maxLookupsPerSweep = MAX_LOOKUPS_PER_SWEEP,
+  concurrency = DEFAULT_LOOKUP_CONCURRENCY,
+}) => {
+  const batchSize = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
   // Exchange-derived verdicts only: fund-state references are re-read every
   // sweep, so an order the fund starts tracking later flips to `own`.
   /** @type {Map<string, 'own'|'foreign'>} */
@@ -59,31 +70,45 @@ const createFillDriftClassifier = ({ exchange, pair, getOrder, isKnownToFund, lo
     /** @type {Map<string, 'own'|'foreign'>} */
     const sweepVerdicts = new Map();
     const pending = [];
+    /** @type {Set<string>} */
+    const seenPending = new Set();
     for (const order of orders) {
       const verdict = isKnownToFund(order.orderId) ? 'own' : verdicts.get(order.orderId);
       if (verdict) sweepVerdicts.set(order.orderId, verdict);
-      else pending.push(order);
+      else if (!seenPending.has(order.orderId)) {
+        seenPending.add(order.orderId);
+        pending.push(order);
+      }
     }
 
     // Fewest failures first; the sort is stable, so ties stay newest first.
     pending.sort((a, b) => (failedLookups.get(a.orderId) ?? 0) - (failedLookups.get(b.orderId) ?? 0));
-    for (const order of pending.slice(0, maxLookupsPerSweep)) {
+    const toLookup = pending.slice(0, maxLookupsPerSweep);
+    for (let start = 0; start < toLookup.length; start += batchSize) {
       if (signal?.aborted) break;
-      try {
-        const detail = await getOrder(order.orderId);
-        if (detail && typeof detail === 'object') {
-          const verdict = isEngineClientOrderId(detail.clientOrderId, exchange, pair) ? 'own' : 'foreign';
-          verdicts.set(order.orderId, verdict);
-          sweepVerdicts.set(order.orderId, verdict);
-          failedLookups.delete(order.orderId);
-          continue;
+      const batch = toLookup.slice(start, start + batchSize);
+      const settled = await Promise.allSettled(
+        batch.map(async (order) => getOrder(order.orderId))
+      );
+      for (const [index, order] of batch.entries()) {
+        const outcome = settled[index];
+        if (outcome.status === 'fulfilled') {
+          const detail = outcome.value;
+          if (detail && typeof detail === 'object') {
+            const verdict = isEngineClientOrderId(detail.clientOrderId, exchange, pair) ? 'own' : 'foreign';
+            verdicts.set(order.orderId, verdict);
+            sweepVerdicts.set(order.orderId, verdict);
+            failedLookups.delete(order.orderId);
+            continue;
+          }
+          failedLookups.set(order.orderId, (failedLookups.get(order.orderId) ?? 0) + 1);
+        } else {
+          // One failed lookup must not fail the sweep; the order stays unknown
+          // and is looked up again on a later sweep.
+          const err = outcome.reason;
+          failedLookups.set(order.orderId, (failedLookups.get(order.orderId) ?? 0) + 1);
+          logger.warn(`⚠️ [${exchange}] Ledger drift: could not classify order ${order.orderId}: ${err?.message ?? err}`, { orderId: order.orderId, error: err?.message ?? String(err) });
         }
-        failedLookups.set(order.orderId, (failedLookups.get(order.orderId) ?? 0) + 1);
-      } catch (err) {
-        // One failed lookup must not fail the sweep; the order stays unknown
-        // and is looked up again on a later sweep.
-        failedLookups.set(order.orderId, (failedLookups.get(order.orderId) ?? 0) + 1);
-        logger.warn(`⚠️ [${exchange}] Ledger drift: could not classify order ${order.orderId}: ${err?.message ?? err}`, { orderId: order.orderId, error: err?.message ?? String(err) });
       }
     }
 
