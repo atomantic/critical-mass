@@ -247,6 +247,11 @@ export function MacroRegimeCard(props) {
           </div>
           <div className="mt-4 border-t border-gray-700 pt-3">
             <h4 className="mb-2 text-sm font-medium text-gray-300">Long-Term Bias &amp; Cash Pacing</h4>
+            {regimeConfig.longTermBiasEnabled === false && (
+              <p className="mb-2 text-xs text-yellow-400">
+                Long-Term Bias is off, so the other settings in this group have no effect.
+              </p>
+            )}
             <div className="mb-3 grid gap-3 sm:grid-cols-2">
               {fields('bias')}
             </div>
