@@ -32,7 +32,10 @@ ENV PM2_HOME=/opt/pm2-home
 RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
 # zip/unzip are used by src/backup/backup-service.js for archive create/restore.
-RUN apk add --no-cache zip unzip
+# The BusyBox minimums pull in the fix for CVE-2026-124747 ahead of the base image.
+# Drop them only when the pinned base already ships 1.38.0-r12 or newer.
+RUN apk add --no-cache zip unzip \
+    'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs
