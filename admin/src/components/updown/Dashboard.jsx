@@ -232,6 +232,7 @@ export default function UpDownDashboard() {
   }, [getIndicators, fetchStatus])
 
   const isRunning = status?.running || false
+  const isManualTab = activeTab === 'manual'
 
   const marketActions = useMemo(() => (
     <>
@@ -370,45 +371,52 @@ export default function UpDownDashboard() {
         onChange={setActiveTab}
       />
 
-      {activeTab === 'manual' && (
-        <div
-          id="updown-tab-panel-manual"
-          role="tabpanel"
-          aria-labelledby="updown-tab-manual"
-        >
-          {/* 3-column manual trading layout: TradeHistory + Price Charts + ContractSetup/PositionTracker */}
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-            <div className="flex flex-col gap-4">
-              <TradeHistory />
-            </div>
-            <div className="lg:col-span-2 flex flex-col gap-4">
-              <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
-              {chartSource ? (
-                <PriceChart
-                  key={chartSource}
-                  priceSource={chartSource}
-                  subscribeTicks={subscribeTicks}
-                  subscribeIndicators={subscribeIndicators}
-                  getIndicators={getIndicators}
-                  contract={status?.contract}
-                  signalAnnotations={signalAnnotations}
-                />
-              ) : (
-                <div className="bg-gray-800 rounded-lg p-8 text-center text-sm text-gray-400">Charts load once the price source setting can be read.</div>
-              )}
-            </div>
-            <div className="flex flex-col gap-4">
-              <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
-              <LiveTick subscribe={subscribeTicks} running={isRunning}>
-                {tick => {
-                  const { currentPrice, priceFresh } = liveMarket(tick, status)
-                  return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
-                }}
-              </LiveTick>
-            </div>
+      {/* Keep Manual Trading mounted (hidden + inert when inactive) so stateful
+          forms preserve unsaved drafts, pending save/clear guards, and confirmed
+          revision state across tab switches. Heavy charts stay conditionally mounted. */}
+      <div
+        id="updown-tab-panel-manual"
+        role="tabpanel"
+        aria-labelledby="updown-tab-manual"
+        hidden={!isManualTab}
+        inert={!isManualTab}
+      >
+        {/* 3-column manual trading layout: TradeHistory + Price Charts + ContractSetup/PositionTracker */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+          <div className="flex flex-col gap-4">
+            <TradeHistory />
+          </div>
+          <div className="lg:col-span-2 flex flex-col gap-4">
+            {isManualTab && (
+              <>
+                <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
+                {chartSource ? (
+                  <PriceChart
+                    key={chartSource}
+                    priceSource={chartSource}
+                    subscribeTicks={subscribeTicks}
+                    subscribeIndicators={subscribeIndicators}
+                    getIndicators={getIndicators}
+                    contract={status?.contract}
+                    signalAnnotations={signalAnnotations}
+                  />
+                ) : (
+                  <div className="bg-gray-800 rounded-lg p-8 text-center text-sm text-gray-400">Charts load once the price source setting can be read.</div>
+                )}
+              </>
+            )}
+          </div>
+          <div className="flex flex-col gap-4">
+            <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
+            <LiveTick subscribe={isManualTab ? subscribeTicks : undefined} running={isManualTab && isRunning}>
+              {tick => {
+                const { currentPrice, priceFresh } = liveMarket(tick, status)
+                return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
+              }}
+            </LiveTick>
           </div>
         </div>
-      )}
+      </div>
 
       {activeTab === 'signals' && (
         <div

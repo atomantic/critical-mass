@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -73,16 +73,23 @@ it('defaults to Manual Trading tab with manual panels, hides experimental signal
 
   // Default tab shows manual trading tools and hides unproven signal note and experimental panels.
   expect(screen.queryByRole('note')).toBeNull()
-  const manualOrder = screen.getAllByTestId('panel').map(el => el.textContent)
+  const manualOrder = within(screen.getByRole('tabpanel')).getAllByTestId('panel').map(el => el.textContent)
   expect(manualOrder).toEqual(['TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker'])
 
-  // Switching to Experimental Signals shows the unproven note, SignalBanner, and experimental panels.
+  // Switching to Experimental Signals shows the unproven note, SignalBanner, and experimental panels,
+  // while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
   fireEvent.click(signalsTab)
   expect(manualTab.getAttribute('aria-selected')).toBe('false')
   expect(signalsTab.getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  const signalsPanel = screen.getByRole('tabpanel')
+  expect(signalsPanel.getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  const manualPanel = document.getElementById('updown-tab-panel-manual')
+  expect(manualPanel.hidden).toBe(true)
+  expect(manualPanel.hasAttribute('inert')).toBe(true)
+  expect(screen.queryByText('SecondChart')).toBeNull()
+  expect(screen.queryByText('PriceChart')).toBeNull()
   expect(screen.getByRole('note').textContent).toContain('has not yet proven as good as human intuition')
-  const signalsOrder = screen.getAllByTestId('panel').map(el => el.textContent)
+  const signalsOrder = within(signalsPanel).getAllByTestId('panel').map(el => el.textContent)
   expect(signalsOrder).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'UpDipPanel'])
 
   const scorecardToggle = screen.getByRole('button', { name: 'Scorecard & perp paper book' })
