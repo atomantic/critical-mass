@@ -152,8 +152,8 @@ export const sentinel = (() => {
   return { defaults, schema }
 })()
 
-export const ARBITRAGE_VENUE_IDS = ['coinbase', 'gemini', 'cryptocom', 'kraken']
-export const ARBITRAGE_POLL_INTERVAL_BOUNDS = { min: 15_000, max: 3_600_000 }
+const ARBITRAGE_VENUE_IDS = ['coinbase', 'gemini', 'cryptocom', 'kraken']
+const ARBITRAGE_POLL_INTERVAL_BOUNDS = { min: 15_000, max: 3_600_000 }
 const ARBITRAGE_MAX_ALERTS_BOUNDS = { min: 1, max: 5000 }
 const currencyCode = /^[A-Z]{2,6}$/
 
