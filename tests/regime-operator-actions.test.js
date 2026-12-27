@@ -316,16 +316,66 @@ describe('createOperatorActions (issue #1978)', () => {
   });
 
   it('previewLadder blames Max Deployed or the exchange balance, whichever is short (#3409)', async () => {
-    const capped = make({ getAllocatedCapital: () => 480 });
+    const riskManager = { getState: () => ({ isDrawdownPaused: false }), checkCycleBuysLimit: () => ({ allowed: true }) };
+    const capped = make({ getAllocatedCapital: () => 480, riskManager });
     capped.live.adapter = { getAccountBalance: async () => ({ available: '5000' }) };
     assert.deepEqual(await capped.api.previewLadder(), {
       success: false,
       message: 'Only $20.00 is left under Max Deployed ($500), below Base Size ($50). Raise Max Deployed or wait for a take-profit.',
     });
+    assert.equal((await capped.api.rebuildLadder()).message,
+      'Remaining budget ($20.00) below min order size ($50). Allocated $480.00 of $500 Max Deployed.');
 
-    const broke = make();
+    const broke = make({ riskManager });
     broke.live.adapter = { getAccountBalance: async () => ({ available: '20' }) };
-    assert.match((await broke.api.previewLadder()).message, /^Exchange USD balance \(\$20\.00\) below min order/);
+    assert.equal((await broke.api.previewLadder()).message,
+      'Exchange USD balance ($20.00) below min order ($50) after fee headroom. Budget shows $500.00 remaining but exchange only has $20.00 USD.');
+    assert.equal((await broke.api.rebuildLadder()).message,
+      'Exchange USD balance ($20.00) below min order size ($50) after fee headroom. Budget says $500.00 available but only $20.00 USD on exchange. Deposit more USD or lower Base Size.');
+  });
+
+  it('labels preview and rebuild refusals in the pair quote without rounding small BTC balances to zero (#3414)', async () => {
+    const quoteFund = {
+      pair: 'ETH-BTC', productId: 'ETH-BTC', baseCurrency: 'ETH', fundLabel: 'coinbase/ETH-BTC',
+      config: { ...require('../shared/regime-fields.mjs').REGIME_DEFAULTS, entryMode: 'ladder', maxUsdcDeployed: 0.01, baseSizeUsdc: 0.002 },
+      riskManager: { getState: () => ({ isDrawdownPaused: false }), checkCycleBuysLimit: () => ({ allowed: true }) },
+    };
+    const capped = make({ ...quoteFund, getAllocatedCapital: () => 0.0087654321 });
+    assert.deepEqual(await capped.api.previewLadder(), {
+      success: false,
+      message: 'Only 0.00123457 BTC is left under Max Deployed (0.01 BTC), below Base Size (0.002 BTC). Raise Max Deployed or wait for a take-profit.',
+    });
+    assert.deepEqual(await capped.api.rebuildLadder(), {
+      success: false,
+      message: 'Remaining budget (0.00123457 BTC) below min order size (0.002 BTC). Allocated 0.00876543 BTC of 0.01 BTC Max Deployed.',
+    });
+
+    const broke = make(quoteFund);
+    broke.live.adapter = { getAccountBalance: async () => ({ available: '0.00001234' }) };
+    assert.equal((await broke.api.previewLadder()).message,
+      'Exchange BTC balance (0.00001234 BTC) below min order (0.002 BTC) after fee headroom. Budget shows 0.01 BTC remaining but exchange only has 0.00001234 BTC.');
+    assert.equal((await broke.api.rebuildLadder()).message,
+      'Exchange BTC balance (0.00001234 BTC) below min order size (0.002 BTC) after fee headroom. Budget says 0.01 BTC available but only 0.00001234 BTC on exchange. Deposit more BTC or lower Base Size.');
+
+    broke.positionState.ladderActive = true;
+    broke.live.adapter = { getAccountBalance: async () => ({ available: '0', total: '0.00001234' }) };
+    assert.equal((await broke.api.rebuildLadder()).message,
+      'Exchange BTC balance (0.00001234 BTC total, 0 BTC available) below min order size (0.002 BTC) after fee headroom. Deposit more BTC or lower Base Size.');
+
+    const paced = make({ ...quoteFund, cashPacing: {
+      ...require('../src/regime/aggressiveness-controller').NO_CASH_PACING,
+      pacedLadderBudget: () => 0.00000001, getLevel: () => 'conservative',
+    } });
+    for (const action of [paced.api.previewLadder, paced.api.rebuildLadder]) {
+      assert.equal((await action()).message,
+        'Cash Pacing allows 0.00000001 BTC of the 0.01 BTC left at Conservative, below the 0.002 BTC base size. Raise the level or turn off Cash Pacing to build a ladder.');
+    }
+
+    broke.live.marketState.lastPrice = 0.00012345;
+    for (const action of [broke.api.previewLadder, broke.api.rebuildLadder]) {
+      assert.equal((await action(undefined, { floorPrice: 0.00012345 })).message,
+        'Target price 0.00012345 BTC must be below the current price 0.00012345 BTC');
+    }
   });
 
   it('passes a one-off target floor to preview and refuses one at or above the price', async () => {
