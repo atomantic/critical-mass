@@ -86,6 +86,25 @@ async function run(action = 'start', scenario = '', initial = names) {
   return { status, stderr, stdout: '', checked, calls: tools.calls, state: tools.state };
 }
 
+// Fixture ports come from 20000-32000, below the range the OS hands out to ephemeral listeners,
+// starting at a random offset. A candidate is kept only if the stack's own probe finds it free,
+// and never if this process already handed it to an earlier run (the probe does not hold the port).
+const handedOutFixturePorts = new Set();
+async function freeFixturePorts(count) {
+  const low = 20000;
+  const span = 12000;
+  const start = Math.floor(Math.random() * span);
+  const ports = [];
+  for (let i = 0; i < span && ports.length < count; i++) {
+    const port = low + ((start + i) % span);
+    if (handedOutFixturePorts.has(port)) continue;
+    try { await checkPort(port); ports.push(port); handedOutFixturePorts.add(port); }
+    catch { /* occupied; try the next candidate */ }
+  }
+  if (ports.length < count) throw new Error(`Could not find ${count} free fixture ports in ${low}-${low + span}`);
+  return ports;
+}
+
 // Real-process harness: runs the advertised npm script text through /bin/sh against executable
 // a PM2 stub in a throwaway root (never the real pm2).
 async function runReal(t, command = 'start', scenario = '', initial = names) {
@@ -140,16 +159,11 @@ async function runReal(t, command = 'start', scenario = '', initial = names) {
   `;
   fs.writeFileSync(path.join(bin, 'pm2'), stub, { mode: 0o755 });
   if (command !== 'pm2:stop') {
-    const fixtures = Object.values(PORTS).map(() => createServer().listen(0));
-    try {
-      await Promise.all(fixtures.map(server => once(server, 'listening')));
-      const replacements = Object.fromEntries(Object.values(PORTS).map((port, i) => [port, fixtures[i].address().port]));
-      for (const file of ['ecosystem.config.cjs', 'src/config/exchanges.js']) {
-        const fixture = path.join(root, file);
-        fs.writeFileSync(fixture, fs.readFileSync(fixture, 'utf8').replace(/\b557[0-4]\b/g, port => replacements[port]));
-      }
-    } finally {
-      await Promise.all(fixtures.map(server => new Promise(resolve => server.close(resolve))));
+    const fixturePorts = await freeFixturePorts(Object.keys(PORTS).length);
+    const replacements = Object.fromEntries(Object.values(PORTS).map((port, i) => [port, fixturePorts[i]]));
+    for (const file of ['ecosystem.config.cjs', 'src/config/exchanges.js']) {
+      const fixture = path.join(root, file);
+      fs.writeFileSync(fixture, fs.readFileSync(fixture, 'utf8').replace(/\b557[0-4]\b/g, port => replacements[port]));
     }
   }
   const result = await new Promise((resolve, reject) => {
