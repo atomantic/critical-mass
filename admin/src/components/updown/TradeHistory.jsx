@@ -5,7 +5,7 @@ import StatusAlert from '../ui/StatusAlert'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
-import { memo, Fragment, useState, useId } from 'react'
+import { memo, Fragment, useEffect, useRef, useState, useId } from 'react'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { plural } from '../../utils/plural.mjs'
 import { History, Plus, Trash2, Edit3, Check, X, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
@@ -74,8 +74,26 @@ function TradeHistory() {
   const [form, setForm] = useState({ date: '', cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
   const [validationErrors, setValidationErrors] = useState({})
   const [expandedId, setExpandedId] = useState(null)
+  const formTitleId = useId()
+  const formTitleRef = useRef(null)
+  const addTradeRef = useRef(null)
+  const editButtonRefs = useRef(new Map())
+  // Focus moves only once the target can take it: Add Trade and the row
+  // buttons are disabled while a mutation runs, so the request waits for busy to clear.
+  const [focusRequest, setFocusRequest] = useState(null)
+  const [announcement, setAnnouncement] = useState('')
   const parsedCost = parseTradeAmountExpression(form.cost)
   const parsedReturnAmount = parseTradeAmountExpression(form.returnAmount)
+  const editingTrade = editId != null ? trades.find(t => t.id === editId) : null
+
+  useEffect(() => {
+    if (!focusRequest || busy || deleteTrade) return
+    const target = focusRequest.type === 'form' ? formTitleRef.current
+      : focusRequest.type === 'edit' ? editButtonRefs.current.get(focusRequest.id)
+      : addTradeRef.current
+    ;(target ?? addTradeRef.current)?.focus()
+    setFocusRequest(null)
+  }, [focusRequest, busy, deleteTrade])
 
   const resetForm = () => {
     // Local calendar date: "Bought at" is a local time on this date, and the
@@ -85,6 +103,12 @@ function TradeHistory() {
     setEditId(null)
     setEditingImported(false)
     setValidationErrors({})
+  }
+
+  // Cancel returns focus to the row that opened the form, or to Add Trade for a new trade.
+  const closeForm = () => {
+    setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
+    resetForm()
   }
 
   const updateAmount = (field, value) => {
@@ -115,6 +139,8 @@ function TradeHistory() {
       boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : blank,
     }
 
+    // Clearing first lets a repeat of the same message ("Trade saved" twice) be announced again.
+    setAnnouncement('')
     await runDashboardAction({
       setBusy,
       addToast,
@@ -124,6 +150,8 @@ function TradeHistory() {
         ? apiRequest('PUT', `/api/updown/trades/${editId}`, { body: payload, allowEmpty: true })
         : apiRequest('POST', '/api/updown/trades', { body: payload, allowEmpty: true })),
       onSuccess: () => {
+        setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
+        setAnnouncement(editId != null ? 'Trade updated' : 'Trade saved')
         resetForm()
         return fetchTrades()
       },
@@ -144,17 +172,24 @@ function TradeHistory() {
     setEditingImported(trade.source === 'app-order-history')
     setShowForm(true)
     setValidationErrors({})
+    setFocusRequest({ type: 'form' })
   }
 
   const handleDelete = async (id) => {
     if (busy) return
+    setAnnouncement('')
     return runDashboardAction({
       setBusy,
       addToast,
       failureTitle: 'Delete trade failed',
       failureMessage: 'Unable to delete trade. Please try again.',
       request: () => apiDelete(`/api/updown/trades/${id}`, { allowEmpty: true }),
-      onSuccess: fetchTrades,
+      onSuccess: () => {
+        // The deleted row's Edit button is gone, so focus goes to Add Trade.
+        setFocusRequest({ type: 'add' })
+        setAnnouncement('Trade deleted')
+        return fetchTrades()
+      },
     })
   }
 
@@ -163,6 +198,7 @@ function TradeHistory() {
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <div role="status" className="sr-only">{announcement}</div>
       {deleteTrade && (
         <DestructiveConfirmation title="Delete trade?" confirmLabel="Delete trade" onClose={() => setDeleteTrade(null)} onConfirm={async () => { if (!await handleDelete(deleteTrade.id)) throw new Error('Unable to delete trade. Please try again.') }}>
           Trade from {deleteTrade.date} ({deleteTrade.direction || 'unspecified direction'}, cost {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(deleteTrade.cost)}) will be permanently deleted from UpDown history. This cannot be undone.
@@ -178,7 +214,14 @@ function TradeHistory() {
         </div>
         <Button
           disabled={busy}
-          onClick={() => { resetForm(); setShowForm(!showForm || editId != null) }}
+          ref={addTradeRef}
+          aria-expanded={showForm && editId == null}
+          onClick={() => {
+            const opening = !showForm || editId != null
+            resetForm()
+            setShowForm(opening)
+            if (opening) setFocusRequest({ type: 'form' })
+          }}
           variant="success" size="xs" touchTarget="always" className="gap-1"
         >
           <Plus size={12} /> Add Trade
@@ -238,10 +281,10 @@ function TradeHistory() {
 
       {/* Add/Edit Form */}
       {showForm && (
-        <form onSubmit={handleSubmit} className="bg-gray-900 border border-gray-700 rounded-lg p-3 mb-3 space-y-2">
-          <div className="text-xs font-medium text-emerald-400 mb-1">
-            {editId != null ? 'Edit Trade' : 'New Trade'}
-          </div>
+        <form onSubmit={handleSubmit} aria-labelledby={formTitleId} className="bg-gray-900 border border-gray-700 rounded-lg p-3 mb-3 space-y-2">
+          <h3 id={formTitleId} ref={formTitleRef} tabIndex={-1} className="text-xs font-medium text-emerald-400 mb-1">
+            {editId != null ? `Edit trade from ${editingTrade?.date ? formatDateTime(editingTrade.date, 'calendarDate') : '---'}` : 'New trade'}
+          </h3>
           <FormInput label="Date" type="date" disabled={busy} value={form.date} onChange={date => setForm({ ...form, date })} controlClassName="min-w-0" />
           <div className="grid grid-cols-2 gap-2">
             <div>
@@ -332,7 +375,7 @@ function TradeHistory() {
             <Button
               disabled={busy}
               type="button"
-              onClick={resetForm}
+              onClick={closeForm}
               variant="secondary" size="xs" touchTarget="always" className="flex-1 font-medium gap-1"
             >
               <X size={12} /> Cancel
@@ -399,7 +442,12 @@ function TradeHistory() {
                   </td>
                   <td className="py-1 pl-1">
                     <div className="flex gap-2">
-                      <Button disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
+                      <Button
+                        ref={node => {
+                          if (node) editButtonRefs.current.set(t.id, node)
+                          else editButtonRefs.current.delete(t.id)
+                        }}
+                        disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
                         <Edit3 size={14} />
                       </Button>
                       <Button disabled={busy} onClick={() => setDeleteTrade(t)} aria-label={`Delete trade from ${date}`} variant="quiet-red" size="icon" touchTarget="always" className="trade-history-touch-target">

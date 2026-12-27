@@ -10,7 +10,7 @@ import { renderWithToasts as render } from './renderWithToasts'
 const tradesPath = '/api/updown/trades'
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test note', direction: 'up' }
 const input = { date: trade.date, cost: '200+300', returnAmount: '650', note: 'attempted edit', direction: 'up' }
-const editorName = method => method === 'PUT' ? 'Edit Trade' : 'New Trade'
+const editorName = method => method === 'PUT' ? /Edit trade from/ : 'New trade'
 const button = name => screen.getByRole('button', { name })
 const field = label => screen.getByLabelText(label, { exact: false })
 
@@ -37,7 +37,7 @@ async function setup(method, reply) {
 }
 
 function expectInput(method) {
-  expect(screen.getByText(editorName(method))).toBeTruthy()
+  expect(screen.getByRole('heading', { name: editorName(method) })).toBeTruthy()
   expect(field('Date').value).toBe(input.date)
   expect(field('Cost (Open)').value).toBe(input.cost)
   expect(field('Return (Close)').value).toBe(input.returnAmount)
@@ -97,7 +97,7 @@ describe('Trade History mutation integration (#336)', () => {
         expect(screen.queryByRole('dialog')).toBeNull()
         expectInput(method)
       } else {
-        expect(screen.queryByText(editorName(method))).toBeNull()
+        expect(screen.queryByRole('heading', { name: editorName(method) })).toBeNull()
         expect(await calls[1].json()).toEqual({ ...input, cost: 500, returnAmount: 650, ...(method === 'PUT' && { boughtAt: null }) })
         fireEvent.click(button('Add Trade'))
         expect(field('Cost (Open)').value).toBe('')
@@ -120,7 +120,7 @@ describe('Trade History mutation integration (#336)', () => {
     fireEvent.click(submit)
     await waitFor(() => expect(field('Cost (Open)').getAttribute('aria-invalid')).toBe('true'))
     expect(screen.getByRole('alert').textContent).toMatch(/Enter a finite number or sum/)
-    expect(screen.getByText('New Trade')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'New trade' })).toBeTruthy()
     expect(submit.disabled).toBe(false)
     expect(calls.map(call => call.method)).toEqual(['GET'])
   })
