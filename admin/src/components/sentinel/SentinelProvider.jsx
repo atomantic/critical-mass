@@ -167,6 +167,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
     minIntervalMs: 2000,
+    refreshOnFocus: false,
     errorMessage: 'Could not load Sentinel status.',
     onData: onStatusResourceData,
   })
@@ -207,6 +208,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     events: SENTINEL_EVENTS,
     rooms: ['sentinel'],
     minIntervalMs: 2000,
+    refreshOnFocus: false,
     errorMessage: 'Could not load alerts.',
     onData: onAllAlertsData,
   })

@@ -102,6 +102,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     events: ['regime:changed', 'regime:state'],
     filter: (event) => event?.exchange === exchange && (!pair || !event.pair || event.pair === pair),
     minIntervalMs: 2000,
+    refreshOnFocus: false,
     onRefresh: fetchData,
   })
 

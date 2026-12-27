@@ -847,18 +847,84 @@ it('treats an offline status payload as unreachable on the initial read', async 
   expectUnknownStatus()
 })
 
-it('reconciles status when the tab becomes visible and detaches its listeners on unmount', async () => {
+it('reconciles on tab focus, defers hidden reconnects until visible, and detaches its listeners on unmount', async () => {
   const page = mount()
   await screen.findByDisplayValue('111')
   await screen.findByRole('button', { name: 'Stop', exact: true })
   // The header state hook and the config refresh each listen.
   expect(listenerCount('regime:state')).toBe(2)
+  const exchangeReads = () => fetch.mock.calls.filter(([url]) => url === '/api/exchanges').length
+  const statusReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/status')).length
+  const beforeExchanges = exchangeReads()
+  const beforeStatus = statusReads()
+
   read.mockImplementation(url => url.includes('/regime/status') ? response(status(false)) : response(config(111, true)))
+  const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  visibilityState.mockReturnValue('visible')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  // Returning to visible reconciles the fund list and status even when the socket stayed connected.
   await screen.findByRole('button', { name: 'Start', exact: true })
+  expect(exchangeReads()).toBe(beforeExchanges + 1)
+  expect(statusReads()).toBe(beforeStatus + 1)
+
+  // A reconnect while hidden defers reconciliation until the tab becomes visible again.
+  read.mockImplementation(url => url.includes('/regime/status') ? response(status(true, true)) : response(config(111, true)))
+  visibilityState.mockReturnValue('hidden')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  await act(async () => {
+    socket.reconnect()
+    socket.reconnect()
+  })
+  expect(exchangeReads()).toBe(beforeExchanges + 1)
+  expect(statusReads()).toBe(beforeStatus + 1)
+
+  visibilityState.mockReturnValue('visible')
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  await screen.findByRole('button', { name: 'Stop', exact: true })
+  expect(exchangeReads()).toBe(beforeExchanges + 2)
+  expect(statusReads()).toBe(beforeStatus + 2)
+
+  visibilityState.mockRestore()
   page.unmount()
   expect(listenerCount('regime:state')).toBe(0)
   expect(listenerCount('connect')).toBe(0)
+  expect(listenerCount('disconnect')).toBe(0)
+})
+
+it('removes a fund deleted in another tab from the selector on healthy connected tab focus', async () => {
+  let serverFunds = [
+    { name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' },
+    { name: 'gemini', pair: 'BTC-USDC', productId: 'BTC-USDC' },
+  ]
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => url === '/api/exchanges'
+    ? Promise.resolve(response({ exchanges: serverFunds }))
+    : request(url, options))
+
+  mount()
+  await screen.findByDisplayValue('111')
+  await screen.findByRole('button', { name: 'Stop', exact: true })
+
+  fireEvent.click(selectorTrigger())
+  expect(screen.getByRole('button', { name: /gemini BTC-USDC/ })).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape' })
+
+  // Simulate Gemini BTC-USDC being removed in another tab while this tab stays connected.
+  serverFunds = [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }]
+  const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  try {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    visibilityState.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  } finally {
+    visibilityState.mockRestore()
+  }
+
+  fireEvent.click(selectorTrigger())
+  await waitFor(() => expect(screen.queryByRole('button', { name: /gemini BTC-USDC/ })).toBeNull())
+  expect(screen.getByRole('button', { name: /coinbase BTC-USDC/ })).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(2)
 })
 
 it('re-reads the fund list after a reconnect so an unselected fund recovers from a missed event (#3175)', async () => {

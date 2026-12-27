@@ -501,41 +501,67 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     if (fundsLoaded && exchanges.length) reloadStatuses(exchanges)
   })
   const handleState = useEffectEvent(state => {
-    if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return
+    if (typeof state?.exchange !== 'string' || typeof state.isRunning !== 'boolean') return false
     const fund = exchanges.find(ex => ex.name === state.exchange && (ex.pair || ex.productId) === state.pair)
-    if (!fund) return
+    if (!fund) return false
     const pair = fund.pair || fund.productId
     if (state.engineDown) {
       updateFundStatus(fund.name, pair, { engineDown: true })
     } else if (!state.isRunning && ['closed', 'active'].includes(state.lifecycle)) {
+      // Defer close/reopen reconciliation while hidden until the tab is visible again.
+      if (document.visibilityState === 'hidden') return true
       // Reconcile the full financial status for a close or reopen.
       snapshotMap[fundKey(fund)]?.reload({ replace: true })
     }
+    return false
   })
 
   useEffect(() => {
     const socket = getRealtimeClient()
     let visibilityTimer = null
-    const receiveState = (state) => handleState(state)
+    let needsReconcile = false
+    const receiveState = (state) => {
+      if (handleState(state)) needsReconcile = true
+    }
     const refresh = () => {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
+      if (document.visibilityState === 'hidden') {
+        needsReconcile = true
+        return
+      }
+      needsReconcile = false
       reconcileStatuses()
+    }
+    const handleDisconnect = () => {
+      needsReconcile = true
+    }
+    const handleReconnect = () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(visibilityTimer)
+        visibilityTimer = null
+        needsReconcile = true
+        return
+      }
+      refresh()
     }
     const handleVisibility = () => {
       clearTimeout(visibilityTimer)
       visibilityTimer = null
       if (document.visibilityState !== 'visible') return
+      if (!needsReconcile && socket.connected) return
       const wait = lastStatusRefresh.current + STATUS_REFRESH_INTERVAL_MS - Date.now()
       if (wait > 0) visibilityTimer = setTimeout(refresh, wait)
       else refresh()
     }
 
     socket.on('regime:state', receiveState)
-    const stopReconnect = subscribeToReconnect(socket, refresh)
+    socket.on('disconnect', handleDisconnect)
+    const stopReconnect = subscribeToReconnect(socket, handleReconnect)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       socket.off('regime:state', receiveState)
+      socket.off('disconnect', handleDisconnect)
       stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
       clearTimeout(visibilityTimer)

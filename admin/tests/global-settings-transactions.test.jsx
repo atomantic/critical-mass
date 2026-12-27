@@ -27,9 +27,11 @@ const change = (label, value) => fireEvent.change(input(label), { target: { valu
 const locked = label => input(label).matches(':disabled')
 const toast = text => screen.getByText(text).closest('[role="alert"]')
 const configReads = calls => calls.filter(request => request.method === 'GET' && new URL(request.url).pathname === '/api/notifications/config').length
-// Showing the tab again re-reads the notification settings.
+// Showing the tab again re-reads the notification settings while connected.
 const showTab = () => {
-  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   visibility.mockRestore()
 }
@@ -115,6 +117,22 @@ describe('notification save adoption and token ownership', () => {
     expect(toast('Settings saved.')).toBeTruthy()
     expect(configReads(calls)).toBe(reads)
     expect((await calls.find(request => request.method === 'PUT').json()).telegram.botToken).toBe('synthetic-new-token')
+  })
+
+  it('refreshes notification config on clean tab focus while connected to pick up cross-tab edits', async () => {
+    const { routes, calls } = await mount(NotificationsConfig)
+    expect(configReads(calls)).toBe(1)
+    expect(input('Batch Window').value).toBe('5')
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    routes[readNotifications] = { ...notificationConfig, rateLimitMs: 8000 }
+    visibility.mockReturnValue('visible')
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    visibility.mockRestore()
+
+    expect(configReads(calls)).toBe(2)
+    expect(input('Batch Window').value).toBe('8')
   })
 
   it('keeps the page and unsaved edits on screen when a refresh fails', async () => {
