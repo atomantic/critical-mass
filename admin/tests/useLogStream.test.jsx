@@ -473,4 +473,36 @@ describe('useLogStream logs:batch events', () => {
     act(() => result.current.retry())
     expect(result.current.maxLineChars).toBe(0)
   })
+
+  it('preserves raw non-string or nullish lines while coercing lineLower and maxLineChars, and schedules no timer for empty batches', () => {
+    const { result } = renderHook(() => useLogStream('gateway', { lines: 100 }))
+    const ts = '2026-12-24T19:00:02.250Z'
+    const timeLen = formatDateTime(ts, 'logTime').length
+
+    // Empty batch must not schedule a flush timer
+    const timersBefore = vi.getTimerCount()
+    act(() => {
+      fire('logs:batch', { processName: 'gateway', type: 'stdout', timestamp: ts, lines: [] })
+    })
+    expect(vi.getTimerCount()).toBe(timersBefore)
+
+    act(() => {
+      fire('logs:line', { processName: 'gateway', type: 'stdout', timestamp: ts })
+      fire('logs:batch', { processName: 'gateway', type: 'stderr', timestamp: ts, lines: [null, 123456] })
+    })
+    expect(vi.getTimerCount()).toBe(timersBefore + 1)
+
+    act(() => vi.advanceTimersByTime(100))
+    expect(result.current.logs.map((entry) => ({
+      line: entry.line,
+      lineLower: entry.lineLower,
+      type: entry.type,
+    }))).toEqual([
+      { line: undefined, lineLower: '', type: 'stdout' },
+      { line: null, lineLower: '', type: 'stderr' },
+      { line: 123456, lineLower: '123456', type: 'stderr' },
+    ])
+    expect(result.current.maxLineChars).toBe(timeLen + 6)
+    expect(result.current.errorCount).toBe(2)
+  })
 })
