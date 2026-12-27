@@ -576,7 +576,7 @@ export default function LogViewer({ processName, exchange }) {
     ? 'Reconnect to the gateway to flush logs'
     : flushing
       ? 'Log flush in progress'
-      : `Permanently truncate saved service logs for ${serviceLabel}`
+      : `Clear the current saved log for ${serviceLabel}`
   const confirmFlushOpen = confirmFlushProcess === processName
   const handleConfirmFlush = () => {
     setConfirmFlushProcess(null)
@@ -894,8 +894,10 @@ export default function LogViewer({ processName, exchange }) {
       title={`Flush logs for ${serviceLabel}?`}
       description={
         <>
-          This permanently truncates the saved service logs for{' '}
-          <span className="font-medium text-gray-100">{serviceLabel}</span>. Flushed logs cannot be recovered.
+          This clears the current saved log for{' '}
+          <span className="font-medium text-gray-100">{serviceLabel}</span>. Cleared lines cannot be recovered unless
+          they were already archived. Older compressed logs (<code>.gz</code> files in the <code>logs</code> folder)
+          are kept and can be deleted there.
         </>
       }
       confirmLabel="Flush logs"

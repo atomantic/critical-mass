@@ -81,7 +81,9 @@ describe('LogViewer error recovery and flush confirmation', () => {
     expect(dialog.textContent).toContain('Gateway')
     expect(dialog.textContent).not.toContain('critical-mass')
     expect(dialog.textContent).not.toContain('PM2')
-    expect(dialog.textContent).toMatch(/permanently truncates the saved service logs/i)
+    expect(dialog.textContent).toMatch(/clears the current saved log/i)
+    expect(dialog.textContent).toMatch(/older compressed logs.*are kept/i)
+    expect(dialog.textContent).not.toMatch(/permanently/i)
 
     // Cancelling leaves logs untouched.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
