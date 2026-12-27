@@ -26,6 +26,8 @@ const onLevel = (level, extra = {}) => ({ ...presets()[level], aggressiveness: l
 beforeEach(() => {
   tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aggressiveness-config-'));
   paths.DATA_DIR = tempRoot;
+  // A complete config here keeps the reader from falling back to the operator's root config.json.
+  fs.writeFileSync(path.join(tempRoot, 'config.json'), JSON.stringify({ configFormat: 2, exchanges: {}, global: {} }));
   configUtils._resetConfigCacheForTests();
 });
 

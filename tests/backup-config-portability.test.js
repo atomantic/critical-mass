@@ -860,6 +860,21 @@ describe('backup config portability — disclosing and gating removed funds (#53
     );
   });
 
+  it('reports hasStateOnDisk for a removed paper fund that keeps only dry-run-state.json (#3400)', async () => {
+    const source = makeInstall('source', SOURCE_BASE);
+    const created = await createBackup({ paths: source.paths });
+    const dest = makeInstall('dest', DEST_BASE);
+    // The base-defined fund is a paper fund: its history lives only in dry-run-state.json.
+    writeJson(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'dry-run-state.json'), { version: 1 });
+    transferArchive(source, dest, created.filename);
+
+    const report = await inspectBackup(created.filename, { paths: dest.paths });
+    assert.equal(report.success, true);
+    assert.deepEqual(report.removedFunds, [{
+      exchange: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 10000, dryRun: true, hasStateOnDisk: true,
+    }]);
+  });
+
   it('refuses restoreBackup with fund-removal-unacknowledged and leaves data/config.json byte-identical', async () => {
     const source = makeInstall('source', SOURCE_BASE);
     const created = await createBackup({ paths: source.paths });

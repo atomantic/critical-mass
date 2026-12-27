@@ -37,10 +37,10 @@ const {
   collectRootFilesFromEntries,
   describeLayoutTranslation,
   findLegacyIntentCollisions,
-  FUND_STATE_FILENAMES,
   intentCollisionError,
   planLayoutTranslation,
 } = require('./backup-layout-translation');
+const fundPaths = require('../config/fund-paths');
 const {
   checkPersistedPayloadsAsync,
   fundsWithPendingDcaImportAsync,
@@ -59,22 +59,6 @@ const {
 } = require('./backup-archive');
 
 /**
- * Whether (exchange, pair) still has fund-scoped state on disk under `dataDir`.
- *
- * Checked directly against `dataDir` rather than through
- * fund-paths.resolveFundDataDir, which resolves against the module-level
- * DATA_DIR constant and would ignore the `paths` override every restore path
- * here takes for tests — this must see the same directory a restore itself
- * would touch (issue #533).
- * @param {string} dataDir
- * @param {string} exchange
- * @param {string} pair
- * @returns {boolean}
- */
-const hasFundStateOnDisk = (dataDir, exchange, pair) =>
-  FUND_STATE_FILENAMES.some((name) => fs.existsSync(path.join(dataDir, exchange, pair, name)));
-
-/**
  * Shape the funds a restore would remove for the pre-flight report: identity
  * plus enough of the destination's own settings for the confirmation UI to
  * show what is at stake, and whether it still holds on-disk state.
@@ -88,7 +72,8 @@ const buildRemovedFundsReport = (dataDir, removed) => removed.map(({ exchange, p
   productId: fund?.productId ?? pair,
   totalAllocation: fund?.totalAllocation ?? null,
   dryRun: fund?.dryRun !== false,
-  hasStateOnDisk: hasFundStateOnDisk(dataDir, exchange, pair),
+  // Checks the directory the restore writes to, not the module-level DATA_DIR (#533).
+  hasStateOnDisk: fundPaths.hasRetainedFundState(path.join(dataDir, exchange, pair)),
 }));
 
 /**
