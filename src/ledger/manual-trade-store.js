@@ -582,7 +582,7 @@ const createManualTradeStore = (exchange, pair) => {
     const now = Date.now();
     trade.bodyIntent = {
       bodyId: body.id,
-      body: JSON.parse(JSON.stringify(body)),
+      body: structuredClone(body),
       phase: INTENT_PHASE.PENDING,
       createdAt: now,
       committedAt: null,
