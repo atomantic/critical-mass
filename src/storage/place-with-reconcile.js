@@ -33,6 +33,8 @@ const {
  * @property {undefined} [pending] - Never pending
  * @property {undefined} [intentId] - No held intent
  * @property {undefined} [blockedByIntentId] - Not refused by an earlier intent
+ * @property {string|null} [deferredIntentId] - Held dispatch intent id when `deferIntentClear` is true
+ * @property {boolean} [abortedBeforeDispatch] - True when `canDispatch()` returned false after intent write
  */
 
 /**
@@ -66,6 +68,7 @@ const {
  * @property {number} [pendingIntents] - Unresolved intents on the fund when it was refused
  * @property {true} [handoffFailed] - The exchange accepted the order but `onAccepted` threw
  * @property {string} [orderId] - Accepted order id, when the handoff failed
+ * @property {undefined} [abortedBeforeDispatch] - Never aborted before dispatch when pending
  */
 
 /**
@@ -77,6 +80,7 @@ const {
  * @property {false} success - Nothing was placed
  * @property {string} errorMessage - Why the placement failed
  * @property {true} [intentPersistenceFailed] - The intent write failed, so the order was not submitted
+ * @property {true} [abortedBeforeDispatch] - `canDispatch()` returned false after intent write; order was not submitted and its intent was retired
  * @property {undefined} [orderId] - No order was placed
  */
 
@@ -147,7 +151,10 @@ const mayPlaceTpPastIntents = (scope, blocking) => scope?.action === 'body_tp'
 
 /**
  * @typedef {{retryDelaysMs?: number[], intent?: Parameters<typeof recordPlacementIntentIfUnblockedAsync>[0]|null,
- *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null}} PlaceOptions
+ *   onAccepted?: ((placement: {orderId: string, clientOrderId?: string|null, baseSize?: number, limitPrice?: number}) => void|Promise<void>)|null,
+ *   deferIntentClear?: boolean,
+ *   canDispatch?: (() => boolean)|null,
+ *   onPending?: ((reason: string) => void)|null}} PlaceOptions
  */
 
 /**
@@ -198,7 +205,14 @@ const normalizePlaceOptions = (options) =>
  * @returns {Promise<PlaceResult>} Placement result (possibly reconciled, possibly pending)
  */
 const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = {}) => {
-  const { retryDelaysMs = RECONCILE_RETRY_DELAYS_MS, intent: intentScope = null, onAccepted = null } = normalizePlaceOptions(options);
+  const {
+    retryDelaysMs = RECONCILE_RETRY_DELAYS_MS,
+    intent: intentScope = null,
+    onAccepted = null,
+    deferIntentClear = false,
+    canDispatch = null,
+    onPending = null,
+  } = normalizePlaceOptions(options);
   const logger = orderLogger(adapter, productId);
   const exchange = intentScope?.exchange;
   const pair = intentScope?.pair;
@@ -207,6 +221,7 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   const refuseBlockedPlacement = (blocking) => {
     const [oldest] = blocking;
     const message = `unresolved placement intent ${oldest.id} (${oldest.action ?? 'order'}) must be reconciled by an operator before this fund places another order`;
+    onPending?.(message);
     logger.error(`🚫 Placement refused — ${blocking.length} unresolved placement intent(s) on this fund; oldest is ${oldest.action ?? 'order'} ${oldest.id}`, {
       blockedByIntentId: oldest.id,
       blockedByAction: oldest.action ?? null,
@@ -311,6 +326,9 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
       // Retain in-process first so the intent keeps blocking this process even
       // when the disk write below fails (ENOSPC, EROFS, lock timeout).
       retainPlacementIntentInProcess(intent.id);
+    }
+    onPending?.(reason);
+    if (intent) {
       try {
         await markPlacementIntentUnresolvedAsync(exchange, pair, intent.id, { clientOrderId: clientOrderId ?? null, reason });
       } catch (markErr) {
@@ -355,6 +373,9 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
         const reason = `exchange accepted order ${accepted.orderId} but its ownership record could not be persisted (${handoffErr.message})`;
         if (intent) {
           retainPlacementIntentInProcess(intent.id);
+        }
+        onPending?.(reason);
+        if (intent) {
           try {
             await markPlacementIntentUnresolvedAsync(exchange, pair, intent.id, {
               clientOrderId,
@@ -388,9 +409,32 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
         };
       }
     }
+    if (deferIntentClear) {
+      return /** @type {T & {deferredIntentId: string|null}} */ ({
+        ...accepted,
+        deferredIntentId: intent?.id ?? null,
+      });
+    }
     await safeClearIntent(context);
     return accepted;
   };
+
+  // ---------------------------------------------------------------------
+  // 2b. Recheck caller dispatch gate after the durable intent is written
+  //     and immediately before invoking `placeFn`. Waiting on the async
+  //     intent lock/write can span a drain, reset, operator stop, or a
+  //     sibling worker halting the pool; if dispatch is no longer permitted,
+  //     definitively retire ONLY this unsubmitted intent and return without
+  //     touching the exchange.
+  // ---------------------------------------------------------------------
+  if (typeof canDispatch === 'function' && !canDispatch()) {
+    await safeClearIntent('aborted before dispatch');
+    return {
+      success: false,
+      abortedBeforeDispatch: true,
+      errorMessage: 'Placement aborted before dispatch',
+    };
+  }
 
   const dispatchedAt = Date.now();
   /** @type {PlacementAttempt} */

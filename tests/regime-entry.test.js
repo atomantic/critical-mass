@@ -486,9 +486,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
       ['buildLadderFromMarket', 100, 500, 0.5],
       ['placeLadderOrders', 2],
       'saveLiveState',
-      'saveLiveState',
       ['abandonLadderPlacedAcrossReset', 7, 'Ladder placement'],
-      'saveLiveState',
     ]);
     assert.equal(locks.isEntryInProgress(), false);
     assert.equal(locks.isLadderBusy(), false);

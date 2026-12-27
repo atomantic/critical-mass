@@ -1129,7 +1129,7 @@ describe('order-executor placement paths — unknown-outcome reconciliation (iss
       onAccepted: ({ orderId }) => { ownership.push(['accepted', orderId, exec.isLadderOrder(orderId)]); },
       onEmptyCancel: orderId => { ownership.push(['cancelled', orderId, exec.isLadderOrder(orderId)]); },
     }));
-    assert.deepEqual(ownership, [['accepted', 'rung-1', true], ['cancelled', 'rung-1', false], ['accepted', 'rung-2', true]]);
+    assert.deepEqual(ownership, [['accepted', 'rung-1', true], ['accepted', 'rung-2', true], ['cancelled', 'rung-1', false]]);
     assert.equal(result.failedCount, 1);
     assert.deepEqual(result.orders.map(o => o.orderId), ['rung-2']);
     assert.deepEqual(exec.getPendingOrdersList().map(o => o.orderId), ['rung-2']);
@@ -1999,7 +1999,7 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
       { index: 1, price: 98_000, sizeUsdc: 100, assetQty: 0.001 },
       { index: 2, price: 97_000, sizeUsdc: 100, assetQty: 0.001 },
       { index: 3, price: 96_000, sizeUsdc: 100, assetQty: 0.001 },
-    ], { isAdmitted: () => admitted });
+    ], { isAdmitted: () => admitted, concurrency: 1 });
 
     assert.deepEqual(placed, [99_000, 98_000], 'no rung is dispatched after admission closes');
     assert.equal(result.notAdmitted, true);

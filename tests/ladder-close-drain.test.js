@@ -422,10 +422,12 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
     const cancelledIds = [];
 
+    const placedIds = [];
     const adapter = {
       getAccountBalance: async () => ({ available: 100_000 }),
       placeLimitBuy: async () => {
         const orderId = `mid-rung-${placeSeq++}`;
+        placedIds.push(orderId);
         return { success: true, orderId };
       },
       getOrder: async (orderId) => {
@@ -455,7 +457,7 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     const placement = eng._test.evaluateLadderEntry();
     await firstVerifyReady;
 
-    // Close arrives while evaluateLadderEntry holds the ladder lock after placing rung 0.
+    // Close arrives while evaluateLadderEntry holds the ladder lock during placement/verify.
     assert.equal(eng.close('mid-placement drain').success, true);
     const sweep = eng._test.getCloseCancelSweep();
 
@@ -463,7 +465,8 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     await placement;
     await sweep;
 
-    assert.deepEqual(cancelledIds, ['mid-rung-0'], 'the already-placed rung must be cancelled once placement releases the ladder lock');
+    assert.ok(placedIds.length >= 1, 'at least one rung must have been placed before close');
+    assert.deepEqual([...cancelledIds].sort(), [...placedIds].sort(), 'every already-placed rung must be cancelled once placement releases the ladder lock');
     assert.equal(exec.getPendingCounts().ladderEntries, 0);
     assert.equal(eng._getPositionState().ladderActive, false);
     assert.deepEqual(eng._getPositionState().pendingLadderOrders, []);
@@ -525,9 +528,14 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
     const cancelledIds = [];
 
+    const placedIds = [];
     const adapter = {
       getAccountBalance: async () => ({ available: 100_000 }),
-      placeLimitBuy: async () => ({ success: true, orderId: `rebuild-rung-${placeSeq++}` }),
+      placeLimitBuy: async () => {
+        const orderId = `rebuild-rung-${placeSeq++}`;
+        placedIds.push(orderId);
+        return { success: true, orderId };
+      },
       getOrder: async (orderId) => {
         if (cancelledIds.includes(orderId)) {
           return { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' };
@@ -560,7 +568,8 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
 
     assert.equal(rebuildResult.success, false);
     assert.match(rebuildResult.message, /draining/i);
-    assert.deepEqual(cancelledIds, ['rebuild-rung-0']);
+    assert.ok(placedIds.length >= 1, 'at least one rung must have been placed before close');
+    assert.deepEqual([...cancelledIds].sort(), [...placedIds].sort());
     assert.equal(exec.getPendingCounts().ladderEntries, 0);
     assert.equal(eng._getPositionState().ladderActive, false);
     assert.deepEqual(eng._getPositionState().pendingLadderOrders, []);
@@ -712,23 +721,32 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     const cancelledIds = [];
     let allowCancel = false;
 
+    const placedIds = [];
+    let verifyPaused = false;
     const adapter = {
       getProductIncrements: async () => null,
       getCurrentPrice: async () => 100,
       loadCredentials: () => ({}),
       getCandles: async () => { throw new Error('offline (test)'); },
       getAccountBalance: async () => ({ available: 100_000, hold: 0 }),
-      placeLimitBuy: async () => ({ success: true, orderId: `stuck-mid-${placeSeq++}` }),
-      getOpenOrders: async () => [
-        { orderId: 'stuck-mid-0', side: 'BUY', price: 98, size: 1, filledSize: 0, status: 'OPEN' },
-      ],
+      placeLimitBuy: async () => {
+        const orderId = `stuck-mid-${placeSeq++}`;
+        placedIds.push(orderId);
+        return { success: true, orderId };
+      },
+      getOpenOrders: async () => {
+        if (!verifyPaused && !allowCancel && placedIds.length > 0) {
+          verifyPaused = true;
+          releaseFirstVerify();
+          await gateSecondRung;
+        }
+        return placedIds
+          .filter(id => !cancelledIds.includes(id))
+          .map(orderId => ({ orderId, side: 'BUY', price: 98, size: 1, filledSize: 0, status: 'OPEN' }));
+      },
       getOrder: async (orderId) => {
         if (allowCancel && cancelledIds.includes(orderId)) {
           return { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' };
-        }
-        if (orderId === 'stuck-mid-0' && !allowCancel && placeSeq === 1) {
-          releaseFirstVerify();
-          await gateSecondRung;
         }
         return { orderId, status: 'OPEN', filledSize: 0, side: 'BUY' };
       },
@@ -757,13 +775,14 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     await placement;
     await sweep;
 
-    assert.deepEqual(eng._getPositionState().pendingLadderOrders.map(o => o.orderId), ['stuck-mid-0']);
+    assert.ok(placedIds.length >= 1);
+    assert.deepEqual(eng._getPositionState().pendingLadderOrders.map(o => o.orderId).sort(), [...placedIds].sort());
     assert.equal(eng._getPositionState().ladderActive, true, 'ladderActive must be true whenever an uncancelled rung remains');
     assert.equal(loadRegimeState('coinbase', pair)?.position?.ladderActive, true);
 
     // Simulate a legacy/corrupted saved state where ladderActive was false while
-    // pendingLadderOrders still held the rung; startup's drain sweep must still
-    // restore it into the executor and cancel it instead of skipping it.
+    // pendingLadderOrders still held the rungs; startup's drain sweep must still
+    // restore them into the executor and cancel them instead of skipping them.
     const saved = loadRegimeState('coinbase', pair);
     saved.position.ladderActive = false;
     saveFundRegimeState('coinbase', pair, { position: saved.position, regime: saved.regime || createInitialRegimeState() });
@@ -774,7 +793,7 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
     const startRes = await restarted.start();
     assert.equal(startRes.success, true);
     assert.equal(startRes.autoClosed, true);
-    assert.deepEqual(cancelledIds, ['stuck-mid-0']);
+    assert.deepEqual([...cancelledIds].sort(), [...placedIds].sort());
     assert.equal(restarted._getPositionState().lifecycle, LIFECYCLE.CLOSED);
     assert.deepEqual(restarted._getPositionState().pendingLadderOrders, []);
   });

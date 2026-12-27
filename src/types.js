@@ -629,7 +629,7 @@
  */
 
 /** @typedef {PostOnlyBuyOptions<{orderId: string, price: number, assetQty: number}>} EntryBidOptions */
-/** @typedef {PostOnlyBuyOptions<AcceptedLadderRung>} LadderBuyOptions */
+/** @typedef {PostOnlyBuyOptions<AcceptedLadderRung> & {concurrency?: number, onBatchCommit?: () => void|Promise<void>}} LadderBuyOptions */
 
 /**
  * @typedef {Object} OrderExecutor
