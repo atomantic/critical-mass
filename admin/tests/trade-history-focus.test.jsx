@@ -18,9 +18,11 @@ it('moves focus to the form heading when Edit opens the form, with Date next in 
 
   const heading = screen.getByRole('heading', { name: /Edit trade from/ })
   await waitFor(() => expect(document.activeElement).toBe(heading))
-  const dateInput = screen.getByLabelText('Date')
-  expect(heading.compareDocumentPosition(dateInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(screen.getByRole('form', { name: /Edit trade from/ })).toBeTruthy()
+  // The first tab stop in the form (tabIndex >= 0, enabled) is Date, the next control after the heading.
+  const form = screen.getByRole('form', { name: /Edit trade from/ })
+  const tabStops = [...form.querySelectorAll('input, select, textarea, button')]
+    .filter(el => el.tabIndex >= 0 && !el.disabled)
+  expect(tabStops[0]).toBe(screen.getByLabelText('Date'))
 })
 
 it('Cancel returns focus to the Edit button of the row that opened the form', async () => {
