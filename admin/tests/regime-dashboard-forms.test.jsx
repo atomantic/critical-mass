@@ -148,6 +148,9 @@ describe('RegimeDashboard expanded operational forms', () => {
 
 async function openPanel({ dashboard = false } = {}) {
   const network = await mount({ Component: dashboard ? undefined : LadderWithToasts })
+  if (dashboard) {
+    fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
+  }
   await act(async () => { click('Rebuild Ladder') })
   expect(place().disabled).toBe(false)
   return network

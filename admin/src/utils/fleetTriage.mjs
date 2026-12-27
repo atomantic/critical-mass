@@ -61,6 +61,23 @@ export function needsAttentionCard(card) {
   return isDegradedCard(card) || hasBlockedBuysCard(card) || hasLedgerGapCard(card)
 }
 
+export function matchesSearchQuery(card, query) {
+  const needle = String(query || '').trim().toLowerCase()
+  if (!needle) return true
+  if (!card) return false
+  const pair = String(card.pair || '').toLowerCase()
+  const compactPair = pair.replace(/[-_/]/g, '')
+  const base = String(card.baseCurrency || '').toLowerCase()
+  const quote = String(card.quoteCurrency || '').toLowerCase()
+  const compactNeedle = needle.replace(/[-_/]/g, '')
+  return (
+    pair.includes(needle)
+    || base.includes(needle)
+    || quote.includes(needle)
+    || (compactNeedle.length > 0 && compactPair.includes(compactNeedle))
+  )
+}
+
 export function matchesTriageFilter(card, filterId) {
   switch (filterId) {
     case 'attention':

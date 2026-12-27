@@ -289,8 +289,8 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     expect(renders.tpOptimizer).toBe(beforeMacro.tpOptimizer)
     expect(renders.ladderPanel).toBe(beforeMacro.ladderPanel)
 
-    // Switch back to Overview to verify LadderPanel + CancelLadderConfirmation dialog
-    fireEvent.click(screen.getByRole('tab', { name: /Overview/ }))
+    // Switch to Orders & Execution to verify LadderPanel + CancelLadderConfirmation dialog
+    fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
     const beforeConfig = snapshot()
     const withNewConfig = { ...withNewMacro, config: { ...withNewMacro.config, maxCycleBuys: 5 } }
     await push(withNewConfig)

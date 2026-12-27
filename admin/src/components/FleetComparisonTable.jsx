@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { Link } from '../lib/router'
+import FleetEngineActions from './FleetEngineActions'
 import Button from './ui/Button'
 import LoadingState from './ui/LoadingState'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
@@ -45,7 +46,13 @@ function SortHeaderButton({ column, activeField, sortDir, onSort }) {
   )
 }
 
-const FleetComparisonRow = memo(function FleetComparisonRow({ card, onRetryFund, onRetryAll }) {
+const FleetComparisonRow = memo(function FleetComparisonRow({
+  card,
+  onRetryFund,
+  onRetryAll,
+  pendingAction,
+  onEngineAction,
+}) {
   const { formatMoney } = quoteFormatters(card.quoteCurrency)
   const exchangeName = formatExchangeName(card.exchange)
   const metricsUnavailable = card.statusPending || card.statusUnavailable
@@ -219,6 +226,18 @@ const FleetComparisonRow = memo(function FleetComparisonRow({ card, onRetryFund,
       {/* Actions */}
       <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap text-xs font-medium">
         <div className="inline-flex items-center justify-end gap-2">
+          <FleetEngineActions
+            fundKey={card.key}
+            exchange={card.exchange}
+            pair={card.pair}
+            isRunning={card.isRunning}
+            lifecycle={card.lifecycle}
+            engineDown={card.engineDown}
+            statusPending={card.statusPending}
+            statusUnavailable={card.statusUnavailable}
+            pendingAction={pendingAction}
+            onAction={onEngineAction}
+          />
           {card.statusUnavailable && (
             <Button variant="secondary" size="xs" onClick={onRetryAll}>
               Retry
@@ -262,6 +281,8 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
   onColumnSort,
   onRetryFund,
   onRetryAll,
+  pendingActions,
+  onEngineAction,
 }) {
   return (
     <section
@@ -307,6 +328,8 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
                 card={card}
                 onRetryFund={onRetryFund}
                 onRetryAll={onRetryAll}
+                pendingAction={pendingActions?.[card.key] || null}
+                onEngineAction={onEngineAction}
               />
             ))}
           </tbody>
