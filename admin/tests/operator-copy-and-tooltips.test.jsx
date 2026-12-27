@@ -125,6 +125,18 @@ describe('Operator copy and accessible tooltips', () => {
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
+  it('SignalPanel shows one strength help button however many history rows it lists', () => {
+    const signalHistory = Array.from({ length: 50 }, (_, i) => ({
+      timestamp: 1_700_000_000_000 + i * 1000,
+      // Alternate BUY/SELL so the action changes on every row and compactHistoryActions keeps all 50.
+      type: i % 2 ? 'BUY' : 'SELL',
+      confidence: 0.5,
+    }))
+    render(<SignalPanel signal={null} signalHistory={signalHistory} />)
+    expect(screen.getAllByText(/^Strength 50%$/)).toHaveLength(50)
+    expect(screen.getAllByRole('button', { name: 'Signal strength info' })).toHaveLength(1)
+  })
+
   it('SignalBanner renders Golden Cross and Death Cross with accessible SMA InfoTooltips', () => {
     const baseIndicators = {
       type: 'HOLD',

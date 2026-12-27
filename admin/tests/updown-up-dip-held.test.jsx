@@ -26,6 +26,7 @@ it('uses the saved Up contract bounds and expiry when tracking a fill', async ()
   fireEvent.click(screen.getByRole('button', { name: /track/i }))
   await waitFor(() => expect(onChange).toHaveBeenCalled())
   expect(api.put).toHaveBeenCalledWith('/api/updown/up-dip/held', { floor: 59800, ceiling: 61800, expiry: Date.parse(contract.expiry), contracts: 1, cost: 751.99 })
+  expect(screen.getByRole('status').textContent).toBe('Contract tracked')
 })
 
 it('shows the server reason when a fill is rejected', async () => {
@@ -45,6 +46,7 @@ it('shows the exit call on the operator contract and clears it', async () => {
   fireEvent.click(screen.getByRole('button', { name: /clear/i }))
   await waitFor(() => expect(onChange).toHaveBeenCalled())
   expect(api.del).toHaveBeenCalledWith('/api/updown/up-dip/held')
+  expect(screen.getByRole('status').textContent).toBe('Contract cleared')
 })
 
 it('shows no P&L while candles are stale', () => {

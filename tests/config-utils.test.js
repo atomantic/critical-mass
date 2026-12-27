@@ -1495,7 +1495,7 @@ describe("config.example.json seed does not pin presets or regime values", () =>
     const seed = exampleConfigForParityTest;
     assert.ok(seed, "config.example.json must load before mocks");
     assert.equal(seed.global.aggressivenessPresets, undefined);
-    assert.deepStrictEqual(Object.keys(seed.exchanges.coinbase.regime).sort(), ["depositedCapital", "enabled", "maxUsdcDeployed"]);
+    assert.deepStrictEqual(Object.keys(seed.exchanges.coinbase.regime).sort(), ["depositedCapital", "maxUsdcDeployed"]);
   });
 });
 

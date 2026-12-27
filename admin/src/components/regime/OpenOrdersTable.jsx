@@ -168,10 +168,30 @@ function OpenOrdersTable({
           <tr className="text-gray-400 text-xs border-b border-gray-700">
             <th scope="col" className="text-left py-2 pr-1 w-6"><span className="sr-only">Details</span></th>
             <th scope="col" className="text-left py-2 pr-2">Order ID</th>
-            <th scope="col" className="text-left py-2 pr-2">Type</th>
+            <th scope="col" aria-labelledby={`${disclosureId}-type`} className="text-left py-2 pr-2">
+              <span className="inline-flex items-center gap-0.5">
+                <span id={`${disclosureId}-type`}>Type</span>
+                <InfoTooltip
+                  tip="Take-profit sell order (TP). A tier badge is the size tier of the body it closes, with details on its own button."
+                  label="Take-profit order details"
+                  width="w-72"
+                  className="ml-0"
+                />
+              </span>
+            </th>
             <th scope="col" className="text-right py-2 pr-2">TP%</th>
             <th scope="col" className="text-right py-2 pr-2">Size ({asset})</th>
-            <th scope="col" className="text-right py-2 pr-2">Price</th>
+            <th scope="col" aria-labelledby={`${disclosureId}-price`} className="text-right py-2 pr-2">
+              <span className="inline-flex items-center justify-end gap-0.5">
+                <span id={`${disclosureId}-price`}>Price</span>
+                <InfoTooltip
+                  tip="When shown, the avg. line under a price is the average cost basis of the buys under that order."
+                  label="Average cost basis details"
+                  width="w-72"
+                  className="ml-0"
+                />
+              </span>
+            </th>
             <th scope="col" className="text-right py-2 pr-2">Value</th>
             <th scope="col" className="text-right py-2 pr-2">Est. P&L</th>
             <th scope="col" className="text-right py-2 pr-2">Holdback</th>
@@ -242,11 +262,6 @@ function OpenOrdersTable({
                       return (
                         <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
                           <span className="px-1.5 py-0.5 rounded-sm text-xs bg-cyan-900/50 text-cyan-400">TP</span>
-                          <InfoTooltip
-                            tip="Take-profit sell order"
-                            label="Take-profit order details"
-                            className="ml-0"
-                          />
                         </span>
                       );
                     })()}
@@ -281,11 +296,6 @@ function OpenOrdersTable({
                     {order.estCostBasis > 0 && order.size > 0 && (
                       <div className="inline-flex items-center justify-end gap-0.5 text-2xs text-amber-400 whitespace-nowrap">
                         <span>avg. {formatPrice(order.estCostBasis / order.size)}</span>
-                        <InfoTooltip
-                          tip="Average cost basis of the buys under this order"
-                          label={`Average cost basis details for ${order.orderId}`}
-                          className="ml-0"
-                        />
                       </div>
                     )}
                   </td>

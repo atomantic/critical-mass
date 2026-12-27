@@ -5,7 +5,6 @@
       "dryRun": true,
       "productId": "BTC-USDC",
       "regime": {
-        "enabled": false,
         "depositedCapital": 10000,
         "maxUsdcDeployed": 10000
       }
@@ -14,17 +13,13 @@
       "enabled": false,
       "dryRun": true,
       "productId": "BTCUSD",
-      "regime": {
-        "enabled": false
-      }
+      "regime": {}
     },
     "cryptocom": {
       "enabled": false,
       "dryRun": true,
       "productId": "CRO_USD",
-      "regime": {
-        "enabled": false
-      }
+      "regime": {}
     }
   },
   "global": {}

@@ -113,6 +113,33 @@ function CycleCostLine({ cost, quoteCurrency }) {
   )
 }
 
+// Column header for each fills table. Each instance gets its own id, so the
+// holdback explanation appears once per table instead of on every sell row.
+function FillsTableHeader({ asset }) {
+  const pnlId = useId()
+  return (
+    <tr className="text-gray-400 text-xs border-b border-gray-700">
+      <th scope="col" className="text-left py-1.5 pr-1 w-6"><span className="sr-only">Details</span></th>
+      <th scope="col" className="text-left py-1.5 pr-2">Order ID</th>
+      <th scope="col" className="text-right py-1.5 pr-2">Size ({asset})</th>
+      <th scope="col" className="text-right py-1.5 pr-2">Price</th>
+      <th scope="col" className="text-right py-1.5 pr-2">Value</th>
+      <th scope="col" aria-labelledby={pnlId} className="text-right py-1.5 pr-2">
+        <span className="inline-flex items-center justify-end gap-0.5">
+          <span id={pnlId}>P&L</span>
+          <InfoTooltip
+            tip={`The +amount beside a sell's P&L is holdback: ${asset} retained as zero-cost reserves.`}
+            label="Holdback details"
+            width="w-72"
+            className="ml-0"
+          />
+        </span>
+      </th>
+      <th scope="col" className="text-right py-1.5">Filled</th>
+    </tr>
+  )
+}
+
 /**
  * RegimeDashboard "Filled Orders" section. Owns its cycle toggle, search and
  * expansion state; cycle accounting comes from regimeFillGroups.mjs (live:
@@ -362,11 +389,6 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         {sellHoldback > 0 && (
                           <span className="inline-flex items-center gap-0.5 ml-1 text-cyan-400 whitespace-nowrap">
                             <span>+{formatAsset(sellHoldback)}</span>
-                            <InfoTooltip
-                              tip={`Holdback ${asset} retained as zero-cost reserves`}
-                              label={`Holdback details for ${sell.orderId}`}
-                              className="ml-0"
-                            />
                           </span>
                         )}
                         {!isDryRun && sell.reservesSold > 0 && (
@@ -451,18 +473,6 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               )
             }
 
-            const tableHeader = (
-              <tr className="text-gray-400 text-xs border-b border-gray-700">
-                <th scope="col" className="text-left py-1.5 pr-1 w-6"><span className="sr-only">Details</span></th>
-                <th scope="col" className="text-left py-1.5 pr-2">Order ID</th>
-                <th scope="col" className="text-right py-1.5 pr-2">Size ({asset})</th>
-                <th scope="col" className="text-right py-1.5 pr-2">Price</th>
-                <th scope="col" className="text-right py-1.5 pr-2">Value</th>
-                <th scope="col" className="text-right py-1.5 pr-2">P&L</th>
-                <th scope="col" className="text-right py-1.5">Filled</th>
-              </tr>
-            )
-
             // --- DryRun: flat table (no cycle grouping) ---
             if (isDryRun) {
               const { totalHoldback } = searchedDryRunFillGroups
@@ -471,7 +481,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                   <table className="w-full text-sm">
                     <caption className="sr-only">Filled orders</caption>
                     <thead>
-                      {tableHeader}
+                      <FillsTableHeader asset={asset} />
                     </thead>
                     <tbody>
                       {sellGroups.length > 1 && (
@@ -640,7 +650,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                           <table className="w-full text-sm">
                             <caption className="sr-only">Cycle {cycleLabel} filled orders</caption>
                             <thead>
-                              {tableHeader}
+                              <FillsTableHeader asset={asset} />
                             </thead>
                             {cycle.sells.map(renderSellRow)}
                             <tbody>
