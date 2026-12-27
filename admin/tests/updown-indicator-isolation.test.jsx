@@ -205,7 +205,8 @@ describe('UpDownDashboard indicator subscription isolation', () => {
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
     await screen.findByRole('link', { name: 'Analysis' })
 
-    // Open scorecard disclosure
+    // Switch to Experimental Signals tab and open scorecard disclosure
+    fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Scorecard & perp paper book' }))
 
     // Emit pre-reset indicator packet with legacy PnL ($120.00)
