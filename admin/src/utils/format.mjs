@@ -5,6 +5,34 @@
 
 const pad2 = (n) => String(n).padStart(2, '0')
 
+const MAX_CACHED_DECIMALS = 20
+const numberFormatters = new Map()
+
+function formatEnUsNumber(value, minimumFractionDigits, maximumFractionDigits) {
+  if (
+    Number.isInteger(minimumFractionDigits) &&
+    Number.isInteger(maximumFractionDigits) &&
+    minimumFractionDigits >= 0 &&
+    maximumFractionDigits >= minimumFractionDigits &&
+    maximumFractionDigits <= MAX_CACHED_DECIMALS
+  ) {
+    const key = minimumFractionDigits * 32 + maximumFractionDigits
+    let formatter = numberFormatters.get(key)
+    if (!formatter) {
+      formatter = new Intl.NumberFormat('en-US', {
+        minimumFractionDigits,
+        maximumFractionDigits,
+      })
+      numberFormatters.set(key, formatter)
+    }
+    return formatter.format(value)
+  }
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits,
+    maximumFractionDigits,
+  })
+}
+
 /**
  * USD in en-US with thousands separators, a leading sign and '---' for missing
  * or non-finite amounts.
@@ -26,10 +54,7 @@ export function formatUsd(value, {
     return `${sign}$${Math.round(abs)}`
   }
   if (compact && abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return `${sign}$${abs.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: maxDecimals,
-  })}`
+  return `${sign}$${formatEnUsNumber(abs, decimals, maxDecimals)}`
 }
 
 const USD_QUOTE_CURRENCIES = new Set(['USD', 'USDC', 'USDT', 'USDS', 'BUSD', 'DAI', 'PYUSD', 'GUSD'])
@@ -55,10 +80,7 @@ export function formatQuote(value, quoteCurrency = 'USD', {
   }
   const sign = value < 0 ? '-' : signed ? '+' : ''
   const abs = Math.abs(value)
-  const formatted = `${sign}${abs.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: maxDecimals,
-  })}`
+  const formatted = `${sign}${formatEnUsNumber(abs, decimals, maxDecimals)}`
   return includeUnit && quoteCurrency ? `${formatted} ${quoteCurrency}` : formatted
 }
 
