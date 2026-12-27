@@ -121,15 +121,18 @@ it('the switch confirmation is a named dialog whose description carries the arch
   render(<PriceSourceControl status={coinbase} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Crypto.com index' }))
   const dialog = screen.getByRole('dialog', { name: 'Switch price source to Crypto.com index' })
-  expect(dialog.textContent).toContain('Switching archives the scorecard, perp paper book and signal history')
+  const described = document.getElementById(dialog.getAttribute('aria-describedby'))
+  expect(described.textContent).toContain('Switching archives the scorecard, perp paper book and signal history')
 })
 
-it('cancel returns focus to the source button it came from and sends no request', async () => {
+it('moves focus into the dialog, and cancel returns it to the source button without a request', async () => {
   const fetchMock = stubApi({ put: { status: 200, body: {} } })
   render(<PriceSourceControl status={coinbase} />)
   const source = await screen.findByRole('button', { name: 'Crypto.com index' })
   source.focus()
   fireEvent.click(source)
+  const dialog = screen.getByRole('dialog', { name: 'Switch price source to Crypto.com index' })
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(document.activeElement).toBe(source))
   expect(puts(fetchMock)).toHaveLength(0)
