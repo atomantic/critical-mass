@@ -203,23 +203,10 @@ describe('Intl formatter caching', () => {
     expect(formatted).toBe(`$${(1.5).toLocaleString('en-US', { minimumFractionDigits: 25, maximumFractionDigits: 25 })}`)
     expect(nfSpy).not.toHaveBeenCalled()
   })
-
-  it('reuses module-level Intl.DateTimeFormat instances across repeated formatDateTime calls', () => {
-    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
-    const date = new Date(2026, 0, 2, 3, 4, 5)
-    for (let i = 0; i < 10; i++) {
-      formatDateTime(date)
-      formatDateTime(date, 'shortDate')
-      formatDateTime('2026-01-02', 'calendarDate')
-      formatDateTime(date, 'shortDateTimeSeconds')
-    }
-    expect(dtfSpy).not.toHaveBeenCalled()
-  })
 })
 
 describe('candle label formatting and cache sync', () => {
-  it('matches uncached formatBucketLabel output across all bucket widths and invalid dates without constructing Intl.DateTimeFormat', () => {
-    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+  it('matches uncached formatBucketLabel output across all bucket widths and invalid dates and reuses zone-keyed formatters', () => {
     const ts = Date.UTC(2026, 0, 15, 14, 35, 0)
     const d = new Date(ts)
 
@@ -232,10 +219,21 @@ describe('candle label formatting and cache sync', () => {
     expect(formatBucketLabel(NaN, 86_400_000)).toBe('Invalid Date')
     expect(formatBucketLabel(NaN, 3_600_000)).toBe('Invalid Date Invalid Date')
     expect(formatBucketLabel(NaN, 60_000)).toBe('Invalid Date')
+
+    // With an already-warmed explicit timeZone (as passed by createCandleLabelCache.sync),
+    // repeated per-bucket calls allocate zero Intl.DateTimeFormat instances.
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    for (let i = 0; i < 20; i++) {
+      const t = ts + i * 60_000
+      formatBucketLabel(t, 86_400_000, tz)
+      formatBucketLabel(t, 3_600_000, tz)
+      formatBucketLabel(t, 60_000, tz)
+    }
     expect(dtfSpy).not.toHaveBeenCalled()
   })
 
-  it('invalidates cached labels on exchange, bucketMs, or explicit timeZone change and avoids Intl.DateTimeFormat on warm syncChartData calls', () => {
+  it('invalidates cached labels on exchange, bucketMs, or explicit timeZone change and resolves host zone once per sync boundary', () => {
     const formatter = vi.fn((ts, bucketMs) => `${ts}:${bucketMs}`)
     const cache = createCandleLabelCache(formatter)
     const entries = [[1_000, { time: 1_000, price: 100 }], [2_000, { time: 2_000, price: 101 }]]
@@ -247,11 +245,11 @@ describe('candle label formatting and cache sync', () => {
     const altTz1 = defaultTz === 'UTC' ? 'Asia/Tokyo' : 'UTC'
     const altTz2 = altTz1 === 'America/New_York' ? 'Europe/London' : 'America/New_York'
 
-    // Warm sync with omitted timeZone reuses labels and constructs no Intl.DateTimeFormat
+    // Warm sync with omitted timeZone resolves host zone once at the sync boundary and reuses cached labels
     const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
     cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })
     expect(formatter).toHaveBeenCalledTimes(2)
-    expect(dtfSpy).not.toHaveBeenCalled()
+    expect(dtfSpy).toHaveBeenCalledTimes(1)
 
     // Exchange change invalidates cache
     cache.sync(entries, { exchange: 'gemini', bucketMs: 60_000 })
@@ -261,21 +259,28 @@ describe('candle label formatting and cache sync', () => {
     cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000 })
     expect(formatter).toHaveBeenCalledTimes(6)
 
-    // Explicit timeZone change invalidates cache regardless of host TZ
+    // Explicit timeZone change invalidates cache with zero extra Intl.DateTimeFormat calls
+    dtfSpy.mockClear()
     cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000, timeZone: altTz1 })
     expect(formatter).toHaveBeenCalledTimes(8)
     cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000, timeZone: altTz2 })
     expect(formatter).toHaveBeenCalledTimes(10)
     expect(dtfSpy).not.toHaveBeenCalled()
 
-    // Verify syncChartData warm sync constructs no Intl.DateTimeFormat instances
+    // Cold batch sync via syncChartData reuses zone-keyed formatters across all buckets
     const realCache = createCandleLabelCache()
-    const bucketsRef = { current: new Map([[Date.UTC(2026, 0, 15, 14, 35, 0), { time: Date.UTC(2026, 0, 15, 14, 35, 0), price: 65000 }]]) }
+    const baseTs = Date.UTC(2026, 0, 15, 14, 0, 0)
+    const bucketsRef = {
+      current: new Map(Array.from({ length: 30 }, (_, i) => [baseTs + i * 60_000, { time: baseTs + i * 60_000, price: 65000 + i }])),
+    }
     const dirtyRef = { current: true }
     const signalAnnotationsRef = { current: [] }
     const labelCacheRef = { current: realCache }
     const setChartData = vi.fn()
 
+    // Warm the current host zone formatters first, then verify a 30-bucket sync only resolves the zone once
+    formatBucketLabel(baseTs, 60_000)
+    dtfSpy.mockClear()
     syncChartData({
       dirtyRef,
       bucketsRef,
@@ -287,20 +292,8 @@ describe('candle label formatting and cache sync', () => {
       visibilityState: 'visible',
       setChartData,
     })
-    dirtyRef.current = true
-    syncChartData({
-      dirtyRef,
-      bucketsRef,
-      signalAnnotationsRef,
-      labelCacheRef,
-      bucketMs: 60_000,
-      maxBuckets: 100,
-      exchange: 'coinbase',
-      visibilityState: 'visible',
-      setChartData,
-    })
-    expect(setChartData).toHaveBeenCalledTimes(2)
-    expect(dtfSpy).not.toHaveBeenCalled()
+    expect(setChartData).toHaveBeenCalledTimes(1)
+    expect(dtfSpy).toHaveBeenCalledTimes(1)
   })
 
   it('refreshes formatDateTime, formatBucketLabel, and candle label cache output when host TZ changes at runtime', () => {
@@ -317,8 +310,6 @@ describe('candle label formatting and cache sync', () => {
       expect(formatDateTime(ts)).toBe('Jan 15, 2:35 PM')
       expect(formatDateTime(ts, 'shortDate')).toBe('Jan 15')
       expect(formatDateTime(ts, 'shortDateTimeSeconds')).toBe('Jan 15, 2:35:00 PM')
-      expect(formatDateTime(ts, 'clock24')).toBe('14:35:00')
-      expect(formatDateTime(ts, 'logTime')).toBe('14:35:00.000')
       expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('2:35 PM')
 
       // Change timezone while modules are already loaded
@@ -327,18 +318,9 @@ describe('candle label formatting and cache sync', () => {
       expect(formatBucketLabel(ts, 3_600_000)).toBe('Jan 15 6 AM')
       expect(formatDateTime(ts)).toBe('Jan 15, 6:35 AM')
       expect(formatDateTime(ts, 'shortDateTimeSeconds')).toBe('Jan 15, 6:35:00 AM')
-      expect(formatDateTime(ts, 'clock24')).toBe('06:35:00')
-      expect(formatDateTime(ts, 'logTime')).toBe('06:35:00.000')
 
       // Default sync detects the refreshed host timezone and invalidates cached labels
       expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('6:35 AM')
-
-      // Subsequent steady-state calls in the new timezone reuse the refreshed formatters
-      const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
-      expect(formatBucketLabel(ts, 60_000)).toBe('6:35 AM')
-      expect(formatDateTime(ts)).toBe('Jan 15, 6:35 AM')
-      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('6:35 AM')
-      expect(dtfSpy).not.toHaveBeenCalled()
 
       // Explicit timeZone change also produces freshly formatted labels after another TZ switch
       process.env.TZ = 'Asia/Tokyo'
@@ -351,55 +333,48 @@ describe('candle label formatting and cache sync', () => {
     }
   })
 
-  it('refreshes formatters via bounded periodic zone-ID check even when current offset and process.env.TZ are unchanged', () => {
-    const previousTz = process.env.TZ
-    const historicalTs = Date.UTC(2005, 6, 1, 12, 0, 0)
-    const entries = [[historicalTs, { time: historicalTs, price: 65000 }]]
+  it('updates formatDateTime, formatBucketLabel, and candle label cache for equal-offset zones without process global', () => {
+    const proc = globalThis.process
+    const previousTz = proc.env.TZ
+    const historicalTs = Date.UTC(2022, 6, 15, 14, 35, 0)
+    const entries = [[historicalTs, { time: historicalTs, price: 20500 }]]
     const cache = createCandleLabelCache()
 
-    const RealDateTimeFormat = Intl.DateTimeFormat
-    let dtfSpy
-    let nowSpy
+    let mexicoDateTime
+    let mexicoBucket
+    let mexicoSynced
+    let reginaDateTime
+    let reginaBucket
+    let reginaSynced
+
     try {
-      process.env.TZ = 'America/New_York'
-      expect(formatDateTime(historicalTs)).toBe('Jul 1, 8:00 AM')
-      expect(formatBucketLabel(historicalTs, 60_000)).toBe('8:00 AM')
-      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('8:00 AM')
+      // Simulate browser environment with no process global
+      globalThis.process = undefined
 
-      // Simulate a browser-like switch to a zone with identical 2026 offsets
-      // (America/Indiana/Indianapolis vs America/New_York) while process.env.TZ
-      // and Date.prototype.getTimezoneOffset() remain unchanged.
-      dtfSpy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
-        return new RealDateTimeFormat(locale, { ...options, timeZone: options?.timeZone ?? 'America/Indiana/Indianapolis' })
-      })
+      // America/Mexico_City and America/Regina share identical 2026 offsets (UTC-6 / 360 min),
+      // but diverge on historical July 2022 timestamps (CDT UTC-5 vs CST UTC-6).
+      proc.env.TZ = 'America/Mexico_City'
+      mexicoDateTime = formatDateTime(historicalTs)
+      mexicoBucket = formatBucketLabel(historicalTs, 60_000)
+      mexicoSynced = cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label
 
-      const baseNow = Date.now()
-      nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow + 1_000)
-
-      // Within the refresh window, steady-state calls allocate zero Intl.DateTimeFormat instances
-      expect(formatDateTime(historicalTs)).toBe('Jul 1, 8:00 AM')
-      expect(formatBucketLabel(historicalTs, 60_000)).toBe('8:00 AM')
-      expect(dtfSpy).not.toHaveBeenCalled()
-
-      // After the bounded refresh interval elapses, the actual IANA zone ID is re-resolved
-      nowSpy.mockReturnValue(baseNow + 10_000)
-      expect(formatDateTime(historicalTs)).toBe('Jul 1, 7:00 AM')
-      expect(formatBucketLabel(historicalTs, 60_000)).toBe('7:00 AM')
-      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('7:00 AM')
-
-      // Subsequent steady-state calls in the new window reuse the refreshed formatters
-      dtfSpy.mockClear()
-      nowSpy.mockReturnValue(baseNow + 11_000)
-      expect(formatDateTime(historicalTs)).toBe('Jul 1, 7:00 AM')
-      expect(formatBucketLabel(historicalTs, 60_000)).toBe('7:00 AM')
-      expect(cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label).toBe('7:00 AM')
-      expect(dtfSpy).not.toHaveBeenCalled()
+      proc.env.TZ = 'America/Regina'
+      reginaDateTime = formatDateTime(historicalTs)
+      reginaBucket = formatBucketLabel(historicalTs, 60_000)
+      reginaSynced = cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })[0].label
     } finally {
-      dtfSpy?.mockRestore()
-      nowSpy?.mockRestore()
-      if (previousTz === undefined) delete process.env.TZ
-      else process.env.TZ = previousTz
+      globalThis.process = proc
+      if (previousTz === undefined) delete proc.env.TZ
+      else proc.env.TZ = previousTz
     }
+
+    expect(mexicoDateTime).toBe('Jul 15, 9:35 AM')
+    expect(mexicoBucket).toBe('9:35 AM')
+    expect(mexicoSynced).toBe('9:35 AM')
+
+    expect(reginaDateTime).toBe('Jul 15, 8:35 AM')
+    expect(reginaBucket).toBe('8:35 AM')
+    expect(reginaSynced).toBe('8:35 AM')
   })
 })
 

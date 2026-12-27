@@ -3,8 +3,6 @@
 // for prices, formatAsset for base-asset quantities and the 'localStamp'
 // formatDateTime style for fill and order times.
 
-import { createCachedDateTimeFormatter } from './intlDateTimeCache.mjs'
-
 const pad2 = (n) => String(n).padStart(2, '0')
 
 const MAX_CACHED_DECIMALS = 20
@@ -95,14 +93,7 @@ export const formatPercent = (n, decimals = 2) => `${(n || 0).toFixed(decimals)}
 const shortDate = { month: 'short', day: 'numeric' }
 const shortTime = { hour: 'numeric', minute: '2-digit' }
 const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
-const getShortDateFormatter = createCachedDateTimeFormatter('en-US', shortDate)
-const getShortDateTimeFormatter = createCachedDateTimeFormatter('en-US', { ...shortDate, ...shortTime })
-const getShortDateTimeSecondsFormatter = createCachedDateTimeFormatter('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
-const getClock24Formatter = createCachedDateTimeFormatter('en-US', { ...clock, hourCycle: 'h23' })
-
-const formatSafeDate = (formatter, date) => (
-  Number.isNaN(date.getTime()) ? 'Invalid Date' : formatter.format(date)
-)
+const clock24Formatter = new Intl.DateTimeFormat('en-US', { ...clock, hourCycle: 'h23' })
 
 export function formatDateTime(value, style = 'shortDateTime') {
   // A date-only trade record represents a calendar date in the viewer's timezone.
@@ -110,17 +101,17 @@ export function formatDateTime(value, style = 'shortDateTime') {
   switch (style) {
     case 'calendarDate':
     case 'shortDate':
-      return formatSafeDate(getShortDateFormatter(), date)
+      return date.toLocaleDateString('en-US', shortDate)
     case 'shortDateTimeSeconds':
-      return formatSafeDate(getShortDateTimeSecondsFormatter(), date)
+      return date.toLocaleString('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
     case 'local':
       return date.toLocaleString()
     case 'clock24':
-      return getClock24Formatter().format(date)
+      return clock24Formatter.format(date)
     case 'localClock24':
       return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     case 'logTime':
-      return `${getClock24Formatter().format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`
+      return `${clock24Formatter.format(date)}.${String(date.getMilliseconds()).padStart(3, '0')}`
     case 'dateInput':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
     case 'timeInput':
@@ -128,7 +119,7 @@ export function formatDateTime(value, style = 'shortDateTime') {
     case 'localStamp':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     default:
-      return formatSafeDate(getShortDateTimeFormatter(), date)
+      return date.toLocaleString('en-US', { ...shortDate, ...shortTime })
   }
 }
 
