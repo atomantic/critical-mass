@@ -153,7 +153,7 @@ export const isClickWithoutDrag = (event) => !(event?.delta > CLICK_DRAG_TOLERAN
 export const RECOVERY_RING_COLOR = '#38BDF8'
 export const MANUAL_MARKER_COLOR = '#F59E0B'
 // Ring/marker distance past the body's visual extent, and the marker's own size.
-export const TARGET_MARKER_GAP = 0.15
+const TARGET_MARKER_GAP = 0.15
 export const MANUAL_MARKER_LIFT = 0.1
 export const MANUAL_MARKER_SIZE = 0.12
 

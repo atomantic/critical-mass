@@ -13,7 +13,7 @@
 //   fails before the gateway accepted it (for example a 401 at the upgrade —
 //   browsers do not expose the status).
 
-export const REALTIME_PATH = '/realtime'
+const REALTIME_PATH = '/realtime'
 
 const CONNECTING = 0
 const OPEN = 1
