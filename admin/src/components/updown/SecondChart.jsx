@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
 import StatusAlert from '../ui/StatusAlert'
 import { AlertTriangle } from '../icons'
@@ -10,7 +10,7 @@ import { describeSeries, isNum, summarizeSeries } from '../charts/chartDataText'
 import { BTC_TOOLTIP_STYLE, colors } from '../charts/chartStyles'
 import useBtcSeconds from '../../hooks/useBtcSeconds'
 import { formatUsd, formatBTCPrice, formatDateTime } from '../../utils/format.mjs'
-import { INTERVALS, MOVE_SECONDS, RANGES, buildSlots, contractBounds, freshness, isAllowed, priceMoves } from '../../utils/btcSeconds.mjs'
+import { INTERVALS, MOVE_SECONDS, RANGES, contractBounds, freshness, isAllowed, priceMoves, updateSlots } from '../../utils/btcSeconds.mjs'
 
 const RANGE_LABELS = { 300: '5m', 900: '15m', 3600: '1h' }
 const INTERVAL_OPTIONS = INTERVALS.map(i => ({ value: i, label: `${i}s` }))
@@ -36,6 +36,36 @@ const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`
 const formatSlotTime = (t) => formatDateTime(t, 'clock24')
 
 const NOOP_SUBSCRIBE = () => () => {}
+const NO_DIRTY = { full: false, minT: null, maxT: null }
+const SUMMARY_THROTTLE_MS = 10_000
+const PRICE_TABLE_COLUMNS = [
+  { key: 'time', label: 'Time' },
+  { key: 'open', label: 'Open' },
+  { key: 'high', label: 'High' },
+  { key: 'low', label: 'Low' },
+  { key: 'close', label: 'Close' },
+  { key: 'indexValue', label: 'Index (proxy)' },
+]
+const VOLUME_TABLE_COLUMNS = [
+  { key: 'time', label: 'Time' },
+  { key: 'buyVolume', label: 'Buy volume (BTC)' },
+  { key: 'sellVolume', label: 'Sell volume (BTC)' },
+  { key: 'totalVolume', label: 'Total volume (BTC)' },
+]
+const formatPriceRow = (s) => ({
+  time: formatSlotTime(s.t),
+  open: isNum(s.open) ? formatBTCPrice(s.open) : 'missing',
+  high: isNum(s.high) ? formatBTCPrice(s.high) : 'missing',
+  low: isNum(s.low) ? formatBTCPrice(s.low) : 'missing',
+  close: isNum(s.close) ? formatBTCPrice(s.close) : 'missing',
+  indexValue: isNum(s.indexValue) ? formatBTCPrice(s.indexValue) : 'missing',
+})
+const formatVolumeRow = (s) => ({
+  time: formatSlotTime(s.t),
+  buyVolume: (s.buyVolume || 0).toFixed(4),
+  sellVolume: (s.sellVolume || 0).toFixed(4),
+  totalVolume: ((s.buyVolume || 0) + (s.sellVolume || 0)).toFixed(4),
+})
 
 function freshnessText(state, age) {
   if (state === 'stale') return age === null ? 'stale' : `stale ${seconds(age)}`
@@ -56,23 +86,92 @@ const FreshnessBadge = memo(function FreshnessBadge({ age, clock }) {
 
 // Fits visible candles and index values only, so a distant bound never flattens the chart.
 function priceDomain(slots) {
-  const values = slots.flatMap(s => [s.high, s.low, s.indexValue]).filter(v => v !== null)
-  if (!values.length) return null
-  const min = Math.min(...values)
-  const max = Math.max(...values)
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i]
+    if (s.high !== null) {
+      if (s.high < min) min = s.high
+      if (s.high > max) max = s.high
+    }
+    if (s.low !== null) {
+      if (s.low < min) min = s.low
+      if (s.low > max) max = s.low
+    }
+    if (s.indexValue !== null) {
+      if (s.indexValue < min) min = s.indexValue
+      if (s.indexValue > max) max = s.indexValue
+    }
+  }
+  if (min === Infinity) return null
   const pad = (max - min) * 0.05 || 1
   return [min - pad, max + pad]
 }
 
-const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling, interval }) {
+function peakSlotVolume(slots) {
+  let peak = 0
+  for (let i = 0; i < slots.length; i++) {
+    const total = slots[i].buyVolume + slots[i].sellVolume
+    if (total > peak) peak = total
+  }
+  return peak
+}
+
+function buildPriceSummary(slots, interval, floor, ceiling) {
+  const start = slots[0].t
+  const end = slots[slots.length - 1].t
+  const closeSummary = summarizeSeries(slots, 'close', 't')
+  const indexSummary = summarizeSeries(slots, 'indexValue', 't')
+  const summary = [
+    `${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)} (${closeSummary.present} with Coinbase trades).`,
+    describeSeries('Coinbase close', closeSummary, formatBTCPrice, formatSlotTime),
+  ]
+  if (indexSummary.present > 0) {
+    summary.push(describeSeries('Index (proxy)', indexSummary, formatBTCPrice, formatSlotTime))
+  }
+  if (floor != null) {
+    summary.push(`Contract bounds: floor ${formatBTCPrice(floor)}, ceiling ${formatBTCPrice(ceiling)}.`)
+  }
+  return summary
+}
+
+function buildVolumeSummary(slots, interval) {
+  const start = slots[0].t
+  const end = slots[slots.length - 1].t
+  let totalBuy = 0
+  let totalSell = 0
+  let activeSlots = 0
+  let peakVol = 0
+  let peakT = start
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i]
+    const buy = s.buyVolume || 0
+    const sell = s.sellVolume || 0
+    const total = buy + sell
+    totalBuy += buy
+    totalSell += sell
+    if (total > 0) activeSlots++
+    if (total > peakVol) {
+      peakVol = total
+      peakT = s.t
+    }
+  }
+  const totalVol = totalBuy + totalSell
+  return totalVol > 0
+    ? [`Buy volume ${totalBuy.toFixed(2)} BTC, sell volume ${totalSell.toFixed(2)} BTC (total ${totalVol.toFixed(2)} BTC across ${activeSlots} active slots; peak ${peakVol.toFixed(2)} BTC at ${formatSlotTime(peakT)}).`]
+    : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
+}
+
+const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling, interval, range }) {
   const domain = useMemo(() => priceDomain(slots), [slots])
+  const peakVolume = useMemo(() => peakSlotVolume(slots), [slots])
   const xAxis = useMemo(() => ({
     dataKey: 'chartIndex', tickFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''), tick: AXIS_TICK, interval: 'preserveStartEnd',
   }), [slots])
   const yAxes = useMemo(() => [{ domain: domain ?? ['auto', 'auto'], allowDataOverflow: true, tick: AXIS_TICK, tickFormatter: formatBTCPrice, width: Y_WIDTH }], [domain])
   const volumeYAxes = useMemo(() => [{
-    domain: [0, Math.max(...slots.map(s => s.buyVolume + s.sellVolume), 0) || 1], tick: AXIS_TICK, tickFormatter: v => v.toFixed(1), width: Y_WIDTH,
-  }], [slots])
+    domain: [0, peakVolume || 1], tick: AXIS_TICK, tickFormatter: v => v.toFixed(1), width: Y_WIDTH,
+  }], [peakVolume])
   const tooltip = useMemo(() => ({
     labelFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''),
     contentStyle: BTC_TOOLTIP_STYLE,
@@ -91,94 +190,71 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
     { y: ceiling, stroke: colors.green, strokeDasharray: '3 3', label: { value: 'Ceiling', fontSize: 10 } },
   ], [floor, ceiling])
 
+  const priceSummaryRef = useRef(null)
   const priceDataAlternative = useMemo(() => {
-    if (!slots.length) return null
+    if (!slots.length) {
+      priceSummaryRef.current = null
+      return null
+    }
     const start = slots[0].t
     const end = slots[slots.length - 1].t
-    const closeSummary = summarizeSeries(slots, 'close', 't')
-    const indexSummary = summarizeSeries(slots, 'indexValue', 't')
-    const summary = [
-      `${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)} (${closeSummary.present} with Coinbase trades).`,
-      describeSeries('Coinbase close', closeSummary, formatBTCPrice, formatSlotTime),
-    ]
-    if (indexSummary.present > 0) {
-      summary.push(describeSeries('Index (proxy)', indexSummary, formatBTCPrice, formatSlotTime))
-    }
-    if (floor != null) {
-      summary.push(`Contract bounds: floor ${formatBTCPrice(floor)}, ceiling ${formatBTCPrice(ceiling)}.`)
+    const now = performance.now()
+    const hasData = domain !== null
+    const cached = priceSummaryRef.current
+    const shouldRefresh = !cached
+      || (!cached.hasData && hasData)
+      || cached.interval !== interval
+      || cached.range !== range
+      || cached.floor !== floor
+      || cached.ceiling !== ceiling
+      || now - cached.at >= SUMMARY_THROTTLE_MS
+    const summary = shouldRefresh ? buildPriceSummary(slots, interval, floor, ceiling) : cached.summary
+    if (shouldRefresh) {
+      priceSummaryRef.current = { summary, at: now, hasData, interval, range, floor, ceiling }
     }
     return {
       triggerLabel: 'View price data',
       summary,
       getTables: () => [{
         caption: `BTC ${interval}s price and index samples from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,
-        columns: [
-          { key: 'time', label: 'Time' },
-          { key: 'open', label: 'Open' },
-          { key: 'high', label: 'High' },
-          { key: 'low', label: 'Low' },
-          { key: 'close', label: 'Close' },
-          { key: 'indexValue', label: 'Index (proxy)' },
-        ],
+        columns: PRICE_TABLE_COLUMNS,
         rows: slots,
-        formatRow: s => ({
-          time: formatSlotTime(s.t),
-          open: isNum(s.open) ? formatBTCPrice(s.open) : 'missing',
-          high: isNum(s.high) ? formatBTCPrice(s.high) : 'missing',
-          low: isNum(s.low) ? formatBTCPrice(s.low) : 'missing',
-          close: isNum(s.close) ? formatBTCPrice(s.close) : 'missing',
-          indexValue: isNum(s.indexValue) ? formatBTCPrice(s.indexValue) : 'missing',
-        }),
+        formatRow: formatPriceRow,
       }],
     }
-  }, [slots, floor, ceiling, interval])
+  }, [slots, domain, floor, ceiling, interval, range])
 
+  const volumeSummaryRef = useRef(null)
   const volumeDataAlternative = useMemo(() => {
-    if (!slots.length) return null
+    if (!slots.length) {
+      volumeSummaryRef.current = null
+      return null
+    }
     const start = slots[0].t
     const end = slots[slots.length - 1].t
-    let totalBuy = 0
-    let totalSell = 0
-    let activeSlots = 0
-    let peakVol = 0
-    let peakT = start
-    for (const s of slots) {
-      const buy = s.buyVolume || 0
-      const sell = s.sellVolume || 0
-      const total = buy + sell
-      totalBuy += buy
-      totalSell += sell
-      if (total > 0) activeSlots++
-      if (total > peakVol) {
-        peakVol = total
-        peakT = s.t
-      }
+    const now = performance.now()
+    const hasData = peakVolume > 0
+    const cached = volumeSummaryRef.current
+    const shouldRefresh = !cached
+      || (!cached.hasData && hasData)
+      || cached.interval !== interval
+      || cached.range !== range
+      || now - cached.at >= SUMMARY_THROTTLE_MS
+    const summary = shouldRefresh ? buildVolumeSummary(slots, interval) : cached.summary
+    if (shouldRefresh) {
+      volumeSummaryRef.current = { summary, at: now, hasData, interval, range }
     }
-    const totalVol = totalBuy + totalSell
-    const summary = totalVol > 0
-      ? [`Buy volume ${totalBuy.toFixed(2)} BTC, sell volume ${totalSell.toFixed(2)} BTC (total ${totalVol.toFixed(2)} BTC across ${activeSlots} active slots; peak ${peakVol.toFixed(2)} BTC at ${formatSlotTime(peakT)}).`]
-      : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
     return {
       triggerLabel: 'View volume data',
       summary,
       getTables: () => [{
         caption: `BTC ${interval}s buy and sell volume from ${formatSlotTime(start)} to ${formatSlotTime(end)}`,
-        columns: [
-          { key: 'time', label: 'Time' },
-          { key: 'buyVolume', label: 'Buy volume (BTC)' },
-          { key: 'sellVolume', label: 'Sell volume (BTC)' },
-          { key: 'totalVolume', label: 'Total volume (BTC)' },
-        ],
+        columns: VOLUME_TABLE_COLUMNS,
         rows: slots,
-        formatRow: s => ({
-          time: formatSlotTime(s.t),
-          buyVolume: (s.buyVolume || 0).toFixed(4),
-          sellVolume: (s.sellVolume || 0).toFixed(4),
-          totalVolume: ((s.buyVolume || 0) + (s.sellVolume || 0)).toFixed(4),
-        }),
+        formatRow: formatVolumeRow,
       }],
     }
-  }, [slots, interval])
+  }, [slots, peakVolume, interval, range])
 
   return domain && (
     <>
@@ -203,7 +279,7 @@ function SecondChart({ contract, held }) {
   const [interval, setIntervalSeconds] = useState(1)
   const [range, setRange] = useState(300)
   const slotMs = interval * 1000
-  const { bars, index, nowMs, ages, error, clock } = useBtcSeconds(range, { slotMs })
+  const { bars, index, nowMs, ages, error, clock, dirty } = useBtcSeconds(range, { slotMs })
 
   const chooseInterval = (next) => {
     setIntervalSeconds(next)
@@ -223,10 +299,25 @@ function SecondChart({ contract, held }) {
 
   // The clock ticks twice a second; slots only need to move when a slot boundary passes.
   const slotNow = nowMs === null ? null : Math.floor(nowMs / slotMs) * slotMs
-  const slots = useMemo(
-    () => (slotNow === null ? [] : buildSlots({ bars, index, interval, range, nowMs: slotNow })),
-    [bars, index, interval, range, slotNow],
-  )
+  const slotsCacheRef = useRef(null)
+  const slots = useMemo(() => {
+    if (slotNow === null) {
+      slotsCacheRef.current = null
+      return []
+    }
+    const prev = slotsCacheRef.current
+    const effectiveDirty = prev && prev.bars === bars && prev.index === index ? NO_DIRTY : dirty
+    const nextSlots = updateSlots(prev?.slots ?? null, {
+      bars,
+      index,
+      interval,
+      range,
+      nowMs: slotNow,
+      dirty: effectiveDirty,
+    })
+    slotsCacheRef.current = { slots: nextSlots, bars, index }
+    return nextSlots
+  }, [bars, index, interval, range, slotNow, dirty])
   const { floor, ceiling } = bounds ?? {}
 
   const rangeOptions = useMemo(
@@ -280,7 +371,7 @@ function SecondChart({ contract, held }) {
       {error && <StatusAlert tone="error" variant="inline" className="text-xs mb-2">1-second feed: {error}</StatusAlert>}
       {!error && !bars.length && <div className="text-gray-400 text-sm text-center py-12">Waiting for trades…</div>}
 
-      <SecondPricePlots slots={slots} floor={floor} ceiling={ceiling} interval={interval} />
+      <SecondPricePlots slots={slots} floor={floor} ceiling={ceiling} interval={interval} range={range} />
 
       {bounds && (
         <div data-testid="second-bounds" className="mt-2 text-xs font-mono text-gray-300">
