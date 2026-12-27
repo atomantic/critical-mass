@@ -359,7 +359,7 @@ pm2 delete critical-mass-coinbase critical-mass-gemini critical-mass-cryptocom
 
 Warnings:
 - The production gateway and development gateway share port 5570 by default. Set `PORT` to override the development gateway port, `VITE_PORT` for Vite, and `VITE_API_PORT` if Vite should proxy to a different gateway. `npm run dev:server` and `npm run dev:ui` launch the two independently.
-- Engines auto-resume every fund that was running when it last stopped. A development checkout that holds production data must set `dryRun: true` on the exchange, or use a data directory in which the fund is stopped, so no real orders are placed.
+- An engine resumes every fund that was running when the engine last stopped. A development checkout that holds production data must set `dryRun: true` on the exchange, or use a data directory in which the fund is stopped, so no real orders are placed.
 
 **Production**
 
