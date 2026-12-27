@@ -102,51 +102,6 @@ const isScorecardOutcomeIncluded = (record) => record.type === 'outcome'
   && !isBaselineOutcome(record)
   && record.compositeDirection !== 'down'
 
-const buildIndicatorTimeframeHeatmap = (
-  predictions,
-  outcomes,
-  indicators = INDICATORS,
-  timeframes = ALL_TFS,
-) => {
-  const predictionById = new Map(predictions.map(p => [p.id, p]));
-  /** @type {Map<string, string[]>} */
-  const timeframesByWindow = new Map();
-  for (const tf of timeframes) {
-    if (!timeframesByWindow.has(tf)) timeframesByWindow.set(tf, []);
-    timeframesByWindow.get(tf).push(tf);
-  }
-  const heatmap = {};
-  for (const ind of indicators) {
-    heatmap[ind] = {};
-    for (const tf of timeframes) heatmap[ind][tf] = { correct: 0, total: 0, accuracy: null };
-  }
-  for (const outcome of outcomes) {
-    const outcomeTimeframes = outcome.alignedIndicators ? timeframesByWindow.get(outcome.window) : timeframes;
-    if (!outcomeTimeframes) continue;
-    for (const ind of indicators) {
-      for (const tf of outcomeTimeframes) {
-        let exact = outcome.indicatorTfResults?.[ind]?.[tf]?.correct;
-        if (exact === undefined) {
-          const prediction = predictionById.get(outcome.predictionId);
-          const score = prediction?.timeframes?.[tf]?.scores?.[ind];
-          if (!Number.isFinite(score) || !Number.isFinite(outcome.priceChangeBps)) continue;
-          exact = evaluateDirection(getDirection(score), outcome.priceChangeBps, WINDOW_MS[outcome.window], 'perp');
-        }
-        if (exact == null) continue;
-        heatmap[ind][tf].total++;
-        if (exact) heatmap[ind][tf].correct++;
-      }
-    }
-  }
-  for (const ind of indicators) {
-    for (const tf of timeframes) {
-      const cell = heatmap[ind][tf];
-      cell.accuracy = cell.total > 0 ? Math.round(cell.correct / cell.total * 10000) / 100 : null;
-    }
-  }
-  return heatmap;
-};
-
 /** @type {Map<string, string[]>} */
 const TIMEFRAMES_BY_WINDOW = new Map(ALL_TFS.map(tf => [tf, [tf]]));
 
@@ -938,7 +893,6 @@ module.exports = {
   isBaselineOutcome,
   isScorecardOutcomeIncluded,
   WINDOW_MS,
-  buildIndicatorTimeframeHeatmap,
   buildScorecardAnalysis,
   createDayAggregate,
   foldRecordsIntoDayAggregate,
