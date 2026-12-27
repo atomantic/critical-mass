@@ -55,6 +55,12 @@ you updated the checkout by hand, run `npm run install:all`, `npm run build` and
 A Gemini key with **Requires Heartbeat** has its open orders cancelled about five
 minutes after the last heartbeat, so a longer stop cancels resting orders.
 
+Two folders under `data/` are no longer used and are safe to delete: `data/screenshots/`
+holds UpDown screenshots of your trading account from releases before v2.24.0, and
+`data/runs/` holds AI prompt playground prompts and outputs from releases before
+v3.2.0. Neither is written or read now, and the upgrade does not delete them. Backups
+made before this change still contain the screenshots until they are pruned.
+
 Native upgrades no longer install or configure PM2 modules; the gateway rotates
 its own PM2 logs. If this installation previously installed
 `pm2-logrotate`, retire it before starting the upgraded gateway so two rotators do
