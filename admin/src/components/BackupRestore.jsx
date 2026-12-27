@@ -1,6 +1,8 @@
 import { useOwnedResource } from '../hooks/useOwnedResource'
+import { useMutationLocks } from '../hooks/useMutationLocks'
 import RetryBanner from './ui/RetryBanner'
 import StatusAlert from './ui/StatusAlert'
+import StatusBadge from './ui/StatusBadge'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import SettingsPageLayout from './ui/SettingsPageLayout'
@@ -17,6 +19,24 @@ import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import { backup as backupSection } from '../../../shared/settings-sections.mjs'
 import { validateFields } from '../utils/formValidation.mjs'
+
+const BACKUP_MUTATION_LOCK = 'backup-mutation'
+
+const LOCK_ICON = (
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className="w-3.5 h-3.5 shrink-0"
+  >
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+)
 
 // Retention bounds come from the same declaration the server validates with.
 const { maxBackups: MAX_BACKUPS, fundStateMaxBackups: MAX_FUND_STATE_BACKUPS } = backupSection.schema
@@ -132,10 +152,23 @@ function BackupRestore() {
   // flows don't share state.
   const [fundStateBlockedBy, setFundStateBlockedBy] = useState(null)
 
-  const pendingRestore = useRef(false)
+  const { isLocked, isBusy, runLocked } = useMutationLocks()
+  const backupActionBusy = isBusy(BACKUP_MUTATION_LOCK)
+  const lockNotice = restoring || fundStateRestoring
+    ? 'Restore in progress — backup actions are temporarily locked'
+    : creating
+      ? 'Backup in progress — backup actions are temporarily locked'
+      : deleting
+        ? 'Deletion in progress — backup actions are temporarily locked'
+        : null
 
   const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
-  const { data: compatibility, loading: compatibilityLoading, error: compatibilityError } = useOwnedResource(async options => {
+  const {
+    data: compatibility,
+    loading: compatibilityLoading,
+    error: compatibilityError,
+    reload: reloadCompatibility,
+  } = useOwnedResource(async options => {
     const result = await apiGet(compatibilityUrl, options)
     return { ...result, ok: result.ok && result.data?.success }
   }, { key: compatibilityUrl, enabled: Boolean(restoreTarget), errorMessage: 'Request failed' })
@@ -163,7 +196,7 @@ function BackupRestore() {
     if (!hasValidationErrors) return submit()
   }
 
-  const handleCreateBackup = async () => {
+  const handleCreateBackup = () => runLocked(BACKUP_MUTATION_LOCK, async () => {
     setCreating(true)
     try {
       const result = await apiPost('/api/backups')
@@ -184,36 +217,35 @@ function BackupRestore() {
     } finally {
       setCreating(false)
     }
-  }
+  })
 
-  const runRestore = async ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, reloadAlways = false }) => {
-    if (pendingRestore.current) return
-    pendingRestore.current = true
-    setBusy(true)
-    let blocked = null
-    try {
-      const result = await apiPost(url, body)
-      const data = result.data || {}
-      if (result.ok && data.success) {
-        const tone = data.forced || data.warnings?.length || isErrorTone?.(data) ? 'error' : 'success'
-        notify(tone, formatRestoreToast(data, fallback(data), extra?.(data)))
-        if (!reloadAlways) reload()
-      } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
-        // Nothing was written. Keep the dialog open and surface the blocking writers inline.
-        blocked = data.unconfirmed || []
-      } else {
-        notify('error', formatError(result, data))
+  const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, reloadAlways = false }) =>
+    runLocked(BACKUP_MUTATION_LOCK, async () => {
+      setBusy(true)
+      let blocked = null
+      try {
+        const result = await apiPost(url, body)
+        const data = result.data || {}
+        if (result.ok && data.success) {
+          const tone = data.forced || data.warnings?.length || isErrorTone?.(data) ? 'error' : 'success'
+          notify(tone, formatRestoreToast(data, fallback(data), extra?.(data)))
+          if (!reloadAlways) reload()
+        } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
+          // Nothing was written. Keep the dialog open and surface the blocking writers inline.
+          blocked = data.unconfirmed || []
+        } else {
+          notify('error', formatError(result, data))
+        }
+      } finally {
+        setBusy(false)
+        setBlocked(blocked)
+        if (!blocked) setTarget(null)
       }
-    } finally {
-      pendingRestore.current = false
-      setBusy(false)
-      setBlocked(blocked)
-      if (!blocked) setTarget(null)
-    }
-    if (reloadAlways) reload()
-  }
+      if (reloadAlways) reload()
+    })
 
   const handleRestoreFundState = (snapshotId, exchange, pair, placementIntentsCaptured) => {
+    if (isLocked(BACKUP_MUTATION_LOCK)) return
     setFundStateRestoreConfirm({ snapshotId, exchange, pair, placementIntentsCaptured })
   }
 
@@ -233,24 +265,31 @@ function BackupRestore() {
   }
 
   const handleDelete = (filename) => {
+    if (isLocked(BACKUP_MUTATION_LOCK)) return
     const backup = backups.find(b => b.filename === filename)
     setDeleteConfirm({ filename, sizeBytes: backup?.sizeBytes })
   }
 
-  const handleExecuteDelete = async () => {
+  const handleExecuteDelete = () => {
     if (!deleteConfirm) return
     const { filename } = deleteConfirm
-    setDeleting(filename)
-    try {
-      const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
-      if (!result.ok) {
-        throw new Error(`Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
+    return runLocked(BACKUP_MUTATION_LOCK, async () => {
+      setDeleting(filename)
+      try {
+        const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
+        if (!result.ok) {
+          throw new Error(`Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
+        }
+        notify('success', `Deleted ${filename}`)
+        reload()
+      } finally {
+        setDeleting(null)
       }
-      notify('success', `Deleted ${filename}`)
-      reload()
-    } finally {
-      setDeleting(null)
-    }
+    }, {
+      onLocked: () => {
+        throw new Error('Another backup operation is already in progress.')
+      },
+    })
   }
 
   const handleRestore = (force) => {
@@ -462,7 +501,7 @@ function BackupRestore() {
             <h2 className="text-lg font-semibold">Manual Backup</h2>
             <p className="text-sm text-gray-400 mt-1">Create a backup of all trading data right now</p>
           </div>
-          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating}>
+          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating} disabled={backupActionBusy}>
             Create Backup Now
           </Button>
         </div>
@@ -494,7 +533,7 @@ function BackupRestore() {
                         size="compact"
                         className="font-medium"
                         onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
-                        disabled={restoring || fundStateRestoring}
+                        disabled={backupActionBusy}
                       >
                         Restore Fund State
                       </Button>
@@ -521,7 +560,24 @@ function BackupRestore() {
           onRestore={handleRestore}
         >
           {compatibilityLoading && <LoadingState as="p" message="Checking archive compatibility…" />}
-          {compatibilityError && !compatibilityLoading && <StatusAlert tone="error" variant="inline">Could not check archive compatibility: {compatibilityError}. Reopen this dialog to retry.</StatusAlert>}
+          {compatibilityError && !compatibilityLoading && (
+            <StatusAlert
+              tone="error"
+              variant="inline"
+              action={
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  touchTarget="always"
+                  onClick={reloadCompatibility}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              Could not check archive compatibility: {compatibilityError}.
+            </StatusAlert>
+          )}
           {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
           {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
@@ -548,7 +604,20 @@ function BackupRestore() {
 
       {/* Backups List */}
       <Card padding="p-6">
-        <h2 className="text-lg font-semibold mb-4">Backups ({backups.length})</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <h2 className="text-lg font-semibold">Backups ({backups.length})</h2>
+          {lockNotice && (
+            <StatusBadge
+              tone="warning"
+              appearance="soft"
+              role="status"
+              icon={LOCK_ICON}
+              className="px-3 py-1.5 rounded-lg gap-2 self-start sm:self-auto font-medium"
+            >
+              {lockNotice}
+            </StatusBadge>
+          )}
+        </div>
         {backups.length === 0 ? (
           <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
         ) : (
@@ -566,8 +635,8 @@ function BackupRestore() {
                     variant="warning"
                     size="xs"
                     className="font-medium"
-                    onClick={() => setRestoreTarget(backup.filename)}
-                    disabled={restoring}
+                    onClick={() => { if (!isLocked(BACKUP_MUTATION_LOCK)) setRestoreTarget(backup.filename) }}
+                    disabled={backupActionBusy}
                   >
                     Restore
                   </Button>
@@ -577,7 +646,7 @@ function BackupRestore() {
                     className="font-medium"
                     onClick={() => handleDelete(backup.filename)}
                     loading={deleting === backup.filename}
-                    disabled={Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
+                    disabled={backupActionBusy || Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
                   >
                     Delete
                   </Button>

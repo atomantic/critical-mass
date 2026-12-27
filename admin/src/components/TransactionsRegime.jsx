@@ -1,6 +1,7 @@
 import { inputClassName } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
+import EmptyState from './ui/EmptyState'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
@@ -32,6 +33,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const { shellBannerActive } = useFundConnectivity()
   const shellHandlesOffline = shellBannerActive && unreachable
   const [loading, setLoading] = useState(true)
+  const [reloading, setReloading] = useState(false)
   const [filter, setFilter] = useState('all')
   const [cycleFilter, setCycleFilter] = useState('all')
   const [cycleSearch, setCycleSearch] = useState('')
@@ -67,6 +69,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   }, [fund])
 
   const fetchData = useCallback(async () => {
+    setReloading(true)
     const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
     if (revision.current) query.set('revision', revision.current)
     const { owned, ok, status: fillsStatus, data: fillsData } = await reader.read({ exchange, query })
@@ -82,6 +85,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         : 'Transactions unavailable: request failed'))
     }
     setLoading(false)
+    setReloading(false)
   }, [exchange, pair, fund, page, filter, cycleFilter, settledCycleSearch, sortField, sortDir, reader])
 
   // Only the first read gates the page. A page/filter/sort change or a poll
@@ -111,6 +115,14 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     else { setSortField(field); setSortDir('desc') }
   }
 
+  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all'
+  const resetFilters = () => {
+    setFilter('all')
+    setCycleFilter('all')
+    setCycleSearch('')
+    setPage(0)
+  }
+
   const status = header.hasStatus ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } } : null
   const statusBanner = shellHandlesOffline ? null : <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
   if (loading) {
@@ -132,6 +144,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           tone="warning"
           message={formatOperatorErrorText(fillsError, { exchange })}
           onRetry={() => fetchData()}
+          retrying={reloading}
           size="xs"
         />
       )}
@@ -244,9 +257,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           </span>
         </form>
 
-        <span className="ml-auto text-gray-400 text-sm">
-          {pageInfo.total} transactions
-        </span>
+        <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
+          {reloading && (
+            <LoadingState as="span" message="Updating..." className="text-xs" />
+          )}
+          <span>{pageInfo.total} transactions</span>
+        </div>
       </div>
 
       {/* Table */}
@@ -288,7 +304,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               </tr>
             </thead>
             {displayFills.length > 0 && (
-              <tbody>
+              <tbody className={reloading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
                 {displayFills.map((fill, i) => (
                   <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
                     <td className="px-4 py-3 text-gray-400">
@@ -349,13 +365,27 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           </table>
         </ScrollableTableRegion>
         {displayFills.length === 0 && (
-          <div className="px-4 py-8 text-center text-sm text-gray-400">
-            {shellHandlesOffline && fillsError
-              ? 'No cached transactions available while the engine is offline.'
-              : filter !== 'all' || cycleFilter !== 'all'
-                ? 'No transactions match this filter.'
-                : 'No transactions found. Start the regime engine to begin trading.'}
-          </div>
+          shellHandlesOffline && fillsError ? (
+            <div className="px-4 py-8 text-center text-sm text-gray-400">
+              No cached transactions available while the engine is offline.
+            </div>
+          ) : !fillsError ? (
+            reloading ? (
+              <div className="px-4 py-8 flex justify-center">
+                <LoadingState message="Updating transactions..." className="text-sm" />
+              </div>
+            ) : hasActiveFilters ? (
+              <EmptyState
+                title="No transactions match this filter."
+                actionLabel="Reset filters"
+                onAction={resetFilters}
+              />
+            ) : (
+              <EmptyState
+                title="No transactions found. Start the regime engine to begin trading."
+              />
+            )
+          ) : null
         )}
         {pageInfo.total > 0 && (
           <div className="px-4 py-3 border-t border-gray-700">
