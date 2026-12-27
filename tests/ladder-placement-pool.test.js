@@ -426,7 +426,10 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
 
     const runPromise = placeAndCommitLadder(opts);
     await firstPostStarted;
-    await queuedWorkersHalted;
+    // The timer only bounds a broken run, so the gated POST is still released.
+    let bound;
+    await Promise.race([queuedWorkersHalted, new Promise((resolve) => { bound = setTimeout(resolve, 4_000); })]);
+    clearTimeout(bound);
 
     const intentsWhileInFlight = placementIntents.loadPlacementIntents(EXCHANGE, PAIR);
     // Finish the run before asserting, so a failure cannot leak into the next test.

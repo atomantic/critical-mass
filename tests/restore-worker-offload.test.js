@@ -49,7 +49,9 @@ const recordMainThreadJsonIo = async (fn) => {
   const spies = /** @type {const} */ (['readFileSync', 'writeFileSync', 'copyFileSync', 'renameSync']).map((name) => {
     const real = /** @type {Function} */ (fs[name]);
     return mock.method(fs, name, /** @type {any} */ ((...args) => {
-      if (String(args[0]).endsWith('.json')) mainThreadJsonIo.push(`${name} ${args[0]}`);
+      // rename and copy take a destination path as well as a source.
+      const paths = name === 'renameSync' || name === 'copyFileSync' ? args.slice(0, 2) : args.slice(0, 1);
+      if (paths.some((p) => String(p).endsWith('.json'))) mainThreadJsonIo.push(`${name} ${paths.join(' -> ')}`);
       return real(...args);
     }));
   });
