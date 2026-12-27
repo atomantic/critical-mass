@@ -1599,7 +1599,13 @@ const createOperatorActions = ({
       remainingBudget = Math.min(remainingBudget, spendableQuote(exchangeBalance + releasable));
     }
 
-    if (remainingBudget < (config.baseSizeUsdc || 50)) {
+    const baseSize = config.baseSizeUsdc || 50;
+    const capLeft = config.maxUsdcDeployed - allocatedCapital;
+    if (capLeft < baseSize) {
+      return { success: false, message: `Only $${Math.max(0, capLeft).toFixed(2)} is left under Max Deployed ($${config.maxUsdcDeployed}), below Base Size ($${baseSize}). Raise Max Deployed or wait for a take-profit.` };
+    }
+
+    if (remainingBudget < baseSize) {
       const budgetRemaining = (config.maxUsdcDeployed - allocatedCapital).toFixed(2);
       const balanceStr = exchangeBalance !== null ? `$${exchangeBalance.toFixed(2)}` : 'unknown';
       return { success: false, message: `Exchange ${quoteCurrency} balance (${balanceStr}) below min order ($${config.baseSizeUsdc || 50}) after fee headroom. Budget shows $${budgetRemaining} remaining but exchange only has ${balanceStr} ${quoteCurrency}.` };
@@ -1744,7 +1750,7 @@ const createOperatorActions = ({
     if (capRemaining < minOrderSize) {
       return {
         success: false,
-        message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} maxUsdcDeployed.`,
+        message: `Remaining budget ($${Math.max(0, capRemaining).toFixed(2)}) below min order size ($${minOrderSize}). Allocated $${allocatedCapital.toFixed(2)} of $${config.maxUsdcDeployed} Max Deployed.`,
       };
     }
     // The paced share of the cap headroom bounds any ladder the wallet allows.
@@ -1794,7 +1800,7 @@ const createOperatorActions = ({
       const preCancelBudget = Math.min(capRemaining, spendableQuote(preCancelAvailableQuote));
       if (preCancelBudget < minOrderSize) {
         const budgetRemaining = capRemaining.toFixed(2);
-        return { success: false, message: `Exchange ${quoteCurrency} balance ($${preCancelAvailableQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom. Budget says $${budgetRemaining} available but only $${preCancelAvailableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+        return { success: false, message: `Exchange ${quoteCurrency} balance ($${preCancelAvailableQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom. Budget says $${budgetRemaining} available but only $${preCancelAvailableQuote.toFixed(2)} ${quoteCurrency} on exchange. Deposit more ${quoteCurrency} or lower Base Size.` };
       }
       const pacingRefusal = refuseSmallPacedLadder(preCancelBudget);
       if (pacingRefusal) return pacingRefusal;
@@ -1809,7 +1815,7 @@ const createOperatorActions = ({
         ? Math.max(preCancelAvailableQuote, parsedTotal, Number.isFinite(parsedHold) ? preCancelAvailableQuote + parsedHold : 0)
         : null;
       if (maxPreCancelQuote !== null && spendableQuote(maxPreCancelQuote) < minOrderSize) {
-        return { success: false, message: `Exchange ${quoteCurrency} balance ($${maxPreCancelQuote.toFixed(2)} total, $${preCancelAvailableQuote.toFixed(2)} available) below min order size ($${minOrderSize}) after fee headroom. Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+        return { success: false, message: `Exchange ${quoteCurrency} balance ($${maxPreCancelQuote.toFixed(2)} total, $${preCancelAvailableQuote.toFixed(2)} available) below min order size ($${minOrderSize}) after fee headroom. Deposit more ${quoteCurrency} or lower Base Size.` };
       }
       // Known before cancelling: never cancel a resting ladder for a share too small to rebuild.
       const pacingRefusal = maxPreCancelQuote === null ? null
@@ -1857,7 +1863,7 @@ const createOperatorActions = ({
           const assetCheck = riskManager.checkAssetCap(positionState.totalAsset || 0, previewRaw.levels[0].assetQty);
           return {
             success: false,
-            message: `Asset exposure cap reached (${assetCheck.reason || `maxAssetExposure=${config.maxAssetExposure}`}) — cannot rebuild ladder`,
+            message: `Asset exposure cap reached (${assetCheck.reason || `Max ${baseCurrency} Exposure ${config.maxAssetExposure}`}) — cannot rebuild ladder`,
           };
         }
         if (previewTrimmed.levels.length > 0 && Number.isFinite(config.maxOpenOrders)) {
@@ -1876,7 +1882,7 @@ const createOperatorActions = ({
         if (!preAssetCheck.allowed) {
           return {
             success: false,
-            message: `Asset exposure cap reached (${preAssetCheck.reason || `maxAssetExposure=${config.maxAssetExposure}`}) — cannot rebuild ladder`,
+            message: `Asset exposure cap reached (${preAssetCheck.reason || `Max ${baseCurrency} Exposure ${config.maxAssetExposure}`}) — cannot rebuild ladder`,
           };
         }
       }
@@ -1925,7 +1931,7 @@ const createOperatorActions = ({
       saveLiveState();
       return {
         success: false,
-        message: `Failed to cancel ${cancelSync.uncancelledCount} existing ladder order(s) — retained in tracking and refused to place a replacement ladder to avoid over-commitment. Retry rebuildLadder once the exchange clears them.`,
+        message: `Failed to cancel ${cancelSync.uncancelledCount} existing ladder order(s) — retained in tracking and refused to place a replacement ladder to avoid over-commitment. Press Rebuild Ladder again once the exchange clears them.`,
       };
     }
 
@@ -1948,7 +1954,7 @@ const createOperatorActions = ({
         saveLiveState();
         return {
           success: false,
-          message: 'Could not fetch post-cancel account balance — the old ladder was cancelled but not rebuilt; call rebuildLadder again.',
+          message: 'Could not fetch post-cancel account balance — the old ladder was cancelled but not rebuilt; press Rebuild Ladder again.',
         };
       }
     }
@@ -1992,9 +1998,9 @@ const createOperatorActions = ({
     if (remainingBudget < minOrderSize) {
       if (hasExistingLadder) saveLiveState();
       if (cancelTimeSpend > 0) {
-        return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel ($${remainingBudget.toFixed(2)} left — $${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap, $${postCancelQuote.toFixed(2)} ${quoteCurrency} available). The old ladder was cancelled but not rebuilt — call rebuildLadder again if appropriate.` };
+        return { success: false, message: `Budget dropped below min order size after a fill landed during ladder cancel ($${remainingBudget.toFixed(2)} left — $${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap, $${postCancelQuote.toFixed(2)} ${quoteCurrency} available). The old ladder was cancelled but not rebuilt — press Rebuild Ladder again if appropriate.` };
       }
-      return { success: false, message: `Exchange ${quoteCurrency} balance ($${postCancelQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom, after cancelling the old ladder ($${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap). Deposit more ${quoteCurrency} or lower baseSizeUsdc.` };
+      return { success: false, message: `Exchange ${quoteCurrency} balance ($${postCancelQuote.toFixed(2)}) below min order size ($${minOrderSize}) after fee headroom, after cancelling the old ladder ($${(config.maxUsdcDeployed - postCancelAllocated).toFixed(2)} under the deployed cap). Deposit more ${quoteCurrency} or lower Base Size.` };
     }
     // Checked before the cancel when the balance was known; an unknown balance
     // or a fill during the cancel can still leave too small a share here.
@@ -2117,7 +2123,7 @@ const createOperatorActions = ({
       saveLiveState();
       return {
         success: false,
-        message: `Cancelled ${cancelled} ladder orders, but ${cancelSync.uncancelledCount} order(s) failed to cancel and remain tracked — retry cancelLadder`,
+        message: `Cancelled ${cancelled} ladder orders, but ${cancelSync.uncancelledCount} order(s) failed to cancel and remain tracked — cancel the ladder again`,
       };
     }
 

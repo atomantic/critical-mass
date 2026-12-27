@@ -7,7 +7,7 @@ export const CONFIG_TOOLTIPS = {
   entryOffset: 'Basis points below the current best bid for limit buy entry. Higher values target a deeper discount but may fill less often',
   cautionScale: 'Scales down order size during high-volatility regimes. Lower values = more cautious sizing when markets are volatile',
   trendScale: 'Size multiplier for buys while the micro regime is TREND (strong up or down moves). 0 = no buys in TREND.',
-  maxCycleBuys: 'Maximum buy orders in a single accumulation cycle before the bot waits for corresponding sells to complete',
+  maxCycleBuys: 'Maximum buy orders in a single accumulation cycle before the bot waits for a take-profit to close the cycle. With Cycle Reset above 0, the count also resets after that many hours at the limit, if no other cap or pause is blocking buys',
   minimumBuy: 'Minimum quote-currency amount bought per interval at market price when limit bids fall short. Paused while a ladder is in use.',
   dailyBuyLimit: 'Maximum quote-currency amount that can be bought in any 24 hours and still be held. Room frees up when a buy sells (0 = off).',
 }
@@ -38,7 +38,7 @@ export const REGIME_TOOLTIPS = {
     <>
       <div className="font-semibold text-gray-200 mb-1">Entry Status</div>
       <div>Gates that must pass for the bot to place a buy order. <strong>Buys blocked</strong> names the first one refusing right now:</div>
-      <div className="mt-1">• <strong>Health</strong>: Ready / Safe / Paused / Stopped</div>
+      <div className="mt-1">• <strong>Gate</strong>: Ready, Buys blocked: (reason), Safe mode, API access denied, Stopped or Engine offline</div>
       <div>• <strong>Regime</strong>: in TREND, buys continue at Trend Scale × base size; a Trend Scale of 0 blocks them</div>
       <div>• <strong>Macro</strong>: applies the active mode’s sizing, take-profit, and entry-offset settings. A size multiplier of 0 pauses new automatic entries.</div>
       <div className="mt-1"><strong>Celestial bodies</strong> share one cap across all tiers. At the cap, new buy fills merge into an existing body, using the closest take-profit price when available.</div>

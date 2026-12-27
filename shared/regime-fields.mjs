@@ -2,7 +2,7 @@
 /** Canonical regime settings, grouped in fund-editor display order. */
 
 // Node schedules larger delays at 1 ms.
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 // Any positive finite amount: a BTC-quoted pair sizes orders well below 1, and
 // maxUsdcDeployed and maxAssetExposure already bound exposure.
 export const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 0, max: Number.MAX_VALUE, exclusiveMin: true });

@@ -8,6 +8,7 @@ function DrawdownPausedBanner({
   currentDrawdownPercent,
   maxDrawdownPercent,
   equityDepleted,
+  drawdownResetHours,
   exchange,
   pair,
   onRequestResume,
@@ -18,6 +19,8 @@ function DrawdownPausedBanner({
     ? `/${exchange}/${encodeURIComponent(pair)}/config?tab=risk`
     : null
   const hasDrawdownStats = Number.isFinite(currentDrawdownPercent) && Number.isFinite(maxDrawdownPercent)
+  const halfLimit = Number.isFinite(maxDrawdownPercent) ? `half the limit (${maxDrawdownPercent / 2}%)` : 'half the limit'
+  const timedReset = drawdownResetHours > 0 ? `, ${drawdownResetHours}h pass` : ''
 
   return (
     <div className="bg-red-900/40 border border-red-600/60 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -30,8 +33,8 @@ function DrawdownPausedBanner({
           </div>
           <div className="text-gray-300 text-xs mt-0.5">
             {equityDepleted
-              ? 'Equity depleted (100% drawdown) — no auto-reset; requires manual resume once funded.'
-              : 'New entries are paused while drawdown exceeds the configured limit. Existing take-profit orders remain active.'}
+              ? `Equity depleted (100% drawdown) — no time-based reset. Press Resume once funded; the pause also clears if drawdown recovers below ${halfLimit}.`
+              : `New entries stay paused until drawdown falls below ${halfLimit}${timedReset} or you press Resume. Existing take-profit orders remain active.`}
           </div>
         </div>
       </div>

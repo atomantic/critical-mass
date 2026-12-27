@@ -312,7 +312,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
       <AuthDeniedBanner health={health} handleResumeFromAuthDenied={handleResumeFromAuthDenied} resumingAuth={resumingAuth} />
 
       {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
-      <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} onResetCycle={handleResetCycle} resettingCycle={resettingCycle} />
+      <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} onResetCycle={handleResetCycle} resettingCycle={resettingCycle} cycleResetHours={fieldValue(config, 'cycleResetHours')} />
 
       {/* Drawdown-paused banner: top-level recovery action and risk config link */}
       <DrawdownPausedBanner
@@ -320,6 +320,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         currentDrawdownPercent={risk?.isDrawdownPaused ? risk.currentDrawdownPercent : null}
         maxDrawdownPercent={risk?.isDrawdownPaused ? fieldValue(riskConfig, 'maxDrawdownPercent') : null}
         equityDepleted={Boolean(risk?.isDrawdownPaused && risk?.equityDepleted)}
+        drawdownResetHours={risk?.drawdownResetHours}
         exchange={exchange}
         pair={pair || config?.productId}
         onRequestResume={openDrawdownResume}

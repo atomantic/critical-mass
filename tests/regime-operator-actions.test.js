@@ -315,6 +315,19 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.equal(res.preview.levelCount, 1);
   });
 
+  it('previewLadder blames Max Deployed or the exchange balance, whichever is short (#3409)', async () => {
+    const capped = make({ getAllocatedCapital: () => 480 });
+    capped.live.adapter = { getAccountBalance: async () => ({ available: '5000' }) };
+    assert.deepEqual(await capped.api.previewLadder(), {
+      success: false,
+      message: 'Only $20.00 is left under Max Deployed ($500), below Base Size ($50). Raise Max Deployed or wait for a take-profit.',
+    });
+
+    const broke = make();
+    broke.live.adapter = { getAccountBalance: async () => ({ available: '20' }) };
+    assert.match((await broke.api.previewLadder()).message, /^Exchange USD balance \(\$20\.00\) below min order/);
+  });
+
   it('passes a one-off target floor to preview and refuses one at or above the price', async () => {
     const buildLadderFromMarket = mock.fn(() => ({ levels: [] }));
     const { api, live } = make({ buildLadderFromMarket });
