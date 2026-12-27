@@ -1,5 +1,6 @@
 # ─── Stage 1: Build admin UI ───────────────────────────────────
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS builder
+# The tag carries the full Node version so a closed Dependabot PR skips only that version.
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 WORKDIR /app
 
@@ -13,7 +14,7 @@ COPY shared/ ./shared/
 RUN cd admin && npm run build
 
 # ─── Stage 2: Production runtime ──────────────────────────────
-FROM node:26-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 WORKDIR /app
 
@@ -31,11 +32,7 @@ ENV PM2_HOME=/opt/pm2-home
 RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
 # zip/unzip are used by src/backup/backup-service.js for archive create/restore.
-# The OpenSSL minimums pull in the fix for CVE-2026-124709 ahead of the base image.
-# BusyBox and its installed subpackages need the fixes for CVE-2026-140044,
-# CVE-2026-38754, and CVE-2026-124747.
-RUN apk add --no-cache zip unzip 'zlib>=1.4-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
+RUN apk add --no-cache zip unzip
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs
