@@ -248,7 +248,10 @@ describe('arbitrage service episodes', () => {
       configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
       spacingMs: 1100,
       now: () => time,
-      sleep: async (ms) => { time += ms; },
+      sleep: async (ms) => {
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        time += ms;
+      },
       beforeFetchBook: (symbol) => {
         requests.push(symbol);
         time += onFetch(symbol, requests.length) || 0;
@@ -403,8 +406,8 @@ describe('arbitrage service episodes', () => {
     const [kraken] = service.getStatus().venues.filter((v) => v.id === 'kraken');
     assert.equal(kraken.bookSpanMs, (markets.length - 1) * spacingMs);
     assert.equal(kraken.durationMs, (starts.length - 1) * spacingMs + rttMs);
-    // Confirm legs sleep (spacingMs - rttMs) each instead of full spacingMs.
-    assert.equal(totalSleepMs, (markets.length - 1) * spacingMs + 3 * (spacingMs - rttMs));
+    // First confirm leg sleeps (spacingMs - rttMs) after scan drain; overlapped confirm legs sleep full spacingMs like the scan.
+    assert.equal(totalSleepMs, (markets.length - 1) * spacingMs + (spacingMs - rttMs) + 2 * spacingMs);
     assert.equal(service.getAlerts({ status: 'open' }).length, 1);
   });
 
@@ -508,6 +511,227 @@ describe('arbitrage service episodes', () => {
     assert.deepEqual(made.requests.slice(scan), ['USDCAD', 'BTCCAD', 'BTCUSD']);
     assert.equal(made.service.getAlerts({ status: 'open' }).length, 1);
     assert.equal(unrelatedReads, 0, 'confirmRoute must not re-run analyzeVenue across unrelated pairs');
+  });
+
+  it('overlaps confirmRoute legs up to MAX_IN_FLIGHT_BOOKS while preserving spacing and FX-before-BTC order', async () => {
+    const clock = createVirtualClock();
+    // 6-leg route: USD->EUR->JPY->BTC->GBP->CAD->USD (4 FX legs + 2 BTC legs)
+    // Extra pairs sort alphabetically between BTCA_JPY and BTCZ_GBP so the initial scan exceeds MAX_BOOK_SKEW_MS.
+    const sixLegMarkets = [
+      { symbol: 'EURUSD', base: 'EUR', quote: 'USD' },
+      { symbol: 'EURJPY', base: 'EUR', quote: 'JPY' },
+      { symbol: 'USDCAD', base: 'USD', quote: 'CAD' },
+      { symbol: 'GBPCAD', base: 'GBP', quote: 'CAD' },
+      { symbol: 'BTCAJPY', base: 'BTC', quote: 'JPY' },
+      { symbol: 'BTCZGBP', base: 'BTC', quote: 'GBP' },
+      ...['AUD', 'CHF', 'DAI', 'EUR', 'EURC', 'GUSD', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG', 'USDT']
+        .map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote })),
+    ];
+    const spacingMs = 500;
+    const rttMs = 1_800;
+    const scanCount = sixLegMarkets.length;
+    let totalRequests = 0;
+    let confirmInFlight = 0;
+    let maxConfirmConcurrent = 0;
+    /** @type {Array<{ symbol: string, at: number }>} */
+    const confirmStarts = [];
+    const { service, setBooks } = makeService({
+      markets: sixLegMarkets,
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs,
+      now: clock.now,
+      sleep: (ms) => clock.wait(ms),
+      beforeFetchBook: async (symbol) => {
+        const idx = ++totalRequests;
+        const isConfirm = idx > scanCount;
+        if (isConfirm) {
+          confirmStarts.push({ symbol, at: clock.now() });
+          confirmInFlight++;
+          if (confirmInFlight > maxConfirmConcurrent) maxConfirmConcurrent = confirmInFlight;
+        }
+        await clock.wait(rttMs);
+        if (isConfirm) confirmInFlight--;
+      },
+    });
+    setBooks({
+      EURUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+      EURJPY: { bids: [[99.99, 1e7]], asks: [[100.01, 1e7]] },
+      USDCAD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+      GBPCAD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+      // BTCAJPY cheap (~67k USD) vs BTCZGBP normal (~96k USD)
+      BTCAJPY: { bids: [[6_700_000, 0.5]], asks: [[6_720_000, 0.5], [9_600_000, 5]] },
+      BTCZGBP: { bids: [[95_990, 2]], asks: [[96_010, 2]] },
+    });
+
+    await clock.drainUntil(service.forcePoll());
+    assert.deepEqual(
+      confirmStarts.map((s) => s.symbol),
+      ['EURUSD', 'EURJPY', 'GBPCAD', 'USDCAD', 'BTCAJPY', 'BTCZGBP'],
+      'preserves FX-before-BTC launch order',
+    );
+    assert.equal(maxConfirmConcurrent, 4, 'confirmRoute concurrency is capped at MAX_IN_FLIGHT_BOOKS');
+    for (let i = 1; i < confirmStarts.length; i++) {
+      assert.ok(confirmStarts[i].at - confirmStarts[i - 1].at >= spacingMs, `confirm gap #${i} respects spacingMs`);
+    }
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+  });
+
+  it('keeps confirmRoute strictly sequential when minRequestSpacingMs is 0', async () => {
+    const clock = createVirtualClock();
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    let scanCount = 0;
+    const { service, setBooks } = makeService({
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs: 0,
+      now: clock.now,
+      sleep: (ms) => clock.wait(ms),
+      beforeFetchBook: async () => {
+        scanCount++;
+        // Make initial scan stale by spacing out the first 3 fetches via virtual RTT.
+        const rtt = scanCount <= 3 ? 6_000 : 100;
+        if (scanCount > 3) {
+          inFlight++;
+          if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        }
+        await clock.wait(rtt);
+        if (scanCount > 3) inFlight--;
+      },
+    });
+    setBooks(SLIPPED);
+    await clock.drainUntil(service.forcePoll());
+    assert.equal(scanCount, 6, '3 scan fetches + 3 confirm fetches');
+    assert.equal(maxConcurrent, 1, 'unpaced confirmRoute stays sequential');
+    assert.equal(service.getAlerts({ status: 'open' }).length, 1);
+  });
+
+  it('reuses pass-scoped FX and BTC books across candidates and anomalies, re-fetches expired books, and isolates polls', async () => {
+    const clock = createVirtualClock();
+    const extra = ['AUD', 'CHF', 'DAI', 'EURC', 'GUSD', 'JPY', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG'];
+    // Put BTCAC (CAD) and BTCAG (GBP) before BTCM* and BTCZE (EUR) / BTCZUSD (USD) after BTCM*
+    // so every cross-pair candidate involving CAD/GBP against EUR/USD is stale on initial scan.
+    const markets = [
+      { symbol: 'BTCAC', base: 'BTC', quote: 'CAD' },
+      { symbol: 'BTCAG', base: 'BTC', quote: 'GBP' },
+      { symbol: 'BTCZE', base: 'BTC', quote: 'EUR' },
+      { symbol: 'BTCZUSD', base: 'BTC', quote: 'USD' },
+      { symbol: 'USDCAD', base: 'USD', quote: 'CAD' },
+      { symbol: 'EURUSD', base: 'EUR', quote: 'USD' },
+      { symbol: 'GBPUSD', base: 'GBP', quote: 'USD' },
+      ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote })),
+    ];
+    const spacingMs = 1_100;
+    const rttMs = 350;
+    const scanLen = markets.length;
+    /** @type {string[]} */
+    const requests = [];
+    let delayMs = 0;
+    let forceDelayOn = /** @type {string|null} */ (null);
+    let dropUsdOnConfirm = false;
+    const baseBooks = {
+      BTCZUSD: { bids: [[95_990, 2]], asks: [[96_010, 2]] },
+      // BTCZE slightly lower bid than BTCZUSD so BTCAC>BTCZUSD is candidate #1 and BTCAC>BTCZE is candidate #2
+      BTCZE: { bids: [[94_500, 2]], asks: [[94_600, 2]] },
+      // Both BTCAC and BTCAG are cheap (~67k USD) so they form two separate anomalies selling into BTCZUSD/BTCZE
+      BTCAC: { bids: [[67_100, 0.5]], asks: [[67_200, 0.5], [134_500, 5]] },
+      BTCAG: { bids: [[67_100, 0.5]], asks: [[67_200, 0.5], [96_500, 5]] },
+      USDCAD: { bids: [[1.3998, 1e7]], asks: [[1.4002, 1e7]] },
+      EURUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+      GBPUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] },
+    };
+    const { service, setBooks } = makeService({
+      markets,
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs,
+      now: clock.now,
+      sleep: (ms) => clock.wait(ms),
+      beforeFetchBook: async (symbol) => {
+        requests.push(symbol);
+        const isConfirm = requests.length > scanLen;
+        if (isConfirm && dropUsdOnConfirm && symbol === 'BTCZUSD') {
+          setBooks({ ...baseBooks, BTCZUSD: { bids: [[45_000, 2]], asks: [[96_010, 2]] } });
+        }
+        await clock.wait(isConfirm && forceDelayOn === symbol ? delayMs : rttMs);
+      },
+    });
+
+    // Poll 1: candidate 1 (BTCAC>BTCZUSD) drops edge on confirm, so candidate 2 (BTCAC>BTCZE)
+    // reuses USDCAD & BTCAC; anomaly 2 (BTCAG) reuses BTCZUSD, EURUSD, and BTCZE.
+    dropUsdOnConfirm = true;
+    setBooks(baseBooks);
+    await clock.drainUntil(service.forcePoll());
+    const confirm1 = requests.slice(scanLen);
+    // Candidate 1 fetches USDCAD, BTCAC, BTCZUSD; candidate 2 reuses USDCAD & BTCAC and only fetches EURUSD, BTCZE.
+    // Anomaly 2 candidate 1 fetches GBPUSD, BTCAG and re-fetches aged BTCZUSD; candidate 2 reuses GBPUSD, EURUSD, BTCAG and re-fetches aged BTCZE (9 vs 14 fetches).
+    assert.deepEqual(confirm1, ['USDCAD', 'BTCAC', 'BTCZUSD', 'EURUSD', 'BTCZE', 'GBPUSD', 'BTCAG', 'BTCZUSD', 'BTCZE']);
+    assert.equal(service.getAlerts({ status: 'open' }).length, 2, 'both anomalies confirm and open');
+
+    // Poll 2: pass-scoped reuse must NOT leak from Poll 1; all legs of candidate 1 are fetched fresh.
+    requests.length = 0;
+    dropUsdOnConfirm = false;
+    setBooks(baseBooks);
+    await clock.drainUntil(service.forcePoll());
+    const confirm2 = requests.slice(scanLen);
+    // Anomaly 1 (BTCAC>BTCZUSD) fetches USDCAD, BTCAC, BTCZUSD;
+    // Anomaly 2 (BTCAG>BTCZUSD) reuses BTCZUSD and fetches GBPUSD, BTCAG;
+    // Anomaly 3 (BTCAG>BTCZE) reuses GBPUSD & BTCAG and fetches EURUSD, BTCZE (7 vs 10 fetches).
+    assert.deepEqual(confirm2, ['USDCAD', 'BTCAC', 'BTCZUSD', 'GBPUSD', 'BTCAG', 'EURUSD', 'BTCZE']);
+
+    // Poll 3: when a confirmed BTC leg ages past CONFIRM_BTC_REUSE_MS (2500ms), candidate 2 must re-fetch it
+    // while USDCAD (within CONFIRM_FX_REUSE_MS = 5000ms) is still reused.
+    requests.length = 0;
+    dropUsdOnConfirm = true;
+    forceDelayOn = 'BTCZUSD';
+    delayMs = 2_000;
+    setBooks(baseBooks);
+    await clock.drainUntil(service.forcePoll());
+    const confirm3 = requests.slice(scanLen);
+    assert.deepEqual(confirm3.slice(0, 6), ['USDCAD', 'BTCAC', 'BTCZUSD', 'EURUSD', 'BTCAC', 'BTCZE']);
+
+    // Poll 4: when a confirmed FX leg ages past CONFIRM_FX_REUSE_MS (5000ms), candidate 2 must re-fetch it too.
+    requests.length = 0;
+    dropUsdOnConfirm = true;
+    forceDelayOn = 'BTCZUSD';
+    delayMs = 4_000;
+    setBooks(baseBooks);
+    await clock.drainUntil(service.forcePoll());
+    const confirm4 = requests.slice(scanLen);
+    assert.deepEqual(confirm4.slice(0, 7), ['USDCAD', 'BTCAC', 'BTCZUSD', 'USDCAD', 'EURUSD', 'BTCAC', 'BTCZE']);
+  });
+
+  it('stops launching confirmRoute legs immediately when superseded via isCurrent()', async () => {
+    const confirmStarted = Promise.withResolvers();
+    const releaseConfirm = Promise.withResolvers();
+    const extra = ['AUD', 'CHF', 'DAI', 'EUR', 'EURC', 'GBP', 'GUSD', 'JPY', 'PYUSD', 'RLUSD', 'SGD', 'USDC', 'USDG', 'USDT'];
+    const markets = [...MARKETS, ...extra.map((quote) => ({ symbol: `BTCM${quote}`, base: 'BTC', quote }))];
+    let time = Date.UTC(2026, 0, 1);
+    const requests = [];
+    const { service, setBooks } = makeService({
+      markets,
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      spacingMs: 1_100,
+      now: () => time,
+      sleep: async (ms) => {
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        time += ms;
+      },
+      beforeFetchBook: async (symbol) => {
+        requests.push(symbol);
+        if (requests.length === markets.length + 1) {
+          confirmStarted.resolve(undefined);
+          await releaseConfirm.promise;
+        }
+      },
+    });
+    setBooks(SLIPPED);
+    service.start();
+    const poll = service.forcePoll();
+    await confirmStarted.promise;
+    service.stop();
+    releaseConfirm.resolve(undefined);
+    await poll;
+    assert.deepEqual(requests.slice(markets.length), ['USDCAD'], 'no remaining confirm legs launched after stop');
+    assert.equal(service.getAlerts().length, 0, 'superseded confirmation opens no alerts');
   });
 
   it('refetches reference FX as soon as homeCurrency changes, dropping the old rates', async () => {
