@@ -172,8 +172,9 @@ function OpenOrdersTable({
               <span className="inline-flex items-center gap-0.5">
                 <span id={`${disclosureId}-type`}>Type</span>
                 <InfoTooltip
-                  tip="Take-profit sell order"
+                  tip="Take-profit sell order (TP). A tier badge is the size tier of the body it closes, with details on its own button."
                   label="Take-profit order details"
+                  width="w-72"
                   className="ml-0"
                 />
               </span>
@@ -184,7 +185,7 @@ function OpenOrdersTable({
               <span className="inline-flex items-center justify-end gap-0.5">
                 <span id={`${disclosureId}-price`}>Price</span>
                 <InfoTooltip
-                  tip="The avg. line under each price is the average cost basis of the buys under that order."
+                  tip="When shown, the avg. line under a price is the average cost basis of the buys under that order."
                   label="Average cost basis details"
                   width="w-72"
                   className="ml-0"
