@@ -12,7 +12,7 @@ const {
 describe('isTailscaleIpv4', () => {
   it('accepts CGNAT 100.64/10', () => {
     assert.equal(isTailscaleIpv4('100.64.0.1'), true)
-    assert.equal(isTailscaleIpv4('100.83.147.46'), true)
+    assert.equal(isTailscaleIpv4('100.64.0.10'), true)
     assert.equal(isTailscaleIpv4('100.127.255.255'), true)
   })
 
@@ -28,23 +28,23 @@ describe('isTailscaleIpv4', () => {
 describe('resolveListenHosts', () => {
   it('defaults to loopback plus Tailscale IPs, not LAN', () => {
     assert.deepEqual(
-      resolveListenHosts(undefined, ['100.83.147.46']),
-      ['127.0.0.1', '100.83.147.46'],
+      resolveListenHosts(undefined, ['100.64.0.10']),
+      ['127.0.0.1', '100.64.0.10'],
     )
     assert.deepEqual(resolveListenHosts('', []), ['127.0.0.1'])
   })
 
   it('HOST=0.0.0.0 is all-interfaces and skips the Tailscale extra', () => {
-    assert.deepEqual(resolveListenHosts('0.0.0.0', ['100.83.147.46']), ['0.0.0.0'])
+    assert.deepEqual(resolveListenHosts('0.0.0.0', ['100.64.0.10']), ['0.0.0.0'])
   })
 
   it('binds only loopback while operator bootstrap has no remote credential', () => {
     assert.deepEqual(
-      resolveListenHosts(undefined, ['100.83.147.46'], { allowRemote: false }),
+      resolveListenHosts(undefined, ['100.64.0.10'], { allowRemote: false }),
       ['127.0.0.1'],
     )
     assert.deepEqual(
-      resolveListenHosts('127.0.0.1,100.83.147.46', [], { allowRemote: false }),
+      resolveListenHosts('127.0.0.1,100.64.0.10', [], { allowRemote: false }),
       ['127.0.0.1'],
     )
     assert.throws(
@@ -63,9 +63,9 @@ describe('isGatewayOrigin', () => {
   })
 
   it('rejects unlisted, malformed, and non-origin values', () => {
-    assert.equal(isGatewayOrigin('http://void.taile8179.ts.net:5571', listed), false)
-    assert.equal(isGatewayOrigin('https://void.taile8179.ts.net', listed), false)
-    assert.equal(isGatewayOrigin('http://100.83.147.46:5570', listed), false)
+    assert.equal(isGatewayOrigin('http://void.gateway.example.ts.net:5571', listed), false)
+    assert.equal(isGatewayOrigin('https://void.gateway.example.ts.net', listed), false)
+    assert.equal(isGatewayOrigin('http://100.64.0.10:5570', listed), false)
     assert.equal(isGatewayOrigin('http://localhost:5572', listed), false)
     assert.equal(isGatewayOrigin('http://evil.example', listed), false)
     assert.equal(isGatewayOrigin('http://192.168.1.14:5570', listed), false)
@@ -79,8 +79,8 @@ describe('tailscaleIpv4s', () => {
     assert.deepEqual(tailscaleIpv4s({
       lo0: [{ address: '127.0.0.1', family: /** @type {const} */ ('IPv4'), internal: true }],
       en0: [{ address: '192.168.1.14', family: /** @type {const} */ ('IPv4'), internal: false }],
-      utun4: [{ address: '100.83.147.46', family: /** @type {const} */ ('IPv4'), internal: false }],
-    }), ['100.83.147.46'])
+      utun4: [{ address: '100.64.0.10', family: /** @type {const} */ ('IPv4'), internal: false }],
+    }), ['100.64.0.10'])
   })
 })
 
@@ -108,7 +108,7 @@ describe('createCorsMiddleware', () => {
   })
 
   it('passes through unlisted Tailscale and sibling-port preflights without CORS headers', () => {
-    for (const origin of ['https://void.taile8179.ts.net', 'http://localhost:5572']) {
+    for (const origin of ['https://void.gateway.example.ts.net', 'http://localhost:5572']) {
       const headers = {}
       let status = null
       let nextCalled = false
@@ -249,14 +249,14 @@ describe('watchTailscaleListeners', () => {
       assert.deepEqual(await watcher.scan(), [])
       assert.equal(servers.length, 0)
 
-      nets = netsWith('100.83.147.46')
-      assert.deepEqual(await watcher.scan(), ['100.83.147.46'])
+      nets = netsWith('100.64.0.10')
+      assert.deepEqual(await watcher.scan(), ['100.64.0.10'])
       assert.deepEqual(await watcher.scan(), [], 'a bound address is not bound twice')
       assert.equal(servers.length, 1)
       assert.deepEqual(extras, servers)
       assert.equal(servers[0].listening, true)
-      assert.equal(servers[0].host, '100.83.147.46')
-      assert.deepEqual(logs, ['INFO Critical Mass listening on http://100.83.147.46:5570'])
+      assert.equal(servers[0].host, '100.64.0.10')
+      assert.deepEqual(logs, ['INFO Critical Mass listening on http://100.64.0.10:5570'])
 
       const bus = { close: () => Promise.resolve() }
       await closeGatewayListeners(bus, extras)
@@ -268,9 +268,9 @@ describe('watchTailscaleListeners', () => {
 
   it('does not rebind an address from the initial bind', async () => {
     const watcher = watchTailscaleListeners({
-      bound: ['127.0.0.1', '100.83.147.46'], port: 5570,
+      bound: ['127.0.0.1', '100.64.0.10'], port: 5570,
       createServer: () => assert.fail('nothing new to bind'),
-      scan: () => ['100.83.147.46'],
+      scan: () => ['100.64.0.10'],
     })
     try {
       assert.deepEqual(await watcher.scan(), [])
@@ -287,7 +287,7 @@ describe('watchTailscaleListeners', () => {
       createServer: () => fakeServer('EADDRNOTAVAIL'),
       onExtra: (s) => tracked.add(s),
       onExtraFailed: (s) => { failed++; tracked.delete(s) },
-      scan: () => ['100.83.147.46'],
+      scan: () => ['100.64.0.10'],
     })
     try {
       for (let i = 1; i <= 4; i++) {
@@ -305,7 +305,7 @@ describe('watchTailscaleListeners', () => {
       bound: [], port: 5570,
       createServer: () => assert.fail('stopping'),
       isStopping: () => true,
-      scan: () => ['100.83.147.46'],
+      scan: () => ['100.64.0.10'],
     })
     try {
       assert.deepEqual(await watcher.scan(), [])
@@ -320,7 +320,7 @@ describe('watchTailscaleListeners', () => {
     const watcher = watchTailscaleListeners({
       bound: [], port: 5570,
       createServer: () => fakeServer(failWith),
-      scan: () => ['100.83.147.46'],
+      scan: () => ['100.64.0.10'],
       log: (level, message) => logs.push(`${level} ${message}`),
     })
     try {
@@ -328,7 +328,7 @@ describe('watchTailscaleListeners', () => {
       assert.deepEqual(await watcher.scan(), [])
       assert.equal(logs.filter((l) => l.startsWith('WARN')).length, 1)
       failWith = undefined
-      assert.deepEqual(await watcher.scan(), ['100.83.147.46'])
+      assert.deepEqual(await watcher.scan(), ['100.64.0.10'])
     } finally {
       watcher.stop()
     }
