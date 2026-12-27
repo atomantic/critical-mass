@@ -1,3 +1,8 @@
+const bucketDateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const bucketHourFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: true })
+const bucketTimeFormatter = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+const DEFAULT_TIME_ZONE = bucketDateFormatter.resolvedOptions().timeZone
+
 /** Retain only labels in the latest displayed slice, scoped to one hook. */
 export function createCandleLabelCache(formatter = formatBucketLabel) {
   let labels = new Map()
@@ -9,7 +14,7 @@ export function createCandleLabelCache(formatter = formatBucketLabel) {
       labels = new Map()
       context = null
     },
-    sync(entries, { exchange, bucketMs, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }) {
+    sync(entries, { exchange, bucketMs, timeZone = DEFAULT_TIME_ZONE }) {
       const compatible = context?.exchange === exchange &&
         context?.bucketMs === bucketMs && context?.timeZone === timeZone
       const next = new Map()
@@ -34,12 +39,14 @@ export function createCandleLabelCache(formatter = formatBucketLabel) {
  */
 export function formatBucketLabel(ts, bucketMs) {
   const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) {
+    return bucketMs >= 3_600_000 && bucketMs < 86_400_000 ? 'Invalid Date Invalid Date' : 'Invalid Date'
+  }
   if (bucketMs >= 86_400_000) {
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    return bucketDateFormatter.format(d)
   }
   if (bucketMs >= 3_600_000) {
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' +
-      d.toLocaleTimeString('en-US', { hour: 'numeric', hour12: true })
+    return `${bucketDateFormatter.format(d)} ${bucketHourFormatter.format(d)}`
   }
-  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+  return bucketTimeFormatter.format(d)
 }

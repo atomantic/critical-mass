@@ -5,6 +5,34 @@
 
 const pad2 = (n) => String(n).padStart(2, '0')
 
+const MAX_CACHED_DECIMALS = 20
+const numberFormatters = new Map()
+
+function formatEnUsNumber(value, minimumFractionDigits, maximumFractionDigits) {
+  if (
+    Number.isInteger(minimumFractionDigits) &&
+    Number.isInteger(maximumFractionDigits) &&
+    minimumFractionDigits >= 0 &&
+    maximumFractionDigits >= minimumFractionDigits &&
+    maximumFractionDigits <= MAX_CACHED_DECIMALS
+  ) {
+    const key = minimumFractionDigits * 32 + maximumFractionDigits
+    let formatter = numberFormatters.get(key)
+    if (!formatter) {
+      formatter = new Intl.NumberFormat('en-US', {
+        minimumFractionDigits,
+        maximumFractionDigits,
+      })
+      numberFormatters.set(key, formatter)
+    }
+    return formatter.format(value)
+  }
+  return value.toLocaleString('en-US', {
+    minimumFractionDigits,
+    maximumFractionDigits,
+  })
+}
+
 /**
  * USD in en-US with thousands separators, a leading sign and '---' for missing
  * or non-finite amounts.
@@ -26,10 +54,7 @@ export function formatUsd(value, {
     return `${sign}$${Math.round(abs)}`
   }
   if (compact && abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return `${sign}$${abs.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: maxDecimals,
-  })}`
+  return `${sign}$${formatEnUsNumber(abs, decimals, maxDecimals)}`
 }
 
 const USD_QUOTE_CURRENCIES = new Set(['USD', 'USDC', 'USDT', 'USDS', 'BUSD', 'DAI', 'PYUSD', 'GUSD'])
@@ -55,10 +80,7 @@ export function formatQuote(value, quoteCurrency = 'USD', {
   }
   const sign = value < 0 ? '-' : signed ? '+' : ''
   const abs = Math.abs(value)
-  const formatted = `${sign}${abs.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: maxDecimals,
-  })}`
+  const formatted = `${sign}${formatEnUsNumber(abs, decimals, maxDecimals)}`
   return includeUnit && quoteCurrency ? `${formatted} ${quoteCurrency}` : formatted
 }
 
@@ -71,7 +93,14 @@ export const formatPercent = (n, decimals = 2) => `${(n || 0).toFixed(decimals)}
 const shortDate = { month: 'short', day: 'numeric' }
 const shortTime = { hour: 'numeric', minute: '2-digit' }
 const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+const shortDateFormatter = new Intl.DateTimeFormat('en-US', shortDate)
+const shortDateTimeFormatter = new Intl.DateTimeFormat('en-US', { ...shortDate, ...shortTime })
+const shortDateTimeSecondsFormatter = new Intl.DateTimeFormat('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
 const clock24Formatter = new Intl.DateTimeFormat('en-US', { ...clock, hourCycle: 'h23' })
+
+const formatSafeDate = (formatter, date) => (
+  Number.isNaN(date.getTime()) ? 'Invalid Date' : formatter.format(date)
+)
 
 export function formatDateTime(value, style = 'shortDateTime') {
   // A date-only trade record represents a calendar date in the viewer's timezone.
@@ -79,9 +108,9 @@ export function formatDateTime(value, style = 'shortDateTime') {
   switch (style) {
     case 'calendarDate':
     case 'shortDate':
-      return date.toLocaleDateString('en-US', shortDate)
+      return formatSafeDate(shortDateFormatter, date)
     case 'shortDateTimeSeconds':
-      return date.toLocaleString('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
+      return formatSafeDate(shortDateTimeSecondsFormatter, date)
     case 'local':
       return date.toLocaleString()
     case 'clock24':
@@ -97,7 +126,7 @@ export function formatDateTime(value, style = 'shortDateTime') {
     case 'localStamp':
       return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
     default:
-      return date.toLocaleString('en-US', { ...shortDate, ...shortTime })
+      return formatSafeDate(shortDateTimeFormatter, date)
   }
 }
 

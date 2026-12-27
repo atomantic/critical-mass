@@ -1,6 +1,26 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest'
-import { formatUsd, formatQuote, formatQuotePrice, isUsdQuote, formatPrice, getPriceDecimals, formatAsset, formatPercent, formatDateTime, formatBytes } from '../src/utils/format.mjs'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import {
+  formatUsd,
+  formatQuote,
+  formatQuotePrice,
+  quoteFormatters,
+  formatSpread,
+  formatBTCPrice,
+  isUsdQuote,
+  formatPrice,
+  getPriceDecimals,
+  formatAsset,
+  formatPercent,
+  formatDateTime,
+  formatBytes,
+} from '../src/utils/format.mjs'
+import { createCandleLabelCache, formatBucketLabel } from '../src/utils/candleLabels.mjs'
+import { syncChartData } from '../src/utils/candleSync.mjs'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('formatUsd', () => {
   it('renders placeholder for null/non-finite', () => {
@@ -119,6 +139,168 @@ describe('formatDateTime', () => {
   })
   it('zero-pads local components', () => {
     expect(formatDateTime(new Date(2026, 0, 2, 3, 4, 5), 'localStamp')).toBe('2026-01-02 03:04:05')
+  })
+  it('returns Invalid Date for invalid inputs instead of throwing RangeError', () => {
+    expect(formatDateTime('not-a-date')).toBe('Invalid Date')
+    expect(formatDateTime('not-a-date', 'shortDate')).toBe('Invalid Date')
+    expect(formatDateTime('not-a-date', 'shortDateTimeSeconds')).toBe('Invalid Date')
+    expect(formatDateTime('not-a-date', 'calendarDate')).toBe('Invalid Date')
+    expect(formatDateTime(NaN)).toBe('Invalid Date')
+  })
+  it('delegates the local style directly to argument-free Date.prototype.toLocaleString', () => {
+    const date = new Date(2026, 0, 2, 3, 4, 5)
+    const toLocaleSpy = vi.spyOn(Date.prototype, 'toLocaleString')
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    expect(formatDateTime(date, 'local')).toBe(date.toLocaleString())
+    expect(toLocaleSpy).toHaveBeenCalledWith()
+    expect(dtfSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('Intl formatter caching', () => {
+  it('reuses cached Intl.NumberFormat instances across formatUsd and formatQuote', () => {
+    const nfSpy = vi.spyOn(Intl, 'NumberFormat')
+    expect(formatUsd(1234.567, { decimals: 3, maxDecimals: 5 })).toBe('$1,234.567')
+    expect(nfSpy).toHaveBeenCalledTimes(1)
+
+    for (let i = 0; i < 20; i++) {
+      expect(formatUsd(1000 + i + 0.1234, { decimals: 3, maxDecimals: 5 })).toBe(`$1,${String(i).padStart(3, '0')}.1234`)
+      expect(formatQuote(1000 + i + 0.1234, 'EUR', { decimals: 3, maxDecimals: 5 })).toBe(`1,${String(i).padStart(3, '0')}.1234`)
+    }
+    expect(nfSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses cached formatters across derived price and spread helpers', () => {
+    // Warm the standard precision tiers
+    formatPrice(64321.5)
+    formatPrice(12.3456)
+    formatPrice(0.0859)
+    formatPrice(0.00001234)
+    formatSpread(10)
+    formatSpread(10.25)
+    formatBTCPrice(64321.5)
+    const eur = quoteFormatters('EUR')
+    eur.formatMoney(1234.5)
+
+    const nfSpy = vi.spyOn(Intl, 'NumberFormat')
+    for (let i = 0; i < 10; i++) {
+      formatPrice(64321.5 + i)
+      formatPrice(12.3456 + i * 0.01)
+      formatPrice(0.0859)
+      formatPrice(0.00001234)
+      formatQuotePrice(0.0859, 'EUR')
+      formatSpread(10 + i)
+      formatSpread(10.25 + i)
+      formatBTCPrice(64321.5 + i)
+      eur.formatMoney(1234.5 + i)
+    }
+    expect(nfSpy).not.toHaveBeenCalled()
+  })
+
+  it('falls back without caching for out-of-range precision options', () => {
+    const nfSpy = vi.spyOn(Intl, 'NumberFormat')
+    const formatted = formatUsd(1.5, { decimals: 25, maxDecimals: 25 })
+    expect(formatted).toBe(`$${(1.5).toLocaleString('en-US', { minimumFractionDigits: 25, maximumFractionDigits: 25 })}`)
+    expect(nfSpy).not.toHaveBeenCalled()
+  })
+
+  it('reuses module-level Intl.DateTimeFormat instances across repeated formatDateTime calls', () => {
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    const date = new Date(2026, 0, 2, 3, 4, 5)
+    for (let i = 0; i < 10; i++) {
+      formatDateTime(date)
+      formatDateTime(date, 'shortDate')
+      formatDateTime('2026-01-02', 'calendarDate')
+      formatDateTime(date, 'shortDateTimeSeconds')
+    }
+    expect(dtfSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('candle label formatting and cache sync', () => {
+  it('matches uncached formatBucketLabel output across all bucket widths and invalid dates without constructing Intl.DateTimeFormat', () => {
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    const ts = Date.UTC(2026, 0, 15, 14, 35, 0)
+    const d = new Date(ts)
+
+    expect(formatBucketLabel(ts, 86_400_000)).toBe(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
+    expect(formatBucketLabel(ts, 3_600_000)).toBe(
+      `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-US', { hour: 'numeric', hour12: true })}`,
+    )
+    expect(formatBucketLabel(ts, 60_000)).toBe(d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }))
+
+    expect(formatBucketLabel(NaN, 86_400_000)).toBe('Invalid Date')
+    expect(formatBucketLabel(NaN, 3_600_000)).toBe('Invalid Date Invalid Date')
+    expect(formatBucketLabel(NaN, 60_000)).toBe('Invalid Date')
+    expect(dtfSpy).not.toHaveBeenCalled()
+  })
+
+  it('invalidates cached labels on exchange, bucketMs, or explicit timeZone change and avoids Intl.DateTimeFormat on warm syncChartData calls', () => {
+    const formatter = vi.fn((ts, bucketMs) => `${ts}:${bucketMs}`)
+    const cache = createCandleLabelCache(formatter)
+    const entries = [[1_000, { time: 1_000, price: 100 }], [2_000, { time: 2_000, price: 101 }]]
+
+    cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })
+    expect(formatter).toHaveBeenCalledTimes(2)
+
+    const defaultTz = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const altTz1 = defaultTz === 'UTC' ? 'Asia/Tokyo' : 'UTC'
+    const altTz2 = altTz1 === 'America/New_York' ? 'Europe/London' : 'America/New_York'
+
+    // Warm sync with omitted timeZone reuses labels and constructs no Intl.DateTimeFormat
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    cache.sync(entries, { exchange: 'coinbase', bucketMs: 60_000 })
+    expect(formatter).toHaveBeenCalledTimes(2)
+    expect(dtfSpy).not.toHaveBeenCalled()
+
+    // Exchange change invalidates cache
+    cache.sync(entries, { exchange: 'gemini', bucketMs: 60_000 })
+    expect(formatter).toHaveBeenCalledTimes(4)
+
+    // bucketMs change invalidates cache
+    cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000 })
+    expect(formatter).toHaveBeenCalledTimes(6)
+
+    // Explicit timeZone change invalidates cache regardless of host TZ
+    cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000, timeZone: altTz1 })
+    expect(formatter).toHaveBeenCalledTimes(8)
+    cache.sync(entries, { exchange: 'gemini', bucketMs: 300_000, timeZone: altTz2 })
+    expect(formatter).toHaveBeenCalledTimes(10)
+    expect(dtfSpy).not.toHaveBeenCalled()
+
+    // Verify syncChartData warm sync constructs no Intl.DateTimeFormat instances
+    const realCache = createCandleLabelCache()
+    const bucketsRef = { current: new Map([[Date.UTC(2026, 0, 15, 14, 35, 0), { time: Date.UTC(2026, 0, 15, 14, 35, 0), price: 65000 }]]) }
+    const dirtyRef = { current: true }
+    const signalAnnotationsRef = { current: [] }
+    const labelCacheRef = { current: realCache }
+    const setChartData = vi.fn()
+
+    syncChartData({
+      dirtyRef,
+      bucketsRef,
+      signalAnnotationsRef,
+      labelCacheRef,
+      bucketMs: 60_000,
+      maxBuckets: 100,
+      exchange: 'coinbase',
+      visibilityState: 'visible',
+      setChartData,
+    })
+    dirtyRef.current = true
+    syncChartData({
+      dirtyRef,
+      bucketsRef,
+      signalAnnotationsRef,
+      labelCacheRef,
+      bucketMs: 60_000,
+      maxBuckets: 100,
+      exchange: 'coinbase',
+      visibilityState: 'visible',
+      setChartData,
+    })
+    expect(setChartData).toHaveBeenCalledTimes(2)
+    expect(dtfSpy).not.toHaveBeenCalled()
   })
 })
 
