@@ -15,7 +15,8 @@ it('puts a buy row fill duration under Filled, leaving the P&L cell empty', asyn
   fireEvent.click(await screen.findByRole('button', { name: /Buy details for filled sell sell-1/ }))
   const row = (await screen.findByText('BUY')).closest('tr')
   const headers = Array.from(row.closest('table').querySelectorAll('thead th')).map(th => th.textContent)
-  const pnlColumn = headers.indexOf('P&L')
+  // The P&L header carries a help button whose hidden tip text is part of textContent.
+  const pnlColumn = headers.findIndex(text => text.startsWith('P&L'))
   expect(pnlColumn).toBeGreaterThan(-1)
   expect(row.cells[pnlColumn].textContent).toBe('')
   expect(row.cells[row.cells.length - 1].textContent).toContain('in ')
