@@ -361,7 +361,7 @@ export default function UpDownDashboard() {
 
       <PriceSourceControl status={status} onSwitched={fetchStatus} />
 
-      <LiveTick subscribe={subscribeTicks} running={isRunning}>
+      <LiveTick subscribe={subscribeTicks} running={clockRunning}>
         {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
       </LiveTick>
 

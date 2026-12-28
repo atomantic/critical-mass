@@ -27,20 +27,16 @@ const path = require('path');
 const TESTS_DIR = __dirname;
 
 /**
- * `__dirname`, then `'..'` segments, then `'data'`: as separate arguments
- * (`__dirname, '..', 'data'`) or in one string (`__dirname, '../data'`).
- * Either quote style, any whitespace.
+ * `__dirname`, then `'..'` segments, then `'data'`, whether the segments are
+ * separate arguments, one string, or a mix. Either quote style, any whitespace.
  */
-const REPO_DATA_RES = [
-  /__dirname\s*,\s*(?:(['"])\.\.\1\s*,\s*)+(['"])data\2/,
-  /__dirname\s*,\s*(['"])(?:\.\.[\\/])+data(?:[\\/][^'"]*)?\1/,
-];
+const REPO_DATA_RE = /__dirname\s*,\s*['"](?:\.\.(?:[\\/]|['"]\s*,\s*['"]))+data[\\/'"]/;
 
 /**
  * @param {string} source
  * @returns {boolean} true when the source builds a path into the repo's data dir
  */
-const touchesRepoData = (source) => REPO_DATA_RES.some(re => re.test(source));
+const touchesRepoData = (source) => REPO_DATA_RE.test(source);
 
 describe('tests never target the repo data directory', () => {
   it('detects the pattern that destroyed coinbase/BTC-USDC', () => {
@@ -63,6 +59,9 @@ describe('tests never target the repo data directory', () => {
     // One string holding the segments, with a descendant in the same literal.
     assert.equal(touchesRepoData("path.join(__dirname, '../data')"), true);
     assert.equal(touchesRepoData("path.join(__dirname, '../data/coinbase/BTC-USDC')"), true);
+
+    // Separate parent segments joined to a combined data path.
+    assert.equal(touchesRepoData("path.join(__dirname, '..', 'data/coinbase')"), true);
 
     // A line break between arguments still matches.
     assert.equal(touchesRepoData('path.join(__dirname,\n  "..",\n  "data")'), true);
