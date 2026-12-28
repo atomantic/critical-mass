@@ -36,7 +36,7 @@ const asHttpErrorStatus = (value) =>
 const routeErrorLogger = createContextLogger({ module: 'server' });
 
 /**
- * @param {(Error & { status?: unknown, statusCode?: unknown, headers?: Record<string, string> })} err
+ * @param {(Error & { status?: unknown, statusCode?: unknown, type?: unknown, headers?: Record<string, string> })} err
  * @param {import('express').Request} req
  * @param {import('express').Response} res
  * @param {import('express').NextFunction} next
@@ -50,8 +50,15 @@ const errorMiddleware = (err, req, res, next) => {
   // disclosed on errors raised before authentication succeeds. Never include
   // the stack: only the scrubbed message crosses the HTTP boundary.
   const authenticatedOperator = /** @type {any} */ (req).operator?.role === 'operator';
-  const safeMessage = scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
-  const message = status < 500
+  // A malformed JSON body makes V8 quote the text around the error, which can
+  // be a password or token. Replace the parser text and drop the stack.
+  const malformedBody = err?.type === 'entity.parse.failed';
+  const safeMessage = malformedBody
+    ? 'Request body is not valid JSON'
+    : scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  const message = malformedBody
+    ? safeMessage
+    : status < 500
     ? (err?.message || 'Request failed')
     : authenticatedOperator
       ? (safeMessage || 'Internal server error')
@@ -63,12 +70,12 @@ const errorMiddleware = (err, req, res, next) => {
     for (const [key, value] of Object.entries(err.headers)) res.set(key, value);
   }
 
-  routeErrorLogger.error(`❌ [${status}] ${req.method} ${req.originalUrl} → ${err?.message}`, {
+  routeErrorLogger.error(`❌ [${status}] ${req.method} ${req.originalUrl} → ${malformedBody ? safeMessage : err?.message}`, {
     action: 'route-error',
     method: req.method,
     url: req.originalUrl,
     status,
-    stack: err?.stack,
+    stack: malformedBody ? undefined : err?.stack,
   });
 
   res.status(status).json({ success: false, error: message });
