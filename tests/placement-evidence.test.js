@@ -106,10 +106,12 @@ describe('findPlacementOnExchange', () => {
 
   it('stays inconclusive when a dispatch-time order reports no size to compare', async () => {
     const adapter = makeAdapter({
-      fills: [fill()],
+      fills: [fill(), recentUnrelatedFill()],
       orders: { 'filled-1': { orderId: 'filled-1', side: 'BUY', status: 'FILLED', filledSize: 0.013293, completionPercentage: 0, createdTime: iso(400) } },
     });
-    assert.equal((await search(adapter)).verdict, 'inconclusive');
+    const result = await search(adapter);
+    assert.equal(result.verdict, 'inconclusive');
+    assert.match(result.verdict === 'inconclusive' ? result.reason : '', /without a reported size/);
   });
 
   it('stays inconclusive when the fill history may be incomplete', async () => {

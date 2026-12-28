@@ -144,6 +144,17 @@ describe('regime operator placement adoption', () => {
     assert.equal(executor.getPendingCounts().total, 1);
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
   });
+  it('discards an intent without asking the exchange, and only once (#3446)', async () => {
+    const id = await makeIntent('entry_bid');
+    const exchangeReads = [];
+    adapter.findOrderByClientOrderId = async () => { exchangeReads.push('lookup'); return { orderId: 'adopted', status: 'OPEN' }; };
+    adapter.getOpenOrders = async () => { exchangeReads.push('open'); return []; };
+    assert.equal((await engine.reconcilePlacementIntent(id, 'discard')).success, true);
+    assert.deepEqual(placementIntents.loadPlacementIntents('coinbase', PAIR), []);
+    assert.equal(executor.getPendingCounts().total, 0);
+    assert.deepEqual(exchangeReads, [], 'discard never searches the exchange, so it cannot adopt the order');
+    assert.equal((await engine.reconcilePlacementIntent(id, 'discard')).success, false);
+  });
 });
 
 describe('automatic placement recovery', () => {
@@ -411,6 +422,47 @@ describe('automatic placement recovery from exchange evidence', () => {
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.ok(diskPosition().pendingEntryOrders.some(o => o.orderId === 'late-fill'), 'the filled bid is adopted, not cleared');
+  });
+
+  it('does not read a failed client-id lookup as proof the order is missing (#3446)', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+    await makeIntent('entry_bid', { side: 'buy' });
+    adapter.findOrderByClientOrderId = async () => { throw new Error('timeout'); };
+    withExchange({ fills: [] });
+
+    offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
+
+    offsetMs += 6 * 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
+  });
+
+  it('does not adopt again an order the fund already tracks (#3446)', async () => {
+    const first = await makeIntent('entry_bid', { side: 'buy' });
+    adapter.findOrderByClientOrderId = async () => ({ orderId: 'tracked-1', status: 'OPEN', filledSize: 0 });
+    assert.equal((await engine.reconcilePlacementIntent(first, 'adopt')).success, true);
+    assert.equal(executor.getPendingCounts().total, 1);
+
+    const intent = await strandedEntry();
+    const adoptPlacement = mock.method(executor, 'adoptPlacement');
+    withExchange({ openOrders: [{ orderId: 'tracked-1', side: 'BUY', price: 120, size: 0.9, originalSize: 0.9, filledSize: 0, createdTime: new Date(intent.createdAt + 500).toISOString() }] });
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(adoptPlacement.mock.callCount(), 0, 'the tracked order is not adopted a second time');
+  });
+
+  it('does not adopt again an order whose partial fill the ledger already holds (#3446)', async () => {
+    const intent = await strandedEntry();
+    engine.getFillLedger().ingestFill({ tradeId: 'partial-fill', orderId: 'partial-1', side: 'buy', price: 120, size: 0.3, tradeTime: new Date().toISOString() });
+    const adoptPlacement = mock.method(executor, 'adoptPlacement');
+    withExchange({ openOrders: [{ orderId: 'partial-1', side: 'BUY', price: 120, size: 0.9, originalSize: 0.9, filledSize: 0.3, createdTime: new Date(intent.createdAt + 500).toISOString() }] });
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(adoptPlacement.mock.callCount(), 0, 'an order the ledger already books is not adopted again');
   });
 
   it('keeps the intent when the exchange search fails', async () => {
