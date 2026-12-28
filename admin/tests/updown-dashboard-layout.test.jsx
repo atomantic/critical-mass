@@ -307,10 +307,10 @@ it('preserves Start and Stop labels with aria-busy while service actions are pen
   const startButton = await screen.findByRole('button', { name: 'Start' })
   fireEvent.click(startButton)
 
-  expect(startButton.disabled).toBe(true)
+  expect(startButton.getAttribute('aria-disabled')).toBe('true')
   expect(startButton.getAttribute('aria-busy')).toBe('true')
   expect(screen.queryByRole('button', { name: '...' })).toBeNull()
 
   pendingStart.resolve(Response.json({ running: true }))
-  await waitFor(() => expect(startButton.disabled).toBe(false))
+  await waitFor(() => expect(startButton.getAttribute('aria-disabled')).toBeNull())
 })

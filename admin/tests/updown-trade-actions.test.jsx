@@ -78,7 +78,8 @@ describe('Trade History mutation integration (#336)', () => {
       const { promise, resolve } = Promise.withResolvers()
       const { calls, path, submit } = await setup(method, () => promise)
       fireEvent.click(submit)
-      expect(submit.disabled).toBe(true)
+      // The delete dialog's Confirm stays focusable (aria-disabled); form buttons are disabled.
+      expect(submit.disabled || submit.getAttribute('aria-disabled') === 'true').toBe(true)
       expect(button('Add Trade').disabled).toBe(true)
       expect(button(/Edit trade from/).disabled).toBe(true)
       expect(button(/Delete trade from/).disabled).toBe(true)

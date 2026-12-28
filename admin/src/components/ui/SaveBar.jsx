@@ -26,7 +26,9 @@ export default function SaveBar({
           className="font-medium"
           loading={saving}
           onClick={onSave ? () => onSave() : undefined}
-          disabled={isSaveDisabled}
+          // Owners often lock the bar while it saves. A native disabled then
+          // would drop focus, and `loading` already ignores activation.
+          disabled={!saving && isSaveDisabled}
           aria-describedby={hint ? hintId : undefined}
         >
           {saveLabel}

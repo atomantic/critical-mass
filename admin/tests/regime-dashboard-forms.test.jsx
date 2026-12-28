@@ -454,7 +454,7 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
     fireEvent.click(confirmButton)
     fireEvent.click(confirmButton)
     expect(rebuilds(calls)).toHaveLength(1)
-    expect(within(dialog).getByRole('button', { name: 'Placing...' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Placing...' }).getAttribute('aria-disabled')).toBe('true')
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
     const cancel = new Event('cancel', { cancelable: true })
     dialog.dispatchEvent(cancel)

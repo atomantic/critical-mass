@@ -87,7 +87,7 @@ describe('config save response handling', () => {
     fireEvent.change(screen.getByLabelText('Base Size (USD)'), { target: { value: '9' } })
     expect(screen.getByText('Unsaved changes')).toBeTruthy()
     fireEvent.click(dryRun)
-    expect(dryRun.disabled).toBe(true)
+    expect(dryRun.getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Discard', exact: true }).disabled).toBe(true)
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
     await act(async () => finishToggle())
@@ -475,7 +475,8 @@ describe('fund-config write serialization (issue #1747)', () => {
       for (const other of [save, dryRun]) other.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(writeCalls()).toHaveLength(1)
-    for (const button of [save, dryRun]) expect(button.disabled).toBe(true)
+    // The pressed control stays focusable (aria-disabled); the other one is locked.
+    for (const button of [save, dryRun]) expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(true)
     await act(async () => write.resolve(response(200, { success: true, applied: true })))
     expect(dryRun.disabled).toBe(false)
   })

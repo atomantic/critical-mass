@@ -57,7 +57,7 @@ it('renders captioned accessible rows and paginates at 100 rows by default', () 
     expect(btn.className).toContain('focus-visible:outline-2')
     expect(btn.className).toContain('focus-visible:outline-blue-400')
   }
-  expect(prevBtn.disabled).toBe(true)
+  expect(prevBtn.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(nextBtn)
   expect(screen.getByText('Rows 101 to 200 of 250')).toBeTruthy()
 })

@@ -1,7 +1,7 @@
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import Button from './ui/Button'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { apiPost } from '../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
@@ -97,23 +97,9 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     dryRun !== initialValues.dryRun
   )
   const submittingRef = useRef(false)
-  const focusBeforeSubmitRef = useRef(null)
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
-
-  useEffect(() => {
-    if (submitting) return
-    const target = focusBeforeSubmitRef.current
-    focusBeforeSubmitRef.current = null
-    if (
-      target?.isConnected &&
-      !target.disabled &&
-      (document.activeElement === document.body || document.activeElement === null)
-    ) {
-      target.focus()
-    }
-  }, [submitting])
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
 
@@ -192,7 +178,6 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     const trimmedPair = pair.trim()
     const allocation = parseStrictNumber(totalAllocation)
 
-    focusBeforeSubmitRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     submittingRef.current = true
     setSubmitting(true)
     try {
@@ -235,11 +220,13 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           id="add-fund-exchange"
           label="Exchange"
           density="standard"
-          controlClassName="min-h-11"
+          controlClassName="min-h-11 aria-disabled:opacity-70"
           value={exchange}
-          onChange={handleExchangeChange}
+          // A select and a checkbox have no readOnly; ignoring changes keeps
+          // focus where a native disabled would drop it.
+          onChange={submitting ? () => {} : handleExchangeChange}
           options={exchangeNames.map((name) => ({ value: name, label: formatExchangeName(name) }))}
-          disabled={submitting}
+          aria-disabled={submitting || undefined}
         />
 
         <FormInput
@@ -255,7 +242,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           onChange={handlePairChange}
           placeholder={fmt.placeholder}
           hint={fmt.hint}
-          disabled={submitting}
+          readOnly={submitting}
           autoComplete="off"
         />
 
@@ -272,15 +259,16 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           error={fieldErrors.totalAllocation}
           onChange={handleAllocationChange}
           hint="Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config."
-          disabled={submitting}
+          readOnly={submitting}
         />
 
         <FormCheckbox
           id="addFundDryRun"
           label="Start in dry-run mode (recommended)"
           checked={dryRun}
-          onChange={setDryRun}
-          disabled={submitting}
+          onChange={submitting ? () => {} : setDryRun}
+          aria-disabled={submitting || undefined}
+          controlClassName="aria-disabled:opacity-50"
         />
 
         {error && (

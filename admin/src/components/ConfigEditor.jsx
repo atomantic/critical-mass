@@ -199,7 +199,8 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       <Card>
         <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
         <Button disabled>Save Configuration</Button>
-        {configLoading ? <LoadingState as="p" message="Loading configuration..." className="mt-4" /> : configRetry}
+        {/* A retry keeps its banner, and so the focus on its button, while the read runs. */}
+        {configRetry || (configLoading && <LoadingState as="p" message="Loading configuration..." className="mt-4" />)}
       </Card>
     )
   }
@@ -337,7 +338,8 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               label="Dry Run"
               checked={Boolean(config.dryRun)}
               onChange={handleToggleDryRun}
-              disabled={locked || dryRunLocked}
+              disabled={saving || dryRunLocked}
+              busy={optimisticDryRun !== null}
               colorOn="bg-yellow-500"
               hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
             />

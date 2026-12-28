@@ -79,7 +79,7 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   })
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({ method: 'POST' }))
   await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
-  expect(screen.getByLabelText('Pair').disabled).toBe(true)
+  expect(screen.getByLabelText('Pair').readOnly).toBe(true)
   fireEvent.submit(form)
   expect(fetchMock).toHaveBeenCalledTimes(1)
 

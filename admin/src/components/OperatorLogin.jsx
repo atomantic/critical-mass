@@ -116,12 +116,18 @@ export default function OperatorLogin({ children }) {
           ? 'That password was not accepted.'
           : `Sign-in failed (HTTP ${result.status}).`
       const message = result.data?.error || fallback
+      // Put focus on the rejected field, so a correction can be typed at once
+      // even when the Sign in button was clicked.
+      const rejectField = (field, id) => {
+        setFieldErrors({ [field]: message })
+        document.getElementById(id)?.focus()
+      }
       if (!bootstrapRequired && result.status === 401) {
-        setFieldErrors({ password: message })
+        rejectField('password', 'operator-password')
       } else if (bootstrapRequired && bootstrapSecretRequired && (result.status === 401 || result.status === 403)) {
-        setFieldErrors({ bootstrapSecret: message })
+        rejectField('bootstrapSecret', 'operator-bootstrap-secret')
       } else if (bootstrapRequired && result.status === 400) {
-        setFieldErrors({ password: message })
+        rejectField('password', 'operator-password')
       } else {
         setError(message)
       }
@@ -215,7 +221,7 @@ export default function OperatorLogin({ children }) {
             errorRole="alert"
             required
             autoFocus
-            disabled={submitting}
+            readOnly={submitting}
           />
         )}
         <FormInput
@@ -235,7 +241,7 @@ export default function OperatorLogin({ children }) {
           minLength={bootstrapRequired ? 8 : undefined}
           required
           autoFocus={!bootstrapSecretRequired}
-          disabled={submitting}
+          readOnly={submitting}
         />
         {bootstrapRequired && (
           <FormInput
@@ -254,12 +260,12 @@ export default function OperatorLogin({ children }) {
             errorRole="alert"
             minLength={8}
             required
-            disabled={submitting}
+            readOnly={submitting}
           />
         )}
         {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
-        <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" disabled={submitting}>
-          {submitting ? (bootstrapRequired ? 'Creating password…' : 'Signing in…') : (bootstrapRequired ? 'Create operator password' : 'Sign in')}
+        <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" loading={submitting} loadingLabel={bootstrapRequired ? 'Creating password…' : 'Signing in…'}>
+          {bootstrapRequired ? 'Create operator password' : 'Sign in'}
         </Button>
       </form>
     </main>

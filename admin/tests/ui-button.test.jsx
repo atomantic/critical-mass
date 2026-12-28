@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import Button from '../src/components/ui/Button'
 import RetryBanner from '../src/components/ui/RetryBanner'
+import ToggleSwitch from '../src/components/ui/ToggleSwitch'
 
 it('Button applies variant colours, touch targets and defaults to type=button', () => {
   render(<Button>Go</Button>)
@@ -104,11 +105,71 @@ it('keeps in-sentence links inline while retaining explicit always-touch control
   expect(remove.className).toContain('text-gray-400')
 })
 
+it('a loading Button stays focusable, ignores activation and blocks its form; disabled stays native', () => {
+  const onClick = vi.fn()
+  const onSubmit = vi.fn(event => event.preventDefault())
+  const onParentClick = vi.fn()
+  const form = loading => (
+    <div onClick={onParentClick}>
+      <form onSubmit={onSubmit}>
+        <Button type="submit" loading={loading} onClick={onClick}>Save</Button>
+      </form>
+      <Button disabled loading={loading}>Locked</Button>
+    </div>
+  )
+  const { container, rerender } = render(form(false))
+  const save = within(container).getByRole('button', { name: 'Save' })
+  save.focus()
+  rerender(form(true))
+  expect(save.disabled).toBe(false)
+  expect(save.getAttribute('aria-disabled')).toBe('true')
+  expect(save.getAttribute('aria-busy')).toBe('true')
+  expect(document.activeElement).toBe(save)
+  fireEvent.click(save)
+  fireEvent.click(save)
+  expect(onClick).not.toHaveBeenCalled()
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(onParentClick).not.toHaveBeenCalled()
+
+  const locked = within(container).getByRole('button', { name: 'Locked' })
+  expect(locked.disabled).toBe(true)
+  expect(locked.hasAttribute('aria-disabled')).toBe(false)
+
+  rerender(form(false))
+  expect(save.hasAttribute('aria-disabled')).toBe(false)
+  fireEvent.click(save)
+  expect(onClick).toHaveBeenCalledOnce()
+  expect(onSubmit).toHaveBeenCalledOnce()
+})
+
+it('ToggleSwitch keeps focus and ignores activation while busy, and stays natively disabled when locked', () => {
+  const onChange = vi.fn()
+  const toggle = props => <ToggleSwitch label="Dry Run" checked onChange={onChange} {...props} />
+  const { container, rerender } = render(toggle({ busy: true }))
+  const control = within(container).getByRole('switch', { name: 'Dry Run' })
+  control.focus()
+  fireEvent.click(control)
+  expect(onChange).not.toHaveBeenCalled()
+  expect(control.disabled).toBe(false)
+  expect(control.getAttribute('aria-disabled')).toBe('true')
+  expect(control.getAttribute('aria-busy')).toBe('true')
+  expect(document.activeElement).toBe(control)
+
+  rerender(toggle({ disabled: true }))
+  expect(control.disabled).toBe(true)
+  expect(control.hasAttribute('aria-disabled')).toBe(false)
+
+  rerender(toggle({}))
+  fireEvent.click(control)
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(false)
+})
+
 it('RetryBanner keeps the retry action unavailable until the pending request clears', () => {
   const onRetry = vi.fn()
   const { container, rerender } = render(<RetryBanner variant="inline" message="Disconnected" onRetry={onRetry} retrying touchTarget="always" />)
   const pending = within(container).getByRole('button', { name: 'Retrying...' })
-  expect(pending.disabled).toBe(true)
+  expect(pending.disabled).toBe(false)
+  expect(pending.getAttribute('aria-disabled')).toBe('true')
   expect(pending.classList.contains('min-h-11')).toBe(true)
   expect(pending.classList.contains('md:pointer-fine:min-h-6')).toBe(false)
   fireEvent.click(pending)

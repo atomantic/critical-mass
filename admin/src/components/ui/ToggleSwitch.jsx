@@ -4,9 +4,12 @@ import { DARK_BOUNDARY_TOKENS } from './contrastTokens.mjs'
 const BRIGHT_TRACK_RE = /\bbg-(?:yellow|amber|lime)-[2-5]00\b/
 
 // Accessible on/off switch (44px tap target). `onChange` receives the next value.
+// `disabled` locks the switch. `busy` is for a switch whose own save is running:
+// it stays focusable, is announced as disabled and ignores activation.
 export default function ToggleSwitch({
-  name, label, hideLabel = false, checked, onChange, disabled = false, colorOn = 'bg-cyan-600', thumbColorOn, hint, error,
+  name, label, hideLabel = false, checked, onChange, disabled = false, busy = false, colorOn = 'bg-cyan-600', thumbColorOn, hint, error,
 }) {
+  const inert = busy && !disabled
   const labelId = useId()
   const hintId = `${labelId}-hint`
   const checkedThumbColor = thumbColorOn ?? (BRIGHT_TRACK_RE.test(colorOn) ? 'bg-gray-900' : 'bg-white')
@@ -24,9 +27,11 @@ export default function ToggleSwitch({
           aria-labelledby={labelId}
           aria-describedby={describedBy}
           aria-invalid={error ? true : undefined}
-          onClick={() => onChange(!checked)}
+          onClick={() => { if (!inert) onChange(!checked) }}
           disabled={disabled}
-          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50"
+          aria-disabled={inert ? 'true' : undefined}
+          aria-busy={busy ? 'true' : undefined}
+          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50 aria-disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
         >
           <span className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${
             checked ? `${colorOn} border-transparent` : `bg-gray-700 ${DARK_BOUNDARY_TOKENS.inactiveControl}`

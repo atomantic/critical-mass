@@ -49,7 +49,7 @@ describe('Global preset save lifecycle', () => {
     expect(factor.disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Discard' }).matches(':disabled')).toBe(true)
     const savingBtn = screen.getByRole('button', { name: 'Save Presets' })
-    expect(savingBtn.disabled).toBe(true)
+    expect(savingBtn.getAttribute('aria-disabled')).toBe('true')
     expect(savingBtn.getAttribute('aria-busy')).toBe('true')
     fireEvent.click(savingBtn)
     expect(fetchMock.mock.calls.filter(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')).toHaveLength(1)

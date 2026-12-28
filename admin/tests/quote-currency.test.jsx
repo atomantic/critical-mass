@@ -91,7 +91,7 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(writes).toHaveBeenCalledExactlyOnceWith({ regime: { ladderMaxAthDropPct: 86 } }))
   const saveBtn = screen.getByRole('button', { name: 'Save' })
-  expect(saveBtn.disabled).toBe(true)
+  expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
   expect(saveBtn.getAttribute('aria-busy')).toBe('true')
   expect(screen.queryByRole('button', { name: 'Place 1 Order' })).toBeNull()
   await act(async () => finishWrite(Response.json({ success: true, applied: true })))

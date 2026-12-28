@@ -209,7 +209,7 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   await waitFor(() => expect(finishRead).toBeTypeOf('function'))
   save()
   const saveBtn = screen.getByRole('button', { name: 'Save settings' })
-  expect(saveBtn.disabled).toBe(true)
+  expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
   expect(saveBtn.getAttribute('aria-busy')).toBe('true')
   expect(input.matches(':disabled')).toBe(true)
   expect(writes).toHaveBeenCalledExactlyOnceWith({ alertMinNetBps: 75 })
@@ -323,7 +323,7 @@ it('confirms clearing history and serializes the delete while it is pending', as
     fireEvent.click(confirm)
   })
   expect(deletes()).toHaveLength(1)
-  expect(confirm.disabled).toBe(true)
+  expect(confirm.getAttribute('aria-disabled')).toBe('true')
   await act(async () => finish())
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('No closed alerts yet.')).toBeTruthy()
@@ -437,7 +437,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
   expect(dismissButtons).toHaveLength(2)
 
   fireEvent.click(dismissButtons[0])
-  expect(dismissButtons[0].disabled).toBe(true)
+  expect(dismissButtons[0].getAttribute('aria-disabled')).toBe('true')
   expect(dismissButtons[0].getAttribute('aria-busy')).toBe('true')
   expect(dismissButtons[1].disabled).toBe(false)
 
@@ -619,7 +619,7 @@ it('loads older alerts at the next offset and hides pagination once all alerts a
 
   const loadMoreBtn = screen.getByRole('button', { name: 'Load more' })
   fireEvent.click(loadMoreBtn)
-  expect(loadMoreBtn.disabled).toBe(true)
+  expect(loadMoreBtn.getAttribute('aria-disabled')).toBe('true')
   expect(loadMoreBtn.getAttribute('aria-busy')).toBe('true')
 
   await act(async () => pendingNextPage.resolve(

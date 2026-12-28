@@ -79,6 +79,30 @@ it('dismisses every active alert with one request, labelled with the count', asy
   expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all', { ids: ['w1', 'w2'] })
 })
 
+it('sends one Dismiss all while busy, then moves focus to the main content as the banner leaves', async () => {
+  let dismissed = false
+  let finish
+  apiGet.mockImplementation(async (url) => url.endsWith('/status')
+    ? status(0, dismissed ? 0 : 1)
+    : alerts(dismissed ? [] : [{ id: 'w1', title: 'First warning', severity: 'warning' }]))
+  apiPost.mockImplementation(() => new Promise(resolve => {
+    finish = () => { dismissed = true; resolve({ ok: true, data: { dismissed: 1 } }) }
+  }))
+  render(<><main id="main-content" tabIndex={-1} /><AlertBanner /></>)
+  const button = await screen.findByRole('button', { name: 'Dismiss all (1)' })
+  button.focus()
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(button.disabled).toBe(false)
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(button)
+  expect(apiPost).toHaveBeenCalledTimes(1)
+
+  finish()
+  await waitFor(() => expect(screen.queryAllByText(/First warning/)).toHaveLength(0))
+  expect(document.activeElement).toBe(screen.getByRole('main'))
+})
+
 it('counts only alerts detected within the last 48 hours', async () => {
   const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
   apiGet.mockImplementation(async (url) => url.endsWith('/status') ? status(0, 2) : alerts([

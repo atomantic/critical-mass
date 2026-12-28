@@ -199,12 +199,19 @@ describe('OperatorLogin session expiry', () => {
     const button = screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' })
     fireEvent.click(button)
     fireEvent.click(button)
-    await waitFor(() => expect(button.disabled).toBe(true))
+    await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(password.disabled).toBe(true)
+    expect(password.readOnly).toBe(true)
+    expect(password.disabled).toBe(false)
+    // Enter in a field submits through the busy button: nothing more is sent.
+    fireEvent.submit(password.closest('form'))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     resolveSubmit(Response.json({}, { status: 401 }))
     await screen.findByRole('alert')
-    expect(screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' }).getAttribute('aria-disabled')).toBeNull()
+    expect(password.readOnly).toBe(false)
+    // A rejected password leaves focus in the password field, even after a click.
+    if (!bootstrap) expect(document.activeElement).toBe(password)
   })
 
   it('does not patch window.fetch', async () => {

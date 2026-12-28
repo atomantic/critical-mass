@@ -302,8 +302,9 @@ export default function AIProviders() {
         </Card>
       )}
 
-      {showSamples && samplesError && !loadingSamples && (
+      {showSamples && samplesError && (
         <RetryBanner
+          retrying={loadingSamples}
           variant="page"
           className="bg-gray-800 border border-gray-700 rounded-lg p-4"
           message={samplesError}
