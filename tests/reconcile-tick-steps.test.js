@@ -16,6 +16,8 @@ configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createNewBody } = require('../src/regime/celestial-hierarchy');
+const { createOrderExecutor } = require('../src/engine/order-executor');
+const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 
 const TEST_PAIR = '__testreconcilesteps__';
 const engines = [];
@@ -137,3 +139,61 @@ describe('reconcileTick TP sizing (issue #2710)', () => {
     });
   }
 });
+
+describe('reconcileTick open-orders snapshot integration', () => {
+  it('completes a quiet tick with resting ladder rungs and attached body TPs in 1 getOpenOrders call, 0 getOrder calls, and updates order liveness', async () => {
+    let openOrdersCalls = 0;
+    const getOrderCalls = [];
+    /** @type {import('../src/types').OpenOrder[]} */
+    const openOrders = [
+      { orderId: 'rung-1', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2900, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
+      { orderId: 'rung-2', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2800, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
+      { orderId: 'body-tp-1', productId: TEST_PAIR, side: 'SELL', status: 'OPEN', size: 0.001004, originalSize: 0.001004, price: 3100, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
+    ];
+    const adapter = exchangeAdapterFixture({
+      getOpenOrders: async () => {
+        openOrdersCalls++;
+        return openOrders;
+      },
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        return { orderId, status: 'OPEN', filledSize: 0 };
+      },
+      cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+      placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+      placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+      getOrderFills: async () => [],
+    });
+
+    const eng = createRegimeEngine('coinbase', TEST_PAIR, { dryRun: false, productId: TEST_PAIR }, {});
+    engines.push(eng);
+    eng._test.setRunning(true);
+    eng._test.setAdapter(adapter);
+    eng._test.setProductDetails({ baseMinSize: '0.001', baseIncrement: '0.00000001' });
+
+    const body = createNewBody({ assetQty: 0.001004, avgPrice: 3000, costBasis: 3.012 }, 'quiet-tick-buy');
+    body.tpOrderId = 'body-tp-1';
+    body.tpPrice = 3100;
+    body.assetOnOrder = 0.001004;
+    eng._getPositionState().celestialBodies.push(body);
+
+    const exec = createOrderExecutor('coinbase', { orderStaleMs: 60_000, entryOffsetBps: 10 }, adapter, TEST_PAIR, {
+      isAttachedBodyTp: (id) => eng._getPositionState().celestialBodies.some(b => b.tpOrderId === id),
+    }, TEST_PAIR);
+    exec.restorePendingOrder('rung-1', { type: 'ladder_entry', price: 2900, size: 0.01, placedAt: Date.now() });
+    exec.restorePendingOrder('rung-2', { type: 'ladder_entry', price: 2800, size: 0.01, placedAt: Date.now() });
+    exec.restoreBodyTpOrder(body.id, 'body-tp-1', 0.001004, 3100, Date.now());
+    eng._test.setOrderExecutor(exec);
+
+    assert.equal(eng._test.healthMonitor.getState().healthChecks.lastOrderUpdateMs, 0);
+    try {
+      await eng._test.reconcileTick();
+      assert.equal(openOrdersCalls, 1, 'quiet reconcileTick must issue exactly 1 getOpenOrders call');
+      assert.deepEqual(getOrderCalls, [], 'quiet reconcileTick must issue 0 getOrder calls (including reconcileBodyTps)');
+      assert.ok(eng._test.healthMonitor.getState().healthChecks.lastOrderUpdateMs > 0, 'snapshot-verified poll must stamp order-status liveness');
+    } finally {
+      exec.clearTimers();
+    }
+  });
+});
+

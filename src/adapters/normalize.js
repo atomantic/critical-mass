@@ -19,6 +19,33 @@ const parseStrictNonNegativeDecimal = (raw) => {
   return value;
 };
 
+/**
+ * Parse a raw executed-size field from an open-orders summary without
+ * confusing missing/malformed values with a verified zero fill.
+ * @param {unknown} raw
+ * @returns {{filledSize: number, filledSizeKnown: boolean}}
+ */
+const parseOpenOrderFilledSize = (raw) => {
+  try {
+    return { filledSize: parseStrictNonNegativeDecimal(raw), filledSizeKnown: true };
+  } catch {
+    return { filledSize: 0, filledSizeKnown: false };
+  }
+};
+
+/**
+ * Attach non-enumerable `filledSizeKnown` metadata to an OpenOrder without
+ * changing object enumeration, serialization, or deep-equality shape.
+ * @template {object} T
+ * @param {T} order
+ * @param {boolean} filledSizeKnown
+ * @returns {T & {filledSizeKnown: boolean}}
+ */
+const withFilledSizeKnown = (order, filledSizeKnown) =>
+  /** @type {T & {filledSizeKnown: boolean}} */ (
+    Object.defineProperty(order, 'filledSizeKnown', { value: filledSizeKnown })
+  );
+
 /** @param {number} rounded @param {string} increment */
 const formatAtIncrement = (rounded, increment) => rounded.toFixed(incrementToDecimals(increment));
 
@@ -192,6 +219,8 @@ const toAccountFeeRates = ({ maker, taker, tier, divisor = 1 }) => {
 module.exports = {
   toAccountFeeRates,
   parseStrictNonNegativeDecimal,
+  parseOpenOrderFilledSize,
+  withFilledSizeKnown,
   prepareLimitOrder,
   buildRejectedLimitOrderResult,
   priceTradeFees,

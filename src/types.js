@@ -202,7 +202,8 @@
  *   originally placed for — see originalSize.
  * @property {number} originalSize - Base quantity the order was originally placed for
  * @property {number} price - Limit price the order was placed at
- * @property {number} filledSize - Amount filled
+ * @property {number} filledSize - Amount filled (0 fallback when the open-orders summary omits or cannot parse the raw executed amount)
+ * @property {boolean} [filledSizeKnown] - True when the adapter parsed a valid non-negative executed amount from the raw open-orders summary; false when absent or malformed
  * @property {string} createdTime - ISO timestamp
  * @property {string|null} [clientOrderId] - Client order id the order was placed with
  *   (Coinbase/Gemini `client_order_id`, Crypto.com `client_oid`); null when absent.
@@ -615,7 +616,7 @@
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
  */
 
-/** @typedef {Map<string, OrderDetails | {lookupError: Error} | null>} PolledOrderStatuses */
+/** @typedef {Map<string, OrderDetails | OpenOrder | {lookupError: Error} | null>} PolledOrderStatuses */
 
 /**
  * Options of an executor's `placeTakerBuy`.

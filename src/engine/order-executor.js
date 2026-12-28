@@ -832,9 +832,82 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const statuses = new Map();
 
     const snapshot = [...pendingOrders];
+    if (snapshot.length === 0) {
+      return { filled, cancelled, polled, statuses };
+    }
+
+    // Fetch one open-orders snapshot first; satisfy untouched resting orders
+    // directly and fall back to targeted getOrder calls only for orders that
+    // are absent, non-open, or have an actionable/retryable partial fill.
+    /** @type {Map<string, import('../types').OpenOrder>|null} */
+    let openOrdersById = null;
+    if (typeof adapter.getOpenOrders === 'function') {
+      try {
+        const openOrders = await adapter.getOpenOrders(productId);
+        if (Array.isArray(openOrders)) {
+          openOrdersById = new Map();
+          for (const openOrder of openOrders) {
+            if (openOrder?.orderId) openOrdersById.set(openOrder.orderId, openOrder);
+          }
+        } else {
+          logger.warn(`⚠️ [${exchange}] getOpenOrders returned non-array during pending-order fill poll (${productId}) — falling back to per-order checks`);
+        }
+      } catch (err) {
+        logger.warn(`⚠️ [${exchange}] getOpenOrders failed during pending-order fill poll (${productId}): ${err?.message || err} — falling back to per-order checks`, {
+          error: err?.message || String(err),
+        });
+      }
+    }
+
+    /**
+     * Decide whether an open-orders summary entry is safe to satisfy on the
+     * fast path without a targeted getOrder detail lookup. Summaries are not
+     * authoritative for settlement or stale/missing fields, so any missing or
+     * unverified filledSize, inconsistent status/remaining size, pending
+     * retryable partial, regressed amount (e.g. 0 vs known positive), or
+     * advancing partial falls back to getOrder.
+     * @param {string} orderId
+     * @param {PendingOrder} order
+     * @param {import('../types').OpenOrder|undefined} openOrder
+     */
+    const isUntouchedSnapshotOrder = (orderId, order, openOrder) => {
+      if (!openOrder || !isOpenStatus(openOrder) || isFilledStatus(openOrder)) return false;
+      if (openOrder.filledSizeKnown !== true) return false;
+      const observed = typeof openOrder.filledSize === 'number' ? openOrder.filledSize : NaN;
+      if (!Number.isFinite(observed) || observed < 0) return false;
+      if (normalizeOrderStatus(openOrder.status) === ORDER_STATUS.PARTIALLY_FILLED && observed === 0) {
+        return false;
+      }
+      if (observed === 0
+        && Number.isFinite(openOrder.originalSize) && openOrder.originalSize > 0
+        && Number.isFinite(openOrder.size) && openOrder.size < openOrder.originalSize) {
+        return false;
+      }
+      if (retryablePartials.has(order)) return false;
+      const known = partialSizeFor(orderId, order);
+      if (order.type === 'body_tp' && callbacks.isAttachedBodyTp?.(orderId)) {
+        return observed === 0 && known === 0;
+      }
+      return observed === known;
+    };
+
+    /** @type {Array<[string, PendingOrder]>} */
+    const needsPoll = [];
+    for (const [orderId, order] of snapshot) {
+      const openOrder = openOrdersById?.get(orderId);
+      if (openOrdersById !== null && isUntouchedSnapshotOrder(orderId, order, openOrder)) {
+        statuses.set(orderId, openOrder);
+        polled++;
+      } else {
+        // Reserve key slot so statuses preserves deterministic snapshot order.
+        statuses.set(orderId, null);
+        needsPoll.push([orderId, order]);
+      }
+    }
+
     const batchSize = 8;
-    for (let start = 0; start < snapshot.length; start += batchSize) {
-      const batch = snapshot.slice(start, start + batchSize);
+    for (let start = 0; start < needsPoll.length; start += batchSize) {
+      const batch = needsPoll.slice(start, start + batchSize);
       const results = await Promise.all(batch.map(async ([orderId]) => {
         let hasError = false;
         let lookupError;
@@ -848,7 +921,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       for (const [index, [orderId, order]] of batch.entries()) {
         const { status, hasError, lookupError } = results[index];
         if (hasError) statuses.set(orderId, { lookupError });
-        else if (!statuses.has(orderId)) statuses.set(orderId, status);
+        else statuses.set(orderId, status);
         if (!status) continue;
         polled++; // a non-null status proves the order-status REST path is alive
         if (pendingOrders.get(orderId) !== order) continue;
