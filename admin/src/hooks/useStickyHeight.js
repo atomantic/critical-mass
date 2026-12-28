@@ -25,8 +25,11 @@ export function useStickyHeight(property) {
     publish()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
     observer?.observe(node)
+    // A shorter window moves a stuck bar without resizing it.
+    window.addEventListener('resize', publish)
     return () => {
       observer?.disconnect()
+      window.removeEventListener('resize', publish)
       root.style.setProperty(property, '0px')
     }
   }, [property])

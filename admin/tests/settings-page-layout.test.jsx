@@ -161,6 +161,10 @@ describe('SettingsPageLayout first edit (#3426)', () => {
     rerender(page(true))
 
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    // A window resize moves the bar without changing its height.
+    scroll.mockClear()
+    fireEvent(window, new Event('resize'))
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
     delete HTMLElement.prototype.scrollIntoView
     rect.mockRestore()
   })
