@@ -104,9 +104,12 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   // A half-filled native date-time reports an empty value, which would otherwise
   // save as "no expiry".
   const [expiryIncomplete, setExpiryIncomplete] = useState(false)
+  // Set when a screenshot showed an expiry that could not be read. The blank it
+  // leaves must not save as "no expiry" until the operator edits or discards.
+  const [expiryUnread, setExpiryUnread] = useState(false)
   const expiryRef = useRef(null)
-  const checkExpiry = () => {
-    const incomplete = Boolean(expiryRef.current?.validity?.badInput)
+  const checkExpiry = (unread = expiryUnread) => {
+    const incomplete = unread || Boolean(expiryRef.current?.validity?.badInput)
     setExpiryIncomplete(incomplete)
     return incomplete
   }
@@ -151,7 +154,11 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   const visibleErrors = Object.fromEntries(
     Object.entries(allErrors).filter(([key]) => attemptedSave || touched.has(key)),
   )
-  if (expiryIncomplete && !expiry) visibleErrors.expiry = 'Enter a complete date and time, or clear the field.'
+  if (expiryIncomplete && !expiry) {
+    visibleErrors.expiry = expiryUnread
+      ? "The screenshot's expiry could not be read. Enter it, or discard the changes."
+      : 'Enter a complete date and time, or clear the field.'
+  }
   const hasVisibleErrors = Object.keys(visibleErrors).length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
@@ -237,8 +244,11 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
     const screenType = extracted.screenType || 'select'
     const hasContractData = extracted.target != null || extracted.stop != null || extracted.range != null || Boolean(extracted.expiryISO)
     if (screenType === 'select' || screenType === 'order' || hasContractData) {
+      // The screenshot shows an expiry but it could not be read. Saving would
+      // keep the old expiry under the new target and stop, so leave it blank.
+      const expiryUnreadable = !extracted.expiryISO && Boolean(extracted.expiresIn || extracted.expiresOn)
       const buildNext = current => ({
-        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : current.expiry,
+        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : expiryUnreadable ? '' : current.expiry,
         target: extracted.target?.toString() ?? current.target,
         stop: extracted.stop?.toString() ?? current.stop,
         range: extracted.range?.toString() ?? current.range,
@@ -247,7 +257,10 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           : current.direction,
       })
       const candidate = buildNext(getDraftState().draft)
-      if ((!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+      if (extracted.expiryISO) setExpiryUnread(false)
+      if (expiryUnreadable) setExpiryUnread(true)
+      const expiryBlocked = !extracted.expiryISO && checkExpiry(expiryUnreadable || expiryUnread)
+      if (expiryBlocked || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
         for (const [key, value] of Object.entries(candidate)) setField(key, value)
         setAttemptedSave(true)
         return false
@@ -275,7 +288,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
         <FormInput label="Expiry" type="datetime-local" step="1" value={expiry}
           ref={expiryRef}
           error={visibleErrors.expiry}
-          onChange={value => { editField('expiry', value); if (expiryIncomplete) checkExpiry() }}
+          onChange={value => { setExpiryUnread(false); editField('expiry', value); if (expiryIncomplete) checkExpiry(false) }}
           onBlur={() => { markTouched('expiry'); checkExpiry() }} />
 
         <div className="grid grid-cols-2 gap-3">
@@ -320,7 +333,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           saving={saving}
           saveDisabled={hasVisibleErrors}
           onSave={handleSave}
-          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()); setExpiryIncomplete(false) }}
+          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()); setExpiryUnread(false); setExpiryIncomplete(false) }}
           saveLabel={recentSave && !dirty ? 'Saved' : 'Save Contract'}
           saveWhenClean
         />

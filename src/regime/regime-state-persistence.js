@@ -16,12 +16,13 @@
  * call time.
  */
 
+const fs = require('fs');
 const dryRunState = require('../engine/dry-run-state');
 const { getRegimeConfig } = require('../config/config-utils');
 const { PRESET_KEYS } = require('../config/regime-preset-contract');
 const { tradeEvents } = require('../trade-events');
 const { MAX_CONSECUTIVE_PERSISTENCE_FAILURES } = require('../engine/health-monitor');
-const { loadFundRegimeState, saveFundRegimeState, LIFECYCLE } = require('./regime-state-store');
+const { loadFundRegimeState, saveFundRegimeState, getRegimeStateFile } = require('./regime-state-store');
 const { restorePersistedCycleId } = require('./regime-fill-annotations');
 const { pruneStaleTpCancelMarkers } = require('./regime-pure-helpers');
 const { pruneCompletedMergeTps, serializeCompletedMergeTps, restoreCompletedMergeTps } = require('./regime-merge-tp-snapshots');
@@ -345,7 +346,6 @@ const createEngineStatePersistence = ({
     const completedMergeTps = serializeCompletedMergeTps(completedMergeTpOrders, positionState.celestialBodies || []);
     const position = { ...positionState, completedMergeTps: completedMergeTps.length ? completedMergeTps : undefined };
     saveFundRegimeState(exchange, pair, { position, regime: regimeState, tpOptimizer: tpOptimizerState, sizeOptimizer: sizeOptimizerState });
-    positionState._saveVersion = position._saveVersion;
   };
 
   /**
@@ -496,41 +496,9 @@ const createEngineStatePersistence = ({
     const savedState = loadFundRegimeState(exchange, pair);
     const { completedMergeTps, ...pos } = savedState.position;
     restoreCompletedMergeTps(completedMergeTpOrders, completedMergeTps, pos.celestialBodies || []);
-    // Episode markers matter even for an otherwise empty fund.
     restoreEpisodeState(pos);
-    // Check if state has any meaningful data (not just default initial state)
-    // Even with totalAsset=0, there may be bodies, pending orders, or historical data to restore
-    const hasMeaningfulState = pos && (
-      pos.totalAsset > 0
-      || pos.cyclesCompleted > 0
-      || (pos.celestialBodies && pos.celestialBodies.length > 0)
-      || pos.realizedPnL !== 0
-      || pos.realizedAssetPnL !== 0
-      || typeof pos.activeCycleId === 'string'
-      || (pos.pendingEntryOrders && pos.pendingEntryOrders.length > 0)
-      || (pos.pendingLadderOrders && pos.pendingLadderOrders.length > 0)
-      || pos.ladderActive
-      || (pos.orphanGate && pos.orphanGate.orders && Object.keys(pos.orphanGate.orders).length > 0)
-      || completedMergeTpOrders.size > 0
-      || pos.pendingCycleResetFor
-      || (pos.lifecycle && pos.lifecycle !== LIFECYCLE.ACTIVE)
-      || (pos.depositedCapital ?? 0) > 0
-      || (pos.initialCapital ?? 0) > 0
-      || pos.engineStartTime != null
-      || pos.drawdownGuard != null
-      || pos.scalingDisabled
-      || pos.macroRegime != null
-      || (pos._saveVersion ?? 0) > 0
-    );
-    if (!hasMeaningfulState) {
-      logger.info(`ℹ️ [${exchange}] No saved live state or empty position`);
-      // Still restore optimizer states even if no position
-      if (savedState.tpOptimizer) {
-        tpOptimizer.importState(savedState.tpOptimizer);
-      }
-      if (savedState.sizeOptimizer) {
-        sizeOptimizer.importState(savedState.sizeOptimizer);
-      }
+    if (!fs.existsSync(getRegimeStateFile(exchange, pair))) {
+      logger.info(`ℹ️ [${exchange}] No saved live state`);
       return false;
     }
 

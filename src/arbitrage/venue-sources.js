@@ -189,8 +189,15 @@ const createVenueSources = (deps = {}) => ({
   kraken: createKrakenSource(deps),
 });
 
+/** Stablecoins the reference service lacks, by the currency each one tracks. */
+const PEGGED_CURRENCIES = new Map([
+  ...['USDC', 'USDT', 'GUSD', 'PYUSD', 'RLUSD', 'USDG', 'DAI'].map((coin) => /** @type {[string, string]} */ ([coin, 'USD'])),
+  ['EURC', 'EUR'],
+]);
+
 /**
  * Reference FX (ECB rates via frankfurter.app): home currency per 1 unit.
+ * A stablecoin home currency uses its pegged currency's rates at 1:1.
  * Indicative only; used when a venue has no market to convert a quote
  * currency, and to show when a venue's own FX market is the broken leg.
  * @param {string} home
@@ -198,7 +205,12 @@ const createVenueSources = (deps = {}) => ({
  * @returns {Promise<Record<string, number>>}
  */
 const fetchReferenceFx = async (home, fetchJson = defaultFetchJson) => {
-  const json = await fetchJson(`https://api.frankfurter.app/latest?from=${encodeURIComponent(home)}`);
+  const base = PEGGED_CURRENCIES.get(home) || home;
+  const json = await fetchJson(`https://api.frankfurter.app/latest?from=${encodeURIComponent(base)}`).catch((err) => {
+    // The service answers 404 for a currency the ECB publishes no rate for.
+    if (err.status === 404) throw new Error(`no reference rates for ${home}`);
+    throw err;
+  });
   const rates = json?.rates;
   if (!rates || typeof rates !== 'object') throw new Error('Reference FX: unexpected response');
   /** @type {Record<string, number>} */
@@ -207,6 +219,8 @@ const fetchReferenceFx = async (home, fetchJson = defaultFetchJson) => {
     const value = Number(perHome);
     if (Number.isFinite(value) && value > 0) homePerUnit[ccy.toUpperCase()] = 1 / value;
   }
+  // The service leaves the requested currency out of its own answer.
+  if (base !== home) homePerUnit[base] = 1;
   return homePerUnit;
 };
 

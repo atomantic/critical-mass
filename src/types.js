@@ -354,7 +354,6 @@
  * @property {number} [lastHourlySummaryEventAt]
  * @property {string[]} [appliedSellCorrections]
  * @property {{orders: Record<string, import('./storage/orphan-gate').GateEntry>}} [orphanGate] - Persisted orphan orders held for reconciliation
- * @property {number} [_saveVersion] - Version acknowledged after a committed state write
  * @property {'active'|'draining'|'closed'} [lifecycle]
  * @property {number|null} [lifecycleChangedAt]
  * @property {string|null} [lifecycleReason]

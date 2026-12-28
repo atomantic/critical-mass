@@ -235,6 +235,9 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger, le
     });
   }
 
+  // The save counter is retired: nothing reads it.
+  delete position._saveVersion;
+
   // Migrate legacy core+satellite state to celestial bodies if needed
   if (!position.celestialBodies || position.celestialBodies.length === 0) {
     const hasCorePosition = position.totalAsset > 0 && position.totalCostBasis > 0;

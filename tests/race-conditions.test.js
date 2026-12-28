@@ -198,7 +198,7 @@ describe('Race 1: per-body TP placements stay serialized under a slow exchange',
 // ============================================================================
 // Race 2: State File Corruption
 // ============================================================================
-describe('Race 2: Atomic writes and version locking', () => {
+describe('Race 2: Atomic writes', () => {
   let tmpDir;
 
   beforeEach(() => {
@@ -255,38 +255,5 @@ describe('Race 2: Atomic writes and version locking', () => {
     const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     assert.equal(data.version, 2);
     assert.deepEqual(fs.readdirSync(tmpDir).filter(name => name.endsWith('.tmp')), []);
-  });
-
-  it('saveFundRegimeState increments _saveVersion on each save', () => {
-    const { saveFundRegimeState, getRegimeStateFile } = require('../src/regime/regime-state-store');
-
-    // Use a test exchange to avoid touching real state
-    const testExchange = 'test-race2-version';
-    const testPair = 'BTC-USD';
-    const stateFile = getRegimeStateFile(testExchange, testPair);
-    const dir = path.dirname(stateFile);
-
-    // Ensure directory exists
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    // Save twice
-    const position = { ...require('../src/regime/regime-state-store').createInitialRegimePositionState(), totalAsset: 0.1, totalCostBasis: 10000, celestialBodies: [] };
-    const regime = require('../src/regime/regime-state-store').createInitialRegimeState();
-
-    try {
-      saveFundRegimeState(testExchange, testPair, { position, regime });
-      const data1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      const v1 = data1.position._saveVersion;
-
-      saveFundRegimeState(testExchange, testPair, { position, regime });
-      const data2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      const v2 = data2.position._saveVersion;
-
-      assert.ok(v2 > v1, `Version should increment: ${v2} > ${v1}`);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
