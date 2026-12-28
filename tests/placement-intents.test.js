@@ -169,6 +169,39 @@ describe('placement intent store', () => {
     const blocking = placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR);
     assert.equal(blocking.length, 1, 'an unreadable file must block placements, never wave them through');
     assert.equal(blocking[0].id, 'unreadable-intent-file');
+
+    const fixedNow = 1_700_000_000_000;
+    const described = placementIntents.describePlacementIntents(EXCHANGE, PAIR, fixedNow);
+    assert.equal(described.length, 1);
+    const {
+      ageMs,
+      needsAttention,
+      recoveryHint,
+      createdAt: describedCreatedAt,
+      updatedAt: describedUpdatedAt,
+      ...describedCore
+    } = described[0];
+    const {
+      createdAt: blockingCreatedAt,
+      updatedAt: blockingUpdatedAt,
+      ...blockingCore
+    } = blocking[0];
+
+    assert.deepEqual(describedCore, blockingCore, 'blocking and diagnostic unreadable rows must share core fields');
+    assert.equal(typeof blockingCreatedAt, 'number');
+    assert.equal(blockingUpdatedAt, blockingCreatedAt);
+    assert.equal(describedCreatedAt, fixedNow);
+    assert.equal(describedUpdatedAt, fixedNow);
+    assert.equal(ageMs, 0);
+    assert.equal(needsAttention, true);
+    assert.match(recoveryHint, /placement-intents\.json/);
+
+    // Omitted pair must normalize to null (not undefined) in both callers.
+    const defaultFile = placementIntents.getPlacementIntentsFile(EXCHANGE);
+    fs.mkdirSync(path.dirname(defaultFile), { recursive: true });
+    fs.writeFileSync(defaultFile, '{ not json');
+    assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE)[0].pair, null);
+    assert.equal(placementIntents.describePlacementIntents(EXCHANGE, undefined, fixedNow)[0].pair, null);
   });
 
   it('annotates unresolved intents for the operator with a recovery instruction', async () => {
