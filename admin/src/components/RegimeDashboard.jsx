@@ -150,8 +150,9 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const quoteCurrency = getQuoteCurrency(config?.productId || pair)
 
   const legacyDcaCounts = !loading && isRunning === false && dcaState ? countLegacyDcaRecords(dcaState) : null
-  const legacyDcaPanelActive = !loading && isRunning === false && Boolean(dcaStateError || hasLegacyDcaRecords(legacyDcaCounts))
-  const activeLegacyFundKey = legacyDcaPanelActive && exchange && (pair || config?.productId)
+  const legacyDcaHasRecords = !loading && isRunning === false && hasLegacyDcaRecords(legacyDcaCounts)
+  const legacyDcaPanelActive = !loading && isRunning === false && Boolean(dcaStateError || legacyDcaHasRecords)
+  const activeLegacyFundKey = legacyDcaHasRecords && exchange && (pair || config?.productId)
     ? `${String(exchange).toLowerCase()}/${pair || config?.productId}`
     : null
   useReportActiveLegacyDcaFund(activeLegacyFundKey)

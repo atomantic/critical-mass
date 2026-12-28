@@ -10,7 +10,7 @@ import AddFundModal from '../src/components/AddFundModal'
 import UpDipHeld from '../src/components/updown/UpDipHeld'
 import { BrowserRouter } from '../src/lib/router'
 import { describeMutationFailure } from '../src/utils/apiClient'
-import { tradeEventToToast, isBackgroundSystemError } from '../src/utils/tradeEventToToast.mjs'
+import { tradeEventToToast, isBackgroundSystemSnapshotError } from '../src/utils/tradeEventToToast.mjs'
 import { partitionBanners, BANNER_PRIORITY } from '../src/utils/bannerPriority.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -125,6 +125,71 @@ describe('shared banner priority stack and LegacyDca deduplication', () => {
     fireEvent.click(screen.getByRole('button', { name: /Show fewer/i }))
     expect(screen.queryByText('Engine Stopped')).toBeNull()
   })
+
+  it('keeps gateway LegacyDcaBanner inventory visible when LegacyDcaPanel is in local retry-only error state', async () => {
+    mockApi([
+      'GET /api/exchanges',
+      'GET /api/sentinel/status',
+      'GET /api/legacy-dca',
+      'GET /api/presets/aggressiveness',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+    ], async (url) => {
+      if (url === '/api/exchanges') {
+        return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+      }
+      if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+      if (url === '/api/legacy-dca') {
+        return jsonReply({
+          success: true,
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USDC', orders: 2, sells: 0, pendingBuy: 0, placements: 0 }],
+          simpleDcaEnabled: false,
+        })
+      }
+      if (url.includes('/presets/aggressiveness')) return jsonReply({ presets: {} })
+      if (url.includes('/regime/status')) {
+        return jsonReply({
+          status: {
+            isRunning: false,
+            health: { mode: 'ACTIVE' },
+            regime: { mode: 'HARVEST' },
+            market: { lastPrice: 64000 },
+            position: { cycleBuys: 0, totalAsset: 0.1, totalCostBasis: 5000 },
+            risk: { isDrawdownPaused: false },
+            pendingOrders: [],
+            lifecycle: { lifecycle: 'active' },
+          },
+        })
+      }
+      if (url.includes('/regime/config')) {
+        return jsonReply({ config: { productId: 'BTC-USDC', maxCycleBuys: 5 } })
+      }
+      if (url.includes('/regime/fills/cycles')) {
+        return jsonReply({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      }
+      if (url.includes('/api/coinbase/state')) {
+        return jsonReply({ error: 'IPC not connected (coinbase)' }, 503)
+      }
+      return jsonReply({})
+    })
+
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    // Local LegacyDcaPanel shows the retry error (Engine Stopped + LegacyDcaPanel in top 2, LegacyDcaBanner in overflow)
+    await screen.findByText(/Could not check for DCA orders to upgrade/)
+    const toggle = await screen.findByRole('button', { name: /Show all/i })
+    fireEvent.click(toggle)
+
+    // Gateway-known inventory in LegacyDcaBanner is NOT suppressed by the local retry-only panel
+    expect(screen.getByText(/2 order records/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'coinbase/BTC-USDC' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Convert DCA' })).toBeNull()
+  })
 })
 
 describe('regime banners use StatusAlert ARIA roles and progressive disclosure', () => {
@@ -186,17 +251,64 @@ describe('standardized operator error formatting', () => {
 })
 
 describe('background system snapshot error scoping', () => {
-  it('maps system error events to non-sticky warnings with formatted text', () => {
-    const event = { type: 'error', exchange: 'system', message: 'IPC not connected (coinbase)' }
-    expect(isBackgroundSystemError(event)).toBe(true)
-    const toast = tradeEventToToast(event)
-    expect(toast.type).toBe('warning')
-    expect(toast.sticky).toBe(false)
-    expect(toast.message).toContain('Coinbase engine is offline')
-    expect(toast.message).not.toContain('IPC not connected')
+  it('positively identifies fund-state snapshot errors and keeps non-snapshot system errors as persistent errors', () => {
+    const snapshotEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Fund-state snapshot failed 1 time(s): IPC not connected (coinbase). Next retry in 5 min.',
+      data: { kind: 'fundState', failures: 1, error: 'IPC not connected (coinbase)' },
+    }
+    expect(isBackgroundSystemSnapshotError(snapshotEvent)).toBe(true)
+    const snapshotToast = tradeEventToToast(snapshotEvent)
+    expect(snapshotToast.type).toBe('warning')
+    expect(snapshotToast.sticky).toBe(false)
+    expect(snapshotToast.message).toContain('Coinbase engine is offline')
+    expect(snapshotToast.message).not.toContain('IPC not connected')
+
+    // Message-only fallback still matches an explicit fund-state snapshot error
+    const messageOnlySnapshot = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Fund-state snapshot failed: IPC not connected (coinbase)',
+    }
+    expect(isBackgroundSystemSnapshotError(messageOnlySnapshot)).toBe(true)
+
+    // Scheduled full archive backup failure (data.kind === 'archive') is NOT downgraded to a snapshot warning
+    const archiveEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'disk full' },
+    }
+    expect(isBackgroundSystemSnapshotError(archiveEvent)).toBe(false)
+    const archiveToast = tradeEventToToast(archiveEvent)
+    expect(archiveToast.type).toBe('error')
+    expect(archiveToast.title).toBe('[system] Error')
+    expect(archiveToast.sticky).not.toBe(false)
+
+    // Explicit non-snapshot kind wins even if the error text mentions "fund-state snapshot"
+    const archiveMentioningSnapshot = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): waiting on fund-state snapshot lock',
+      data: { kind: 'archive', failures: 1 },
+    }
+    expect(isBackgroundSystemSnapshotError(archiveMentioningSnapshot)).toBe(false)
+
+    // Generic [system] error without snapshot metadata or label stays a standard error toast
+    const genericSystemEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'IPC not connected (coinbase)',
+    }
+    expect(isBackgroundSystemSnapshotError(genericSystemEvent)).toBe(false)
+    const genericToast = tradeEventToToast(genericSystemEvent)
+    expect(genericToast.type).toBe('error')
+    expect(genericToast.title).toBe('[system] Error')
+    expect(genericToast.message).toContain('Coinbase engine is offline')
   })
 
-  it('does not pin a persistent error toast over /arbitrage when a [system] snapshot error arrives', async () => {
+  it('routes [system] fund-state snapshot errors to header status on /arbitrage while keeping non-snapshot system errors as toasts', async () => {
     mockApi([
       'GET /api/exchanges',
       'GET /api/sentinel/status',
@@ -222,11 +334,12 @@ describe('background system snapshot error scoping', () => {
       socket.emit('trade:event', {
         type: 'error',
         exchange: 'system',
-        message: 'Fund-state snapshot failed: IPC not connected (coinbase)',
+        message: 'Fund-state snapshot failed 1 time(s): IPC not connected (coinbase). Next retry in 5 min.',
+        data: { kind: 'fundState', failures: 1, error: 'IPC not connected (coinbase)' },
       })
     })
 
-    // No toast is pinned over /arbitrage
+    // No toast is pinned over /arbitrage for a fund-state snapshot error
     const toastStack = screen.getByTestId('toast-stack')
     expect(within(toastStack).queryByRole('alert')).toBeNull()
 
@@ -234,6 +347,19 @@ describe('background system snapshot error scoping', () => {
     const indicator = await screen.findByTestId('background-warning-indicator')
     expect(indicator.getAttribute('role')).toBe('status')
     expect(indicator.textContent).toContain('Fund-state snapshot failed')
+
+    // A non-snapshot [system] error (e.g. scheduled full backup archive failure) STILL raises a persistent error toast
+    act(() => {
+      socket.emit('trade:event', {
+        type: 'error',
+        exchange: 'system',
+        message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
+        data: { kind: 'archive', failures: 1, error: 'disk full' },
+      })
+    })
+    const alertToast = await within(toastStack).findByRole('alert')
+    expect(alertToast.textContent).toContain('[system] Error')
+    expect(alertToast.textContent).toContain('Scheduled backup failed')
   })
 
   it('shows an auto-dismissing warning toast on a fund route for a [system] snapshot error', async () => {
@@ -271,19 +397,20 @@ describe('background system snapshot error scoping', () => {
       socket.emit('trade:event', {
         type: 'error',
         exchange: 'system',
-        message: 'Snapshot retry scheduled',
+        message: 'Fund-state snapshot failed 1 time(s): Snapshot retry scheduled',
+        data: { kind: 'fundState', failures: 1, error: 'Snapshot retry scheduled' },
       })
     })
 
     const toastStack = screen.getByTestId('toast-stack')
-    expect(within(toastStack).getByText('Snapshot retry scheduled')).toBeTruthy()
+    expect(within(toastStack).getByText(/Snapshot retry scheduled/)).toBeTruthy()
 
     // Auto-dismisses after 5s (not persistent)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5500)
     })
     await waitFor(() => {
-      expect(within(toastStack).queryByText('Snapshot retry scheduled')).toBeNull()
+      expect(within(toastStack).queryByText(/Snapshot retry scheduled/)).toBeNull()
     })
   })
 })

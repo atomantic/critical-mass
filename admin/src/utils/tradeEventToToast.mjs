@@ -12,13 +12,18 @@ export const TOAST_TRADE_EVENT_TYPES = new Set([
   'error',
 ])
 
-export function isBackgroundSystemError(event) {
-  return event?.type === 'error' && String(event?.exchange || '').trim().toLowerCase() === 'system'
+export function isBackgroundSystemSnapshotError(event) {
+  if (event?.type !== 'error') return false
+  if (String(event?.exchange || '').trim().toLowerCase() !== 'system') return false
+  const kind = String(event?.data?.kind || '').trim().toLowerCase()
+  if (kind) return kind === 'fundstate'
+  const message = String(event?.message || '')
+  return /\bfund[- ]state snapshot\b/i.test(message)
 }
 
 // Map trade event types to toast types
 export function tradeEventToToast(event) {
-  if (isBackgroundSystemError(event)) {
+  if (isBackgroundSystemSnapshotError(event)) {
     return {
       type: 'warning',
       title: 'Background snapshot warning',

@@ -28,7 +28,7 @@ import { BannerStackProvider, BannerStackSlot } from './components/ui/BannerStac
 import { useRegisterBanners } from './components/ui/bannerStackStore'
 import { BANNER_PRIORITY } from './utils/bannerPriority.mjs'
 import { useToast } from './components/useToast'
-import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemError } from './utils/tradeEventToToast.mjs'
+import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemSnapshotError } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 
@@ -119,7 +119,7 @@ function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   const onEvent = useCallback((event) => {
     if (!TOAST_TRADE_EVENT_TYPES.has(event.type)) return
     const toast = tradeEventToToast(event)
-    if (isBackgroundSystemError(event)) {
+    if (isBackgroundSystemSnapshotError(event)) {
       if (isFundRoute) addToast(toast)
       else onBackgroundWarning?.(toast.message || toast.title)
       return
