@@ -116,6 +116,7 @@ describe('applyExpiry', () => {
     assert.equal(applyExpiry({ expiresIn: '1.5h' }, now).expiryMs, undefined);
     assert.equal(applyExpiry({ expiresIn: '-2h' }, now).expiryMs, undefined);
     assert.equal(applyExpiry({ expiresIn: '1h or 2h' }, now).expiryMs, undefined);
+    assert.equal(applyExpiry({ expiresIn: '1h or 30m' }, now).expiryMs, undefined);
     assert.equal(applyExpiry({ expiresIn: 'in 1.5h 20m' }, now).expiryMs, undefined);
     assert.equal(applyExpiry({ expiresIn: 'soon' }, now).expiryMs, undefined);
   });

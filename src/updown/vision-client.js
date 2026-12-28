@@ -256,7 +256,7 @@ const applyExpiry = (extracted, now = Date.now()) => {
     // such as "28 Dec" from reading as 28 days. Any decimal or signed number
     // makes the whole text unreadable, so "20m" is not taken from "1.5h 20m".
     const text = extracted.expiresIn;
-    // A unit that appears twice ("1h or 2h") is ambiguous, so nothing is read.
+    // A unit that appears twice ("1h 2h") is ambiguous, so nothing is read.
     let repeated = false;
     const readUnit = pattern => {
       const matches = [...text.matchAll(pattern)];
@@ -266,8 +266,8 @@ const applyExpiry = (extracted, now = Date.now()) => {
     const days = readUnit(/(\d+)\s*(?:days?|d)(?![a-z])/gi);
     const hours = readUnit(/(\d+)\s*(?:hours?|hrs?|h)(?![a-z])/gi);
     const minutes = readUnit(/(\d+)\s*(?:minutes?|mins?|m)(?![a-z])/gi);
-    const hasFractionOrSign = /\.\d|[+-]\s*\d/.test(text);
-    if (!hasFractionOrSign && !repeated && (days !== null || hours !== null || minutes !== null)) {
+    const hasFractionSignOrChoice = /\.\d|[+-]\s*\d|\bor\b/i.test(text);
+    if (!hasFractionSignOrChoice && !repeated && (days !== null || hours !== null || minutes !== null)) {
       const expiryMs = now + (days ?? 0) * 86400000 + (hours ?? 0) * 3600000 + (minutes ?? 0) * 60000;
       const expiryDate = new Date(expiryMs);
       if (Number.isFinite(expiryMs) && Number.isFinite(expiryDate.getTime())) {
