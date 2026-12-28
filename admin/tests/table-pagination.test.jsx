@@ -48,8 +48,8 @@ describe('useTablePagination', () => {
       visibleRows: ['a', 'b'],
     })
     expect(screen.getByText('Rows 1 to 2 of 5')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Previous' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Next' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Previous' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Next' }).getAttribute('aria-disabled')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(JSON.parse(screen.getByTestId('state').textContent)).toEqual({
@@ -70,7 +70,7 @@ describe('useTablePagination', () => {
       visibleRows: ['e'],
     })
     expect(screen.getByText('Rows 5 to 5 of 5')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Next' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Next' }).getAttribute('aria-disabled')).toBe('true')
 
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
     expect(JSON.parse(screen.getByTestId('state').textContent).safePage).toBe(1)

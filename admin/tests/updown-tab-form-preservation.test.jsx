@@ -154,7 +154,7 @@ it('preserves ContractSetup in-flight save guard and confirmed revision state ac
   expect(putCalls).toHaveLength(1)
   expect(putCalls[0].target).toBe(123456)
   const saveButton = screen.getByRole('button', { name: 'Save Contract' })
-  expect(saveButton.disabled).toBe(true)
+  expect(saveButton.getAttribute('aria-disabled')).toBe('true')
   expect(saveButton.getAttribute('aria-busy')).toBe('true')
   expect(screen.getByRole('button', { name: 'Discard' }).disabled).toBe(true)
 
@@ -163,7 +163,7 @@ it('preserves ContractSetup in-flight save guard and confirmed revision state ac
   fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
 
   const savingButton = screen.getByRole('button', { name: 'Save Contract' })
-  expect(savingButton.disabled).toBe(true)
+  expect(savingButton.getAttribute('aria-disabled')).toBe('true')
   expect(savingButton.getAttribute('aria-busy')).toBe('true')
   expect(screen.getByRole('button', { name: 'Discard' }).disabled).toBe(true)
   fireEvent.click(savingButton)

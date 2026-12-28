@@ -463,7 +463,7 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     // Click Stop on BTC-USDC -> button disables while in flight, preventing duplicate POSTs
     const btcStopBtn = within(btcCard).getByRole('button', { name: 'Stop' })
     fireEvent.click(btcStopBtn)
-    expect(btcStopBtn.disabled).toBe(true)
+    expect(btcStopBtn.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(btcStopBtn)
     expect(postCalls.filter((u) => u.includes('/coinbase/regime/stop'))).toHaveLength(1)
 

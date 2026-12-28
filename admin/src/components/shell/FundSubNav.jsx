@@ -109,7 +109,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
               className="font-medium"
               onClick={requestRemove}
               loading={pendingAction === 'remove'}
-              disabled={pendingAction !== null}
+              disabled={pendingAction !== null && pendingAction !== 'remove'}
             >
               Remove fund
             </Button>

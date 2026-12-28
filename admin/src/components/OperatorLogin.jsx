@@ -19,6 +19,7 @@ export default function OperatorLogin({ children }) {
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const rejectedFieldRef = useRef(null)
   const sessionProbeRef = useRef(null)
   // True while this component holds realtime paused. A probe that finds the
   // session still valid must resume it, or live updates stop until a reload.
@@ -75,6 +76,18 @@ export default function OperatorLogin({ children }) {
     checkSession()
   }, [])
 
+  // Put focus on a rejected field once its error has rendered, so a correction
+  // can be typed at once even when the submit button was clicked. Focus that
+  // the operator moved to another field stays there.
+  useEffect(() => {
+    const id = rejectedFieldRef.current
+    if (!id) return
+    rejectedFieldRef.current = null
+    const active = document.activeElement
+    if (active && active !== document.body && active.type !== 'submit') return
+    document.getElementById(id)?.focus()
+  }, [fieldErrors])
+
   const clearFieldErrors = (...keys) => {
     setFieldErrors(prev => {
       if (!keys.some(key => prev[key])) return prev
@@ -116,12 +129,16 @@ export default function OperatorLogin({ children }) {
           ? 'That password was not accepted.'
           : `Sign-in failed (HTTP ${result.status}).`
       const message = result.data?.error || fallback
+      const rejectField = (field, id) => {
+        rejectedFieldRef.current = id
+        setFieldErrors({ [field]: message })
+      }
       if (!bootstrapRequired && result.status === 401) {
-        setFieldErrors({ password: message })
+        rejectField('password', 'operator-password')
       } else if (bootstrapRequired && bootstrapSecretRequired && (result.status === 401 || result.status === 403)) {
-        setFieldErrors({ bootstrapSecret: message })
+        rejectField('bootstrapSecret', 'operator-bootstrap-secret')
       } else if (bootstrapRequired && result.status === 400) {
-        setFieldErrors({ password: message })
+        rejectField('password', 'operator-password')
       } else {
         setError(message)
       }
@@ -215,7 +232,7 @@ export default function OperatorLogin({ children }) {
             errorRole="alert"
             required
             autoFocus
-            disabled={submitting}
+            readOnly={submitting}
           />
         )}
         <FormInput
@@ -235,7 +252,7 @@ export default function OperatorLogin({ children }) {
           minLength={bootstrapRequired ? 8 : undefined}
           required
           autoFocus={!bootstrapSecretRequired}
-          disabled={submitting}
+          readOnly={submitting}
         />
         {bootstrapRequired && (
           <FormInput
@@ -254,12 +271,12 @@ export default function OperatorLogin({ children }) {
             errorRole="alert"
             minLength={8}
             required
-            disabled={submitting}
+            readOnly={submitting}
           />
         )}
         {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
-        <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" disabled={submitting}>
-          {submitting ? (bootstrapRequired ? 'Creating password…' : 'Signing in…') : (bootstrapRequired ? 'Create operator password' : 'Sign in')}
+        <Button type="submit" variant="primary" size="md" className="mt-6 w-full font-medium" loading={submitting} loadingLabel={bootstrapRequired ? 'Creating password…' : 'Signing in…'}>
+          {bootstrapRequired ? 'Create operator password' : 'Sign in'}
         </Button>
       </form>
     </main>

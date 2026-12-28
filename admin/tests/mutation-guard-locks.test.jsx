@@ -171,7 +171,7 @@ describe('ConfirmDialog internal synchronous ref guard', () => {
     fireEvent.click(confirmButton)
 
     expect(onConfirm).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: 'Working…' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Working…' }).getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
 
     await act(async () => {

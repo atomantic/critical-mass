@@ -47,7 +47,7 @@ for (const c of cases) {
     render(<FundLifecycleDialogs {...props({ openDialog: c.dialog, pendingAction: c.dialog })} />)
     const dialog = screen.getByRole('dialog', { name: c.title })
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
-    expect(within(dialog).getByRole('button', { name: c.busyLabel }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: c.busyLabel }).getAttribute('aria-disabled')).toBe('true')
     const cancel = new Event('cancel', { cancelable: true })
     dialog.dispatchEvent(cancel)
     expect(cancel.defaultPrevented).toBe(true)
@@ -142,7 +142,7 @@ it.each([
     </BrowserRouter>,
   )
   const button = screen.getByRole('button', { name: label, exact: true })
-  expect(button.disabled).toBe(true)
+  expect(button.getAttribute('aria-disabled')).toBe('true')
   expect(button.getAttribute('aria-busy')).toBe('true')
   expect(screen.queryByRole('button', { name: '...', exact: true })).toBeNull()
 })

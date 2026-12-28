@@ -52,7 +52,8 @@ export function TablePaginationNav({
         variant="secondary"
         size="xs"
         className={FOCUS_RING}
-        disabled={page === 0}
+        // aria-disabled, not disabled: arriving on the first page keeps focus here.
+        aria-disabled={page === 0 || undefined}
         onClick={() => setPage(page - 1)}
       >
         Previous
@@ -63,7 +64,7 @@ export function TablePaginationNav({
         variant="secondary"
         size="xs"
         className={FOCUS_RING}
-        disabled={page >= pageCount - 1}
+        aria-disabled={page >= pageCount - 1 || undefined}
         onClick={() => setPage(page + 1)}
       >
         Next

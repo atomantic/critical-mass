@@ -51,7 +51,7 @@ describe('GatewayAccess', () => {
     const signOut = screen.getByRole('button', { name: 'Sign out' })
     fireEvent.click(signOut)
 
-    expect(signOut.disabled).toBe(true)
+    expect(signOut.getAttribute('aria-disabled')).toBe('true')
     expect(signOut.getAttribute('aria-busy')).toBe('true')
     fireEvent.click(signOut)
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -59,7 +59,7 @@ describe('GatewayAccess', () => {
     pendingSignOut.resolve(Response.json({ error: 'Session store unavailable' }, { status: 503 }))
     expect((await screen.findByRole('alert')).textContent).toContain('Session store unavailable')
     await waitFor(() => {
-      expect(signOut.disabled).toBe(false)
+      expect(signOut.getAttribute('aria-disabled')).toBeNull()
       expect(signOut.getAttribute('aria-busy')).toBeNull()
     })
   })
@@ -94,7 +94,7 @@ describe('gateway restart confirmation', () => {
     expect(requestRestart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ method: 'POST' }))
     const pending = within(dialog).getByRole('button', { name: 'Restarting...' })
     const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
-    expect(pending.disabled).toBe(true)
+    expect(pending.getAttribute('aria-disabled')).toBe('true')
     expect(cancel.disabled).toBe(true)
     fireEvent.click(pending)
     fireEvent.click(dialog)

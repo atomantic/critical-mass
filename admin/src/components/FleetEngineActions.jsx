@@ -27,7 +27,7 @@ const FleetEngineActions = memo(function FleetEngineActions({
           variant="success"
           size="xs"
           loading={pendingAction === 'reactivate'}
-          disabled={busy}
+          disabled={busy && pendingAction !== 'reactivate'}
           onClick={() => onAction(fundKey, exchange, pair, 'reactivate')}
           title={
             isRunning
@@ -45,7 +45,7 @@ const FleetEngineActions = memo(function FleetEngineActions({
           variant="soft-danger"
           size="xs"
           loading={pendingAction === 'stop'}
-          disabled={busy}
+          disabled={busy && pendingAction !== 'stop'}
           onClick={() => onAction(fundKey, exchange, pair, 'stop')}
           title="Stop the regime engine for this fund"
           className="font-medium"
@@ -58,7 +58,7 @@ const FleetEngineActions = memo(function FleetEngineActions({
           variant="success"
           size="xs"
           loading={pendingAction === 'start'}
-          disabled={busy}
+          disabled={busy && pendingAction !== 'start'}
           onClick={() => onAction(fundKey, exchange, pair, 'start')}
           title={
             lifecycle === 'draining'

@@ -8,7 +8,8 @@ import ModalDialog from './ModalDialog'
 // the pending (`busy`) and failure (`error`) state, and the dialog is mounted
 // only while open (ModalDialog's mount-once contract).
 //
-// - `busy` disables Cancel and Confirm, swaps the Confirm label for `busyLabel`,
+// - `busy` disables Cancel, marks Confirm busy (it keeps focus and ignores
+//   activation), swaps the Confirm label for `busyLabel`,
 //   and makes Escape / backdrop dismissal a no-op (`dismissible={!busy}`).
 // - Cancel is the initial focus target; put inputs in `children` only when the
 //   default focus on Cancel is still right (a dialog that must focus an input
@@ -64,8 +65,8 @@ export default function ConfirmDialog({
         <Button variant={cancelVariant} touchTarget={touchTarget} className={buttonClassName} onClick={onClose} disabled={isConfirming} data-dialog-initial-focus>
           {cancelLabel}
         </Button>
-        <Button variant={confirmVariant ?? VARIANT_BUTTON[variant] ?? 'destructive'} touchTarget={touchTarget} className={buttonClassName} onClick={handleConfirm} disabled={isConfirming || confirmDisabled}>
-          {isConfirming ? (busyLabel ?? confirmLabel) : confirmLabel}
+        <Button variant={confirmVariant ?? VARIANT_BUTTON[variant] ?? 'destructive'} touchTarget={touchTarget} className={buttonClassName} onClick={handleConfirm} loading={isConfirming} loadingLabel={busyLabel ?? confirmLabel} disabled={confirmDisabled && !isConfirming}>
+          {confirmLabel}
         </Button>
         {extraActions}
       </div>

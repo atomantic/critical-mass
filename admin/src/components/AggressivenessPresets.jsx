@@ -90,16 +90,17 @@ export default function AggressivenessPresets() {
                 )
               })}
             </div>
-            <SaveBar
-              className="mt-4 pt-4 border-t border-gray-700 justify-end"
-              dirty={presetsDirty}
-              saving={savingPresets}
-              showDiscard={presetsDirty}
-              onSave={submitPresets}
-              onDiscard={resetPresets}
-              saveLabel="Save Presets"
-            />
           </fieldset>
+          {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
+          <SaveBar
+            className="mt-4 pt-4 border-t border-gray-700 justify-end"
+            dirty={presetsDirty}
+            saving={savingPresets}
+            showDiscard={presetsDirty}
+            onSave={submitPresets}
+            onDiscard={resetPresets}
+            saveLabel="Save Presets"
+          />
           </SectionCard>
         )}
       </Card>

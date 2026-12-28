@@ -65,18 +65,33 @@ export default function Button({
   type = 'button',
   touchTarget = 'responsive',
   loading = false,
+  // A pending label shown instead of the spinner while `loading`.
+  loadingLabel,
   disabled = false,
   className = '',
   children,
+  onClick,
+  'aria-disabled': ariaDisabled,
   ...rest
 }) {
+  // A busy button stays focusable: a native `disabled` would drop keyboard focus
+  // to <body>. It is announced as disabled and ignores activation instead.
+  const busy = loading && !disabled
+  const inert = busy || ariaDisabled === true || ariaDisabled === 'true'
+  // preventDefault also blocks implicit form submission through a submit button.
+  const ignoreClick = event => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  const showSpinner = loading && loadingLabel == null
   // In-sentence actions must keep the line's natural height and flow.
   const isInlineText = size === 'inline' && touchTarget !== 'always'
   const classes = [
     isInlineText
       ? 'inline rounded-sm transition-colors disabled:cursor-not-allowed'
       : 'min-h-11 min-w-11 inline-flex items-center justify-center rounded-sm transition-colors disabled:cursor-not-allowed',
-    loading ? 'relative' : '',
+    'aria-disabled:opacity-50 aria-disabled:cursor-not-allowed',
+    showSpinner ? 'relative' : '',
     // Selected state must not rely on fill colour alone (WCAG 1.4.1). The inset
     // ring sits inside the button, so it stays distinct from the focus outline.
     'aria-pressed:ring-2 aria-pressed:ring-inset aria-pressed:ring-current',
@@ -88,12 +103,15 @@ export default function Button({
   return (
     <button
       type={type}
-      disabled={disabled || loading}
+      disabled={disabled}
+      aria-disabled={busy ? 'true' : ariaDisabled}
       aria-busy={loading ? 'true' : undefined}
       className={classes}
       {...rest}
+      onClick={inert ? ignoreClick : onClick}
+      onClickCapture={inert ? undefined : rest.onClickCapture}
     >
-      {loading ? (
+      {showSpinner ? (
         <>
           <span className="opacity-0 inline-flex items-center justify-center gap-[inherit]">
             {children}
@@ -109,7 +127,7 @@ export default function Button({
             </svg>
           </span>
         </>
-      ) : children}
+      ) : loading ? loadingLabel : children}
     </button>
   )
 }

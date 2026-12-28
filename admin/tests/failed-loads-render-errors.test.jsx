@@ -118,7 +118,7 @@ it('AI Providers disables Load Samples while a sample read is in flight instead 
   render(<AIProviders />)
   const load = await screen.findByRole('button', { name: 'Load Samples' })
   fireEvent.click(load)
-  expect(load.disabled).toBe(true)
+  expect(load.getAttribute('aria-disabled')).toBe('true')
   expect(load.getAttribute('aria-busy')).toBe('true')
   fireEvent.click(load)
   expect(samples).toHaveLength(1)

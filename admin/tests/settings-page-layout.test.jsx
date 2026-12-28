@@ -105,7 +105,7 @@ describe('SettingsPageLayout', () => {
     )
 
     const saveBtn = screen.getByRole('button', { name: 'Save Changes' })
-    expect(saveBtn.disabled).toBe(true)
+    expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
     expect(saveBtn.getAttribute('aria-busy')).toBe('true')
     expect(saveBtn.parentElement.className).toContain('ml-auto')
   })
@@ -125,7 +125,7 @@ describe('SaveBar loading state', () => {
 
     expect(screen.queryByRole('button', { name: 'Saving...' })).toBeNull()
     const saveBtn = screen.getByRole('button', { name: 'Save Settings' })
-    expect(saveBtn.disabled).toBe(true)
+    expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
     expect(saveBtn.getAttribute('aria-busy')).toBe('true')
     expect(screen.getByRole('button', { name: 'Discard' }).disabled).toBe(true)
   })

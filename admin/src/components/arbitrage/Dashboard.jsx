@@ -802,7 +802,7 @@ export default function ArbitrageDashboard() {
             <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
               Poll now
             </Button>
-            <Button onClick={toggleEnabled} disabled={!config || configWriting || saving} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+            <Button onClick={toggleEnabled} disabled={!toggling && (!config || configWriting || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
               {enabled ? 'Disable monitor' : 'Enable monitor'}
             </Button>
           </>}

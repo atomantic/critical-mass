@@ -89,9 +89,9 @@ describe('KeysConfig Test Connection', () => {
     await waitFor(() => expect(finishSave).toBeTypeOf('function'))
 
     for (const [label] of values) expect(inputFor(label).disabled).toBe(true)
-    expect(save.disabled).toBe(true)
+    expect(save.getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Delete Keys' }).disabled).toBe(true)
-    // React's disabled attribute is the user-facing guard; the ref also rejects
+    // The busy button ignores activation; the ref also rejects
     // same-turn re-entry before React commits the state update.
     fireEvent.click(save)
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(1)
@@ -101,7 +101,7 @@ describe('KeysConfig Test Connection', () => {
     finishSave()
     await waitFor(() => expect(finishRefresh).toBeTypeOf('function'))
     for (const [label] of values) expect(inputFor(label).disabled).toBe(true)
-    expect(saveButton().disabled).toBe(true)
+    expect(saveButton().getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Delete Keys' }).disabled).toBe(true)
     for (const [label] of values) expect(inputFor(label).value).toBe(values.find(([candidate]) => candidate === label)[1])
 

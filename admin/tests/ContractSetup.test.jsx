@@ -558,7 +558,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     expect(putCalls).toHaveLength(1)
     const savingButton = screen.getByRole('button', { name: 'Save Contract' })
     expect(savingButton.getAttribute('aria-busy')).toBe('true')
-    expect(savingButton.disabled).toBe(true)
+    expect(savingButton.getAttribute('aria-disabled')).toBe('true')
 
     // Attempt second Save while first is pending -> write guard blocks overlap
     fireEvent.click(savingButton)

@@ -250,7 +250,8 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   read.mockImplementation(url => url.includes('/config?') ? configB.promise : statusB.promise)
   fireEvent.click(screen.getByRole('button', { name: 'Retry configuration' }))
   fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
-  expect(screen.getByText('Loading configuration...')).toBeTruthy()
+  // Both retry buttons stay in place, busy, while their reads run.
+  expect(screen.getAllByRole('button', { name: 'Retrying...' })).toHaveLength(2)
   expect(saveButton().disabled).toBe(true)
   await act(async () => configB.resolve(response(config(222))))
   expect((await screen.findByLabelText('Base Size (USDC)')).value).toBe('222')
@@ -496,7 +497,7 @@ it('confirms removal once, refreshes the list, and goes to Overview even with an
     fireEvent.click(confirm)
   })
   expect(fetch.mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(1)
-  expect(within(dialog).getByRole('button', { name: 'Removing…' }).disabled).toBe(true)
+  expect(within(dialog).getByRole('button', { name: 'Removing…' }).getAttribute('aria-disabled')).toBe('true')
 
   removed = true
   await act(async () => mutation.resolve(response({ success: true, note })))
@@ -558,7 +559,7 @@ it('allows the same action on another fund while the previous request is still p
   await act(async () => stops.coinbase.resolve(response({ error: 'Coinbase stop failed' }, false)))
   expect(screen.queryByText('Failed to stop regime engine')).toBeNull()
   const pendingStop = screen.getByRole('button', { name: 'Stop', exact: true })
-  expect(pendingStop.disabled).toBe(true)
+  expect(pendingStop.getAttribute('aria-disabled')).toBe('true')
   expect(pendingStop.getAttribute('aria-busy')).toBe('true')
   await act(async () => stops.gemini.resolve(response({ success: true })))
   expect(screen.getByRole('button', { name: 'Start', exact: true })).toBeTruthy()
@@ -629,7 +630,7 @@ it('changing fund closes the open dialog and clears the pending action', async (
   mount()
   fireEvent.click(await screen.findByRole('button', { name: 'Close Fund', exact: true }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close Fund', exact: true }))
-  expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Closing...' }).disabled).toBe(true)
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Closing...' }).getAttribute('aria-disabled')).toBe('true')
 
   await switchFund('gemini')
   expect(screen.queryByRole('dialog')).toBeNull()
