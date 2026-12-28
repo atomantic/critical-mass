@@ -944,7 +944,7 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     })
   }
 
-  it('shows key status, API Keys and Config links, and an inline Start button for dry-run funds', async () => {
+  it('shows key status, Exchange Keys and Config return links, and an inline Start button for dry-run funds', async () => {
     const onStart = vi.fn()
     serveEmptyFund({ isDryRun: true, keysReply: () => Response.json({ configured: true }) })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
@@ -953,25 +953,48 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
     expect(within(checklist).getByText(/Dry-run mode is enabled.*Press Start below/)).toBeTruthy()
     expect(await within(checklist).findByText('Configured')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
   })
 
-  it('degrades gracefully when GET /api/:exchange/keys fails and still shows API Keys and Start', async () => {
+  it('degrades gracefully when GET /api/:exchange/keys fails and still shows Exchange Keys and Start', async () => {
     const onStart = vi.fn()
     serveEmptyFund({ isDryRun: false, keysReply: () => Response.json({ error: 'boom' }, { status: 500 }) })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
 
     const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
     expect(await within(checklist).findByText('Status unavailable')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps EmptyRegimeState visible when live market.lastPrice arrives and lets operators toggle live market view', async () => {
+    serveEmptyFund({ isDryRun: true, keysReply: () => Response.json({ configured: true }) })
+    fixture.status = {
+      isRunning: false,
+      isDryRun: true,
+      lifecycle: { lifecycle: 'active' },
+      market: { lastPrice: 95250 },
+      position: {},
+    }
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={vi.fn()} />)
+
+    const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
+    expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
+
+    // Dismissing reveals live market dashboard with a way back to the checklist
+    fireEvent.click(within(checklist).getByRole('button', { name: 'Inspect live market data' }))
+    expect(screen.queryByRole('region', { name: 'Fund setup checklist' })).toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Position' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show setup checklist' }))
+    expect(await screen.findByRole('region', { name: 'Fund setup checklist' })).toBeTruthy()
   })
 })
 

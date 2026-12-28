@@ -349,7 +349,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
           )}
         </div>
         <p className="text-gray-400 text-sm mb-3">
-          These keys are shared by all {plural(funds.length, `${exchangeName} fund`)}: {pairList}.
+          {fundPairs.length > 0
+            ? `These keys are shared by all ${plural(funds.length, `${exchangeName} fund`)}: ${pairList}.`
+            : `These keys will be shared by all ${exchangeName} funds you create.`}
         </p>
         <p className="text-gray-400 text-xs mb-6">
           {configured && createdAt ? `Stored on ${formatDateTime(createdAt, 'local')}` : ' '}
@@ -464,7 +466,10 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             onClose={() => setConfirmDelete(false)}
             onConfirm={handleDelete}
           >
-            Every {exchangeName} fund ({pairList}) uses these keys. {runningFunds > 0 && `${plural(runningFunds, 'running fund')} will immediately fail to place, cancel or check orders until new keys are saved. `}
+            {fundPairs.length > 0
+              ? `Every ${exchangeName} fund (${pairList}) uses these keys.`
+              : `Any ${exchangeName} funds you create will use these keys.`}{' '}
+            {runningFunds > 0 && `${plural(runningFunds, 'running fund')} will immediately fail to place, cancel or check orders until new keys are saved. `}
             {exchange === 'gemini' && 'If this key has "Requires Heartbeat" enabled, Gemini cancels its open orders about 5 minutes after heartbeats stop. '}
             Exchanges show the secret only once, so reconnecting usually means creating a new key.
           </DestructiveConfirmation>

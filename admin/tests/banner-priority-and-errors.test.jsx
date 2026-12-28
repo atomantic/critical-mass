@@ -242,9 +242,19 @@ describe('standardized operator error formatting', () => {
   })
 
   it('translates raw transport errors in AddFundModal', async () => {
-    mockApi(['POST /api/coinbase/funds'], () => jsonReply({ error: 'Engine unavailable: IPC not connected (coinbase)' }, 503))
+    mockApi([
+      'GET /api/coinbase/keys',
+      'GET /api/presets/aggressiveness',
+      'POST /api/coinbase/funds',
+    ], (url, options) => {
+      if (options?.method === 'POST') return jsonReply({ error: 'Engine unavailable: IPC not connected (coinbase)' }, 503)
+      if (url === '/api/coinbase/keys') return jsonReply({ configured: true })
+      return jsonReply({ presets: { moderate: { kFactor: 0.65, minIntervalMs: 120000 } } })
+    })
     render(<AddFundModal open onClose={vi.fn()} onCreated={vi.fn()} exchanges={[{ name: 'coinbase' }]} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+    const createButton = screen.getByRole('button', { name: 'Create Fund' })
+    await waitFor(() => expect(createButton.disabled).toBe(false))
+    fireEvent.click(createButton)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Coinbase engine is offline')
     expect(alert.textContent).not.toContain('IPC not connected')
