@@ -26,13 +26,17 @@ export default function StatusBadge({
     dot ? 'gap-1.5' : icon ? 'gap-1' : '',
     sizeClass,
     surface,
-    pulse ? 'animate-pulse' : '',
     className,
   ].filter(Boolean).join(' ')
 
+  // The text never pulses (it would drop below 4.5:1 contrast on every beat);
+  // only the decorative dot does, and it stops after a bounded run.
+  const showDot = dot || pulse
+  const dotPulse = pulse ? 'animate-bounded-pulse' : ''
+
   return (
     <span className={classes} {...rest}>
-      {dot && <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${palette.dot}`} />}
+      {showDot && <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${palette.dot} ${dotPulse}`} />}
       {icon && <span aria-hidden="true" className="shrink-0 inline-flex items-center">{icon}</span>}
       {children}
     </span>

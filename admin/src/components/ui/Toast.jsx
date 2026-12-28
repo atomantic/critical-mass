@@ -39,7 +39,7 @@ const toastIcons = {
   ),
 }
 
-function Toast({ id, type, title, message, sticky, onClose }) {
+function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
   const timerRef = useRef(null)
   const [paused, setPaused] = useState(false)
   const persistent = type === 'error' || Boolean(sticky)
@@ -51,8 +51,19 @@ function Toast({ id, type, title, message, sticky, onClose }) {
     return () => clearTimeout(timerRef.current)
   }, [id, onClose, persistent, paused])
 
-  const handleDismiss = () => {
+  const handleDismiss = (event) => {
     clearTimeout(timerRef.current)
+    // detail === 0 means the click came from the keyboard. Only then move focus,
+    // so the button being removed does not leave focus on BODY.
+    if (event?.detail === 0) {
+      const buttons = [...(event.currentTarget.closest('[data-testid="toast-stack"]')?.querySelectorAll('button[aria-label="Dismiss notification"]') ?? [])]
+      const index = buttons.indexOf(event.currentTarget)
+      const next = buttons[index + 1] ?? buttons[index - 1]
+      const remembered = returnFocusRef?.current
+      if (next) next.focus()
+      else if (remembered?.isConnected) remembered.focus()
+      else document.getElementById('main-content')?.focus()
+    }
     onClose(id)
   }
 
@@ -85,6 +96,13 @@ function Toast({ id, type, title, message, sticky, onClose }) {
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
+  // Where focus was before it entered the toast stack, for keyboard dismissal.
+  const returnFocusRef = useRef(null)
+
+  const rememberFocusSource = (event) => {
+    const from = event.relatedTarget
+    if (from instanceof Element && !event.currentTarget.contains(from)) returnFocusRef.current = from
+  }
 
   const addToast = useCallback(({ type = 'info', title, message, sticky = false }) => {
     const id = Date.now() + Math.random()
@@ -103,11 +121,12 @@ export function ToastProvider({ children }) {
       {children}
       <div
         data-testid="toast-stack"
+        onFocus={rememberFocusSource}
         className="fixed right-4 z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto"
         style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
       >
         {toasts.map((toast) => (
-          <Toast key={toast.id} {...toast} onClose={removeToast} />
+          <Toast key={toast.id} {...toast} onClose={removeToast} returnFocusRef={returnFocusRef} />
         ))}
       </div>
     </ToastContext>

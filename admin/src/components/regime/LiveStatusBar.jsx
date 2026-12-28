@@ -25,7 +25,7 @@ function LivePriceTicker({ price, prevPrice, quoteCurrency }) {
         {formatPrice(price)}
       </span>
       {direction !== 'none' && (
-        <span className={`text-sm ${directionColors[direction]} animate-pulse`}>
+        <span className={`text-sm ${directionColors[direction]}`}>
           {direction === 'up' ? '▲' : '▼'}
         </span>
       )}
@@ -46,7 +46,7 @@ function LiveTimer({ label, targetTime, elapsed, total, variant = 'countdown' })
         <div className="text-2xs text-gray-400 mb-0.5">{label}</div>
         <div className="flex items-center gap-1">
           <span className="text-sm font-mono text-cyan-400">{formatDuration(remaining, 'minutes')}</span>
-          {remaining === 0 && <span className="text-2xs text-yellow-400 animate-pulse">Ready</span>}
+          {remaining === 0 && <span className="text-2xs text-yellow-400">Ready</span>}
         </div>
         {total && (
           <div className="h-0.5 bg-gray-700 rounded-full mt-1 overflow-hidden">
