@@ -766,10 +766,11 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
    * @param {bigint} params.endNs - upper bound, nanoseconds
    * @param {{remaining:number}} [params.budget] - shared page budget across fill retries
    * @param {(scan: import('../../types').CryptocomTradeScan) => boolean} [params.shouldStop] - ends the walk early once the caller has every row it needs
+   * @param {import('../../types').CryptocomTradeScan} [params.scan] - existing scan state to reuse instead of creating a fresh one
    * @returns {Promise<any[]>} Raw trade rows in the window, deduped by trade_id
    */
-  const walkTrades = async ({ instrument, startNs, endNs, budget = { remaining: TRADE_SCAN_MAX_PAGES }, shouldStop }) => {
-    const scan = createTradeScan({ instrument, startNs, endNs });
+  const walkTrades = async ({ instrument, startNs, endNs, budget = { remaining: TRADE_SCAN_MAX_PAGES }, shouldStop, scan: existingScan }) => {
+    const scan = existingScan || createTradeScan({ instrument, startNs, endNs });
     const complete = await advanceTradeScan(scan, budget, { shouldStop });
     if (!complete) {
       throw Object.assign(new Error(`Crypto.com trade scan exceeded ${TRADE_SCAN_MAX_PAGES} pages; fills may be incomplete`), { incompleteFills: true });
@@ -860,6 +861,11 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     // One page budget shared by every retry so a persistently lagging index
     // cannot multiply the per-call request ceiling.
     const budget = { remaining: TRADE_SCAN_MAX_PAGES };
+    const startNs = BigInt(Math.trunc(windowStartMs)) * NS_PER_MS;
+    const endNs = BigInt(Math.trunc(windowEndMs)) * NS_PER_MS;
+    const tailStartNs = endNs - startNs > DAY_NS ? endNs - DAY_NS : startNs;
+    const scan = createTradeScan({ instrument, startNs, endNs });
+    let attempt = 0;
     // The walk is newest to oldest and an order fills at the end of its life,
     // so stop once the matched rows account for the exchange's executed
     // quantity. A short sum never stops early: the walk continues to the
@@ -878,12 +884,23 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       sumOf: (trade) => trade.size,
       sleep,
       fetchMatching: async () => {
+        if (attempt > 0) {
+          // Historical buckets from attempt 0 are already in scan.rawFills and
+          // scan.seen; retries only re-poll the newest 24-hour bucket where a
+          // lagging fill lands.
+          scan.startNs = tailStartNs;
+          scan.cursor = endNs;
+          scan.span = null;
+          scan.done = endNs <= tailStartNs;
+        }
+        attempt++;
         const rawTrades = await walkTrades({
           instrument,
-          startNs: BigInt(Math.trunc(windowStartMs)) * NS_PER_MS,
-          endNs: BigInt(Math.trunc(windowEndMs)) * NS_PER_MS,
+          startNs: scan.startNs,
+          endNs,
           budget,
           shouldStop: accountsForOrder,
+          scan,
         });
         return rawTrades
           .filter(matchesOrder)
