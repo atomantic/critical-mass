@@ -340,25 +340,19 @@ for an intentionally different install.
 `npm run dev` starts exactly two children: the gateway (`server.js`) and the Vite UI.
 It does not start any exchange engine. The gateway reaches the engines over IPC,
 so without running engines the dashboard loads but regime commands fail with
-HTTP 503 `Engine unavailable: IPC not connected`. Start the three engines first,
-with PM2 selecting only them:
+HTTP 503 `Engine unavailable: IPC not connected`. Start each engine you need directly with Node, in its own terminal, then start the gateway. If a live install runs on the same machine, first set different ports in the `.env` file in the development checkout (`PORT`, `COINBASE_IPC_PORT`, `GEMINI_IPC_PORT`, and `CRYPTOCOM_IPC_PORT`) so the development gateway and engines do not clash with the live ones:
 
 ```bash
-npm install -g pm2   # One-time prerequisite
-pm2 start ecosystem.config.cjs --only critical-mass-coinbase,critical-mass-gemini,critical-mass-cryptocom
-pm2 describe critical-mass-coinbase critical-mass-gemini critical-mass-cryptocom   # verify: status "online"
-npm run dev
+EXCHANGE_NAME=coinbase node engines/exchange-engine.js   # in its own terminal; use gemini or cryptocom for the other engines
+npm run dev   # in another terminal, once the engines you need are running
 ```
 
-When finished, stop and remove only those processes:
-
-```bash
-pm2 delete critical-mass-coinbase critical-mass-gemini critical-mass-cryptocom
-```
+When finished, stop each development engine with Ctrl+C in its terminal.
 
 Warnings:
+- Do not run the PM2 commands for the `critical-mass-*` engines (such as `pm2 start`, `pm2 describe`, or `pm2 delete`) from a second checkout. PM2 matches processes by name, so those commands would restart or delete the live engines instead of acting on the development ones.
 - The production gateway and development gateway share port 5570 by default. Set `PORT` to override the development gateway port, `VITE_PORT` for Vite, and `VITE_API_PORT` if Vite should proxy to a different gateway. `npm run dev:server` and `npm run dev:ui` launch the two independently.
-- An engine resumes every fund that was running when the engine last stopped. A development checkout that holds production data must set `dryRun: true` on the exchange, or use a data directory in which the fund is stopped, so no real orders are placed.
+- An engine resumes every fund that was running when the engine last stopped. A development checkout that holds production data must set dry run on **every fund** before starting the engines (`dryRun: true` at `exchanges.<exchange>.pairs.<pair>.dryRun`, or at `exchanges.<exchange>.dryRun` only when that exchange has no `pairs` block), or use a data directory in which the funds are stopped, so no real orders are placed.
 
 **Production**
 
