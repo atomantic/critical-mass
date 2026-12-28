@@ -428,5 +428,4 @@ module.exports = {
   checkFundStateRestorePreconditionsAsync,
   inspectBackup,
   MANIFEST_FILENAME,
-  MANIFEST_VERSION,
 };
