@@ -101,34 +101,37 @@ it('drops the archived source\'s live values when the paper history moves to ano
   expect(screen.getByTestId('timeframes').textContent).toBe('42 up')
   fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   expect(screen.getByTestId('chart-indicators').textContent).toBe('42 7')
-  openSignalsTab()
-
-  // A packet still waiting in the 250 ms throttle window when the archiving switch lands.
+  // Packets sent just before the archiving switch wait in the 250 ms throttle window. Stay on
+  // Manual Trading so PriceChart is mounted when the switch clears it.
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   act(() => {
     realtime.emit('updown:indicators', liveIndicators(-30, 9))
     realtime.emit('updown:tick', { price: 90, priceSource: 'coinbase', timestamp: now, tickMomentum: { direction: 'down' } })
   })
+  // Still queued: the chart keeps the old values until the throttle timer fires.
+  expect(screen.getByTestId('chart-indicators').textContent).toBe('42 7')
 
   // An archiving switch, with UpDown stopped so no live packet replaces the old ones.
   status = { ...status, running: false, stateSource: 'cryptocom', scorecard: { calls: 0 }, perp: { totalPnl: 0 } }
   await statusChanged('updown:changed', { field: 'priceSource' })
+  await waitFor(() => expect(screen.getByTestId('chart-indicators').textContent).toBe('none none'))
+  expect(screen.getByTestId('markers').textContent).toBe('')
+
+  // Let the throttle timers fire: the cleared values must not come back.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+  expect(screen.getByTestId('chart-indicators').textContent).toBe('none none')
+  expect(screen.getByTestId('markers').textContent).toBe('')
+
+  // The Signals tab shows the same cleared state.
+  openSignalsTab()
   await waitFor(() => expect(screen.getByTestId('scorecard').textContent).toBe('0 calls, perp 0'))
   expect(screen.getByTestId('banner').textContent).toBe('no-signal no-indicators')
   expect(screen.queryByText('Strength 77%')).toBeNull()
   expect(screen.getByText('No signal changes yet.')).toBeTruthy()
   expect(screen.getByTestId('timeframes').textContent).toBe('none none')
 
-  // The throttled pre-switch packets must not repaint after the timer fires.
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
-  expect(screen.getByTestId('banner').textContent).toBe('no-signal no-indicators')
-  expect(screen.getByTestId('timeframes').textContent).toBe('none none')
-
-  // PriceChart, on the Manual tab: no old header labels, daily SMAs or markers.
-  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
-  expect(screen.getByTestId('chart-indicators').textContent).toBe('none none')
-  expect(screen.getByTestId('markers').textContent).toBe('')
-
   // The new source's history seeds the markers again.
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   status = { ...status, signalHistory: [{ timestamp: LIVE_AT + 1000, type: 'BUY', action: 'OPEN', filled: true }] }
   await statusChanged('updown:changed', { field: 'priceSource' })
   await waitFor(() => expect(screen.getByTestId('markers').textContent).toBe(String(LIVE_AT + 1000)))
